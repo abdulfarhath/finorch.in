@@ -59,7 +59,7 @@
     "kind": "SUBMIT",
     "where": {
       "step_id": "submit.choose",
-      "page": "7340add7736a41cc"
+      "page": "0bda054b2b23742d"
     }
   },
   {
@@ -74,6 +74,20 @@
     "where": {
       "step_id": "submit.evc",
       "page": "7969d851a2c11f2b"
+    }
+  },
+  {
+    "kind": "AADHAAR",
+    "where": {
+      "step_id": "aadhaar.auth",
+      "page": "3074f3890fbeab70"
+    }
+  },
+  {
+    "kind": "GSK",
+    "where": {
+      "step_id": "gsk.book",
+      "page": "a8b84a7af0f06ada"
     }
   }
 ]

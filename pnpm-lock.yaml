@@ -29,6 +29,9 @@ importers:
 
   apps/extension:
     dependencies:
+      '@orchesh/resolver':
+        specifier: workspace:*
+        version: link:../../packages/resolver
       '@orchesh/shared':
         specifier: workspace:*
         version: link:../../packages/shared

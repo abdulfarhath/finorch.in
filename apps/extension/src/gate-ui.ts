@@ -11,14 +11,21 @@ export const zGateView = z.strictObject({
   at: z.int().min(0),
   /** The user pressed Pause; Continue still resumes. */
   paused: z.boolean(),
+  /**
+   * A hand-over at a guarded control, not a gate the page shows (A-67): `declaration` = tick the declaration, then use
+   * the page's button; `nav` = open the next page through its link or tab. Absent: the page shows the gate itself.
+   */
+  guard: z.enum(["declaration", "nav"]).optional(),
 });
 export type GateView = z.infer<typeof zGateView>;
 
 /** Worker: a gate is open (detected on the page or sent by the server). Same kind again keeps its time and pause. */
-export async function onGate(kind: GateKind): Promise<void> {
+export async function onGate(kind: GateKind, guard?: GateView["guard"]): Promise<void> {
   const open = await getGate();
-  if (open?.kind === kind) return;
-  await chrome.storage.session.set({ [GATE_KEY]: { kind, at: Date.now(), paused: false } satisfies GateView });
+  if (open?.kind === kind && open.guard === guard) return;
+  const view: GateView = { kind, at: open?.kind === kind ? open.at : Date.now(), paused: open?.kind === kind ? open.paused : false };
+  if (guard) view.guard = guard;
+  await chrome.storage.session.set({ [GATE_KEY]: view });
 }
 
 /** Worker: the user pressed Pause. */

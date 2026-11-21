@@ -1,6 +1,6 @@
 /**
  * pnpm db:seed — demo data for local dev. Canary values only (packages/shared/src/canary.ts), never real data.
- * 1 demo user, 4 agents with sub-agents, 5 synthetic clients (PII in pii_vault as ciphertext),
+ * 1 demo user, 4 agents with sub-agents, 5 synthetic clients with promoter and signatory fields (PII in pii_vault as ciphertext),
  * GST domain rule = human, and the REG-01 seed skill (packages/db/seed/reg01, B8.3) under GST › Registration,
  * approved and signed for the demo user at autonomy `suggest`.
  * The demo user gets an email + password login (DEMO_PASSWORD, printed below, dev only) and no MFA.
@@ -9,7 +9,7 @@
 import { randomBytes, scrypt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
-import { CANARY, CANARY_CLIENTS, type CanaryClient, zAutonomy } from "@orchesh/shared";
+import { CANARY, CANARY_CLIENTS, type CanaryClient, isPlainField, zAutonomy } from "@orchesh/shared";
 import { encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { audit } from "./audit.ts";
 import { createDb, withUser } from "./client.ts";
@@ -63,8 +63,6 @@ const AGENTS = [
   },
 ];
 
-/** Fields kept as plain values (not personal data). Every other field goes to the vault. */
-const PLAIN = new Set<keyof CanaryClient>(["constitution", "address.city", "address.state", "address.pin", "bank.ifsc"]);
 const KIND: Record<string, string> = {
   Proprietorship: "proprietor", Partnership: "partnership", "Private Limited Company": "company",
 };
@@ -98,14 +96,15 @@ if (existing.length) {
       const clientId = client!.id;
 
       for (const key of Object.keys(c) as (keyof CanaryClient)[]) {
-        if (key === "ref") continue;
+        const value = c[key];
+        if (key === "ref" || value === undefined) continue;
         const field = `client.${key}`;
-        if (PLAIN.has(key)) {
-          await tx.insert(clientFields).values({ userId, clientId, field, plainValue: c[key], valid: true });
+        if (isPlainField(key)) {
+          await tx.insert(clientFields).values({ userId, clientId, field, plainValue: value, valid: true });
           continue;
         }
         const token = uuidv7();
-        const sealed = await encrypt(kp, c[key], token);
+        const sealed = await encrypt(kp, value, token);
         await tx.insert(piiVault).values({ userId, token, clientId, piiType: key, ...sealed });
         await tx.insert(clientFields).values({ userId, clientId, field, vaultToken: token, valid: true });
       }

@@ -88,7 +88,6 @@ export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensi
             <ChatCard card={m.card} onAction={onAction} />
           </div>
         ))}
-        <div ref={endRef} />
       </div>
 
       <form
@@ -130,6 +129,8 @@ export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensi
           </Button>
         </div>
       </form>
+      {/* Scroll target below the sticky composer, so the newest card (and its Start run button) ends above it. */}
+      <div ref={endRef} />
     </div>
   );
 }

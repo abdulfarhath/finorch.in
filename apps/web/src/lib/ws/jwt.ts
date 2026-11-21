@@ -5,6 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
+import { lt, runJwtUses, sql } from "@orchesh/db";
+import { dbFor } from "../db";
 
 const AUDIENCE = "orchesh-ws";
 const TTL_S = 60;
@@ -34,22 +36,20 @@ export const issueRunJwt = (c: Pick<RunClaims, "run_id" | "ext_session_id" | "us
     .setExpirationTime(`${TTL_S}s`)
     .sign(key());
 
-// Used jti -> exp (seconds). Kept on globalThis so dev reloads share it.
-// shortcut: single-use jti kept in process memory; a second app process would accept the same token once more — upgrade: insert the jti into a Postgres table with a unique key (or Redis SET NX) and expire rows after exp.
-const g = globalThis as unknown as { orcheshUsedJti?: Map<string, number> };
-const used = (g.orcheshUsedJti ??= new Map());
-
-/** Claims of a valid, unexpired, never-used token, else null. Marks the token used. */
+/**
+ * Claims of a valid, unexpired, never-used token, else null. Marks the token used in `run_jwt_uses` (unique jti, jobs
+ * pool), so a restart or a second process cannot accept it again. A DB error fails closed (null).
+ */
 export async function verifyRunJwt(token: string): Promise<RunClaims | null> {
   try {
     const { payload } = await jwtVerify(token, key(), { algorithms: ["HS256"], audience: AUDIENCE });
     const c = zClaims.safeParse(payload);
     if (!c.success) return null;
-    const now = Date.now() / 1000;
-    for (const [jti, exp] of used) if (exp < now) used.delete(jti);
-    if (used.has(c.data.jti)) return null;
-    used.set(c.data.jti, c.data.exp);
-    return c.data;
+    const jobs = dbFor("JOBS_DATABASE_URL");
+    await jobs.delete(runJwtUses).where(lt(runJwtUses.deleteAfter, sql`now()`)); // expired tokens fail jwtVerify anyway; rows live 60 s past exp for clock skew between app and DB
+    const [row] = await jobs.insert(runJwtUses).values({ jti: c.data.jti, deleteAfter: new Date((c.data.exp + 60) * 1000) })
+      .onConflictDoNothing({ target: runJwtUses.jti }).returning({ id: runJwtUses.id });
+    return row ? c.data : null;
   } catch {
     return null;
   }

@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@orchesh/resolver": "workspace:*",
     "@orchesh/shared": "workspace:*",
     "@orchesh/snapshot": "workspace:*",
     "zod": "4.6.7"

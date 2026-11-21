@@ -1,15 +1,17 @@
 // B8.1 portal simulator (docs/08 §2): synthetic GST REG-01-like flow on http://localhost:SIM_PORT.
 // node:http + HTML strings, no framework. One in-memory session per cookie (uploads included, no disk). Gates (login, captcha,
-// OTP, DSC, EVC, final submit) are real controls the extension's gate detector catches (R1).
+// OTP, declaration + final submit, DSC, EVC, Aadhaar authentication, GSK appointment) are real controls the extension's
+// gate detector catches (R1). The Aadhaar and GSK pages are synthetic stand-ins (the portal sends an authentication link
+// and books the biometric visit on its own site); they say so on the page.
 // Built, never run by the builder (R15, B3). Run: `pnpm sim`.
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import { prefillAll, simClient } from "./clients.ts";
+import { prefillAll, promoterCount, simClient } from "./clients.ts";
 import { delayMs, driftFields, driftHtml, parseDrift, type DriftConfig } from "./drift.ts";
 import {
-  LOGIN, MAX_PROMOTERS, PART_A, PROMOTER_BASE, SIM, STATES, TABS,
-  button, captchaHtml, esc, fieldHtml, fieldsHtml, form, layout, notice, otpHtml, promoterRows, tabsNav, validate,
+  DECLARATION, LOGIN, MAX_PROMOTERS, PART_A, PROMOTER_BASE, SIM, STATES, TABS,
+  button, captchaHtml, esc, fieldHtml, fieldsHtml, form, layout, notice, otpHtml, promoterRow, promoterRows, tabsNav, validate,
   type Field, type Tab, type TabId, type Upload,
 } from "./pages.ts";
 
@@ -20,7 +22,10 @@ interface Session {
   data: Record<string, string>;
   /** Accepted uploads by field name. Memory only, gone with the session; never written to disk or logged. */
   files: Map<string, Upload>;
+  /** Promoter rows saved with "Add New" or "Save & Continue". */
   promoters: number;
+  /** Row number shown in the promoter entry form (promoters + 1 = a new row). */
+  editing: number;
   saved: Set<TabId>;
   /** Which OTP page is open. */
   pending?: "login" | "partA" | "trn";
@@ -30,6 +35,9 @@ interface Session {
   authed: boolean;
   trn?: string;
   arn?: string;
+  /** After submit: Aadhaar authentication done, then the GSK appointment booked (synthetic pages). */
+  aadhaar: boolean;
+  gsk: boolean;
   /** Successful Part B saves; drives session_expire_at_step_n and captcha_mid_flow. */
   steps: number;
   /** Page loads; drives slow_200ms_5s. */
@@ -52,8 +60,8 @@ let seq = 0;
 
 function newSession(res: ServerResponse): Session {
   const s: Session = {
-    id: randomUUID(), drift: parseDrift(process.env.SIM_DRIFT), data: {}, files: new Map(), promoters: 1, saved: new Set(),
-    user: false, authed: false, steps: 0, hits: 0, expired: false, captchaMid: false,
+    id: randomUUID(), drift: parseDrift(process.env.SIM_DRIFT), data: {}, files: new Map(), promoters: 0, editing: 1, saved: new Set(),
+    user: false, authed: false, aadhaar: false, gsk: false, steps: 0, hits: 0, expired: false, captchaMid: false,
   };
   sessions.set(s.id, s);
   res.setHeader("Set-Cookie", `${COOKIE}=${s.id}; Path=/; HttpOnly; SameSite=Lax`);
@@ -237,9 +245,12 @@ function appGuard(s: Session, path: string): Out | undefined {
     s.next = path;
     return go("/registration/trn");
   }
-  if (s.arn && path !== "/registration/ack") return go("/registration/ack");
+  if (s.arn && path !== afterSubmit(s) && !path.startsWith("/registration/file/")) return go(afterSubmit(s));
   return undefined;
 }
+
+/** Where a submitted application goes next: Aadhaar authentication, then the GSK appointment, then the acknowledgement. */
+const afterSubmit = (s: Session) => (!s.aadhaar ? "/registration/aadhaar" : !s.gsk ? "/registration/gsk" : "/registration/ack");
 
 const applications = (s: Session): Out =>
   appGuard(s, "/registration/applications") ??
@@ -248,50 +259,97 @@ const applications = (s: Session): Out =>
 
 // ---------- Part B tabs ----------
 
+/** Saved promoter rows (review page). */
 const rowsOf = (s: Session) => promoterRows(s.promoters).map((r) => driftFields(r, s.drift, "promoters"));
+/** The promoter entry form: one row, as on the portal (saved rows are listed above it). */
+const entryOf = (s: Session) => driftFields(promoterRow(s.editing), s.drift, "promoters");
 const tabFields = (s: Session, tab: Tab): Field[] => (tab.id === "promoters" ? rowsOf(s).flat() : driftFields(tab.fields, s.drift, tab.id));
+
+/**
+ * Saved promoters as a table. Every row has the same "Edit" / "Delete" buttons (the row is named through
+ * aria-describedby), so the page signature is one for 1..10 saved rows and another for none.
+ */
+const savedTable = (s: Session) =>
+  s.promoters === 0 ? "" : `<h2>List of Promoter / Partners</h2><table><thead><tr><th scope="col">Sr. No.</th><th scope="col">Name</th><th scope="col">Designation</th><th scope="col">Action</th></tr></thead><tbody>${
+    Array.from({ length: s.promoters }, (_, i) => {
+      const n = i + 1;
+      const name = [s.data[`p${n}_first_name`], s.data[`p${n}_last_name`]].filter(Boolean).join(" ");
+      return `<tr><td>${n}</td><td id="pr_${n}">${esc(name)}</td><td>${esc(s.data[`p${n}_designation`] ?? "")}</td><td>${
+        `<button type="submit" form="promoters" name="action" value="edit_${n}" aria-describedby="pr_${n}">Edit</button> `}${
+        `<button type="submit" form="promoters" name="action" value="del_${n}" aria-describedby="pr_${n}">Delete</button>`}</td></tr>`;
+    }).join("")}</tbody></table>`;
 
 function tabPage(s: Session, tab: Tab, errors: Record<string, string>): Out {
   const i = TABS.indexOf(tab);
   const back = i > 0 ? `<a href="/registration/partB/${TABS[i - 1]!.id}">Back</a>` : "";
   let inner: string;
+  let body: string;
   let buttons = back + button("Save & Continue", "action", "save");
   if (tab.id === "promoters") {
-    inner = rowsOf(s)
-      .map((row, r) => `<fieldset><legend>Promoter / Partner ${r + 1}</legend>${fieldsHtml(row, s.data, errors)}${
-        s.promoters > 1 ? button(`Delete Promoter / Partner ${r + 1}`, "action", `del_${r + 1}`) : ""}</fieldset>`)
-      .join("");
-    if (s.promoters < MAX_PROMOTERS) buttons = button("Add New", "action", "add") + buttons;
+    inner = `<fieldset><legend><h2>Promoter / Partner ${s.editing}</h2></legend>${fieldsHtml(entryOf(s), s.data, errors)}</fieldset>`;
+    if (Math.max(s.promoters, s.editing) < MAX_PROMOTERS) buttons = button("Add New", "action", "add") + buttons;
+    body = savedTable(s) + form(inner, buttons).replace("<form ", `<form id="promoters" `);
   } else {
     inner = fieldsHtml(tabFields(s, tab), s.data, errors);
+    body = form(inner, buttons);
   }
   const head = tab.id === "business"
     ? `<p>Legal Name of the Business: <strong>${esc(s.data.legal_name ?? "")}</strong></p><p>Permanent Account Number (PAN): <strong>${esc(s.data.pan ?? "")}</strong></p><p>Name of the State: <strong>${esc(s.data.state ?? "")}</strong></p>`
     : "";
-  return page(s, tab.title, tabsNav(tab.id, s.saved) + `<p>TRN: ${esc(s.trn!)}</p>` + head + form(inner, buttons), "app");
+  return page(s, tab.title, tabsNav(tab.id, s.saved) + `<p>TRN: ${esc(s.trn!)}</p>` + head + body, "app");
 }
 
-function promoterAction(s: Session, tab: Tab, action: string, { body, uploads }: Posted): Out {
-  const r = validate(tabFields(s, tab), body, s.data, uploads); // keep typed values and good files, no checks
-  Object.assign(s.data, r.values);
-  for (const [k, f] of r.files) s.files.set(k, f);
-  s.saved.delete("promoters");
+const clearRow = (s: Session, n: number) => {
+  for (const b of PROMOTER_BASE) {
+    delete s.data[`p${n}_${b}`];
+    s.files.delete(`p${n}_${b}`);
+  }
+};
+
+/**
+ * Promoter tab posts. "Add New" and "Save & Continue" check and save the entry row; "Save & Continue" on an empty new
+ * row after saved rows just moves on. "Edit n" opens row n; "Delete n" removes it. Returns undefined when the tab is
+ * saved and the caller moves to the next tab.
+ */
+function promoterPost(s: Session, action: string, { body, uploads }: Posted): Out | undefined {
+  const entry = entryOf(s);
+  const edit = Number(/^edit_(\d+)$/.exec(action)?.[1]);
   const del = Number(/^del_(\d+)$/.exec(action)?.[1]);
-  if (action === "add" && s.promoters < MAX_PROMOTERS) s.promoters++;
-  else if (del >= 1 && del <= s.promoters && s.promoters > 1) {
+  if (edit >= 1 && edit <= s.promoters) {
+    if (s.editing > s.promoters) clearRow(s, s.editing); // an unsaved new row is dropped
+    s.editing = edit;
+    return go("/registration/partB/promoters");
+  }
+  if (del >= 1 && del <= s.promoters) {
+    if (s.editing > s.promoters) clearRow(s, s.editing);
     for (let r = del; r < s.promoters; r++) for (const b of PROMOTER_BASE) {
       s.data[`p${r}_${b}`] = s.data[`p${r + 1}_${b}`] ?? "";
       const f = s.files.get(`p${r + 1}_${b}`);
       if (f) s.files.set(`p${r}_${b}`, f);
       else s.files.delete(`p${r}_${b}`);
     }
-    for (const b of PROMOTER_BASE) {
-      delete s.data[`p${s.promoters}_${b}`];
-      s.files.delete(`p${s.promoters}_${b}`);
-    }
+    clearRow(s, s.promoters);
     s.promoters--;
+    s.editing = s.promoters + 1;
+    s.saved.delete("promoters");
+    return go("/registration/partB/promoters");
   }
-  return go("/registration/partB/promoters");
+  const blank = s.editing > s.promoters && entry.every((f) => f.kind === "file" ? !uploads.get(f.name) : !(body.get(f.name) ?? "").trim());
+  if (action === "save" && blank && s.promoters > 0) return undefined;
+  const r = validate(entry, body, s.data, uploads);
+  Object.assign(s.data, r.values);
+  for (const [k, f] of r.files) s.files.set(k, f);
+  if (Object.keys(r.errors).length) {
+    s.saved.delete("promoters");
+    return tabPage(s, TABS.find((t) => t.id === "promoters")!, r.errors);
+  }
+  s.promoters = Math.max(s.promoters, s.editing);
+  s.editing = s.promoters + 1;
+  if (action === "add") {
+    s.saved.delete("promoters");
+    return go("/registration/partB/promoters");
+  }
+  return undefined;
 }
 
 function partB(s: Session, id: string, post: boolean, posted: Posted): Out {
@@ -302,14 +360,18 @@ function partB(s: Session, id: string, post: boolean, posted: Posted): Out {
   if (guard) return guard;
   if (!post) return tabPage(s, tab, {});
   const action = body.get("action") ?? "save";
-  if (tab.id === "promoters" && action !== "save") return promoterAction(s, tab, action, posted);
-  const { values, errors, files } = validate(tabFields(s, tab), body, s.data, uploads);
-  Object.assign(errors, tab.check?.(values));
-  Object.assign(s.data, values);
-  for (const [k, f] of files) s.files.set(k, f);
-  if (Object.keys(errors).length) {
-    s.saved.delete(tab.id);
-    return tabPage(s, tab, errors);
+  if (tab.id === "promoters") {
+    const out = promoterPost(s, action, posted);
+    if (out) return out;
+  } else {
+    const { values, errors, files } = validate(tabFields(s, tab), body, s.data, uploads);
+    Object.assign(errors, tab.check?.(values));
+    Object.assign(s.data, values);
+    for (const [k, f] of files) s.files.set(k, f);
+    if (Object.keys(errors).length) {
+      s.saved.delete(tab.id);
+      return tabPage(s, tab, errors);
+    }
   }
   s.saved.add(tab.id);
   s.steps++;
@@ -352,21 +414,26 @@ function review(s: Session): Out {
     .join("")}</dl><p><a href="/registration/partB/${t.id}">Edit ${esc(t.title)}</a></p></section>`).join("");
   const top = missing.length
     ? `<div class="field_error error-msg" role="alert">Complete these sections before you submit: ${missing.map((t) => esc(t.title)).join(", ")}.</div>`
-    : `<p><a href="/registration/submit">Proceed to Submit</a></p>`;
+    : `<form method="get" action="/registration/submit">${button("Proceed")}</form>`;
   return page(s, "Review Application", tabsNav("review", s.saved) + top + sections, "app");
 }
 
+/** Last step: the declaration and the signing choice. Both are the human's (R1): the declaration guards the buttons. */
 function submit(s: Session, post: boolean, body: URLSearchParams): Out {
   const guard = appGuard(s, "/registration/submit");
   if (guard) return guard;
   if (TABS.some((t) => !s.saved.has(t.id))) return go("/registration/review");
+  let errors: Record<string, string> = {};
   if (post) {
+    const r = validate([DECLARATION], body, {});
+    errors = r.errors;
+    s.data.declaration = r.values.declaration ?? "";
     const via = body.get("via");
-    if (via === "DSC") return go("/registration/submit/dsc");
-    if (via === "EVC") return go("/registration/submit/evc");
+    if (!errors.declaration && via === "DSC") return go("/registration/submit/dsc");
+    if (!errors.declaration && via === "EVC") return go("/registration/submit/evc");
   }
   return page(s, "Submit Application", `<p>Choose how the authorized signatory signs the application. The signatory signs it personally.</p>` +
-    form("", button("Submit with DSC", "via", "DSC") + button("Submit with EVC", "via", "EVC")));
+    form(fieldHtml(DECLARATION, s.data.declaration ?? "", errors.declaration), button("Submit with DSC", "via", "DSC") + button("Submit with EVC", "via", "EVC")));
 }
 
 function submitDsc(s: Session, post: boolean, body: URLSearchParams): Out {
@@ -379,7 +446,7 @@ function submitDsc(s: Session, post: boolean, body: URLSearchParams): Out {
     if (validate([f], body, {}).errors.certificate) err = "Select the DSC certificate";
     else {
       s.arn = newArn(s);
-      return go("/registration/ack");
+      return go(afterSubmit(s));
     }
   }
   return page(s, "Submit with DSC", notice("Make sure emSigner is running and the DSC token is plugged in.") +
@@ -394,7 +461,7 @@ function submitEvc(s: Session, post: boolean, body: URLSearchParams): Out {
   if (post) {
     if ((body.get("evc") ?? "").trim() === SIM.otp) {
       s.arn = newArn(s);
-      return go("/registration/ack");
+      return go(afterSubmit(s));
     }
     err = "Invalid EVC. Please enter the correct EVC.";
   }
@@ -402,12 +469,55 @@ function submitEvc(s: Session, post: boolean, body: URLSearchParams): Out {
     form(otpHtml("evc", "EVC (OTP sent to the registered mobile)", err), button("Validate EVC")));
 }
 
+const SYNTHETIC = notice("SIMULATOR: synthetic stand-in page. The real portal does this step on its own site. Never enter real data.");
+
+/** Aadhaar authentication of the promoters and signatory after submit (docs/04 §6): an AADHAAR gate, the human's (R1). */
+function aadhaarAuth(s: Session, post: boolean, body: URLSearchParams): Out {
+  const guard = appGuard(s, "/registration/aadhaar");
+  if (guard) return guard;
+  let err: string | undefined;
+  if (post) {
+    if ((body.get("aadhaar_otp") ?? "").trim() === SIM.otp) {
+      s.aadhaar = true;
+      return go(afterSubmit(s));
+    }
+    err = "Invalid Aadhaar OTP. Please enter the correct OTP.";
+  }
+  return page(s, "Aadhaar Authentication", SYNTHETIC + notice("An OTP has been sent to the Aadhaar-linked mobile number of the authorized signatory.") +
+    form(otpHtml("aadhaar_otp", "Aadhaar OTP", err), button("Authenticate with Aadhaar")));
+}
+
+const GSK_CENTRES = ["GSK 1 - Synthetic Centre North", "GSK 2 - Synthetic Centre South"];
+const GSK_SLOTS = ["Morning (10:00 to 13:00)", "Afternoon (14:00 to 17:00)"];
+
+/** GST Suvidha Kendra appointment for the biometric visit (15 days, docs/04 §6): a GSK gate, the human's (R1). */
+function gskBook(s: Session, post: boolean, body: URLSearchParams): Out {
+  const guard = appGuard(s, "/registration/gsk");
+  if (guard) return guard;
+  const fields: Field[] = [
+    { name: "gsk_centre", label: "GST Suvidha Kendra (GSK)", kind: "select", required: true, options: GSK_CENTRES },
+    { name: "gsk_slot", label: "Appointment slot", kind: "select", required: true, options: GSK_SLOTS },
+  ];
+  let errors: Record<string, string> = {};
+  if (post) {
+    const r = validate(fields, body, {});
+    errors = r.errors;
+    if (!Object.keys(errors).length) {
+      s.gsk = true;
+      return go(afterSubmit(s));
+    }
+  }
+  return page(s, "Book GSK Appointment", SYNTHETIC + notice("Biometric authentication is needed. Visit the chosen GST Suvidha Kendra within 15 days of the application.") +
+    form(fieldsHtml(fields, {}, errors), button("Book GSK Appointment")));
+}
+
 function ack(s: Session): Out {
   const guard = appGuard(s, "/registration/ack");
   if (guard) return guard;
   if (!s.arn) return go("/registration/review");
   return page(s, "Acknowledgement", `<p>Your application has been submitted successfully.</p>
-<p>Application Reference Number (ARN): <strong>${esc(s.arn)}</strong></p><p>TRN: ${esc(s.trn!)}</p><p><a href="/logout">Logout</a></p>`);
+<p>Application Reference Number (ARN): <strong>${esc(s.arn)}</strong></p><p>TRN: ${esc(s.trn!)}</p>
+<p>GSK appointment booked. Visit the GST Suvidha Kendra within 15 days of the application.</p><p><a href="/logout">Logout</a></p>`);
 }
 
 /** One uploaded file of this session, for the review page links. */
@@ -439,13 +549,18 @@ async function route(s: Session, path: string, post: boolean, posted: Posted, q:
     case "/registration/submit": return submit(s, post, body);
     case "/registration/submit/dsc": return submitDsc(s, post, body);
     case "/registration/submit/evc": return submitEvc(s, post, body);
+    case "/registration/aadhaar": return aadhaarAuth(s, post, body);
+    case "/registration/gsk": return gskBook(s, post, body);
     case "/registration/ack": return ack(s);
     // Simulator controls for e2e/eval drivers: fresh session (drift via ?drift=), or a canary client pre-filled up to Part B.
     case "/sim/reset": return go("/");
     case "/sim/prefill": {
       const c = simClient(q.get("client") ?? "");
       if (!c) return notFound();
-      Object.assign(s, { data: prefillAll(c), files: new Map(), promoters: 1, saved: new Set(), trn: newTrn(), arn: undefined, authed: true, steps: 0, expired: false, captchaMid: false });
+      Object.assign(s, {
+        data: { ...prefillAll(c), applicant_type: c.applicant_type ?? "Taxpayer" }, files: new Map(), promoters: promoterCount(c), editing: 1, saved: new Set(),
+        trn: newTrn(), arn: undefined, aadhaar: false, gsk: false, authed: true, steps: 0, expired: false, captchaMid: false,
+      });
       return go("/registration/applications");
     }
   }

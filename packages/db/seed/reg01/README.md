@@ -7,20 +7,46 @@ GST › Registration sub-agent, then `approveAndSign` as the demo user (dev seed
 
 | File | Content |
 |---|---|
-| `recipe.json` | 60 steps: login (LOGIN, CAPTCHA, OTP gates), Part A, Part A OTP, TRN login (LOGIN, CAPTCHA, OTP gates), the 7 Part B tabs, review, SUBMIT gate, DSC / EVC gates, acknowledgement |
-| `fieldmap.json` | 13 binds (`client.<CanaryClient key>`): label, role, required, validator |
-| `gates.json` | 11 gates, one per recipe gate step |
+| `recipe.json` | 146 steps, 35 branches: login (LOGIN, CAPTCHA, OTP gates), Part A, Part A OTP, TRN login (LOGIN, CAPTCHA, OTP gates), the 7 Part B tabs with up to 3 promoter rows, review, SUBMIT gate (declaration + signing choice), DSC / EVC gates, AADHAAR gate, GSK gate, acknowledgement |
+| `fieldmap.json` | 74 binds (`client.<profile key>`; keys in `packages/shared/src/canary.ts` and `client-fields.ts`): label, role, required, validator |
+| `gates.json` | 13 gates, one per recipe gate step |
+
+A client's run goes through 87 (1 promoter), 105 (2) or 119 (3) of the steps. Code fills every field of
+Part A and Part B, clicks every Save & Continue, Add New and Proceed; the human does the gates only:
+login, captchas, OTPs, TRN, the declaration with Submit with DSC / EVC, signing, Aadhaar, GSK (R1, A-67).
+
+## Branches (`when`)
+
+A step listed in a branch runs only when its `when` holds for the run's client. Grammar (checked by `zRecipe`,
+evaluated by `activeSteps` / `evalWhen` in `packages/shared/src/skill-files.ts`): conditions joined by ` && `,
+each `<bind> in [<JSON strings>]` or `<bind> not in [<JSON strings>]`. A condition on a missing value is false
+(fail closed: the human sees the field). Used for:
+
+| What | `when` on |
+|---|---|
+| Promoter rows 2 and 3, Add New, the right Save & Continue | `client.promoter_count` |
+| DIN (directors) | `client.constitution` |
+| Radio buttons (composition, gender) and the activity check box: one CLICK step per option | the profile value (`client.promoter2.gender in ["Female"]`) |
+| DSC or EVC | `client.constitution` |
+
+## Promoter rows
+
+The promoter tab is the portal's shape: one entry form, saved rows listed above it with Edit / Delete.
+Row 1 is filled on the no-saved-rows page; **Add New** saves it and opens row 2 on the saved-rows page
+(a second signature; `expect.visible_label` "Promoter / Partner 2" proves the form moved on). Rows 2 and 3 use
+the same labels with `client.promoter<n>.*` binds. Up to `PROMOTER_SLOTS` = 3 rows.
 
 ## Page signatures
 
 `page` and `expect.next_page` hold the page signature that `@orchesh/snapshot` computes for the
-undrifted simulator page: `fnv64(url_path + sorted unique "role:label" of every control)`. They were
-worked out from the field lists in `apps/simulator/src/pages.ts`. If the simulator pages change,
-recompute them (or teach the skill again by demo on the simulator).
+undrifted simulator page: `fnv64(url_path + sorted unique "role:label" of every control)`.
 
-Check: with the simulator up, `pnpm --filter @orchesh/simulator run sigs` prints the signature of every
-page from the real snapshot code and fails if a `page`, `next_page`, target or fieldmap label here does
-not match (`apps/simulator/src/sigs.ts`). Last run 2026-11-21: all 21 match.
+Check: with the simulator up, `pnpm --filter @orchesh/simulator run sigs` walks every page state with the real
+snapshot code and fails if a `page`, `next_page`, target, `visible_label`, gate page, fieldmap label or bind here
+does not match (`apps/simulator/src/sigs.ts`). Then `pnpm --filter @orchesh/simulator run autofill` runs the
+recipe for all 20 canary clients with the real resolver (T2 rules, no AI) and a human at gates only
+(`apps/simulator/src/autofill.ts`). Both take `SIM_PORT`. Last run 2026-11-21: 25 page states match; 20 of 20
+clients reach the acknowledgement, every code act an exact label match.
 
 | Signature | Path |
 |---|---|
@@ -34,34 +60,46 @@ not match (`apps/simulator/src/sigs.ts`). Last run 2026-11-21: all 21 match.
 | `4b9d49268c19816c` | `/registration/trn/otp` |
 | `3a39b6cb9f78e3b5` | `/registration/applications` |
 | `11371cdade3763f8` | `/registration/partB/business` |
-| `ed0d739a7c7a6cca` | `/registration/partB/promoters` (1 promoter row) |
+| `ed0d739a7c7a6cca` | `/registration/partB/promoters` (no saved row) |
+| `61e4ca273e9ae137` | `/registration/partB/promoters` (1 or more saved rows) |
 | `67dd13e604cb0854` | `/registration/partB/signatory` |
 | `8ddfb74b4e321061` | `/registration/partB/place` |
 | `aaabf53e721583c3` | `/registration/partB/bank` |
 | `1cb47960d0200fec` | `/registration/partB/goods` |
-| `1f63ae95535097aa` | `/registration/partB/verification` |
-| `72b0d1b4fdcdc2c6` | `/registration/review` |
-| `7340add7736a41cc` | `/registration/submit` |
+| `d78754478f42ed63` | `/registration/partB/verification` |
+| `fe0f95f4a8fb9b12` | `/registration/review` |
+| `0bda054b2b23742d` | `/registration/submit` |
 | `44942e41c863c1ca` | `/registration/submit/dsc` |
 | `7969d851a2c11f2b` | `/registration/submit/evc` |
+| `3074f3890fbeab70` | `/registration/aadhaar` (synthetic) |
+| `a8b84a7af0f06ada` | `/registration/gsk` (synthetic) |
 | `60dd04cfe38efc5d` | `/registration/ack` |
+
+## New version for an existing user
+
+`pnpm --filter @orchesh/db run reseed-skill -- <user email>` writes these files as a new draft version of the
+user's GST › Registration skill (`writeSkillVersion`; nothing is written when that content hash exists) and adds
+the missing synthetic profile fields to the user's "... canary client <n>" clients. `--sign-dev` also approves and
+signs it on the user's behalf, for `e2e-…@example.invalid` test users only (local dev only, logged, A-82). The demo
+user and real users approve the draft in the UI (R8).
 
 ## Shortcuts
 
 JSON has no comments, so the recipe's shortcuts are listed here.
 
 ```
-// shortcut: promoter rows — the recipe covers Promoter / Partner 1 only (the recipe schema has no loop); "Add New" rows 2..10 are left to the human, and 2+ rows change the promoters page signature (watch mode, slider -1) — upgrade: a repeat construct in recipe.schema.json, or per-row steps p2..pN with per-person binds
-// shortcut: promoter and signatory personal fields (mobile, email, PAN, Aadhaar, address) bind to the business profile keys, as the simulator does — right for a proprietorship only — upgrade: per-person profile keys (client.promoter1.pan …) in CanaryClient and client_fields
-// shortcut: fields with no CanaryClient key are not recipe steps; the human fills them (I am a, names, father's name, date of birth, gender, designation, DIN, citizen, composition, dates, reason, proof-type selects, possession, activity, account type, HSN / SAC, declaration, verification name and designation, constitution proof upload); above suggest, Save & Continue then fails its expect and hands the step to the human — upgrade: add profile keys for them and bind the steps
-// shortcut: DSC vs EVC is in `branches`, but the outer loop does not evaluate `when`: it asks the signing gate whose page comes up and passes over the other branch's step (no run_steps row), so a signing gate done under the SUBMIT gate's "Your turn" is not logged as its own step — upgrade: the loop skips branch steps whose `when` is false
-// shortcut: no Aadhaar authentication / GSK appointment step (docs/04 §6), because the simulator has none — upgrade: AADHAAR and GSK gate steps after submit when the simulator gets those pages
+// shortcut: 3 promoter rows (PROMOTER_SLOTS); rows 4..10 are added by the human — upgrade: more slots, or a repeat construct in recipe.schema.json
+// shortcut: radio buttons and the activity check box are one `when`-branched CLICK step per option, because the executor's SELECT takes a native <select> only — upgrade: SELECT by bind on a radio group / check box list in the executor
+// shortcut: one business activity per profile (`client.place.activity`); more boxes are ticked by the human — upgrade: a list value and an `includes` condition
+// shortcut: every person's photograph uploads `docs.photo` — upgrade: per-person document keys (docs.promoter2_photo …)
+// shortcut: goods only (`client.goods.hsn`); SAC codes for services are left to the human — upgrade: `client.goods.sac` with a `when`
+// shortcut: optional fields are not bound (middle name, citizen, also signatory, primary signatory, premises, floor, landmark, office phone, constitution proof)
+// shortcut: the simulator always asks Aadhaar authentication and then a GSK appointment (the portal asks GSK only when biometric verification is needed) — upgrade: a profile flag and a `when` on gsk.book
 ```
 
 Near text: the recipe schema's `target` holds only role + label variants, so the section a field sits in
-("in Promoter / Partner 1", "of principal place") is in the step `intent`. The T2 resolver still scores the
-label variants against nearby text on the page.
+("in Promoter / Partner 1", "of principal place") is in the step `intent`.
 
-Gates: on pages where a gate is the last thing before the page's button (login, captcha, OTP, TRN), the
+Gates: on pages where a gate is the last thing before the page's button (login, captcha, OTP, TRN, submit), the
 gate step tells the human to press that button too, so code never clicks a submit button next to a
 gate the human just did (R1).

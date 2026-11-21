@@ -29,12 +29,49 @@ const ATTRS = [
 ] as const;
 /** Nodes whose children or text are the field value. */
 const VALUE_TAGS = new Set(["input", "textarea", "select"]);
+/** ARIA widgets whose text is the field value (custom dropdowns, rich text boxes). Their options are read apart. */
+const VALUE_ROLES = new Set(["textbox", "searchbox", "combobox", "listbox"]);
+const roleAttr = (n: DomLike) => (n.getAttribute?.("role") ?? "").trim().split(/\s+/)[0] ?? "";
 
-/** Text of a node, skipping any nested field (a wrapping <label> must not leak a textarea/select). */
+/** Text of a node, skipping any nested field (a wrapping <label> must not leak a textarea/select or an ARIA widget's value). */
 function safeText(n: DomLike): string {
   if (n.nodeType === TEXT) return n.nodeValue ?? "";
-  if (n.nodeType !== ELEMENT || VALUE_TAGS.has((n.tagName ?? "").toLowerCase()) || n.isContentEditable) return "";
+  if (n.nodeType !== ELEMENT || VALUE_TAGS.has((n.tagName ?? "").toLowerCase()) || n.isContentEditable || VALUE_ROLES.has(roleAttr(n))) return "";
   return Array.from(n.childNodes, safeText).join(" ");
+}
+
+const kids = (n: DomLike) => [...Array.from(n.childNodes), ...Array.from(n.shadowRoot?.childNodes ?? [])];
+const squash = (s: string) => s.replace(/[\s\u200b]+/g, " ").trim();
+
+/** `role=option` elements under `n` (an ARIA listbox is often a popup elsewhere in the page: see ariaOptions). */
+function optionEls(n: DomLike, out: DomLike[] = []): DomLike[] {
+  for (const c of kids(n)) {
+    if (c.nodeType !== ELEMENT) continue;
+    if (roleAttr(c) === "option") out.push(c);
+    else optionEls(c, out);
+  }
+  return out;
+}
+const optionText = (o: DomLike) => squash(o.getAttribute?.("aria-label") || safeText(o));
+
+/** Options of an ARIA combobox / listbox: its own, plus those of the listbox it names (aria-controls / aria-owns). Static texts (V4). */
+function ariaOptions(el: DomLike): DomLike[] {
+  const ids = [el.getAttribute?.("aria-controls"), el.getAttribute?.("aria-owns")].join(" ").split(/\s+/).filter(Boolean);
+  const out = optionEls(el);
+  for (const id of ids) {
+    const t = el.ownerDocument?.getElementById(id);
+    if (t) optionEls(t, out);
+  }
+  return out;
+}
+
+/** Shown text of an ARIA combobox / textbox (the chosen option or the typed text), without its popup options. */
+function shownText(n: DomLike): string {
+  if (n.nodeType === TEXT) return n.nodeValue ?? "";
+  if (n.nodeType !== ELEMENT || VALUE_TAGS.has((n.tagName ?? "").toLowerCase())) return "";
+  const r = roleAttr(n);
+  if (r === "listbox" || r === "option") return "";
+  return kids(n).map(shownText).join(" ");
 }
 
 function labelOf(el: DomLike, tag: string): string | undefined {
@@ -74,23 +111,37 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean): SnapN
     const v = el.getAttribute?.(a);
     if (v != null) attrs[a] = v;
   }
-  const valueBearing = VALUE_TAGS.has(tag) || el.isContentEditable === true;
+  const role = roleAttr(el);
+  // An ARIA widget (not a native field) whose text is its value: no text, no children; options and "filled?" only.
+  const aria = !VALUE_TAGS.has(tag) && el.isContentEditable !== true && VALUE_ROLES.has(role);
+  const valueBearing = VALUE_TAGS.has(tag) || el.isContentEditable === true || aria;
   let text = "";
   const children: SnapNode<DomLike>[] = [];
   if (!valueBearing) {
-    const kids = [...Array.from(el.childNodes), ...Array.from(el.shadowRoot?.childNodes ?? [])];
-    for (const c of kids) {
+    for (const c of kids(el)) {
       if (c.nodeType === TEXT) text += ` ${c.nodeValue ?? ""}`;
       else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden));
     }
   }
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label: labelOf(el, tag), hidden: isHidden?.(el) };
   if (valueBearing || tag === "button") node.disabled = el.disabled === true;
-  if (valueBearing) node.filled = isFilled(el, tag);
+  if (valueBearing && !aria) node.filled = isFilled(el, tag);
   if (tag === "select" && el.options) {
     node.options = Array.from(el.options, (o) => o.text);
     const i = el.selectedIndex ?? -1;
     if (node.filled && i >= 0) node.selected = el.options[i]?.text;
+  } else if (role === "combobox" || role === "listbox") {
+    const opts = ariaOptions(el);
+    if (opts.length > 0) { node.options = opts.map(optionText); node.ariaOptions = true; }
+    if (aria) {
+      // listbox: the option marked selected; combobox: the text it shows. Shown only when static (V4, in snapshot()).
+      const chosen = role === "listbox" ? opts.find((o) => o.getAttribute?.("aria-selected") === "true") : undefined;
+      const shown = squash(role === "listbox" ? (chosen ? optionText(chosen) : "") : shownText(el));
+      node.filled = shown.length > 0;
+      if (shown) node.selected = shown;
+    }
+  } else if (aria) {
+    node.filled = squash(shownText(el)).length > 0; // ARIA textbox / searchbox
   }
   return node;
 }

@@ -1,5 +1,6 @@
 // Side panel. Pairing state (B5.2), allowed sites, "Your turn" with Continue / Pause / Stop (B5.5), the evidence
-// screenshot state (B5.6), and the Prepare + check field sheet with Copy buttons and state ticks (B5.7).
+// screenshot state (B5.6), the Prepare + check field sheet with Copy buttons and state ticks (B5.7), and the Teach
+// recording state with its Stop button (B5.8).
 // Reads the device state from chrome.storage.session (never shows the token); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, PAIR_PAGE } from "./config.ts";
@@ -17,6 +18,7 @@ import {
   zPanelReply,
 } from "./messages.ts";
 import { SHEET_STATE_KEY, copyValue, fetchSheet, getSheetState } from "./prepare.ts";
+import { type TeachView, getTeach } from "./teach-ui.ts";
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -53,6 +55,12 @@ const sheetSection = byId<HTMLElement>("sheet");
 const sheetProgress = byId<HTMLParagraphElement>("sheet-progress");
 const sheetLive = byId<HTMLParagraphElement>("sheet-live");
 const sheetFields = byId<HTMLDivElement>("sheet-fields");
+const teachSection = byId<HTMLElement>("teach");
+const teachHeading = byId<HTMLHeadingElement>("teach-h");
+const teachState = byId<HTMLParagraphElement>("teach-state");
+const teachCount = byId<HTMLParagraphElement>("teach-count");
+const teachStop = byId<HTMLButtonElement>("teach-stop");
+const teachLive = byId<HTMLParagraphElement>("teach-live");
 byId<HTMLAnchorElement>("app-link").href = APP_ORIGIN;
 
 type Tone = "ok" | "needs" | "error" | "dim";
@@ -150,8 +158,19 @@ const GATE_COPY: Record<GateKind, { word: string; text: string }> = {
   [G.MISSING_DATA]: { word: "Missing data", text: "A value is missing or not valid. Enter it on the page or add it to the client profile." },
   [G.PORTAL_DOWN]: { word: "Portal down", text: "The portal is not responding. Wait until it works again, then press Continue." },
 };
+// A hand-over at a guarded control (A-67): the page shows no gate, but the next act is the human's.
+const GUARD_COPY: Record<NonNullable<GateView["guard"]>, { word: string; text: string }> = {
+  declaration: {
+    word: "Declaration",
+    text: "Read the declaration on the page and tick it yourself, then press the page's save or continue button. Orchesh never ticks a declaration.",
+  },
+  nav: {
+    word: "Open the next page",
+    text: "Click the link or tab on the page that opens the next step (for example the submit, signing or payment page) yourself. Orchesh never opens it for you.",
+  },
+};
 
-let shownGate: GateKind | undefined;
+let shownGate: string | undefined;
 
 function renderGate(g: GateView | undefined, s: Session): void {
   if (!g || !s.runId) {
@@ -160,13 +179,13 @@ function renderGate(g: GateView | undefined, s: Session): void {
     shownGate = undefined;
     return;
   }
-  const copy = GATE_COPY[g.kind];
+  const copy = g.guard ? GUARD_COPY[g.guard] : GATE_COPY[g.kind];
   turnKind.replaceChildren(badge("needs", g.paused ? `${copy.word}: paused` : `${copy.word}: needs you`));
   turnText.textContent = copy.text;
   pauseButton.disabled = g.paused;
   turn.hidden = false;
-  if (shownGate === g.kind) return;
-  shownGate = g.kind;
+  if (shownGate === `${g.kind}|${g.guard ?? ""}`) return;
+  shownGate = `${g.kind}|${g.guard ?? ""}`;
   turnHeading.focus();
   say("needs", `Your turn: ${copy.word}. ${copy.text}`, turnLive);
 }
@@ -318,13 +337,20 @@ function buildSheet(): void {
 function renderTicks(state: SheetState): void {
   if (!sheet?.fields) return;
   let filled = 0;
+  let here = 0;
   for (const [bind, el] of ticks) {
     const st = state[bind];
+    if (st) here += 1;
     if (st === F.filled) filled += 1;
     const t = st ? TICK[st] : { tone: "dim" as const, word: "Not on this page" };
     el.replaceChildren(badge(t.tone, t.word));
   }
-  sheetProgress.textContent = `${filled} of ${ticks.size} fields filled.`;
+  // The states come from the portal page in front only: count this page's fields, not the whole run.
+  const rest = ticks.size - here;
+  const other = rest === 0 ? "" : ` ${rest} other ${rest === 1 ? "field is" : "fields are"} not on this page.`;
+  sheetProgress.textContent = here === 0
+    ? `None of the ${ticks.size} fields is on this page.`
+    : `On this page: ${filled} of ${here} ${here === 1 ? "field" : "fields"} filled.${other}`;
 }
 
 /** Fetch the sheet once per run. A failed fetch is retried on the next storage change or panel open. */
@@ -346,6 +372,36 @@ async function loadSheet(s: Session): Promise<void> {
   buildSheet();
   renderTicks(await getSheetState());
 }
+
+// Teach (B5.8): the app starts a recording; the user stops it here or in the app. No event content is shown.
+let shownTeach: TeachView["state"] | undefined;
+
+function renderTeach(v: TeachView | undefined): void {
+  if (!v) {
+    if (teachSection.contains(document.activeElement)) runHeading.focus();
+    teachSection.hidden = true;
+    shownTeach = undefined;
+    return;
+  }
+  say(v.state === "recording" ? "needs" : "dim", v.state === "recording" ? "Recording your steps" : "Saving the recording…", teachState);
+  teachCount.textContent = `${v.events} ${v.events === 1 ? "step" : "steps"} recorded so far.`;
+  teachStop.disabled = v.state !== "recording";
+  teachSection.hidden = false;
+  if (shownTeach === v.state) return;
+  if (shownTeach === undefined) teachHeading.focus();
+  shownTeach = v.state;
+}
+
+teachStop.addEventListener("click", () => {
+  teachStop.disabled = true;
+  say("dim", "Stopping the recording…", teachLive);
+  void ask({ t: "stop" }).then((reply) => {
+    // On success the section closes (the worker removes its state); the result is announced in the Run section.
+    if (reply.ok) say("ok", "Recording stopped and sent to Orchesh. Go back to the app to check the steps.", turnLive);
+    else say("error", "The recording could not be sent to Orchesh. Start Teach again in the app.", turnLive);
+    runHeading.focus();
+  });
+});
 
 const PAIR_ERROR: Record<Exclude<PanelReply, { ok: true }>["error"], string> = {
   bad_code: "That code did not work. A code works once and expires; get a new one from the pairing page.",
@@ -403,11 +459,12 @@ document.addEventListener("pointerdown", activity);
 document.addEventListener("keydown", activity);
 
 chrome.storage.session.onChanged.addListener((changes) => {
-  void Promise.all([getSession(), getGate(), getEvidence()]).then(([s, g, e]) => {
+  void Promise.all([getSession(), getGate(), getEvidence(), getTeach()]).then(([s, g, e, t]) => {
     renderDevice(s);
     renderRun(s);
     renderGate(g, s);
     renderEvidence(e, s);
+    renderTeach(s.device ? t : undefined);
     void loadSheet(s);
     if (changes[SHEET_STATE_KEY]) void getSheetState().then(renderTicks);
     if (!changes.device) return;
@@ -419,12 +476,13 @@ chrome.permissions.onRemoved.addListener(() => void render());
 // A grant given outside this panel (Chrome's own Site access setting) shows here too.
 chrome.permissions.onAdded.addListener(() => void render(false));
 
-void Promise.all([getSession(), getGate(), getEvidence(), chrome.commands.getAll().catch(() => [])]).then(([s, g, e, commands]) => {
+void Promise.all([getSession(), getGate(), getEvidence(), getTeach(), chrome.commands.getAll().catch(() => [])]).then(([s, g, e, t, commands]) => {
   shortcut = commands.find((c) => c.name === "_execute_action")?.shortcut ?? "";
   renderDevice(s);
   renderRun(s);
   renderGate(g, s);
   renderEvidence(e, s);
+  renderTeach(s.device ? t : undefined);
   void loadSheet(s);
   void render();
 });

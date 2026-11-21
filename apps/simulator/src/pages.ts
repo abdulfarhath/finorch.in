@@ -2,7 +2,7 @@
 // copied from the live portal. Labels follow the public REG-01 wording; values are never logged.
 // Markup speaks the snapshot's language: <label for>, aria-invalid on bad fields, inline
 // `field_error error-msg` + role="alert" error text, gate words on gate controls.
-import { type CanaryClient, zEmail, zIfsc, zMobile, zPan, zPin } from "@orchesh/shared";
+import { type CanaryClient, type PersonKey, PROMOTER_SLOTS, zEmail, zIfsc, zMobile, zPan, zPin } from "@orchesh/shared";
 
 /** Fixed synthetic gate inputs (docs/08 §2: fixed captcha image, fixed OTP code). Not secrets. */
 export const SIM = {
@@ -29,8 +29,11 @@ export interface Field {
   maxKb?: number;
   jpegOnly?: boolean;
   /** Profile key the field takes (`client.<bind>`); used by clients.ts pre-fill and eval cases. */
-  bind?: Exclude<keyof CanaryClient, "ref">;
+  bind?: ProfileKey;
+  /** Promoter row fields: the per-person profile key; row n binds `promoter<n>.<person>` (promoterRows). */
+  person?: PersonKey;
 }
+export type ProfileKey = Exclude<keyof CanaryClient, "ref">;
 
 const req = (name: string, label: string, more: Partial<Field> = {}): Field => ({ name, label, required: true, ...more });
 const opt = (name: string, label: string, more: Partial<Field> = {}): Field => ({ name, label, ...more });
@@ -97,6 +100,7 @@ export const PART_A: readonly Field[] = [
   req("applicant_type", "I am a", {
     kind: "select",
     options: ["Taxpayer", "Tax Deductor", "Tax Collector (e-Commerce)", "GST Practitioner", "Non Resident Taxable Person", "Others"],
+    bind: "applicant_type",
   }),
   req("state", "State / UT", { kind: "select", options: STATE_NAMES, bind: "address.state" }),
   req("district", "District", { bind: "address.city", districtsOf: "state" }),
@@ -110,30 +114,32 @@ export const LOGIN: readonly Field[] = [req("username", "Username"), req("passwo
 
 /** One promoter / partner row; field names get the `p<i>_` prefix (promoterRows). */
 const PROMOTER: readonly Field[] = [
-  req("first_name", "First Name"),
+  req("first_name", "First Name", { person: "first_name" }),
   opt("middle_name", "Middle Name"),
-  req("last_name", "Last Name"),
-  req("father_first_name", "Name of Father - First Name"),
-  req("dob", "Date of Birth", DATE),
-  req("mobile", "Mobile Number", { ...MOBILE, bind: "mobile" }),
-  req("email", "Email Address", { ...EMAIL, bind: "email" }),
-  req("gender", "Gender", { kind: "radio", options: GENDER }),
-  req("designation", "Designation / Status"),
-  opt("din", "Director Identification Number (DIN)", { valid: re(/^\d{8}$/), msg: "Enter a valid 8-digit DIN" }),
+  req("last_name", "Last Name", { person: "last_name" }),
+  req("father_first_name", "Name of Father - First Name", { person: "father_first_name" }),
+  req("dob", "Date of Birth", { ...DATE, person: "dob" }),
+  req("mobile", "Mobile Number", { ...MOBILE, person: "mobile" }),
+  req("email", "Email Address", { ...EMAIL, person: "email" }),
+  req("gender", "Gender", { kind: "radio", options: GENDER, person: "gender" }),
+  req("designation", "Designation / Status", { person: "designation" }),
+  opt("din", "Director Identification Number (DIN)", { valid: re(/^\d{8}$/), msg: "Enter a valid 8-digit DIN", person: "din" }),
   opt("citizen", "Are you a citizen of India?", { kind: "checkbox" }),
-  req("pan", "Permanent Account Number (PAN)", { ...PAN, bind: "pan" }),
-  opt("aadhaar", "Aadhaar Number", { ...AADHAAR, bind: "aadhaar" }),
-  req("building", "Building No. / Flat No.", { bind: "address.line1" }),
-  req("city", "City / Town / Locality / Village", { bind: "address.city" }),
-  req("state", "State", { kind: "select", options: STATE_NAMES, bind: "address.state" }),
-  req("pin", "PIN Code", { ...PIN, bind: "address.pin" }),
+  req("pan", "Permanent Account Number (PAN)", { ...PAN, person: "pan" }),
+  opt("aadhaar", "Aadhaar Number", { ...AADHAAR, person: "aadhaar" }),
+  req("building", "Building No. / Flat No.", { person: "address.line1" }),
+  req("city", "City / Town / Locality / Village", { person: "address.city" }),
+  req("state", "State", { kind: "select", options: STATE_NAMES, person: "address.state" }),
+  req("pin", "PIN Code", { ...PIN, person: "address.pin" }),
   req("photo", "Photograph", PHOTO),
   opt("also_signatory", "Also Authorized Signatory", { kind: "checkbox" }),
 ];
 export const PROMOTER_BASE = PROMOTER.map((f) => f.name);
 export const MAX_PROMOTERS = 10;
-export const promoterRows = (count: number): Field[][] =>
-  Array.from({ length: count }, (_, i) => PROMOTER.map((f) => ({ ...f, name: `p${i + 1}_${f.name}` })));
+/** The fields of promoter row `n` (1-based): `p<n>_` names, `promoter<n>.<person>` binds within the profile slots. */
+export const promoterRow = (n: number): Field[] =>
+  PROMOTER.map(({ person, ...f }) => ({ ...f, name: `p${n}_${f.name}`, ...(person && n <= PROMOTER_SLOTS ? { bind: `promoter${n}.${person}` as ProfileKey } : {}) }));
+export const promoterRows = (count: number): Field[][] => Array.from({ length: count }, (_, i) => promoterRow(i + 1));
 
 export type TabId = "business" | "promoters" | "signatory" | "place" | "bank" | "goods" | "verification";
 export interface Tab {
@@ -153,39 +159,41 @@ export const TABS: readonly Tab[] = [
       opt("trade_name", "Trade Name", { bind: "trade_name" }),
       req("constitution", "Constitution of Business", { kind: "select", options: CONSTITUTIONS, bind: "constitution" }),
       req("b_district", "District", { bind: "address.city", districtsOf: "state" }),
-      req("composition", "Option for Composition", { kind: "radio", options: ["Yes", "No"] }),
-      req("commencement", "Date of commencement of Business", DATE),
-      req("liability_date", "Date on which liability to register arises", DATE),
+      req("composition", "Option for Composition", { kind: "radio", options: ["Yes", "No"], bind: "business.composition" }),
+      req("commencement", "Date of commencement of Business", { ...DATE, bind: "business.commencement" }),
+      req("liability_date", "Date on which liability to register arises", { ...DATE, bind: "business.liability_date" }),
       req("reason", "Reason to obtain registration", {
         kind: "select",
         options: [
           "Voluntary Basis", "Crossing the Threshold", "Inter-State supply", "Liability to pay as recipient of goods or services",
           "Supplies on behalf of other taxable Person", "Selling through e-Commerce portal", "Others",
         ],
+        bind: "business.reason",
       }),
       opt("constitution_proof", "Proof of Constitution of Business", { kind: "file", hint: "Partnership deed / Registration certificate (PDF or JPEG)" }),
     ],
   },
-  { id: "promoters", title: "Promoter / Partners", fields: [] },
+  { id: "promoters", title: "Promoter / Partners", fields: [] }, // one entry form + the saved rows (server.ts)
   {
     id: "signatory",
     title: "Authorized Signatory",
     fields: [
       opt("as_primary", "Primary Authorized Signatory", { kind: "checkbox" }),
-      req("as_first_name", "First Name"),
+      req("as_first_name", "First Name", { bind: "signatory.first_name" }),
       opt("as_middle_name", "Middle Name"),
-      req("as_last_name", "Last Name"),
-      req("as_father_first_name", "Name of Father - First Name"),
-      req("as_dob", "Date of Birth", DATE),
-      req("as_mobile", "Mobile Number", { ...MOBILE, bind: "mobile" }),
-      req("as_email", "Email Address", { ...EMAIL, bind: "email" }),
-      req("as_gender", "Gender", { kind: "radio", options: GENDER }),
-      req("as_designation", "Designation / Status"),
-      req("as_pan", "Permanent Account Number (PAN)", { ...PAN, bind: "pan" }),
-      opt("as_aadhaar", "Aadhaar Number", { ...AADHAAR, bind: "aadhaar" }),
+      req("as_last_name", "Last Name", { bind: "signatory.last_name" }),
+      req("as_father_first_name", "Name of Father - First Name", { bind: "signatory.father_first_name" }),
+      req("as_dob", "Date of Birth", { ...DATE, bind: "signatory.dob" }),
+      req("as_mobile", "Mobile Number", { ...MOBILE, bind: "signatory.mobile" }),
+      req("as_email", "Email Address", { ...EMAIL, bind: "signatory.email" }),
+      req("as_gender", "Gender", { kind: "radio", options: GENDER, bind: "signatory.gender" }),
+      req("as_designation", "Designation / Status", { bind: "signatory.designation" }),
+      req("as_pan", "Permanent Account Number (PAN)", { ...PAN, bind: "signatory.pan" }),
+      opt("as_aadhaar", "Aadhaar Number", { ...AADHAAR, bind: "signatory.aadhaar" }),
       req("as_proof_type", "Proof of details of Authorized Signatory", {
         kind: "select",
         options: ["Letter of Authorisation", "Copy of resolution passed by BoD / Managing Committee"],
+        bind: "signatory.proof_type",
       }),
       req("as_proof", "Upload Proof of Authorized Signatory", DOC),
       req("as_photo", "Photograph", PHOTO),
@@ -210,10 +218,12 @@ export const TABS: readonly Tab[] = [
       req("pp_possession", "Nature of possession of premises", {
         kind: "select",
         options: ["Own", "Leased", "Rented", "Consent", "Shared", "Others"],
+        bind: "place.possession",
       }),
       req("pp_proof_type", "Proof of Principal Place of Business", {
         kind: "select",
         options: ["Electricity Bill", "Legal Ownership Document", "Municipal Khata Copy", "Property Tax Receipt", "Rent / Lease Agreement", "Consent Letter"],
+        bind: "place.proof_type",
       }),
       req("pp_proof", "Upload Proof of Principal Place of Business", DOC),
       req("pp_activity", "Nature of Business Activity being carried out at above mentioned premises", {
@@ -223,6 +233,7 @@ export const TABS: readonly Tab[] = [
           "Leasing Business", "Office / Sale Office", "Recipient of Goods or Services", "Retail Business",
           "Warehouse / Depot", "Wholesale Business", "Works Contract", "Others",
         ],
+        bind: "place.activity", // one activity per profile; the recipe ticks its box (`when` branch per option)
       }),
     ],
   },
@@ -234,11 +245,13 @@ export const TABS: readonly Tab[] = [
       req("bank_type", "Type of Account", {
         kind: "select",
         options: ["Savings", "Current", "Cash Credit", "Overdraft", "Non Resident External (NRE)", "Others"],
+        bind: "bank.type",
       }),
       req("bank_ifsc", "IFSC", { valid: ok(zIfsc), msg: "Enter a valid IFSC (11 characters)", bind: "bank.ifsc" }),
       req("bank_proof_type", "Proof of details of Bank Account", {
         kind: "select",
         options: ["Bank Passbook (first page)", "Bank Statement", "Cancelled Cheque"],
+        bind: "bank.proof_type",
       }),
       req("bank_proof", "Upload Proof of Bank Account", DOC),
     ],
@@ -247,7 +260,7 @@ export const TABS: readonly Tab[] = [
     id: "goods",
     title: "Goods and Services",
     fields: [
-      opt("hsn", "HSN Code (Goods)", { valid: re(/^\d{4,8}$/), msg: "Enter a valid HSN Code (4 to 8 digits)", hint: "Search HSN Chapter by Name or Code" }),
+      opt("hsn", "HSN Code (Goods)", { valid: re(/^\d{4,8}$/), msg: "Enter a valid HSN Code (4 to 8 digits)", hint: "Search HSN Chapter by Name or Code", bind: "goods.hsn" }),
       opt("sac", "SAC Code (Services)", { valid: re(/^99\d{4}$/), msg: "Enter a valid SAC Code (6 digits, starts with 99)" }),
     ],
     check: (v): Record<string, string> => (v.hsn || v.sac ? {} : { hsn: "Enter at least one HSN or SAC code" }),
@@ -255,14 +268,21 @@ export const TABS: readonly Tab[] = [
   {
     id: "verification",
     title: "Verification",
+    // The declaration is on the submit page, beside the signing buttons, as on the portal's last step (R1: human).
     fields: [
-      req("declaration", "I hereby solemnly affirm and declare that the information given herein above is true and correct to the best of my knowledge and belief and nothing has been concealed therefrom.", { kind: "checkbox" }),
-      req("ver_signatory", "Name of Authorized Signatory"),
+      req("ver_signatory", "Name of Authorized Signatory", { bind: "signatory.full_name" }),
       req("ver_place", "Place", { bind: "address.city" }),
-      req("ver_designation", "Designation / Status"),
+      req("ver_designation", "Designation / Status", { bind: "signatory.designation" }),
     ],
   },
 ];
+
+/** Declaration on the submit page: ticked by the human only, with the signing choice (R1, A-67). */
+export const DECLARATION: Field = req(
+  "declaration",
+  "I hereby solemnly affirm and declare that the information given herein above is true and correct to the best of my knowledge and belief and nothing has been concealed therefrom.",
+  { kind: "checkbox" },
+);
 
 /** One uploaded file, held in memory for the session (never written to disk). */
 export interface Upload { name: string; type: "application/pdf" | "image/jpeg"; bytes: Buffer }

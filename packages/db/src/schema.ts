@@ -57,6 +57,27 @@ const approval = () => ({
   approvedAt: ts("approved_at"),
 });
 
+/**
+ * Outer-loop memory that must survive an app restart (engine/loop.ts): pauses already taken, the step the loop
+ * looked at last, the off-page wait count. Step ids and page signatures only, never values.
+ */
+export interface RunLoopState {
+  /** fill_all_review: SUBMIT steps whose review stop was taken. */
+  reviewed?: string[];
+  /** fill_pause_page: steps whose end-of-page pause was taken. */
+  pagePaused?: string[];
+  /** New page signatures already paused on (portal release, docs/04 §3). */
+  watched?: string[];
+  /** Step the loop looked at last. */
+  current?: string;
+  /** Autofill: polls spent waiting for this step's page. */
+  offPage?: { stepId: string; polls: number };
+  /** Step whose act was sent and has no step row yet: after a restart the act may have run, so it is never sent again. */
+  inFlight?: string;
+  /** Model requests the step has used (R4: the cap of 3 holds across pauses, reconnects and restarts). */
+  turns?: { stepId: string; n: number };
+}
+
 export interface UserSettings {
   monthlyTokenLimit: number;
   alertPct: number;
@@ -279,6 +300,7 @@ export const runs = pgTable("runs", {
   endedAt: ts("ended_at"),
   tokensTotal: integer("tokens_total").notNull().default(0),
   activeHumanS: integer("active_human_s").notNull().default(0),
+  loopState: jsonb("loop_state").$type<RunLoopState>().notNull().default({}), // engine/loop.ts, written with each pause
 }, (t) => [
   // One active run per task: a double start cannot create two runs on one portal session.
   uniqueIndex("runs_one_active_per_task").on(t.taskId)
@@ -296,6 +318,7 @@ export const runSteps = pgTable("run_steps", {
   failureClass: text("failure_class"),
   ms: integer("ms"),
   aiTurns: integer("ai_turns").notNull().default(0),
+  position: integer("position"), // index of step_id in the run's recipe: the run page lists steps in recipe order
 }, (t) => [unique().on(t.runId, t.stepId)]); // recordStep is idempotent on (run_id, step_id)
 
 export const gateEvents = pgTable("gate_events", {
@@ -381,6 +404,15 @@ export const blobDeletes = pgTable("blob_deletes", {
   key: text("key").notNull().unique(),
 });
 
+/**
+ * Run WebSocket JWTs already used (docs/11 T3: one use). delete_after = the token's exp + 60 s (clock skew); rows are removed on the
+ * next insert and by the retention job. Jobs role only (migration 0007).
+ */
+export const runJwtUses = pgTable("run_jwt_uses", {
+  ...base("security_logs"),
+  jti: uuid("jti").notNull().unique(),
+});
+
 // ── Resolver cache (per user, structure only) ──────────────────────────────
 
 export const resolverCache = pgTable("resolver_cache", {
@@ -404,6 +436,25 @@ export const pageSignatures = pgTable("page_signatures", {
   lastSeen: ts("last_seen").notNull().defaultNow(),
   clientCount: integer("client_count").notNull().default(1),
 });
+
+/** Clients seen per page signature (page_signatures.client_count counts each once). Jobs role only (0007). */
+export const pageClients = pgTable("page_clients", {
+  ...base("eval_data"),
+  sig: text("sig").notNull(),
+  clientId: uuid("client_id").notNull(), // no FK: a counter, not client data
+}, (t) => [unique().on(t.sig, t.clientId)]);
+
+/**
+ * Free-text hashes not static yet, per page signature and client (docs/03 V2: static once 2 clients saw it).
+ * `hash` is an HMAC of the snapshot's text hash (engine/pages.ts), so a stored row cannot be matched against a guessed
+ * value without the server key. Jobs role only (0007); expires after 90 days unless promoted first.
+ */
+export const pageTextHashes = pgTable("page_text_hashes", {
+  ...base("eval_data"),
+  sig: text("sig").notNull(),
+  hash: text("hash").notNull(),
+  clientId: uuid("client_id").notNull(),
+}, (t) => [unique().on(t.sig, t.hash, t.clientId)]);
 
 export const evalCases = pgTable("eval_cases", {
   ...base("eval_data"),

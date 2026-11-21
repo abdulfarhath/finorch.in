@@ -10,13 +10,14 @@ export const SIM_CLIENTS: readonly CanaryClient[] = [...CANARY_CLIENTS, ...CANAR
 
 export const simClient = (ref: string): CanaryClient | undefined => SIM_CLIENTS.find((c) => c.ref === ref);
 
-/** Form values for the fields that carry a bind. Fields without a bind stay empty. */
+/** Form values for the fields that carry a bind the client has a value for. Other fields stay empty. */
 export const prefill = (client: CanaryClient, fields: readonly Field[]): Record<string, string> =>
-  Object.fromEntries(fields.filter((f) => f.bind).map((f) => [f.name, client[f.bind!]]));
+  Object.fromEntries(fields.flatMap((f) => (f.bind && client[f.bind] !== undefined ? [[f.name, client[f.bind]!]] : [])));
 
-/** Part A + every Part B tab (one promoter row) pre-filled from one canary client. */
-export const prefillAll = (client: CanaryClient): Record<string, string> => ({
-  applicant_type: "Taxpayer",
-  ...prefill(client, [...PART_A, ...TABS.flatMap((t) => t.fields), ...promoterRows(1).flat()]),
-});
+/** Promoter rows of a client profile (at least 1). */
+export const promoterCount = (client: CanaryClient) => Math.max(1, Number(client.promoter_count ?? 1));
+
+/** Part A + every Part B tab (all of the client's promoter rows) pre-filled from one canary client. */
+export const prefillAll = (client: CanaryClient): Record<string, string> =>
+  prefill(client, [...PART_A, ...TABS.flatMap((t) => t.fields), ...promoterRows(promoterCount(client)).flat()]);
 

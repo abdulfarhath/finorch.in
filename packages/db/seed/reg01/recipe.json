@@ -39,6 +39,24 @@
       "idempotent": true
     },
     {
+      "id": "partA.applicant_type",
+      "intent": "choose I am a (applicant type)",
+      "page": "b849b857e027e47c",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "I am a"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.applicant_type",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
       "id": "partA.state",
       "intent": "choose State / UT",
       "page": "b849b857e027e47c",
@@ -153,7 +171,7 @@
     },
     {
       "id": "partA.captcha",
-      "intent": "human: pick 'I am a', type the captcha, then press Proceed",
+      "intent": "human: type the captcha, then press Proceed",
       "page": "b849b857e027e47c",
       "gate": "CAPTCHA"
     },
@@ -269,6 +287,94 @@
       "idempotent": true
     },
     {
+      "id": "business.composition.yes",
+      "intent": "option for composition: Yes",
+      "page": "11371cdade3763f8",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Yes"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "business.composition.no",
+      "intent": "option for composition: No",
+      "page": "11371cdade3763f8",
+      "target": {
+        "role": "radio",
+        "label": [
+          "No"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "business.commencement",
+      "intent": "fill date of commencement of business",
+      "page": "11371cdade3763f8",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Date of commencement of Business"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.business.commencement",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "business.liability_date",
+      "intent": "fill date on which liability to register arises",
+      "page": "11371cdade3763f8",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Date on which liability to register arises"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.business.liability_date",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "business.reason",
+      "intent": "choose reason to obtain registration",
+      "page": "11371cdade3763f8",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "Reason to obtain registration"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.business.reason",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
       "id": "business.save",
       "intent": "save business tab and continue",
       "page": "11371cdade3763f8",
@@ -285,6 +391,78 @@
       "idempotent": true
     },
     {
+      "id": "promoter1.first_name",
+      "intent": "fill first name in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "First Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter1.first_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.last_name",
+      "intent": "fill last name in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Last Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter1.last_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.father",
+      "intent": "fill father's first name in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Name of Father - First Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter1.father_first_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.dob",
+      "intent": "fill date of birth in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Date of Birth"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter1.dob",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
       "id": "promoter1.mobile",
       "intent": "fill mobile number in Promoter / Partner 1",
       "page": "ed0d739a7c7a6cca",
@@ -296,7 +474,7 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.mobile",
+      "bind": "client.promoter1.mobile",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -315,7 +493,95 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.email",
+      "bind": "client.promoter1.email",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.gender.male",
+      "intent": "gender in Promoter / Partner 1: Male",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Male"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.gender.female",
+      "intent": "gender in Promoter / Partner 1: Female",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Female"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.gender.others",
+      "intent": "gender in Promoter / Partner 1: Others",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Others"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.designation",
+      "intent": "fill designation / status in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Designation / Status"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter1.designation",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.din",
+      "intent": "fill DIN in Promoter / Partner 1 (directors)",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Director Identification Number (DIN)",
+          "DIN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter1.din",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -334,7 +600,7 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.pan",
+      "bind": "client.promoter1.pan",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -353,7 +619,7 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.aadhaar",
+      "bind": "client.promoter1.aadhaar",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -372,7 +638,7 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.line1",
+      "bind": "client.promoter1.address.line1",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -391,7 +657,7 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.city",
+      "bind": "client.promoter1.address.city",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -409,7 +675,7 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.address.state",
+      "bind": "client.promoter1.address.state",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -428,7 +694,7 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.pin",
+      "bind": "client.promoter1.address.pin",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -455,8 +721,8 @@
       "idempotent": true
     },
     {
-      "id": "promoters.save",
-      "intent": "save promoters tab and continue",
+      "id": "promoters.save1",
+      "intent": "one promoter: save promoters tab and continue",
       "page": "ed0d739a7c7a6cca",
       "target": {
         "role": "button",
@@ -467,6 +733,788 @@
       "op": "CLICK",
       "expect": {
         "next_page": "67dd13e604cb0854"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoters.add1",
+      "intent": "save Promoter / Partner 1 and open a new row (Add New)",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "button",
+        "label": [
+          "Add New"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "61e4ca273e9ae137",
+        "visible_label": "Promoter / Partner 2"
+      },
+      "idempotent": false
+    },
+    {
+      "id": "promoter2.first_name",
+      "intent": "fill first name in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "First Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.first_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.last_name",
+      "intent": "fill last name in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Last Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.last_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.father",
+      "intent": "fill father's first name in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Name of Father - First Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.father_first_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.dob",
+      "intent": "fill date of birth in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Date of Birth"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.dob",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.mobile",
+      "intent": "fill mobile number in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Mobile Number",
+          "Mobile"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.mobile",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.email",
+      "intent": "fill email address in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Email Address",
+          "Email"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.email",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.gender.male",
+      "intent": "gender in Promoter / Partner 2: Male",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Male"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.gender.female",
+      "intent": "gender in Promoter / Partner 2: Female",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Female"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.gender.others",
+      "intent": "gender in Promoter / Partner 2: Others",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Others"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.designation",
+      "intent": "fill designation / status in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Designation / Status"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.designation",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.din",
+      "intent": "fill DIN in Promoter / Partner 2 (directors)",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Director Identification Number (DIN)",
+          "DIN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.din",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.pan",
+      "intent": "fill PAN in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Permanent Account Number (PAN)",
+          "PAN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.pan",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.aadhaar",
+      "intent": "fill Aadhaar number in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Aadhaar Number",
+          "Aadhaar"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.aadhaar",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.building",
+      "intent": "fill building / flat no. in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Building No. / Flat No.",
+          "Building No."
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.address.line1",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.city",
+      "intent": "fill city in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "City / Town / Locality / Village",
+          "City"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.address.city",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.state",
+      "intent": "choose state in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "State"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.promoter2.address.state",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.pin",
+      "intent": "fill PIN code in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "PIN Code",
+          "PIN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter2.address.pin",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter2.photo",
+      "intent": "upload photograph in Promoter / Partner 2",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "file",
+        "label": [
+          "Photograph",
+          "Photo"
+        ]
+      },
+      "op": "UPLOAD",
+      "file": "docs.photo",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoters.add2",
+      "intent": "save Promoter / Partner 2 and open a new row (Add New)",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "button",
+        "label": [
+          "Add New"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "61e4ca273e9ae137",
+        "visible_label": "Promoter / Partner 3"
+      },
+      "idempotent": false
+    },
+    {
+      "id": "promoter3.first_name",
+      "intent": "fill first name in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "First Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.first_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.last_name",
+      "intent": "fill last name in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Last Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.last_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.father",
+      "intent": "fill father's first name in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Name of Father - First Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.father_first_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.dob",
+      "intent": "fill date of birth in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Date of Birth"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.dob",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.mobile",
+      "intent": "fill mobile number in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Mobile Number",
+          "Mobile"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.mobile",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.email",
+      "intent": "fill email address in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Email Address",
+          "Email"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.email",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.gender.male",
+      "intent": "gender in Promoter / Partner 3: Male",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Male"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.gender.female",
+      "intent": "gender in Promoter / Partner 3: Female",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Female"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.gender.others",
+      "intent": "gender in Promoter / Partner 3: Others",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Others"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.designation",
+      "intent": "fill designation / status in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Designation / Status"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.designation",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.din",
+      "intent": "fill DIN in Promoter / Partner 3 (directors)",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Director Identification Number (DIN)",
+          "DIN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.din",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.pan",
+      "intent": "fill PAN in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Permanent Account Number (PAN)",
+          "PAN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.pan",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.aadhaar",
+      "intent": "fill Aadhaar number in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Aadhaar Number",
+          "Aadhaar"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.aadhaar",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.building",
+      "intent": "fill building / flat no. in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Building No. / Flat No.",
+          "Building No."
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.address.line1",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.city",
+      "intent": "fill city in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "City / Town / Locality / Village",
+          "City"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.address.city",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.state",
+      "intent": "choose state in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "State"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.promoter3.address.state",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.pin",
+      "intent": "fill PIN code in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "PIN Code",
+          "PIN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.promoter3.address.pin",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter3.photo",
+      "intent": "upload photograph in Promoter / Partner 3",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "file",
+        "label": [
+          "Photograph",
+          "Photo"
+        ]
+      },
+      "op": "UPLOAD",
+      "file": "docs.photo",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoters.save",
+      "intent": "save the last promoter row and continue",
+      "page": "61e4ca273e9ae137",
+      "target": {
+        "role": "button",
+        "label": [
+          "Save & Continue"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "67dd13e604cb0854"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.first_name",
+      "intent": "fill signatory first name",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "First Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.signatory.first_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.last_name",
+      "intent": "fill signatory last name",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Last Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.signatory.last_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.father",
+      "intent": "fill signatory father's first name",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Name of Father - First Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.signatory.father_first_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.dob",
+      "intent": "fill signatory date of birth",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Date of Birth"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.signatory.dob",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
       },
       "idempotent": true
     },
@@ -482,7 +1530,7 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.mobile",
+      "bind": "client.signatory.mobile",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -501,7 +1549,76 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.email",
+      "bind": "client.signatory.email",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.gender.male",
+      "intent": "signatory gender: Male",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Male"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.gender.female",
+      "intent": "signatory gender: Female",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Female"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.gender.others",
+      "intent": "signatory gender: Others",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "radio",
+        "label": [
+          "Others"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.designation",
+      "intent": "fill signatory designation / status",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Designation / Status"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.signatory.designation",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -520,7 +1637,7 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.pan",
+      "bind": "client.signatory.pan",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -539,7 +1656,25 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.aadhaar",
+      "bind": "client.signatory.aadhaar",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.proof_type",
+      "intent": "choose proof of authorized signatory",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "Proof of details of Authorized Signatory"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.signatory.proof_type",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -751,6 +1886,42 @@
       "idempotent": true
     },
     {
+      "id": "place.possession",
+      "intent": "choose nature of possession of premises",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "Nature of possession of premises"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.place.possession",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.proof_type",
+      "intent": "choose proof of principal place of business",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "Proof of Principal Place of Business"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.place.proof_type",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
       "id": "place.proof",
       "intent": "upload address proof of principal place",
       "page": "8ddfb74b4e321061",
@@ -763,6 +1934,244 @@
       },
       "op": "UPLOAD",
       "file": "docs.address_proof",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.bonded_warehouse",
+      "intent": "tick business activity at the premises: Bonded Warehouse",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Bonded Warehouse"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.eou_stp_ehtp",
+      "intent": "tick business activity at the premises: EOU / STP / EHTP",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "EOU / STP / EHTP"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.export",
+      "intent": "tick business activity at the premises: Export",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Export"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.factory_manufacturing",
+      "intent": "tick business activity at the premises: Factory / Manufacturing",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Factory / Manufacturing"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.import",
+      "intent": "tick business activity at the premises: Import",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Import"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.supplier_of_services",
+      "intent": "tick business activity at the premises: Supplier of Services",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Supplier of Services"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.leasing_business",
+      "intent": "tick business activity at the premises: Leasing Business",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Leasing Business"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.office_sale_office",
+      "intent": "tick business activity at the premises: Office / Sale Office",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Office / Sale Office"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.recipient_of_goods_or_services",
+      "intent": "tick business activity at the premises: Recipient of Goods or Services",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Recipient of Goods or Services"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.retail_business",
+      "intent": "tick business activity at the premises: Retail Business",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Retail Business"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.warehouse_depot",
+      "intent": "tick business activity at the premises: Warehouse / Depot",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Warehouse / Depot"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.wholesale_business",
+      "intent": "tick business activity at the premises: Wholesale Business",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Wholesale Business"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.works_contract",
+      "intent": "tick business activity at the premises: Works Contract",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Works Contract"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.activity.others",
+      "intent": "tick business activity at the premises: Others",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "checkbox",
+        "label": [
+          "Others"
+        ]
+      },
+      "op": "CLICK",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -805,6 +2214,24 @@
       "idempotent": true
     },
     {
+      "id": "bank.type",
+      "intent": "choose type of account",
+      "page": "aaabf53e721583c3",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "Type of Account"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.bank.type",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
       "id": "bank.ifsc",
       "intent": "fill IFSC",
       "page": "aaabf53e721583c3",
@@ -817,6 +2244,24 @@
       },
       "op": "TYPE",
       "bind": "client.bank.ifsc",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "bank.proof_type",
+      "intent": "choose proof of bank account",
+      "page": "aaabf53e721583c3",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "Proof of details of Bank Account"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.bank.proof_type",
       "expect": {
         "state": "filled",
         "no_field_error": true
@@ -859,6 +2304,25 @@
       "idempotent": true
     },
     {
+      "id": "goods.hsn",
+      "intent": "fill HSN code of the main goods",
+      "page": "1cb47960d0200fec",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "HSN Code (Goods)",
+          "HSN Code"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.goods.hsn",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
       "id": "goods.save",
       "intent": "save goods tab and continue",
       "page": "1cb47960d0200fec",
@@ -870,14 +2334,32 @@
       },
       "op": "CLICK",
       "expect": {
-        "next_page": "1f63ae95535097aa"
+        "next_page": "d78754478f42ed63"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "verification.signatory",
+      "intent": "fill name of authorized signatory",
+      "page": "d78754478f42ed63",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Name of Authorized Signatory"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.signatory.full_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
       },
       "idempotent": true
     },
     {
       "id": "verification.place",
       "intent": "fill place of verification",
-      "page": "1f63ae95535097aa",
+      "page": "d78754478f42ed63",
       "target": {
         "role": "textbox",
         "label": [
@@ -893,9 +2375,27 @@
       "idempotent": true
     },
     {
+      "id": "verification.designation",
+      "intent": "fill designation of authorized signatory",
+      "page": "d78754478f42ed63",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Designation / Status"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.signatory.designation",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
       "id": "verification.save",
       "intent": "save verification tab and continue",
-      "page": "1f63ae95535097aa",
+      "page": "d78754478f42ed63",
       "target": {
         "role": "button",
         "label": [
@@ -904,30 +2404,30 @@
       },
       "op": "CLICK",
       "expect": {
-        "next_page": "72b0d1b4fdcdc2c6"
+        "next_page": "fe0f95f4a8fb9b12"
       },
       "idempotent": true
     },
     {
       "id": "review.proceed",
-      "intent": "review the application, then open Proceed to Submit",
-      "page": "72b0d1b4fdcdc2c6",
+      "intent": "review the application, then press Proceed",
+      "page": "fe0f95f4a8fb9b12",
       "target": {
-        "role": "link",
+        "role": "button",
         "label": [
-          "Proceed to Submit"
+          "Proceed"
         ]
       },
       "op": "CLICK",
       "expect": {
-        "next_page": "7340add7736a41cc"
+        "next_page": "0bda054b2b23742d"
       },
       "idempotent": true
     },
     {
       "id": "submit.choose",
-      "intent": "human: check the application, then press Submit with DSC or with EVC",
-      "page": "7340add7736a41cc",
+      "intent": "human: tick the declaration, then press Submit with DSC or with EVC",
+      "page": "0bda054b2b23742d",
       "gate": "SUBMIT"
     },
     {
@@ -941,6 +2441,18 @@
       "intent": "human: enter the EVC sent to the signatory, then press Validate EVC",
       "page": "7969d851a2c11f2b",
       "gate": "EVC"
+    },
+    {
+      "id": "aadhaar.auth",
+      "intent": "human: enter the Aadhaar OTP, then press Authenticate with Aadhaar",
+      "page": "3074f3890fbeab70",
+      "gate": "AADHAAR"
+    },
+    {
+      "id": "gsk.book",
+      "intent": "human: choose GSK centre and slot, then press Book GSK Appointment",
+      "page": "a8b84a7af0f06ada",
+      "gate": "GSK"
     },
     {
       "id": "ack.arn",
@@ -961,9 +2473,237 @@
   ],
   "branches": [
     {
+      "when": "client.business.composition in [\"Yes\"]",
+      "steps": [
+        "business.composition.yes"
+      ]
+    },
+    {
+      "when": "client.business.composition in [\"No\"]",
+      "steps": [
+        "business.composition.no"
+      ]
+    },
+    {
+      "when": "client.promoter1.gender in [\"Male\"]",
+      "steps": [
+        "promoter1.gender.male"
+      ]
+    },
+    {
+      "when": "client.promoter1.gender in [\"Female\"]",
+      "steps": [
+        "promoter1.gender.female"
+      ]
+    },
+    {
+      "when": "client.promoter1.gender in [\"Others\"]",
+      "steps": [
+        "promoter1.gender.others"
+      ]
+    },
+    {
       "when": "client.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
       "steps": [
+        "promoter1.din",
         "submit.dsc"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"1\"]",
+      "steps": [
+        "promoters.save1"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"2\",\"3\"]",
+      "steps": [
+        "promoters.add1",
+        "promoter2.first_name",
+        "promoter2.last_name",
+        "promoter2.father",
+        "promoter2.dob",
+        "promoter2.mobile",
+        "promoter2.email",
+        "promoter2.designation",
+        "promoter2.pan",
+        "promoter2.aadhaar",
+        "promoter2.building",
+        "promoter2.city",
+        "promoter2.state",
+        "promoter2.pin",
+        "promoter2.photo",
+        "promoters.save"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"2\",\"3\"] && client.promoter2.gender in [\"Male\"]",
+      "steps": [
+        "promoter2.gender.male"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"2\",\"3\"] && client.promoter2.gender in [\"Female\"]",
+      "steps": [
+        "promoter2.gender.female"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"2\",\"3\"] && client.promoter2.gender in [\"Others\"]",
+      "steps": [
+        "promoter2.gender.others"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"2\",\"3\"] && client.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
+      "steps": [
+        "promoter2.din"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"3\"]",
+      "steps": [
+        "promoters.add2",
+        "promoter3.first_name",
+        "promoter3.last_name",
+        "promoter3.father",
+        "promoter3.dob",
+        "promoter3.mobile",
+        "promoter3.email",
+        "promoter3.designation",
+        "promoter3.pan",
+        "promoter3.aadhaar",
+        "promoter3.building",
+        "promoter3.city",
+        "promoter3.state",
+        "promoter3.pin",
+        "promoter3.photo"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"3\"] && client.promoter3.gender in [\"Male\"]",
+      "steps": [
+        "promoter3.gender.male"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"3\"] && client.promoter3.gender in [\"Female\"]",
+      "steps": [
+        "promoter3.gender.female"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"3\"] && client.promoter3.gender in [\"Others\"]",
+      "steps": [
+        "promoter3.gender.others"
+      ]
+    },
+    {
+      "when": "client.promoter_count in [\"3\"] && client.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
+      "steps": [
+        "promoter3.din"
+      ]
+    },
+    {
+      "when": "client.signatory.gender in [\"Male\"]",
+      "steps": [
+        "signatory.gender.male"
+      ]
+    },
+    {
+      "when": "client.signatory.gender in [\"Female\"]",
+      "steps": [
+        "signatory.gender.female"
+      ]
+    },
+    {
+      "when": "client.signatory.gender in [\"Others\"]",
+      "steps": [
+        "signatory.gender.others"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Bonded Warehouse\"]",
+      "steps": [
+        "place.activity.bonded_warehouse"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"EOU / STP / EHTP\"]",
+      "steps": [
+        "place.activity.eou_stp_ehtp"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Export\"]",
+      "steps": [
+        "place.activity.export"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Factory / Manufacturing\"]",
+      "steps": [
+        "place.activity.factory_manufacturing"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Import\"]",
+      "steps": [
+        "place.activity.import"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Supplier of Services\"]",
+      "steps": [
+        "place.activity.supplier_of_services"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Leasing Business\"]",
+      "steps": [
+        "place.activity.leasing_business"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Office / Sale Office\"]",
+      "steps": [
+        "place.activity.office_sale_office"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Recipient of Goods or Services\"]",
+      "steps": [
+        "place.activity.recipient_of_goods_or_services"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Retail Business\"]",
+      "steps": [
+        "place.activity.retail_business"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Warehouse / Depot\"]",
+      "steps": [
+        "place.activity.warehouse_depot"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Wholesale Business\"]",
+      "steps": [
+        "place.activity.wholesale_business"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Works Contract\"]",
+      "steps": [
+        "place.activity.works_contract"
+      ]
+    },
+    {
+      "when": "client.place.activity in [\"Others\"]",
+      "steps": [
+        "place.activity.others"
       ]
     },
     {

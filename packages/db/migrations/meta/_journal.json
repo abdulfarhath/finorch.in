@@ -50,6 +50,13 @@
       "when": 1795245476990,
       "tag": "0006_retention_anchor",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795267371717,
+      "tag": "0007_durable_run_state",
+      "breakpoints": true
     }
   ]
 }

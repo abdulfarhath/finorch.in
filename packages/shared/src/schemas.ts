@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { zActOp, zCard, zFieldState, zGateKind, zRuleVerdict } from "./gen/enums.zod.ts";
+import { parseWhen } from "./skill-files.ts";
 
 const level = z.enum(["low", "medium", "high"]);
 
@@ -78,13 +79,30 @@ export const zRecipeStep = z
   });
 export type RecipeStep = z.infer<typeof zRecipeStep>;
 
-export const zRecipe = z.strictObject({
-  name: z.string().max(80),
-  domains: z.array(z.string()).min(1),
-  steps: z.array(zRecipeStep).min(1),
-  branches: z.array(z.strictObject({ when: z.string(), steps: z.array(z.string()) })).optional(),
-  questions: z.array(z.strictObject({ step_id: z.string(), question: z.string().max(200) })),
-});
+export const zRecipe = z
+  .strictObject({
+    name: z.string().max(80),
+    domains: z.array(z.string()).min(1),
+    steps: z.array(zRecipeStep).min(1),
+    branches: z.array(z.strictObject({ when: z.string(), steps: z.array(z.string()) })).optional(),
+    questions: z.array(z.strictObject({ step_id: z.string(), question: z.string().max(200) })),
+  })
+  .superRefine((r, ctx) => {
+    // Code-side checks beyond recipe.schema.json: `when` follows the grammar code evaluates (skill-files.ts),
+    // and every branch step is a step of the recipe, in one branch only.
+    const ids = new Set(r.steps.map((s) => s.id));
+    const seen = new Set<string>();
+    (r.branches ?? []).forEach((b, i) => {
+      try { parseWhen(b.when); } catch (e) {
+        ctx.addIssue({ code: "custom", path: ["branches", i, "when"], message: e instanceof Error ? e.message : "bad when" });
+      }
+      for (const id of b.steps) {
+        if (!ids.has(id)) ctx.addIssue({ code: "custom", path: ["branches", i, "steps"], message: `${id} is not a step` });
+        if (seen.has(id)) ctx.addIssue({ code: "custom", path: ["branches", i, "steps"], message: `${id} is in two branches` });
+        seen.add(id);
+      }
+    });
+  });
 export type Recipe = z.infer<typeof zRecipe>;
 
 // legality.schema.json

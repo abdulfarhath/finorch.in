@@ -139,6 +139,15 @@ The simulator listens on `SIM_PORT` from `.env` (default 4000).
 - Needs `pnpm dev`, `pnpm sim`, a built extension whose ID is `EXTENSION_ORIGIN`, and a test user that owns canary clients and the REG-01 skill: `E2E_EMAIL`, `E2E_PASSWORD`, `E2E_CLIENT` (display name; default `U2 canary client <n>`). Never the demo user.
 - Scenarios: `pair`, `suggest`, `suggest-evidence` (toolbar click first, so masked screenshots are saved), `auto` (skill above Suggest), `teach`, `robust`, `raise`, `docs`.
 - Output (screenshots, socket frames, summaries) goes to `.data/e2e/` or `E2E_OUT`; one line per step is appended to `docs/e2e-log.txt`. `E2E_HEADLESS=1` hides the browser; `E2E_SERVER_LOG=<file>` adds the server log to the leak scan.
+- A full Prepare + check run (`suggest`) takes about 15 minutes: the scripted human does every field and every gate. Use `E2E_HEADLESS=1` when you are working on the desktop, so no browser window opens or takes the keyboard.
+
+### 13. Seed skill tools
+
+| Command | What it does |
+|---|---|
+| `pnpm --filter @orchesh/simulator run sigs` | Checks the seed skill's page signatures and step targets against the simulator pages. Needs `pnpm sim`. |
+| `pnpm --filter @orchesh/simulator run autofill [canary1 ...]` | Walks the seed skill on the simulator for each canary client, with no browser and no AI. Reaching the acknowledgement page proves code filled every required non-gate field. Needs `pnpm sim`. |
+| `pnpm --filter @orchesh/db run reseed-skill -- <user email>` | Dev tool. Writes the current seed files (`packages/db/seed/reg01`) as a new **draft** version of that user's REG-01 skill and adds missing synthetic profile fields to their canary clients. The user approves the draft in the app (R8). `--sign-dev` approves it for `e2e-…@example.invalid` test users only. |
 
 ## Repo map
 
