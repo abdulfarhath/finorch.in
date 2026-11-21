@@ -59,7 +59,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [ ] B7.5 Agents + Sub-agent/Skill pages (steps, binds, gates, versions with diff, autonomy)
 - [x] B7.6 Usage page from `ai_usage` (per run, sub-agent, day; first run vs replay)
 - [ ] B7.7 Legality: fetch terms → legality prompt → `rule_confirm` → rule saved; weekly terms-hash job marks `review_needed`
-- [ ] B7.8 Right panel: Needs you · Running · Recent (live)
+- [x] B7.8 Right panel: Needs you · Running · Recent (live)
 
 ## B8 — Simulator, evals, seed skill (docs/08) — build only, do not run
 - [x] B8.1 `apps/simulator`: REG-01-like pages (Part A, TRN, Part B pages, review, submit), login/captcha/OTP/DSC gates, synthetic clients, drift scripts

@@ -28,7 +28,6 @@ data-loss handling, accessibility.
 | 6 | B5.1 | apps/extension/src/allowlist.ts | Allowlist response checked by hand, not zod | Add zExtensionAllowlist to @orchesh/shared; parse it here and in the route | low |
 | 7 | B5.1 | apps/extension/src/allowlist.ts | Allowlist fetch authenticates with the app session cookie | B5.2 sends the paired extension token instead | medium |
 | 8 | B3.1 | apps/web/src/components | Right panel hidden below lg width, no mobile menu | Collapsible nav/panel (Radix Dialog sheet) for narrow screens | low |
-| 9 | B3.1 | apps/web/src/components/TopBar.tsx, RightPanel.tsx | Top bar chips and right panel show no counts or items | Wire live counts from DB in B7.8 | high |
 | 10 | B2.5 | packages/resolver/src/index.ts | Keyword guard (`GATE_LABEL`) blocks CLICK on gate buttons | Use the B5.5 gate detector result in the snapshot | medium |
 | 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
 | 12 | B2.5 | packages/resolver/src/index.ts | AI turn input has no few-shots | Add `CacheStore.recent(pageSig, 3)` and pass `fewshots` (docs/06 §5) | low |
@@ -100,3 +99,4 @@ data-loss handling, accessibility.
 | 78 | B7.3 | apps/web/src/lib/queue.ts | No paging; all tasks read at once | Cursor paging | low |
 | 79 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `RUN_STATUS` copies the map in usage/page.tsx; `GATE_WORD` copies YourTurnCard's words | One shared status/gate word module | low |
 | 80 | B7.3 | apps/web/src/app/(app)/runs/[id]/RunControls.tsx | Live run page refreshes from the DB every 5 s | Push status from `runStatusChanged` | medium |
+| 81 | B7.8 | apps/web/src/components/RightPanel.tsx | Gate icons copied from YourTurnCard's GATE map | Export one gate map (icon + word), reuse in panel, queue and card | low |

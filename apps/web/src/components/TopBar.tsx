@@ -4,16 +4,24 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Activity, ChevronRight, UserRound } from "lucide-react";
+import { zTaskStatus } from "@orchesh/shared";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { SignOutButton } from "@/components/SignOutButton";
 import { navLabel } from "@/lib/nav";
+import { cn } from "@/lib/utils";
+import { needsYouCount, usePanel } from "./usePanel";
 
-/** Breadcrumb · Needs you · Running · [/] Ask (docs/09 §2). Counts are wired in B7.8. */
+const chip = "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs hover:bg-surface-2";
+
+/** Breadcrumb · Needs you n · Running n · [/] Ask (docs/09 §2). Counts are live from usePanel (B7.8, R13). */
 export function TopBar() {
   const pathname = usePathname();
   const router = useRouter();
+  const panel = usePanel();
+  const needs = needsYouCount(panel);
+  const running = panel.running.length;
 
   // "/" focuses the Orchestrator input from anywhere (docs/09 U1).
   useEffect(() => {
@@ -45,18 +53,18 @@ export function TopBar() {
       </nav>
 
       <Link
-        href="/queue"
-        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-amber/40 px-2.5 text-xs text-amber hover:bg-surface-2"
+        href={`/queue?tab=${zTaskStatus.enum.needs_you}`}
+        className={cn(chip, needs > 0 ? "border-amber/40 text-amber" : "text-text-dim")}
       >
         <UserRound aria-hidden className="size-3.5" />
-        Needs you
+        Needs you <span className="tabular-nums">{needs}</span>
       </Link>
       <Link
-        href="/queue"
-        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-green/40 px-2.5 text-xs text-green hover:bg-surface-2"
+        href={`/queue?tab=${zTaskStatus.enum.running}`}
+        className={cn(chip, running > 0 ? "border-green/40 text-green" : "text-text-dim")}
       >
         <Activity aria-hidden className="size-3.5" />
-        Running
+        Running <span className="tabular-nums">{running}</span>
       </Link>
 
       <Button variant="ghost" size="sm" asChild>
