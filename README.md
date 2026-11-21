@@ -127,9 +127,9 @@ Open **`http://localhost:4000`**, not `127.0.0.1`. The extension allows only the
 
 The simulator listens on `SIM_PORT` from `.env` (default 4000).
 
-### 11. Evals (added by B8.2, in progress)
+### 11. Evals
 
-`pnpm evals` runs the eval runner (`apps/simulator/src/evals/`) over `evals/cases`. By default it is a dry run: it builds each AI request and scans it, with no API call. `EVALS_LIVE=1` calls Claude with the key of the user named in `EVAL_USER_EMAIL` and spends tokens. Check `apps/simulator/src/evals.ts` for the final flags once B8.2 is ticked in `PROGRESS.md`.
+`pnpm evals` runs the eval runner (`apps/simulator/src/evals/`) over `evals/cases`. By default it is a dry run: it builds each AI request and scans it, with no API call. `EVALS_LIVE=1` calls Claude with the key of the user named in `EVAL_USER_EMAIL` and spends tokens. Flags: `--set <name>`, `--case <id>`, `--dry` (`apps/simulator/src/evals.ts`). It exits non-zero when a set is below its docs/08 gate.
 
 ## Repo map
 
