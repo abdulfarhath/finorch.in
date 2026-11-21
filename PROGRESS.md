@@ -33,7 +33,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [ ] B4.3 Outer loop: gate handling, resolve → act → expect, autonomy pauses, token caps, step logging
 - [ ] B4.4 Swap-in: bind check against fieldmap → vault decrypt → single `do` message with TTL; never logged
 - [ ] B4.5 Evidence store (masked screenshots, receipts) + deadlines (GSK 15 days) + in-app reminders
-- [ ] B4.6 Government-portal switch (R11): `ORCHESH_GOV_AUTOMATION` off → Prepare + check only on `*.gov.in` / `*.nic.in`
+- [x] B4.6 Government-portal switch (R11): `ORCHESH_GOV_AUTOMATION` off → Prepare + check only on `*.gov.in` / `*.nic.in`
 
 ## B5 — Extension (docs/02 §1, docs/11 §2)
 - [x] B5.1 MV3 scaffold: manifest (minimum permissions, allowlisted hosts from server), service worker, content script, side panel, build to `apps/extension/dist`
