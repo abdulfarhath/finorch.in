@@ -1,5 +1,7 @@
 // Content script. Injected by the service worker only on allowlisted, user-granted hosts (docs/11 §2).
 // Reads the DOM; acts only on server `do` messages. Never logs or stores field values.
+import { onSnapshotMessage } from "./page/snapshot.ts";
+
 declare global {
   interface Window {
     __orchesh?: true;
@@ -8,7 +10,8 @@ declare global {
 
 if (!window.__orchesh) {
   window.__orchesh = true;
-  // Entry point for B5.3 (snapshotter) and B5.4 (executor).
+  // B5.3 snapshotter. B5.4 (executor) reads `refs` / `epoch` from ./page/snapshot.ts.
+  chrome.runtime.onMessage.addListener(onSnapshotMessage);
 }
 
 export {};
