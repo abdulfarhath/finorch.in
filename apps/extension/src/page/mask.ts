@@ -1,0 +1,170 @@
+// B5.6 evidence mask in the page (docs/03 §5: "masked by field role, in extension"). Before the worker calls
+// captureVisibleTab it asks for `on`: opaque boxes cover every value field of the current snapshot (ids from the
+// worker), every value-bearing element the DOM has, every iframe (snapshots are top frame only) and every text
+// that looks like a value. `off` removes the boxes and says whether the layout stayed the same while they were
+// up; if not, the worker drops the image. Fail closed: any error = no mask = no screenshot.
+// Replies carry no page text.
+import { z } from "zod";
+import { epoch, refs } from "./snapshot.ts";
+
+export const zMaskRequest = z.discriminatedUnion("op", [
+  z.strictObject({
+    type: z.literal("mask"),
+    op: z.literal("on"),
+    /** Snapshot epoch the ids belong to; must be the page's current epoch. */
+    epoch: z.int().min(0),
+    /** Snapshot ids of value fields (textbox, combobox, file, secret). */
+    ids: z.array(z.int().min(0)).max(20000),
+  }),
+  z.strictObject({ type: z.literal("mask"), op: z.literal("off") }),
+]);
+export type MaskRequest = z.infer<typeof zMaskRequest>;
+export type MaskReply = { ok: boolean };
+
+// Same patterns as VALUE_RE in packages/snapshot/src/core.ts (not exported there).
+// shortcut: value regex copied from packages/snapshot — upgrade: export VALUE_RE / looksLikeValue from @orchesh/snapshot and import it
+const VALUE_RE = [
+  /[A-Z]{5}\d{4}[A-Z]/, // PAN (also inside GSTIN)
+  /[A-Z]{4}0[A-Z0-9]{6}/, // IFSC
+  /\d{6,}/, // Aadhaar, mobile, account no, TRN/ARN, PIN code
+  /\d{4}[ -]\d{4}[ -]\d{4}/, // spaced Aadhaar
+  /[^\s@]+@[^\s@]+\.[^\s@]+/, // email
+];
+const looksLikeValue = (t: string) => VALUE_RE.some((re) => re.test(t));
+
+// Value-bearing elements found in the DOM, beside the snapshot ids (defence in depth). Checkbox/radio are states, not values.
+const FIELDS =
+  'input:not([type=hidden i]):not([type=submit i]):not([type=button i]):not([type=reset i]):not([type=image i]):not([type=checkbox i]):not([type=radio i]),' +
+  'textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox],[role=searchbox],[role=combobox],[role=listbox],iframe,frame,embed,object';
+/** A parent whose whole text is at most this long is covered whole when its text looks like a value (values split over tags). */
+const PARENT_TEXT_MAX = 400;
+const PAD = 2;
+const AUTO_OFF_MS = 5000;
+
+type Box = [number, number, number, number];
+
+const rectBox = (r: DOMRect): Box | null =>
+  r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth
+    ? [Math.floor(r.left) - PAD, Math.floor(r.top) - PAD, Math.ceil(r.width) + 2 * PAD, Math.ceil(r.height) + 2 * PAD]
+    : null;
+
+/** Boxes (viewport px) to cover, sorted so two calls can be compared. */
+function boxes(ids: readonly number[]): Box[] {
+  const els = new Set<Element>(Array.from(document.querySelectorAll(FIELDS)));
+  for (const id of ids) {
+    const el = refs[id];
+    if (el) els.add(el);
+  }
+  const out: (Box | null)[] = [];
+  for (const el of els) if (el.isConnected) for (const r of Array.from(el.getClientRects())) out.push(rectBox(r));
+  // shortcut: text in open shadow roots is not scanned (fields there are covered through snapshot refs) — upgrade: walk shadow roots too
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const parent = n.parentElement;
+    const whole = parent?.textContent ?? "";
+    if (parent && whole.length <= PARENT_TEXT_MAX && looksLikeValue(whole)) {
+      for (const r of Array.from(parent.getClientRects())) out.push(rectBox(r));
+    } else if (looksLikeValue(n.nodeValue ?? "")) {
+      range.selectNodeContents(n);
+      for (const r of Array.from(range.getClientRects())) out.push(rectBox(r));
+    }
+  }
+  return out.filter((b): b is Box => b !== null).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3]);
+}
+
+let host: HTMLElement | null = null;
+let shown = "";
+let shownIds: readonly number[] = [];
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function remove(): void {
+  clearTimeout(timer);
+  host?.remove();
+  host = null;
+  shown = "";
+  shownIds = [];
+}
+
+const imp = (css: Record<string, string>) =>
+  Object.entries(css)
+    .map(([k, v]) => `${k}:${v}!important`)
+    .join(";");
+
+/** Draw the boxes in the top layer (a manual popover opened last sits above page dialogs). */
+function on(ids: readonly number[]): void {
+  remove();
+  const list = boxes(ids);
+  const el = document.createElement("div");
+  el.setAttribute("popover", "manual");
+  el.setAttribute(
+    "style",
+    imp({
+      all: "initial", position: "fixed", inset: "0", width: "100vw", height: "100vh", margin: "0", padding: "0",
+      border: "0", background: "transparent", overflow: "visible", "pointer-events": "none", display: "block",
+      opacity: "1", visibility: "visible", transform: "none", filter: "none", "z-index": "2147483647",
+    }),
+  );
+  const root = el.attachShadow({ mode: "closed" });
+  for (const [x, y, w, h] of list) {
+    const b = document.createElement("div");
+    b.setAttribute(
+      "style",
+      imp({ position: "absolute", left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px`, background: "#3f3f46", opacity: "1", display: "block" }),
+    );
+    root.append(b);
+  }
+  document.documentElement.append(el);
+  el.showPopover();
+  if (!el.matches(":popover-open")) throw new Error("mask");
+  host = el;
+  shown = JSON.stringify(list);
+  shownIds = ids;
+  timer = setTimeout(remove, AUTO_OFF_MS); // the worker died mid-capture: never leave the page covered
+}
+
+/** Still up, still in the top layer, and the page laid out exactly as when the boxes were drawn. */
+function intact(): boolean {
+  return host !== null && host.isConnected && host.matches(":popover-open") && JSON.stringify(boxes(shownIds)) === shown;
+}
+
+const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+/** Runtime message handler for `{type:"mask"}` from the service worker. Other messages are ignored. */
+export function onMaskMessage(msg: unknown, sender: chrome.runtime.MessageSender, sendResponse: (r: MaskReply) => void): boolean {
+  if (sender.id !== chrome.runtime.id || sender.tab) return false; // only our own service worker
+  if ((msg as { type?: unknown } | null)?.type !== "mask") return false;
+  const req = zMaskRequest.safeParse(msg);
+  if (!req.success) {
+    sendResponse({ ok: false });
+    return false;
+  }
+  if (req.data.op === "off") {
+    let ok = false;
+    try {
+      ok = intact();
+    } catch {
+      ok = false;
+    }
+    remove();
+    sendResponse({ ok });
+    return false;
+  }
+  if (req.data.epoch !== epoch) {
+    sendResponse({ ok: false }); // ids belong to another snapshot
+    return false;
+  }
+  try {
+    on(req.data.ids);
+  } catch {
+    remove();
+    sendResponse({ ok: false });
+    return false;
+  }
+  // Two frames: the boxes are painted before the worker captures.
+  void frame()
+    .then(frame)
+    .then(() => sendResponse({ ok: intact() }))
+    .catch(() => sendResponse({ ok: false }));
+  return true;
+}

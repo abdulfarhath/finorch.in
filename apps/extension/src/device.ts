@@ -59,16 +59,21 @@ export async function pair(code: string, label: string): Promise<PairError | nul
  * Fetch an app route with the device token. 401 = token revoked or unknown: drop the device.
  * Returns null when not paired or on a network failure.
  */
-export async function authFetch(path: string, method: "GET" | "POST" = "GET"): Promise<Response | null> {
+export async function authFetch(
+  path: string,
+  method: "GET" | "POST" = "GET",
+  send?: { body: BodyInit; headers: Record<string, string> },
+): Promise<Response | null> {
   const token = (await getSession()).device?.token;
   if (!token) return null;
   try {
     const res = await fetch(`${APP_ORIGIN}${path}`, {
       method,
-      headers: { authorization: `Bearer ${token}` },
+      headers: { ...send?.headers, authorization: `Bearer ${token}` },
+      body: send?.body,
       credentials: "omit",
       cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(send ? 30_000 : 10_000),
     });
     if (res.status === 401 && (await getSession()).device?.token === token) await drop();
     return res;

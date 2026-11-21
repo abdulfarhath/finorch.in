@@ -45,3 +45,16 @@ data-loss handling, accessibility.
 | 23 | B5.4 | apps/extension/src/background.ts | The WebSocket event's JSON string holds the value until garbage collection | Fetch the value as bytes over a one-shot HTTP route, zero the buffer after typing | low |
 | 24 | B5.5 | apps/extension/src/page/gates.ts | Gate detection is keyword rules on labels only | Per-site gate rules learned from Teach recordings (skill gates file) | medium |
 | 25 | B5.5 | packages/resolver/src/index.ts | The resolver has its own copy of the gate keywords (`GATE_LABEL`) | Switch it to `detectGates` | low |
+| 26 | B5.6 | apps/extension/src/page/mask.ts | Value regex copied from packages/snapshot (not exported there) | Export `VALUE_RE`/`looksLikeValue` from @orchesh/snapshot | medium |
+| 27 | B5.6 | apps/extension/src/page/mask.ts | Text inside open shadow roots is not scanned (fields there still covered via snapshot refs) | Walk shadow roots | low |
+| 28 | B5.6 | apps/extension/src/background.ts | Evidence trigger state is worker memory, lost on worker restart | Keep it in storage.session | low |
+| 29 | B5.6 | apps/extension/src/background.ts | Screenshot capture relies on `activeTab` only (in force only after a toolbar click on the run tab; lost on origin change) — a moment without it has no evidence | Optional `<all_urls>` asked once at pairing, or chrome.debugger `Page.captureScreenshot` | high |
+| 30 | B5.6 | apps/extension/src/background.ts | One evidence upload attempt, no retry | Retry with backoff while the run is active | low |
+| 31 | B5.7 | apps/extension/src/prepare.ts | Clipboard cleared after 60 s without checking it still holds our value (no `clipboardRead`); may wipe something the user copied later | Clear from an offscreen document and compare a hash | medium |
+| 32 | B5.7 | apps/extension/src/prepare.ts | Copied value lingers in memory until GC (JS strings cannot be zeroed) | Read bytes, write a ClipboardItem, zero the buffer | low |
+| 33 | B3.4 | apps/web/src/lib/clients.ts | Aadhaar checked by shape only (no Verhoeff) | Add `zAadhaar` with Verhoeff to `packages/shared/src/validators.ts` | low |
+| 34 | B3.4 | apps/web/src/lib/clients.ts | Client kinds listed in web code, not enums.ts (`clients.kind` is text) | Add `clientKind` to enums.ts + pg enum | low |
+| 35 | B3.4 | apps/web/src/app/api/clients/[id]/documents/route.ts | Blob written before commit; a failed commit leaves an orphan blob (consent route too) | Job deletes blobs under `u/<userId>/c/` with no row | low |
+| 36 | B5.8 | apps/extension/src/page/recorder.ts | `record_events` flush is fire-and-forget | Ack + resend from the buffer | medium |
+| 37 | B5.8 | apps/extension/src/page/recorder.ts | An event is dropped when its snapshot fails | Record a `human` gap marker | low |
+| 38 | B5.8 | apps/extension/src/page/recorder.ts | SPA route changes seen only at the next event or stop | Poll `location.href` or a main-world history hook | low |

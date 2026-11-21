@@ -1,4 +1,4 @@
-# Extension ↔ server contract (B5.2, B5.3, B5.4)
+# Extension ↔ server contract (B5.2–B5.6)
 
 The server side (B3.3 devices, B4.2 gateway) must match this. All routes are on APP_ORIGIN.
 Check `Origin == EXTENSION_ORIGIN` on every route and on the WebSocket upgrade. The extension sends no cookies.
@@ -11,6 +11,7 @@ Check `Origin == EXTENSION_ORIGIN` on every route and on the WebSocket upgrade. 
 | `GET /api/extension/allowlist` | `Authorization: Bearer <deviceToken>` | — | 200 `{ hosts: string[] }` (≤ 500 exact lowercase hostnames, https except `localhost`); 401 → device dropped; any other failure → no site allowed |
 | `POST /api/extension/runs/:runId/token` | Bearer | — | 200 `{ jwt }` (short-lived; run_id, extension_sessions id, account); 401 → device dropped; 403/404/409/410 → run not active, extension forgets it; other → retry with backoff |
 | `GET /api/extension/runs/:runId/files/:docKey` | Bearer | `docKey` = the act's `file` (`docs.<key>`) | 200 body = file bytes, `Content-Type` one of `application/pdf`, `image/jpeg`, `image/png`, `application/json`, `application/xml`, `text/xml`, `application/zip`; ≤ 10 MB. Only for the active run of this device, only a file the run's step names. Any other answer → `file_unavailable`. Never cached (`Cache-Control: no-store`). |
+| `POST /api/extension/runs/:runId/evidence` (B4.5) | Bearer | Body = PNG bytes (`Content-Type: image/png`, ≤ 16 MB); headers `x-evidence-kind` (one of `evidenceKind` in `@orchesh/shared`: the extension sends `screenshot` or `receipt`) and optional `x-step-id` (`/^[a-zA-Z0-9_.-]{1,64}$/`, the recipe step) | 201. Only for the active run of this device. Server stores it in the BlobStore and writes one `evidence` row (`masked = true`, sha256). The extension sends each image once and does not retry or keep it. |
 | `POST /api/extension/logout` | Bearer | `{ reason: "unpair" \| "idle" }` | Sets `extension_sessions.status` = `revoked` (unpair) / `expired` (idle). Best effort. |
 
 Pairing page `/settings/devices/pair` shows the 8-character code. Revoke → close open sockets with 4003, 401 on later HTTP calls.
@@ -54,6 +55,7 @@ The server runs one act at a time: it sends one `do`, waits for its `result` (+ 
 | `value` | string ≤ 4096 | `TYPE`, `SELECT` | The swapped-in real value (B4.4), sent once. For `SELECT`: an option's `value` or its label. Never logged on either side. |
 | `wait_ms` | int 0–10000 | `WAIT` | Default 1000. |
 | `static_set`, `page_sig` | as in the snapshot request | optional | Used for the snapshot taken after the act. Absent → empty set. |
+| `step_id` | string `/^[a-zA-Z0-9_.-]{1,64}$/` | every act (B5.6) | Recipe step id; sent back as `x-step-id` on evidence uploads. |
 
 `value_ttl_ms` (schema, ≤ 30000, default 30000): the extension drops a value older than this from the frame's **receive** time (the frame has no issued time) → `value_expired`.
 
@@ -93,3 +95,29 @@ The server runs one act at a time: it sends one `do`, waits for its `result` (+ 
 Gates: the extension runs `detectGates` (`src/page/gates.ts`) on every fresh snapshot. On a hit it sends `{ t: "gate", gate }`
 and refuses every `do` with `result.failure = "gate"` until the user presses Continue (`{ t: "continue" }`).
 A server `gate` frame opens the same state.
+
+## Evidence (B5.6, docs/03 §5)
+
+The schema has no capture op: the worker triggers the three moments itself from state it already has.
+
+| Moment | Trigger in the worker | `x-evidence-kind` | `x-step-id` |
+|---|---|---|---|
+| After a form page is filled | Before a `CLICK` on a `button`/`link`/`tab` of the snapshot the server acted on (`epoch` matches), when a `TYPE`/`SELECT`/`UPLOAD` succeeded since the last such capture | `screenshot` | step of the last fill |
+| Before final submit | A `SUBMIT`/`DSC`/`EVC` gate opens (detected on the page or a server `gate` frame); captured just before it opens, once per `page_sig` | `screenshot` | step of the `do` that led there |
+| Result page (ARN / receipt) | After Continue on that gate: the first fresh snapshot with no gate and a different `page_sig` | `receipt` | the final gate's step |
+| During any gate | Never | — | — |
+
+The server must send at least one `do` (e.g. `WAIT` with `wait_ms: 0`) after Continue on a final gate, or moment 3 has no snapshot to fire on.
+The receipt PDF (docs/03 §5) is not part of this route's PNG upload.
+
+**Capture, fail closed.** The run tab must be the active tab of its window, loaded and allowlisted, before and after the capture.
+
+1. The worker sends `chrome.tabs.sendMessage(tabId, { type: "mask", op: "on", epoch, ids }, { frameId: 0 })`. `ids` = snapshot ids with role `textbox`, `combobox`, `file`, or `secret`. `epoch` must be the page's current epoch.
+2. The page covers those refs with opaque boxes. It also covers every value-bearing element in the DOM (inputs except checkbox/radio/buttons, textarea, select, contenteditable, ARIA textbox/combobox/listbox), every iframe/embed/object, and every text matching the snapshot value regex.
+3. The boxes sit in a closed shadow root inside a manual popover (top layer). The page waits two frames and replies `{ ok }`.
+4. Only on `ok: true` the worker calls `chrome.tabs.captureVisibleTab(windowId, { format: "png" })`.
+5. The worker then always sends `{ type: "mask", op: "off" }`. The reply `{ ok: false }` means the mask was gone or the layout moved while it was up, and the image is dropped. The page removes the mask by itself after 5 s.
+6. The worker uploads the PNG once, zeroes the bytes when the POST ends, and keeps nothing.
+
+`captureVisibleTab` needs `activeTab` or `<all_urls>`; per-host grants are not enough. The manifest adds `activeTab` (no install warning).
+It is in force only after the user clicks the toolbar icon on the run tab, and only until that tab goes to another origin. Without it the capture fails, and that moment has no evidence.

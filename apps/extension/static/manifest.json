@@ -7,7 +7,7 @@
   "action": { "default_title": "Open Orchesh" },
   "background": { "service_worker": "background.js" },
   "side_panel": { "default_path": "sidepanel.html" },
-  "permissions": ["sidePanel", "scripting", "storage", "alarms"],
+  "permissions": ["sidePanel", "scripting", "storage", "alarms", "activeTab"],
   "host_permissions": ["__APP_ORIGIN__/*"],
   "optional_host_permissions": ["https://*/*", "http://localhost/*"],
   "externally_connectable": { "matches": ["__APP_ORIGIN__/*"] },

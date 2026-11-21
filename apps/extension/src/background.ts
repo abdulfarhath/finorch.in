@@ -1,7 +1,7 @@
 // Service worker. All run state lives on the server (docs/11 §2); the worker may sleep at any time.
 // Wakes (browser start, install, the 30 s tick alarm, side panel or app messages) re-check idle logout and
 // reconnect the active run.
-import { type Act, zAct, zActOp } from "@orchesh/shared";
+import { type Act, type GateKind, zAct, zActOp, zEvidenceKind, zGateKind } from "@orchesh/shared";
 import { z } from "zod";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN } from "./config.ts";
@@ -10,6 +10,7 @@ import { type PanelMessage, type PanelReply, zAppMessage, zPanelMessage } from "
 import type { Snapshot } from "@orchesh/snapshot";
 import { clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
+import type { MaskRequest } from "./page/mask.ts";
 import { detectGates } from "./page/gates.ts";
 import { type ServerFrame, ensureConnected, send, setFrameHandler, startRun, stop } from "./socket.ts";
 
@@ -87,6 +88,8 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   }
   if (s.device) await setSession({ lastActivity: Date.now() });
   if (msg.t === "continue") {
+    if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep }; // B5.6 moment 3: the next gate-free new page is the result page
+    finalOpen = false;
     gateOpen = false;
     send({ t: "continue" });
     await clearGate();
@@ -100,6 +103,7 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   if (msg.t === "stop") {
     if (s.runId) await authFetch(`/api/extension/runs/${encodeURIComponent(s.runId)}/stop`, "POST");
     gateOpen = false;
+    resetEvidence();
     stop();
     await chrome.storage.session.remove(["runId", "conn"]);
     await clearGate();
@@ -125,6 +129,7 @@ chrome.storage.session.onChanged.addListener((changes) => {
   stop();
   allowlist = null;
   gateOpen = false;
+  resetEvidence();
   void clearGate();
   void chrome.alarms.clear(TICK);
 });
@@ -151,6 +156,7 @@ chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply) => {
       return reply({ ok: false, error: "not_paired" });
     }
     await ensureTick();
+    resetEvidence();
     await startRun(msg.data.run_id);
     reply({ ok: true });
   })();
@@ -195,6 +201,8 @@ const zDoExtra = z.object({
   wait_ms: z.int().min(0).max(10_000).optional(),
   static_set: z.array(zHash).max(20000).optional(),
   page_sig: zHash.optional(),
+  /** Recipe step this act belongs to (B5.6): sent as `x-step-id` with evidence. */
+  step_id: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/).optional(),
 });
 type DoExtra = z.infer<typeof zDoExtra>;
 // Content script replies cross a boundary too (the page may be hostile).
@@ -288,30 +296,134 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   if (gateOpen || (await getGate()) !== undefined) failure = "gate"; // R1 (storage.session survives worker sleep): nothing runs while a gate is open; the human acts, then Continue
   else if (!act.success || !x) failure = "invalid_act";
   else if (tabId === undefined) failure = "no_page";
-  else failure = await perform(tabId, frame.run_id, act.data, x, deadline);
+  else {
+    lastStep = x.step_id ?? lastStep;
+    if (act.data.op === zActOp.enum.CLICK) await beforeLeave(tabId, frame.run_id, act.data, x);
+    failure = await perform(tabId, frame.run_id, act.data, x, deadline);
+    if (!failure && FILL_OPS.has(act.data.op)) {
+      dirty = true;
+      fillStep = x.step_id;
+    }
+  }
   if (x) x.value = undefined;
   const snap = tabId === undefined ? null : await snapshotTab(tabId, x);
-  if (!snap) {
+  if (!snap || tabId === undefined) {
     send({ t: "result", ok: false, failure: tabId === undefined ? "no_page" : "snapshot_failed" });
     return;
   }
   send(failure ? { t: "result", ok: false, failure } : { t: "result", ok: true });
   send({ t: "snapshot", snapshot: snap.snapshot }, { epoch: snap.epoch });
+  const shown = snap.snapshot as unknown as Snapshot;
+  page = { tabId, snapshot: shown, epoch: snap.epoch };
   // B5.5: a gate on the fresh page hands control to the human (R1). The snapshot comes from our own content script.
-  const gate = detectGates(snap.snapshot as unknown as Snapshot)[0];
-  if (gate && !gateOpen) {
-    gateOpen = true;
-    send({ t: "gate", gate: gate.kind });
-    await onGate(gate.kind);
+  const gates = detectGates(shown);
+  if (gates[0] && !gateOpen) await openGate(frame.run_id, gates.map((g) => g.kind), x?.step_id ?? lastStep, true);
+  else if (!gates[0] && receipt && shown.page_sig !== receipt.sig) {
+    const step = receipt.step;
+    receipt = undefined;
+    await capture(frame.run_id, zEvidenceKind.enum.receipt, step); // moment 3: result page (ARN / receipt)
   }
+}
+
+/** Open the gate (R1). Moment 2: when it is a final-submit gate, capture the page first: never during a gate. */
+async function openGate(runId: string, kinds: GateKind[], stepId: string | undefined, announce: boolean): Promise<void> {
+  const kind = kinds[0]!;
+  if (kinds.some((k) => FINAL.has(k))) {
+    finalOpen = true;
+    if (page && page.snapshot.page_sig !== finalSig) {
+      finalSig = page.snapshot.page_sig;
+      finalStep = stepId;
+      await capture(runId, zEvidenceKind.enum.screenshot, stepId);
+    }
+  }
+  gateOpen = true;
+  if (announce) send({ t: "gate", gate: kind });
+  await onGate(kind);
+}
+
+// ── B5.6 evidence (docs/03 §5): masked screenshots at 3 moments, uploaded and dropped ───────────────────────
+// 1. After a form page is filled: before a CLICK on a button/link/tab of the page the server acted on, when a
+//    TYPE/SELECT/UPLOAD succeeded since the last such capture.
+// 2. Before final submit: a SUBMIT/DSC/EVC gate opens (detected or sent by the server); captured before it opens, once per page_sig.
+// 3. Result page: after Continue on that gate, the first snapshot without a gate whose page_sig differs (kind `receipt`).
+// Never during a gate. Fail closed: no mask, no screenshot. The PNG lives only in locals until the POST ends.
+// shortcut: evidence trigger state (dirty page, pending receipt) is worker memory, lost on a worker restart — upgrade: keep the flags in storage.session
+const FIELD_ROLES = new Set<string>(["textbox", "combobox", "file"]);
+const NAV_ROLES = new Set<string>(["button", "link", "tab"]);
+const FILL_OPS = new Set<string>([zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD]);
+const FINAL = new Set<GateKind>([zGateKind.enum.SUBMIT, zGateKind.enum.DSC, zGateKind.enum.EVC]);
+const zMaskReply = z.object({ ok: z.boolean() });
+
+/** Last snapshot sent to the server: the mask covers its fields, checked against the page's epoch. */
+let page: { tabId: number; snapshot: Snapshot; epoch: number } | undefined;
+let lastStep: string | undefined;
+let dirty = false;
+let fillStep: string | undefined;
+let finalOpen = false;
+let finalSig: string | undefined;
+let finalStep: string | undefined;
+let receipt: { sig: string; step: string | undefined } | undefined;
+
+function resetEvidence(): void {
+  page = receipt = finalSig = finalStep = fillStep = lastStep = undefined;
+  dirty = finalOpen = false;
+}
+
+/** Moment 1: the act leaves a filled page. */
+async function beforeLeave(tabId: number, runId: string, act: Act, x: DoExtra): Promise<void> {
+  const role = act.target_id === undefined ? undefined : page?.snapshot.els[act.target_id]?.role;
+  if (!dirty || page?.tabId !== tabId || page.epoch !== x.epoch || !role || !NAV_ROLES.has(role)) return;
+  dirty = false;
+  await capture(runId, zEvidenceKind.enum.screenshot, fillStep);
+}
+
+async function mask(tabId: number, req: MaskRequest): Promise<boolean> {
+  try {
+    const r = zMaskReply.safeParse(await chrome.tabs.sendMessage(tabId, req, { frameId: 0 }));
+    return r.success && r.data.ok;
+  } catch {
+    return false;
+  }
+}
+
+const PNG_PREFIX = "data:image/png;base64,";
+
+/** Mask, wait for paint (the page does), capture, unmask, check nothing moved, upload, drop. */
+async function capture(runId: string, kind: z.infer<typeof zEvidenceKind>, stepId: string | undefined): Promise<void> {
+  const p = page;
+  if (!p || gateOpen || (await getGate()) !== undefined) return;
+  // captureVisibleTab shoots the window's active tab: it must be the run tab, before and after.
+  const before = await chrome.tabs.get(p.tabId).catch(() => null);
+  if (!before?.active || before.status !== "complete" || !isAllowedUrl(before.url, await loadAllowlist())) return;
+  const ids = p.snapshot.els.filter((e) => e.secret || FIELD_ROLES.has(e.role)).map((e) => e.id);
+  let png = "";
+  // shortcut: captureVisibleTab needs activeTab (granted by a toolbar click on the run tab, lost on a cross-origin navigation); per-host grants do not count — upgrade: optional `<all_urls>` asked once at pairing, or chrome.debugger Page.captureScreenshot
+  try {
+    if (await mask(p.tabId, { type: "mask", op: "on", epoch: p.epoch, ids }))
+      png = await chrome.tabs.captureVisibleTab(before.windowId, { format: "png" }).catch(() => "");
+  } finally {
+    if (!(await mask(p.tabId, { type: "mask", op: "off" }))) png = ""; // mask gone or layout moved while up
+  }
+  const after = await chrome.tabs.get(p.tabId).catch(() => null);
+  if (!png.startsWith(PNG_PREFIX) || !after?.active || after.windowId !== before.windowId || after.url !== before.url) return;
+  let bin = atob(png.slice(PNG_PREFIX.length));
+  png = "";
+  const body = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) body[i] = bin.charCodeAt(i);
+  bin = "";
+  const headers: Record<string, string> = { "content-type": "image/png", "x-evidence-kind": kind };
+  if (stepId) headers["x-step-id"] = stepId;
+  // shortcut: one upload attempt, no retry; a failed POST loses that screenshot — upgrade: retry with backoff while the run is active
+  void authFetch(`/api/extension/runs/${encodeURIComponent(runId)}/evidence`, "POST", { body, headers }).finally(() => body.fill(0));
 }
 
 
 let doQueue: Promise<void> = Promise.resolve();
 setFrameHandler((msg, raw) => {
   if (msg.t === "gate") {
-    gateOpen = true;
-    void onGate(msg.gate);
+    // Queued behind the act in flight, so a final-submit gate is captured (moment 2) before it opens.
+    const { run_id, gate } = msg;
+    doQueue = doQueue.then(() => openGate(run_id, [gate], lastStep, false)).catch(() => undefined);
     return;
   }
   if (msg.t !== "do") return;
