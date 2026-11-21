@@ -35,3 +35,4 @@ data-loss handling, accessibility.
 | 13 | B3.5 | packages/db/src/audit.ts | `verifyAuditChain` loads the whole chain into memory | Page through by seq in batches | low |
 | 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
 | 15 | B5.3 | apps/extension/src/page/snapshot.ts | Top frame only; iframe portals are not snapshotted | `allFrames` + one snapshot per frame | medium |
+| 16 | B5.2 | apps/extension/src/socket.ts | No heartbeat frame; in a silent wait the worker may sleep and drop the socket (the 30 s tick reconnects) | Add a `ping` frame to `ext-messages.schema.json`, send every 20 s while a run is open | medium |

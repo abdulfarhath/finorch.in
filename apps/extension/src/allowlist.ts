@@ -1,29 +1,20 @@
-import { APP_ORIGIN } from "./config.ts";
+import { z } from "zod";
+import { authFetch } from "./device.ts";
 
 // Portal hosts the extension may run on. The server owns the list; the extension keeps no copy in storage.
 const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
-const MAX_HOSTS = 500;
+const zAllowlist = z.object({ hosts: z.array(z.string().regex(HOST)).max(500) });
 
-// shortcut: allowlist response checked by hand, not zod (zod is not an extension dependency) — upgrade: add zExtensionAllowlist to @orchesh/shared and parse with it here and in the route
-function parseAllowlist(body: unknown): string[] | null {
-  if (typeof body !== "object" || body === null) return null;
-  const hosts = (body as { hosts?: unknown }).hosts;
-  if (!Array.isArray(hosts) || hosts.length > MAX_HOSTS) return null;
-  if (!hosts.every((h): h is string => typeof h === "string" && HOST.test(h))) return null;
-  return [...new Set(hosts)];
-}
-
-/** Exact hostnames from `GET /api/extension/allowlist` (`{ hosts: string[] }`), or null on any failure (= allow nothing). */
+/**
+ * Exact hostnames from `GET /api/extension/allowlist` (`{ hosts: string[] }`, device token as Bearer),
+ * or null when not paired or on any failure (= allow nothing).
+ */
 export async function fetchAllowlist(): Promise<string[] | null> {
+  const res = await authFetch("/api/extension/allowlist");
+  if (!res?.ok) return null;
   try {
-    // shortcut: authenticates with the app session cookie — upgrade: B5.2 sends the paired extension token instead
-    const res = await fetch(`${APP_ORIGIN}/api/extension/allowlist`, {
-      credentials: "include",
-      cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return null;
-    return parseAllowlist(await res.json());
+    const body = zAllowlist.safeParse(await res.json());
+    return body.success ? [...new Set(body.data.hosts)] : null;
   } catch {
     return null;
   }

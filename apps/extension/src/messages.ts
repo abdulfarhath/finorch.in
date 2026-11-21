@@ -1,0 +1,32 @@
+// zod schemas for every message that crosses a boundary into the extension (docs/11 T3).
+// Server frames use zExtMessage from @orchesh/shared; these are the extension's own messages and HTTP bodies.
+import { z } from "zod";
+
+/** One-time pairing code: 8 letters or digits, typed by the user (normalised to upper case, no spaces or dashes). */
+export const PAIR_CODE = /^[A-Z0-9]{8}$/;
+
+// Side panel -> service worker (chrome.runtime.sendMessage).
+export const zPanelMessage = z.discriminatedUnion("t", [
+  z.strictObject({ t: z.literal("pair"), code: z.string().regex(PAIR_CODE), label: z.string().trim().min(1).max(60) }),
+  z.strictObject({ t: z.literal("unpair") }),
+  z.strictObject({ t: z.literal("activity") }), // panel opened or used: counts as user activity, reconnects a run
+  z.strictObject({ t: z.literal("continue") }), // user pressed Continue after a gate (button arrives in B5.5)
+]);
+export type PanelMessage = z.infer<typeof zPanelMessage>;
+
+export const zPairError = z.enum(["bad_code", "rate_limited", "network"]);
+export type PairError = z.infer<typeof zPairError>;
+
+// Service worker -> side panel (sendResponse).
+export const zPanelReply = z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ ok: z.literal(false), error: zPairError })]);
+export type PanelReply = z.infer<typeof zPanelReply>;
+
+// App page -> service worker (externally_connectable, sender origin = APP_ORIGIN): a run started for this account.
+export const zAppMessage = z.strictObject({ t: z.literal("run"), run_id: z.uuid() });
+
+// HTTP response bodies from the app.
+export const zPairResponse = z.object({ deviceToken: z.string().min(32).max(512).regex(/^[\x21-\x7e]+$/) });
+export const zRunToken = z.object({ jwt: z.string().max(4096).regex(/^[\w-]+\.[\w-]+\.[\w-]+$/) });
+
+/** Every server -> extension frame carries a per-connection `seq` (1, 2, 3, ...), also on frames whose schema has none. */
+export const zFrameSeq = z.object({ seq: z.int().min(1) });

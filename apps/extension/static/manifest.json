@@ -7,9 +7,10 @@
   "action": { "default_title": "Open Orchesh" },
   "background": { "service_worker": "background.js" },
   "side_panel": { "default_path": "sidepanel.html" },
-  "permissions": ["sidePanel", "scripting", "storage"],
+  "permissions": ["sidePanel", "scripting", "storage", "alarms"],
   "host_permissions": ["__APP_ORIGIN__/*"],
   "optional_host_permissions": ["https://*/*", "http://localhost/*"],
+  "externally_connectable": { "matches": ["__APP_ORIGIN__/*"] },
   "content_security_policy": {
     "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src __APP_ORIGIN__ __APP_WS_ORIGIN__; object-src 'none'; base-uri 'none'; form-action 'none'"
   }

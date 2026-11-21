@@ -60,3 +60,18 @@ button {
   cursor: pointer;
 }
 :focus-visible { outline: 2px solid var(--purple-bright); outline-offset: 2px; }
+[hidden] { display: none !important; }
+form { display: flex; flex-direction: column; gap: 4px; }
+label { font-weight: 600; }
+input {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 8px;
+  min-height: 32px;
+}
+input[aria-invalid="true"] { border-color: var(--red); }
+form button { align-self: flex-start; margin-top: 4px; }
+button.secondary { background: transparent; border-color: var(--border-strong); }

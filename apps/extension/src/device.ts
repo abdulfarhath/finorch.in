@@ -1,0 +1,93 @@
+// Device pairing and auth. The device token lives in chrome.storage.session only: memory, cleared when the
+// browser closes, kept across service-worker restarts, unreadable by content scripts (default TRUSTED_CONTEXTS).
+// Nothing else is stored: no field values, no run data beyond the run id and connection state.
+import { APP_ORIGIN, IDLE_MS } from "./config.ts";
+import { type PairError, zPairResponse } from "./messages.ts";
+
+export type Conn = "connecting" | "open" | "retrying";
+
+export interface Session {
+  device?: { token: string; label: string };
+  lastActivity?: number;
+  runId?: string;
+  conn?: Conn;
+}
+
+const KEYS = ["device", "lastActivity", "runId", "conn"] as const;
+
+export function getSession(): Promise<Session> {
+  return chrome.storage.session.get([...KEYS]) as Promise<Session>;
+}
+
+export function setSession(patch: Session): Promise<void> {
+  return chrome.storage.session.set(patch);
+}
+
+/** Forget the device locally (token, run, activity). The worker closes the socket on this change. */
+export function drop(): Promise<void> {
+  return chrome.storage.session.remove([...KEYS]);
+}
+
+export function idleExpired(s: Session): boolean {
+  return s.device !== undefined && (s.lastActivity ?? 0) + IDLE_MS < Date.now();
+}
+
+/** POST /api/extension/pair. No auth: the one-time code is the proof. */
+export async function pair(code: string, label: string): Promise<PairError | null> {
+  try {
+    const res = await fetch(`${APP_ORIGIN}/api/extension/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code, deviceLabel: label, extVersion: chrome.runtime.getManifest().version }),
+      credentials: "omit",
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 429) return "rate_limited";
+    if (res.status >= 400 && res.status < 500) return "bad_code";
+    if (!res.ok) return "network";
+    const body = zPairResponse.safeParse(await res.json());
+    if (!body.success) return "network";
+    await setSession({ device: { token: body.data.deviceToken, label }, lastActivity: Date.now() });
+    return null;
+  } catch {
+    return "network";
+  }
+}
+
+/**
+ * Fetch an app route with the device token. 401 = token revoked or unknown: drop the device.
+ * Returns null when not paired or on a network failure.
+ */
+export async function authFetch(path: string, method: "GET" | "POST" = "GET"): Promise<Response | null> {
+  const token = (await getSession()).device?.token;
+  if (!token) return null;
+  try {
+    const res = await fetch(`${APP_ORIGIN}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}` },
+      credentials: "omit",
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 401 && (await getSession()).device?.token === token) await drop();
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+/** Unpair or idle logout: drop locally first, then tell the server (best effort) so the device list shows it. */
+export async function logout(reason: "unpair" | "idle"): Promise<void> {
+  const token = (await getSession()).device?.token;
+  await drop();
+  if (!token) return;
+  await fetch(`${APP_ORIGIN}/api/extension/logout`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ reason }),
+    credentials: "omit",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => undefined);
+}

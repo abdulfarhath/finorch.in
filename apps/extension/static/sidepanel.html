@@ -13,9 +13,31 @@
       <a id="app-link" target="_blank" rel="noopener noreferrer">Open app</a>
     </header>
     <main>
+      <section aria-labelledby="device-h">
+        <h2 id="device-h" tabindex="-1">This browser</h2>
+        <div id="unpaired" hidden>
+          <p class="dim">Pair this browser with your Orchesh account. Open the pairing page, then type the code it shows.</p>
+          <p><button type="button" id="open-pair">Open pairing page</button></p>
+          <form id="pair-form" novalidate>
+            <label for="pair-label">Device name</label>
+            <input id="pair-label" name="label" type="text" required maxlength="60" autocomplete="off" aria-describedby="pair-label-hint" />
+            <p id="pair-label-hint" class="dim">Shown in your device list, for example "Office PC".</p>
+            <label for="pair-code">Pairing code</label>
+            <input id="pair-code" name="code" type="text" required maxlength="12" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" aria-describedby="pair-code-hint" />
+            <p id="pair-code-hint" class="dim">8 letters or numbers from the pairing page.</p>
+            <button type="submit">Pair</button>
+          </form>
+        </div>
+        <div id="paired" hidden>
+          <p id="paired-as"></p>
+          <p class="dim">You are signed out here after 30 minutes without use.</p>
+          <button type="button" id="unpair" class="secondary">Unpair</button>
+        </div>
+        <p id="device-status" role="status"></p>
+      </section>
       <section id="run" aria-labelledby="run-h">
         <h2 id="run-h">Run</h2>
-        <p class="dim">No run in progress. Start a task in the Orchesh app.</p>
+        <p id="run-status" role="status"></p>
       </section>
       <section aria-labelledby="sites-h">
         <h2 id="sites-h" tabindex="-1">Allowed sites</h2>
