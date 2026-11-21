@@ -1,5 +1,7 @@
 # CLAUDE.md — Orchesh build kit (plan v2.1, autonomous build)
 
+> **Build finished 2026-11-21. Continuing work: read `docs/HANDOFF.md` first.** The build-mode rules in §1 applied to the build; the owner now allows running and testing.
+
 You are the builder. Build all of Orchesh v1 from this kit, alone, start to end.
 Start with `BUILD.md`. It tells you the steps. This file holds the rules.
 

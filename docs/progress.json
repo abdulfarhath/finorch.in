@@ -1,6 +1,32 @@
 {
-  "updated": "2026-11-21 19:00",
+  "updated": "2026-11-21 19:40",
   "sections": [
+    {
+      "title": "Round 3: fixing what the browser test found (4 agents)",
+      "items": [
+        {
+          "label": "Engine: stay paused after repair, step order, empty-page pauses, receipt text, loop state in DB",
+          "state": "run"
+        },
+        {
+          "label": "Extension: Teach panel, receipt captures, panel copy/ticks, custom dropdowns, iframes",
+          "state": "run"
+        },
+        {
+          "label": "Seed skill: all promoters, required fields, Aadhaar/GSK, full autofill possible",
+          "state": "run"
+        },
+        {
+          "label": "Account deletion keeps evidence + audit for their retention period",
+          "state": "done",
+          "note": "tested end to end; chats, deadlines deleted now"
+        },
+        {
+          "label": "Then: full browser test again, final report",
+          "state": "todo"
+        }
+      ]
+    },
     {
       "title": "Browser test, round 1 (own Chromium + real extension)",
       "items": [
