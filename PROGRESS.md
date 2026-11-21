@@ -58,7 +58,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [x] B7.4 Review screen: field, value (masked, show on demand), source, check, changed
 - [x] B7.5 Agents + Sub-agent/Skill pages (steps, binds, gates, versions with diff, autonomy)
 - [x] B7.6 Usage page from `ai_usage` (per run, sub-agent, day; first run vs replay)
-- [ ] B7.7 Legality: fetch terms → legality prompt → `rule_confirm` → rule saved; weekly terms-hash job marks `review_needed`
+- [x] B7.7 Legality: fetch terms → legality prompt → `rule_confirm` → rule saved; weekly terms-hash job marks `review_needed`
 - [x] B7.8 Right panel: Needs you · Running · Recent (live)
 
 ## B8 — Simulator, evals, seed skill (docs/08) — build only, do not run
@@ -67,7 +67,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [x] B8.3 Seed skill "GST › Registration (REG-01)" written against the simulator pages, autonomy `suggest`, plus its fieldmap
 
 ## B9 — Ship shape
-- [ ] B9.1 Retention job (delete past `delete_after`), terms-watch job, reminder job (simple scheduled route or worker)
+- [x] B9.1 Retention job (delete past `delete_after`), terms-watch job, reminder job (simple scheduled route or worker)
 - [x] B9.2 `infra/`: AWS CDK app for ap-south-1 (VPC + endpoints, Fargate service, RDS, S3, KMS, Secrets Manager, ALB) + Dockerfile — not deployed
 - [x] B9.3 Root `README.md` run guide (compose up, migrate, seed, dev, load extension, open simulator) + `apps/extension/INSTALL.md`: firm IT install guide (Chrome/Edge enterprise policy `ExtensionInstallForcelist` / self-hosted update URL, allowlisted hosts, how to remove) — risk K2
 - [ ] B9.4 Final sweep: `pnpm typecheck && pnpm build` on all packages; complete `SHORTCUTS.md` + `DECISIONS_TAKEN.md`; write `BUILD_REPORT.md`

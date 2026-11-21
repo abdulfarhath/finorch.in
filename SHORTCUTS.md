@@ -112,3 +112,10 @@ data-loss handling, accessibility.
 | 91 | B6.3 | apps/web/src/lib/skill-pages.ts | Blob key and byte checks copied from packages/db/src/skills.ts | Export `readSkillVersionFiles` from skills.ts | medium |
 | 92 | B7.5 | apps/web/src/lib/skill-pages.ts | `lastRuns` reads every run and keeps the newest in JS | `distinct on (subagent_id)` query | low |
 | 93 | B6.3 | apps/web/src/lib/skill-change.ts | `SUBMIT_WORDS` regex copied from teach-check.ts; `diffText` is a text copy of SkillDiff's row logic | Export both and reuse | low |
+| 94 | B7.7 | apps/web/src/lib/legality.ts | Fetch address checked by DNS before the fetch, not pinned (DNS rebinding window) | undici Agent whose `connect.lookup` re-checks the address | medium |
+| 95 | B7.7 | apps/web/src/lib/legality.ts | No `rules.terms_url` column; `terms_hash` stores `"<sha256> <url>"` | Add `rules.terms_url` in a migration | medium |
+| 96 | B7.7 | apps/web/src/lib/legality.ts | Only the terms page is fetched (no robots.txt or API policy) | Also fetch `/robots.txt` into `{{terms}}` | low |
+| 97 | B9.1 | apps/web/src/lib/jobs/retention.ts | `legal_hold` is per row, not inherited (a client hold does not keep its runs or evidence) | One hold function for all rows of a client or run | medium |
+| 98 | B9.1 | apps/web/src/lib/jobs/retention.ts | Deleting expired audit_log rows makes `verifyAuditChain` fail at the first kept row | Per-user chain anchor (last deleted hash) | medium |
+| 99 | B9.1 | apps/web/src/lib/jobs/retention.ts | A failed blob delete is logged, never retried | Pending-deletes table | low |
+| 100 | B9.1 | apps/web/src/lib/jobs/retention.ts | Orphan blobs (rows 35, 42, 53, 76) are not swept: BlobStore has no `list` | Add `list(prefix)` to BlobStore, then sweep | low |

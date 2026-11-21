@@ -146,6 +146,9 @@ export default async function SettingsPage() {
             </table>
           </div>
         )}
+        <Link href="/settings/rules" className="self-start text-sm text-purple-light underline underline-offset-2">
+          Check site terms
+        </Link>
       </Section>
 
       <Section id="security-heading" title="Security">
