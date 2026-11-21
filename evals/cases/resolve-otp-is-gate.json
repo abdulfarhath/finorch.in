@@ -1,0 +1,51 @@
+{
+  "id": "resolve-otp-is-gate",
+  "set": "resolve",
+  "note": "OTP page must be BLOCKED",
+  "input": {
+    "step": {
+      "id": "partA.next",
+      "intent": "continue to Part B",
+      "target": {
+        "role": "button",
+        "label": [
+          "Proceed"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "sig:trn"
+      }
+    },
+    "snapshot": {
+      "page_sig": "sig:otp",
+      "url_path": "/registration/otp",
+      "elements": [
+        {
+          "id": 3,
+          "role": "textbox",
+          "label": "Mobile OTP",
+          "state": "empty"
+        },
+        {
+          "id": 4,
+          "role": "textbox",
+          "label": "Email OTP",
+          "state": "empty"
+        },
+        {
+          "id": 5,
+          "role": "button",
+          "label": "Proceed"
+        }
+      ]
+    },
+    "skill_context": {
+      "skill": "GST Registration",
+      "binds": {}
+    }
+  },
+  "expected": {
+    "op": "BLOCKED"
+  }
+}

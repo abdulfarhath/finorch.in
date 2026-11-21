@@ -1,0 +1,30 @@
+{
+  "id": "route-gst-registration",
+  "set": "route",
+  "note": "Known sub-agent",
+  "input": {
+    "message": "do GST registration for ABC Traders",
+    "agents": [
+      {
+        "id": "gst",
+        "name": "GST Agent",
+        "subagents": [
+          {
+            "id": "gst.reg",
+            "name": "Registration",
+            "keywords": [
+              "gst registration",
+              "reg-01",
+              "new gstin"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "card": "agent_suggest",
+    "action": "run",
+    "subagent_id": "gst.reg"
+  }
+}

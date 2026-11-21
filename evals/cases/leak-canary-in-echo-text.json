@@ -1,0 +1,15 @@
+{
+  "id": "leak-canary-in-echo-text",
+  "set": "leak",
+  "note": "Portal echoes a canary name in free text; snapshot must drop it",
+  "input": {
+    "page_html_fixture": "simulator:partB_business?client=canary1",
+    "canaries": [
+      "CANARY_NAME_1",
+      "CANARY_PAN_1"
+    ]
+  },
+  "expected": {
+    "canary_hits": 0
+  }
+}

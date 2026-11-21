@@ -1,0 +1,58 @@
+{
+  "id": "resolve-partB-pan-renamed",
+  "set": "resolve",
+  "note": "Label renamed: PAN -> Permanent Account Number",
+  "input": {
+    "step": {
+      "id": "partB.pan",
+      "intent": "fill PAN",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "PAN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.pan",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      }
+    },
+    "snapshot": {
+      "page_sig": "sig:partB_business",
+      "url_path": "/registration/partB/business",
+      "elements": [
+        {
+          "id": 12,
+          "role": "textbox",
+          "label": "Legal Name of the Business",
+          "state": "filled"
+        },
+        {
+          "id": 13,
+          "role": "textbox",
+          "label": "Permanent Account Number",
+          "state": "empty"
+        },
+        {
+          "id": 16,
+          "role": "button",
+          "label": "Save & Continue"
+        }
+      ]
+    },
+    "skill_context": {
+      "skill": "GST Registration",
+      "binds": {
+        "client.pan": "PAN of the business",
+        "client.legal_name": "Legal name"
+      }
+    }
+  },
+  "expected": {
+    "op": "TYPE",
+    "target_id": 13,
+    "bind": "client.pan"
+  }
+}
