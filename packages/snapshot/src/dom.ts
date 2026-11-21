@@ -132,7 +132,7 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean): SnapN
     if (node.filled && i >= 0) node.selected = el.options[i]?.text;
   } else if (role === "combobox" || role === "listbox") {
     const opts = ariaOptions(el);
-    if (opts.length > 0) node.options = opts.map(optionText);
+    if (opts.length > 0) { node.options = opts.map(optionText); node.ariaOptions = true; }
     if (aria) {
       // listbox: the option marked selected; combobox: the text it shows. Shown only when static (V4, in snapshot()).
       const chosen = role === "listbox" ? opts.find((o) => o.getAttribute?.("aria-selected") === "true") : undefined;

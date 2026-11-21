@@ -80,7 +80,8 @@ clients reach the acknowledgement, every code act an exact label match.
 `pnpm --filter @orchesh/db run reseed-skill -- <user email>` writes these files as a new draft version of the
 user's GST › Registration skill (`writeSkillVersion`; nothing is written when that content hash exists) and adds
 the missing synthetic profile fields to the user's "... canary client <n>" clients. `--sign-dev` also approves and
-signs it on the user's behalf (local dev only, logged, as the dev seed does, A-52).
+signs it on the user's behalf, for `e2e-…@example.invalid` test users only (local dev only, logged, A-82). The demo
+user and real users approve the draft in the UI (R8).
 
 ## Shortcuts
 

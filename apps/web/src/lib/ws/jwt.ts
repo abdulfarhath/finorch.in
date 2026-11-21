@@ -46,8 +46,8 @@ export async function verifyRunJwt(token: string): Promise<RunClaims | null> {
     const c = zClaims.safeParse(payload);
     if (!c.success) return null;
     const jobs = dbFor("JOBS_DATABASE_URL");
-    await jobs.delete(runJwtUses).where(lt(runJwtUses.deleteAfter, sql`now()`)); // expired tokens fail jwtVerify anyway
-    const [row] = await jobs.insert(runJwtUses).values({ jti: c.data.jti, deleteAfter: new Date(c.data.exp * 1000) })
+    await jobs.delete(runJwtUses).where(lt(runJwtUses.deleteAfter, sql`now()`)); // expired tokens fail jwtVerify anyway; rows live 60 s past exp for clock skew between app and DB
+    const [row] = await jobs.insert(runJwtUses).values({ jti: c.data.jti, deleteAfter: new Date((c.data.exp + 60) * 1000) })
       .onConflictDoNothing({ target: runJwtUses.jti }).returning({ id: runJwtUses.id });
     return row ? c.data : null;
   } catch {

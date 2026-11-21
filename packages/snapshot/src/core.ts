@@ -15,6 +15,8 @@ export interface SnapNode<R = unknown> {
   hidden?: boolean;
   /** Combobox option texts (static, V4). */
   options?: readonly string[];
+  /** Options come from an ARIA popup (page script, may echo typed text): shown only when static (V4). */
+  ariaOptions?: boolean;
   /** Text of the shown option. Kept only if it is in the static set (V4). */
   selected?: string;
   children: readonly SnapNode<R>[];
@@ -153,6 +155,8 @@ interface Raw<R> {
   state?: FieldState;
   secret: boolean;
   options?: readonly string[];
+  /** Options come from an ARIA popup (page script, may echo typed text): shown only when static (V4). */
+  ariaOptions?: boolean;
   selected?: string;
   ref?: R;
 }
@@ -169,7 +173,7 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean): void {
       SECRET.test([n.attrs.type, n.attrs.autocomplete, n.attrs.name, n.attrs.id, n.label].join(" "));
     const state = secret ? undefined : field ? stateOf(n) : stateOf(n) === "disabled" ? "disabled" : undefined;
     const isLabel = role !== "link" || n.label !== undefined;
-    out.push({ role, name, isLabel, state, secret, options: n.options, selected: n.selected, ref: n.ref });
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
     if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet);
     return;
@@ -228,7 +232,10 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     if (r.state) el.state = r.state;
     if (r.options) {
       el.opts = r.options.length;
-      el.options = r.options.map(norm).filter((o) => o && !looksLikeValue(o)).map(clip);
+      const safe = r.options.map(norm).filter((o) => o && !looksLikeValue(o));
+      // A native <select> lists page markup. An ARIA popup is filled by script and can echo what the user typed or
+      // saved (typeahead): keep an option only when it is static text, else only its hash leaves (R3, docs/03 V4).
+      el.options = (r.ariaOptions ? safe.filter((o) => { const h = fnv64(o); if (statics?.has(h)) return true; hashes.add(h); return false; }) : safe).map(clip);
     }
     const sel = r.selected === undefined ? "" : norm(r.selected);
     if (sel && !looksLikeValue(sel)) {
@@ -262,7 +269,7 @@ export function toTable(s: Snapshot): string {
 }
 
 /**
- * One snapshot of a page and its child frames (same-origin or allowlisted ones; the extension decides which). Ids are
+ * One snapshot of a page and its child frames (same-origin ones; the extension decides which). Ids are
  * frame-scoped: element `i` of part `k` gets id `starts[k] + i`, so the server and the AI see one table. A child
  * frame with no elements is left out. With the top frame only, the top snapshot comes back as it is (same page_sig).
  * page_sig = hash of the top signature + the sorted child signatures: a page whose frame changes its controls is

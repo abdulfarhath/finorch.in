@@ -1,29 +1,85 @@
 {
-  "updated": "2026-11-21 19:40",
+  "updated": "2026-11-21 20:55",
   "sections": [
     {
-      "title": "Round 3: fixing what the browser test found (4 agents)",
+      "title": "Round 3: finished, tested, merged into master",
       "items": [
         {
-          "label": "Engine: stay paused after repair, step order, empty-page pauses, receipt text, loop state in DB",
-          "state": "run"
+          "label": "Static gates: typecheck, lint, evals, page signatures, migration 0007, extension build",
+          "state": "done",
+          "note": "all pass"
         },
         {
-          "label": "Extension: Teach panel, receipt captures, panel copy/ticks, custom dropdowns, iframes",
-          "state": "run"
+          "label": "Code review of the unfinished work (engine, extension, seed skill)",
+          "state": "done",
+          "note": "7 defects fixed: restart could repeat a step, AI turn cap, repair pause, token replay window, dropdown text leak, cross-site frames, dev signing"
         },
         {
-          "label": "Seed skill: all promoters, required fields, Aadhaar/GSK, full autofill possible",
-          "state": "run"
+          "label": "Run engine now follows the recipe conditions per client (35 branches); field sheet shows only that client’s fields",
+          "state": "done",
+          "note": "found by the first browser run"
+        },
+        {
+          "label": "Ledgers: 91 shortcuts = 91 rows; decisions A-76 to A-83",
+          "state": "done"
+        },
+        {
+          "label": "Track 1 (lead): Prepare + check run, client 1",
+          "state": "done",
+          "note": "run reached Done: 27 checks pass, 3 fail (1 was the test rig, 2 are gender radio rows: fix written, waits for the app restart). No client value in 411 frames, DB rows or server log"
+        },
+        {
+          "label": "Track 2 (agent): Autofill, clients 1–3, review stop, portal drift",
+          "state": "done",
+          "note": "Autofill clients 1, 2, 3: 26/26 checks each, right fields per client, every gate human, no leak. Found and fixed: review stop vanished, typing on a wrong page after portal drift, drift pause missed on pages seen before"
+        },
+        {
+          "label": "Track 3 (agent): app restart mid-run, lost act, token reuse, repair pause",
+          "state": "done",
+          "note": "restart mid-run: no step typed twice (92 acts for 92 steps), token reuse refused after restart, lost act goes to the human once, repair pause holds across restart. 25/25"
+        },
+        {
+          "label": "Track 4 (agent): pairing, evidence, Teach, Raise, documents, Copy buttons",
+          "state": "done",
+          "note": "pairing, Teach panel, Raise, documents, evidence, Copy all pass. Found: sheet ticks matched the wrong field when labels repeat (fixed, waits for restart)"
+        },
+        {
+          "label": "Track 5 (agent): Prepare + check for clients 2 and 3 at the same time",
+          "state": "done",
+          "note": "clients 2 and 3: 30/30 checks each on the fixed code"
+        },
+        {
+          "label": "Track 6 (agent): owner docs (status, build report, README, owner to-do)",
+          "state": "done",
+          "note": "STATUS, BUILD_REPORT, README, OWNER_TODO drafted; final test numbers go in at the end"
+        },
+        {
+          "label": "All fixes loaded (app restarted, extension rebuilt). 4 confirm runs in parallel on the final code",
+          "state": "done",
+          "note": "Prepare + check client 1: 30/30. Review stop client 3: 29/29. Drift: 20/20. Client 2 without documents: 5 Missing data hand-overs, as expected"
+        },
+        {
+          "label": "Docs filled, committed, merged into master",
+          "state": "done"
+        },
+        {
+          "label": "Owner: restart nothing (app runs the final code), reload the extension in chrome://extensions, see OWNER_TODO.md",
+          "state": "todo"
+        }
+      ]
+    },
+    {
+      "title": "Round 3 work before the account switch",
+      "items": [
+        {
+          "label": "Static gates on round3-wip: typecheck, lint, evals, page signatures, migration 0007, extension build",
+          "state": "done",
+          "note": "all pass; app + simulator restarted on the new code"
         },
         {
           "label": "Account deletion keeps evidence + audit for their retention period",
           "state": "done",
           "note": "tested end to end; chats, deadlines deleted now"
-        },
-        {
-          "label": "Then: full browser test again, final report",
-          "state": "todo"
         }
       ]
     },

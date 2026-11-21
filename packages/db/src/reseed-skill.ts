@@ -28,6 +28,8 @@ const [email, ...flags] = process.argv.slice(2).filter((a) => a !== "--");
 if (!email) throw new Error("usage: reseed-skill <user email> [--sign-dev]");
 const signDev = flags.includes("--sign-dev");
 if (signDev && (process.env.KEY_PROVIDER ?? "local") !== "local") throw new Error("--sign-dev is for local dev only (KEY_PROVIDER=local)");
+// Approval is the user's (R8): signing on their behalf is for throwaway e2e test users only, never the demo user or a real one.
+if (signDev && !/^e2e-[^@]+@example\.invalid$/.test(email)) throw new Error("--sign-dev is for e2e test users only (e2e-…@example.invalid); other users approve the draft in the UI (R8)");
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is not set (see .env.example)");
 const db = createDb(url);

@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (6, 7, 9, 10, 12, 17, 18, 19, 20, 25, 35, 42, 53, 64–66, 76, 88, 89, 97–100).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100).
 
 | Severity | Meaning |
 |---|---|
@@ -30,9 +30,7 @@ data-loss handling, accessibility.
 | 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
 | 13 | B3.5 | packages/db/src/audit.ts | `verifyAuditChain` loads the whole chain into memory | Page through by seq in batches | low |
 | 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
-| 15 | B5.3 | apps/extension/src/page/snapshot.ts | Top frame only; iframe portals are not snapshotted | `allFrames` + one snapshot per frame | medium |
 | 16 | B5.2 | apps/extension/src/socket.ts | No heartbeat frame; in a silent wait the worker may sleep and drop the socket (the 30 s tick reconnects) | Add a `ping` frame to `ext-messages.schema.json`, send every 20 s while a run is open | medium |
-| 21 | B5.4 | apps/extension/src/page/execute.ts | SELECT handles native `<select>` only; ARIA comboboxes return `no_match` | Open the listbox, click the matching `role=option` | medium |
 | 22 | B5.4 | apps/extension/src/background.ts | Run tab = last-used allowlisted tab, kept in memory, re-picked after worker restart | App names the tab with the run, or the side panel pins it | medium |
 | 23 | B5.4 | apps/extension/src/background.ts | The WebSocket event's JSON string holds the value until garbage collection | Fetch the value as bytes over a one-shot HTTP route, zero the buffer after typing | low |
 | 24 | B5.5 | packages/snapshot/src/gates.ts | Gate detection is keyword rules on labels only | Per-site gate rules learned from Teach recordings (skill gates file) | medium |
@@ -57,15 +55,12 @@ data-loss handling, accessibility.
 | 46 | B5.8 | apps/extension/src/background.ts | Events past 5000 (`zTrace` cap) are dropped | Stop recording at the cap and tell the user | low |
 | 47 | B4.1 | apps/web/src/lib/runs.ts | Run status listeners are in-process only | Postgres LISTEN/NOTIFY on run status | low |
 | 48 | B4.1 | apps/web/src/app/api/tasks/route.ts | GET /api/tasks has no paging | Cursor on created_at | low |
-| 49 | B4.2 | apps/web/src/lib/ws/jwt.ts | Single-use JWT `jti` kept in process memory | Postgres table with unique `jti` (or Redis SET NX), expired after `exp` | medium |
-| 50 | B4.2 | apps/web/src/lib/ws/gateway.ts | WebSocket connections live in one process | Sticky routing by run_id, or Postgres LISTEN/NOTIFY | medium |
+| 50 | B4.2 | apps/web/src/lib/ws/gateway.ts | WebSocket connections live in one process; a second app process is refused per run by a Postgres advisory lock (socket closed with 4001) | Sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket | medium |
 | 51 | B4.2 | apps/web/src/lib/ws/gateway.ts | No server ping; a dead socket stays until a reconnect replaces it | `ws.ping()` every 30 s, terminate on missed pong | low |
 | 52 | B6.4 | packages/db/src/autonomy.ts | Per-run autonomy markers found by LIKE on audit_log.target | `run_id` column on audit_log or a skill_autonomy_events table | low |
 | 54 | B4.5 | packages/db/src/deadlines.ts | Deadline idempotency is in code (run row lock + check), no unique index on (run_id, kind) | Add `unique(run_id, kind)` in a migration | low |
-| 55 | B4.3 | apps/web/src/lib/engine/loop.ts | Per-run loop state in process memory (incl. pauses already taken; a restart may ask again) | Persist loop state in runs / a run_state table | medium |
-| 56 | B4.3 | apps/web/src/lib/engine/loop.ts | A lost reply re-syncs by closing the socket with 4001 so the extension reconnects | Explicit resync frame | low |
+| 56 | B4.3 | apps/web/src/lib/engine/loop.ts | A lost reply re-syncs by closing the socket with 4001 so the extension reconnects | Echo a do id in result frames | low |
 | 57 | B4.3 | apps/web/src/lib/engine/loop.ts | No few-shots in the resolver prompt (`fewshots` is "None.") | Add `CacheStore.recent(pageSig, 3)`; pass recent cache hits per page_sig as few-shots (docs/06 §5) | low |
-| 58 | B4.3 | apps/web/src/lib/engine/pages.ts | Client counts per candidate static hash live in memory (lost on restart) | Store counts in a table | medium |
 | 59 | B4.3 | apps/web/src/lib/engine/pages.ts | Static set updated by read-merge-write of the jsonb column | Atomic jsonb update in SQL | low |
 | 60 | B7.6 | apps/web/src/lib/usage.ts | First run vs replay = row_number() over all the user's runs on every page load | Store a first_run flag in createRun, or index runs (skill_id, started_at) | low |
 | 61 | B7.1 | apps/web/src/lib/orchestrator-keywords.ts | Routing scores and thresholds (EXACT_STEP, CONFIDENT, MARGIN) set by hand | Tune on evals/route | medium |
@@ -85,11 +80,6 @@ data-loss handling, accessibility.
 | 79 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `RUN_STATUS` copies the map in usage/page.tsx | One shared status module | low |
 | 80 | B7.3 | apps/web/src/app/(app)/runs/[id]/RunControls.tsx | Live run page refreshes from the DB every 5 s | Push status from `runStatusChanged` | medium |
 | 81 | B7.8 | apps/web/src/components/RightPanel.tsx | Gate icons copied from YourTurnCard's GATE map | Export one gate map (icon + word), reuse in panel, queue and card | low |
-| 82 | B8.3 | packages/db/seed/reg01/README.md | Recipe covers Promoter / Partner 1 only (no loop construct; 2+ rows also change the page signature) | Loop construct in the recipe schema | medium |
-| 83 | B8.3 | packages/db/seed/reg01/README.md | Promoter and signatory personal fields use the business profile binds (right only for a proprietorship) | Per-person binds in the client profile | medium |
-| 84 | B8.3 | packages/db/seed/reg01/README.md | Fields with no client field key (names, DOB, gender, dates, proof-type selects, HSN/SAC, declaration) are left to the human | Add profile fields + binds | medium |
-| 85 | B8.3 | packages/db/seed/reg01/README.md | DSC vs EVC is in `branches`, but the outer loop does not evaluate `when`: it asks the signing gate whose page comes up and passes over the other branch's step with no `run_steps` row | The loop skips branch steps whose `when` is false | medium |
-| 86 | B8.3 | packages/db/seed/reg01/README.md | No Aadhaar authentication / GSK step (the simulator has none) | Add to simulator + recipe | low |
 | 87 | B8.3 | packages/db/src/seed.ts | The dev seed approves and signs the REG-01 skill on the demo user's behalf | Owner approves the seed skill in the UI | low |
 | 90 | B8.2 | apps/simulator/src/evals/leak.ts | Leak page tree built from simulator field lists, not parsed from its HTML | Playwright + the DOM adapter | medium |
 | 91 | B6.3 | apps/web/src/lib/skill-pages.ts | Blob key and byte checks copied from packages/db/src/skills.ts | Export `readSkillVersionFiles` from skills.ts | medium |
@@ -112,3 +102,13 @@ data-loss handling, accessibility.
 | 112 | B4.3 | apps/web/src/lib/engine/loop.ts | A page signature the recipe uses again further on (a second login on the same page) reads as "the human moved on" | Follow `expect.next_page` links from the current step instead of a plain search | medium |
 | 113 | post-v1 | apps/web/src/lib/poll.ts | The 25 minute "page was used" window is fixed, not read from `SESSION_IDLE_MINUTES` | Pass the server's idle minutes to the page | low |
 | 114 | post-v1 | apps/web/src/app/api/extension/runs/[runId]/sheet/sheet.ts | Sheet sections are numbered ("Page n"), not named | Keep a page title per recipe page at Teach time | low |
+| 115 | B5.3 | apps/extension/src/background.ts | Child frames on another origin are not snapshotted, even on an allowlisted host (same-origin child frames are) | Send the run's recipe domains with the run and accept frames on those hosts | medium |
+| 116 | B4.3 | apps/web/src/lib/engine/loop.ts | Prepare + check: any unknown signature on a recipe page's URL path counts as a changed page, so a modal or one extra control on a known page also pauses with "Skill needs repair" (Resume goes on once it is gone) | Pause only when the step's target is missing from the page | medium |
+| 117 | B8.3 | packages/shared/src/client-fields.ts | 3 promoter / partner slots (`PROMOTER_SLOTS`) in the client profile and the recipe; the portal takes up to 10 | More slots, or a repeat construct in the recipe schema | medium |
+| 118 | B8.3 | packages/db/seed/reg01/README.md | Recipe fills 3 promoter rows; rows 4–10 are added by the human | More slots, or a repeat construct in `recipe.schema.json` | medium |
+| 119 | B8.3 | packages/db/seed/reg01/README.md | Radio buttons and the activity check box are one `when`-branched CLICK step per option (the executor's SELECT takes no radio group or check box list) | SELECT by bind on a radio group / check box list in the executor | low |
+| 120 | B8.3 | packages/db/seed/reg01/README.md | One business activity per profile (`client.place.activity`); more boxes are ticked by the human | A list value and an `includes` condition | low |
+| 121 | B8.3 | packages/db/seed/reg01/README.md | Every person's photograph uploads `docs.photo` | Per-person document keys (`docs.promoter2_photo` …) | medium |
+| 122 | B8.3 | packages/db/seed/reg01/README.md | Goods only (`client.goods.hsn`); SAC codes for services are left to the human | `client.goods.sac` with a `when` | low |
+| 123 | B8.3 | packages/db/seed/reg01/README.md | Optional fields are not bound (middle name, citizen, also signatory, primary signatory, premises, floor, landmark, office phone, constitution proof); the human fills them | Add profile fields + binds (the comment names no upgrade) | low |
+| 124 | B8.1 | packages/db/seed/reg01/README.md | The simulator always asks Aadhaar authentication and then a GSK appointment (the portal asks GSK only when biometric verification is needed) | A profile flag and a `when` on `gsk.book` | low |

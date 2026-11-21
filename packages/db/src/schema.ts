@@ -72,6 +72,10 @@ export interface RunLoopState {
   current?: string;
   /** Autofill: polls spent waiting for this step's page. */
   offPage?: { stepId: string; polls: number };
+  /** Step whose act was sent and has no step row yet: after a restart the act may have run, so it is never sent again. */
+  inFlight?: string;
+  /** Model requests the step has used (R4: the cap of 3 holds across pauses, reconnects and restarts). */
+  turns?: { stepId: string; n: number };
 }
 
 export interface UserSettings {
@@ -401,7 +405,7 @@ export const blobDeletes = pgTable("blob_deletes", {
 });
 
 /**
- * Run WebSocket JWTs already used (docs/11 T3: one use). delete_after = the token's exp; rows are removed on the
+ * Run WebSocket JWTs already used (docs/11 T3: one use). delete_after = the token's exp + 60 s (clock skew); rows are removed on the
  * next insert and by the retention job. Jobs role only (migration 0007).
  */
 export const runJwtUses = pgTable("run_jwt_uses", {

@@ -41,7 +41,7 @@ function isHidden(n: DomLike): boolean {
 }
 
 /**
- * Snapshot of this frame. The worker asks every frame it works in (top, same-origin and allowlisted child frames)
+ * Snapshot of this frame. The worker asks every frame it works in (top and same-origin child frames)
  * and merges them with frame-scoped ids (`mergeFrames`); each frame keeps its own refs and epoch.
  */
 export function takeSnapshot(req: SnapshotRequest): SnapshotReply {

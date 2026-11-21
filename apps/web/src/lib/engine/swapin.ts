@@ -7,7 +7,7 @@
  * sendToRun and then drop `extra.value`.
  */
 import { and, clientFields, eq, pageSignatures, piiVault, type Tx } from "@orchesh/db";
-import { FIELD_VALIDATORS, zActOp, type Act, type Fieldmap, type RecipeStep } from "@orchesh/shared";
+import { FIELD_VALIDATORS, evalWhen, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
 import { decryptField, keyProviderFromEnv } from "@orchesh/vault";
 import type { OutFrame } from "../ws/gateway";
@@ -57,6 +57,21 @@ async function readValue(tx: Tx, clientId: string, bind: string): Promise<{ valu
     return { value, valid: r.valid };
   }
   return r.plain === null ? null : { value: r.plain, valid: r.valid };
+}
+
+/**
+ * Step ids of this recipe that do not apply to the client: the steps of every branch whose `when` is false on the
+ * client's profile (docs/04 §6). Code reads the few values the conditions name, here on the server; they never
+ * leave it (R2, R3). Fail closed (evalWhen): a missing or invalid value switches the branch off, so the human sees
+ * the field instead of code guessing.
+ */
+export async function inactiveSteps(tx: Tx, clientId: string, recipe: Pick<Recipe, "branches">): Promise<Set<string>> {
+  const values = new Map<string, string>();
+  for (const bind of whenBinds(recipe)) {
+    const v = await readValue(tx, clientId, bind).catch(() => null);
+    if (v?.valid) values.set(bind, v.value);
+  }
+  return new Set((recipe.branches ?? []).filter((b) => !evalWhen(b.when, (bind) => values.get(bind))).flatMap((b) => b.steps));
 }
 
 /** The value for a TYPE/SELECT act, after every check. Throws SwapInError. */

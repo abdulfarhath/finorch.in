@@ -1,5 +1,11 @@
 # HANDOFF — Orchesh (for the next Claude session, account `cvcfo`)
 
+> **Update 2026-11-21, later session (`cvcfo`): round 3 is finished, tested and merged into `master`.**
+> The "State at handoff" and "Next steps" sections below are history. Current state: `docs/STATUS.md`.
+> What the owner must do now: `OWNER_TODO.md`, section "After testing round 3".
+> Test users made for the browser tests (`e2e-user2…7-…@example.invalid`) are throwaway; their passwords are in no file in the repo.
+> A full browser walk takes about 15 minutes; run with `E2E_HEADLESS=1` when the desktop is in use. The progress pane is the mod `orchesh-progress`.
+
 Written 2026-11-21 ~19:00 IST by the `cfarhath` session because its weekly limit was near. Read this first,
 then `docs/STATUS.md`, `BUILD_REPORT.md`, `DECISIONS_TAKEN.md` (A-57…A-75 are today's), `SHORTCUTS.md`.
 

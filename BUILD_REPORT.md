@@ -1,5 +1,8 @@
 # BUILD_REPORT.md — Orchesh v1 build
 
+> This report describes the state at the end of the build. The app has been run and tested since then.
+> Read "After the build: testing rounds 1–3" near the end for the state today.
+
 ## Summary
 
 All items B0.1–B9.4 in `PROGRESS.md` are built. "Built" means the code exists, it is wired in, and
@@ -95,10 +98,85 @@ Partly built or left out in v1:
 | The ai-proxy PII scan fails closed on the whole request, so legality strips contact lines from terms text first | A-20, A-55 |
 | Moment 3 evidence (receipt) fires only if the server sends at least one `do` after Continue on a final gate | A-33 |
 
+## After the build: testing rounds 1–3
+
+Updated 2026-11-21. The owner allowed running and testing after the build. Everything above this section is the
+build-time record and is kept as written.
+
+| Round | What was done | Evidence |
+|---|---|---|
+| First run + round 1 | App, simulator and extension started on the laptop. Boot crash fixed (A-60). Password reset, TOTP QR, retention rework, seed signature check, evidence grant tracking. 10 scripted runs found 13 defects | `docs/progress.json`, A-57–A-60 |
+| Round 2 | Engine gate and page rules, one shared gate rule set, legal hold, document download, account deletion, mail sender, extension version check, 20 simulator clients. Then a real-browser test (Playwright, real extension): 6 flows passed | A-61–A-75, `docs/e2e-log.txt` 17:50–18:42 |
+| Round 3 | Run state in Postgres (A-77, migration 0007), recipe conditions per client (A-83), "Skill needs repair" pause (A-76), Teach section in the side panel (A-78), custom dropdowns (A-79), same-origin iframes (A-80), seed skill for every required field and 3 promoters with Aadhaar and GSK gate pages (A-81), `reseed-skill` tool (A-82). A code review of this work fixed 7 defects | A-76–A-83, `docs/progress.json`, `docs/e2e-log.txt` from 19:18 |
+
+Checks that pass on the round 3 tree: `pnpm typecheck`, `pnpm lint`, `pnpm evals` (dry),
+`pnpm --filter @orchesh/simulator run sigs` (146 steps, 13 gates, 25 page states).
+Round 3 browser test, all scenarios: 13 scenario runs on 6 throwaway test users (Prepare + check for clients 1–3; autofill for clients 1–3, review stop, portal drift, missing documents; restart; pairing; evidence; Teach; Raise; documents). On the final code every check passes except one expected one: a test user without uploaded documents gets 5 "Missing data" hand-overs. The tests found 9 defects in the round 3 work; all are fixed and re-run (A-83–A-85).
+
+Ledgers now: 85 decisions (A-01–A-85). 91 shortcuts: 0 high, 32 medium, 59 low.
+
+### The top 10 risks, after testing
+
+All tests used the simulator and synthetic (canary) clients. No test made a paid AI call.
+
+| # | Risk | Tested? | How, and what is left |
+|---|---|---|---|
+| 1 | A value reaches the AI | Partly | Each browser run checks: no client value in any socket frame outside `do.value`, none in `run_steps`, `gate_events`, `audit_log` or evidence rows, none in the server log, none in a stored Teach trace (`docs/e2e-log.txt`). The request scan blocked a Teach request on a false alarm; fixed (A-75). Round 3: every leak check passed in every run (a full Prepare + check run: 411 frames scanned, 0 carried a value; no value in run rows, audit rows, evidence rows, the server log or the Teach trace). Left: no real AI call was made, so the scan was never tried on a live request |
+| 2 | A gate is not blocked | Yes, on the simulator | One gate rule set for the extension and the server (A-67). Browser runs check "no act ran on a gate control" and that every gate needed Continue from the human. In Prepare + check the server sent no action other than WAIT. Round 3 adds the declaration, Aadhaar and GSK gates: 10 human gates per full run, all opened as "Your turn" and closed by Continue; 0 acts on a gate control in every run |
+| 3 | The app does not start | Yes | It did not start at first; fixed (A-60). `pnpm dev` boots, all 20 pages load, the WebSocket refuses an unknown origin (`docs/progress.json`). Left: `pnpm start` (production mode) and the Docker image |
+| 4 | better-auth on the jobs pool | Yes, basic | A second user sees none of the first user's rows (`docs/progress.json`). The design is unchanged (A-29, A-36), so it stays on the refactor list |
+| 5 | Second drizzle-orm copy | Yes | Queries work across both copies (`docs/progress.json`). It is fragile: a change in `packages/db` broke the running app for about 3 minutes until the old module link was restored (`docs/e2e-log.txt` 18:31). Still two copies (A-25) |
+| 6 | Evidence capture without `activeTab` | Yes, on the simulator | Without the toolbar click no screenshot is saved and each missed moment is recorded and shown. With it, masked screenshots are saved before submit and on the receipt page. Mask defects found and fixed (A-71). Round 3: evidence run saved 2 masked screenshots and the receipt, all 10 gates closed, leak scan clean. Left: the test gives the grant through Chrome's debug channel, not a real click. A run still does not wait for the grant (SHORTCUTS 29, owner decision) |
+| 7 | In-memory state in one process | Fixed in round 3 | Before round 3: an engine restart mid-run recovered with the gate still open and no step lost. Round 3 moved loop state and used tokens into Postgres (A-77, closes SHORTCUTS 49, 55, 58). Restart mid-run, lost action, token reuse after restart: all pass on a private engine (92 actions for 92 steps, none twice; a lost action is handed to the human once; a used token is refused after restart). Left: still one app process; a second one is refused per run (SHORTCUTS 50, 70) |
+| 8 | Seed skill page signatures computed by hand | Yes | Checked by code against every simulator page (`sigs`, A-57). Passes for the round 3 skill: 146 steps, 13 gates, 25 page states |
+| 9 | RLS + FORCE with the owner role | Yes, before round 3 | On the live dev database all 34 tables had RLS forced and the app role saw 0 rows with no user set (`docs/progress.json`). Migration 0007 adds three tables for the jobs role only: re-checked, 39 of 39 tables have RLS forced; the three new tables have no policy, so the app role reads nothing from them |
+| 10 | Retention breaks the audit chain | Fixed in round 1 | Chain anchor, legal hold inherited at delete time, blob delete outbox, orphan sweep (A-58, migration 0006). 29 of 29 checks on the dev database. Account deletion tested end to end (A-66). Left: listing blobs on S3 |
+
+### Gaps from "What is not built" that are now closed
+
+| Gap | Closed by |
+|---|---|
+| Mail sender (written, never sent a real mail) | A-61 |
+| Forgot / reset password, TOTP QR code | SHORTCUTS 18, 19 |
+| Extension version is enforced | A-62 |
+| Seed skill: promoters 2 and 3, per-person binds, DSC / EVC conditions, Aadhaar and GSK steps | A-81, A-83 |
+| Simulator: 20 canary clients, all states, real file uploads | A-68 |
+| Eval runner measures the keyword router | A-69 |
+| Custom (ARIA) dropdowns; same-origin iframes | A-79, A-80 |
+| Document download | A-65 |
+| Orphan blobs swept; failed blob deletes retried | A-58 |
+
+Two "Known findings" above changed. Gate detection now runs from one shared rule set (A-67). After a restart the
+loop no longer asks for the same review again; a step whose action was in flight is handed to the human (A-77).
+
+### Still untested
+
+| Item | Why |
+|---|---|
+| Any real portal | Gov automation stays off (R11). Only the simulator was used |
+| Cloud deploy | CDK and Dockerfile are written, never deployed |
+| Chrome's own permission prompt for **Allow**, and the real Alt+Shift+O key | Automation cannot press them; the test grants access another way (A-74) |
+| The AI tier (T3) inside a run | No paid AI call in tests, so it was never exercised |
+| Teach from recording to an approved skill | Recording, upload and the side panel were tested. Recipe writing needs an API key and stops with a clear message without one |
+| Mail sender | Stub-tested only; never sent a real mail |
+
+### Open owner decisions
+
+From `docs/HANDOFF.md`. None was decided for the owner.
+
+| # | Decision | Today |
+|---|---|---|
+| 1 | Account deletion: keep chats, messages and deadlines for 2 years like other run logs (docs/11)? Is a separate sign-in log needed for CERT-In? | They are deleted at once. Sessions are deleted too; no separate sign-in log exists (A-66) |
+| 2 | Should a run pause until screenshots are allowed? | The run goes on, asks in the side panel and records each miss (A-59, SHORTCUTS 29) |
+| 3 | Keyword router: add 20 more route cases? | 18 of 30 cases are answered with 0 tokens: exactly the 60 % gate, no margin (A-69, SHORTCUTS 111) |
+
+What the owner must do after this round is in `OWNER_TODO.md`, section "After testing round 3".
+
 ## Where to look next
 
 | File | Why |
 |---|---|
+| `docs/STATUS.md` | Current state, what is tested, next steps |
 | `DECISIONS_TAKEN.md` | Every major choice, with how to undo it |
 | `SHORTCUTS.md` | Every shortcut with its upgrade; start with high and medium rows |
 | `OWNER_TODO.md` | Owner-only actions and the test order |

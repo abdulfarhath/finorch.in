@@ -30,9 +30,9 @@ export function say(mark: Mark, what: string): void {
   // Plain text only: the owner's pane refuses control characters (Playwright errors carry ANSI colour codes).
   // eslint-disable-next-line no-control-regex
   const clean = what.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/[\x00-\x1f\x7f]+/g, " ");
-  const line = `${new Date().toTimeString().slice(0, 8)}  ${mark}  ${clean}`.slice(0, 122);
-  console.log(line);
-  fs.appendFileSync(LOG_FILE, line + "\n");
+  const line = `${new Date().toTimeString().slice(0, 8)}  ${mark}  ${clean}`;
+  console.log(line); // the console keeps the whole detail; the owner's log file gets a short line
+  fs.appendFileSync(LOG_FILE, line.slice(0, 122) + "\n");
 }
 export const results: { mark: Mark; what: string }[] = [];
 export function check(ok: boolean, what: string, detail = ""): boolean {
@@ -268,7 +268,8 @@ export async function toolbarClick(ctx: BrowserContext, extId: string, page: Pag
 export const shot = async (page: Page | Panel, name: string) => {
   const file = path.join(OUT, `${name}.png`);
   if (page instanceof Panel) await page.screenshot(file).catch(() => undefined);
-  else await page.screenshot({ path: file, fullPage: true }).catch(() => undefined);
+  // caret "initial": the default hides the caret with an inline style, which React reports as a hydration mismatch on a page still loading
+  else await page.screenshot({ path: file, fullPage: true, caret: "initial" }).catch(() => undefined);
   return file;
 };
 
@@ -386,6 +387,9 @@ export async function humanFill(page: Page, val: Val, opts: { trn?: string; skip
     const el = page.locator("form input, form select, form textarea").nth(c.i);
     if (c.type === "radio") {
       if (seenRadio.has(c.name) || c.groupChecked) { seenRadio.add(c.name); continue; }
+      // The option the client's profile names (gender: Others for canary 1), else the first one of the group.
+      const want = val(c.name, "radio", opts.trn);
+      if (want !== undefined && want !== "Synthetic" && c.value !== want && c.label !== want) continue;
       seenRadio.add(c.name);
       await el.check(); n++; continue;
     }

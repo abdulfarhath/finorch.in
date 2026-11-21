@@ -401,3 +401,1281 @@
 18:41:56  FAIL  Defect (medium): after that the run only watches; on changed pages no step ticks and it never ends (stopped it)
 18:42:42  PASS  pnpm typecheck and pnpm lint pass. Test rig (proxy, private engine, test Chromium) stopped
 18:42:42  INFO  Browser test finished. Owner: restart the app (engine fixes) and reload the extension (rebuilt 4 times)
+19:18:36  INFO  Round 3 verify on round3-wip: typecheck, lint, evals, sigs (146 steps, 13 gates, 25 page states) pass; skill v2 reseeded for the test user; browser test starts
+19:18:41  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:18:48  PASS  Signed in to the app as the test user
+19:18:53  PASS  Paired the extension through the real side panel
+19:19:01  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:19:05  PASS  Allowed sites shows localhost as Allowed
+19:19:05  PASS  Chrome host permission for http://localhost/* is granted
+19:19:08  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:19:12  PASS  Side panel shows the run as connected
+19:19:12  FAIL  Side panel shows the Prepare + check sheet with 74 fields: 0 rows
+19:19:12  FAIL  Every sheet row has a Copy button: 0
+19:19:12  PASS  Your turn card is up for the portal login
+19:19:12  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+19:19:12  PASS  The extension sees the simulator tab as the portal tab
+19:19:47  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:20:21  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:20:59  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+19:21:34  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:22:09  INFO  Your turn "Log in" on /registration/trn: human typed 1 fields, button Proceed; Continue
+19:22:41  FAIL  Scenario crashed: Error: locator.count: Target page, context or browser has been closed
+19:22:41  PASS  No console error in the worker, side panel or pages
+19:22:42  FAIL  Scenario suggest-c1 finished: 11 checks passed, 2 failed
+19:24:47  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:24:52  PASS  Signed in to the app as the test user
+19:24:56  PASS  Paired the extension through the real side panel
+19:25:04  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:25:08  PASS  Allowed sites shows localhost as Allowed
+19:25:08  PASS  Chrome host permission for http://localhost/* is granted
+19:25:11  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:25:16  PASS  Side panel shows the run as connected
+19:25:16  PASS  Side panel shows the Prepare + check sheet with 74 fields
+19:25:16  FAIL  Every sheet row has a Copy button: 45
+19:25:16  PASS  Your turn card is up for the portal login
+19:25:16  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+19:25:16  PASS  The extension sees the simulator tab as the portal tab
+19:25:50  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:26:25  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:27:05  FAIL  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field: announ
+19:27:41  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+19:28:16  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:29:24  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+19:29:59  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+19:30:25  FAIL  Scenario crashed: Error: locator.count: Target page, context or browser has been closed
+19:30:25  PASS  No console error in the worker, side panel or pages
+19:30:25  FAIL  Scenario suggest-c1 finished: 12 checks passed, 2 failed
+19:30:54  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:30:58  PASS  Signed in to the app as the test user
+19:31:02  PASS  Paired the extension through the real side panel
+19:31:10  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:31:14  PASS  Allowed sites shows localhost as Allowed
+19:31:14  PASS  Chrome host permission for http://localhost/* is granted
+19:31:17  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:31:22  PASS  Side panel shows the run as connected
+19:31:22  PASS  Side panel shows the Prepare + check sheet with 45 fields
+19:31:22  PASS  Every sheet row has a Copy button
+19:31:22  PASS  Your turn card is up for the portal login
+19:31:22  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+19:31:22  PASS  The extension sees the simulator tab as the portal tab
+19:31:56  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:32:31  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:33:11  PASS  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field
+19:33:46  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+19:34:21  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:35:30  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+19:36:04  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+19:36:13  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:36:14  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:36:47  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:36:51  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:36:52  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:36:55  PASS  Signed in to the app as the test user
+19:36:58  PASS  Uploaded synthetic docs.photo on the client page
+19:36:58  PASS  Paired the extension through the real side panel
+19:37:00  PASS  Uploaded synthetic docs.authorisation on the client page
+19:37:02  PASS  Uploaded synthetic docs.address_proof on the client page
+19:37:05  PASS  Uploaded synthetic docs.bank_proof on the client page
+19:37:07  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:37:07  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:37:10  PASS  Allowed sites shows localhost as Allowed
+19:37:10  PASS  Chrome host permission for http://localhost/* is granted
+19:37:10  PASS  No console error in the worker, side panel or pages
+19:37:11  PASS  Scenario pair-c1 finished: 6 checks passed, 0 failed
+19:37:13  PASS  Uploaded synthetic docs.photo on the client page
+19:37:15  PASS  Uploaded synthetic docs.authorisation on the client page
+19:37:18  PASS  Uploaded synthetic docs.address_proof on the client page
+19:37:20  PASS  Uploaded synthetic docs.bank_proof on the client page
+19:37:22  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:37:28  PASS  Uploaded synthetic docs.photo on the client page
+19:37:30  PASS  Uploaded synthetic docs.authorisation on the client page
+19:37:33  PASS  Uploaded synthetic docs.address_proof on the client page
+19:37:35  PASS  Uploaded synthetic docs.bank_proof on the client page
+19:37:40  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:37:41  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:37:43  PASS  Signed in to the app as the test user
+19:37:47  PASS  Paired the extension through the real side panel
+19:37:51  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:37:52  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:37:53  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:37:54  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:37:54  PASS  Signed in to the app as the test user
+19:37:55  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:37:57  PASS  Signed in to the app as the test user
+19:37:58  PASS  Paired the extension through the real side panel
+19:37:58  PASS  Allowed sites shows localhost as Allowed
+19:37:58  PASS  Chrome host permission for http://localhost/* is granted
+19:37:59  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+19:38:00  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:38:01  PASS  Paired the extension through the real side panel
+19:38:04  PASS  Side panel shows the run as connected
+19:38:04  PASS  Side panel shows the Prepare + check sheet with 45 fields
+19:38:04  PASS  Every sheet row has a Copy button
+19:38:04  PASS  Your turn card is up for the portal login
+19:38:04  PASS  Side panel says Screenshots on
+19:38:04  PASS  The extension sees the simulator tab as the portal tab
+19:38:06  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:38:09  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:38:10  PASS  Allowed sites shows localhost as Allowed
+19:38:10  PASS  Chrome host permission for http://localhost/* is granted
+19:38:10  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+19:38:11  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:38:12  PASS  Allowed sites shows localhost as Allowed
+19:38:12  PASS  Chrome host permission for http://localhost/* is granted
+19:38:13  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:38:15  PASS  Run is in Autofill mode at fill_pause_page
+19:38:15  PASS  Side panel shows no Copy sheet in Autofill mode
+19:38:15  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:38:38  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:38:47  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:38:49  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:39:12  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:39:21  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:39:23  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:39:50  PASS  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field
+19:39:57  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+19:40:21  PASS  Portal page reload mid-run: run stays connected, snapshots go on, ticked steps stay ticked
+19:40:24  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+19:40:30  INFO  Private engine restarted with the Captcha gate open
+19:40:31  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:40:36  PASS  Engine restart mid-run: the extension reconnects, the open gate is still shown, no step is lost
+19:40:58  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:41:05  INFO  Your turn "Log in" on /registration/trn: human typed 1 fields, button Proceed; Continue
+19:41:09  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+19:41:27  FAIL  Run reached done: waiting_human, confirmed review.proceed, open gate SUBMIT@submit.choose
+19:41:27  FAIL  Every step of the client's active recipe ticked (80 of 87 of 146): no ok row: promoter1.gender.others, sig
+19:41:27  FAIL  The signing step the human did (submit.evc) has a step row: gate row only, no run_steps row
+19:41:27  FAIL  Your turn opened once per real gate or refused gate control (10), each needed Continue: got Log in@/login,
+19:41:27  FAIL  All 7 gate rows are closed: SUBMIT
+19:41:27  FAIL  All 45 sheet fields of the client's active steps showed Filled at some point: missing 2
+19:41:27  PASS  Suggest mode: the server sent no act other than WAIT
+19:41:27  PASS  No grant: no screenshot saved, 1 lost moments recorded (run.evidence.missing)
+19:41:30  FAIL  Run page shows the run as Done
+19:41:30  PASS  Run page shows no client value
+19:41:32  PASS  Queue shows a task as Done
+19:41:34  PASS  Evidence page lists the lost evidence moments
+19:41:34  INFO  Saved 0 evidence images of the run for inspection
+19:41:34  PASS  No client value in any frame outside do.value (411 frames, 0 carried a value)
+19:41:34  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+19:41:34  PASS  No client value in the server log written during the run
+19:41:34  PASS  No console error in the worker, side panel or pages
+19:41:35  FAIL  Scenario suggest-c1 finished: 22 checks passed, 7 failed
+19:41:39  INFO  Your turn "Captcha" on /registration/trn: human typed 1 fields, button Proceed; Continue
+19:41:43  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:42:04  INFO  Nothing moved for 20 s on /registration/trn: human typed 1 fields
+19:42:05  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+19:42:30  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:42:31  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:42:33  PASS  Portal tab closed mid-run: the run waits, it does not fail
+19:42:33  PASS  Side panel says there is no portal tab
+19:42:33  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:42:34  PASS  Signed in to the app as the test user
+19:42:38  PASS  Paired the extension through the real side panel
+19:42:39  PASS  Uploaded synthetic docs.photo on the client page
+19:42:39  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+19:42:41  PASS  Uploaded synthetic docs.authorisation on the client page
+19:42:43  PASS  Uploaded synthetic docs.address_proof on the client page
+19:42:46  PASS  Uploaded synthetic docs.bank_proof on the client page
+19:42:46  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:42:49  PASS  Allowed sites shows localhost as Allowed
+19:42:49  PASS  Chrome host permission for http://localhost/* is granted
+19:42:50  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:42:52  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:42:55  PASS  Side panel shows the run as connected
+19:42:55  PASS  Side panel shows the Prepare + check sheet with 45 fields
+19:42:55  PASS  Every sheet row has a Copy button
+19:42:55  PASS  Your turn card is up for the portal login
+19:42:55  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+19:42:55  PASS  The extension sees the simulator tab as the portal tab
+19:42:55  INFO  Nothing moved for 20 s on /registration/trn: human button Proceed
+19:42:57  PASS  Uploaded synthetic docs.photo on the client page
+19:42:59  PASS  Uploaded synthetic docs.authorisation on the client page
+19:43:01  PASS  Uploaded synthetic docs.address_proof on the client page
+19:43:04  PASS  Uploaded synthetic docs.bank_proof on the client page
+19:43:12  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+19:43:16  INFO  Nothing moved for 20 s on /registration/trn: human typed 1 fields
+19:43:28  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:43:46  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+19:44:02  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:44:07  INFO  Nothing moved for 20 s on /registration/trn: human button Proceed
+19:44:24  PASS  Portal tab reopened: the extension takes the new tab and the run goes on
+19:44:29  INFO  Nothing moved for 20 s on /registration/trn: human typed 1 fields
+19:44:40  PASS  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field
+19:45:05  PASS  App session expired mid-run: the run goes on in the extension (steps keep ticking)
+19:45:05  PASS  The app asks to sign in again and remembers the run page
+19:45:08  PASS  After sign-in the app is back on the live run page
+19:45:14  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+19:45:20  INFO  Nothing moved for 20 s on /registration/trn: human button Proceed
+19:45:41  INFO  Nothing moved for 20 s on /registration/trn: human typed 1 fields
+19:45:48  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:45:54  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:45:55  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:45:58  PASS  Signed in to the app as the test user
+19:45:59  PASS  Paired the extension through the real side panel
+19:46:08  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:46:11  PASS  Allowed sites shows localhost as Allowed
+19:46:11  PASS  Chrome host permission for http://localhost/* is granted
+19:46:11  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+19:46:23  INFO  Run page open, no input for 75 s: session expiry moved forward (the page's 5 s refresh slides it)
+19:46:32  FAIL  Started a REG-01 run from the app chat; the extension picked it up
+19:46:32  FAIL  Scenario crashed: Error: no new run row
+19:46:32  PASS  No console error in the worker, side panel or pages
+19:46:32  FAIL  Scenario auto-c1 finished: 6 checks passed, 1 failed
+19:46:37  PASS  Typing in the portal during a run counts as activity for the extension idle logout
+19:46:55  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:46:56  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+19:46:56  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:46:59  PASS  Signed in to the app as the test user
+19:47:01  PASS  Extension idle logout: after 30 idle minutes the device token is dropped (30 s tick)
+19:47:01  PASS  The run is kept on the server after the extension signed out
+19:47:01  INFO  Side panel after idle logout: run line "– No run in progress. Start a task in the Orchesh app."
+19:47:02  PASS  Paired the extension through the real side panel
+19:47:04  PASS  Paired the extension again
+19:47:07  PASS  Run page 'Open in extension' hands the live run back to the paired extension
+19:47:11  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:47:14  PASS  Allowed sites shows localhost as Allowed
+19:47:14  PASS  Chrome host permission for http://localhost/* is granted
+19:47:14  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+19:47:30  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+19:47:34  FAIL  Started a REG-01 run from the app chat; the extension picked it up
+19:47:34  FAIL  Scenario crashed: Error: no new run row
+19:47:34  PASS  No console error in the worker, side panel or pages
+19:47:35  FAIL  Scenario auto-c1 finished: 6 checks passed, 1 failed
+19:48:13  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+19:48:16  FAIL  Run reached done: waiting_human, confirmed submit.choose, open gate EVC@submit.evc
+19:48:16  FAIL  Every step of the client's active recipe ticked (81 of 87 of 146): no ok row: promoter1.gender.others, sig
+19:48:16  FAIL  The signing step the human did (submit.evc) has a step row: gate row only, no run_steps row
+19:48:16  FAIL  Your turn opened once per real gate or refused gate control (10), each needed Continue: got Log in@/login,
+19:48:16  FAIL  All 8 gate rows are closed: EVC
+19:48:16  FAIL  All 45 sheet fields of the client's active steps showed Filled at some point: missing 2
+19:48:16  PASS  Suggest mode: the server sent no act other than WAIT
+19:48:16  FAIL  Acknowledgement page saved as a masked receipt screenshot: 2 evidence rows, 0 missing
+19:48:16  PASS  Masked screenshot saved before final submit
+19:48:17  FAIL  Run page shows the run as Done
+19:48:17  PASS  Run page shows no client value
+19:48:17  PASS  Queue shows a task as Done
+19:48:18  FAIL  Evidence page lists the receipt
+19:48:20  INFO  Saved 2 evidence images of the run for inspection
+19:48:20  PASS  No client value in any frame outside do.value (405 frames, 0 carried a value)
+19:48:20  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+19:48:20  FAIL  No console error in the worker, side panel or pages: [/ error] A tree hydrated but some attributes of the 
+19:48:21  FAIL  Scenario suggest-evidence-c1 finished: 19 checks passed, 10 failed
+19:48:28  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:48:29  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:48:31  PASS  Signed in to the app as the test user
+19:48:35  PASS  Paired the extension through the real side panel
+19:48:43  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:48:46  PASS  Allowed sites shows localhost as Allowed
+19:48:46  PASS  Chrome host permission for http://localhost/* is granted
+19:48:46  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+19:48:48  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:48:49  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:48:51  PASS  Signed in to the app as the test user
+19:48:53  PASS  Paired the extension through the real side panel
+19:49:01  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:49:04  PASS  Allowed sites shows localhost as Allowed
+19:49:04  PASS  Chrome host permission for http://localhost/* is granted
+19:49:07  FAIL  Started a REG-01 run from the app chat; the extension picked it up
+19:49:07  FAIL  Scenario crashed: Error: no new run row
+19:49:07  PASS  No console error in the worker, side panel or pages
+19:49:08  FAIL  Scenario auto-c1 finished: 6 checks passed, 1 failed
+19:49:09  PASS  Teach page started the recorder on the simulator tab
+19:49:09  INFO  Side panel while recording: run line "– No run in progress. Start a task in the Orchesh ", Your turn hidde
+19:49:09  PASS  Side panel Teach section shows 'Recording your steps' with Stop enabled
+19:49:39  INFO  Teach demo on /login: typed 3 fields, button LOGIN
+19:49:53  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:49:54  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:49:56  PASS  Signed in to the app as the test user
+19:49:59  PASS  Paired the extension through the real side panel
+19:50:07  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:50:10  INFO  Teach demo on /login/otp: typed 1 fields, button Verify
+19:50:10  PASS  Allowed sites shows localhost as Allowed
+19:50:10  PASS  Chrome host permission for http://localhost/* is granted
+19:50:11  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+19:50:11  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:50:16  PASS  Run is in Autofill mode at fill_pause_page
+19:50:16  PASS  Side panel shows no Copy sheet in Autofill mode
+19:50:41  INFO  Teach demo on /dashboard: typed 0 fields, link New Registration
+19:50:49  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:51:12  INFO  Teach demo on /registration/partA: typed 8 fields, button Proceed
+19:51:13  PASS  Side panel Teach section counts the recorded steps
+19:51:13  PASS  Side panel shows no event content while recording (no value, no field label)
+19:51:17  PASS  Trace uploaded for the Teach session
+19:51:17  PASS  Stored trace has 16 events
+19:51:17  PASS  Stored trace holds no client value
+19:51:17  PASS  Recipe writing needs the AI and fails closed with a clear message (no key)
+19:51:17  PASS  Stop in the app closes the side panel Teach section
+19:51:20  PASS  Stop recording in the side panel: section closes, says so, trace uploaded
+19:51:23  PASS  The app's Teach page notices the panel Stop (offers Write recipe)
+19:51:23  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:51:24  PASS  Chat message that needs the AI: error card asks for the Anthropic API key (no call made)
+19:51:24  PASS  No AI tokens were ever spent by the test user
+19:51:24  PASS  No console error in the worker, side panel or pages
+19:51:25  PASS  Scenario teach-c1 finished: 19 checks passed, 0 failed
+19:51:28  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+19:51:57  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+19:52:02  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:52:02  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+19:52:06  PASS  Uploaded synthetic docs.photo on the client page
+19:52:09  PASS  Uploaded synthetic docs.authorisation on the client page
+19:52:11  PASS  Uploaded synthetic docs.address_proof on the client page
+19:52:14  PASS  Uploaded synthetic docs.bank_proof on the client page
+19:52:16  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:52:22  INFO  Skill is at suggest with 0 clean runs; Raise button disabled
+19:52:22  FAIL  Raise is refused until the clean runs are earned (button disabled)
+19:52:31  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:52:36  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+19:52:54  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:52:59  INFO  Skill is at suggest with 0 clean runs; Raise button disabled
+19:52:59  PASS  Raise is refused until the clean runs are earned (button disabled at 0 of 3; hint "Needs 3 more clean runs
+19:53:01  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:53:03  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+19:53:04  INFO  Skill is at suggest with 2 clean runs; Raise button disabled
+19:53:04  PASS  Raise is refused until the clean runs are earned (button disabled at 2 of 3; hint "Needs 1 more clean runs
+19:53:05  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+19:53:06  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:53:10  INFO  Skill is at suggest with 3 clean runs; Raise button enabled
+19:53:10  PASS  Raise is enabled only with the clean runs earned (3 of 3)
+19:53:10  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+19:53:13  PASS  Raised the skill one level in the UI: suggest -> fill_pause_page; clean runs back to 0
+19:53:15  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:53:17  PASS  After all of it the run still reaches done
+19:53:17  PASS  The signing step the human did (submit.evc) has a step row (engine fix)
+19:53:17  PASS  No client value in any frame outside do.value (562 frames, 0 carried a value)
+19:53:17  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+19:53:17  PASS  No client value in the server log written during the run
+19:53:17  PASS  No console error in the worker, side panel or pages
+19:53:18  PASS  Scenario robust-c1 finished: 25 checks passed, 0 failed
+19:53:19  INFO  Skill is at fill_pause_page with 0 clean runs; Raise button disabled
+19:53:19  PASS  Raise is refused until the clean runs are earned (button disabled at 0 of 10; hint "Needs 10 more clean ru
+19:53:20  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:53:24  INFO  Skill is at fill_pause_page with 10 clean runs; Raise button enabled
+19:53:24  PASS  Raise is enabled only with the clean runs earned (10 of 10)
+19:53:27  PASS  Raised the skill one level in the UI: fill_pause_page -> fill_all_review; clean runs back to 0
+19:53:29  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:53:32  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:53:33  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:53:34  INFO  Skill is at fill_all_review with 0 clean runs; Raise button disabled
+19:53:36  PASS  Signed in to the app as the test user
+19:53:37  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+19:53:39  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+19:53:39  PASS  Paired the extension through the real side panel
+19:53:44  INFO  Run paused on /registration/partB/business: human checked the page (typed 0 left-over fields) and pressed 
+19:53:48  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:53:51  PASS  Allowed sites shows localhost as Allowed
+19:53:51  PASS  Chrome host permission for http://localhost/* is granted
+19:53:55  INFO  Run paused on /registration/partB/promoters: human checked the page (typed 1 left-over fields) and pressed
+19:54:04  INFO  Run paused on /registration/partB/signatory: human checked the page (typed 1 left-over fields) and pressed
+19:54:04  PASS  Raise is refused until the clean runs are earned (button disabled at 0 of -; hint "")
+19:54:11  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+19:54:11  FAIL  Started a REG-01 run from the app chat; the extension picked it up
+19:54:11  FAIL  Scenario crashed: Error: no new run row
+19:54:11  PASS  No console error in the worker, side panel or pages
+19:54:12  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:54:12  INFO  Run paused on /registration/partB/place: human checked the page (typed 0 left-over fields) and pressed Res
+19:54:12  FAIL  Scenario durable-c2 finished: 6 checks passed, 1 failed
+19:54:13  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:54:15  PASS  Signed in to the app as the test user
+19:54:17  INFO  Run paused on /registration/partB/bank: human checked the page (typed 0 left-over fields) and pressed Resu
+19:54:19  PASS  Paired the extension through the real side panel
+19:54:21  INFO  Run paused on /registration/partB/goods: human checked the page (typed 0 left-over fields) and pressed Res
+19:54:26  INFO  Run paused on /registration/partB/verification: human checked the page (typed 0 left-over fields) and pres
+19:54:27  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:54:30  PASS  Allowed sites shows localhost as Allowed
+19:54:30  PASS  Chrome host permission for http://localhost/* is granted
+19:54:30  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+19:54:31  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:54:36  PASS  Side panel shows the run as connected
+19:54:36  PASS  Side panel shows the Prepare + check sheet with 45 fields
+19:54:36  PASS  Every sheet row has a Copy button
+19:54:36  PASS  Your turn card is up for the portal login
+19:54:36  PASS  Side panel says Screenshots on
+19:54:36  PASS  The extension sees the simulator tab as the portal tab
+19:54:45  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+19:54:52  PASS  Run reached done
+19:54:52  FAIL  Every step of the client's active recipe ticked (85 of 87 of 146): no ok row: promoter1.gender.others, sig
+19:54:52  PASS  The signing step the human did (submit.evc) has a step row
+19:54:52  PASS  No step of a branch that is off for this client has a step row (59 steps off)
+19:54:52  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+19:54:52  PASS  All 10 gate rows are closed
+19:54:52  FAIL  All 45 sheet fields of the client's active steps showed Filled at some point: missing 2
+19:54:52  PASS  Suggest mode: the server sent no act other than WAIT
+19:54:52  PASS  No grant: no screenshot saved, 3 lost moments recorded (run.evidence.missing)
+19:54:52  PASS  Run page shows the run as Done
+19:54:52  PASS  Run page shows no client value
+19:54:53  PASS  Queue shows a task as Done
+19:54:54  PASS  Evidence page lists the lost evidence moments
+19:54:54  INFO  Saved 0 evidence images of the run for inspection
+19:54:54  PASS  No client value in any frame outside do.value (422 frames, 0 carried a value)
+19:54:54  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+19:54:54  PASS  No client value in the server log written during the run
+19:54:54  FAIL  No console error in the worker, side panel or pages: [/ error] A tree hydrated but some attributes of the 
+19:54:55  FAIL  Scenario suggest-c1 finished: 27 checks passed, 3 failed
+19:55:00  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+19:55:09  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:55:29  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:55:30  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:55:32  PASS  Signed in to the app as the test user
+19:55:34  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+19:55:35  PASS  Paired the extension through the real side panel
+19:55:43  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:55:43  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:55:46  PASS  Allowed sites shows localhost as Allowed
+19:55:46  PASS  Chrome host permission for http://localhost/* is granted
+19:56:07  FAIL  Started a REG-01 run from the app chat; the extension picked it up
+19:56:07  FAIL  Scenario crashed: Error: no new run row
+19:56:07  PASS  No console error in the worker, side panel or pages
+19:56:07  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+19:56:08  FAIL  Scenario durable-c2 finished: 6 checks passed, 1 failed
+19:56:21  PASS  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field
+19:56:41  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+19:56:48  PASS  Run reached done
+19:56:48  PASS  Every step of the client's active recipe ticked (87 of 87 of 146)
+19:56:48  PASS  The signing step the human did (submit.evc) has a step row
+19:56:48  PASS  No step of a branch that is off for this client has a step row (59 steps off)
+19:56:48  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+19:56:48  PASS  All 10 gate rows are closed
+19:56:48  PASS  Autofill: code typed 54 values by swap-in (74 acts ran)
+19:56:48  PASS  R1: no act ran on a gate control
+19:56:48  INFO  Acts the extension refused as gate controls: 0; human helped 0 times
+19:56:48  PASS  Acknowledgement page saved as a masked receipt screenshot
+19:56:48  PASS  Masked screenshot saved before final submit
+19:56:49  PASS  Run page shows the run as Done
+19:56:49  PASS  Run page shows no client value
+19:56:50  PASS  Queue shows a task as Done
+19:56:51  PASS  Evidence page lists the receipt
+19:56:51  INFO  Saved 11 evidence images of the run for inspection
+19:56:51  PASS  No client value in any frame outside do.value (305 frames, 54 carried a value)
+19:56:51  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+19:56:51  PASS  No client value in the server log written during the run
+19:56:51  FAIL  No console error in the worker, side panel or pages: [/ error] A tree hydrated but some attributes of the 
+19:56:52  FAIL  Scenario auto-c1 finished: 25 checks passed, 1 failed
+19:56:55  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+19:56:59  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:56:59  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:57:02  PASS  Signed in to the app as the test user
+19:57:05  PASS  Paired the extension through the real side panel
+19:57:06  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:57:06  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:57:08  PASS  Signed in to the app as the test user
+19:57:09  PASS  Paired the extension through the real side panel
+19:57:14  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:57:17  PASS  Allowed sites shows localhost as Allowed
+19:57:17  PASS  Chrome host permission for http://localhost/* is granted
+19:57:18  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+19:57:21  PASS  Allowed sites shows localhost as Allowed
+19:57:21  PASS  Chrome host permission for http://localhost/* is granted
+19:57:21  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+19:57:22  PASS  Started a REG-01 run from the app chat; the extension picked it up
+19:57:26  PASS  Run is in Autofill mode at fill_pause_page
+19:57:26  PASS  Side panel shows no Copy sheet in Autofill mode
+19:57:29  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:57:59  FAIL  Started a REG-01 run from the app chat; the extension picked it up
+19:57:59  FAIL  Scenario crashed: Error: no new run row
+19:57:59  PASS  No console error in the worker, side panel or pages
+19:58:00  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+19:58:00  FAIL  Scenario durable-c2 finished: 6 checks passed, 1 failed
+19:58:34  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+19:58:37  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+19:59:08  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+19:59:11  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+19:59:41  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+19:59:53  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+19:59:54  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+19:59:56  PASS  Signed in to the app as the test user
+19:59:59  PASS  Paired the extension through the real side panel
+20:00:08  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:00:11  PASS  Allowed sites shows localhost as Allowed
+20:00:11  PASS  Chrome host permission for http://localhost/* is granted
+20:00:15  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:00:24  PASS  No console error in the worker, side panel or pages
+20:00:25  PASS  Scenario dbg-c2 finished: 6 checks passed, 0 failed
+20:00:38  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:00:39  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:00:42  PASS  Signed in to the app as the test user
+20:00:43  PASS  Paired the extension through the real side panel
+20:00:49  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:00:51  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:00:54  INFO  Run paused on /registration/partB/business: human checked the page (typed 0 left-over fields) and pressed 
+20:00:55  PASS  Allowed sites shows localhost as Allowed
+20:00:55  PASS  Chrome host permission for http://localhost/* is granted
+20:01:00  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:01:02  INFO  Run paused on /registration/partB/promoters: human checked the page (typed 1 left-over fields) and pressed
+20:01:04  PASS  Run is in Autofill at fill_pause_page
+20:01:10  INFO  Run paused on /registration/partB/promoters: human checked the page (typed 1 left-over fields) and pressed
+20:01:19  INFO  Run paused on /registration/partB/signatory: human checked the page (typed 1 left-over fields) and pressed
+20:01:27  INFO  Run paused on /registration/partB/place: human checked the page (typed 0 left-over fields) and pressed Res
+20:01:31  INFO  Run paused on /registration/partB/bank: human checked the page (typed 0 left-over fields) and pressed Resu
+20:01:36  INFO  Run paused on /registration/partB/goods: human checked the page (typed 0 left-over fields) and pressed Res
+20:01:37  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:01:41  INFO  Run paused on /registration/partB/verification: human checked the page (typed 0 left-over fields) and pres
+20:02:11  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:02:15  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with DSC; Continue
+20:02:45  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+20:02:49  INFO  Your turn "DSC" on /registration/submit/dsc: human typed 1 fields, button Sign; Continue
+20:03:19  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:03:23  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:03:53  INFO  Your turn "Log in" on /registration/trn: human typed 1 fields, button Proceed; Continue
+20:03:57  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:04:03  PASS  Run reached done
+20:04:03  PASS  Every step of the client's active recipe ticked (105 of 105 of 146)
+20:04:03  PASS  The signing step the human did (submit.dsc) has a step row
+20:04:03  PASS  No step of a branch that is off for this client has a step row (41 steps off)
+20:04:03  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:04:03  PASS  All 10 gate rows are closed
+20:04:03  PASS  Autofill: code typed 69 values by swap-in (92 acts ran)
+20:04:03  PASS  R1: no act ran on a gate control
+20:04:03  INFO  Acts the extension refused as gate controls: 0; human helped 0 times
+20:04:03  PASS  Acknowledgement page saved as a masked receipt screenshot
+20:04:03  PASS  Masked screenshot saved before final submit
+20:04:05  PASS  Run page shows the run as Done
+20:04:05  PASS  Run page shows no client value
+20:04:05  PASS  Queue shows a task as Done
+20:04:06  PASS  Evidence page lists the receipt
+20:04:06  INFO  Saved 12 evidence images of the run for inspection
+20:04:06  PASS  No client value in any frame outside do.value (362 frames, 69 carried a value)
+20:04:06  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:04:06  PASS  No client value in the server log written during the run
+20:04:06  PASS  No console error in the worker, side panel or pages
+20:04:07  PASS  Scenario auto-c2 finished: 26 checks passed, 0 failed
+20:04:18  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:04:18  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:04:19  PASS  Signed in to the app as the test user
+20:04:22  PASS  Paired the extension through the real side panel
+20:04:27  INFO  Your turn "Captcha" on /registration/trn: human typed 1 fields, button Proceed; Continue
+20:04:31  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:04:34  PASS  Allowed sites shows localhost as Allowed
+20:04:34  PASS  Chrome host permission for http://localhost/* is granted
+20:04:34  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+20:04:35  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:04:39  PASS  Run is in Autofill mode at fill_pause_page
+20:04:39  PASS  Side panel shows no Copy sheet in Autofill mode
+20:04:44  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+20:04:52  INFO  Nothing moved for 20 s on /registration/trn: human typed 1 fields
+20:05:13  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:05:18  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+20:05:43  INFO  Nothing moved for 20 s on /registration/trn: human button Proceed
+20:05:47  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:05:51  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:06:04  INFO  Nothing moved for 20 s on /registration/trn: human typed 1 fields
+20:06:21  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+20:06:26  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:06:32  PASS  Run reached done
+20:06:32  FAIL  Every step of the client's active recipe ticked (85 of 87 of 146): no ok row: promoter1.gender.others, sig
+20:06:32  PASS  The signing step the human did (submit.evc) has a step row
+20:06:32  PASS  No step of a branch that is off for this client has a step row (59 steps off)
+20:06:32  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:06:32  PASS  All 10 gate rows are closed
+20:06:32  FAIL  All 45 sheet fields of the client's active steps showed Filled at some point: missing 2
+20:06:32  PASS  Suggest mode: the server sent no act other than WAIT
+20:06:32  PASS  Acknowledgement page saved as a masked receipt screenshot
+20:06:32  PASS  Masked screenshot saved before final submit
+20:06:33  PASS  Run page shows the run as Done
+20:06:33  PASS  Run page shows no client value
+20:06:34  PASS  Queue shows a task as Done
+20:06:35  PASS  Evidence page lists the receipt
+20:06:35  INFO  Saved 3 evidence images of the run for inspection
+20:06:35  PASS  No client value in any frame outside do.value (422 frames, 0 carried a value)
+20:06:35  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:06:35  FAIL  No console error in the worker, side panel or pages: [/ error] A tree hydrated but some attributes of the 
+20:06:36  FAIL  Scenario suggest-evidence-c1 finished: 27 checks passed, 3 failed
+20:06:37  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:06:37  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:06:38  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:06:38  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:06:55  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:06:55  INFO  Nothing moved for 20 s on /registration/trn: human button Proceed
+20:07:17  INFO  Nothing moved for 20 s on /registration/trn: human typed 1 fields
+20:07:29  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:07:48  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:07:48  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:07:49  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:07:49  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:07:51  PASS  Signed in to the app as the test user
+20:07:52  PASS  Signed in to the app as the test user
+20:07:52  PASS  Paired the extension through the real side panel
+20:07:55  PASS  Paired the extension through the real side panel
+20:08:00  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:08:03  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:08:04  PASS  Allowed sites shows localhost as Allowed
+20:08:04  PASS  Chrome host permission for http://localhost/* is granted
+20:08:04  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:08:05  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:08:07  PASS  Allowed sites shows localhost as Allowed
+20:08:07  PASS  Chrome host permission for http://localhost/* is granted
+20:08:08  INFO  Nothing moved for 20 s on /registration/trn: human button Proceed
+20:08:09  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:08:10  PASS  Side panel shows the run as connected
+20:08:10  FAIL  Side panel shows the Prepare + check sheet with 60 fields: 0 rows
+20:08:10  FAIL  Every sheet row has a Copy button: 0
+20:08:10  PASS  Your turn card is up for the portal login
+20:08:10  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+20:08:10  PASS  The extension sees the simulator tab as the portal tab
+20:08:12  INFO  Run paused on /registration/partB/business: human checked the page (typed 0 left-over fields) and pressed 
+20:08:13  PASS  Side panel shows the run as connected
+20:08:13  FAIL  Side panel shows the Prepare + check sheet with 71 fields: 0 rows
+20:08:13  FAIL  Every sheet row has a Copy button: 0
+20:08:13  PASS  Your turn card is up for the portal login
+20:08:13  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+20:08:13  PASS  The extension sees the simulator tab as the portal tab
+20:08:20  INFO  Run paused on /registration/partB/promoters: human checked the page (typed 1 left-over fields) and pressed
+20:08:29  INFO  Nothing moved for 20 s on /registration/trn: human typed 1 fields
+20:08:36  INFO  Run paused on /registration/partB/promoters: human checked the page (typed 1 left-over fields) and pressed
+20:08:43  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:08:45  INFO  Run paused on /registration/partB/signatory: human checked the page (typed 1 left-over fields) and pressed
+20:08:47  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:08:55  INFO  Run paused on /registration/partB/place: human checked the page (typed 0 left-over fields) and pressed Res
+20:08:59  INFO  Run paused on /registration/partB/bank: human checked the page (typed 0 left-over fields) and pressed Resu
+20:09:00  FAIL  Scenario crashed: Error: locator.count: Target page, context or browser has been closed
+20:09:00  PASS  No console error in the worker, side panel or pages
+20:09:01  PASS  Scenario durable-c2 finished: 8 checks passed, 0 failed
+20:09:04  INFO  Run paused on /registration/partB/goods: human checked the page (typed 0 left-over fields) and pressed Res
+20:09:09  INFO  Run paused on /registration/partB/verification: human checked the page (typed 0 left-over fields) and pres
+20:09:17  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:09:21  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:09:21  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:09:22  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:09:25  PASS  Signed in to the app as the test user
+20:09:26  PASS  Paired the extension through the real side panel
+20:09:34  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:09:38  PASS  Allowed sites shows localhost as Allowed
+20:09:38  PASS  Chrome host permission for http://localhost/* is granted
+20:09:43  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+20:09:43  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:09:47  PASS  Run is in Autofill at fill_pause_page
+20:09:49  FAIL  Scenario crashed: Error: locator.count: Target page, context or browser has been closed
+20:09:49  PASS  No console error in the worker, side panel or pages
+20:09:49  FAIL  Scenario crashed: Error: locator.count: Target page, context or browser has been closed
+20:09:49  PASS  No console error in the worker, side panel or pages
+20:09:49  FAIL  Scenario suggest-c3 finished: 11 checks passed, 2 failed
+20:09:49  FAIL  Scenario suggest-c2 finished: 11 checks passed, 2 failed
+20:10:06  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:10:06  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:10:07  FAIL  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:10:07  FAIL  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:10:10  PASS  Signed in to the app as the test user
+20:10:10  PASS  Signed in to the app as the test user
+20:10:17  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+20:10:21  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:10:28  FAIL  Paired the extension through the real side panel
+20:10:28  FAIL  Paired the extension through the real side panel
+20:10:43  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:10:43  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:10:51  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:10:55  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:11:01  FAIL  Allowed sites shows localhost as Allowed
+20:11:01  FAIL  Chrome host permission for http://localhost/* is granted
+20:11:01  FAIL  Allowed sites shows localhost as Allowed
+20:11:01  FAIL  Chrome host permission for http://localhost/* is granted
+20:11:02  FAIL  Started a REG-01 run from the app chat; the extension picked it up: Run started. Open the Orchesh extensio
+20:11:02  FAIL  Started a REG-01 run from the app chat; the extension picked it up: Run started. Open the Orchesh extensio
+20:11:06  FAIL  Scenario crashed: Error: cdpSession.send: Target page, context or browser has been closed
+20:11:06  PASS  No console error in the worker, side panel or pages
+20:11:06  FAIL  Scenario crashed: Error: cdpSession.send: Target page, context or browser has been closed
+20:11:06  PASS  No console error in the worker, side panel or pages
+20:11:06  FAIL  Scenario suggest-c2 finished: 2 checks passed, 5 failed
+20:11:07  FAIL  Scenario suggest-c3 finished: 2 checks passed, 5 failed
+20:11:13  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:11:13  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:11:14  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:11:14  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:11:17  PASS  Signed in to the app as the test user
+20:11:17  PASS  Signed in to the app as the test user
+20:11:18  PASS  Paired the extension through the real side panel
+20:11:20  PASS  Paired the extension through the real side panel
+20:11:25  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:11:27  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:11:29  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:11:30  PASS  Allowed sites shows localhost as Allowed
+20:11:30  PASS  Chrome host permission for http://localhost/* is granted
+20:11:31  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:11:31  PASS  Run reached done
+20:11:31  PASS  Every step of the client's active recipe ticked (119 of 119 of 146)
+20:11:31  PASS  The signing step the human did (submit.evc) has a step row
+20:11:31  PASS  No step of a branch that is off for this client has a step row (27 steps off)
+20:11:31  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:11:31  PASS  All 10 gate rows are closed
+20:11:31  PASS  Autofill: code typed 80 values by swap-in (106 acts ran)
+20:11:31  PASS  R1: no act ran on a gate control
+20:11:31  INFO  Acts the extension refused as gate controls: 0; human helped 0 times
+20:11:31  PASS  Acknowledgement page saved as a masked receipt screenshot
+20:11:31  PASS  Masked screenshot saved before final submit
+20:11:32  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+20:11:32  PASS  Allowed sites shows localhost as Allowed
+20:11:32  PASS  Chrome host permission for http://localhost/* is granted
+20:11:33  PASS  Run page shows the run as Done
+20:11:33  PASS  Run page shows no client value
+20:11:33  PASS  Queue shows a task as Done
+20:11:34  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:11:35  PASS  Evidence page lists the receipt
+20:11:35  PASS  Side panel shows the run as connected
+20:11:35  PASS  Side panel shows the Prepare + check sheet with 71 fields
+20:11:35  PASS  Every sheet row has a Copy button
+20:11:35  PASS  Your turn card is up for the portal login
+20:11:35  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+20:11:35  PASS  The extension sees the simulator tab as the portal tab
+20:11:35  INFO  Saved 13 evidence images of the run for inspection
+20:11:35  PASS  No client value in any frame outside do.value (404 frames, 80 carried a value)
+20:11:35  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:11:35  PASS  No client value in the server log written during the run
+20:11:35  PASS  No console error in the worker, side panel or pages
+20:11:36  PASS  Scenario auto-c3 finished: 26 checks passed, 0 failed
+20:11:38  PASS  Side panel shows the run as connected
+20:11:38  PASS  Side panel shows the Prepare + check sheet with 60 fields
+20:11:38  PASS  Every sheet row has a Copy button
+20:11:38  PASS  Your turn card is up for the portal login
+20:11:38  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+20:11:38  PASS  The extension sees the simulator tab as the portal tab
+20:12:02  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:12:03  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:12:06  PASS  Signed in to the app as the test user
+20:12:06  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:12:09  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:12:09  PASS  Paired the extension through the real side panel
+20:12:12  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:12:18  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:12:21  PASS  Allowed sites shows localhost as Allowed
+20:12:21  PASS  Chrome host permission for http://localhost/* is granted
+20:12:21  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+20:12:22  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:12:26  PASS  Run is in Autofill mode at fill_all_review
+20:12:26  PASS  Side panel shows no Copy sheet in Autofill mode
+20:12:40  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:12:43  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:12:46  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:13:00  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:13:14  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:13:21  INFO  Engine killed itself right after the do for business.district left; loop_state.inFlight=business.district,
+20:13:21  PASS  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field
+20:13:24  PASS  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field
+20:13:30  INFO  Portal down gate for business.district on /registration/partB/business: human pressed Continue only
+20:13:34  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:13:43  INFO  Engine restarted while paused on /registration/partB/business; reconnected=true
+20:13:44  INFO  Run paused on /registration/partB/business: human checked the page (typed 0 left-over fields) and pressed 
+20:13:55  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+20:13:58  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+20:14:01  INFO  Engine restarted while paused on /registration/partB/promoters; reconnected=true
+20:14:01  INFO  Run paused on /registration/partB/promoters: human checked the page (typed 1 left-over fields) and pressed
+20:14:08  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+20:14:13  INFO  Run paused on /registration/partB/promoters: human checked the page (typed 1 left-over fields) and pressed
+20:14:20  INFO  Run paused on /registration/partB/signatory: human checked the page (typed 1 left-over fields) and pressed
+20:14:28  INFO  Run paused on /registration/partB/place: human checked the page (typed 0 left-over fields) and pressed Res
+20:14:29  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:14:32  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:14:33  INFO  Run paused on /registration/partB/bank: human checked the page (typed 0 left-over fields) and pressed Resu
+20:14:37  INFO  Run paused on /registration/partB/goods: human checked the page (typed 0 left-over fields) and pressed Res
+20:14:42  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:14:42  INFO  Run paused on /registration/partB/verification: human checked the page (typed 0 left-over fields) and pres
+20:15:15  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with DSC; Continue
+20:15:16  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:15:36  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:15:39  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:15:49  INFO  Your turn "DSC" on /registration/submit/dsc: human typed 1 fields, button Sign; Continue
+20:15:50  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:16:10  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:16:13  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:16:23  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:16:57  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:16:59  INFO  Your turn "EVC" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+20:17:04  PASS  Engine was killed in the window: after the do for business.district left, before its step row
+20:17:04  PASS  At the kill: loop_state.inFlight names the step and it has no run_steps row
+20:17:04  PASS  After restart: PORTAL_DOWN gate opened for the in-flight step
+20:17:04  PASS  After restart: run_steps row is method human, failure no_page
+20:17:04  PASS  After restart: loop_state.inFlight is cleared with the step row
+20:17:04  PASS  After Continue: the step is confirmed as a human step
+20:17:04  PASS  The act for business.district was sent exactly once over the whole run
+20:17:04  PASS  After Continue the run goes on from the next step
+20:17:04  FAIL  Plain restart while code was filling: the extension reconnected
+20:17:04  PASS  Restart while paused at end of page (2x): run stays paused, loop_state.pagePaused unchanged
+20:17:04  FAIL  Scenario crashed: error: column "detail" does not exist
+20:17:04  PASS  No console error in the worker, side panel or pages
+20:17:05  FAIL  Scenario durable-c2 finished: 17 checks passed, 1 failed
+20:17:33  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+20:17:55  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:17:56  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:17:59  PASS  Signed in to the app as the test user
+20:18:01  PASS  Paired the extension through the real side panel
+20:18:07  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:18:09  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:18:13  PASS  Allowed sites shows localhost as Allowed
+20:18:13  PASS  Chrome host permission for http://localhost/* is granted
+20:18:18  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:18:22  PASS  Run is in Autofill at fill_all_review
+20:18:41  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:18:48  FAIL  fill_all_review: one stop only, the review stop (ready to submit) on the submit page
+20:18:48  FAIL  fill_all_review: the SUBMIT gate opened only after the human resumed from the review stop: gate 2026-11-21
+20:18:48  PASS  Run reached done
+20:18:48  PASS  Every step of the client's active recipe ticked (119 of 119 of 146)
+20:18:48  PASS  The signing step the human did (submit.evc) has a step row
+20:18:48  PASS  No step of a branch that is off for this client has a step row (27 steps off)
+20:18:48  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:18:48  PASS  All 10 gate rows are closed
+20:18:48  PASS  Autofill: code typed 80 values by swap-in (106 acts ran)
+20:18:48  PASS  R1: no act ran on a gate control
+20:18:48  INFO  Acts the extension refused as gate controls: 0; human helped 0 times
+20:18:48  PASS  Acknowledgement page saved as a masked receipt screenshot
+20:18:48  PASS  Masked screenshot saved before final submit
+20:18:49  PASS  Run page shows the run as Done
+20:18:49  PASS  Run page shows no client value
+20:18:50  PASS  Queue shows a task as Done
+20:18:50  PASS  Evidence page lists the receipt
+20:18:51  INFO  Saved 13 evidence images of the run for inspection
+20:18:51  PASS  No client value in any frame outside do.value (379 frames, 80 carried a value)
+20:18:51  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:18:51  PASS  No client value in the server log written during the run
+20:18:51  PASS  No console error in the worker, side panel or pages
+20:18:52  FAIL  Scenario auto-c3 finished: 26 checks passed, 2 failed
+20:18:56  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:19:30  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:19:47  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:19:48  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:19:51  PASS  Signed in to the app as the test user
+20:19:53  PASS  Paired the extension through the real side panel
+20:20:02  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:20:04  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+20:20:05  PASS  Allowed sites shows localhost as Allowed
+20:20:05  PASS  Chrome host permission for http://localhost/* is granted
+20:20:05  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+20:20:06  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:20:10  PASS  Run is in Autofill mode at fill_pause_page
+20:20:10  PASS  Side panel shows no Copy sheet in Autofill mode
+20:20:38  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:20:44  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:21:11  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:21:17  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:21:45  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:21:51  INFO  Your turn "Blocked" on /registration/partA: human typed 8 fields, button Proceed; Continue
+20:21:54  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with DSC; Continue
+20:21:59  INFO  Engine restarted while code was filling (confirmed promoter1.designation); reconnected=true
+20:21:59  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+20:22:07  INFO  Portal down gate for promoter1.pan on /registration/partB/promoters: human pressed Continue only
+20:22:25  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:22:28  INFO  Your turn "DSC" on /registration/submit/dsc: human typed 1 fields, button Sign; Continue
+20:22:33  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+20:22:59  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:23:02  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:23:05  INFO  Your turn "EVC" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+20:23:07  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:23:33  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:23:36  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:23:39  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+20:23:41  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:23:43  PASS  Run reached done
+20:23:43  FAIL  Every step of the client's active recipe ticked (103 of 105 of 146): no ok row: promoters.add1, promoters.
+20:23:43  PASS  The signing step the human did (submit.dsc) has a step row
+20:23:43  PASS  No step of a branch that is off for this client has a step row (41 steps off)
+20:23:43  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:23:43  PASS  All 10 gate rows are closed
+20:23:43  PASS  All 60 sheet fields of the client's active steps showed Filled at some point
+20:23:43  PASS  Suggest mode: the server sent no act other than WAIT
+20:23:43  PASS  No grant: no screenshot saved, 3 lost moments recorded (run.evidence.missing)
+20:23:44  PASS  Run page shows the run as Done
+20:23:44  PASS  Run page shows no client value
+20:23:44  PASS  Queue shows a task as Done
+20:23:45  PASS  Evidence page lists the lost evidence moments
+20:23:45  INFO  Saved 0 evidence images of the run for inspection
+20:23:45  PASS  No client value in any frame outside do.value (431 frames, 0 carried a value)
+20:23:45  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:23:45  PASS  No client value in the server log written during the run
+20:23:45  PASS  No console error in the worker, side panel or pages
+20:23:46  FAIL  Scenario suggest-c2 finished: 29 checks passed, 1 failed
+20:23:48  PASS  Run reached done
+20:23:48  FAIL  Every step of the client's active recipe ticked (117 of 119 of 146): no ok row: promoters.add1, promoters.
+20:23:48  PASS  The signing step the human did (submit.evc) has a step row
+20:23:48  PASS  No step of a branch that is off for this client has a step row (27 steps off)
+20:23:48  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:23:48  PASS  All 10 gate rows are closed
+20:23:48  PASS  All 71 sheet fields of the client's active steps showed Filled at some point
+20:23:48  PASS  Suggest mode: the server sent no act other than WAIT
+20:23:48  PASS  No grant: no screenshot saved, 3 lost moments recorded (run.evidence.missing)
+20:23:49  PASS  Run page shows the run as Done
+20:23:49  PASS  Run page shows no client value
+20:23:50  PASS  Queue shows a task as Done
+20:23:50  PASS  Evidence page lists the lost evidence moments
+20:23:50  INFO  Saved 0 evidence images of the run for inspection
+20:23:50  PASS  No client value in any frame outside do.value (437 frames, 0 carried a value)
+20:23:50  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:23:50  PASS  No client value in the server log written during the run
+20:23:50  PASS  No console error in the worker, side panel or pages
+20:23:51  FAIL  Scenario suggest-c3 finished: 29 checks passed, 1 failed
+20:24:07  INFO  Your turn "Blocked" on /registration/partB/business: human typed 7 fields, button Save & Continue; Continu
+20:24:11  INFO  Your turn "Blocked" on /registration/partB/promoters: human typed 16 fields, button Save & Continue; Conti
+20:24:13  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:24:45  INFO  Your turn "Blocked" on /registration/partB/signatory: human typed 14 fields, button Save & Continue; Conti
+20:24:47  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:24:51  PASS  Plain restart while code was filling: the extension reconnected and the run went on
+20:24:51  FAIL  Review stop taken: run is ready_to_submit, loop_state.reviewed = [submit.choose]: done ["submit.choose"]
+20:25:20  INFO  Your turn "Blocked" on /registration/partB/place: human typed 24 fields, button Save & Continue; Continue
+20:25:25  INFO  Run paused on /registration/partB/bank: human checked the page (typed 5 left-over fields) and pressed Resu
+20:25:26  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:25:26  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:25:27  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:25:27  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:25:28  INFO  Pauses of the run so far: portal page changed (new page signature) | Skill needs repair
+20:25:28  PASS  Drift: the run paused on the new page signature
+20:25:28  PASS  Drift: the skill dropped one level (fill_pause_page -> suggest)
+20:25:28  PASS  Drift: one skill.autonomy.down audit row for the run
+20:25:28  PASS  Drift: the run is paused with 'Skill needs repair'
+20:25:30  PASS  Signed in to the app as the test user
+20:25:30  PASS  Signed in to the app as the test user
+20:25:32  PASS  Paired the extension through the real side panel
+20:25:34  PASS  Paired the extension through the real side panel
+20:25:40  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:25:42  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:25:43  PASS  Allowed sites shows localhost as Allowed
+20:25:43  PASS  Chrome host permission for http://localhost/* is granted
+20:25:45  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:25:45  PASS  Allowed sites shows localhost as Allowed
+20:25:45  PASS  Chrome host permission for http://localhost/* is granted
+20:25:47  PASS  Drift: after Resume 1 the run is paused again with 'Skill needs repair' (run page says so)
+20:25:47  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:25:49  PASS  Side panel shows the run as connected
+20:25:49  PASS  Side panel shows the Prepare + check sheet with 60 fields
+20:25:49  PASS  Every sheet row has a Copy button
+20:25:49  PASS  Your turn card is up for the portal login
+20:25:49  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+20:25:49  PASS  The extension sees the simulator tab as the portal tab
+20:25:51  PASS  Side panel shows the run as connected
+20:25:51  PASS  Side panel shows the Prepare + check sheet with 71 fields
+20:25:51  PASS  Every sheet row has a Copy button
+20:25:51  PASS  Your turn card is up for the portal login
+20:25:51  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+20:25:51  PASS  The extension sees the simulator tab as the portal tab
+20:26:04  PASS  Drift: after Resume 2 the run is paused again with 'Skill needs repair' (run page says so)
+20:26:04  PASS  R1: no act ran on a gate control
+20:26:04  PASS  Drift: no AI call (no new ai_usage row, no AI step row)
+20:26:04  PASS  No client value in any frame outside do.value (90 frames, 1 carried a value)
+20:26:04  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:26:04  PASS  No client value in the server log written during the run
+20:26:08  PASS  No console error in the worker, side panel or pages
+20:26:09  PASS  Scenario auto-c1 finished: 20 checks passed, 0 failed
+20:26:23  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:26:25  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:26:31  FAIL  Engine restart at the review stop: still ready_to_submit, reviewed kept, no gate yet: {"s":{"status":"done
+20:26:45  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:26:46  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:26:48  PASS  Signed in to the app as the test user
+20:26:51  PASS  Paired the extension through the real side panel
+20:26:57  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:26:59  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:27:00  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:27:03  PASS  Allowed sites shows localhost as Allowed
+20:27:03  PASS  Chrome host permission for http://localhost/* is granted
+20:27:08  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:27:11  FAIL  Resume after the restart opens the SUBMIT gate (review is not asked again): resume 409, undefined
+20:27:12  PASS  Run is in Autofill at fill_all_review
+20:27:35  PASS  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field
+20:27:37  PASS  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field
+20:27:46  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:28:09  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+20:28:11  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+20:28:20  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:28:42  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:28:45  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:28:53  FAIL  Second restart with the SUBMIT gate open: gate still open and shown, never ready_to_submit again: {"s":{"s
+20:28:53  PASS  No step was acted on twice (105 steps got an act)
+20:28:54  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+20:28:54  PASS  No console error in the worker, side panel or pages
+20:28:55  FAIL  Scenario review-c3 finished: 10 checks passed, 4 failed
+20:29:28  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:29:50  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:29:52  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:30:02  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:30:24  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:30:26  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:30:36  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:30:49  INFO  Engine restarted while code was filling (confirmed promoter1.designation); reconnected=true
+20:30:57  INFO  Portal down gate for promoter1.pan on /registration/partB/promoters: human pressed Continue only
+20:31:25  PASS  Plain restart while code was filling: the extension reconnected and the run went on
+20:31:25  PASS  Review stop taken: run is ready_to_submit, loop_state.reviewed = [submit.choose]
+20:31:37  PASS  Engine restart at the review stop: still ready_to_submit, reviewed kept, no gate yet
+20:31:41  PASS  Resume after the restart opens the SUBMIT gate (review is not asked again)
+20:31:54  PASS  Second restart with the SUBMIT gate open: gate still open and shown, never ready_to_submit again
+20:31:54  PASS  No step was acted on twice (105 steps got an act)
+20:31:56  PASS  No console error in the worker, side panel or pages
+20:31:57  PASS  Scenario review-c3 finished: 14 checks passed, 0 failed
+20:32:21  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:32:21  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:32:23  PASS  Signed in to the app as the test user
+20:32:27  PASS  Paired the extension through the real side panel
+20:32:35  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:32:38  PASS  Allowed sites shows localhost as Allowed
+20:32:38  PASS  Chrome host permission for http://localhost/* is granted
+20:32:43  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:33:20  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:33:54  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:34:35  PASS  Changed recipe page in Prepare + check: run paused with 'Skill needs repair'
+20:34:35  PASS  The pause came only after the same unknown signature was seen on 3 polls in a row (page /registration/part
+20:34:35  PASS  Autonomy level dropped once (fill_all_review -> fill_pause_page)
+20:34:36  PASS  Run page shows 'Skill needs repair'
+20:34:52  PASS  Resume 1: the run is paused again
+20:35:08  PASS  Resume 2: the run is paused again
+20:35:22  PASS  Engine restart: the run stays paused
+20:35:38  PASS  Resume after the restart: paused again with 'Skill needs repair'
+20:35:38  PASS  Still one autonomy drop after 3 Resumes and a restart
+20:35:38  PASS  Prepare + check: the server sent no act other than WAIT
+20:35:39  PASS  JWT: first use opens the socket, second use (same engine process) is refused with 4001
+20:35:39  PASS  JWT: run_jwt_uses row for the jti, delete_after = exp + 60 s
+20:35:41  PASS  JWT: the used token is refused after an engine restart (still 56 s before exp)
+20:35:43  PASS  JWT: a fresh token is accepted by the restarted engine (control)
+20:35:43  PASS  JWT: still one row for the jti
+20:35:43  INFO  Waiting 118 s for the jti row to pass delete_after
+20:36:05  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with DSC; Continue
+20:36:15  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+20:36:39  INFO  Your turn "DSC" on /registration/submit/dsc: human typed 1 fields, button Sign; Continue
+20:36:49  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+20:36:59  PASS  JWT: 20 s past exp the row is still there (another verify ran)
+20:37:13  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:37:23  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:37:42  PASS  JWT: past exp + 60 s the next verify removed the row
+20:37:42  PASS  JWT: the expired token is still refused once its row is gone
+20:37:44  PASS  No console error in the worker, side panel or pages
+20:37:45  PASS  Scenario drift-c1 finished: 25 checks passed, 0 failed
+20:37:47  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:37:54  PASS  Run reached done
+20:37:54  PASS  Every step of the client's active recipe ticked (105 of 105 of 146)
+20:37:54  PASS  The signing step the human did (submit.dsc) has a step row
+20:37:54  PASS  No step of a branch that is off for this client has a step row (41 steps off)
+20:37:54  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:37:54  PASS  All 10 gate rows are closed
+20:37:54  PASS  All 60 sheet fields of the client's active steps showed Filled at some point
+20:37:54  PASS  Suggest mode: the server sent no act other than WAIT
+20:37:54  PASS  No grant: no screenshot saved, 3 lost moments recorded (run.evidence.missing)
+20:37:55  PASS  Run page shows the run as Done
+20:37:55  PASS  Run page shows no client value
+20:37:55  PASS  Queue shows a task as Done
+20:37:56  PASS  Evidence page lists the lost evidence moments
+20:37:56  INFO  Saved 0 evidence images of the run for inspection
+20:37:56  PASS  No client value in any frame outside do.value (431 frames, 0 carried a value)
+20:37:56  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:37:56  PASS  No client value in the server log written during the run
+20:37:56  PASS  No console error in the worker, side panel or pages
+20:37:57  PASS  Scenario suggest-c2 finished: 30 checks passed, 0 failed
+20:37:57  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:38:04  PASS  Run reached done
+20:38:04  PASS  Every step of the client's active recipe ticked (119 of 119 of 146)
+20:38:04  PASS  The signing step the human did (submit.evc) has a step row
+20:38:04  PASS  No step of a branch that is off for this client has a step row (27 steps off)
+20:38:04  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:38:04  PASS  All 10 gate rows are closed
+20:38:04  PASS  All 71 sheet fields of the client's active steps showed Filled at some point
+20:38:04  PASS  Suggest mode: the server sent no act other than WAIT
+20:38:04  PASS  No grant: no screenshot saved, 3 lost moments recorded (run.evidence.missing)
+20:38:05  PASS  Run page shows the run as Done
+20:38:05  PASS  Run page shows no client value
+20:38:05  PASS  Queue shows a task as Done
+20:38:06  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:38:07  PASS  Evidence page lists the lost evidence moments
+20:38:07  INFO  Saved 0 evidence images of the run for inspection
+20:38:07  PASS  No client value in any frame outside do.value (434 frames, 0 carried a value)
+20:38:07  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:38:07  PASS  No client value in the server log written during the run
+20:38:07  PASS  No console error in the worker, side panel or pages
+20:38:07  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:38:08  PASS  Scenario suggest-c3 finished: 30 checks passed, 0 failed
+20:38:09  PASS  Signed in to the app as the test user
+20:38:10  PASS  Paired the extension through the real side panel
+20:38:18  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:38:22  PASS  Allowed sites shows localhost as Allowed
+20:38:22  PASS  Chrome host permission for http://localhost/* is granted
+20:38:27  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:39:01  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:39:34  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:39:44  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:39:44  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:39:44  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:39:44  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:39:45  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:39:45  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:39:45  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:39:46  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:39:50  PASS  Signed in to the app as the test user
+20:39:50  PASS  Signed in to the app as the test user
+20:39:50  PASS  Signed in to the app as the test user
+20:39:50  PASS  Signed in to the app as the test user
+20:39:54  PASS  Paired the extension through the real side panel
+20:39:54  PASS  Paired the extension through the real side panel
+20:39:54  PASS  Paired the extension through the real side panel
+20:39:54  PASS  Paired the extension through the real side panel
+20:40:03  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:40:03  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:40:03  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:40:03  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:40:06  PASS  Allowed sites shows localhost as Allowed
+20:40:06  PASS  Allowed sites shows localhost as Allowed
+20:40:06  PASS  Chrome host permission for http://localhost/* is granted
+20:40:06  PASS  Chrome host permission for http://localhost/* is granted
+20:40:06  PASS  Allowed sites shows localhost as Allowed
+20:40:06  PASS  Allowed sites shows localhost as Allowed
+20:40:06  PASS  Chrome host permission for http://localhost/* is granted
+20:40:06  PASS  Chrome host permission for http://localhost/* is granted
+20:40:06  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+20:40:06  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+20:40:06  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+20:40:08  INFO  Your turn "Blocked" on /registration/partA: human typed 8 fields, button Proceed; Continue
+20:40:10  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:40:10  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:40:10  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:40:10  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:40:14  PASS  Run is in Autofill mode at fill_pause_page
+20:40:14  PASS  Side panel shows no Copy sheet in Autofill mode
+20:40:14  PASS  Run is in Autofill mode at fill_pause_page
+20:40:14  PASS  Side panel shows no Copy sheet in Autofill mode
+20:40:14  PASS  Run is in Autofill mode at fill_all_review
+20:40:14  PASS  Side panel shows no Copy sheet in Autofill mode
+20:40:14  PASS  Side panel shows the run as connected
+20:40:14  PASS  Side panel shows the Prepare + check sheet with 45 fields
+20:40:14  PASS  Every sheet row has a Copy button
+20:40:14  PASS  Your turn card is up for the portal login
+20:40:14  PASS  Side panel says Screenshots off: needs you (no toolbar click yet)
+20:40:14  PASS  The extension sees the simulator tab as the portal tab
+20:40:42  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:40:47  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:40:48  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:40:48  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:40:48  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:40:48  INFO  Run paused on /registration/partA/trn: human checked the page (typed 0 left-over fields) and pressed Resum
+20:41:21  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:41:22  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:41:22  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:41:22  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:41:22  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:41:26  INFO  Run paused on /registration/partA: human checked the page (typed 8 left-over fields) and pressed Resume in
+20:41:33  INFO  Pauses of the run so far: portal page changed (new page signature) | Skill needs repair
+20:41:33  PASS  Drift: the run paused on the new page signature
+20:41:33  PASS  Drift: the skill dropped one level (fill_pause_page -> suggest)
+20:41:33  PASS  Drift: one skill.autonomy.down audit row for the run
+20:41:33  PASS  Drift: the run is paused with 'Skill needs repair'
+20:41:34  FAIL  Scenario crashed: Error: locator.count: Target page, context or browser has been closed
+20:41:34  FAIL  No console error in the worker, side panel or pages: [/ error] WebSocket connection to 'ws://localhost:310
+20:41:34  FAIL  Scenario aiturns-c2 finished: 6 checks passed, 1 failed
+20:41:49  PASS  Drift: after Resume 1 the run is paused again with 'Skill needs repair' (run page says so)
+20:41:55  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+20:41:55  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+20:42:01  PASS  Side panel Copy for client.legal_name put the value on the clipboard; pasted into the portal field
+20:42:05  PASS  Drift: after Resume 2 the run is paused again with 'Skill needs repair' (run page says so)
+20:42:05  PASS  R1: no act ran on a gate control
+20:42:05  PASS  Drift: no AI call (no new ai_usage row, no AI step row)
+20:42:05  PASS  No client value in any frame outside do.value (30 frames, 0 carried a value)
+20:42:05  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:42:05  PASS  No client value in the server log written during the run
+20:42:10  PASS  No console error in the worker, side panel or pages
+20:42:10  PASS  Scenario auto-c1 finished: 20 checks passed, 0 failed
+20:42:29  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:42:29  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:42:35  INFO  Your turn "Captcha" on /registration/partA: human typed 0 fields, button Proceed; Continue
+20:43:03  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:43:03  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:43:09  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:43:37  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:43:37  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:43:42  INFO  Run paused on /registration/partB/business: human checked the page (typed 0 left-over fields) and pressed 
+20:43:49  INFO  Your turn "Missing data" on /registration/partB/promoters: human typed 2 fields, button Add New; Continue
+20:43:57  INFO  Your turn "Missing data" on /registration/partB/promoters: human typed 2 fields, button Save & Continue; C
+20:44:16  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:44:35  INFO  Your turn "Missing data" on /registration/partB/signatory: human typed 3 fields, button Save & Continue; C
+20:44:48  FAIL  Scenario crashed: TimeoutError: locator.click: Timeout 30000ms exceeded.
+20:44:48  PASS  No console error in the worker, side panel or pages
+20:44:49  PASS  Scenario auto-c3 finished: 9 checks passed, 0 failed
+20:44:50  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:45:12  INFO  Your turn "Missing data" on /registration/partB/place: human typed 15 fields, button Save & Continue; Cont
+20:45:46  INFO  Your turn "Missing data" on /registration/partB/bank: human typed 1 fields, button Save & Continue; Contin
+20:45:51  INFO  Run paused on /registration/partB/goods: human checked the page (typed 0 left-over fields) and pressed Res
+20:45:56  INFO  Run paused on /registration/partB/verification: human checked the page (typed 0 left-over fields) and pres
+20:46:27  INFO  No display reachable (or E2E_HEADLESS=1): Chromium runs headless
+20:46:28  PASS  Extension loaded in Chromium; its ID matches EXTENSION_ORIGIN
+20:46:30  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with DSC; Continue
+20:46:31  PASS  Signed in to the app as the test user
+20:46:35  PASS  Paired the extension through the real side panel
+20:46:44  INFO  Allow raised Chrome's permission prompt; granting through chrome://extensions Site access
+20:46:47  PASS  Allowed sites shows localhost as Allowed
+20:46:47  PASS  Chrome host permission for http://localhost/* is granted
+20:46:47  INFO  Toolbar icon clicked on the portal tab (CDP Extensions.triggerAction): Chrome's activeTab grant
+20:46:48  PASS  Started a REG-01 run from the app chat; the extension picked it up
+20:46:52  PASS  Run is in Autofill mode at fill_all_review
+20:46:52  PASS  Side panel shows no Copy sheet in Autofill mode
+20:47:04  INFO  Your turn "DSC" on /registration/submit/dsc: human typed 1 fields, button Sign; Continue
+20:47:26  INFO  Your turn "Log in" on /login: human typed 3 fields, button LOGIN; Continue
+20:47:38  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:48:00  INFO  Your turn "OTP" on /login/otp: human typed 1 fields, button Verify; Continue
+20:48:12  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:48:18  PASS  Run reached done
+20:48:18  PASS  Every step of the client's active recipe ticked (105 of 105 of 146)
+20:48:18  PASS  The signing step the human did (submit.dsc) has a step row
+20:48:18  PASS  No step of a branch that is off for this client has a step row (41 steps off)
+20:48:18  FAIL  Your turn opened once per real gate or refused gate control (10), each needed Continue: got Log in@/login,
+20:48:18  PASS  All 15 gate rows are closed
+20:48:18  PASS  Autofill: code typed 69 values by swap-in (80 acts ran)
+20:48:18  PASS  R1: no act ran on a gate control
+20:48:18  INFO  Acts the extension refused as gate controls: 0; human helped 0 times
+20:48:18  PASS  Acknowledgement page saved as a masked receipt screenshot
+20:48:18  PASS  Masked screenshot saved before final submit
+20:48:19  PASS  Run page shows the run as Done
+20:48:19  PASS  Run page shows no client value
+20:48:21  PASS  Queue shows a task as Done
+20:48:23  PASS  Evidence page lists the receipt
+20:48:24  INFO  Saved 7 evidence images of the run for inspection
+20:48:25  PASS  No client value in any frame outside do.value (366 frames, 69 carried a value)
+20:48:25  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:48:25  PASS  No client value in the server log written during the run
+20:48:25  PASS  No console error in the worker, side panel or pages
+20:48:25  FAIL  Scenario auto-c2 finished: 25 checks passed, 1 failed
+20:48:34  INFO  Your turn "Captcha" on /registration/partA: human typed 1 fields, button Proceed; Continue
+20:49:08  INFO  Your turn "OTP" on /registration/partA/otp: human typed 2 fields, button Proceed; Continue
+20:49:42  INFO  Your turn "Log in" on /registration/trn: human typed 2 fields, button Proceed; Continue
+20:50:16  INFO  Your turn "OTP" on /registration/trn/otp: human typed 1 fields, button Proceed; Continue
+20:50:24  INFO  Your turn "Declaration" on /registration/submit: human typed 1 fields, button Submit with EVC; Continue
+20:50:58  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+20:51:00  PASS  Review page lists the fields code filled; Approve is enabled (no failing check)
+20:51:02  INFO  Run ready_to_submit on /registration/submit: human checked the page (typed 1 left-over fields) and pressed
+20:51:32  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:51:35  INFO  Your turn "Declaration" on /registration/submit: human typed 0 fields, button Submit with EVC; Continue
+20:52:06  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:52:09  INFO  Your turn "EVC" on /registration/submit/evc: human typed 1 fields, button Validate EVC; Continue
+20:52:12  PASS  Run reached done
+20:52:12  PASS  Every step of the client's active recipe ticked (87 of 87 of 146)
+20:52:12  PASS  The signing step the human did (submit.evc) has a step row
+20:52:12  PASS  No step of a branch that is off for this client has a step row (59 steps off)
+20:52:12  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:52:12  PASS  All 10 gate rows are closed
+20:52:12  PASS  All 45 sheet fields of the client's active steps showed Filled at some point
+20:52:12  PASS  Suggest mode: the server sent no act other than WAIT
+20:52:12  PASS  No grant: no screenshot saved, 3 lost moments recorded (run.evidence.missing)
+20:52:13  PASS  Run page shows the run as Done
+20:52:13  PASS  Run page shows no client value
+20:52:14  PASS  Queue shows a task as Done
+20:52:15  PASS  Evidence page lists the lost evidence moments
+20:52:15  INFO  Saved 0 evidence images of the run for inspection
+20:52:15  PASS  No client value in any frame outside do.value (422 frames, 0 carried a value)
+20:52:15  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:52:15  PASS  No client value in the server log written during the run
+20:52:15  PASS  No console error in the worker, side panel or pages
+20:52:16  PASS  Scenario suggest-c1 finished: 30 checks passed, 0 failed
+20:52:43  INFO  Your turn "Aadhaar" on /registration/aadhaar: human typed 1 fields, button Authenticate with Aadhaar; Cont
+20:53:17  INFO  Your turn "GSK visit" on /registration/gsk: human typed 2 fields, button Book GSK Appointment; Continue
+20:53:24  PASS  fill_all_review: one stop only, the review stop (ready to submit) on the submit page
+20:53:24  PASS  fill_all_review: the SUBMIT gate opened only after the human resumed from the review stop
+20:53:24  PASS  Run reached done
+20:53:24  PASS  Every step of the client's active recipe ticked (119 of 119 of 146)
+20:53:24  PASS  The signing step the human did (submit.evc) has a step row
+20:53:24  PASS  No step of a branch that is off for this client has a step row (27 steps off)
+20:53:24  PASS  Your turn opened once per real gate or refused gate control (10), each needed Continue
+20:53:24  PASS  All 10 gate rows are closed
+20:53:24  PASS  Autofill: code typed 80 values by swap-in (106 acts ran)
+20:53:24  PASS  R1: no act ran on a gate control
+20:53:24  INFO  Acts the extension refused as gate controls: 0; human helped 0 times
+20:53:24  PASS  Acknowledgement page saved as a masked receipt screenshot
+20:53:24  PASS  Masked screenshot saved before final submit
+20:53:25  PASS  Run page shows the run as Done
+20:53:25  PASS  Run page shows no client value
+20:53:26  PASS  Queue shows a task as Done
+20:53:26  PASS  Evidence page lists the receipt
+20:53:27  INFO  Saved 13 evidence images of the run for inspection
+20:53:27  PASS  No client value in any frame outside do.value (383 frames, 80 carried a value)
+20:53:27  PASS  No client value in run_steps, gate_events, audit_log or evidence rows of the run
+20:53:27  PASS  No client value in the server log written during the run
+20:53:27  PASS  No console error in the worker, side panel or pages
+20:53:28  PASS  Scenario auto-c3 finished: 29 checks passed, 0 failed
+20:55:12  PASS  Round 3 final: Prepare + check clients 1-3 30/30 each; autofill clients 1-3, review stop 29/29, drift 20/20; restart 25/25
+20:55:12  PASS  typecheck, lint, build, evals, page signatures pass; 91 shortcuts = 91 rows; merged into master

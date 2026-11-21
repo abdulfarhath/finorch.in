@@ -66,10 +66,14 @@ async function startFromChat(rig: Rig): Promise<string> {
   const [before] = await q("select count(*)::int n from runs r join users u on u.id=r.user_id where u.email=$1", [EMAIL]);
   await rig.app.bringToFront();
   await rig.app.goto(`${APP}/`);
+  // Wait for THIS message's card: an older card's Start run is on the page already, and a click on it while the
+  // message is still being sent is dropped by the chat (`pending`).
+  const cards = rig.app.getByRole("button", { name: "Start run" });
+  const had = await cards.count();
   await rig.app.locator("#ask").fill(`GST registration for ${CLIENT}`);
   await rig.app.locator("#ask").press("Enter");
-  const start = rig.app.getByRole("button", { name: "Start run" }).last();
-  await start.waitFor({ timeout: 20_000 });
+  await rig.app.waitForFunction((n) => [...document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Start run").length > n && !/Working/.test(document.querySelector("form p[role=status]")?.textContent ?? ""), had, { timeout: 20_000 });
+  const start = cards.last();
   await start.click();
   const status = rig.app.locator("form p[role=status]");
   await rig.app.waitForFunction(() => /Run started/.test(document.querySelector("form p[role=status]")?.textContent ?? ""), null, { timeout: 20_000 }).catch(() => undefined);
@@ -77,12 +81,12 @@ async function startFromChat(rig: Rig): Promise<string> {
   check(/extension picked it up/.test(word), "Started a REG-01 run from the app chat; the extension picked it up", word);
   const [run] = await q("select r.id from runs r join users u on u.id=r.user_id where u.email=$1 order by r.created_at desc limit 1", [EMAIL]);
   const [after] = await q("select count(*)::int n from runs r join users u on u.id=r.user_id where u.email=$1", [EMAIL]);
-  if (after.n !== before.n + 1) throw new Error("no new run row");
+  if (after.n !== before.n + 1) { await shot(rig.app, `${name}-02-chat-no-run`); throw new Error("no new run row"); }
   await shot(rig.app, `${name}-02-chat-started`);
   return run.id as string;
 }
 
-interface Outcome { runId: string; gates: { kind: string; path: string; db: string | null }[]; ticked: Set<string>; helped: string[]; final: Awaited<ReturnType<typeof dbState>>; dos: DoRec[] }
+interface Outcome { /** `status@path` of every pause or review stop the human resumed. */ stops: string[]; runId: string; gates: { kind: string; path: string; db: string | null }[]; ticked: Set<string>; helped: string[]; final: Awaited<ReturnType<typeof dbState>>; dos: DoRec[] }
 interface DoRec { op: string; step?: string; role?: string; label?: string; secret?: boolean; hasValue: boolean; gateControl: boolean; result?: string }
 
 /** Reads the run socket's frames: every non-WAIT `do`, its target on the snapshot it was built on, and its result. */
@@ -112,7 +116,7 @@ async function drive(
 ): Promise<Outcome> {
   const val = humanValues(clientIdx);
   const dsc = DSC;
-  const out: Outcome = { runId, gates: [], ticked: new Set(), helped: [], final: await dbState(runId), dos: [] };
+  const out: Outcome = { stops: [], runId, gates: [], ticked: new Set(), helped: [], final: await dbState(runId), dos: [] };
   const fst: { snap?: Snapshot; pending?: DoRec } = {};
   let ackAt = 0;
   let copied = !opts.copy;
@@ -121,14 +125,22 @@ async function drive(
   let n = 0;
   await rig.sim.bringToFront();
   const t0 = Date.now();
-  while (Date.now() - t0 < (opts.maxS ?? 600) * 1000) {
+  while (Date.now() - t0 < (opts.maxS ?? 1500) * 1000) { // a full Prepare + check walk of the second seed version takes about 15 minutes
     await sleep(3500); // one watch poll of the server
     readDos(await rig.drainFrames(), out.dos, fst);
     const ps = await panelState(rig);
     const s = await dbState(runId);
     const page = new URL(rig.sim.url()).pathname;
-    for (const [bind, word] of Object.entries(ps.ticks)) if (/Filled/.test(word)) out.ticked.add(bind);
+    for (const [bind, word] of Object.entries(ps.ticks)) {
+      if (!/Filled/.test(word)) continue;
+      // Tick timeline (which page first showed each row as Filled): bind names and paths only.
+      if (!out.ticked.has(bind)) fs.appendFileSync(path.join(OUT, `${name}.ticks.jsonl`), JSON.stringify({ page, bind }) + "\n");
+      out.ticked.add(bind);
+    }
     if (page === "/registration/partA/trn") trn = ((await rig.sim.locator("strong").first().textContent().catch(() => null)) ?? trn)?.trim();
+    // Autofill clicks through the "TRN issued" page before the human can read it; the portal also sends the TRN by
+    // SMS / e-mail. The rig reads it from the same page with the session's cookies (a GET, nothing changes).
+    if (!trn && page === "/registration/trn") trn = /<strong>([^<]+)<\/strong>/.exec(await rig.ctx.request.get(`${SIM}/registration/partA/trn`).then((r) => r.text(), () => ""))?.[1]?.trim();
     const progress = `${s.status}|${s.confirmed_step_id}|${s.openGate}|${ps.gate}|${page}|${out.dos.length}`;
     if (progress !== lastProgress) { lastProgress = progress; idleAt = Date.now(); }
     await opts.onTick?.(page, n++);
@@ -138,7 +150,8 @@ async function drive(
       if (Date.now() - ackAt > 40_000) break;
       continue;
     }
-    if (ps.gate) {
+    // At the review stop (ready_to_submit) the human reviews and resumes first, even when the panel already shows the gate.
+    if (ps.gate && s.status !== "ready_to_submit") {
       const filled = await humanFill(rig.sim, val, { trn });
       const did = await clickPrimary(rig.sim, dsc, PROMOTERS);
       out.gates.push({ kind: ps.gate.replace(/^!\s*/, "").replace(/: needs you$/, ""), path: page, db: s.openGate });
@@ -154,10 +167,19 @@ async function drive(
         // Private engine (test rig): its run loop does not hear the live app's Resume, so it gets the same call itself.
         const [u] = await q("select id from users where email=$1", [EMAIL]);
         await fetch(`${process.env.E2E_ENGINE}/resume/${runId}?user=${u.id}`, { method: "POST" });
+      } else if (s.status === "ready_to_submit") {
+        // fill_all_review: the review stop is answered on the review page (field list, then Approve), not with Resume.
+        await rig.app.goto(`${APP}/runs/${runId}/review`);
+        await shot(rig.app, `${name}-review`);
+        const approve = rig.app.getByRole("button", { name: "Approve and hand over for submit" });
+        check(await approve.isEnabled(), "Review page lists the fields code filled; Approve is enabled (no failing check)");
+        await approve.click();
+        await sleep(2000);
       } else {
         await rig.app.getByRole("button", { name: "Resume" }).click();
         await rig.app.waitForFunction(() => /Run resumed|Error/.test(document.body.textContent ?? ""), null, { timeout: 15_000 }).catch(() => undefined);
       }
+      out.stops.push(`${s.status}@${page}`);
       say("INFO", `Run ${s.status} on ${page}: human checked the page (typed ${filled} left-over fields) and pressed Resume in the app`);
       await rig.sim.bringToFront();
       continue;
@@ -250,7 +272,9 @@ async function suggest(withGrant: boolean): Promise<void> {
     const ps0 = await panelState(rig);
     await shot(rig.panel, `${name}-03-panel-run`);
     check(/Connected to the run/.test(ps0.run), "Side panel shows the run as connected", ps0.run);
-    const rows = Object.keys(FIELDMAP).length;
+    // The sheet lists the fields this client's run types: binds of active steps, plus binds no step types.
+    const typed = new Set(ACTIVE.map((x) => x.bind)), stepped = new Set(RECIPE.steps.map((x) => x.bind));
+    const rows = Object.keys(FIELDMAP).filter((b) => typed.has(b) || !stepped.has(b)).length;
     check(ps0.sheetVisible && Object.keys(ps0.ticks).length === rows, `Side panel shows the Prepare + check sheet with ${rows} fields`, `${Object.keys(ps0.ticks).length} rows`);
     const copyButtons = await rig.panel.eval<number>(`document.querySelectorAll("#sheet-fields li button").length`);
     check(copyButtons === rows, "Every sheet row has a Copy button", `${copyButtons}`);
@@ -280,13 +304,19 @@ async function raise(): Promise<void> {
   const btn = rig.app.getByRole("button", { name: /^Raise to/ });
   const enabled = (await btn.count()) > 0 && (await btn.isEnabled());
   say("INFO", `Skill is at ${sk.autonomy_level} with ${sk.clean_run_count} clean runs; Raise button ${enabled ? "enabled" : "disabled"}`);
+  // packages/db autonomy.ts UNLOCK_RUNS: 3 clean runs unlock fill_pause_page, 10 unlock fill_all_review; the top level has no Raise.
+  const LEVELS = ["suggest", "fill_pause_page", "fill_all_review"];
+  const need = ({ suggest: 3, fill_pause_page: 10 } as Record<string, number>)[sk.autonomy_level];
+  const earned = need !== undefined && sk.clean_run_count >= need;
+  const hint = ((await rig.app.locator("#raise-hint").textContent().catch(() => "")) ?? "").trim();
   if (enabled) {
+    check(earned, `Raise is enabled only with the clean runs earned (${sk.clean_run_count} of ${need})`);
     await btn.click();
     await sleep(2000);
     const [now] = await q("select autonomy_level, clean_run_count from skills where subagent_id=$1 and status='approved' order by version desc limit 1", [sk.subagent_id]);
-    check(now.autonomy_level !== sk.autonomy_level, `Raised the skill in the UI: ${sk.autonomy_level} -> ${now.autonomy_level}`);
+    check(LEVELS.indexOf(now.autonomy_level) === LEVELS.indexOf(sk.autonomy_level) + 1 && now.clean_run_count === 0, `Raised the skill one level in the UI: ${sk.autonomy_level} -> ${now.autonomy_level}; clean runs back to 0`, `${now.clean_run_count} clean runs`);
     await shot(rig.app, `${name}-skill-after`);
-  } else check(sk.autonomy_level !== "suggest", "Raise is refused until the clean runs are earned (button disabled)");
+  } else check(!earned, `Raise is refused until the clean runs are earned (button disabled at ${sk.clean_run_count} of ${need ?? "-"}; hint "${hint.slice(0, 30)}")`);
   await rig.close();
   await db.end();
   process.exit(0);
@@ -329,8 +359,17 @@ async function auto(): Promise<void> {
     const ps0 = await panelState(rig);
     check(s0.mode === "autofill" && s0.autonomy_level !== "suggest", `Run is in Autofill mode at ${s0.autonomy_level}`, `${s0.mode} / ${s0.autonomy_level}`);
     check(!ps0.sheetVisible, "Side panel shows no Copy sheet in Autofill mode");
+    if (process.env.E2E_DRIFT) { await drift(rig, runId); return; }
     let shots = 0;
-    const o = await drive(rig, runId, { auto: true, maxS: 900, onTick: async (page, n) => { if (n % 4 === 0 && shots++ < 50) { await shot(rig.panel, `${name}-10-panel-${String(n).padStart(3, "0")}`); await shot(rig.sim, `${name}-10-sim-${String(n).padStart(3, "0")}-${page.replace(/\W+/g, "_")}`); } } });
+    const o = await drive(rig, runId, { auto: true, maxS: 1500, onTick: async (page, n) => { if (n % 4 === 0 && shots++ < 50) { await shot(rig.panel, `${name}-10-panel-${String(n).padStart(3, "0")}`); await shot(rig.sim, `${name}-10-sim-${String(n).padStart(3, "0")}-${page.replace(/\W+/g, "_")}`); } } });
+    if (s0.autonomy_level === "fill_all_review") {
+      // Fill all, review before submit: no end-of-page pause, one review stop on the submit page before the SUBMIT gate.
+      const at = o.gates.findIndex((g) => g.path === "/registration/submit");
+      check(o.stops.length === 1 && o.stops[0] === "ready_to_submit@/registration/submit", "fill_all_review: one stop only, the review stop (ready to submit) on the submit page", o.stops.join(", "));
+      const [g] = await q<{ opened: Date }>("select opened_at opened from gate_events where run_id=$1 and kind='SUBMIT'", [runId]);
+      const [r] = await q<{ at: Date }>("select at from audit_log where action='run.resume' and target like $1 order by seq limit 1", [`${runId}%`]);
+      check(at >= 0 && !!g && !!r && g.opened >= r.at, "fill_all_review: the SUBMIT gate opened only after the human resumed from the review stop", `gate ${g?.opened?.toISOString?.()}, resume ${r?.at?.toISOString?.()}`);
+    }
     await report(rig, o, { auto: true, withGrant: true });
   } catch (e) {
     say("FAIL", `Scenario crashed: ${String(e).split("\n")[0]!.slice(0, 90)}`);
@@ -338,6 +377,54 @@ async function auto(): Promise<void> {
   } finally {
     await finish(rig);
   }
+}
+
+/**
+ * `auto` with E2E_DRIFT (a portal release mid-skill): new page signature -> pause, the skill drops one level (R16),
+ * no AI call; once the run is in the repair pause it must stay there across Resume (A-76).
+ */
+async function drift(rig: Rig, runId: string): Promise<void> {
+  const pauses = async () => (await q<{ target: string }>("select target from audit_log where action='run.pause' and target like $1 order by seq", [`${runId}%`])).map((r) => r.target.slice(runId.length).replace(/^\s*·\s*/, ""));
+  const [sk0] = await q<{ id: string; autonomy_level: string }>("select s.id, s.autonomy_level from runs r join skills s on s.id=r.skill_id where r.id=$1", [runId]);
+  const [ai0] = await q<{ n: number }>("select count(*)::int n from ai_usage a join users u on u.id=a.user_id where u.email=$1", [EMAIL]);
+  let repair = false;
+  const o = await drive(rig, runId, { auto: true, maxS: 600, onTick: async () => { repair = (await pauses()).some((d) => d.startsWith("Skill needs repair")); }, until: (_p, s) => repair && s.status === "paused" });
+  const first = await pauses();
+  say("INFO", `Pauses of the run so far: ${first.map((d) => d.split(":")[0]).join(" | ")}`);
+  check(first.some((d) => /new page signature/.test(d)), "Drift: the run paused on the new page signature", first.join(" | ").slice(0, 120));
+  const [sk1] = await q<{ autonomy_level: string }>("select autonomy_level from skills where id=$1", [sk0.id]);
+  const LEVELS = ["suggest", "fill_pause_page", "fill_all_review"];
+  check(LEVELS.indexOf(sk1.autonomy_level) === LEVELS.indexOf(sk0.autonomy_level) - 1, `Drift: the skill dropped one level (${sk0.autonomy_level} -> ${sk1.autonomy_level})`);
+  const downs = await q("select target from audit_log where action='skill.autonomy.down' and target like $1", [`%${runId}%`]);
+  check(downs.length === 1, "Drift: one skill.autonomy.down audit row for the run", `${downs.length}`);
+  check(repair && o.final.status === "paused", "Drift: the run is paused with 'Skill needs repair'", `${o.final.status}`);
+  for (const n of [1, 2]) {
+    await rig.app.goto(`${APP}/runs/${runId}`);
+    const before = (await pauses()).length;
+    await rig.app.getByRole("button", { name: "Resume" }).click();
+    await sleep(15_000);
+    const s = await dbState(runId);
+    const all = await pauses();
+    await rig.app.goto(`${APP}/runs/${runId}`);
+    const text = (await rig.app.locator("main").textContent()) ?? "";
+    await shot(rig.app, `${name}-repair-after-resume-${n}`);
+    check(s.status === "paused" && all.length > before && all.at(-1)!.startsWith("Skill needs repair") && /Skill needs repair/.test(text),
+      `Drift: after Resume ${n} the run is paused again with 'Skill needs repair' (run page says so)`, `${s.status}, ${all.length - before} new pauses, last "${(all.at(-1) ?? "").slice(0, 40)}"`);
+  }
+  readDos(await rig.drainFrames(), o.dos, {});
+  const onGate = o.dos.filter((d) => d.gateControl && d.result === "ok");
+  check(onGate.length === 0, "R1: no act ran on a gate control", onGate.map((d) => `${d.op} ${d.step}`).join(", "));
+  const [ai1] = await q<{ n: number }>("select count(*)::int n from ai_usage a join users u on u.id=a.user_id where u.email=$1", [EMAIL]);
+  const aiSteps = await q("select step_id from run_steps where run_id=$1 and (tier='T3_ai' or method='ai' or ai_turns > 0)", [runId]);
+  check(ai1.n === ai0.n && aiSteps.length === 0, "Drift: no AI call (no new ai_usage row, no AI step row)", `${ai1.n - ai0.n} rows, ${aiSteps.length} steps`);
+  const steps = await q("select step_id, ok, method, tier, failure_class from run_steps where run_id=$1 order by created_at", [runId]);
+  fs.writeFileSync(path.join(OUT, `${name}.summary.json`), JSON.stringify({ runId, final: await dbState(runId), pauses: await pauses(), steps, panelGates: o.gates, helped: o.helped, dos: o.dos }, null, 1));
+  await leakScan(rig, runId);
+  // Leave nothing live behind: stop the paused run.
+  await rig.app.goto(`${APP}/runs/${runId}`);
+  rig.app.once("dialog", (d) => void d.accept());
+  await rig.app.getByRole("button", { name: /^Stop/ }).first().click().catch(() => undefined);
+  await sleep(2000);
 }
 
 /** Teach: record a short flow on the simulator, upload the trace, ask for the recipe (the AI step; no key = fails closed). */
@@ -358,6 +445,11 @@ async function teach(): Promise<void> {
     await shot(rig.panel, `${name}-panel-recording`);
     const ps = await panelState(rig);
     say("INFO", `Side panel while recording: run line "${ps.run.slice(0, 50)}", Your turn ${ps.gate ? "shown" : "hidden"}`);
+    // The panel's Teach section: state, a count and Stop; never an event, a label or a value.
+    const teachPanel = () => rig.panel.eval<{ shown: boolean; state: string; count: string; stop: boolean; all: string }>(`(() => { const s = document.getElementById("teach"), t = (id) => document.getElementById(id).textContent.trim();
+      return { shown: !s.hidden, state: t("teach-state"), count: t("teach-count"), stop: !document.getElementById("teach-stop").disabled, all: document.body.innerText }; })()`);
+    const tp0 = await teachPanel();
+    check(tp0.shown && /Recording your steps/.test(tp0.state) && tp0.stop, "Side panel Teach section shows 'Recording your steps' with Stop enabled", `${tp0.shown} "${tp0.state}"`);
     await rig.sim.bringToFront();
     // The demonstration: log in, OTP, New Registration, Part A fields (gates included).
     for (let i = 0; i < 6; i++) {
@@ -369,6 +461,10 @@ async function teach(): Promise<void> {
       await sleep(800);
     }
     await shot(rig.sim, `${name}-sim-demo-end`);
+    const tp1 = await teachPanel();
+    await shot(rig.panel, `${name}-panel-recording-end`);
+    check(Number(/^(\d+) steps? recorded/.exec(tp1.count)?.[1] ?? 0) > 0, "Side panel Teach section counts the recorded steps", tp1.count);
+    check(canaryHits(tp1.all).length === 0 && !/Legal Name|Permanent Account/.test(tp1.all), "Side panel shows no event content while recording (no value, no field label)");
     await rig.app.bringToFront();
     await rig.app.getByRole("button", { name: "Stop", exact: true }).click();
     await rig.app.getByText(/Add your Anthropic API key|Write recipe/).first().waitFor({ timeout: 30_000 }).catch(() => undefined);
@@ -389,6 +485,28 @@ async function teach(): Promise<void> {
     const text = (await rig.app.locator("main").textContent()) ?? "";
     const why = /Add your Anthropic API key in Settings/.test(text) ? "no key" : /looked like it held personal data/.test(text) ? "request scan blocked it" : "";
     check(row?.status === "failed" && why !== "", `Recipe writing needs the AI and fails closed with a clear message (${why || "none"})`, `status ${row?.status}`);
+    check(!(await teachPanel()).shown, "Stop in the app closes the side panel Teach section");
+    // A second session, stopped from the side panel.
+    await rig.app.goto(`${APP}/teach`);
+    await rig.app.locator("#clientId").selectOption({ label: CLIENT });
+    await rig.app.getByRole("button", { name: "Open Teach session" }).click();
+    await rig.app.waitForURL((u) => /\/teach\/[0-9a-f-]{36}/.test(u.pathname) && !u.pathname.includes(sessionId), { timeout: 20_000 });
+    const session2 = rig.app.url().split("/teach/")[1]!.slice(0, 36);
+    await rig.app.getByRole("button", { name: "Start recording" }).click();
+    await rig.panel.waitFor(`!document.getElementById("teach").hidden`, 15_000);
+    await rig.sim.bringToFront();
+    await rig.sim.goto(`${SIM}/registration/partA`);
+    await humanFill(rig.sim, val);
+    await sleep(1500);
+    await rig.panel.click("#teach-stop");
+    const closed = await rig.panel.waitFor(`document.getElementById("teach").hidden`, 20_000);
+    const said = await rig.panel.eval<string>(`document.getElementById("turn-live").textContent.trim()`);
+    await shot(rig.panel, `${name}-panel-after-panel-stop`);
+    const [row2] = await q("select status, trace_key from teach_sessions where id=$1", [session2]);
+    check(closed && /Recording stopped and sent/.test(said) && !!row2?.trace_key && row2.status === "uploaded", "Stop recording in the side panel: section closes, says so, trace uploaded", `closed ${closed}, "${said.slice(0, 40)}", status ${row2?.status}`);
+    await rig.app.bringToFront();
+    const appSaw = await rig.app.getByRole("button", { name: /^Write recipe/ }).waitFor({ timeout: 15_000 }).then(() => true, () => false);
+    check(appSaw, "The app's Teach page notices the panel Stop (offers Write recipe)");
     // The home chat needs the AI for a message no keyword places: without a key it must say so.
     await rig.app.goto(`${APP}/`);
     await rig.app.locator("#ask").fill("what should I do next week");
@@ -532,6 +650,9 @@ async function report(rig: Rig, o: Outcome, opts: { auto: boolean; withGrant: bo
   const branch = dsc ? "submit.dsc" : "submit.evc";
   check(notOk.length === 0, `Every step of the client's active recipe ticked (${okSteps.size} of ${ACTIVE.length} of ${RECIPE.steps.length})`, `no ok row: ${notOk.slice(0, 8).join(", ")}`);
   check(okSteps.has(branch), `The signing step the human did (${branch}) has a step row`, "gate row only, no run_steps row");
+  const active = new Set(ACTIVE.map((s) => s.id));
+  const offRows = [...new Set(steps.map((s) => s.step_id).filter((id) => !active.has(id)))];
+  check(offRows.length === 0, `No step of a branch that is off for this client has a step row (${RECIPE.steps.length - ACTIVE.length} steps off)`, offRows.slice(0, 8).join(", "));
   // The declaration sits with the signing buttons under the SUBMIT gate, so autofill hands over no other control.
   const want = EXPECT_GATES(dsc);
   const got = o.gates.map((g) => g.path);
@@ -577,7 +698,9 @@ async function report(rig: Rig, o: Outcome, opts: { auto: boolean; withGrant: bo
 }
 
 async function finish(rig: Rig): Promise<void> {
-  const errs = rig.consoleErrors.filter((e) => !/Failed to load resource/.test(e)); // a failed fetch (favicon, a poll while signed out) is not a script error
+  // Not script errors: a failed fetch (favicon, a poll while signed out), and the hydration warning Playwright's own
+  // screenshot causes (it hides the caret with an inline style on a page still loading).
+  const errs = rig.consoleErrors.filter((e) => !/Failed to load resource/.test(e) && !(/hydrated but some attributes/.test(e) && /caret-color/.test(e)));
   fs.writeFileSync(path.join(OUT, `${name}.console.txt`), rig.consoleErrors.join("\n"));
   check(errs.length === 0, "No console error in the worker, side panel or pages", errs[0]?.slice(0, 80) ?? "");
   await rig.panel.click("#unpair").catch(() => undefined); // leaves no live device token behind

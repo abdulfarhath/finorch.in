@@ -74,11 +74,13 @@ const zFrameProbe = z.tuple([z.string().max(8192), z.string().max(300)]);
 
 /**
  * Injects the content script into the frames of an allowlisted tab the extension works in, and returns their frame
- * ids (top frame first): the top frame, child frames of the top frame's origin (srcdoc / about:blank included), and
- * child frames on an allowlisted host. Other frames stay invisible: no script, no snapshot (the top frame's snapshot
- * skips every iframe). content.ts guards against a second run in the same frame. The caller checked the tab URL.
+ * ids (top frame first): the top frame and child frames of the top frame's origin (srcdoc / about:blank included).
+ * Other frames stay invisible: no script, no snapshot (the top frame's snapshot skips every iframe). A frame on
+ * another allowlisted host is left out too: the server decides the run mode from the recipe's domains (R11), so a
+ * run must not read or type on a host outside them. content.ts guards against a second run in the same frame. The caller checked the tab URL.
  */
-async function inject(tabId: number, hosts: string[]): Promise<number[]> {
+// shortcut: cross-origin child frames are not snapshotted, even on an allowlisted host — upgrade: send the run's recipe domains with the run and accept frames on those hosts
+async function inject(tabId: number): Promise<number[]> {
   // A one-line probe in every frame the extension can reach (host permission = allowlisted, granted sites only).
   const probe = await chrome.scripting
     .executeScript({ target: { tabId, allFrames: true }, func: () => [location.href, location.origin] })
@@ -87,7 +89,7 @@ async function inject(tabId: number, hosts: string[]): Promise<number[]> {
   const top = seen.find((f) => f.frameId === 0)?.at;
   if (!top) return [];
   const ok = seen
-    .filter((f) => f.at && (f.frameId === 0 || (top[1] !== "null" && f.at[1] === top[1]) || isAllowedUrl(f.at[0], hosts)))
+    .filter((f) => f.at && (f.frameId === 0 || (top[1] !== "null" && f.at[1] === top[1])))
     .map((f) => f.frameId)
     .sort((a, b) => a - b);
   await chrome.scripting.executeScript({ target: { tabId, frameIds: ok }, files: ["content.js"] }).catch(() => undefined);
@@ -98,7 +100,7 @@ async function inject(tabId: number, hosts: string[]): Promise<number[]> {
 async function injectOpenTabs(hosts: string[]): Promise<void> {
   if (hosts.length === 0) return;
   const tabs = await chrome.tabs.query({ url: hosts.map(originPattern) });
-  await Promise.all(tabs.map((t) => (t.id !== undefined && isAllowedUrl(t.url, hosts) ? inject(t.id, hosts) : undefined)));
+  await Promise.all(tabs.map((t) => (t.id !== undefined && isAllowedUrl(t.url, hosts) ? inject(t.id) : undefined)));
 }
 
 // The tick alarm wakes a sleeping worker while paired: idle check + reconnect. Cleared when unpaired.
@@ -242,7 +244,7 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status !== "complete") return;
   void loadAllowlist().then(async (hosts) => {
     if (!isAllowedUrl(tab.url, hosts)) return;
-    await inject(tabId, hosts);
+    await inject(tabId);
     if (teach?.tabId === tabId && !teach.stopping) await recordStart(teach); // a full load ended the old recorder
   });
 });
@@ -410,7 +412,7 @@ async function snapshotTab(tabId: number, x: DoExtra | null): Promise<Taken | nu
   }
   const hosts = await loadAllowlist();
   if (tab?.status !== "complete" || !isAllowedUrl(tab.url, hosts)) return null;
-  const frames = await inject(tabId, hosts); // no-op in frames that already have it
+  const frames = await inject(tabId); // no-op in frames that already have it
   if (frames[0] !== 0) return null;
   const set = x?.static_set ?? [];
   const take = async (pick: (f: number) => [string[], string | undefined]): Promise<FrameShot[] | null> => {
@@ -724,6 +726,7 @@ const SHEET_ROLES = ["textbox", "combobox", "checkbox", "radio", "file"] as cons
  * every field role and counts only when exactly one role finds it.
  */
 function sheetField(snap: Snapshot, f: Sheet["fields"][number]): SnapEl | undefined {
+  if (f.pages?.length && !f.pages.includes(snap.page_sig)) return undefined; // same label on another page is another field
   const hits = (f.role ? [f.role] : SHEET_ROLES)
     .map((role) => ruleMatch({ id: "sheet", intent: "sheet", page: snap.page_sig, target: { role, label: [f.label] } }, snap).el)
     .filter((e): e is SnapEl => e !== undefined);
@@ -776,7 +779,7 @@ async function recordStart(t: Teach): Promise<boolean> {
   const tab = await chrome.tabs.get(t.tabId).catch(() => null);
   const hosts = await loadAllowlist();
   if (!isAllowedUrl(tab?.url, hosts)) return false;
-  await inject(t.tabId, hosts);
+  await inject(t.tabId);
   // shortcut: record_start sends an empty static set (the worker has none outside a run), so traces keep labels but no free text or shown options — upgrade: the binds route also returns static sets per page_sig
   const msg = { type: "record_start", salt: t.binds.salt, binds: t.binds.binds, staticSet: [] };
   try {
