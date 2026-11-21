@@ -6,7 +6,7 @@ Updated: 2026-11-21
 
 | Item | State |
 |---|---|
-| Branch | `main`, local only (never pushed) |
+| Branch | `master`, local only (never pushed) |
 | Build | All 49 `PROGRESS.md` items (B0.1–B9.4) built and committed |
 | Checks that pass | `pnpm typecheck`, `pnpm build`, `pnpm lint` |
 | Runtime | Never started: app, extension, simulator, seed and evals are untested |

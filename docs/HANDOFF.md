@@ -43,8 +43,8 @@ and `.../scratchpad/pw/`. The e2e suite in the repo replaces most of them.
 Last commit: `773428f` (real-browser test fixes). Everything before it is done and verified:
 all 49 build items, round 1–2 gap work, a 6-flow real-browser test that passed (see `docs/e2e-log.txt`).
 
-**Round 3 was stopped mid-work at the account switch.** Account deletion is done and committed on `main`.
-The other three areas are committed **unverified** on branch `round3-wip` (one WIP commit on top of `main`).
+**Round 3 was stopped mid-work at the account switch.** Account deletion is done and committed on `master`.
+The other three areas are committed **unverified** on branch `round3-wip` (one WIP commit on top of `master`).
 `pnpm typecheck` passed on that tree; lint, evals, sigs, migration 0007 and the e2e were NOT run on it.
 
 | Area | Files on `round3-wip` | Last known state (from the stopped agents) |
@@ -54,11 +54,11 @@ The other three areas are committed **unverified** on branch `round3-wip` (one W
 | Seed skill: promoters 2+, per-person binds, profile fields for every required field, DSC/EVC `when`, Aadhaar + GSK gate pages | `packages/db/seed/reg01/*`, `packages/db/src/{seed,reseed-skill}.ts`, `packages/db/package.json`, `packages/shared/src/{canary,client-fields,schemas,skill-files,index}.ts`, `apps/web/src/lib/clients.ts`, `apps/simulator/src/{clients,pages,server,sigs,autofill}.ts`, `apps/simulator/src/e2e/{lib,run}.ts`, `apps/simulator/package.json`, `pnpm-lock.yaml` | Was at its final gates (typecheck, lint, evals, sigs, autofill run on a simulator copy :4010, now stopped). Not run: reseed for e2e-user2 |
 
 Start: `git checkout round3-wip`, then `pnpm install`, `pnpm lint`, `pnpm evals`, start a simulator copy and run
-`sigs`, `pnpm db:migrate`, restart app + simulator, run the e2e. Fix per area, then merge into `main`.
+`sigs`, `pnpm db:migrate`, restart app + simulator, run the e2e. Fix per area, then merge into `master`.
 
 ## Next steps, in order
 
-1. Finish / verify the three areas on `round3-wip` above, then merge into `main`. Run `pnpm db:migrate` (0007), restart app + simulator,
+1. Finish / verify the three areas on `round3-wip` above, then merge into `master`. Run `pnpm db:migrate` (0007), restart app + simulator,
    rebuild the extension (tell the owner to reload it).
 2. Merge ledgers: close SHORTCUTS 15, 21, 49, 50, 55, 58, 82–86 as done; add DECISIONS rows for the engine state,
    extension panel/iframes/combobox, seed skill. Recount rows vs comments.
