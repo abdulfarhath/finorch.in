@@ -48,7 +48,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 ## B6 — Skills and Teach (docs/05)
 - [x] B6.1 Skill files (recipe, fieldmap, gates), content hash, signature (KeyProvider), verify before each run
 - [x] B6.2 Teach flow: trace upload → recipe writer call → deterministic checker → dry-run on stored snapshots → diff view → user approves → placement suggestion (keyword/domain overlap)
-- [ ] B6.3 Skill change flow: diff + change-summary call + approve → new version; cache updates do not version
+- [x] B6.3 Skill change flow: diff + change-summary call + approve → new version; cache updates do not version
 - [x] B6.4 Autonomy slider per skill: unlock counts, auto-down on repair / new page signature
 
 ## B7 — Orchestrator and pages (docs/09)
@@ -56,14 +56,14 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [x] B7.2 Cards: `your_turn`, `field_review`, `missing_data`, `result`, `error`, `rule_confirm`, `agent_suggest`, `text`
 - [x] B7.3 Queue page (tabs, table, keyboard shortcuts) + Task detail
 - [x] B7.4 Review screen: field, value (masked, show on demand), source, check, changed
-- [ ] B7.5 Agents + Sub-agent/Skill pages (steps, binds, gates, versions with diff, autonomy)
+- [x] B7.5 Agents + Sub-agent/Skill pages (steps, binds, gates, versions with diff, autonomy)
 - [x] B7.6 Usage page from `ai_usage` (per run, sub-agent, day; first run vs replay)
 - [ ] B7.7 Legality: fetch terms → legality prompt → `rule_confirm` → rule saved; weekly terms-hash job marks `review_needed`
 - [x] B7.8 Right panel: Needs you · Running · Recent (live)
 
 ## B8 — Simulator, evals, seed skill (docs/08) — build only, do not run
 - [x] B8.1 `apps/simulator`: REG-01-like pages (Part A, TRN, Part B pages, review, submit), login/captcha/OTP/DSC gates, synthetic clients, drift scripts
-- [ ] B8.2 Eval runner (`pnpm evals`): loads `evals/cases`, runs resolve/route/legality/summary/leak/injection sets, prints scores
+- [x] B8.2 Eval runner (`pnpm evals`): loads `evals/cases`, runs resolve/route/legality/summary/leak/injection sets, prints scores
 - [x] B8.3 Seed skill "GST › Registration (REG-01)" written against the simulator pages, autonomy `suggest`, plus its fieldmap
 
 ## B9 — Ship shape

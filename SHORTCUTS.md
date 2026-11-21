@@ -107,3 +107,8 @@ data-loss handling, accessibility.
 | 86 | B8.3 | packages/db/seed/reg01/README.md | No Aadhaar authentication / GSK step (the simulator has none) | Add to simulator + recipe | low |
 | 87 | B8.3 | packages/db/src/seed.ts | The dev seed approves and signs the REG-01 skill on the demo user's behalf | Owner approves the seed skill in the UI | low |
 | 88 | B3.3 | apps/web/src/app/api/extension/pair/route.ts | Extension version is stored but not enforced (docs/11 §2: server rejects old versions) | `MIN_EXTENSION_VERSION` check in pair, token and allowlist routes | medium |
+| 89 | B8.2 | apps/simulator/src/evals/route.ts | Route set covers the AI path only; the 0-token keyword router in apps/web is not importable, so docs/08 "≥ 60 % at 0 tokens" is not measured | Move the router into a package | medium |
+| 90 | B8.2 | apps/simulator/src/evals/leak.ts | Leak page tree built from simulator field lists, not parsed from its HTML | Playwright + the DOM adapter | medium |
+| 91 | B6.3 | apps/web/src/lib/skill-pages.ts | Blob key and byte checks copied from packages/db/src/skills.ts | Export `readSkillVersionFiles` from skills.ts | medium |
+| 92 | B7.5 | apps/web/src/lib/skill-pages.ts | `lastRuns` reads every run and keeps the newest in JS | `distinct on (subagent_id)` query | low |
+| 93 | B6.3 | apps/web/src/lib/skill-change.ts | `SUBMIT_WORDS` regex copied from teach-check.ts; `diffText` is a text copy of SkillDiff's row logic | Export both and reuse | low |

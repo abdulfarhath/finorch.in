@@ -1,4 +1,5 @@
 export { AiError, type AiErrorCode, type CallCtx, type CallReq, MAX_TURNS_PER_STEP, RUN_TOKEN_CAP, call } from "./call.ts";
 export { sealApiKey, testApiKey, testStoredApiKey as testStoredKey } from "./keys.ts";
-export type { PromptName } from "./prompts.ts";
-export { scanPii } from "./scan.ts";
+// loadPrompt / render / strings: the eval runner builds the exact request call() sends (dry run, no API call).
+export { loadPrompt, render, type PromptName } from "./prompts.ts";
+export { scanPii, strings } from "./scan.ts";

@@ -5,9 +5,15 @@
   "type": "module",
   "scripts": {
     "sim": "tsx --env-file=../../.env src/server.ts",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "evals": "tsx src/evals.ts"
   },
   "dependencies": {
-    "@orchesh/shared": "workspace:*"
+    "@orchesh/ai-proxy": "workspace:*",
+    "@orchesh/db": "workspace:*",
+    "@orchesh/resolver": "workspace:*",
+    "@orchesh/shared": "workspace:*",
+    "@orchesh/snapshot": "workspace:*",
+    "zod": "4.6.7"
   }
 }
