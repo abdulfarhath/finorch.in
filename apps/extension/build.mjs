@@ -26,6 +26,7 @@ await build({
   entryPoints: ["background", "content", "sidepanel"].map((name) => join(root, "src", `${name}.ts`)),
   outdir: out,
   bundle: true,
+  minify: true,
   format: "iife",
   platform: "browser",
   target: "chrome116",
