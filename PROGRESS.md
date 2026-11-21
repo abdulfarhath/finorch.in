@@ -47,7 +47,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 
 ## B6 — Skills and Teach (docs/05)
 - [x] B6.1 Skill files (recipe, fieldmap, gates), content hash, signature (KeyProvider), verify before each run
-- [ ] B6.2 Teach flow: trace upload → recipe writer call → deterministic checker → dry-run on stored snapshots → diff view → user approves → placement suggestion (keyword/domain overlap)
+- [x] B6.2 Teach flow: trace upload → recipe writer call → deterministic checker → dry-run on stored snapshots → diff view → user approves → placement suggestion (keyword/domain overlap)
 - [ ] B6.3 Skill change flow: diff + change-summary call + approve → new version; cache updates do not version
 - [x] B6.4 Autonomy slider per skill: unlock counts, auto-down on repair / new page signature
 

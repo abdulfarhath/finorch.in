@@ -8,6 +8,7 @@ import {
   bigint, boolean, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { Autonomy, RetentionClass } from "@orchesh/shared";
+import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, autonomyEnum, evidenceKindEnum, extensionSessionStatusEnum, gateKindEnum,
   retentionClassEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, stepMethodEnum, taskStatusEnum, tierEnum,
@@ -239,6 +240,21 @@ export const rules = pgTable("rules", {
   reviewNeeded: boolean("review_needed").notNull().default(false),
   ...approval(),
 }, (t) => [unique().on(t.userId, t.domain, t.action)]);
+
+// ── Teach sessions (B6.2, docs/05) ──────────────────────────────────────────
+// One demonstration: who records, whose profile values are hashed for the local bind match, where the skill may go.
+// Structure only: the trace blob and the draft hold roles, labels, bind names and page signatures, never a value.
+
+export const teachSessions = pgTable("teach_sessions", {
+  ...owned("eval_data"),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  agentId: uuid("agent_id").references(() => agents.id), // optional placement target
+  subagentId: uuid("subagent_id").references(() => subagents.id), // optional: new version of this sub-agent
+  status: text("status").notNull().default("recording"), // TEACH_STATUSES (teach.ts)
+  traceKey: text("trace_key"), // BlobStore key of the uploaded trace
+  draft: jsonb("draft").$type<TeachDraft>(), // checker + dry run + placement; recipe only when the checker passed
+  skillId: uuid("skill_id").references(() => skills.id), // set on approve
+});
 
 // ── Tasks and runs ─────────────────────────────────────────────────────────
 

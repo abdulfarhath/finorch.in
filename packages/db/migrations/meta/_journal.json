@@ -36,6 +36,13 @@
       "when": 1795226624518,
       "tag": "0004_run_state_machine",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795228601288,
+      "tag": "0005_teach_sessions",
+      "breakpoints": true
     }
   ]
 }

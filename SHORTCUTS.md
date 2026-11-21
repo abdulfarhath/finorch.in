@@ -91,3 +91,8 @@ data-loss handling, accessibility.
 | 69 | B9.2 | infra/src/stack.ts | RDS single-AZ on t4g.small | `multiAz: true` + bigger class before real clients | medium |
 | 70 | B9.2 | infra/src/stack.ts | Service runs one task (docs/02 says two): the WebSocket map is per process (A-42) | LISTEN/NOTIFY for sendToRun/closeRun, then `desiredCount: 2` | medium |
 | 71 | B9.2 | infra/src/stack.ts | DB URL secrets built once at deploy, never rotated | Rotation Lambda rewriting the URL secret + role password together | low |
+| 72 | B6.2 | packages/db/src/teach.ts | Teach status is a text column, not an enum in enums.ts | Add `teachStatus` to enums.ts + pg enum | low |
+| 73 | B6.2 | apps/web/src/lib/teach-check.ts | Submit and payment steps spotted by words in intent and labels | Use the gate detector on the stored snapshot | medium |
+| 74 | B6.2 | apps/web/src/lib/teach-check.ts | An unbound bind blocks the draft (record again); no "Which field is this?" picker | Picker that lets the user assign the bind | medium |
+| 75 | B6.2 | apps/web/src/lib/teach.ts | Checker failures are not sent back to the writer for a retry | One bounded writer retry with the checker problems | low |
+| 76 | B6.2 | apps/web/src/app/api/extension/teach/[sessionId]/trace/route.ts | Blob written before commit; a failed commit leaves an orphan trace blob | Job deletes trace blobs with no teach_sessions row | low |

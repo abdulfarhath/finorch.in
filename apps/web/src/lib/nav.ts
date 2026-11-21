@@ -1,4 +1,4 @@
-import { ChartColumn, House, ListTodo, Puzzle, Settings, Users, Bot, type LucideIcon } from "lucide-react";
+import { ChartColumn, GraduationCap, House, ListTodo, Puzzle, Settings, Users, Bot, type LucideIcon } from "lucide-react";
 
 export type NavItem = { href: string; label: string; icon: LucideIcon };
 
@@ -6,6 +6,7 @@ export type NavItem = { href: string; label: string; icon: LucideIcon };
 export const MAIN_NAV: NavItem[] = [
   { href: "/", label: "Orchestrator", icon: House },
   { href: "/queue", label: "Queue", icon: ListTodo },
+  { href: "/teach", label: "Teach", icon: GraduationCap },
 ];
 export const AGENTS_NAV: NavItem = { href: "/agents", label: "Agents", icon: Bot };
 export const WORKSPACE_NAV: NavItem[] = [
