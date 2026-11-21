@@ -11,3 +11,4 @@ export {
 // whose SQL types do not match these tables (A-25). Import operators from "@orchesh/db", not "drizzle-orm".
 export { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 export * from "./skills.ts";
+export * from "./autonomy.ts";

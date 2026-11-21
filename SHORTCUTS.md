@@ -71,3 +71,4 @@ data-loss handling, accessibility.
 | 49 | B4.2 | apps/web/src/lib/ws/jwt.ts | Single-use JWT `jti` kept in process memory | Postgres table with unique `jti` (or Redis SET NX), expired after `exp` | medium |
 | 50 | B4.2 | apps/web/src/lib/ws/gateway.ts | WebSocket connections live in one process | Sticky routing by run_id, or Postgres LISTEN/NOTIFY | medium |
 | 51 | B4.2 | apps/web/src/lib/ws/gateway.ts | No server ping; a dead socket stays until a reconnect replaces it | `ws.ping()` every 30 s, terminate on missed pong | low |
+| 52 | B6.4 | packages/db/src/autonomy.ts | Per-run autonomy markers found by LIKE on audit_log.target | `run_id` column on audit_log or a skill_autonomy_events table | low |
