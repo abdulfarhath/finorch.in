@@ -1,10 +1,11 @@
-// Side panel. Pairing state (B5.2), allowed sites, "Your turn" with Continue / Pause / Stop (B5.5), and the
-// Prepare + check field sheet with Copy buttons and state ticks (B5.7).
+// Side panel. Pairing state (B5.2), allowed sites, "Your turn" with Continue / Pause / Stop (B5.5), the evidence
+// screenshot state (B5.6), and the Prepare + check field sheet with Copy buttons and state ticks (B5.7).
 // Reads the device state from chrome.storage.session (never shows the token); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, PAIR_PAGE } from "./config.ts";
 import { type FieldState, type GateKind, zFieldState, zGateKind } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
+import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
 import {
   PAIR_CODE,
@@ -44,6 +45,10 @@ const turnLive = byId<HTMLParagraphElement>("turn-live");
 const continueButton = byId<HTMLButtonElement>("turn-continue");
 const pauseButton = byId<HTMLButtonElement>("turn-pause");
 const stopButton = byId<HTMLButtonElement>("turn-stop");
+const evidenceSection = byId<HTMLElement>("evidence");
+const evidenceState = byId<HTMLParagraphElement>("evidence-state");
+const evidenceText = byId<HTMLParagraphElement>("evidence-text");
+const evidenceMissed = byId<HTMLParagraphElement>("evidence-missed");
 const sheetSection = byId<HTMLElement>("sheet");
 const sheetProgress = byId<HTMLParagraphElement>("sheet-progress");
 const sheetLive = byId<HTMLParagraphElement>("sheet-live");
@@ -164,6 +169,34 @@ function renderGate(g: GateView | undefined, s: Session): void {
   shownGate = g.kind;
   turnHeading.focus();
   say("needs", `Your turn: ${copy.word}. ${copy.text}`, turnLive);
+}
+
+// B5.6: masked screenshots need Chrome's per-tab grant, which only a toolbar click or its shortcut gives (not a
+// click in this panel). Without it nothing is captured, and this section says so.
+let shortcut = "";
+let shownEvidence = "";
+
+function renderEvidence(v: EvidenceView | undefined, s: Session): void {
+  const view = v && v.runId === s.runId ? v : undefined;
+  const key = JSON.stringify([view, shortcut]);
+  if (key === shownEvidence) return; // same text again would be announced again
+  shownEvidence = key;
+  evidenceSection.hidden = view === undefined;
+  if (!view) return;
+  evidenceSection.classList.toggle("turn", view.state !== "on");
+  const icon = `click the Orchesh toolbar icon${shortcut ? ` or press ${shortcut}` : ""}`;
+  if (view.state === "on") {
+    say("ok", "Screenshots on", evidenceState);
+    evidenceText.textContent = "Orchesh covers every value field before it takes a screenshot.";
+  } else if (view.state === "no_grant") {
+    say("needs", "Screenshots off: needs you", evidenceState);
+    evidenceText.textContent = `Orchesh cannot save masked screenshots of the portal tab yet. Bring the portal tab to the front, then ${icon}. The browser needs this again each time the portal moves to another site.`;
+  } else {
+    say("needs", "Screenshots off: no portal tab", evidenceState);
+    evidenceText.textContent = `Open the portal in a tab and allow its site under Allowed sites. Then ${icon} on that tab.`;
+  }
+  if (view.missed === 0) evidenceMissed.replaceChildren();
+  else say("error", `${view.missed} evidence ${view.missed === 1 ? "screenshot was" : "screenshots were"} not saved in this run.`, evidenceMissed);
 }
 
 function setTurnBusy(busy: boolean): void {
@@ -316,6 +349,7 @@ async function loadSheet(s: Session): Promise<void> {
 
 const PAIR_ERROR: Record<Exclude<PanelReply, { ok: true }>["error"], string> = {
   bad_code: "That code did not work. A code works once and expires; get a new one from the pairing page.",
+  not_allowed: "Orchesh does not accept this extension. Ask your admin to set this extension ID on the server (EXTENSION_ORIGIN).",
   rate_limited: "Too many tries. Wait a minute, then try again.",
   network: "Could not reach Orchesh. Check your connection and try again.",
 };
@@ -368,10 +402,11 @@ document.addEventListener("pointerdown", activity);
 document.addEventListener("keydown", activity);
 
 chrome.storage.session.onChanged.addListener((changes) => {
-  void Promise.all([getSession(), getGate()]).then(([s, g]) => {
+  void Promise.all([getSession(), getGate(), getEvidence()]).then(([s, g, e]) => {
     renderDevice(s);
     renderRun(s);
     renderGate(g, s);
+    renderEvidence(e, s);
     void loadSheet(s);
     if (changes[SHEET_STATE_KEY]) void getSheetState().then(renderTicks);
     if (!changes.device) return;
@@ -381,10 +416,12 @@ chrome.storage.session.onChanged.addListener((changes) => {
 });
 chrome.permissions.onRemoved.addListener(() => void render());
 
-void Promise.all([getSession(), getGate()]).then(([s, g]) => {
+void Promise.all([getSession(), getGate(), getEvidence(), chrome.commands.getAll().catch(() => [])]).then(([s, g, e, commands]) => {
+  shortcut = commands.find((c) => c.name === "_execute_action")?.shortcut ?? "";
   renderDevice(s);
   renderRun(s);
   renderGate(g, s);
+  renderEvidence(e, s);
   void loadSheet(s);
   void render();
 });

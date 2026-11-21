@@ -5,6 +5,7 @@
   "description": "Runs approved Orchesh skills in your own browser. A human does every gate.",
   "minimum_chrome_version": "116",
   "action": { "default_title": "Open Orchesh" },
+  "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+O" } } },
   "background": { "service_worker": "background.js" },
   "side_panel": { "default_path": "sidepanel.html" },
   "permissions": ["sidePanel", "scripting", "storage", "alarms", "activeTab"],

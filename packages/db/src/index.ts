@@ -2,7 +2,7 @@ export * from "./gen/enums.ts";
 export * from "./schema.ts";
 export * from "./client.ts";
 export { uuidv7 } from "./uuidv7.ts";
-export { audit, verifyAuditChain, type AuditEntry } from "./audit.ts";
+export { audit, moveAuditAnchor, verifyAuditChain, type AuditEntry } from "./audit.ts";
 export {
   RUN_TRANSITIONS, TERMINAL_RUN_STATUSES, RunError, isTerminal, createTask, createRun, transition,
   recordStep, confirmStep, resumePoint, openGate, closeGate, runDetail, type StepRecord,

@@ -122,6 +122,9 @@ export function LoginForm({ next }: { next: string }) {
       <Button type="submit" variant="primary" disabled={pending}>
         {pending ? "Logging in…" : "Log in"}
       </Button>
+      <Link href="/forgot-password" className="text-sm text-purple-light underline underline-offset-2">
+        Forgot password?
+      </Link>
       <p className="text-sm text-text-dim">
         No account?{" "}
         <Link href="/sign-up" className="text-purple-light underline underline-offset-2">

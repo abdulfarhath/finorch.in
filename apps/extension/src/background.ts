@@ -17,8 +17,10 @@ import { z } from "zod";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN } from "./config.ts";
 import { authFetch, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
+import { EVIDENCE_KEY, addMissed, dropStaleGrant, hasGrant, originOf, setEvidenceState, setGrant } from "./evidence-ui.ts";
 import {
   type AppReply,
+  type EvidenceMissing,
   type PanelMessage,
   type PanelReply,
   PREPARE_CHECK,
@@ -142,7 +144,21 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   return { ok: true };
 }
 
-void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => undefined);
+// The worker opens the panel itself (below), so it also learns which tab the user invoked the extension on.
+void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => undefined);
+// Toolbar icon or its keyboard shortcut (`_execute_action`). Chrome grants `activeTab` on that tab until it leaves
+// its origin: the only grant, short of `<all_urls>`, that lets captureVisibleTab shoot it (B5.6).
+chrome.action.onClicked.addListener((tab) => {
+  // sidePanel.open needs the click's user gesture: call it before any await.
+  void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => undefined);
+  const origin = originOf(tab.url);
+  if (tab.id !== undefined && origin) void setGrant(tab.id, origin).then(syncEvidence);
+});
+// Chrome drops `activeTab` when the tab goes to another origin (a URL the worker cannot see counts as one).
+chrome.tabs.onUpdated.addListener((_tabId, _info, tab) => {
+  void dropStaleGrant(tab).then((dropped) => (dropped ? syncEvidence() : undefined));
+});
+chrome.tabs.onRemoved.addListener((tabId) => void setGrant(tabId, undefined));
 void loadAllowlist();
 void wake();
 
@@ -195,6 +211,7 @@ chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: A
     resetEvidence();
     await startRun(m.run_id);
     void loadRunSheet(m.run_id);
+    void syncEvidence(); // run start: the side panel asks for the capture grant when it is missing
     return { ok: true };
   })().then(reply);
   return true;
@@ -419,6 +436,34 @@ function resetEvidence(): void {
   dirty = finalOpen = false;
 }
 
+/** Side panel "Evidence screenshots": can the run tab be captured now? Called at run start, after every act, and when the grant changes. */
+async function syncEvidence(): Promise<void> {
+  try {
+    const { runId } = await getSession();
+    if (!runId) return;
+    const tabId = await findRunTab();
+    const tab = tabId === undefined ? null : await chrome.tabs.get(tabId).catch(() => null);
+    await setEvidenceState(runId, !tab ? "no_tab" : (await hasGrant(tab)) ? "on" : "no_grant");
+  } catch {
+    // storage or tabs call failed: the next act syncs again
+  }
+}
+
+/** Fail visibly: count the lost moment for the side panel and tell the server (best effort) why it has no screenshot. */
+async function noEvidence(
+  runId: string,
+  kind: z.infer<typeof zEvidenceKind>,
+  stepId: string | undefined,
+  reason: EvidenceMissing["reason"],
+): Promise<void> {
+  await addMissed(runId);
+  const body: EvidenceMissing = { kind, reason, ...(stepId ? { step_id: stepId } : {}) };
+  void authFetch(`/api/extension/runs/${encodeURIComponent(runId)}/evidence/missing`, "POST", {
+    body: JSON.stringify(body),
+    headers: { "content-type": "application/json" },
+  });
+}
+
 /** Moment 1: the act leaves a filled page. */
 async function beforeLeave(tabId: number, runId: string, act: Act, x: DoExtra): Promise<void> {
   const role = act.target_id === undefined ? undefined : page?.snapshot.els[act.target_id]?.role;
@@ -442,20 +487,39 @@ const PNG_PREFIX = "data:image/png;base64,";
 async function capture(runId: string, kind: z.infer<typeof zEvidenceKind>, stepId: string | undefined): Promise<void> {
   const p = page;
   if (!p || gateOpen || (await getGate()) !== undefined) return;
+  const lost = (reason: EvidenceMissing["reason"]) => noEvidence(runId, kind, stepId, reason);
   // captureVisibleTab shoots the window's active tab: it must be the run tab, before and after.
   const before = await chrome.tabs.get(p.tabId).catch(() => null);
-  if (!before?.active || before.status !== "complete" || !isAllowedUrl(before.url, await loadAllowlist())) return;
+  if (!before?.active || before.status !== "complete" || !isAllowedUrl(before.url, await loadAllowlist())) return lost("not_visible");
+  // captureVisibleTab needs `activeTab` in force on the run tab; the per-site host grant is needed too but does not
+  // count by itself (Chromium PermissionsData::CanCaptureVisiblePage), and `<all_urls>` is ruled out (docs/11 T8).
+  // shortcut: a run does not wait for the capture grant, so a moment that comes before the user's toolbar click on a new site has no screenshot (prompted in the side panel, counted, reported to the server) — upgrade: the server holds acts while the extension reports `no_grant` (a new gate kind), or the owner accepts chrome.debugger Page.captureScreenshot
+  if (!(await hasGrant(before))) return lost("no_grant");
   const ids = p.snapshot.els.filter((e) => e.secret || FIELD_ROLES.has(e.role)).map((e) => e.id);
   let png = "";
-  // shortcut: captureVisibleTab needs activeTab (granted by a toolbar click on the run tab, lost on a cross-origin navigation); per-host grants do not count — upgrade: optional `<all_urls>` asked once at pairing, or chrome.debugger Page.captureScreenshot
+  let masked = false;
+  let refused = false;
   try {
-    if (await mask(p.tabId, { type: "mask", op: "on", epoch: p.epoch, ids }))
-      png = await chrome.tabs.captureVisibleTab(before.windowId, { format: "png" }).catch(() => "");
+    masked = await mask(p.tabId, { type: "mask", op: "on", epoch: p.epoch, ids });
+    if (masked)
+      png = await chrome.tabs.captureVisibleTab(before.windowId, { format: "png" }).catch((e: unknown) => {
+        refused = String(e).includes("activeTab"); // the browser says the grant is not in force
+        return "";
+      });
   } finally {
-    if (!(await mask(p.tabId, { type: "mask", op: "off" }))) png = ""; // mask gone or layout moved while up
+    if (!(await mask(p.tabId, { type: "mask", op: "off" }))) {
+      png = ""; // mask gone or layout moved while up
+      masked = false;
+    }
   }
+  if (refused) {
+    await setGrant(p.tabId, undefined);
+    return lost("no_grant");
+  }
+  if (!masked) return lost("mask_failed");
+  if (!png.startsWith(PNG_PREFIX)) return lost("capture_failed");
   const after = await chrome.tabs.get(p.tabId).catch(() => null);
-  if (!png.startsWith(PNG_PREFIX) || !after?.active || after.windowId !== before.windowId || after.url !== before.url) return;
+  if (!after?.active || after.windowId !== before.windowId || after.url !== before.url) return lost("not_visible");
   let bin = atob(png.slice(PNG_PREFIX.length));
   png = "";
   const body = new Uint8Array(bin.length);
@@ -464,7 +528,9 @@ async function capture(runId: string, kind: z.infer<typeof zEvidenceKind>, stepI
   const headers: Record<string, string> = { "content-type": "image/png", "x-evidence-kind": kind };
   if (stepId) headers["x-step-id"] = stepId;
   // shortcut: one upload attempt, no retry; a failed POST loses that screenshot — upgrade: retry with backoff while the run is active
-  void authFetch(`/api/extension/runs/${encodeURIComponent(runId)}/evidence`, "POST", { body, headers }).finally(() => body.fill(0));
+  void authFetch(`/api/extension/runs/${encodeURIComponent(runId)}/evidence`, "POST", { body, headers })
+    .finally(() => body.fill(0))
+    .then((res) => (res?.ok ? undefined : lost("upload_failed")));
 }
 
 
@@ -473,7 +539,7 @@ setFrameHandler((msg, raw) => {
   if (msg.t === "gate") {
     // Queued behind the act in flight, so a final-submit gate is captured (moment 2) before it opens.
     const { run_id, gate } = msg;
-    doQueue = doQueue.then(() => openGate(run_id, [gate], lastStep, false)).catch(() => undefined);
+    doQueue = doQueue.then(() => openGate(run_id, [gate], lastStep, false)).catch(() => undefined).then(syncEvidence);
     return;
   }
   if (msg.t !== "do") return;
@@ -482,7 +548,7 @@ setFrameHandler((msg, raw) => {
   delete raw.value; // the parsed copy in `extra` is now the only holder
   // shortcut: the WebSocket event's JSON string still holds the value until GC — upgrade: fetch the value as bytes over a one-shot HTTP route and zero the buffer after typing
   const x = extra.success ? extra.data : null;
-  doQueue = doQueue.then(() => runDo(msg, x, deadline)).catch(() => undefined);
+  doQueue = doQueue.then(() => runDo(msg, x, deadline)).catch(() => undefined).then(syncEvidence);
 });
 
 // ── B5.7 Prepare + check (docs/01 §5, R11) ─────────────────────────────────────────────────────────────────
@@ -526,6 +592,7 @@ async function writeSheetState(runId: string, sheet: Sheet, snap: Snapshot): Pro
 
 chrome.storage.session.onChanged.addListener((changes) => {
   if (!changes.runId) return;
+  if (changes.runId.newValue === undefined) void chrome.storage.session.remove(EVIDENCE_KEY); // a new run overwrites it
   void chrome.storage.session.remove(SHEET_STATE_KEY);
   if (runSheet?.runId === changes.runId.newValue) return; // already loaded for the new run
   runSheet = undefined;

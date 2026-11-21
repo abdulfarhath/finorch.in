@@ -20,7 +20,10 @@ export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensi
   const [pending, start] = useTransition();
   const endRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [thread.length]);
+  // Braces: scrollIntoView returns a Promise in new Chrome, and an effect may only return a clean-up function.
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [thread.length]);
 
   function send(e?: React.FormEvent) {
     e?.preventDefault();

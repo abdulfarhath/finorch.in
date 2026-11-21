@@ -367,6 +367,20 @@ export const auditLog = pgTable("audit_log", {
   hash: text("hash").notNull(),
 });
 
+/** Where a user's chain starts after retention deleted its oldest rows: seq and hash of the last deleted row.
+ * One row per user, written only by the retention job (app role: SELECT only, migration 0006). */
+export const auditAnchors = pgTable("audit_anchors", {
+  ...owned("account"),
+  seq: bigint("seq", { mode: "number" }).notNull(),
+  hash: text("hash").notNull(),
+}, (t) => [unique().on(t.userId)]);
+
+/** Blobs whose row the retention job deleted; a key stays here until its blob delete succeeds (jobs role only). */
+export const blobDeletes = pgTable("blob_deletes", {
+  ...base("account"),
+  key: text("key").notNull().unique(),
+});
+
 // ── Resolver cache (per user, structure only) ──────────────────────────────
 
 export const resolverCache = pgTable("resolver_cache", {

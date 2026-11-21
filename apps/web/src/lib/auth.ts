@@ -18,7 +18,7 @@ const need = (name: string): string => {
 };
 
 /** Dev: links are printed to the server log (A-09). */
-// shortcut: no mail sender; verify links only reach the server log in dev — upgrade: add an SES sender behind this function.
+// shortcut: no mail sender; verify and reset-password links only reach the server log in dev — upgrade: add an SES sender behind this function.
 function sendLink(kind: string, to: string, url: string) {
   if (process.env.NODE_ENV === "production") console.error(`auth: no mail sender, ${kind} link for a user was not sent`);
   else console.log(`auth: ${kind} link for ${to}: ${url}`);
@@ -37,8 +37,13 @@ function build() {
       schema: { user: users, session: sessions, account: accounts, verification: verifications, twoFactor: twoFactors },
     }),
     advanced: { database: { generateId: () => uuidv7() } },
-    // shortcut: no forgot/reset-password pages (sendResetPassword not set) — upgrade: add both pages and log the link via sendLink.
-    emailAndPassword: { enabled: true, requireEmailVerification: true, minPasswordLength: 12 },
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      minPasswordLength: 12,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: async ({ user, url }) => sendLink("reset-password", user.email, url),
+    },
     emailVerification: {
       sendOnSignUp: true,
       sendOnSignIn: true,

@@ -43,6 +43,13 @@
       "when": 1795228601288,
       "tag": "0005_teach_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795245476990,
+      "tag": "0006_retention_anchor",
+      "breakpoints": true
     }
   ]
 }

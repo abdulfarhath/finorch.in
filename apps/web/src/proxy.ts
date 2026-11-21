@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuth } from "@/lib/auth";
 
-const PUBLIC_PATHS = new Set(["/login", "/sign-up"]);
+const PUBLIC_PATHS = new Set(["/login", "/sign-up", "/forgot-password", "/reset-password"]);
 
 /**
  * Every page request: check the session (and slide its idle expiry), send signed-out users to /login

@@ -43,7 +43,9 @@ function ApproveForm({ p }: { p: Preview }) {
 
 function PreviewView({ p }: { p: Preview }) {
   const ref = useRef<HTMLHeadingElement>(null);
-  useEffect(() => ref.current?.focus(), [p]);
+  useEffect(() => {
+    ref.current?.focus();
+  }, [p]);
   return (
     <section aria-labelledby="preview-heading" className="flex flex-col gap-4 rounded-xl border bg-surface p-4">
       <h2 id="preview-heading" ref={ref} tabIndex={-1} className="font-medium outline-none">Diff against live v{p.baseVersion}</h2>

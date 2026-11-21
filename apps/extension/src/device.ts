@@ -44,6 +44,7 @@ export async function pair(code: string, label: string): Promise<PairError | nul
       signal: AbortSignal.timeout(10_000),
     });
     if (res.status === 429) return "rate_limited";
+    if (res.status === 403) return "not_allowed";
     if (res.status >= 400 && res.status < 500) return "bad_code";
     if (!res.ok) return "network";
     const body = zPairResponse.safeParse(await res.json());

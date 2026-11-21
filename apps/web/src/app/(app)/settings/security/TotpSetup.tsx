@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { encode } from "uqr";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Field, FormMessage, fieldErrors } from "@/components/ui/field";
@@ -10,10 +11,21 @@ import { authClient, authErrorText } from "@/lib/auth-client";
 const passwordForm = z.object({ password: z.string().min(1, "Enter your password.") });
 const codeForm = z.object({ code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code from your app.") });
 
+/** QR code as inline SVG. Always dark on white with a 4-module quiet zone, so phone cameras read it in any theme. */
+function QrCode({ value, label }: { value: string; label: string }) {
+  const { data, size } = encode(value, { ecc: "M", border: 4 });
+  const d = data.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x} ${y}h1v1h-1z`] : []))).join("");
+  return (
+    <svg role="img" aria-label={label} viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className="size-44 rounded-lg">
+      <rect width={size} height={size} fill="#fff" />
+      <path d={d} fill="#000" />
+    </svg>
+  );
+}
+
 type Setup = { secret: string; uri: string; backupCodes: string[] };
 
 /** Enable TOTP: confirm password, add the key to an authenticator app, then prove it with one code. */
-// shortcut: setup key shown as text, no QR code — upgrade: render `uri` as a QR code (e.g. qrcode package).
 export function TotpSetup() {
   const router = useRouter();
   const [setup, setSetup] = useState<Setup | null>(null);
@@ -72,8 +84,11 @@ export function TotpSetup() {
   return (
     <form onSubmit={onCode} noValidate className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
-        <h3 className="text-sm font-medium">1. Add this key to your authenticator app</h3>
-        <p className="text-sm text-text-dim">Choose “enter a setup key”, time based, 6 digits.</p>
+        <h3 className="text-sm font-medium">1. Scan this QR code with your authenticator app</h3>
+        <QrCode value={setup.uri} label="QR code to add Orchesh to your authenticator app" />
+        <p className="text-sm text-text-dim">
+          Cannot scan? Choose “enter a setup key” in the app (time based, 6 digits) and type this key:
+        </p>
         <code className="rounded-lg border bg-bg px-3 py-2 font-mono text-sm break-all select-all">{setup.secret}</code>
         <a href={setup.uri} className="self-start text-sm text-purple-light underline underline-offset-2">
           Open in authenticator app (on this device)

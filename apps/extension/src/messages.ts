@@ -1,6 +1,6 @@
 // zod schemas for every message that crosses a boundary into the extension (docs/11 T3).
 // Server frames use zExtMessage from @orchesh/shared; these are the extension's own messages and HTTP bodies.
-import { zBinds, zFieldState } from "@orchesh/shared";
+import { zBinds, zEvidenceKind, zFieldState } from "@orchesh/shared";
 import { z } from "zod";
 
 /** One-time pairing code: 8 letters or digits, typed by the user (normalised to upper case, no spaces or dashes). */
@@ -17,7 +17,7 @@ export const zPanelMessage = z.discriminatedUnion("t", [
 ]);
 export type PanelMessage = z.infer<typeof zPanelMessage>;
 
-export const zPairError = z.enum(["bad_code", "rate_limited", "network"]);
+export const zPairError = z.enum(["bad_code", "not_allowed", "rate_limited", "network"]);
 export type PairError = z.infer<typeof zPairError>;
 
 // Service worker -> side panel (sendResponse).
@@ -42,6 +42,19 @@ export type TeachBinds = z.infer<typeof zTeachBinds>;
 // HTTP response bodies from the app.
 export const zPairResponse = z.object({ deviceToken: z.string().min(32).max(512).regex(/^[\x21-\x7e]+$/) });
 export const zRunToken = z.object({ jwt: z.string().max(4096).regex(/^[\w-]+\.[\w-]+\.[\w-]+$/) });
+
+/**
+ * `POST /api/extension/runs/:runId/evidence/missing` request: an evidence moment (docs/03 §5) has no screenshot.
+ * `no_grant` = Chrome's `activeTab` is not in force on the run tab; `not_visible` = the run tab was not the loaded,
+ * allowed, front tab; `mask_failed` = the mask did not go up or did not hold; `capture_failed` = the browser gave
+ * no image; `upload_failed` = the evidence POST failed. No page content.
+ */
+export const zEvidenceMissing = z.strictObject({
+  kind: zEvidenceKind,
+  reason: z.enum(["no_grant", "not_visible", "mask_failed", "capture_failed", "upload_failed"]),
+  step_id: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/).optional(),
+});
+export type EvidenceMissing = z.infer<typeof zEvidenceMissing>;
 
 /** Every server -> extension frame carries a per-connection `seq` (1, 2, 3, ...), also on frames whose schema has none. */
 export const zFrameSeq = z.object({ seq: z.int().min(1) });

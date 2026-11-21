@@ -4,21 +4,28 @@
  * catalog, so a new table is covered without a code change:
  *   - children before parents (topological order over the foreign keys);
  *   - a row that is still referenced by any row (a child kept longer, e.g. evidence of an old run) is kept;
- *   - batches of BATCH rows, one transaction each; blobs (documents, evidence, consents, teach traces,
- *     skill files) are deleted only after that transaction commits;
- *   - one audit row per user and table per batch, with counts only.
+ *   - legal hold is inherited: a row is kept while a client or run above it (over the foreign keys) is on
+ *     hold, so a client hold keeps its fields, documents, tasks, runs, steps, gates and evidence, and a run
+ *     hold keeps its children. A user's audit rows are kept while any of the user's clients or runs is on hold;
+ *   - audit_log is deleted only from the start of each user's chain, and the hash of the last deleted row
+ *     becomes the user's chain anchor in the same transaction, so `verifyAuditChain` still passes;
+ *   - batches of BATCH rows, one transaction each; blob keys (documents, evidence, consents, teach traces,
+ *     skill files) go to `blob_deletes` in that transaction, and the blobs are deleted after it commits.
+ *     A key stays in `blob_deletes` until its delete succeeds, so a failed delete is retried on the next run;
+ *   - one audit row per user and table per batch, with counts only;
+ *   - last, blobs older than a day that no row points to (blob written, row insert rolled back) are deleted.
  * Runs on the jobs pool (BYPASSRLS, A-16).
  */
-import { audit, sql, type Db } from "@orchesh/db";
-import { blobStoreFromEnv } from "@orchesh/vault";
+import { asc, audit, blobDeletes, gt, inArray, moveAuditAnchor, sql, type Db } from "@orchesh/db";
+import { blobStoreFromEnv, type BlobStore } from "@orchesh/vault";
 
 const BATCH = 1000;
 /** Per table per run; the rest waits for the next run. */
 const MAX_BATCHES = 50;
 /** Account deletion is its own flow (all of a user's rows at once), not a retention date. */
 const SKIP = new Set(["users"]);
-// shortcut: legal_hold is per row and not inherited (a hold on a client does not keep its runs or evidence) — upgrade: one hold function that sets legal_hold on every row of a client or run
-// shortcut: expired audit_log rows are deleted from the start of the chain, so verifyAuditChain then fails at the first kept row (its prev_hash is gone) — upgrade: keep a per-user chain anchor (last deleted hash) and start verification from it
+/** A hold on a row of these tables also holds every row below it. Both tables have `user_id`. */
+const HOLD_ROOTS = ["clients", "runs"];
 /** SQL (over the deleted row) for the blob key a row points to. Keys: documents/consents `u/<user>/c/…`, evidence `u/<user>/r/…`. */
 const BLOB_KEY: Record<string, string> = {
   documents: "s3_key",
@@ -27,6 +34,10 @@ const BLOB_KEY: Record<string, string> = {
   teach_sessions: "trace_key",
   skill_files: "'u/' || user_id || '/skills/' || skill_id || '/' || path", // packages/db/src/skills.ts blobKey
 };
+/** The key shapes of BLOB_KEY. The orphan sweep never touches a key outside them. */
+const SWEEP_KEY = /^u\/[^/]+\/(c|r|skills|teach)\//;
+/** An upload writes the blob before its row commits; a blob this young may still get its row. */
+const SWEEP_AGE_MS = 24 * 60 * 60 * 1000;
 
 const q = (id: string) => `"${id.replace(/"/g, '""')}"`;
 
@@ -69,47 +80,122 @@ function order(names: string[], fks: Fk[]) {
   return out;
 }
 
-/** One batch delete: expired, not on hold, not referenced by any row. Returns owner and blob key per deleted row. */
+/** Every foreign-key path from `table` up to a hold root. A path through `runs` goes on to its client. */
+function holdPaths(table: string, fks: Fk[]) {
+  const out: Fk[][] = [];
+  const walk = (t: string, path: Fk[]) => {
+    for (const f of fks) {
+      if (f.child !== t || SKIP.has(f.parent) || f.parent === t || path.some((p) => p.child === f.parent)) continue;
+      const next = [...path, f];
+      if (HOLD_ROOTS.includes(f.parent)) out.push(next);
+      walk(f.parent, next);
+    }
+  };
+  walk(table, []);
+  return out;
+}
+
+const AUDIT = "audit_log";
+
+/**
+ * One batch delete: expired, not on hold (own flag or inherited), not referenced by any row.
+ * Returns owner and blob key per deleted row; for audit_log also seq and hash (for the chain anchor).
+ */
 function deleteSql(t: { name: string; owned: boolean }, fks: Fk[]) {
-  const kept = fks.filter((f) => f.parent === t.name).map((f) =>
-    `and not exists (select 1 from ${q(f.child)} c where ${f.child_cols.map((c, i) => `c.${q(c)} = x.${q(f.parent_cols[i]!)}`).join(" and ")})`);
+  const on = (f: Fk, child: string, parent: string) =>
+    f.child_cols.map((c, i) => `${parent}.${q(f.parent_cols[i]!)} = ${child}.${q(c)}`).join(" and ");
+  const kept = fks.filter((f) => f.parent === t.name).map((f) => `and not exists (select 1 from ${q(f.child)} c where ${on(f, "c", "x")})`);
+  const held = holdPaths(t.name, fks).map((path) => {
+    const joins = path.slice(1).map((f, i) => `join ${q(f.parent)} h${i + 1} on ${on(f, `h${i}`, `h${i + 1}`)}`);
+    return `and not exists (select 1 from ${q(path[0]!.parent)} h0 ${joins.join(" ")} where ${on(path[0]!, "x", "h0")} and h${path.length - 1}.legal_hold)`;
+  });
+  const isAudit = t.name === AUDIT;
+  if (isAudit) {
+    // No foreign key ties an audit row to a client or run, so any hold of the user keeps the whole chain.
+    for (const r of HOLD_ROOTS) held.push(`and not exists (select 1 from ${q(r)} h where h.user_id = x.user_id and h.legal_hold)`);
+    // Only a prefix of the chain: stop at the user's first row that stays.
+    held.push(`and not exists (select 1 from ${q(AUDIT)} y where y.user_id = x.user_id and y.seq < x.seq
+        and (y.legal_hold or y.delete_after is null or y.delete_after >= now()))`);
+  }
   return sql.raw(`
     delete from ${q(t.name)} where id in (
       select x.id from ${q(t.name)} x
       where x.delete_after < now() and not x.legal_hold
-      ${kept.join("\n      ")}
-      limit ${BATCH} for update skip locked)
-    returning ${t.owned ? "user_id::text" : "null::text"} as user_id, ${BLOB_KEY[t.name] ? `(${BLOB_KEY[t.name]})::text` : "null::text"} as blob`);
+      ${[...kept, ...held].join("\n      ")}
+      ${isAudit ? "order by x.seq limit " + BATCH + " for update" : "limit " + BATCH + " for update skip locked"})
+    returning ${t.owned ? "user_id::text" : "null::text"} as user_id, ${BLOB_KEY[t.name] ? `(${BLOB_KEY[t.name]})::text` : "null::text"} as blob,
+      ${isAudit ? "seq::text, hash" : "null::text as seq, null::text as hash"}`);
+}
+
+type Deleted = { user_id: string | null; blob: string | null; seq: string | null; hash: string | null };
+
+/** Deletes the blobs listed in `blob_deletes`; a key leaves the table only when its delete succeeded. Returns the failures. */
+async function drainBlobDeletes(db: Db, blobs: BlobStore) {
+  let failed = 0;
+  let after = "00000000-0000-0000-0000-000000000000";
+  for (;;) {
+    const rows = await db.select({ id: blobDeletes.id, key: blobDeletes.key }).from(blobDeletes)
+      .where(gt(blobDeletes.id, after)).orderBy(asc(blobDeletes.id)).limit(BATCH);
+    const done: string[] = [];
+    for (const r of rows) await blobs.delete(r.key).then(() => done.push(r.id), () => failed++);
+    if (done.length) await db.delete(blobDeletes).where(inArray(blobDeletes.id, done));
+    if (rows.length < BATCH) return failed;
+    after = rows[rows.length - 1]!.id;
+  }
+}
+
+/** Deletes blobs older than SWEEP_AGE_MS that no row points to. Returns how many. */
+async function sweepOrphans(db: Db, blobs: BlobStore) {
+  const referenced = Object.entries(BLOB_KEY).map(([t, key]) => `and not exists (select 1 from ${q(t)} where (${key}) = o.blob_key)`).join(" ");
+  const cutoff = Date.now() - SWEEP_AGE_MS;
+  let swept = 0;
+  let batch: string[] = [];
+  const flush = async () => {
+    if (!batch.length) return;
+    const { rows } = await db.execute<{ blob_key: string }>(
+      sql`select o.blob_key from jsonb_array_elements_text(${JSON.stringify(batch)}::jsonb) as o(blob_key) where true ${sql.raw(referenced)}`);
+    batch = [];
+    for (const r of rows) await blobs.delete(r.blob_key).then(() => swept++, () => undefined); // a failure is found again next run
+  };
+  for await (const o of blobs.list("u/")) {
+    if (!SWEEP_KEY.test(o.key) || o.modified.getTime() > cutoff) continue;
+    batch.push(o.key);
+    if (batch.length === BATCH) await flush();
+  }
+  await flush();
+  return swept;
 }
 
 export async function retentionJob(db: Db): Promise<string> {
   const { tables, fks } = await catalog(db);
   const blobs = blobStoreFromEnv();
   const totals: string[] = [];
-  let failedBlobs = 0;
   for (const name of order(tables.map((t) => t.name), fks)) {
     const t = tables.find((x) => x.name === name)!;
     const stmt = deleteSql(t, fks);
     let total = 0;
     try {
       for (let b = 0; b < MAX_BATCHES; b++) {
-        const rows = await db.transaction(async (tx) => {
-          const { rows } = await tx.execute<{ user_id: string | null; blob: string | null }>(stmt);
+        const n = await db.transaction(async (tx) => {
+          const { rows } = await tx.execute<Deleted>(stmt);
           const perUser = new Map<string, number>();
-          for (const r of rows) if (r.user_id) perUser.set(r.user_id, (perUser.get(r.user_id) ?? 0) + 1);
-          for (const [userId, n] of perUser) {
-            await audit(tx, { userId, actor: "system", action: "retention.delete", target: name, detail: `${n} rows` });
+          const last = new Map<string, { seq: number; hash: string }>(); // audit_log only: last deleted row per user
+          for (const r of rows) {
+            if (!r.user_id) continue;
+            perUser.set(r.user_id, (perUser.get(r.user_id) ?? 0) + 1);
+            if (r.seq && r.hash && Number(r.seq) > (last.get(r.user_id)?.seq ?? -1)) last.set(r.user_id, { seq: Number(r.seq), hash: r.hash });
           }
-          return rows;
+          // Before audit(): with every row of a chain deleted, the next row must link to the anchor.
+          for (const [userId, a] of last) await moveAuditAnchor(tx, { userId, ...a });
+          const keys = [...new Set(rows.flatMap((r) => (r.blob ? [r.blob] : [])))];
+          if (keys.length) await tx.insert(blobDeletes).values(keys.map((key) => ({ key }))).onConflictDoNothing();
+          for (const [userId, count] of perUser) {
+            await audit(tx, { userId, actor: "system", action: "retention.delete", target: name, detail: `${count} rows` });
+          }
+          return rows.length;
         });
-        // After commit: a blob is never deleted for a row that still exists.
-        for (const r of rows) {
-          if (!r.blob) continue;
-          // shortcut: a failed blob delete is only counted and logged, never retried (orphan blob) — upgrade: a pending-deletes table retried by this job
-          await blobs.delete(r.blob).catch(() => void failedBlobs++);
-        }
-        total += rows.length;
-        if (rows.length < BATCH) break;
+        total += n;
+        if (n < BATCH) break;
       }
     } catch (e) {
       // e.g. a child row inserted between the check and the delete; the next run tries again.
@@ -117,6 +203,11 @@ export async function retentionJob(db: Db): Promise<string> {
     }
     if (total) totals.push(`${name} ${total}`);
   }
-  // shortcut: orphan blobs (blob written, row insert rolled back: SHORTCUTS rows 35, 42, 53) are not swept, BlobStore has no list — upgrade: add list(prefix) to BlobStore and delete keys under u/<user>/{c,r,skills}/ with no row
-  return `deleted ${totals.join(", ") || "nothing"}${failedBlobs ? `; ${failedBlobs} blob deletes failed` : ""}`;
+  // After the commits: a blob is never deleted for a row that still exists. Also retries earlier failures.
+  const failedBlobs = await drainBlobDeletes(db, blobs);
+  const swept = await sweepOrphans(db, blobs).catch((e: unknown) => {
+    console.error(`jobs: retention orphan sweep stopped: ${e instanceof Error ? e.name : "error"}`);
+    return 0;
+  });
+  return `deleted ${totals.join(", ") || "nothing"}${failedBlobs ? `; ${failedBlobs} blob deletes failed, retried next run` : ""}${swept ? `; swept ${swept} orphan blobs` : ""}`;
 }

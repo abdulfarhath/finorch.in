@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FormMessage, fieldErrors } from "@/components/ui/field";
 import { authClient, authErrorText } from "@/lib/auth-client";
 
-const MIN_PASSWORD = 12; // same as emailAndPassword.minPasswordLength in src/lib/auth.ts
+export const MIN_PASSWORD = 12; // same as emailAndPassword.minPasswordLength in src/lib/auth.ts
 
 const signUp = z
   .object({

@@ -18,6 +18,10 @@ undrifted simulator page: `fnv64(url_path + sorted unique "role:label" of every 
 worked out from the field lists in `apps/simulator/src/pages.ts`. If the simulator pages change,
 recompute them (or teach the skill again by demo on the simulator).
 
+Check: with the simulator up, `pnpm --filter @orchesh/simulator run sigs` prints the signature of every
+page from the real snapshot code and fails if a `page`, `next_page`, target or fieldmap label here does
+not match (`apps/simulator/src/sigs.ts`). Last run 2026-11-21: all 21 match.
+
 | Signature | Path |
 |---|---|
 | `12e632535359a6c9` | `/login` |

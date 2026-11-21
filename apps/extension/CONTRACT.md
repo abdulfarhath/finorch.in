@@ -12,6 +12,7 @@ Check `Origin == EXTENSION_ORIGIN` on every route and on the WebSocket upgrade. 
 | `POST /api/extension/runs/:runId/token` | Bearer | — | 200 `{ jwt }` (short-lived; run_id, extension_sessions id, account); 401 → device dropped; 403/404/409/410 → run not active, extension forgets it; other → retry with backoff |
 | `GET /api/extension/runs/:runId/files/:docKey` | Bearer | `docKey` = the act's `file` (`docs.<key>`) | 200 body = file bytes, `Content-Type` one of `application/pdf`, `image/jpeg`, `image/png`, `application/json`, `application/xml`, `text/xml`, `application/zip`; ≤ 10 MB. Only for the active run of this device, only a file the run's step names. Any other answer → `file_unavailable`. Never cached (`Cache-Control: no-store`). |
 | `POST /api/extension/runs/:runId/evidence` (B4.5) | Bearer | Body = PNG bytes (`Content-Type: image/png`, ≤ 16 MB); headers `x-evidence-kind` (one of `evidenceKind` in `@orchesh/shared`: the extension sends `screenshot` or `receipt`) and optional `x-step-id` (`/^[a-zA-Z0-9_.-]{1,64}$/`, the recipe step) | 201. Only for the active run of this device. Server stores it in the BlobStore and writes one `evidence` row (`masked = true`, sha256). The extension sends each image once and does not retry or keep it. |
+| `POST /api/extension/runs/:runId/evidence/missing` (B5.6) | Bearer, JSON | `{ kind, reason, step_id? }` = `zEvidenceMissing` (`src/messages.ts`): `kind` one of `evidenceKind` (the extension sends `screenshot` or `receipt`); `reason` one of `no_grant`, `not_visible`, `mask_failed`, `capture_failed`, `upload_failed`; `step_id` as `x-step-id` | 2xx. Same run checks as the evidence route (also the 120 s late-receipt window). The server records that this moment has no screenshot and why (see "Evidence"). Sent once per lost moment, best effort, no retry. No page content. **Not built on the server yet.** |
 | `GET /api/extension/runs/:runId/sheet` (B5.7) | Bearer | — | 200 `{ mode, fields: [{ bind, label, section, valid }] }` strict rows, no values; panel shows it only when `mode === "prepare_check"`; `no-store` |
 | `POST /api/extension/runs/:runId/sheet/copy` (B5.7) | Bearer, JSON | `{ bind }` | 200 `{ value }` (≤ 4096, `no-store`) only in prepare_check for a valid sheet row; one audit row per copy, never the value; 401 → device dropped |
 | `GET /api/extension/teach/:sessionId/binds` (B5.8) | Bearer | — | 200 `{ salt: 16–64 lowercase hex, binds: [{ bind, hash }] }` (≤ 1000; `hash` = 16-hex fnv64, see "Teach recorder"); only for an open Teach session of this account; `no-store`. Any other answer → Teach does not start (`failed`). |
@@ -116,7 +117,16 @@ The schema has no capture op: the worker triggers the three moments itself from 
 The server must send at least one `do` (e.g. `WAIT` with `wait_ms: 0`) after Continue on a final gate, or moment 3 has no snapshot to fire on.
 The receipt PDF (docs/03 §5) is not part of this route's PNG upload.
 
-**Capture, fail closed.** The run tab must be the active tab of its window, loaded and allowlisted, before and after the capture.
+**Capture grant.** `chrome.tabs.captureVisibleTab` works only with `activeTab` in force on the tab, or with `<all_urls>`. A host grant for the page's own site is not enough (Chromium `PermissionsData::CanCaptureVisiblePage`), and `<all_urls>` is ruled out (docs/11 T8). So a capture needs both:
+
+| Grant | Given by | Lasts |
+|---|---|---|
+| Host permission for the allowlisted site | **Allow** in the side panel (`chrome.permissions.request`, one site at a time) | Until the user removes it or the site leaves the server list |
+| `activeTab` on the run tab | A click on the Orchesh toolbar icon, or its keyboard shortcut (`_execute_action`, suggested `Alt+Shift+O`), while the run tab is in front. A click inside the side panel does not count for Chrome | Until that tab goes to another origin or closes |
+
+The worker handles the toolbar click itself (`chrome.action.onClicked`: opens the side panel, records `tabId → origin` in storage.session `captureGrant`) and drops the record when the tab leaves that origin or closes, or when the browser refuses a capture. storage.session `evidence` = `{ runId, state: "on" | "no_grant" | "no_tab", missed }` (worker writes at run start, after every act and on a grant change; side panel reads). The side panel shows it as "Evidence screenshots": amber with what to do while the state is not `on`, and the count of moments without a screenshot. Removed when the run ends.
+
+**Capture, fail closed.** The run tab must be the active tab of its window, loaded and allowlisted, before and after the capture, and must hold the capture grant.
 
 1. The worker sends `chrome.tabs.sendMessage(tabId, { type: "mask", op: "on", epoch, ids }, { frameId: 0 })`. `ids` = snapshot ids with role `textbox`, `combobox`, `file`, or `secret`. `epoch` must be the page's current epoch.
 2. The page covers those refs with opaque boxes. It also covers every value-bearing element in the DOM (inputs except checkbox/radio/buttons, textarea, select, contenteditable, ARIA textbox/combobox/listbox), every iframe/embed/object, and every text matching the snapshot value regex.
@@ -125,8 +135,17 @@ The receipt PDF (docs/03 §5) is not part of this route's PNG upload.
 5. The worker then always sends `{ type: "mask", op: "off" }`. The reply `{ ok: false }` means the mask was gone or the layout moved while it was up, and the image is dropped. The page removes the mask by itself after 5 s.
 6. The worker uploads the PNG once, zeroes the bytes when the POST ends, and keeps nothing.
 
-`captureVisibleTab` needs `activeTab` or `<all_urls>`; per-host grants are not enough. The manifest adds `activeTab` (no install warning).
-It is in force only after the user clicks the toolbar icon on the run tab, and only until that tab goes to another origin. Without it the capture fails, and that moment has no evidence.
+**A moment without a screenshot** is never silent. The worker adds 1 to `evidence.missed` (shown in the side panel) and POSTs `/evidence/missing` with the moment's `kind`, `step_id` and one `reason`:
+
+| `reason` | Meaning |
+|---|---|
+| `no_grant` | `activeTab` is not in force on the run tab (no toolbar click since the tab came to this site), or the browser refused the capture for that reason. Nothing is masked or captured |
+| `not_visible` | The run tab was not the loaded, allowlisted, front tab of its window before or after the capture |
+| `mask_failed` | The mask did not go up, or was gone / the layout moved when it came down |
+| `capture_failed` | The browser returned no PNG for another reason (e.g. its 2 captures per second limit) |
+| `upload_failed` | The evidence POST did not return 2xx |
+
+A moment skipped by design (a gate is open; no snapshot yet) is not reported. A run does not wait for the capture grant: the side panel asks for it at run start and again as soon as the run tab is on a new site, but acts go on.
 
 ## Prepare + check (B5.7, R11)
 

@@ -26,10 +26,13 @@ From `apps/extension/static/manifest.json` (Manifest V3, Chrome/Edge 116 or newe
 | `scripting` | Injects the content script into the top frame of an allowed portal tab only. There are no static content scripts |
 | `storage` | `chrome.storage.session` only: device token, run state, field labels. No values |
 | `alarms` | A 30-second tick that keeps the run connection alive and enforces the idle logout |
-| `activeTab` | Needed by `captureVisibleTab` for masked evidence screenshots. It is active only after the user clicks the toolbar icon on the run tab. No install warning |
+| `activeTab` | Needed by `captureVisibleTab` for masked evidence screenshots (section 3a). It gives access to one tab, only after the user clicks the Orchesh toolbar icon or presses its shortcut on that tab, and only until that tab goes to another site. No install warning |
+| `commands`: `_execute_action` (manifest key, not a permission) | A keyboard shortcut for the toolbar icon (suggested `Alt+Shift+O`; change it at `chrome://extensions/shortcuts`). No install warning |
 | `host_permissions`: `<APP_URL>/*` | The Orchesh server itself. This is the only host granted at install |
-| `optional_host_permissions`: `https://*/*`, `http://localhost/*` | Not granted at install. The user grants one portal host at a time in the side panel. `http://localhost` is for the local simulator only |
+| `optional_host_permissions`: `https://*/*`, `http://localhost/*` | Not granted at install. This is only the range the extension may ask from; the user grants one portal host at a time in the side panel, and the extension never asks for a host the server has not listed. `http://localhost` is for the local simulator only |
 | `externally_connectable`: `<APP_URL>/*` | Lets Orchesh web pages tell the extension to start a run or a Teach session. Only that origin can |
+
+Not asked for, at install or later: `<all_urls>` or any all-sites grant, `tabs`, `debugger`, `tabCapture`, `desktopCapture`, `cookies`, `webRequest`, `downloads`, `clipboardRead`.
 
 The content security policy allows connections only to the Orchesh server's `https://` and `wss://` origin.
 
@@ -40,6 +43,22 @@ The content security policy allows connections only to the Orchesh server's `htt
 - When a site leaves the server list, the extension removes its host grant by itself.
 - If the list cannot be fetched, no site is allowed.
 - IT does not need to list portal hosts in policy. If firm policy blocks extensions on some hosts (`runtime_blocked_hosts` in `ExtensionSettings`), the extension cannot run there even if Orchesh allows it.
+
+## 3a. Evidence screenshots: what the user is asked, and why
+
+Orchesh keeps a masked screenshot at three moments of a run: after a form page is filled, before the final submit, and of the result page. Value fields are covered inside the page before the browser takes the picture. An unmasked picture is never taken.
+
+Chrome and Edge let an extension screenshot a tab only in two cases: the extension holds access to **all** sites, or the user has just invoked the extension on that tab (`activeTab`). Access to the portal's own site is not enough. Orchesh does not ask for all sites, so the user does two things:
+
+| The user does | When | Browser prompt |
+|---|---|---|
+| Clicks **Allow** for the portal site in the side panel | Once per site | Yes: "Read and change your data on `<site>`" |
+| Clicks the Orchesh toolbar icon (or presses its shortcut) while the portal tab is in front | At the start of a run, and again each time the portal tab moves to another site (for example a payment or sign-in site) | None |
+
+- The side panel shows **Evidence screenshots**: "Screenshots on", or "Screenshots off: needs you" with the step to take.
+- Without the click, the run goes on but that moment has no screenshot. The side panel counts these, and the extension tells the Orchesh server which moment has none and why.
+- Pin the Orchesh icon to the toolbar (puzzle icon → pin) so staff can reach it. With policy, Chrome: `ExtensionSettings` → `"<EXTENSION_ID>": { "toolbar_pin": "force_pinned" }`; Edge: `"toolbar_state": "force_shown"`. Check the current Google and Microsoft policy pages.
+- The toolbar click gives Orchesh no access to other tabs or sites.
 
 ## 4. Install options
 

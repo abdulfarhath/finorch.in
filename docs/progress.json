@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-21 13:05",
+  "updated": "2026-11-21 14:00",
   "sections": [
     {
       "title": "Build (code written)",
@@ -138,7 +138,8 @@
         },
         {
           "label": "6 Evidence capture",
-          "state": "todo"
+          "state": "run",
+          "note": "narrowed, needs Chrome test"
         },
         {
           "label": "7 In-memory state",
@@ -146,7 +147,8 @@
         },
         {
           "label": "8 Seed page signatures",
-          "state": "todo"
+          "state": "done",
+          "note": "verified by code (pnpm sigs)"
         },
         {
           "label": "9 RLS on live DB",
@@ -155,7 +157,37 @@
         },
         {
           "label": "10 Retention + audit chain",
-          "state": "todo"
+          "state": "done",
+          "note": "fixed: chain anchor + inherited hold"
+        }
+      ]
+    },
+    {
+      "title": "Gap work (5 agents)",
+      "items": [
+        {
+          "label": "A Forgot/reset password + TOTP QR",
+          "state": "done",
+          "note": "reset flow tested by curl; QR not scanned"
+        },
+        {
+          "label": "B Retention: audit chain, legal hold, orphan blobs",
+          "state": "done",
+          "note": "29 of 29 checks on dev DB; S3 list untested"
+        },
+        {
+          "label": "C Seed page signatures from code",
+          "state": "done",
+          "note": "21 of 21 match, 60 step targets resolve"
+        },
+        {
+          "label": "D Evidence capture: prompted, tracked, fail closed",
+          "state": "done",
+          "note": "Chrome needs toolbar click per site; not browser-tested"
+        },
+        {
+          "label": "E Scripted run on simulator (risks 1, 2)",
+          "state": "run"
         }
       ]
     }
