@@ -9,10 +9,12 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "generate": "drizzle-kit generate",
-    "migrate": "tsx --env-file=../../.env src/migrate.ts"
+    "migrate": "tsx --env-file=../../.env src/migrate.ts",
+    "seed": "tsx --env-file=../../.env src/seed.ts"
   },
   "dependencies": {
     "@orchesh/shared": "workspace:*",
+    "@orchesh/vault": "workspace:*",
     "drizzle-orm": "0.45.4",
     "pg": "8.23.1"
   },

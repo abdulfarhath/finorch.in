@@ -11,7 +11,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 ## B1 — Database (docs/10)
 - [x] B1.1 Drizzle schema for every table in docs/10 §2 with the common columns
 - [x] B1.2 Migrations incl. RLS (enable + force + policy per table), `audit_log.seq`, vault access function
-- [ ] B1.3 Seed: 1 demo user, 4 agents + sub-agents (docs/01), 5 synthetic clients with canary values, GST domain rule = `human`
+- [x] B1.3 Seed: 1 demo user, 4 agents + sub-agents (docs/01), 5 synthetic clients with canary values, GST domain rule = `human`
 
 ## B2 — Core packages
 - [ ] B2.1 `shared`: zod schemas for cards, recipe, act, legality, summary, extension messages (mirror `prompts/schemas`), validators (PAN, GSTIN checksum, IFSC, PIN, mobile, email)
