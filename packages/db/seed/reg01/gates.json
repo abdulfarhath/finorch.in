@@ -1,0 +1,79 @@
+[
+  {
+    "kind": "LOGIN",
+    "where": {
+      "step_id": "login.credentials",
+      "page": "12e632535359a6c9"
+    }
+  },
+  {
+    "kind": "CAPTCHA",
+    "where": {
+      "step_id": "login.captcha",
+      "page": "12e632535359a6c9"
+    }
+  },
+  {
+    "kind": "OTP",
+    "where": {
+      "step_id": "login.otp",
+      "page": "eba1e1fe89c99fc7"
+    }
+  },
+  {
+    "kind": "CAPTCHA",
+    "where": {
+      "step_id": "partA.captcha",
+      "page": "b849b857e027e47c"
+    }
+  },
+  {
+    "kind": "OTP",
+    "where": {
+      "step_id": "partA.otp",
+      "page": "9d00d0d832691bbe"
+    }
+  },
+  {
+    "kind": "LOGIN",
+    "where": {
+      "step_id": "trn.login",
+      "page": "3239f6f24686e066"
+    }
+  },
+  {
+    "kind": "CAPTCHA",
+    "where": {
+      "step_id": "trn.captcha",
+      "page": "3239f6f24686e066"
+    }
+  },
+  {
+    "kind": "OTP",
+    "where": {
+      "step_id": "trn.otp",
+      "page": "4b9d49268c19816c"
+    }
+  },
+  {
+    "kind": "SUBMIT",
+    "where": {
+      "step_id": "submit.choose",
+      "page": "7340add7736a41cc"
+    }
+  },
+  {
+    "kind": "DSC",
+    "where": {
+      "step_id": "submit.dsc",
+      "page": "44942e41c863c1ca"
+    }
+  },
+  {
+    "kind": "EVC",
+    "where": {
+      "step_id": "submit.evc",
+      "page": "7969d851a2c11f2b"
+    }
+  }
+]

@@ -100,3 +100,9 @@ data-loss handling, accessibility.
 | 79 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `RUN_STATUS` copies the map in usage/page.tsx; `GATE_WORD` copies YourTurnCard's words | One shared status/gate word module | low |
 | 80 | B7.3 | apps/web/src/app/(app)/runs/[id]/RunControls.tsx | Live run page refreshes from the DB every 5 s | Push status from `runStatusChanged` | medium |
 | 81 | B7.8 | apps/web/src/components/RightPanel.tsx | Gate icons copied from YourTurnCard's GATE map | Export one gate map (icon + word), reuse in panel, queue and card | low |
+| 82 | B8.3 | packages/db/seed/reg01/README.md | Recipe covers Promoter / Partner 1 only (no loop construct; 2+ rows also change the page signature) | Loop construct in the recipe schema | medium |
+| 83 | B8.3 | packages/db/seed/reg01/README.md | Promoter and signatory personal fields use the business profile binds (right only for a proprietorship) | Per-person binds in the client profile | medium |
+| 84 | B8.3 | packages/db/seed/reg01/README.md | Fields with no client field key (names, DOB, gender, dates, proof-type selects, HSN/SAC, declaration) are left to the human | Add profile fields + binds | medium |
+| 85 | B8.3 | packages/db/seed/reg01/README.md | DSC vs EVC choice is in `branches`, but the loop ignores branches: both signing gates open | Branch support in the outer loop | low |
+| 86 | B8.3 | packages/db/seed/reg01/README.md | No Aadhaar authentication / GSK step (the simulator has none) | Add to simulator + recipe | low |
+| 87 | B8.3 | packages/db/src/seed.ts | The dev seed approves and signs the REG-01 skill on the demo user's behalf | Owner approves the seed skill in the UI | low |

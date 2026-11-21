@@ -1,0 +1,72 @@
+{
+  "client.address.state": {
+    "label": "State / UT",
+    "role": "combobox",
+    "required": true
+  },
+  "client.address.city": {
+    "label": "District",
+    "role": "textbox",
+    "required": true
+  },
+  "client.legal_name": {
+    "label": "Legal Name of the Business (As mentioned in PAN)",
+    "role": "textbox",
+    "required": true
+  },
+  "client.pan": {
+    "label": "Permanent Account Number (PAN)",
+    "role": "textbox",
+    "required": true,
+    "validator": "pan"
+  },
+  "client.email": {
+    "label": "Email Address",
+    "role": "textbox",
+    "required": true,
+    "validator": "email"
+  },
+  "client.mobile": {
+    "label": "Mobile Number",
+    "role": "textbox",
+    "required": true,
+    "validator": "mobile"
+  },
+  "client.trade_name": {
+    "label": "Trade Name",
+    "role": "textbox",
+    "required": false
+  },
+  "client.constitution": {
+    "label": "Constitution of Business",
+    "role": "combobox",
+    "required": true
+  },
+  "client.aadhaar": {
+    "label": "Aadhaar Number",
+    "role": "textbox",
+    "required": false
+  },
+  "client.address.line1": {
+    "label": "Building No. / Flat No.",
+    "role": "textbox",
+    "required": true
+  },
+  "client.address.pin": {
+    "label": "PIN Code",
+    "role": "textbox",
+    "required": true,
+    "validator": "pin"
+  },
+  "client.bank.account": {
+    "label": "Account Number",
+    "role": "textbox",
+    "required": true
+  },
+  "client.bank.ifsc": {
+    "label": "IFSC",
+    "role": "textbox",
+    "required": true,
+    "validator": "ifsc"
+  }
+}

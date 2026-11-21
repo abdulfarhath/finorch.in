@@ -1,16 +1,20 @@
 /**
  * pnpm db:seed — demo data for local dev. Canary values only (packages/shared/src/canary.ts), never real data.
  * 1 demo user, 4 agents with sub-agents, 5 synthetic clients (PII in pii_vault as ciphertext),
- * GST domain rule = human. Skills are not seeded here (B8.3 writes the REG-01 seed skill).
+ * GST domain rule = human, and the REG-01 seed skill (packages/db/seed/reg01, B8.3) under GST › Registration,
+ * approved and signed for the demo user at autonomy `suggest`.
  * The demo user gets an email + password login (DEMO_PASSWORD, printed below, dev only) and no MFA.
  * Idempotent: does nothing when the demo user exists.
  */
 import { randomBytes, scrypt } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
-import { CANARY, CANARY_CLIENTS, type CanaryClient } from "@orchesh/shared";
+import { CANARY, CANARY_CLIENTS, type CanaryClient, zAutonomy } from "@orchesh/shared";
 import { encrypt, keyProviderFromEnv } from "@orchesh/vault";
+import { audit } from "./audit.ts";
 import { createDb, withUser } from "./client.ts";
-import { accounts, agents, clientFields, clients, consents, piiVault, rules, subagents, users } from "./schema.ts";
+import { accounts, agents, clientFields, clients, consents, piiVault, rules, skills, subagents, users } from "./schema.ts";
+import { approveAndSign, writeSkillVersion } from "./skills.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
 const url = process.env.DATABASE_URL;
@@ -29,6 +33,12 @@ async function hashPassword(password: string): Promise<string> {
   return `${salt}:${key.toString("hex")}`;
 }
 const kp = keyProviderFromEnv();
+
+// A relative LOCAL_BLOB_DIR resolves against the repo root in packages/vault, so seed and app share one folder.
+
+/** REG-01 seed skill files (B8.3). writeSkillVersion zod-checks them and runs the cross-file checks. */
+const REG01 = Object.fromEntries(["recipe.json", "fieldmap.json", "gates.json"].map((f) =>
+  [f, JSON.parse(readFileSync(new URL(`../seed/reg01/${f}`, import.meta.url), "utf8")) as unknown]));
 
 const AGENTS = [
   {
@@ -70,12 +80,16 @@ if (existing.length) {
       userId, accountId: userId, providerId: "credential", password: await hashPassword(DEMO_PASSWORD),
     });
 
+    let registrationId: string | undefined;
     for (const a of AGENTS) {
       const [agent] = await tx.insert(agents).values({
         userId, name: a.name, slug: a.slug, colour: a.colour, icon: a.icon, keywords: a.keywords,
       }).returning({ id: agents.id });
-      await tx.insert(subagents).values(a.subs.map((s) => ({ userId, agentId: agent!.id, ...s })));
+      const subs = await tx.insert(subagents).values(a.subs.map((s) => ({ userId, agentId: agent!.id, ...s })))
+        .returning({ id: subagents.id, slug: subagents.slug });
+      if (a.slug === "gst") registrationId = subs.find((s) => s.slug === "registration")?.id;
     }
+    if (!registrationId) throw new Error("seed: GST › Registration sub-agent missing");
 
     for (const [i, c] of CANARY_CLIENTS.entries()) {
       const [client] = await tx.insert(clients).values({
@@ -105,8 +119,20 @@ if (existing.length) {
       userId, domain: "gst.gov.in", action: "*", verdict: "human",
       excerpts: ["Seed default: government portal, no legal opinion yet (A-01)."],
     });
+
+    // REG-01 seed skill v1 for GST › Registration, written against the simulator pages (domain localhost).
+    // shortcut: the dev seed approves and signs on the demo user's behalf; the product needs the user's approve click in the UI (R8) — upgrade: seed a draft and let the user approve it in the Teach diff view
+    const draft = await writeSkillVersion(tx, { userId, subagentId: registrationId, files: REG01 });
+    const skill = await approveAndSign(tx, { skillId: draft.id, userId });
+    // New skills start at suggest (docs/05); set it explicitly so the seed never depends on the column default.
+    await tx.update(skills).set({ autonomyLevel: zAutonomy.enum.suggest }).where(eq(skills.id, skill.id));
+    await audit(tx, {
+      userId, actor: "system", action: "skill.approve", target: skill.id,
+      detail: `v${skill.version} · ${skill.contentHash.slice(0, 12)} · dev seed signed for the demo user`,
+    });
   });
   console.log("seed: demo user, 4 agents, 5 canary clients, GST rule = human");
+  console.log("seed: REG-01 skill v1 approved + signed ON THE DEMO USER'S BEHALF (dev seed only; real skills need the user's approval in the UI, R8), autonomy suggest");
   console.log(`seed: sign in as ${CANARY.CANARY_DEMO_USER_EMAIL} / ${DEMO_PASSWORD} (dev only)`);
 }
 await db.$client.end();

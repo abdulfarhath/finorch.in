@@ -1,0 +1,977 @@
+{
+  "name": "GST › Registration (REG-01)",
+  "domains": [
+    "localhost"
+  ],
+  "steps": [
+    {
+      "id": "login.credentials",
+      "intent": "human: enter username and password",
+      "page": "12e632535359a6c9",
+      "gate": "LOGIN"
+    },
+    {
+      "id": "login.captcha",
+      "intent": "human: type the captcha, then press LOGIN",
+      "page": "12e632535359a6c9",
+      "gate": "CAPTCHA"
+    },
+    {
+      "id": "login.otp",
+      "intent": "human: enter the OTP, then press Verify",
+      "page": "eba1e1fe89c99fc7",
+      "gate": "OTP"
+    },
+    {
+      "id": "dashboard.new",
+      "intent": "open New Registration",
+      "page": "c7e3da3a4c82a7fe",
+      "target": {
+        "role": "link",
+        "label": [
+          "New Registration"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "b849b857e027e47c"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "partA.state",
+      "intent": "choose State / UT",
+      "page": "b849b857e027e47c",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "State / UT",
+          "State"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.address.state",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "partA.district",
+      "intent": "fill District",
+      "page": "b849b857e027e47c",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "District"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.city",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "partA.legal_name",
+      "intent": "fill legal name of the business",
+      "page": "b849b857e027e47c",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Legal Name of the Business (As mentioned in PAN)",
+          "Legal Name of the Business"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.legal_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "partA.pan",
+      "intent": "fill PAN of the business",
+      "page": "b849b857e027e47c",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Permanent Account Number (PAN)",
+          "PAN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.pan",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "partA.email",
+      "intent": "fill email address for Part A OTP",
+      "page": "b849b857e027e47c",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Email Address",
+          "Email"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.email",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "partA.mobile",
+      "intent": "fill mobile number for Part A OTP",
+      "page": "b849b857e027e47c",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Mobile Number",
+          "Mobile"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.mobile",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "partA.captcha",
+      "intent": "human: pick 'I am a', type the captcha, then press Proceed",
+      "page": "b849b857e027e47c",
+      "gate": "CAPTCHA"
+    },
+    {
+      "id": "partA.otp",
+      "intent": "human: enter Mobile OTP and Email OTP, then press Proceed",
+      "page": "9d00d0d832691bbe",
+      "gate": "OTP"
+    },
+    {
+      "id": "trn.issued",
+      "intent": "note the TRN, then open TRN login",
+      "page": "d0e84b321338be5d",
+      "target": {
+        "role": "link",
+        "label": [
+          "Proceed"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "3239f6f24686e066"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "trn.login",
+      "intent": "human: type the Temporary Reference Number (TRN)",
+      "page": "3239f6f24686e066",
+      "gate": "LOGIN"
+    },
+    {
+      "id": "trn.captcha",
+      "intent": "human: type the captcha, then press Proceed",
+      "page": "3239f6f24686e066",
+      "gate": "CAPTCHA"
+    },
+    {
+      "id": "trn.otp",
+      "intent": "human: enter the OTP, then press Proceed",
+      "page": "4b9d49268c19816c",
+      "gate": "OTP"
+    },
+    {
+      "id": "applications.edit",
+      "intent": "open the saved REG-01 application",
+      "page": "3a39b6cb9f78e3b5",
+      "target": {
+        "role": "link",
+        "label": [
+          "Edit application"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "11371cdade3763f8"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "business.trade_name",
+      "intent": "fill trade name",
+      "page": "11371cdade3763f8",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Trade Name"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.trade_name",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "business.constitution",
+      "intent": "choose constitution of business",
+      "page": "11371cdade3763f8",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "Constitution of Business",
+          "Constitution"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.constitution",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "business.district",
+      "intent": "fill District of the business",
+      "page": "11371cdade3763f8",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "District"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.city",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "business.save",
+      "intent": "save business tab and continue",
+      "page": "11371cdade3763f8",
+      "target": {
+        "role": "button",
+        "label": [
+          "Save & Continue"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "ed0d739a7c7a6cca"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.mobile",
+      "intent": "fill mobile number in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Mobile Number",
+          "Mobile"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.mobile",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.email",
+      "intent": "fill email address in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Email Address",
+          "Email"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.email",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.pan",
+      "intent": "fill PAN in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Permanent Account Number (PAN)",
+          "PAN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.pan",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.aadhaar",
+      "intent": "fill Aadhaar number in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Aadhaar Number",
+          "Aadhaar"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.aadhaar",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.building",
+      "intent": "fill building / flat no. in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Building No. / Flat No.",
+          "Building No."
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.line1",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.city",
+      "intent": "fill city in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "City / Town / Locality / Village",
+          "City"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.city",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.state",
+      "intent": "choose state in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "State"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.address.state",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.pin",
+      "intent": "fill PIN code in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "PIN Code",
+          "PIN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.pin",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoter1.photo",
+      "intent": "upload photograph in Promoter / Partner 1",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "file",
+        "label": [
+          "Photograph",
+          "Photo"
+        ]
+      },
+      "op": "UPLOAD",
+      "file": "docs.photo",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "promoters.save",
+      "intent": "save promoters tab and continue",
+      "page": "ed0d739a7c7a6cca",
+      "target": {
+        "role": "button",
+        "label": [
+          "Save & Continue"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "67dd13e604cb0854"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.mobile",
+      "intent": "fill signatory mobile number",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Mobile Number",
+          "Mobile"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.mobile",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.email",
+      "intent": "fill signatory email address",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Email Address",
+          "Email"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.email",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.pan",
+      "intent": "fill signatory PAN",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Permanent Account Number (PAN)",
+          "PAN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.pan",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.aadhaar",
+      "intent": "fill signatory Aadhaar number",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Aadhaar Number",
+          "Aadhaar"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.aadhaar",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.proof",
+      "intent": "upload authorisation letter as proof of authorized signatory",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "file",
+        "label": [
+          "Upload Proof of Authorized Signatory",
+          "Proof of Authorized Signatory"
+        ]
+      },
+      "op": "UPLOAD",
+      "file": "docs.authorisation",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.photo",
+      "intent": "upload signatory photograph",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "file",
+        "label": [
+          "Photograph",
+          "Photo"
+        ]
+      },
+      "op": "UPLOAD",
+      "file": "docs.photo",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "signatory.save",
+      "intent": "save signatory tab and continue",
+      "page": "67dd13e604cb0854",
+      "target": {
+        "role": "button",
+        "label": [
+          "Save & Continue"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "8ddfb74b4e321061"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.pin",
+      "intent": "fill PIN code of principal place",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "PIN Code",
+          "PIN"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.pin",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.state",
+      "intent": "choose state of principal place",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "combobox",
+        "label": [
+          "State"
+        ]
+      },
+      "op": "SELECT",
+      "bind": "client.address.state",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.district",
+      "intent": "fill district of principal place",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "District"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.city",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.city",
+      "intent": "fill city of principal place",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "City / Town / Locality / Village",
+          "City"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.city",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.street",
+      "intent": "fill road / street of principal place",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Road / Street",
+          "Street"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.line1",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.building",
+      "intent": "fill building / flat no. of principal place",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Building No. / Flat No.",
+          "Building No."
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.line1",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.email",
+      "intent": "fill office email address",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Office Email Address",
+          "Office Email"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.email",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.mobile",
+      "intent": "fill mobile number of principal place",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Mobile Number",
+          "Mobile"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.mobile",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.proof",
+      "intent": "upload address proof of principal place",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "file",
+        "label": [
+          "Upload Proof of Principal Place of Business",
+          "Proof of Principal Place of Business"
+        ]
+      },
+      "op": "UPLOAD",
+      "file": "docs.address_proof",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "place.save",
+      "intent": "save place tab and continue",
+      "page": "8ddfb74b4e321061",
+      "target": {
+        "role": "button",
+        "label": [
+          "Save & Continue"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "aaabf53e721583c3"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "bank.account",
+      "intent": "fill bank account number",
+      "page": "aaabf53e721583c3",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Account Number",
+          "Bank Account Number"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.bank.account",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "bank.ifsc",
+      "intent": "fill IFSC",
+      "page": "aaabf53e721583c3",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "IFSC",
+          "IFSC Code"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.bank.ifsc",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "bank.proof",
+      "intent": "upload bank proof (cancelled cheque or statement)",
+      "page": "aaabf53e721583c3",
+      "target": {
+        "role": "file",
+        "label": [
+          "Upload Proof of Bank Account",
+          "Proof of Bank Account"
+        ]
+      },
+      "op": "UPLOAD",
+      "file": "docs.bank_proof",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "bank.save",
+      "intent": "save bank tab and continue",
+      "page": "aaabf53e721583c3",
+      "target": {
+        "role": "button",
+        "label": [
+          "Save & Continue"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "1cb47960d0200fec"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "goods.save",
+      "intent": "save goods tab and continue",
+      "page": "1cb47960d0200fec",
+      "target": {
+        "role": "button",
+        "label": [
+          "Save & Continue"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "1f63ae95535097aa"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "verification.place",
+      "intent": "fill place of verification",
+      "page": "1f63ae95535097aa",
+      "target": {
+        "role": "textbox",
+        "label": [
+          "Place"
+        ]
+      },
+      "op": "TYPE",
+      "bind": "client.address.city",
+      "expect": {
+        "state": "filled",
+        "no_field_error": true
+      },
+      "idempotent": true
+    },
+    {
+      "id": "verification.save",
+      "intent": "save verification tab and continue",
+      "page": "1f63ae95535097aa",
+      "target": {
+        "role": "button",
+        "label": [
+          "Save & Continue"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "72b0d1b4fdcdc2c6"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "review.proceed",
+      "intent": "review the application, then open Proceed to Submit",
+      "page": "72b0d1b4fdcdc2c6",
+      "target": {
+        "role": "link",
+        "label": [
+          "Proceed to Submit"
+        ]
+      },
+      "op": "CLICK",
+      "expect": {
+        "next_page": "7340add7736a41cc"
+      },
+      "idempotent": true
+    },
+    {
+      "id": "submit.choose",
+      "intent": "human: check the application, then press Submit with DSC or with EVC",
+      "page": "7340add7736a41cc",
+      "gate": "SUBMIT"
+    },
+    {
+      "id": "submit.dsc",
+      "intent": "human: plug in the DSC, select the certificate, then press Sign",
+      "page": "44942e41c863c1ca",
+      "gate": "DSC"
+    },
+    {
+      "id": "submit.evc",
+      "intent": "human: enter the EVC sent to the signatory, then press Validate EVC",
+      "page": "7969d851a2c11f2b",
+      "gate": "EVC"
+    },
+    {
+      "id": "ack.arn",
+      "intent": "read the acknowledgement with the ARN",
+      "page": "60dd04cfe38efc5d",
+      "target": {
+        "role": "heading",
+        "label": [
+          "Acknowledgement"
+        ]
+      },
+      "op": "WAIT",
+      "expect": {
+        "visible_label": "Application Reference Number (ARN)"
+      },
+      "idempotent": true
+    }
+  ],
+  "branches": [
+    {
+      "when": "client.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
+      "steps": [
+        "submit.dsc"
+      ]
+    },
+    {
+      "when": "client.constitution not in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
+      "steps": [
+        "submit.evc"
+      ]
+    }
+  ],
+  "questions": []
+}
