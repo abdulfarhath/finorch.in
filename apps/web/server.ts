@@ -1,0 +1,30 @@
+/**
+ * One service (CLAUDE.md §6): Next.js plus the extension WebSocket gateway on the same port.
+ * `/ws` upgrades go to the gateway (src/lib/ws/gateway.ts); every other request and upgrade goes to Next.
+ *
+ * Next attaches its own `upgrade` listener (dev HMR) to `httpServer` on the first request. It gets a server
+ * that never listens, and non-/ws upgrades are re-emitted on it, so Next never sees `/ws` (its proxy matcher
+ * would answer that request and end the socket).
+ */
+import { createServer } from "node:http";
+import next from "next";
+import { WebSocketServer } from "ws";
+import { startGateway } from "./src/lib/ws/gateway.ts";
+
+const dev = process.env.NODE_ENV !== "production";
+const port = Number(process.env.PORT ?? 3000);
+
+const nextUpgrades = createServer();
+const app = next({ dev, hostname: "localhost", port, httpServer: nextUpgrades });
+await app.prepare();
+const handle = app.getRequestHandler();
+
+// 8 MiB: a snapshot frame (≤ 5000 elements, ≤ 20000 text hashes) fits well below it.
+const wsUpgrade = startGateway(new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 }));
+
+const server = createServer((req, res) => void handle(req, res));
+server.on("upgrade", (req, socket, head) => {
+  if ((req.url ?? "").split("?")[0] === "/ws") wsUpgrade(req, socket, head);
+  else nextUpgrades.emit("upgrade", req, socket, head);
+});
+server.listen(port, () => console.log(`> Orchesh ready on http://localhost:${port} (${dev ? "dev" : "production"})`));

@@ -68,3 +68,6 @@ data-loss handling, accessibility.
 | 46 | B5.8 | apps/extension/src/background.ts | Events past 5000 (`zTrace` cap) are dropped | Stop recording at the cap and tell the user | low |
 | 47 | B4.1 | apps/web/src/lib/runs.ts | Run status listeners are in-process only | Postgres LISTEN/NOTIFY on run status | low |
 | 48 | B4.1 | apps/web/src/app/api/tasks/route.ts | GET /api/tasks has no paging | Cursor on created_at | low |
+| 49 | B4.2 | apps/web/src/lib/ws/jwt.ts | Single-use JWT `jti` kept in process memory | Postgres table with unique `jti` (or Redis SET NX), expired after `exp` | medium |
+| 50 | B4.2 | apps/web/src/lib/ws/gateway.ts | WebSocket connections live in one process | Sticky routing by run_id, or Postgres LISTEN/NOTIFY | medium |
+| 51 | B4.2 | apps/web/src/lib/ws/gateway.ts | No server ping; a dead socket stays until a reconnect replaces it | `ws.ping()` every 30 s, terminate on missed pong | low |
