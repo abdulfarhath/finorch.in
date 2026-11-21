@@ -34,9 +34,10 @@ export const zRecorderRequest = z.discriminatedUnion("type", [
 ]);
 export type RecorderReply = { ok: true } | { ok: true; events: TraceEvent[] } | { ok: false; error: "bad_request" };
 
-/** Content script -> worker: events of this page, sent every FLUSH_AT events and on pagehide. */
+/** Content script -> worker: events of this page, sent every FLUSH_AT events, 0.5 s after the last event and on pagehide. */
 export type RecordEventsMessage = { type: "record_events"; events: TraceEvent[] };
 const FLUSH_AT = 50;
+const FLUSH_IDLE_MS = 500;
 
 interface Rec {
   /** Kept only in this content script's memory, for this recording. */
@@ -52,10 +53,15 @@ let rec: Rec | undefined;
 const CLICK_ROLES = new Set<Role>(["button", "link", "tab", "checkbox", "radio", "combobox"]);
 const TEXT_TYPES = new Set(["text", "email", "tel", "number", "search", "url", "date", "month", "time", "datetime-local", ""]);
 
+let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
 function push(e: TraceEvent): void {
   if (!rec) return;
   rec.events.push(e);
+  clearTimeout(flushTimer);
+  // Soon after the user stops, so the side panel's event count is current; at once at FLUSH_AT.
   if (rec.events.length >= FLUSH_AT) flush();
+  else flushTimer = setTimeout(flush, FLUSH_IDLE_MS);
 }
 
 function post(events: TraceEvent[]): void {
@@ -66,6 +72,7 @@ function post(events: TraceEvent[]): void {
 }
 
 function flush(): void {
+  clearTimeout(flushTimer);
   if (!rec) return;
   post(rec.events);
   rec.events = [];

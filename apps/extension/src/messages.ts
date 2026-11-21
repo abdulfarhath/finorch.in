@@ -73,6 +73,8 @@ export const zSheet = z.object({
       z.strictObject({
         bind: zBind,
         label: z.string().trim().min(1).max(200),
+        /** Fieldmap role (`textbox`, `combobox`, ...): ticks match the page field on role + label like the resolver's T2 tier. */
+        role: z.string().max(40).optional(),
         section: z.string().trim().max(200),
         valid: z.boolean(),
       }),

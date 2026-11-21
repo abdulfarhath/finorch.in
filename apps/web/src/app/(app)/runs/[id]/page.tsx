@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CircleCheck, CircleX, Clock, Hand } from "lucide-react";
+import { CircleCheck, CircleX, Clock, Hand, Wrench } from "lucide-react";
 import { z } from "zod";
-import { isTerminal, RUN_TRANSITIONS, RunError } from "@orchesh/db";
+import { isTerminal, PAUSE_REPAIR, RUN_TRANSITIONS, RunError } from "@orchesh/db";
 import { zRunStatus } from "@orchesh/shared";
 import { AUTONOMY_WORD, GATE_WORD, METHOD_WORD, MODE_WORD, RUN_STATUS, TIER_WORD } from "@/app/(app)/queue/status";
 import { Status } from "@/app/(app)/settings/Status";
@@ -49,6 +49,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
   const { run, steps, gates, ctx, pauseReason } = data;
 
   const openGate = gates.find((g) => !g.closedAt) ?? null;
+  const repair = pauseReason?.startsWith(PAUSE_REPAIR) ?? false;
   const terminal = isTerminal(run.status);
   const now = Date.now();
 
@@ -88,12 +89,21 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
             <span className="text-text-dim">Finish it on the portal tab, then press Continue.</span>
           </p>
         )}
-        {run.status === S.paused && pauseReason && (
+        {run.status === S.paused && pauseReason && (repair ? (
+          <div className="flex flex-col gap-1 text-sm">
+            <Status icon={Wrench} word={PAUSE_REPAIR} tone="amber" />
+            <p>{pauseReason.slice(PAUSE_REPAIR.length).replace(/^:\s*/, "")}</p>
+            <p className="text-text-dim">
+              Resume only checks the page again. To go on, <Link href="/teach" className={link}>teach the sub-agent again</Link> on
+              the changed portal; or stop this run.
+            </p>
+          </div>
+        ) : (
           <p className="text-sm">
             <span className="text-text-dim">Why it paused: </span>
             {pauseReason}
           </p>
-        )}
+        ))}
 
         {!terminal && (
           <RunControls

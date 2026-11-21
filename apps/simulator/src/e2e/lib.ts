@@ -16,7 +16,8 @@ const env: Record<string, string> = Object.fromEntries(
   fs.readFileSync(path.join(REPO, ".env"), "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
 );
 export const APP = process.env.E2E_APP ?? env.APP_URL ?? "http://localhost:3000";
-export const SIM = `http://localhost:${env.SIM_PORT ?? "4000"}`;
+// SIM_PORT in the environment wins over .env, so a test can use its own simulator copy (SIM_PORT=4010 pnpm sim).
+export const SIM = `http://localhost:${process.env.SIM_PORT ?? env.SIM_PORT ?? "4000"}`;
 export const EXT_DIR = process.env.E2E_EXT_DIR ?? path.join(REPO, "apps/extension/dist");
 export const EXT_ORIGIN = process.env.E2E_EXT_ORIGIN ?? env.EXTENSION_ORIGIN ?? "";
 export const LOG_FILE = path.join(REPO, "docs/e2e-log.txt");
@@ -412,12 +413,20 @@ export async function humanFill(page: Page, val: Val, opts: { trn?: string; skip
 
 const LINKS: Record<string, string> = {
   "/": "New Registration", "/dashboard": "New Registration", "/registration/partA/trn": "Proceed",
-  "/registration/applications": "Edit application", "/registration/review": "Proceed to Submit",
+  "/registration/applications": "Edit application",
 };
-/** Clicks the page's main button or link, as the human would. Returns what it did. */
-export async function clickPrimary(page: Page, dsc: boolean): Promise<string> {
+/**
+ * Clicks the page's main button or link, as the human would. Returns what it did. `promoters`: the client's promoter
+ * rows; on the promoter tab the human presses Add New until the last row is in the form.
+ */
+export async function clickPrimary(page: Page, dsc: boolean, promoters = 1): Promise<string> {
   const from = new URL(page.url()).pathname;
-  const names = ["LOGIN", "Verify", "Proceed", "Save & Continue", dsc ? "Submit with DSC" : "Submit with EVC", "Validate EVC", "Sign", "Continue"];
+  const row = Number(/Promoter \/ Partner (\d+)/.exec((await page.locator("legend h2").first().textContent().catch(() => null)) ?? "")?.[1] ?? 0);
+  const names = [
+    ...(from === "/registration/partB/promoters" && row && row < promoters ? ["Add New"] : []),
+    "LOGIN", "Verify", "Proceed", "Save & Continue", dsc ? "Submit with DSC" : "Submit with EVC", "Validate EVC", "Sign",
+    "Authenticate with Aadhaar", "Book GSK Appointment", "Continue",
+  ];
   for (const name of names) {
     const b = page.getByRole("button", { name, exact: true });
     if (await b.count()) {

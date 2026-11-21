@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit -p .",
     "evals": "tsx src/evals.ts",
     "sigs": "tsx src/sigs.ts",
-    "e2e": "tsx src/e2e/run.ts"
+    "e2e": "tsx src/e2e/run.ts",
+    "autofill": "tsx src/autofill.ts"
   },
   "dependencies": {
     "@orchesh/ai-proxy": "workspace:*",

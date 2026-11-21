@@ -13,8 +13,8 @@
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
   and, audit, autoDown, closeGate, confirmStep, desc, effectiveAutonomy, eq, gateEvents, gskDeadlineFor, inArray, isNull, isTerminal,
-  loadVerifiedSkill, openGate, recordCleanRun, recordStep, resumePoint, runSteps, runs, skills, SkillIntegrityError, sql,
-  tasks, transition, withUser, type StepRecord, type Tx,
+  loadVerifiedSkill, ne, openGate, pageSignatures, PAUSE_REPAIR, recordCleanRun, recordStep, resumePoint, runSteps, runs, skills,
+  SkillIntegrityError, sql, tasks, transition, withUser, type RunLoopState, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
   FAILURE_GATE, FAILURES, checkExpect, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
@@ -105,17 +105,31 @@ interface RunState {
   staticSets: Map<string, string[]>;
   /** Page signature whose static text set went out with the last `do`: the next snapshot keeps that page's text only. */
   setSig?: string;
-  /** Pauses already taken in this process (a restart may ask again: the safe side). */
+  /** Durable (runs.loop_state, saved with each change): pauses already taken, so a restart never asks again. */
   reviewed: Set<string>;
   pagePaused: Set<string>;
   watched: Set<string>;
+  /** Unknown page signature -> is it a changed recipe page (same URL path as a recipe page)? Read once per run. */
+  changed: Map<string, boolean>;
 }
 
-// shortcut: per-run loop state lives in this process only (same single process as the WS gateway) — upgrade: route runs to the process that holds the socket
+// The socket-bound part of a run (reply queue, last snapshot, caches) lives in the process that holds the run's
+// socket: one process only, enforced per run by the gateway's advisory lock. What a restart must not lose is in the
+// DB: the resume point (runs.confirmed_step_id), steps, gates, auto-down (audit) and runs.loop_state.
 const g = globalThis as unknown as { orcheshLoop?: Map<string, RunState> };
 const states = (g.orcheshLoop ??= new Map());
 
 const tx = <T>(st: { userId: string }, fn: (t: Tx) => Promise<T>) => withUser(appDb(), st.userId, fn);
+/** Writes the durable loop state (call inside the tx that takes the pause, so both commit or neither). */
+const saveState = (t: Tx, st: RunState) => {
+  const loopState: RunLoopState = {
+    reviewed: [...st.reviewed], pagePaused: [...st.pagePaused], watched: [...st.watched], current: st.current?.id, offPage: st.offPage,
+  };
+  return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
+};
+/** recordStep with the step's recipe position (run page order). */
+const rec = (t: Tx, st: RunState, stepId: string, row: StepRecord) =>
+  recordStep(t, st.runId, stepId, { ...row, position: st.recipe.steps.findIndex((s) => s.id === stepId) });
 const logErr = (what: string, runId: string, e: unknown) =>
   console.error(`engine: ${what} failed for run ${runId}:`, e instanceof Error ? e.name : "error");
 /** prepare_check wins over autofill (R11, fail closed). */
@@ -187,8 +201,11 @@ function enqueue(st: RunState, listen: boolean, done: Waiter["done"]): Waiter {
   return w;
 }
 
-/** Asks for a fresh snapshot with `do` WAIT (allowed in every mode, R11). Only when nothing is in flight. */
-function poll(st: RunState, waitMs: number) {
+/**
+ * Asks for a fresh snapshot with `do` WAIT (allowed in every mode, R11). Only when nothing is in flight.
+ * `pageSig`: the page the snapshot is expected on (its static text set goes along); default the current page.
+ */
+function poll(st: RunState, waitMs: number, pageSig?: string) {
   if (st.queue.length > 0 || states.get(st.runId) !== st) return;
   const w = enqueue(st, false, (r) => {
     if (r.ok) return kick(st);
@@ -199,7 +216,7 @@ function poll(st: RunState, waitMs: number) {
     else if (r.failure === "gate") setTimeout(() => kick(st), WATCH_POLL_MS);
     else kick(st);
   });
-  const sig = st.snap?.page_sig;
+  const sig = pageSig ?? st.snap?.page_sig;
   st.setSig = sig;
   const { frame, extra } = waitDo(st.current, waitMs, sig, sig ? st.staticSets.get(sig) : undefined);
   if (!sendToRun(st.runId, frame, extra)) settle(st, w, { ok: false, failure: "halt" });
@@ -248,7 +265,7 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
  */
 async function handToHuman(st: RunState, kind: GateKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean } = {}) {
   const status = await tx(st, async (t) => {
-    if (opts.row && stepId) await recordStep(t, st.runId, stepId, opts.row);
+    if (opts.row && stepId) await rec(t, st, stepId, opts.row);
     if (opts.repair) await autoDown(t, { skillId: st.skillId, reason: "repair", runId: st.runId });
     if (opts.ext) {
       await t.select({ id: runs.id }).from(runs).where(eq(runs.id, st.runId)).for("update"); // check + open as one step
@@ -272,7 +289,7 @@ async function handToHuman(st: RunState, kind: GateKind, stepId: string | null, 
 async function confirmHuman(st: RunState, list: RecipeStep[], pageSig: string | undefined) {
   await tx(st, async (t) => {
     for (const s of list) {
-      await recordStep(t, st.runId, s.id, HUMAN_OK(pageSig));
+      await rec(t, st, s.id, HUMAN_OK(pageSig));
       await confirmStep(t, st.runId, s.id);
     }
   });
@@ -374,7 +391,10 @@ async function steps(st: RunState): Promise<void> {
       if (gk === G.SUBMIT && st.mode === M.autofill && level === A.fill_all_review && !st.reviewed.has(step.id)) {
         // fill_all_review: stop once before final submit for field_review (docs/06 §6). Resume → the SUBMIT gate.
         st.reviewed.add(step.id);
-        const run = await tx(st, (t) => transition(t, st.runId, S.ready_to_submit));
+        const run = await tx(st, async (t) => {
+          await saveState(t, st);
+          return transition(t, st.runId, S.ready_to_submit);
+        });
         return notify(st.runId, run.status);
       }
       if (st.stale) return poll(st, 0); // Continue came in meanwhile: look at the page again first
@@ -391,7 +411,14 @@ async function steps(st: RunState): Promise<void> {
 
     if (st.mode === M.prepare_check) {
       // Prepare + check and suggest: no acts. Steps tick when code sees their expect on the page.
+      if (await retakeWithSet(st, snap)) return;
       if (!behind && humanDone(step, snap)) { await confirmHuman(st, [step], snap.page_sig); continue; }
+      // A changed recipe page (portal release): no step of this skill can be ticked there, so watching would never
+      // end. Stay paused until the skill is fixed; Resume only looks at the page again (A-76).
+      if (await changedPage(st, snap)) {
+        return pauseRun(st, `${PAUSE_REPAIR}: the portal changed this page and the skill no longer matches it.`, (t) =>
+          autoDown(t, { skillId: st.skillId, reason: "new_page_signature", runId: st.runId }));
+      }
       return poll(st, WATCH_POLL_MS);
     }
 
@@ -401,39 +428,89 @@ async function steps(st: RunState): Promise<void> {
       // The step's target is not on this page, so nothing is resolved here: no AI turn, and no auto-down (R16 is for
       // repairs). Wait a little for the page (the human may be finishing a gate), then hand the step over.
       if (st.offPage?.stepId !== step.id) st.offPage = { stepId: step.id, polls: 0 };
-      if (st.offPage.polls++ < OFF_PAGE_POLLS) return poll(st, WATCH_POLL_MS);
+      if (st.offPage.polls++ < OFF_PAGE_POLLS) {
+        await tx(st, (t) => saveState(t, st));
+        return poll(st, WATCH_POLL_MS);
+      }
       return handToHuman(st, gateFor("page_left"), step.id, { row: { ...HUMAN_OK(snap.page_sig), ok: false, failureClass: "page_left" } });
     }
 
-    // The human brought this page up (gate, hand-over), so its snapshot was taken with another page's static text
-    // set and shows link and text labels as shapes. Take it again with this page's set before resolving on labels.
-    if (st.setSig !== snap.page_sig) {
-      const set = st.staticSets.get(snap.page_sig) ?? (await staticSetIfGrown(snap.page_sig, 0));
-      if (set?.length) {
-        st.staticSets.set(snap.page_sig, set);
-        return poll(st, 0);
-      }
-      st.setSig = snap.page_sig; // nothing is static on this page yet
-    }
+    if (await retakeWithSet(st, snap)) return;
 
     // A WAIT step only observes: when code already sees its expect, it is done.
     if (step.op === zActOp.enum.WAIT && humanDone(step, snap)) {
       await tx(st, async (t) => {
-        await recordStep(t, st.runId, step.id, { ...HUMAN_OK(snap.page_sig), tier: zTier.enum.T2_rule, method: zStepMethod.enum.rule });
+        await rec(t, st, step.id, { ...HUMAN_OK(snap.page_sig), tier: zTier.enum.T2_rule, method: zStepMethod.enum.rule });
         await confirmStep(t, st.runId, step.id);
       });
       continue;
     }
 
-    // fill_pause_page: pause before the step that leaves the page ("Save & Continue"), docs/06 §6.
-    if (level === A.fill_pause_page && leavesPage(step) && !st.pagePaused.has(step.id)) {
+    // fill_pause_page: pause before the step that leaves the page ("Save & Continue"), docs/06 §6, but only when code
+    // filled something on this page: a page with nothing to check (dashboard, TRN issued) is just navigation.
+    if (level === A.fill_pause_page && leavesPage(step) && !st.pagePaused.has(step.id) && (await codeFilled(st, i))) {
       st.pagePaused.add(step.id);
-      return pauseRun(st, "end of page: check the page, then resume");
+      return pauseRun(st, "end of page: check the page, then resume", (t) => saveState(t, st));
     }
 
     const stop = await runStep(st, step, snap);
     if (stop) return;
   }
+}
+
+/**
+ * The human brought this page up (gate, hand-over), so its snapshot was taken with another page's static text set and
+ * shows link and text labels as shapes. Take it again with this page's set before deciding on labels. True = re-polled.
+ */
+async function retakeWithSet(st: RunState, snap: Snapshot): Promise<boolean> {
+  if (st.setSig === snap.page_sig) return false;
+  const set = st.staticSets.get(snap.page_sig) ?? (await staticSetIfGrown(snap.page_sig, 0));
+  if (set?.length) {
+    st.staticSets.set(snap.page_sig, set);
+    poll(st, 0);
+    return true;
+  }
+  st.setSig = snap.page_sig; // nothing is static on this page yet
+  return false;
+}
+
+/** Did code fill (TYPE / SELECT / UPLOAD / a non-leaving CLICK) any step on step `i`'s page in this run? */
+async function codeFilled(st: RunState, i: number): Promise<boolean> {
+  const page = st.recipe.steps[i]!.page;
+  const ids = st.recipe.steps.slice(0, i)
+    .filter((s) => s.page === page && isAction(s) && s.op !== zActOp.enum.WAIT && !leavesPage(s)).map((s) => s.id);
+  if (!ids.length) return false;
+  const [hit] = await tx(st, (t) => t.select({ id: runSteps.id }).from(runSteps)
+    .where(and(eq(runSteps.runId, st.runId), inArray(runSteps.stepId, ids), eq(runSteps.ok, true), ne(runSteps.method, zStepMethod.enum.human)))
+    .limit(1));
+  return !!hit;
+}
+
+/** A page signature the recipe does not know, on the URL path of one it does: the portal changed a recipe page. */
+// shortcut: any unknown signature on a recipe page's URL path counts as changed, so a modal or one extra control on a known page also pauses (Resume once it is gone goes on) — upgrade: pause only when the step's target is missing from the page
+async function changedPage(st: RunState, snap: Snapshot): Promise<boolean> {
+  const sig = snap.page_sig;
+  if (st.pages.has(sig) || st.recipe.steps.some((s) => s.expect?.next_page === sig)) return false;
+  let hit = st.changed.get(sig);
+  if (hit === undefined) {
+    const [row] = await tx(st, (t) => t.select({ id: pageSignatures.id }).from(pageSignatures)
+      .where(and(eq(pageSignatures.urlPattern, snap.url_path), inArray(pageSignatures.sig, [...st.pages]))).limit(1));
+    st.changed.set(sig, (hit = !!row));
+  }
+  return hit;
+}
+
+/**
+ * Page the snapshot after Continue on step `stepId`'s gate is expected on: the next non-branch step's page after a
+ * gate step (the ARN page after the submit gates), so that snapshot, and the receipt the extension captures on it,
+ * keeps that page's static text (A-71). A hand-off on an action step stays on its page: undefined.
+ */
+function pageAfterGate(st: RunState, stepId: string | null | undefined): string | undefined {
+  const list = st.recipe.steps;
+  const i = list.findIndex((s) => s.id === stepId);
+  const step = list[i];
+  if (!step || !gateOf(st, step)) return undefined;
+  return list.slice(i + 1).find((s) => !st.branchOf.has(s.id) && s.page !== step.page)?.page;
 }
 
 /** Resolves and runs one action step. Returns true when the loop must stop (gate, pause, lost act). */
@@ -448,7 +525,7 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
 
   if (r.ok) {
     await tx(st, async (t) => {
-      await recordStep(t, st.runId, step.id, { ...base, ok: true, failureClass: null });
+      await rec(t, st, step.id, { ...base, ok: true, failureClass: null });
       await confirmStep(t, st.runId, step.id);
     });
     return false;
@@ -464,7 +541,7 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   if (cap === "cap_run" || cap === "cap_month") {
     // Not a hand-off (method ai): after the user resumes, the step is resolved again.
     await pauseRun(st, cap === "cap_run" ? "AI token cap for this run reached" : "monthly AI token limit reached", (t) =>
-      recordStep(t, st.runId, step.id, { ...base, tier: zTier.enum.T3_ai, method: zStepMethod.enum.ai, ok: false, failureClass: "ai_error" }));
+      rec(t, st, step.id, { ...base, tier: zTier.enum.T3_ai, method: zStepMethod.enum.ai, ok: false, failureClass: "ai_error" }));
     return true;
   }
   const failure = exec ?? r.failure;
@@ -560,12 +637,13 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
   const res = await withUser(appDb(), userId, async (t) => {
     const rp = await resumePoint(t, runId);
     if (isTerminal(rp.status)) return null;
-    const [task] = await t.select({ clientId: tasks.clientId }).from(runs).innerJoin(tasks, eq(tasks.id, runs.taskId)).where(eq(runs.id, runId));
+    const [task] = await t.select({ clientId: tasks.clientId, loopState: runs.loopState }).from(runs)
+      .innerJoin(tasks, eq(tasks.id, runs.taskId)).where(eq(runs.id, runId));
     if (!task) return null;
     try {
       const skill = await t.transaction((sp) => loadVerifiedSkill(sp, rp.skillId)); // savepoint: a failure keeps the tx usable
       const valueHashes = old?.valueHashes ?? (await clientValueHashes(t, task.clientId));
-      return { rp, clientId: task.clientId, skill, valueHashes };
+      return { rp, clientId: task.clientId, skill, valueHashes, ls: task.loopState };
     } catch (e) {
       if (!(e instanceof SkillIntegrityError)) throw e;
       // R8 / docs/11 T4: a skill that does not verify never runs.
@@ -576,7 +654,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
   });
   if (!res) return null;
   if ("failed" in res) { if (res.failed) notify(runId, res.failed); return null; }
-  const { rp, clientId, skill, valueHashes } = res;
+  const { rp, clientId, skill, valueHashes, ls } = res;
   return {
     runId, userId, clientId, skillId: rp.skillId,
     recipe: skill.recipe, fieldmap: skill.fieldmap,
@@ -585,7 +663,9 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     pages: new Set(skill.recipe.steps.map((s) => s.page)),
     mode: rp.mode, valueHashes,
     queue: [], driving: false, again: false, stepTurns: 0,
-    noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), reviewed: old?.reviewed ?? new Set(), pagePaused: old?.pagePaused ?? new Set(), watched: old?.watched ?? new Set(),
+    current: skill.recipe.steps.find((s) => s.id === ls.current), offPage: ls.offPage,
+    noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(),
+    reviewed: new Set(ls.reviewed), pagePaused: new Set(ls.pagePaused), watched: new Set(ls.watched),
   };
 }
 
@@ -645,12 +725,12 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   if (!release || known || st.watched.has(snapshot.page_sig)) return;
   // Portal release (docs/04 §3): new signature on a known path → slider −1 (R16) and watch mode: pause on this page.
   st.watched.add(snapshot.page_sig);
-  if (st.mode === M.autofill) {
-    await pauseRun(st, "portal page changed (new page signature): check it, then resume", (t) =>
-      autoDown(t, { skillId: st.skillId, reason: "new_page_signature", runId: st.runId }));
-  } else {
-    await tx(st, (t) => autoDown(t, { skillId: st.skillId, reason: "new_page_signature", runId: st.runId }));
-  }
+  const down = async (t: Tx) => {
+    await saveState(t, st);
+    await autoDown(t, { skillId: st.skillId, reason: "new_page_signature", runId: st.runId });
+  };
+  if (st.mode === M.autofill) await pauseRun(st, "portal page changed (new page signature): check it, then resume", down);
+  else await tx(st, down);
 }
 
 function onResult(st: RunState, msg: Extract<InFrame, { t: "result" }>) {
@@ -680,9 +760,19 @@ async function onGate(st: RunState, kind: GateKind) {
 
 async function onContinue(st: RunState) {
   st.extGate = undefined;
-  const run = await tx(st, (t) => closeGate(t, st.runId));
+  const { run, stepId } = await tx(st, async (t) => {
+    const [open] = await t.select({ stepId: gateEvents.stepId }).from(gateEvents)
+      .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
+    return { run: await closeGate(t, st.runId), stepId: open?.stepId };
+  });
   notify(st.runId, run.status);
-  poll(st, 0); // CONTRACT: at least one `do` after Continue (evidence moment 3), and a fresh snapshot to verify the page
+  // The human may be on the next page already (the ARN page after the submit gate): ask with that page's set.
+  const next = pageAfterGate(st, stepId ?? st.current?.id);
+  if (next && !st.staticSets.has(next)) {
+    const set = await staticSetIfGrown(next, 0);
+    if (set) st.staticSets.set(next, set);
+  }
+  poll(st, 0, next); // CONTRACT: at least one `do` after Continue (evidence moment 3), and a fresh snapshot to verify the page
 }
 
 function onFrame(runId: string, msg: InFrame, raw: Record<string, unknown>) {

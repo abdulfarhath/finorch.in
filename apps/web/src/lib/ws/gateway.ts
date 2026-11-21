@@ -7,6 +7,12 @@
  * strictly above the last one on this connection (else close 4400). One live socket per run: a new one closes
  * the old with 1000, so a second device forgets the run instead of fighting over it.
  *
+ * One process only: the run loop (engine/loop.ts) runs in the process that holds the run's socket, and run status
+ * changes reach it through in-process listeners (lib/runs.ts). A second app process is NOT supported. It fails safe:
+ * a process takes a Postgres session advisory lock per run before it accepts that run's socket, so a socket for a run
+ * that another live process holds is closed with 4001 (the extension retries with a new JWT). The lock goes with the
+ * process (its DB session ends), so a restarted app takes the run back at once.
+ *
  * Frames are never logged: `do` carries the real value (B4.4).
  * State lives on globalThis: server.ts loads this file through tsx, while route code bundled by Next may
  * import it again for sendToRun / setRunHandler; both copies must share one connection map.
@@ -15,9 +21,9 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { RawData, WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
-import { eq, isTerminal, runs, withUser } from "@orchesh/db";
+import { eq, isTerminal, runs, withUser, type Db } from "@orchesh/db";
 import { type ExtMessage, zExtMessage } from "@orchesh/shared";
-import { appDb } from "../db";
+import { appDb, dbFor } from "../db";
 import { isDeviceActive, onDeviceRevoked } from "../device";
 import { onRunStatus } from "../runs";
 import { type RunClaims, verifyRunJwt } from "./jwt";
@@ -39,10 +45,53 @@ export interface RunHandler {
 
 type Conn = { ws: WebSocket; runId: string; deviceId: string; inSeq: number; outSeq: number };
 
-// shortcut: connections live in this process only (one app process in v1) — upgrade: sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket.
-type GatewayState = { conns: Map<string, Conn>; handler?: RunHandler };
+// shortcut: connections live in this process only (one app process in v1; a second one is refused per run by the advisory lock below) — upgrade: sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket.
+type GatewayState = {
+  conns: Map<string, Conn>;
+  handler?: RunHandler;
+  /** Runs whose advisory lock this process holds, on `lockConn`. */
+  held: Set<string>;
+  lockConn?: Promise<PoolClient>;
+};
 const g = globalThis as unknown as { orcheshWs?: GatewayState };
-const state: GatewayState = (g.orcheshWs ??= { conns: new Map() });
+const state: GatewayState = (g.orcheshWs ??= { conns: new Map(), held: new Set() });
+
+/** pg PoolClient (the last `connect` overload is the callback form, so it is read from its callback). */
+type PoolClient = NonNullable<Parameters<Parameters<Db["$client"]["connect"]>[0]>[1]>;
+const lockKey = (runId: string) => `orchesh:run-socket:${runId}`;
+
+/** The one jobs-pool session that holds this process's run locks. If it drops, every lock is gone: close all sockets. */
+function lockConn(): Promise<PoolClient> {
+  return (state.lockConn ??= dbFor("JOBS_DATABASE_URL").$client.connect().then((c) => {
+    c.on("error", () => {
+      state.lockConn = undefined;
+      state.held.clear();
+      c.release(true);
+      for (const conn of state.conns.values()) conn.ws.close(CLOSE.badJwt, "lock lost"); // reconnect = lock again
+    });
+    return c;
+  }, (e: unknown) => {
+    state.lockConn = undefined;
+    throw e;
+  }));
+}
+
+/** True when this process holds (or now took) the run's socket lock. False: another process holds the run. */
+async function lockRun(runId: string): Promise<boolean> {
+  if (state.held.has(runId)) return true;
+  const c = await lockConn();
+  const { rows } = await c.query<{ ok: boolean }>("select pg_try_advisory_lock(hashtextextended($1, 0)) as ok", [lockKey(runId)]);
+  if (!rows[0]?.ok) return false;
+  state.held.add(runId);
+  return true;
+}
+
+function unlockRun(runId: string): void {
+  if (!state.held.delete(runId)) return;
+  void lockConn()
+    .then((c) => c.query("select pg_advisory_unlock(hashtextextended($1, 0))", [lockKey(runId)]))
+    .catch(() => undefined); // session gone: the lock went with it
+}
 
 export function setRunHandler(handler: RunHandler): void {
   state.handler = handler;
@@ -102,7 +151,9 @@ function attach(ws: WebSocket, claims: RunClaims): void {
   ws.on("message", (data, isBinary) => receive(c, data, isBinary));
   ws.on("error", () => ws.terminate());
   ws.on("close", () => {
-    if (state.conns.get(c.runId) === c) state.conns.delete(c.runId);
+    if (state.conns.get(c.runId) !== c) return; // replaced: the new socket keeps the lock
+    state.conns.delete(c.runId);
+    unlockRun(c.runId);
   });
   // shortcut: no server ping; a dead TCP socket stays in the map until the extension reconnects and replaces it — upgrade: ws.ping() every 30 s and terminate on a missed pong.
   const handler = state.handler;
@@ -117,7 +168,8 @@ async function admit(token: string): Promise<RunClaims | number> {
   const [run] = await withUser(appDb(), claims.user_id, (tx) =>
     tx.select({ status: runs.status }).from(runs).where(eq(runs.id, claims.run_id)).limit(1),
   );
-  return run && !isTerminal(run.status) ? claims : CLOSE.notActive;
+  if (!run || isTerminal(run.status)) return CLOSE.notActive;
+  return (await lockRun(claims.run_id)) ? claims : CLOSE.badJwt; // another process holds this run (see header)
 }
 
 async function upgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {

@@ -1,4 +1,9 @@
 {
+  "client.applicant_type": {
+    "label": "I am a",
+    "role": "combobox",
+    "required": true
+  },
   "client.address.state": {
     "label": "State / UT",
     "role": "combobox",
@@ -42,14 +47,300 @@
     "role": "combobox",
     "required": true
   },
-  "client.aadhaar": {
+  "client.business.commencement": {
+    "label": "Date of commencement of Business",
+    "role": "textbox",
+    "required": true,
+    "validator": "date"
+  },
+  "client.business.liability_date": {
+    "label": "Date on which liability to register arises",
+    "role": "textbox",
+    "required": true,
+    "validator": "date"
+  },
+  "client.business.reason": {
+    "label": "Reason to obtain registration",
+    "role": "combobox",
+    "required": true
+  },
+  "client.promoter1.first_name": {
+    "label": "First Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter1.last_name": {
+    "label": "Last Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter1.father_first_name": {
+    "label": "Name of Father - First Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter1.dob": {
+    "label": "Date of Birth",
+    "role": "textbox",
+    "required": true,
+    "validator": "date"
+  },
+  "client.promoter1.mobile": {
+    "label": "Mobile Number",
+    "role": "textbox",
+    "required": true,
+    "validator": "mobile"
+  },
+  "client.promoter1.email": {
+    "label": "Email Address",
+    "role": "textbox",
+    "required": true,
+    "validator": "email"
+  },
+  "client.promoter1.designation": {
+    "label": "Designation / Status",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter1.din": {
+    "label": "Director Identification Number (DIN)",
+    "role": "textbox",
+    "required": false
+  },
+  "client.promoter1.pan": {
+    "label": "Permanent Account Number (PAN)",
+    "role": "textbox",
+    "required": true,
+    "validator": "pan"
+  },
+  "client.promoter1.aadhaar": {
     "label": "Aadhaar Number",
     "role": "textbox",
     "required": false
   },
-  "client.address.line1": {
+  "client.promoter1.address.line1": {
     "label": "Building No. / Flat No.",
     "role": "textbox",
+    "required": true
+  },
+  "client.promoter1.address.city": {
+    "label": "City / Town / Locality / Village",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter1.address.state": {
+    "label": "State",
+    "role": "combobox",
+    "required": true
+  },
+  "client.promoter1.address.pin": {
+    "label": "PIN Code",
+    "role": "textbox",
+    "required": true,
+    "validator": "pin"
+  },
+  "client.promoter2.first_name": {
+    "label": "First Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter2.last_name": {
+    "label": "Last Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter2.father_first_name": {
+    "label": "Name of Father - First Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter2.dob": {
+    "label": "Date of Birth",
+    "role": "textbox",
+    "required": true,
+    "validator": "date"
+  },
+  "client.promoter2.mobile": {
+    "label": "Mobile Number",
+    "role": "textbox",
+    "required": true,
+    "validator": "mobile"
+  },
+  "client.promoter2.email": {
+    "label": "Email Address",
+    "role": "textbox",
+    "required": true,
+    "validator": "email"
+  },
+  "client.promoter2.designation": {
+    "label": "Designation / Status",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter2.din": {
+    "label": "Director Identification Number (DIN)",
+    "role": "textbox",
+    "required": false
+  },
+  "client.promoter2.pan": {
+    "label": "Permanent Account Number (PAN)",
+    "role": "textbox",
+    "required": true,
+    "validator": "pan"
+  },
+  "client.promoter2.aadhaar": {
+    "label": "Aadhaar Number",
+    "role": "textbox",
+    "required": false
+  },
+  "client.promoter2.address.line1": {
+    "label": "Building No. / Flat No.",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter2.address.city": {
+    "label": "City / Town / Locality / Village",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter2.address.state": {
+    "label": "State",
+    "role": "combobox",
+    "required": true
+  },
+  "client.promoter2.address.pin": {
+    "label": "PIN Code",
+    "role": "textbox",
+    "required": true,
+    "validator": "pin"
+  },
+  "client.promoter3.first_name": {
+    "label": "First Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter3.last_name": {
+    "label": "Last Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter3.father_first_name": {
+    "label": "Name of Father - First Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter3.dob": {
+    "label": "Date of Birth",
+    "role": "textbox",
+    "required": true,
+    "validator": "date"
+  },
+  "client.promoter3.mobile": {
+    "label": "Mobile Number",
+    "role": "textbox",
+    "required": true,
+    "validator": "mobile"
+  },
+  "client.promoter3.email": {
+    "label": "Email Address",
+    "role": "textbox",
+    "required": true,
+    "validator": "email"
+  },
+  "client.promoter3.designation": {
+    "label": "Designation / Status",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter3.din": {
+    "label": "Director Identification Number (DIN)",
+    "role": "textbox",
+    "required": false
+  },
+  "client.promoter3.pan": {
+    "label": "Permanent Account Number (PAN)",
+    "role": "textbox",
+    "required": true,
+    "validator": "pan"
+  },
+  "client.promoter3.aadhaar": {
+    "label": "Aadhaar Number",
+    "role": "textbox",
+    "required": false
+  },
+  "client.promoter3.address.line1": {
+    "label": "Building No. / Flat No.",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter3.address.city": {
+    "label": "City / Town / Locality / Village",
+    "role": "textbox",
+    "required": true
+  },
+  "client.promoter3.address.state": {
+    "label": "State",
+    "role": "combobox",
+    "required": true
+  },
+  "client.promoter3.address.pin": {
+    "label": "PIN Code",
+    "role": "textbox",
+    "required": true,
+    "validator": "pin"
+  },
+  "client.signatory.first_name": {
+    "label": "First Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.signatory.last_name": {
+    "label": "Last Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.signatory.father_first_name": {
+    "label": "Name of Father - First Name",
+    "role": "textbox",
+    "required": true
+  },
+  "client.signatory.dob": {
+    "label": "Date of Birth",
+    "role": "textbox",
+    "required": true,
+    "validator": "date"
+  },
+  "client.signatory.mobile": {
+    "label": "Mobile Number",
+    "role": "textbox",
+    "required": true,
+    "validator": "mobile"
+  },
+  "client.signatory.email": {
+    "label": "Email Address",
+    "role": "textbox",
+    "required": true,
+    "validator": "email"
+  },
+  "client.signatory.designation": {
+    "label": "Designation / Status",
+    "role": "textbox",
+    "required": true
+  },
+  "client.signatory.pan": {
+    "label": "Permanent Account Number (PAN)",
+    "role": "textbox",
+    "required": true,
+    "validator": "pan"
+  },
+  "client.signatory.aadhaar": {
+    "label": "Aadhaar Number",
+    "role": "textbox",
+    "required": false
+  },
+  "client.signatory.proof_type": {
+    "label": "Proof of details of Authorized Signatory",
+    "role": "combobox",
     "required": true
   },
   "client.address.pin": {
@@ -58,9 +349,29 @@
     "required": true,
     "validator": "pin"
   },
+  "client.address.line1": {
+    "label": "Road / Street",
+    "role": "textbox",
+    "required": true
+  },
+  "client.place.possession": {
+    "label": "Nature of possession of premises",
+    "role": "combobox",
+    "required": true
+  },
+  "client.place.proof_type": {
+    "label": "Proof of Principal Place of Business",
+    "role": "combobox",
+    "required": true
+  },
   "client.bank.account": {
     "label": "Account Number",
     "role": "textbox",
+    "required": true
+  },
+  "client.bank.type": {
+    "label": "Type of Account",
+    "role": "combobox",
     "required": true
   },
   "client.bank.ifsc": {
@@ -68,5 +379,20 @@
     "role": "textbox",
     "required": true,
     "validator": "ifsc"
+  },
+  "client.bank.proof_type": {
+    "label": "Proof of details of Bank Account",
+    "role": "combobox",
+    "required": true
+  },
+  "client.goods.hsn": {
+    "label": "HSN Code (Goods)",
+    "role": "textbox",
+    "required": true
+  },
+  "client.signatory.full_name": {
+    "label": "Name of Authorized Signatory",
+    "role": "textbox",
+    "required": true
   }
 }

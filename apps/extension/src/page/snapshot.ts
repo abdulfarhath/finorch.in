@@ -1,4 +1,4 @@
-// B5.3 snapshotter in the page (docs/03). Builds the value-blind snapshot with @orchesh/snapshot and
+// B5.3 snapshotter in the page (docs/03), one per frame. Builds the value-blind snapshot with @orchesh/snapshot and
 // keeps the live element refs in memory for the executor (B5.4). Nothing here is stored or logged;
 // field values never leave fromDom() (it reads only "filled?"), non-static text leaves only as a hash.
 import type { GateKind } from "@orchesh/shared";
@@ -40,7 +40,10 @@ function isHidden(n: DomLike): boolean {
   return n.getClientRects().length === 0;
 }
 
-// shortcut: top frame only (A-21); iframe portals are not snapshotted — upgrade: allFrames + one snapshot per frame
+/**
+ * Snapshot of this frame. The worker asks every frame it works in (top, same-origin and allowlisted child frames)
+ * and merges them with frame-scoped ids (`mergeFrames`); each frame keeps its own refs and epoch.
+ */
 export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
   const set = new Set(req.staticSet);
   try {

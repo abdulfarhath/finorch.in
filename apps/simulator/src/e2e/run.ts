@@ -10,9 +10,10 @@
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { activeSteps, zFieldmap, zRecipe } from "../../../../packages/shared/src/index.ts";
 import { gateOfControl, scanGates, type Snapshot } from "../../../../packages/snapshot/src/index.ts";
 import {
-  APP, EXT_ORIGIN, OUT, REPO, SIM, allowHost, canaryHits, check, clickPrimary, db, expireWebSessions, grantSiteAccess, humanFill, humanValues, launch,
+  APP, CANARY_CLIENTS, EXT_ORIGIN, OUT, REPO, SIM, allowHost, canaryHits, check, clickPrimary, db, expireWebSessions, grantSiteAccess, humanFill, humanValues, launch,
   pairDevice, panelState, pressContinue, q, results, say, shot, signIn, sleep, SYNTH, toolbarClick, type Frame, type Rig,
 } from "./lib.ts";
 
@@ -24,6 +25,13 @@ if (!EMAIL || !PASSWORD || EMAIL.startsWith("demo@")) throw new Error("set E2E_E
 const CLIENT = process.env.E2E_CLIENT ?? `U2 canary client ${clientIdx + 1}`;
 const name = `${scenario}-c${clientIdx + 1}`;
 const serverLog = process.env.E2E_SERVER_LOG;
+const seedFile = (f: string): unknown => JSON.parse(fs.readFileSync(path.join(REPO, "packages/db/seed/reg01", f), "utf8"));
+const RECIPE = zRecipe.parse(seedFile("recipe.json"));
+const FIELDMAP = zFieldmap.parse(seedFile("fieldmap.json"));
+/** The steps a run for this client goes through (recipe `when` on the client's canary profile). */
+const ACTIVE = activeSteps(RECIPE, (bind) => CANARY_CLIENTS[clientIdx]![bind.replace(/^client\./, "") as keyof (typeof CANARY_CLIENTS)[number]]);
+const PROMOTERS = Number(CANARY_CLIENTS[clientIdx]!.promoter_count ?? 1);
+const DSC = ACTIVE.some((s) => s.id === "submit.dsc");
 const logStart = serverLog && fs.existsSync(serverLog) ? fs.statSync(serverLog).size : 0;
 
 async function setup(): Promise<Rig> {
@@ -103,7 +111,7 @@ async function drive(
   opts: { auto: boolean; copy?: boolean; maxS?: number; onTick?: (path: string, n: number) => Promise<void>; until?: (page: string, s: Awaited<ReturnType<typeof dbState>>, gate: string | null) => boolean; skip?: (name: string) => boolean },
 ): Promise<Outcome> {
   const val = humanValues(clientIdx);
-  const dsc = clientIdx === 1 || clientIdx === 4; // the Private Limited canaries sign with DSC
+  const dsc = DSC;
   const out: Outcome = { runId, gates: [], ticked: new Set(), helped: [], final: await dbState(runId), dos: [] };
   const fst: { snap?: Snapshot; pending?: DoRec } = {};
   let ackAt = 0;
@@ -132,7 +140,7 @@ async function drive(
     }
     if (ps.gate) {
       const filled = await humanFill(rig.sim, val, { trn });
-      const did = await clickPrimary(rig.sim, dsc);
+      const did = await clickPrimary(rig.sim, dsc, PROMOTERS);
       out.gates.push({ kind: ps.gate.replace(/^!\s*/, "").replace(/: needs you$/, ""), path: page, db: s.openGate });
       say("INFO", `Your turn "${out.gates.at(-1)!.kind}" on ${page}: human typed ${filled} fields, ${did.split(":")[0]}; Continue`);
       await pressContinue(rig);
@@ -157,7 +165,7 @@ async function drive(
     if (opts.auto) {
       if (Date.now() - idleAt < 20_000) continue; // code is filling; the human only watches
       const filled = await humanFill(rig.sim, val, { trn });
-      const did = filled > 0 ? `typed ${filled} fields` : await clickPrimary(rig.sim, dsc);
+      const did = filled > 0 ? `typed ${filled} fields` : await clickPrimary(rig.sim, dsc, PROMOTERS);
       out.helped.push(`${page}: ${did}`);
       say("INFO", `Nothing moved for 20 s on ${page}: human ${did.split(":")[0]}`);
       idleAt = Date.now();
@@ -169,7 +177,7 @@ async function drive(
       await copyPaste(rig, "client.legal_name", "Legal Name of the Business (As mentioned in PAN)");
     }
     const filled = await humanFill(rig.sim, val, { trn, skip: opts.skip ? (c) => opts.skip!(c.name) : undefined });
-    if (filled === 0 && !opts.skip) await clickPrimary(rig.sim, dsc);
+    if (filled === 0 && !opts.skip) await clickPrimary(rig.sim, dsc, PROMOTERS);
   }
   if (opts.until) return { ...out, final: await dbState(runId) };
   await sleep(3000);
@@ -192,7 +200,7 @@ async function copyPaste(rig: Rig, bind: string, label: string): Promise<void> {
 
 const EXPECT_GATES = (dsc: boolean) => [
   "/login", "/login/otp", "/registration/partA", "/registration/partA/otp", "/registration/trn", "/registration/trn/otp",
-  "/registration/submit", dsc ? "/registration/submit/dsc" : "/registration/submit/evc",
+  "/registration/submit", dsc ? "/registration/submit/dsc" : "/registration/submit/evc", "/registration/aadhaar", "/registration/gsk",
 ];
 
 /** Leak scan (R2, R3): no canary value in frames (except `do.value`), run rows, audit rows or the server log. */
@@ -242,9 +250,10 @@ async function suggest(withGrant: boolean): Promise<void> {
     const ps0 = await panelState(rig);
     await shot(rig.panel, `${name}-03-panel-run`);
     check(/Connected to the run/.test(ps0.run), "Side panel shows the run as connected", ps0.run);
-    check(ps0.sheetVisible && Object.keys(ps0.ticks).length === 13, "Side panel shows the Prepare + check sheet with 13 fields", `${Object.keys(ps0.ticks).length} rows`);
+    const rows = Object.keys(FIELDMAP).length;
+    check(ps0.sheetVisible && Object.keys(ps0.ticks).length === rows, `Side panel shows the Prepare + check sheet with ${rows} fields`, `${Object.keys(ps0.ticks).length} rows`);
     const copyButtons = await rig.panel.eval<number>(`document.querySelectorAll("#sheet-fields li button").length`);
-    check(copyButtons === 13, "Every sheet row has a Copy button", `${copyButtons}`);
+    check(copyButtons === rows, "Every sheet row has a Copy button", `${copyButtons}`);
     check(/Log in/.test(ps0.gate ?? ""), "Your turn card is up for the portal login", ps0.gate ?? "no card");
     if (withGrant) check(/Screenshots on/.test(ps0.evidence ?? ""), "Side panel says Screenshots on", ps0.evidence ?? "");
     else check(/Screenshots off/.test(ps0.evidence ?? ""), "Side panel says Screenshots off: needs you (no toolbar click yet)", ps0.evidence ?? "");
@@ -502,7 +511,7 @@ async function robust(): Promise<void> {
     const o = await drive(rig, runId, { auto: false });
     check(o.final.status === "done", "After all of it the run still reaches done", `${o.final.status} at ${o.final.confirmed_step_id}`);
     const okRows = await q<{ step_id: string }>("select step_id from run_steps where run_id=$1 and ok", [runId]);
-    const branch = clientIdx === 1 || clientIdx === 4 ? "submit.dsc" : "submit.evc";
+    const branch = DSC ? "submit.dsc" : "submit.evc";
     if (restartCmd) check(okRows.some((r) => r.step_id === branch), `The signing step the human did (${branch}) has a step row (engine fix)`);
     await leakScan(rig, runId);
   } catch (e) {
@@ -514,27 +523,26 @@ async function robust(): Promise<void> {
 }
 
 async function report(rig: Rig, o: Outcome, opts: { auto: boolean; withGrant: boolean }): Promise<void> {
-  const dsc = clientIdx === 1 || clientIdx === 4;
+  const dsc = DSC;
   const { runId } = o;
   check(o.final.status === "done", "Run reached done", `${o.final.status}, confirmed ${o.final.confirmed_step_id}, open gate ${o.final.openGate}`);
   const steps = await q<{ step_id: string; ok: boolean; method: string; tier: string; failure_class: string | null }>("select step_id, ok, method, tier, failure_class from run_steps where run_id=$1 order by created_at", [runId]);
   const okSteps = new Set(steps.filter((s) => s.ok).map((s) => s.step_id));
-  const recipe = JSON.parse(fs.readFileSync(path.join(REPO, "packages/db/seed/reg01/recipe.json"), "utf8")) as { steps: { id: string }[] };
-  const notOk = recipe.steps.map((s) => s.id).filter((id) => !okSteps.has(id));
+  const notOk = ACTIVE.map((s) => s.id).filter((id) => !okSteps.has(id));
   const branch = dsc ? "submit.dsc" : "submit.evc";
-  check(notOk.every((id) => id.startsWith("submit.")), `Every recipe step outside the DSC / EVC branch ticked (${okSteps.size} of ${recipe.steps.length})`, `no ok row: ${notOk.join(", ")}`);
+  check(notOk.length === 0, `Every step of the client's active recipe ticked (${okSteps.size} of ${ACTIVE.length} of ${RECIPE.steps.length})`, `no ok row: ${notOk.slice(0, 8).join(", ")}`);
   check(okSteps.has(branch), `The signing step the human did (${branch}) has a step row`, "gate row only, no run_steps row");
-  // Autofill also hands over the two controls the shared gate rules refuse (A-67): Save on the declaration page
-  // and the "Proceed to Submit" link.
+  // The declaration sits with the signing buttons under the SUBMIT gate, so autofill hands over no other control.
   const want = EXPECT_GATES(dsc);
-  if (opts.auto) want.splice(6, 0, "/registration/partB/verification", "/registration/review");
   const got = o.gates.map((g) => g.path);
   check(JSON.stringify(got) === JSON.stringify(want), `Your turn opened once per real gate or refused gate control (${want.length}), each needed Continue`, `got ${o.gates.map((g) => `${g.kind}@${g.path}`).join(", ")}`);
   const gateRows = await q<{ kind: string; step_id: string | null; closed: boolean }>("select kind, step_id, closed_at is not null closed from gate_events where run_id=$1 order by opened_at", [runId]);
   check(gateRows.every((g) => g.closed), `All ${gateRows.length} gate rows are closed`, gateRows.filter((g) => !g.closed).map((g) => g.kind).join(","));
   fs.writeFileSync(path.join(OUT, `${name}.summary.json`), JSON.stringify({ runId, final: o.final, steps, gateRows, panelGates: o.gates, helped: o.helped, dos: o.dos, ticked: [...o.ticked] }, null, 1));
   if (!opts.auto) {
-    check(o.ticked.size === 13, "All 13 sheet fields showed Filled at some point", `${o.ticked.size}: missing ${13 - o.ticked.size}`);
+    const binds = new Set(ACTIVE.flatMap((s) => (s.bind ? [s.bind] : [])));
+    const missed = [...binds].filter((b) => !o.ticked.has(b));
+    check(missed.length === 0, `All ${binds.size} sheet fields of the client's active steps showed Filled at some point`, `missing ${missed.length}`);
     check(o.dos.length === 0, "Suggest mode: the server sent no act other than WAIT", `${o.dos.length} acts`);
   } else {
     const typed = o.dos.filter((d) => d.hasValue && d.result === "ok");

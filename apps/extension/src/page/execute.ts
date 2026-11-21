@@ -102,9 +102,8 @@ function looksLikeGate(el: Element): boolean {
   return gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`) !== undefined;
 }
 
-function click(el: Element): ExecReply {
-  if (looksLikeGate(el)) return fail("gate");
-  if ((el as HTMLButtonElement).disabled) return fail("no_match");
+/** The pointer sequence a real click makes (custom widgets often listen to pointerdown / mousedown only). */
+function press(el: Element): void {
   const opts = { bubbles: true, cancelable: true, composed: true, view: window };
   el.dispatchEvent(new PointerEvent("pointerdown", opts));
   el.dispatchEvent(new MouseEvent("mousedown", opts));
@@ -113,6 +112,12 @@ function click(el: Element): ExecReply {
   el.dispatchEvent(new MouseEvent("mouseup", opts));
   if (el instanceof HTMLElement) el.click();
   else el.dispatchEvent(new MouseEvent("click", opts));
+}
+
+function click(el: Element): ExecReply {
+  if (looksLikeGate(el)) return fail("gate");
+  if ((el as HTMLButtonElement).disabled) return fail("no_match");
+  press(el);
   return OK;
 }
 
@@ -130,13 +135,13 @@ function type(el: Element, req: ExecRequest): ExecReply {
   return OK;
 }
 
-function select(el: Element, req: ExecRequest): ExecReply {
-  if (!(el instanceof HTMLSelectElement) || el.disabled) return fail("no_match");
+function select(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
+  if (!(el instanceof HTMLSelectElement)) return ARIA_LIST.has(roleOf(el)) ? ariaSelect(el, req) : fail("no_match");
+  if (el.disabled) return fail("no_match");
   const v = takeValue(req);
   if ("failure" in v) return fail(v.failure);
   let want = v.value.trim();
   v.value = "";
-  // shortcut: native <select> only; ARIA comboboxes (custom dropdowns) return no_match — upgrade: open the listbox and click the matching role=option
   const opt = Array.from(el.options).find((o) => o.value === want || o.label.trim() === want || o.text.trim() === want);
   if (!opt || opt.disabled) {
     want = "";
@@ -148,6 +153,81 @@ function select(el: Element, req: ExecRequest): ExecReply {
   fireChange(el);
   el.blur();
   return OK;
+}
+
+// ARIA combobox / listbox (custom dropdowns): open it, click the role=option whose label is the value, then
+// check the widget took it. The value and the option labels are compared here only; nothing of either leaves the page.
+const ARIA_LIST = new Set(["combobox", "listbox"]);
+const OPEN_MS = 1500;
+const PICK_MS = 1000;
+const roleOf = (el: Element) => (el.getAttribute("role") ?? "").trim().split(/\s+/)[0] ?? "";
+const squash = (s: string) => s.replace(/[\s\u200b]+/g, " ").trim().toLowerCase();
+const shown = (el: Element) => (el.checkVisibility?.() ?? el.getClientRects().length > 0);
+const optionLabel = (o: Element) => squash(o.getAttribute("aria-label") || o.textContent || "");
+
+/** The listboxes this widget owns: itself (listbox), its descendants, and those it names in aria-controls / aria-owns. */
+function listboxes(el: Element): Element[] {
+  if (roleOf(el) === "listbox") return [el];
+  const root = el.getRootNode() as Document | ShadowRoot;
+  const ids = `${el.getAttribute("aria-controls") ?? ""} ${el.getAttribute("aria-owns") ?? ""}`.split(/\s+/).filter(Boolean);
+  const named = ids.map((id) => root.getElementById?.(id) ?? document.getElementById(id)).filter((x): x is HTMLElement => x !== null);
+  return [...named, ...Array.from(el.querySelectorAll("[role=listbox]"))];
+}
+
+/** Visible options of the widget. A popup with no aria link to its combobox counts when it is the only listbox shown. */
+function visibleOptions(el: Element): Element[] {
+  let lists = listboxes(el);
+  if (lists.length === 0) {
+    const open = Array.from(document.querySelectorAll("[role=listbox]")).filter(shown);
+    lists = open.length === 1 ? open : [];
+  }
+  return lists.flatMap((l) => Array.from(l.querySelectorAll("[role=option]"))).filter(shown);
+}
+
+const until = async (ok: () => boolean, ms: number): Promise<boolean> => {
+  for (const end = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 50))) if (Date.now() > end) return false;
+  return true;
+};
+
+/** Text the widget shows, without its popup (the chosen option of a select-only combobox). */
+function widgetText(el: Element): string {
+  if (el instanceof HTMLInputElement) return squash(el.value);
+  const copy = el.cloneNode(true) as Element;
+  for (const p of Array.from(copy.querySelectorAll("[role=listbox],[role=option]"))) p.remove();
+  return squash(copy.textContent ?? "");
+}
+
+async function ariaSelect(el: Element, req: ExecRequest): Promise<ExecReply> {
+  if (el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") return fail("no_match");
+  const v = takeValue(req);
+  if ("failure" in v) return fail(v.failure);
+  let want = squash(v.value);
+  v.value = "";
+  if (!want) return fail("no_match");
+  try {
+    let opts = visibleOptions(el);
+    if (opts.length === 0) {
+      press(el); // open the popup
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, composed: true }));
+      await until(() => (opts = visibleOptions(el)).length > 0, OPEN_MS);
+    }
+    const pick = opts.find((o) => optionLabel(o) === want || o.getAttribute("data-value") === want);
+    if (!pick || pick.getAttribute("aria-disabled") === "true") {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, composed: true }));
+      return fail("no_match");
+    }
+    const label = optionLabel(pick);
+    pick.scrollIntoView({ block: "nearest", behavior: "instant" });
+    press(pick);
+    // Took it: the option is marked selected, or the widget now shows its label (popups often unmount on pick).
+    const took = await until(
+      () => (pick.isConnected && pick.getAttribute("aria-selected") === "true") || widgetText(el).includes(label),
+      PICK_MS,
+    );
+    return took ? OK : fail("no_match");
+  } finally {
+    want = "";
+  }
 }
 
 function upload(el: Element, req: ExecRequest): ExecReply {
@@ -165,7 +245,7 @@ function upload(el: Element, req: ExecRequest): ExecReply {
   return OK;
 }
 
-function exec(req: ExecRequest): ExecReply {
+function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
   const { act } = req;
   if (act.op === OP.SCROLL && act.target_id === undefined) {
     window.scrollBy({ top: Math.round(innerHeight * 0.8), behavior: "instant" });
@@ -206,15 +286,19 @@ export function onExecuteMessage(
     return false;
   }
   const req = parsed.data;
-  let reply: ExecReply;
+  let reply: ExecReply | Promise<ExecReply>;
   try {
-    reply = exec(req);
+    reply = exec(req); // an ARIA select takes the value out of `req` before its first await
   } catch {
     reply = fail("exec_error"); // no error text: it could quote page content
   } finally {
     req.value = undefined;
     req.file = undefined;
   }
-  sendResponse(reply);
-  return false;
+  if (!(reply instanceof Promise)) {
+    sendResponse(reply);
+    return false;
+  }
+  void reply.catch(() => fail("exec_error")).then(sendResponse);
+  return true; // async reply
 }

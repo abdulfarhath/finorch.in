@@ -46,6 +46,12 @@ export class RunError extends Error {
   }
 }
 
+/**
+ * Start of the pause reason (run.pause audit detail) when the run cannot go on without a skill fix (A-76): the run
+ * page shows the way out (Stop, or teach the sub-agent again). Resume only checks the page again.
+ */
+export const PAUSE_REPAIR = "Skill needs repair";
+
 // ── Tasks ──────────────────────────────────────────────────────────────────
 
 export async function createTask(
@@ -120,7 +126,7 @@ export async function transition(tx: Tx, runId: string, to: RunStatus) {
 // ── Steps ──────────────────────────────────────────────────────────────────
 
 export type StepRecord = Pick<typeof runSteps.$inferInsert,
-  "pageSig" | "tier" | "method" | "ok" | "failureClass" | "ms" | "aiTurns">;
+  "pageSig" | "tier" | "method" | "ok" | "failureClass" | "ms" | "aiTurns" | "position">;
 
 /** Logs one recipe step. Idempotent on (run_id, step_id): a retry overwrites the same row. */
 export async function recordStep(tx: Tx, runId: string, stepId: string, s: StepRecord) {
@@ -192,7 +198,9 @@ export async function closeGate(tx: Tx, runId: string) {
 export async function runDetail(tx: Tx, runId: string) {
   const [run] = await tx.select().from(runs).where(eq(runs.id, runId));
   if (!run) throw new RunError("not_found", "Run not found.");
-  const steps = await tx.select().from(runSteps).where(eq(runSteps.runId, runId)).orderBy(asc(runSteps.createdAt));
+  // Recipe order: steps written in one transaction share created_at. Rows from before migration 0007 have no position.
+  const steps = await tx.select().from(runSteps).where(eq(runSteps.runId, runId))
+    .orderBy(sql`${runSteps.position} asc nulls last`, asc(runSteps.createdAt));
   const gates = await tx.select().from(gateEvents).where(eq(gateEvents.runId, runId)).orderBy(asc(gateEvents.openedAt));
   return { run, steps, gates };
 }

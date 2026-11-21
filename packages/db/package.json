@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p .",
     "generate": "drizzle-kit generate",
     "migrate": "tsx --env-file=../../.env src/migrate.ts",
-    "seed": "tsx --env-file=../../.env src/seed.ts"
+    "seed": "tsx --env-file=../../.env src/seed.ts",
+    "reseed-skill": "tsx --env-file=../../.env src/reseed-skill.ts"
   },
   "dependencies": {
     "@orchesh/shared": "workspace:*",

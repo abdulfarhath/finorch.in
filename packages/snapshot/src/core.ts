@@ -260,3 +260,34 @@ export function toTable(s: Snapshot): string {
   }
   return lines.join("\n");
 }
+
+/**
+ * One snapshot of a page and its child frames (same-origin or allowlisted ones; the extension decides which). Ids are
+ * frame-scoped: element `i` of part `k` gets id `starts[k] + i`, so the server and the AI see one table. A child
+ * frame with no elements is left out. With the top frame only, the top snapshot comes back as it is (same page_sig).
+ * page_sig = hash of the top signature + the sorted child signatures: a page whose frame changes its controls is
+ * another page.
+ */
+export function mergeFrames(parts: readonly Snapshot[]): { snapshot: Snapshot; starts: (number | undefined)[] } {
+  const [top] = parts;
+  if (!top) throw new Error("no frame");
+  const used = parts.map((p, k) => k === 0 || p.els.length > 0);
+  if (used.filter(Boolean).length === 1) return { snapshot: top, starts: parts.map((_, k) => (k === 0 ? 0 : undefined)) };
+  const els: SnapEl[] = [];
+  const starts = parts.map((p, k) => {
+    if (!used[k]) return undefined;
+    const start = els.length;
+    for (const e of p.els) els.push({ ...e, id: start + e.id });
+    return start;
+  });
+  const sigs = parts.filter((_, k) => k > 0 && used[k]).map((p) => p.page_sig).sort();
+  return {
+    snapshot: {
+      page_sig: fnv64([top.page_sig, ...sigs].join("\n")),
+      url_path: top.url_path,
+      els,
+      text_hashes: [...new Set(parts.flatMap((p) => p.text_hashes))].sort(),
+    },
+    starts,
+  };
+}

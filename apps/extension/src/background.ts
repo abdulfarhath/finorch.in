@@ -3,7 +3,6 @@
 // reconnect the active run.
 import {
   type Act,
-  type FieldState,
   type GateKind,
   type TraceEvent,
   zAct,
@@ -33,8 +32,10 @@ import {
   zTeachBinds,
 } from "./messages.ts";
 import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
-import type { Snapshot } from "@orchesh/snapshot";
-import { clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
+import { ruleMatch } from "@orchesh/resolver";
+import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
+import { type GateView, clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
+import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
 import { scanGates } from "./page/gates.ts";
@@ -69,16 +70,35 @@ async function dropUnlistedGrants(hosts: string[]): Promise<void> {
   if (drop.length > 0) await chrome.permissions.remove({ origins: drop }).catch(() => false);
 }
 
-async function inject(tabId: number): Promise<void> {
-  // Top frame only; content.ts guards against a second run in the same page.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] }).catch(() => undefined);
+const zFrameProbe = z.tuple([z.string().max(8192), z.string().max(300)]);
+
+/**
+ * Injects the content script into the frames of an allowlisted tab the extension works in, and returns their frame
+ * ids (top frame first): the top frame, child frames of the top frame's origin (srcdoc / about:blank included), and
+ * child frames on an allowlisted host. Other frames stay invisible: no script, no snapshot (the top frame's snapshot
+ * skips every iframe). content.ts guards against a second run in the same frame. The caller checked the tab URL.
+ */
+async function inject(tabId: number, hosts: string[]): Promise<number[]> {
+  // A one-line probe in every frame the extension can reach (host permission = allowlisted, granted sites only).
+  const probe = await chrome.scripting
+    .executeScript({ target: { tabId, allFrames: true }, func: () => [location.href, location.origin] })
+    .catch(() => []);
+  const seen = probe.map((r) => ({ frameId: r.frameId, at: zFrameProbe.safeParse(r.result).data }));
+  const top = seen.find((f) => f.frameId === 0)?.at;
+  if (!top) return [];
+  const ok = seen
+    .filter((f) => f.at && (f.frameId === 0 || (top[1] !== "null" && f.at[1] === top[1]) || isAllowedUrl(f.at[0], hosts)))
+    .map((f) => f.frameId)
+    .sort((a, b) => a - b);
+  await chrome.scripting.executeScript({ target: { tabId, frameIds: ok }, files: ["content.js"] }).catch(() => undefined);
+  return ok;
 }
 
 // Tab URLs are visible only where a host permission is granted, so this finds granted, allowlisted tabs.
 async function injectOpenTabs(hosts: string[]): Promise<void> {
   if (hosts.length === 0) return;
   const tabs = await chrome.tabs.query({ url: hosts.map(originPattern) });
-  await Promise.all(tabs.map((t) => (t.id !== undefined && isAllowedUrl(t.url, hosts) ? inject(t.id) : undefined)));
+  await Promise.all(tabs.map((t) => (t.id !== undefined && isAllowedUrl(t.url, hosts) ? inject(t.id, hosts) : undefined)));
 }
 
 // The tick alarm wakes a sleeping worker while paired: idle check + reconnect. Cleared when unpaired.
@@ -129,8 +149,8 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   }
   if (msg.t === "stop") {
     if (teach && !s.runId) {
-      await stopTeach(); // Stop during Teach: end the recording and upload the trace
-      return { ok: true };
+      // Stop during Teach (side panel "Teach" section): end the recording and upload the trace.
+      return (await stopTeach()).ok ? { ok: true } : { ok: false, error: "network" };
     }
     if (s.runId) await authFetch(`/api/extension/runs/${encodeURIComponent(s.runId)}/stop`, "POST");
     gateOpen = false;
@@ -161,6 +181,7 @@ chrome.tabs.onUpdated.addListener((_tabId, _info, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => void setGrant(tabId, undefined).then(syncEvidence)); // the run tab may be gone: say so in the panel
 void loadAllowlist();
 void wake();
+void chrome.storage.session.remove(TEACH_KEY); // a new worker has no recording in memory: the panel must not show one
 
 chrome.runtime.onStartup.addListener(() => void wake());
 chrome.runtime.onInstalled.addListener(() => void wake());
@@ -221,7 +242,7 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status !== "complete") return;
   void loadAllowlist().then(async (hosts) => {
     if (!isAllowedUrl(tab.url, hosts)) return;
-    await inject(tabId);
+    await inject(tabId, hosts);
     if (teach?.tabId === tabId && !teach.stopping) await recordStart(teach); // a full load ended the old recorder
   });
 });
@@ -268,7 +289,16 @@ const zExecReply = z.union([
   z.object({ ok: z.literal(true) }),
   z.object({ ok: z.literal(false), failure: z.string().regex(/^[a-z_]{1,40}$/) }),
 ]);
-const zSnapshotReply = z.object({ ok: z.literal(true), snapshot: z.record(z.string(), z.unknown()), epoch: z.int().min(0) });
+const zSnapshotReply = z.object({
+  ok: z.literal(true),
+  snapshot: z.looseObject({
+    page_sig: zHash,
+    url_path: z.string(),
+    els: z.array(z.looseObject({ id: z.int().min(0) })).max(20000),
+    text_hashes: z.array(z.string()),
+  }),
+  epoch: z.int().min(0),
+});
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -308,19 +338,40 @@ async function fetchFile(runId: string, key: string): Promise<ExecRequest["file"
   return { name: `${key.slice("docs.".length)}.${ext}`, mime, b64: toB64(buf) };
 }
 
+/**
+ * Frame and frame-local act for a `do`. Snapshot ids are frame-scoped (mergeFrames): the part holding `target_id`
+ * gets the act with its own id and epoch. Without a matching snapshot (other epoch, worker restarted) the act goes to
+ * the top frame as it is, and the page's epoch check answers `stale_target`.
+ */
+function route(tabId: number, act: Act, epoch: number | undefined): { frameId: number; act: Act; epoch: number | undefined } {
+  const id = act.target_id;
+  const part = id === undefined || page?.tabId !== tabId || page.epoch !== epoch
+    ? undefined
+    : page.parts.find((p) => id >= p.start && id < p.start + p.count);
+  if (!part || id === undefined) return { frameId: 0, act, epoch };
+  return { frameId: part.frameId, act: { ...act, target_id: id - part.start }, epoch: part.epoch };
+}
+
+const GUARDED_OPS = new Set<string>([zActOp.enum.CLICK, zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD]);
+
 async function perform(tabId: number, runId: string, act: Act, x: DoExtra, deadline: number): Promise<ExecFailure | undefined> {
   if (act.op === zActOp.enum.WAIT) return void (await sleep(x.wait_ms ?? WAIT_DEFAULT_MS));
   if (act.op === zActOp.enum.DONE || act.op === zActOp.enum.BLOCKED) return "invalid_act";
+  // R1 on the whole page: a frame's own scan cannot see a gate signal in another frame (an OTP box in an iframe
+  // makes the top frame's "Verify" a gate control), so the worker checks the merged snapshot too.
+  if (GUARDED_OPS.has(act.op) && act.target_id !== undefined && page?.tabId === tabId && page.epoch === x.epoch && page.scan.controls.has(act.target_id))
+    return "gate";
+  const to = route(tabId, act, x.epoch);
   let file: ExecRequest["file"];
   if (act.op === zActOp.enum.UPLOAD) {
     file = act.file ? await fetchFile(runId, act.file) : undefined;
     if (!file) return "file_unavailable";
   }
-  const req: ExecRequest = { type: "do", act, epoch: x.epoch, value: x.value, deadline, file };
+  const req: ExecRequest = { type: "do", act: to.act, epoch: to.epoch, value: x.value, deadline, file };
   x.value = undefined;
   file = undefined;
   try {
-    const r = zExecReply.safeParse(await chrome.tabs.sendMessage(tabId, req, { frameId: 0 }));
+    const r = zExecReply.safeParse(await chrome.tabs.sendMessage(tabId, req, { frameId: to.frameId }));
     return !r.success ? "no_page" : r.data.ok ? undefined : (r.data.failure as ExecFailure);
   } catch {
     return "no_page"; // no content script in the tab (page loading, not injected)
@@ -330,8 +381,26 @@ async function perform(tabId: number, runId: string, act: Act, x: DoExtra, deadl
   }
 }
 
-/** Wait for the tab to settle, (re)inject the content script and take a snapshot. null when not possible. */
-async function snapshotTab(tabId: number, x: DoExtra | null): Promise<z.infer<typeof zSnapshotReply> | null> {
+/** One frame's part of a merged snapshot: its ids are `start .. start + count - 1`, valid for its own `epoch`. */
+interface Part { frameId: number; epoch: number; start: number; count: number }
+interface Taken { snapshot: Snapshot; epoch: number; parts: Part[] }
+type FrameShot = { frameId: number; snapshot: Snapshot; epoch: number };
+
+async function frameShot(tabId: number, frameId: number, staticSet: string[], pageSig: string | undefined): Promise<FrameShot | null> {
+  try {
+    const msg = { type: "snapshot", staticSet, page_sig: pageSig };
+    const r = zSnapshotReply.safeParse(await chrome.tabs.sendMessage(tabId, msg, { frameId }));
+    return r.success ? { frameId, snapshot: r.data.snapshot as unknown as Snapshot, epoch: r.data.epoch } : null;
+  } catch {
+    return null; // a child frame that navigated away or never answered is left out
+  }
+}
+
+/**
+ * Wait for the tab to settle, (re)inject the content script and take a snapshot: one per frame, merged with
+ * frame-scoped ids. null when not possible. `epoch` = the top frame's epoch (bumped on every snapshot).
+ */
+async function snapshotTab(tabId: number, x: DoExtra | null): Promise<Taken | null> {
   await sleep(SETTLE_MS);
   const until = Date.now() + LOAD_MAX_MS;
   let tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -339,15 +408,32 @@ async function snapshotTab(tabId: number, x: DoExtra | null): Promise<z.infer<ty
     await sleep(200);
     tab = await chrome.tabs.get(tabId).catch(() => null);
   }
-  if (tab?.status !== "complete" || !isAllowedUrl(tab.url, await loadAllowlist())) return null;
-  await inject(tabId); // no-op when the page already has it
-  try {
-    const msg = { type: "snapshot", staticSet: x?.static_set ?? [], page_sig: x?.page_sig };
-    const r = zSnapshotReply.safeParse(await chrome.tabs.sendMessage(tabId, msg, { frameId: 0 }));
-    return r.success ? r.data : null;
-  } catch {
-    return null;
+  const hosts = await loadAllowlist();
+  if (tab?.status !== "complete" || !isAllowedUrl(tab.url, hosts)) return null;
+  const frames = await inject(tabId, hosts); // no-op in frames that already have it
+  if (frames[0] !== 0) return null;
+  const set = x?.static_set ?? [];
+  const take = async (pick: (f: number) => [string[], string | undefined]): Promise<FrameShot[] | null> => {
+    const got = await Promise.all(frames.map((f) => frameShot(tabId, f, ...pick(f))));
+    return got[0] ? got.filter((g): g is FrameShot => g !== null) : null;
+  };
+  // Top frame only (most portals): one request, as before.
+  let shots = await take(() => (frames.length === 1 ? [set, x?.page_sig] : [[], undefined]));
+  if (!shots) return null;
+  let merged = mergeFrames(shots.map((g) => g.snapshot));
+  // With child frames the signature is the merged one: first look without the static set, then, when the page is
+  // the one the set belongs to, look again with it, each frame checking its own signature (A-27 per frame).
+  if (frames.length > 1 && set.length > 0 && (x?.page_sig === undefined || x.page_sig === merged.snapshot.page_sig)) {
+    const sigs = new Map(shots.map((g) => [g.frameId, g.snapshot.page_sig]));
+    shots = await take((f) => [set, sigs.get(f)]);
+    if (!shots) return null;
+    merged = mergeFrames(shots.map((g) => g.snapshot));
   }
+  const parts = shots.flatMap((g, k): Part[] => {
+    const start = merged.starts[k];
+    return start === undefined ? [] : [{ frameId: g.frameId, epoch: g.epoch, start, count: g.snapshot.els.length }];
+  });
+  return { snapshot: merged.snapshot, epoch: shots[0]!.epoch, parts };
 }
 
 /** Run one `do`, then send `result` and (unless no snapshot could be taken) a fresh `snapshot` with its epoch. */
@@ -368,8 +454,10 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     failure = await perform(tabId, frame.run_id, act.data, x, deadline);
     // The executor refused a gate control and no gate is open (a fill-first page, or a guarded control on a page
     // without a gate): hand over now, before the result, so the server and the panel show the same gate (R1).
+    // The gate kind is the refused control's own (a declaration page's Save is SUBMIT), else the page's first gate.
     if (failure === "gate") {
-      const kind = (page ? scanGates(page.snapshot).gates[0]?.kind : undefined) ?? zGateKind.enum.BLOCKED;
+      const id = act.data.target_id;
+      const kind = (id === undefined ? undefined : page?.scan.controls.get(id)) ?? page?.scan.gates[0]?.kind ?? zGateKind.enum.BLOCKED;
       await openGate(frame.run_id, [kind], lastStep, true);
     }
     if (!failure && FILL_OPS.has(act.data.op)) {
@@ -384,15 +472,17 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     return;
   }
   send(failure ? { t: "result", ok: false, failure } : { t: "result", ok: true });
-  send({ t: "snapshot", snapshot: snap.snapshot }, { epoch: snap.epoch });
-  const shown = snap.snapshot as unknown as Snapshot;
-  page = { tabId, snapshot: shown, epoch: snap.epoch };
+  send({ t: "snapshot", snapshot: { ...snap.snapshot } }, { epoch: snap.epoch });
+  const shown = snap.snapshot;
+  // Gate rules over the merged snapshot (all frames): an OTP box in an iframe is a gate of the page.
+  const scan = scanGates(shown);
+  page = { tabId, snapshot: shown, epoch: snap.epoch, parts: snap.parts, scan };
   await notePortalWork(shown, act.success && act.data.op === zActOp.enum.WAIT && !failure);
   if (sheet?.mode === PREPARE_CHECK) await writeSheetState(frame.run_id, sheet, shown);
   // B5.5: a gate on the fresh page hands control to the human (R1). The snapshot comes from our own content script.
   // Not on a fill-first page (captcha + ordinary fields): code fills the other fields, the executor refuses the
   // captcha box and the form's buttons, and the gate opens on the server's `gate` frame or on such a refusal.
-  const { gates, fillFirst } = scanGates(shown);
+  const { gates, fillFirst } = scan;
   if (gates[0] && !gateOpen && !fillFirst) await openGate(frame.run_id, gates.map((g) => g.kind), x?.step_id ?? lastStep, true);
   else if (!gates[0] && receipt && shown.page_sig !== receipt.sig) {
     const step = receipt.step;
@@ -415,20 +505,40 @@ async function notePortalWork(snap: Snapshot, polled: boolean): Promise<void> {
   if (s.device && !idleExpired(s)) await setSession({ lastActivity: Date.now() });
 }
 
-/** Open the gate (R1). Moment 2: when it is a final-submit gate, capture the page first: never during a gate. */
-async function openGate(runId: string, kinds: GateKind[], stepId: string | undefined, announce: boolean): Promise<void> {
+/**
+ * What the human is asked to do when the gate is a guarded control and the page shows no such gate (A-67): tick the
+ * declaration (its page's buttons are refused too), or open the next page through a link or tab that names a gate
+ * act ("Proceed to Submit"). Undefined: the page shows the gate itself.
+ */
+function handOver(kind: GateKind, snap: Snapshot, scan: GateScan): GateView["guard"] {
+  if (scan.gates.some((g) => g.kind === kind)) return undefined;
+  const ctl = snap.els.filter((e) => scan.controls.get(e.id) === kind);
+  if (ctl.some((e) => e.role === "checkbox")) return "declaration";
+  if (ctl.some((e) => e.role === "link" || e.role === "tab")) return "nav";
+  return undefined;
+}
+
+/**
+ * Open the gate (R1). Moment 2: when the page shows a final-submit gate, capture it first: never during a gate.
+ * A SUBMIT hand-over at a guarded control (declaration, "Proceed to Submit" link) is not final submit: no moment 2,
+ * and Continue on it does not wait for a result page. `gateStep` = the recipe gate step the server names on its
+ * `gate` frame: the receipt (moment 3) carries the final gate's step.
+ */
+async function openGate(runId: string, kinds: GateKind[], stepId: string | undefined, announce: boolean, gateStep?: string): Promise<void> {
   const kind = kinds[0]!;
-  if (kinds.some((k) => FINAL.has(k))) {
+  const p = page;
+  if (p && kinds.some((k) => FINAL.has(k)) && p.scan.gates.some((g) => FINAL.has(g.kind))) {
     finalOpen = true;
-    if (page && page.snapshot.page_sig !== finalSig) {
-      finalSig = page.snapshot.page_sig;
+    if (p.snapshot.page_sig !== finalSig) {
+      finalSig = p.snapshot.page_sig;
       finalStep = stepId;
       await capture(runId, zEvidenceKind.enum.screenshot, stepId);
     }
+    if (gateStep) finalStep = gateStep;
   }
   gateOpen = true;
   if (announce) send({ t: "gate", gate: kind });
-  await onGate(kind);
+  await onGate(kind, p ? handOver(kind, p.snapshot, p.scan) : undefined);
 }
 
 // ── B5.6 evidence (docs/03 §5): masked screenshots at 3 moments, uploaded and dropped ───────────────────────
@@ -444,8 +554,9 @@ const FILL_OPS = new Set<string>([zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.e
 const FINAL = new Set<GateKind>([zGateKind.enum.SUBMIT, zGateKind.enum.DSC, zGateKind.enum.EVC]);
 const zMaskReply = z.object({ ok: z.boolean() });
 
-/** Last snapshot sent to the server: the mask covers its fields, checked against the page's epoch. */
-let page: { tabId: number; snapshot: Snapshot; epoch: number } | undefined;
+/** Last snapshot sent to the server (all frames merged) with its frame parts and gate scan: acts are routed and
+ * guarded by it, the mask covers its fields, checked against the page's epoch. */
+let page: { tabId: number; snapshot: Snapshot; epoch: number; parts: Part[]; scan: GateScan } | undefined;
 let lastStep: string | undefined;
 let dirty = false;
 let fillStep: string | undefined;
@@ -522,7 +633,9 @@ async function capture(runId: string, kind: z.infer<typeof zEvidenceKind>, stepI
   // Value fields, and every element whose text the snapshot did not keep (docs/03 V2: not a label and not yet static
   // text, so it may be a client value the portal echoes, like a name on a review page). What the server may not
   // read, the screenshot does not show.
-  const ids = p.snapshot.els.filter((e) => e.secret || FIELD_ROLES.has(e.role) || e.label === undefined).map((e) => e.id);
+  // Top frame ids only: the page mask covers every iframe whole (child frames are not masked one by one).
+  const top = p.parts.find((x) => x.frameId === 0)?.count ?? 0;
+  const ids = p.snapshot.els.filter((e) => e.id < top && (e.secret || FIELD_ROLES.has(e.role) || e.label === undefined)).map((e) => e.id);
   let png = "";
   let masked = false;
   let refused = false;
@@ -561,12 +674,16 @@ async function capture(runId: string, kind: z.infer<typeof zEvidenceKind>, stepI
 }
 
 
+/** Optional extra on a server `gate` frame: the recipe gate step it opens (CONTRACT.md "Evidence"). */
+const zGateExtra = z.object({ step_id: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/).optional() });
+
 let doQueue: Promise<void> = Promise.resolve();
 setFrameHandler((msg, raw) => {
   if (msg.t === "gate") {
     // Queued behind the act in flight, so a final-submit gate is captured (moment 2) before it opens.
     const { run_id, gate } = msg;
-    doQueue = doQueue.then(() => openGate(run_id, [gate], lastStep, false)).catch(() => undefined).then(syncEvidence);
+    const step = zGateExtra.safeParse(raw).data?.step_id;
+    doQueue = doQueue.then(() => openGate(run_id, [gate], step ?? lastStep, false, step)).catch(() => undefined).then(syncEvidence);
     return;
   }
   if (msg.t !== "do") return;
@@ -599,19 +716,25 @@ async function loadRunSheet(runId: string): Promise<Sheet | null> {
   return sheet;
 }
 
-const SHEET_ROLES = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file"]);
-const normLabel = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+const SHEET_ROLES = ["textbox", "combobox", "checkbox", "radio", "file"] as const;
 
-/** Sheet row label == field label (case- and space-insensitive, exact) -> that field's state. No values. */
+/**
+ * The page field of a sheet row, matched like the resolver's T2 rule tier (`ruleMatch`: exact label, then fuzzy
+ * label, then near text) on the row's fieldmap role and label. A row without a role (older server) is tried on
+ * every field role and counts only when exactly one role finds it.
+ */
+function sheetField(snap: Snapshot, f: Sheet["fields"][number]): SnapEl | undefined {
+  const hits = (f.role ? [f.role] : SHEET_ROLES)
+    .map((role) => ruleMatch({ id: "sheet", intent: "sheet", page: snap.page_sig, target: { role, label: [f.label] } }, snap).el)
+    .filter((e): e is SnapEl => e !== undefined);
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/** Sheet row -> state of its field on this page (resolver T2 match). No values. */
 async function writeSheetState(runId: string, sheet: Sheet, snap: Snapshot): Promise<void> {
-  const byLabel = new Map<string, FieldState>();
-  for (const e of snap.els) {
-    const key = e.label === undefined ? "" : normLabel(e.label);
-    if (key && e.state && SHEET_ROLES.has(e.role) && !byLabel.has(key)) byLabel.set(key, e.state);
-  }
   const state: SheetState = {};
   for (const f of sheet.fields) {
-    const st = byLabel.get(normLabel(f.label));
+    const st = sheetField(snap, f)?.state;
     if (st) state[f.bind] = st;
   }
   if ((await getSession()).runId === runId) await chrome.storage.session.set({ [SHEET_STATE_KEY]: state });
@@ -651,8 +774,9 @@ const zRecordEvents = z.object({ type: z.literal("record_events"), events: z.arr
 /** (Re)start the page recorder on the Teach tab. False when the tab is gone, not allowlisted or does not answer. */
 async function recordStart(t: Teach): Promise<boolean> {
   const tab = await chrome.tabs.get(t.tabId).catch(() => null);
-  if (!isAllowedUrl(tab?.url, await loadAllowlist())) return false;
-  await inject(t.tabId);
+  const hosts = await loadAllowlist();
+  if (!isAllowedUrl(tab?.url, hosts)) return false;
+  await inject(t.tabId, hosts);
   // shortcut: record_start sends an empty static set (the worker has none outside a run), so traces keep labels but no free text or shown options — upgrade: the binds route also returns static sets per page_sig
   const msg = { type: "record_start", salt: t.binds.salt, binds: t.binds.binds, staticSet: [] };
   try {
@@ -680,14 +804,27 @@ async function startTeach(sessionId: string): Promise<AppReply> {
     keepAlive: setInterval(() => void chrome.runtime.getPlatformInfo(), KEEPALIVE_MS),
   };
   teach = t;
-  if (await recordStart(t)) return { ok: true };
+  if (await recordStart(t)) {
+    await showTeach(t);
+    return { ok: true };
+  }
   endTeach(t);
   return { ok: false, error: "no_page" };
 }
 
+/** Side panel "Teach" section: recording state and event count only (storage.session, no event content). */
+function showTeach(t: Teach): Promise<void> {
+  if (teach !== t) return Promise.resolve();
+  const view: TeachView = { state: t.stopping ? "stopping" : "recording", events: t.events.length };
+  return chrome.storage.session.set({ [TEACH_KEY]: view }).catch(() => undefined);
+}
+
 function endTeach(t: Teach): void {
   clearInterval(t.keepAlive);
-  if (teach === t) teach = undefined;
+  if (teach === t) {
+    teach = undefined;
+    void chrome.storage.session.remove(TEACH_KEY);
+  }
   t.binds = { salt: "", binds: [] };
   t.events = [];
 }
@@ -697,6 +834,7 @@ async function stopTeach(sessionId?: string): Promise<AppReply> {
   const t = teach;
   if (!t || t.stopping || (sessionId !== undefined && t.sessionId !== sessionId)) return { ok: false, error: "failed" };
   t.stopping = true;
+  await showTeach(t);
   let tail: TraceEvent[] = [];
   try {
     const r = zRecordStop.safeParse(await chrome.tabs.sendMessage(t.tabId, { type: "record_stop" }, { frameId: 0 }));
@@ -723,6 +861,7 @@ function onRecordEvents(raw: unknown, sender: chrome.runtime.MessageSender): boo
   if (!msg.success) return false;
   // shortcut: events past TRACE_MAX (5000, the zTrace cap) are dropped — upgrade: stop the recording and tell the user at the cap
   t.events.push(...msg.data.events.slice(0, Math.max(0, TRACE_MAX - t.events.length)));
+  void showTeach(t);
   void getSession().then((s) => (s.device && !idleExpired(s) ? setSession({ lastActivity: Date.now() }) : undefined));
   return false;
 }

@@ -5,14 +5,15 @@
 // shortcut: no computed-style hidden check (the extension passes one); the simulator CSS hides nothing — upgrade: run the extension's isHidden in a real browser
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { zFieldmap, zGates, zRecipe } from "@orchesh/shared";
+import { EXTRA_FIELD_KEYS, parseWhen, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
 import { checkExpect, ruleMatch } from "@orchesh/resolver";
 import { fromDom, snapshot, type DomLike, type Snapshot } from "@orchesh/snapshot";
 import { simClient } from "./clients.ts";
-import { PART_A, SIM, TABS, promoterRows, type Field } from "./pages.ts";
+import { PART_A, SIM, TABS, promoterRow, type Field } from "./pages.ts";
 
 const BASE = `http://localhost:${process.env.SIM_PORT ?? 4000}`;
-const client = simClient("canary1")!;
+// canary3 (a partnership) has 3 promoter rows, so every promoter page state is walked with valid values.
+const client = simClient("canary3")!;
 let cookie = "";
 
 /** One request, redirects not followed. Returns the redirect target or the page HTML. */
@@ -23,20 +24,24 @@ async function hit(path: string, body?: URLSearchParams | FormData): Promise<{ g
   return { go: res.headers.get("location") ?? undefined, html: await res.text() };
 }
 
-interface Page { path: string; sig: string; snap: Snapshot; bare: Snapshot }
+interface Page { path: string; sig: string; snap: Snapshot; bare: Snapshot; states: { snap: Snapshot; bare: Snapshot }[] }
 const pages: Page[] = [];
 const problems: string[] = [];
 
-/** Snapshots one page state. `snap` is taken again with every text hash as static, so links and text show their labels. */
-function see(path: string, html: string, state = ""): string {
+/**
+ * Snapshots one page state. `snap` is taken again with every text hash as static, so links and text show their labels.
+ * `key` names the page state group when one URL has two signatures (promoters with and without saved rows).
+ */
+function see(path: string, html: string, state = "", key = path): string {
   const body = new JSDOM(html).window.document.body as unknown as DomLike;
   const url = BASE + path;
   const bare = snapshot(fromDom(body), { url }).snapshot;
   const all = new Set(bare.text_hashes);
   const snap = snapshot(fromDom(body), { url, staticSet: () => all }).snapshot;
-  const first = pages.find((p) => p.path === path);
-  if (!first) pages.push({ path, sig: snap.page_sig, snap, bare });
-  else if (first.sig !== snap.page_sig) problems.push(`${path}: signature changes with page state (${state}): ${first.sig} -> ${snap.page_sig}`);
+  const first = pages.find((p) => p.path === key);
+  if (!first) pages.push({ path: key, sig: snap.page_sig, snap, bare, states: [{ snap, bare }] });
+  else if (first.sig !== snap.page_sig) problems.push(`${key}: signature changes with page state (${state}): ${first.sig} -> ${snap.page_sig}`);
+  else first.states.push({ snap, bare });
   return snap.page_sig;
 }
 
@@ -110,21 +115,40 @@ for (const t of TABS) {
   await get(path);
   see(path, (await hit(path, form({ action: "save" }))).html, "field errors");
   if (t.id === "promoters") {
-    await post(path, form({ action: "add" }));
-    const two = see(`${path} (2 rows)`, (await hit(path)).html);
-    if (two === pages.find((p) => p.path === path)!.sig) problems.push(`${path}: 2 promoter rows keep the 1-row signature (README says they differ)`);
-    await post(path, form({ action: "del_2" }));
+    // Entry form + list of saved rows (the portal's shape): no saved row = one signature, 1..n saved rows = another.
+    const saved = `${path} (saved rows)`;
+    await post(path, fill(promoterRow(1), { action: "add" }));
+    const one = see(path, (await hit(path)).html, "1 saved row", saved);
+    if (one === pages.find((p) => p.path === path)!.sig) problems.push(`${path}: saved rows keep the no-row signature (README says they differ)`);
+    see(path, (await hit(path, form({ action: "add" }))).html, "row 2 field errors", saved);
+    await post(path, fill(promoterRow(2), { action: "add" }));
+    see(path, (await hit(path)).html, "2 saved rows", saved);
+    await post(path, form({ action: "edit_1" }));
+    see(path, (await hit(path)).html, "editing row 1", saved);
+    await post(path, fill(promoterRow(1), { action: "add" })); // row 1 saved again; the form opens a new row 3
+    await post(path, fill(promoterRow(3), { action: "save" }));
+    continue;
   }
-  const fields = t.id === "promoters" ? promoterRows(1).flat() : t.fields;
-  await post(path, fill(fields, { action: "save", ...(t.id === "goods" ? { hsn: "1001" } : {}) }));
+  await post(path, fill(t.fields, { action: "save" }));
 }
-for (const t of TABS) await get(`/registration/partB/${t.id}`, "saved and filled");
+for (const t of TABS) {
+  const path = `/registration/partB/${t.id}`;
+  if (t.id === "promoters") see(path, (await hit(path)).html, "saved and filled", `${path} (saved rows)`);
+  else await get(path, "saved and filled");
+}
 
 await get("/registration/review");
 await get("/registration/submit");
+see("/registration/submit", (await hit("/registration/submit", form({ via: "EVC" }))).html, "declaration not ticked");
+await post("/registration/submit", form({ declaration: "on", via: "EVC" }));
 await get("/registration/submit/dsc");
 await get("/registration/submit/evc");
 await post("/registration/submit/evc", form({ evc: SIM.otp }));
+await get("/registration/aadhaar");
+await post("/registration/aadhaar", form({ aadhaar_otp: SIM.otp }));
+await get("/registration/gsk");
+see("/registration/gsk", (await hit("/registration/gsk", form({}))).html, "field errors");
+await post("/registration/gsk", form({ gsk_centre: "GSK 1 - Synthetic Centre North", gsk_slot: "Morning (10:00 to 13:00)" }));
 await get("/registration/ack");
 
 for (const p of pages) console.log(`${p.sig}  ${p.path}`);
@@ -150,10 +174,12 @@ for (const s of recipe.steps) {
     else if (!ruleMatch(s, p.bare).el) notes.push(`step ${s.id}: ${s.target.role} target on ${p.path} gets its label only from the static text set (V2/V7)`);
   }
   if (s.expect?.visible_label !== undefined) {
-    const c = checkExpect({ ...s, expect: { visible_label: s.expect.visible_label } }, p.snap, undefined);
-    if (!c.ok) problems.push(`step ${s.id}: ${c.detail} on ${p.path}`);
-    else if (!checkExpect({ ...s, expect: { visible_label: s.expect.visible_label } }, p.bare, undefined).ok)
-      notes.push(`step ${s.id}: expect.visible_label on ${p.path} is seen only through the static text set (V2/V7)`);
+    // The label is checked where the step leads (Add New: the next promoter row's heading), in any state of that page.
+    const at = (next !== undefined && bySig.get(next)) || p;
+    const shown = (x: Snapshot) => checkExpect({ ...s, expect: { visible_label: s.expect!.visible_label } }, x, undefined).ok;
+    const state = at.states.find((x) => shown(x.snap));
+    if (!state) problems.push(`step ${s.id}: "${s.expect.visible_label}" not visible on ${at.path}`);
+    else if (!shown(state.bare)) notes.push(`step ${s.id}: expect.visible_label on ${at.path} is seen only through the static text set (V2/V7)`);
   }
 }
 for (const g of gates) {
@@ -164,6 +190,10 @@ for (const [bind, f] of Object.entries(fieldmap)) {
   if (!pages.some((p) => p.snap.els.some((e) => e.role === f.role && e.label === f.label)))
     problems.push(`fieldmap ${bind}: no ${f.role} "${f.label}" on any page`);
 }
+// Every bind (fieldmap and `when`) is a client profile key (business keys + packages/shared client-fields.ts).
+const keys = new Set<string>([...Object.keys(client), ...EXTRA_FIELD_KEYS]);
+for (const bind of [...Object.keys(fieldmap), ...(recipe.branches ?? []).flatMap((b) => parseWhen(b.when).map((c) => c.bind))])
+  if (!keys.has(bind.replace(/^client\./, ""))) problems.push(`bind ${bind}: no client profile key`);
 
 for (const n of notes) console.log(`note: ${n}`);
 for (const x of problems) console.error(`MISMATCH: ${x}`);

@@ -3,6 +3,7 @@
  * None of these are real. They pass format checks (PAN shape, GSTIN checksum, Aadhaar Verhoeff)
  * so validators accept them. Any of them appearing in an AI request, log or blob is a leak.
  */
+import { EXTRA_FIELDS, EXTRA_FIELD_KEYS, GENDERS, PROMOTER_SLOTS, type ExtraFieldKey } from "./client-fields.ts";
 import { gstinCheckChar } from "./validators.ts";
 
 export const CANARY = {
@@ -51,8 +52,11 @@ export const CANARY = {
 
 export type CanaryId = keyof typeof CANARY;
 
-/** Profile shape of one synthetic client. Keys are bind names without the `client.` prefix. */
-export interface CanaryClient {
+/**
+ * Profile shape of one synthetic client. Keys are bind names without the `client.` prefix. The 14 business keys
+ * are always set; the extra keys (client-fields.ts) are set where they apply (promoter 2 and 3, DIN for directors).
+ */
+export interface CanaryClient extends Partial<Record<ExtraFieldKey, string>> {
   ref: string;
   legal_name: string;
   trade_name: string;
@@ -79,9 +83,81 @@ const CITY = [
 ] as const;
 const CONSTITUTION = ["Proprietorship", "Private Limited Company", "Partnership", "Proprietorship", "Private Limited Company"];
 
+// ── Registration details, promoters and signatory (extra profile keys, client-fields.ts) ──
+// Synthetic only. Person values follow the business pattern: ZZXP PAN, 9999 Aadhaar / mobile ranges,
+// example.invalid email, CANARY names. Every personal one joins CANARY_VALUES below.
+
+const COMPANY = new Set(["Private Limited Company", "Public Limited Company", "Limited Liability Partnership"]);
+const PEOPLE: Record<string, number> = { Proprietorship: 1, Partnership: 3, "Limited Liability Partnership": 2, "Private Limited Company": 2 };
+const DESIGNATION: Record<string, string> = {
+  Proprietorship: "Proprietor", Partnership: "Partner", "Limited Liability Partnership": "Designated Partner", "Private Limited Company": "Director",
+};
+const POSSESSION = ["Own", "Rented", "Leased"] as const;
+const ACTIVITY = ["Office / Sale Office", "Retail Business", "Wholesale Business", "Supplier of Services", "Factory / Manufacturing"];
+const BANK_PROOF = ["Cancelled Cheque", "Bank Statement", "Bank Passbook (first page)"];
+const HSN = ["8471", "6109", "3004", "9403", "8517"];
+const SLOT_LETTER = ["A", "B", "C"];
+
+/** Adds the extra profile keys of client `i` (1..20) to its business keys. */
+function withPeople(i: number, c: CanaryClient): CanaryClient {
+  const count = PEOPLE[c.constitution] ?? 1;
+  const n3 = String(i).padStart(3, "0");
+  const out: CanaryClient = {
+    ...c,
+    applicant_type: "Taxpayer",
+    promoter_count: String(count),
+    "business.composition": c.constitution === "Proprietorship" ? "Yes" : "No",
+    "business.commencement": `2024-${String((i % 9) + 1).padStart(2, "0")}-01`,
+    "business.liability_date": `2024-${String((i % 9) + 1).padStart(2, "0")}-15`,
+    "business.reason": i % 2 ? "Voluntary Basis" : "Crossing the Threshold",
+    "place.possession": POSSESSION[i % 3]!,
+    "place.proof_type": POSSESSION[i % 3] === "Own" ? "Electricity Bill" : "Rent / Lease Agreement",
+    "place.activity": ACTIVITY[i % ACTIVITY.length]!,
+    "bank.type": "Current",
+    "bank.proof_type": BANK_PROOF[i % 3]!,
+    "goods.hsn": HSN[i % HSN.length]!,
+  };
+  for (let k = 1; k <= Math.min(count, PROMOTER_SLOTS); k++) {
+    const L = SLOT_LETTER[k - 1]!;
+    // A proprietor is the business: same PAN, Aadhaar, mobile and email.
+    const own = count === 1;
+    const p = {
+      first_name: `CANARYFIRST${i}${L}`,
+      last_name: `CANARYLAST${i}${L}`,
+      father_first_name: `CANARYFATHER${i}${L}`,
+      dob: `19${60 + (i % 30)}-${String(k).padStart(2, "0")}-${String(10 + (i % 18)).padStart(2, "0")}`,
+      gender: GENDERS[(i + k) % GENDERS.length]!,
+      designation: k === 1 && c.constitution === "Partnership" ? "Managing Partner" : DESIGNATION[c.constitution] ?? "Proprietor",
+      ...(COMPANY.has(c.constitution) ? { din: `99${n3}${k}00` } : {}),
+      pan: own ? c.pan : `ZZXP${L}${String(i).padStart(4, "0")}Z`,
+      aadhaar: own ? c.aadhaar : `99991${n3}${k}000`,
+      mobile: own ? c.mobile : `99998${n3}${k}0`,
+      email: own ? c.email : `canary${i}.p${k}@example.invalid`,
+      "address.line1": `${i}${L} Canary Residency`,
+      "address.city": c["address.city"],
+      "address.state": c["address.state"],
+      "address.pin": c["address.pin"],
+    };
+    for (const [key, v] of Object.entries(p)) out[`promoter${k}.${key}` as ExtraFieldKey] = v;
+    if (k === 1) {
+      // The authorized signatory is promoter 1 (the proprietor, managing partner or first director).
+      for (const key of ["first_name", "last_name", "father_first_name", "dob", "gender", "designation", "pan", "aadhaar", "mobile", "email"] as const)
+        out[`signatory.${key}`] = p[key];
+      out["signatory.full_name"] = `${p.first_name} ${p.last_name}`;
+      out["signatory.proof_type"] = COMPANY.has(c.constitution) ? "Copy of resolution passed by BoD / Managing Committee" : "Letter of Authorisation";
+    }
+  }
+  return out;
+}
+
+/** Extra keys that hold personal data (client-fields.ts `pii`): the leak scanner looks for their values. */
+const personalValues = (c: CanaryClient) =>
+  EXTRA_FIELD_KEYS.filter((k) => /^(promoter\d|signatory)\./.test(k) && !/\.(gender|designation|proof_type|address\.(city|state|pin))$/.test(k))
+    .flatMap((k) => (c[k] === undefined ? [] : [c[k]!]));
+
 export const CANARY_CLIENTS: CanaryClient[] = ([1, 2, 3, 4, 5] as const).map((i) => {
   const [city, state, pin] = CITY[i - 1]!;
-  return {
+  return withPeople(i, {
     ref: `canary${i}`,
     legal_name: CANARY[`CANARY_NAME_${i}`],
     trade_name: CANARY[`CANARY_NAME_${i}`],
@@ -97,8 +173,14 @@ export const CANARY_CLIENTS: CanaryClient[] = ([1, 2, 3, 4, 5] as const).map((i)
     "address.pin": pin,
     "bank.account": CANARY[`CANARY_ACCOUNT_${i}`],
     "bank.ifsc": `ZZZZ000000${i}`,
-  };
+  });
 });
+
+/** Business keys kept as plain values (not personal data). Every other business key goes to the vault. */
+const PLAIN_BASE = new Set<string>(["constitution", "address.city", "address.state", "address.pin", "bank.ifsc"]);
+/** true = the profile key's value is not personal data and is stored as client_fields.plain_value (seed, reseed). */
+export const isPlainField = (key: string) =>
+  PLAIN_BASE.has(key) || (Object.hasOwn(EXTRA_FIELDS, key) && !EXTRA_FIELDS[key as ExtraFieldKey].pii);
 
 /** Every canary string — the leak scanner searches for these. */
 export const CANARY_VALUES: readonly string[] = Object.values(CANARY);
@@ -136,7 +218,7 @@ export const CANARY_SIM_CLIENTS: CanaryClient[] = SIM_ROWS.map(([word, constitut
   const pan = `ZZX${entity}Q${n}Z`;
   const first14 = `${code}${pan}1Z`;
   const name = `CANARY ${word} ${suffix}`;
-  return {
+  return withPeople(i, {
     ref: `canary${i}`,
     legal_name: name,
     trade_name: name,
@@ -152,9 +234,11 @@ export const CANARY_SIM_CLIENTS: CanaryClient[] = SIM_ROWS.map(([word, constitut
     "address.pin": pin,
     "bank.account": `9999000000${n}`,
     "bank.ifsc": `ZZZZ0${String(i).padStart(6, "0")}`,
-  };
+  });
 });
 
 // The leak scanner (packages/ai-proxy scan.ts) reads CANARY_VALUES, so the values of clients 6–20 join it here.
 (CANARY_VALUES as string[]).push(...CANARY_SIM_CLIENTS.flatMap((c) =>
   [c.legal_name, c.pan, c.gstin, c.aadhaar, c.mobile, c.email, c["address.line1"], c["bank.account"]]));
+// Person values of all 20 clients (names, DOB, DIN, person PAN / Aadhaar / mobile / email, residence).
+(CANARY_VALUES as string[]).push(...new Set([...CANARY_CLIENTS, ...CANARY_SIM_CLIENTS].flatMap(personalValues).filter((v) => !CANARY_VALUES.includes(v))));
