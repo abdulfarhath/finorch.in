@@ -1,4 +1,4 @@
-# Extension ↔ server contract (B5.2–B5.6)
+# Extension ↔ server contract (B5.2–B5.8)
 
 The server side (B3.3 devices, B4.2 gateway) must match this. All routes are on APP_ORIGIN.
 Check `Origin == EXTENSION_ORIGIN` on every route and on the WebSocket upgrade. The extension sends no cookies.
@@ -12,6 +12,10 @@ Check `Origin == EXTENSION_ORIGIN` on every route and on the WebSocket upgrade. 
 | `POST /api/extension/runs/:runId/token` | Bearer | — | 200 `{ jwt }` (short-lived; run_id, extension_sessions id, account); 401 → device dropped; 403/404/409/410 → run not active, extension forgets it; other → retry with backoff |
 | `GET /api/extension/runs/:runId/files/:docKey` | Bearer | `docKey` = the act's `file` (`docs.<key>`) | 200 body = file bytes, `Content-Type` one of `application/pdf`, `image/jpeg`, `image/png`, `application/json`, `application/xml`, `text/xml`, `application/zip`; ≤ 10 MB. Only for the active run of this device, only a file the run's step names. Any other answer → `file_unavailable`. Never cached (`Cache-Control: no-store`). |
 | `POST /api/extension/runs/:runId/evidence` (B4.5) | Bearer | Body = PNG bytes (`Content-Type: image/png`, ≤ 16 MB); headers `x-evidence-kind` (one of `evidenceKind` in `@orchesh/shared`: the extension sends `screenshot` or `receipt`) and optional `x-step-id` (`/^[a-zA-Z0-9_.-]{1,64}$/`, the recipe step) | 201. Only for the active run of this device. Server stores it in the BlobStore and writes one `evidence` row (`masked = true`, sha256). The extension sends each image once and does not retry or keep it. |
+| `GET /api/extension/runs/:runId/sheet` (B5.7) | Bearer | — | 200 `{ mode, fields: [{ bind, label, section, valid }] }` strict rows, no values; panel shows it only when `mode === "prepare_check"`; `no-store` |
+| `POST /api/extension/runs/:runId/sheet/copy` (B5.7) | Bearer, JSON | `{ bind }` | 200 `{ value }` (≤ 4096, `no-store`) only in prepare_check for a valid sheet row; one audit row per copy, never the value; 401 → device dropped |
+| `GET /api/extension/teach/:sessionId/binds` (B5.8) | Bearer | — | 200 `{ salt: 16–64 lowercase hex, binds: [{ bind, hash }] }` (≤ 1000; `hash` = 16-hex fnv64, see "Teach recorder"); only for an open Teach session of this account; `no-store`. Any other answer → Teach does not start (`failed`). |
+| `POST /api/extension/teach/:sessionId/trace` (B5.8) | Bearer, JSON | `{ events }` = `zTrace` (`@orchesh/shared`, 1–5000 events) | 2xx accepted. Validate with `zTrace`. Sent once, at Teach stop; no retry. |
 | `POST /api/extension/logout` | Bearer | `{ reason: "unpair" \| "idle" }` | Sets `extension_sessions.status` = `revoked` (unpair) / `expired` (idle). Best effort. |
 
 Pairing page `/settings/devices/pair` shows the 8-character code. Revoke → close open sockets with 4003, 401 on later HTTP calls.
@@ -34,7 +38,9 @@ Pairing page `/settings/devices/pair` shows the 8-character code. Revoke → clo
 
 ## Run start
 
-The app page calls `chrome.runtime.sendMessage(<extension id>, { t: "run", run_id: <uuid> })` (`externally_connectable`, sender origin checked). Reply `{ ok: true }` or `{ ok: false, error: "not_paired" }`.
+The app page calls `chrome.runtime.sendMessage(<extension id>, { t: "run", run_id: <uuid> })` (`externally_connectable`, sender origin checked). Reply `{ ok: true }` or `{ ok: false, error: "not_paired" | "busy" }` (`busy` = a Teach session is recording).
+
+The same path takes `{ t: "teach", session_id: <uuid> }` and `{ t: "teach_stop", session_id: <uuid> }` (B5.8, see "Teach recorder").
 
 ## Worker ↔ content script (snapshot)
 
@@ -121,3 +127,23 @@ The receipt PDF (docs/03 §5) is not part of this route's PNG upload.
 
 `captureVisibleTab` needs `activeTab` or `<all_urls>`; per-host grants are not enough. The manifest adds `activeTab` (no install warning).
 It is in force only after the user clicks the toolbar icon on the run tab, and only until that tab goes to another origin. Without it the capture fails, and that moment has no evidence.
+
+## Prepare + check (B5.7, R11)
+
+The worker learns the run mode from `GET /runs/:runId/sheet` once per run start / wake (cached in memory and in storage.session `runSheet`: labels and bind names only).
+
+- **R11 backstop.** While the run is `prepare_check`, the worker refuses every `do` except `WAIT` with `result.failure = "invalid_act"` (the server is the first line; this is the second). When the mode cannot be learned (sheet route failed), it fails closed the same way and retries the fetch on the next `do`.
+- storage.session `sheetState`: `{ [bind]: FieldState }`, written by the worker after each snapshot of a prepare_check run; a missing bind shows "Not on this page". A sheet row matches the first snapshot element of a field role (`textbox`, `combobox`, `checkbox`, `radio`, `file`) whose label equals the row `label` (case- and space-insensitive, exact). No values. Removed on run end, run switch, Stop and logout.
+
+## Teach recorder (B5.8, docs/05 §2)
+
+| Step | Who | What |
+|---|---|---|
+| Start | App → worker | `{ t: "teach", session_id }`. Reply `{ ok: true }` or `{ ok: false, error }`: `not_paired`; `busy` (a run is active, or another session is recording); `no_page` (no allowlisted tab, or its recorder did not answer); `failed` (binds route failed). The same session again → `{ ok: true }`. |
+| Tab | Worker | The allowlisted tab used last (the active one). A run and a Teach session never overlap: `run` is refused with `busy` while recording, the executor never acts on the Teach tab. |
+| Binds | Worker → app | `GET /teach/:sessionId/binds`. Salt and hashes stay in memory only (worker for the session, page recorder for the recording); never in storage. |
+| Record | Worker → page | `{ type: "record_start", salt, binds, staticSet: [], page_sig? }` → `{ ok: true }` or `{ ok: false, error: "bad_request" }`. Re-sent after each full page load of the Teach tab (a second `record_start` on a live page flushes what it has first). |
+| Events | Page → worker | `chrome.runtime.sendMessage({ type: "record_events", events: TraceEvent[] })` every 50 events and on `pagehide`. Accepted only from the Teach tab's top frame of this extension, validated with `zTraceEvent`; buffered in worker memory (cap 5000). Counts as user activity for the idle logout. |
+| Stop | App or side panel → worker | `{ t: "teach_stop", session_id }` (reply `{ ok: true }` after the upload, else `{ ok: false, error: "failed" }`), or the side panel's Stop while no run is active. The worker sends `{ type: "record_stop" }` → `{ ok: true, events }`, appends them, and POSTs `{ events }` (checked with `zTrace`) to `/teach/:sessionId/trace` once. Logout discards the recording. |
+
+**Bind hash.** `hash = fnv64(salt + v)` where `v` = the profile value lower-cased, whitespace runs collapsed to one space, trimmed (= `bindHash(salt, value)` in `src/page/recorder.ts`, `textHash` from `@orchesh/snapshot`). The server makes a fresh random salt per session. Unsalted hashes of short values (PAN) could be brute-forced; the salt closes that. The page hashes each typed value, compares, and drops it; only the matching bind name (or `bind: null, unmatched: true`) leaves the page.

@@ -1,12 +1,36 @@
 // Service worker. All run state lives on the server (docs/11 §2); the worker may sleep at any time.
 // Wakes (browser start, install, the 30 s tick alarm, side panel or app messages) re-check idle logout and
 // reconnect the active run.
-import { type Act, type GateKind, zAct, zActOp, zEvidenceKind, zGateKind } from "@orchesh/shared";
+import {
+  type Act,
+  type FieldState,
+  type GateKind,
+  type TraceEvent,
+  zAct,
+  zActOp,
+  zEvidenceKind,
+  zGateKind,
+  zTrace,
+  zTraceEvent,
+} from "@orchesh/shared";
 import { z } from "zod";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN } from "./config.ts";
 import { authFetch, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
-import { type PanelMessage, type PanelReply, zAppMessage, zPanelMessage } from "./messages.ts";
+import {
+  type AppReply,
+  type PanelMessage,
+  type PanelReply,
+  PREPARE_CHECK,
+  type Sheet,
+  type SheetState,
+  type TeachBinds,
+  zAppMessage,
+  zPanelMessage,
+  zSheet,
+  zTeachBinds,
+} from "./messages.ts";
+import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
 import type { Snapshot } from "@orchesh/snapshot";
 import { clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
@@ -66,6 +90,7 @@ async function wake(): Promise<void> {
   if (idleExpired(s)) return logout("idle");
   await ensureTick();
   await ensureConnected();
+  if (s.runId) void loadRunSheet(s.runId);
 }
 
 async function onPanel(msg: PanelMessage): Promise<PanelReply> {
@@ -101,6 +126,10 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
     return { ok: true };
   }
   if (msg.t === "stop") {
+    if (teach && !s.runId) {
+      await stopTeach(); // Stop during Teach: end the recording and upload the trace
+      return { ok: true };
+    }
     if (s.runId) await authFetch(`/api/extension/runs/${encodeURIComponent(s.runId)}/stop`, "POST");
     gateOpen = false;
     resetEvidence();
@@ -130,12 +159,14 @@ chrome.storage.session.onChanged.addListener((changes) => {
   allowlist = null;
   gateOpen = false;
   resetEvidence();
+  if (teach) endTeach(teach); // no token left to upload with: the recording is discarded
   void clearGate();
   void chrome.alarms.clear(TICK);
 });
 
-// Side panel only: content scripts (sender.tab set) and other pages are ignored.
+// Side panel, plus `record_events` from the Teach tab's content script; other pages are ignored.
 chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
+  if (sender.id === chrome.runtime.id && sender.tab) return onRecordEvents(raw, sender);
   if (sender.id !== chrome.runtime.id || sender.tab || !sender.url?.startsWith(chrome.runtime.getURL("sidepanel.html")))
     return false;
   const msg = zPanelMessage.safeParse(raw);
@@ -144,28 +175,38 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
   return true;
 });
 
-// The app page announces a run it started (externally_connectable, app origin only). Not user activity.
-chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply) => {
+// The app page announces a run it started, or starts / stops a Teach session (externally_connectable, app
+// origin only). Not user activity. A run and a Teach session never overlap.
+chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: AppReply) => void) => {
   if (sender.origin !== APP_ORIGIN) return false;
   const msg = zAppMessage.safeParse(raw);
   if (!msg.success) return false;
-  void (async () => {
+  const m = msg.data;
+  void (async (): Promise<AppReply> => {
     const s = await getSession();
     if (!s.device || idleExpired(s)) {
       if (s.device) await logout("idle");
-      return reply({ ok: false, error: "not_paired" });
+      return { ok: false, error: "not_paired" };
     }
     await ensureTick();
+    if (m.t === "teach") return startTeach(m.session_id);
+    if (m.t === "teach_stop") return stopTeach(m.session_id);
+    if (teach) return { ok: false, error: "busy" };
     resetEvidence();
-    await startRun(msg.data.run_id);
-    reply({ ok: true });
-  })();
+    await startRun(m.run_id);
+    void loadRunSheet(m.run_id);
+    return { ok: true };
+  })().then(reply);
   return true;
 });
 
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status !== "complete") return;
-  void loadAllowlist().then((hosts) => (isAllowedUrl(tab.url, hosts) ? inject(tabId) : undefined));
+  void loadAllowlist().then(async (hosts) => {
+    if (!isAllowedUrl(tab.url, hosts)) return;
+    await inject(tabId);
+    if (teach?.tabId === tabId && !teach.stopping) await recordStart(teach); // a full load ended the old recorder
+  });
 });
 
 // The user granted a host from the side panel: inject into its open tabs.
@@ -214,16 +255,20 @@ const zSnapshotReply = z.object({ ok: z.literal(true), snapshot: z.record(z.stri
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-// shortcut: run tab = the last tab used on an allowlisted host (kept in memory; a worker restart re-picks) — upgrade: the app sends the tab to use with the run, or the side panel pins it
-let runTabId: number | undefined;
-async function findRunTab(): Promise<number | undefined> {
+/** `prefer` when it is still an allowlisted tab, else the allowlisted tab used last (the active one). */
+async function pickTab(prefer: number | undefined): Promise<number | undefined> {
   const hosts = await loadAllowlist();
   if (hosts.length === 0) return undefined;
   const tabs = (await chrome.tabs.query({ url: hosts.map(originPattern) })).filter(
     (t) => t.id !== undefined && isAllowedUrl(t.url, hosts),
   );
-  const pick = tabs.find((t) => t.id === runTabId) ?? tabs.sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
-  runTabId = pick?.id;
+  return (tabs.find((t) => t.id === prefer) ?? tabs.sort((a, b) => b.lastAccessed - a.lastAccessed)[0])?.id;
+}
+
+// shortcut: run tab = the last tab used on an allowlisted host (kept in memory; a worker restart re-picks) — upgrade: the app sends the tab to use with the run, or the side panel pins it
+let runTabId: number | undefined;
+async function findRunTab(): Promise<number | undefined> {
+  runTabId = await pickTab(runTabId);
   return runTabId;
 }
 
@@ -291,10 +336,14 @@ async function snapshotTab(tabId: number, x: DoExtra | null): Promise<z.infer<ty
 /** Run one `do`, then send `result` and (unless no snapshot could be taken) a fresh `snapshot` with its epoch. */
 async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promise<void> {
   const act = zAct.safeParse(frame.act);
-  const tabId = await findRunTab();
+  let tabId = await findRunTab();
+  if (teach && teach.tabId === tabId) tabId = undefined; // never act on a tab that is being recorded
+  const sheet = await loadRunSheet(frame.run_id);
   let failure: ExecFailure | undefined;
   if (gateOpen || (await getGate()) !== undefined) failure = "gate"; // R1 (storage.session survives worker sleep): nothing runs while a gate is open; the human acts, then Continue
   else if (!act.success || !x) failure = "invalid_act";
+  // R11 backstop (the server is the first line): a prepare_check run only snapshots. Unknown mode fails closed.
+  else if ((sheet === null || sheet.mode === PREPARE_CHECK) && act.data.op !== zActOp.enum.WAIT) failure = "invalid_act";
   else if (tabId === undefined) failure = "no_page";
   else {
     lastStep = x.step_id ?? lastStep;
@@ -315,6 +364,7 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   send({ t: "snapshot", snapshot: snap.snapshot }, { epoch: snap.epoch });
   const shown = snap.snapshot as unknown as Snapshot;
   page = { tabId, snapshot: shown, epoch: snap.epoch };
+  if (sheet?.mode === PREPARE_CHECK) await writeSheetState(frame.run_id, sheet, shown);
   // B5.5: a gate on the fresh page hands control to the human (R1). The snapshot comes from our own content script.
   const gates = detectGates(shown);
   if (gates[0] && !gateOpen) await openGate(frame.run_id, gates.map((g) => g.kind), x?.step_id ?? lastStep, true);
@@ -434,3 +484,151 @@ setFrameHandler((msg, raw) => {
   const x = extra.success ? extra.data : null;
   doQueue = doQueue.then(() => runDo(msg, x, deadline)).catch(() => undefined);
 });
+
+// ── B5.7 Prepare + check (docs/01 §5, R11) ─────────────────────────────────────────────────────────────────
+// The run mode comes with the run's sheet (labels and bind names, no values), fetched once per run start / wake
+// and cached in memory + storage.session. After each snapshot of a prepare_check run the worker writes
+// `sheetState` = { [bind]: FieldState } for the side panel's ticks. Every path that ends or switches the run
+// (end, switch, Stop, logout) changes `runId` in storage.session, which clears both keys.
+const RUN_SHEET_KEY = "runSheet";
+const zRunSheet = z.object({ runId: z.string(), sheet: zSheet });
+let runSheet: z.infer<typeof zRunSheet> | undefined;
+
+/** The run's sheet (mode + rows), or null when it cannot be had now (refetched on the next call). */
+async function loadRunSheet(runId: string): Promise<Sheet | null> {
+  if (runSheet?.runId === runId) return runSheet.sheet;
+  const stored = zRunSheet.safeParse((await chrome.storage.session.get(RUN_SHEET_KEY))[RUN_SHEET_KEY]);
+  const cached = stored.success && stored.data.runId === runId ? stored.data.sheet : null;
+  const sheet = cached ?? (await fetchSheet(runId));
+  if (!sheet || (await getSession()).runId !== runId) return null;
+  runSheet = { runId, sheet };
+  if (!cached) await chrome.storage.session.set({ [RUN_SHEET_KEY]: runSheet });
+  return sheet;
+}
+
+const SHEET_ROLES = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file"]);
+const normLabel = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Sheet row label == field label (case- and space-insensitive, exact) -> that field's state. No values. */
+async function writeSheetState(runId: string, sheet: Sheet, snap: Snapshot): Promise<void> {
+  const byLabel = new Map<string, FieldState>();
+  for (const e of snap.els) {
+    const key = e.label === undefined ? "" : normLabel(e.label);
+    if (key && e.state && SHEET_ROLES.has(e.role) && !byLabel.has(key)) byLabel.set(key, e.state);
+  }
+  const state: SheetState = {};
+  for (const f of sheet.fields) {
+    const st = byLabel.get(normLabel(f.label));
+    if (st) state[f.bind] = st;
+  }
+  if ((await getSession()).runId === runId) await chrome.storage.session.set({ [SHEET_STATE_KEY]: state });
+}
+
+chrome.storage.session.onChanged.addListener((changes) => {
+  if (!changes.runId) return;
+  void chrome.storage.session.remove(SHEET_STATE_KEY);
+  if (runSheet?.runId === changes.runId.newValue) return; // already loaded for the new run
+  runSheet = undefined;
+  void chrome.storage.session.remove(RUN_SHEET_KEY);
+});
+
+// ── B5.8 Teach recorder (docs/05 §2, CONTRACT.md "Teach recorder") ─────────────────────────────────────────
+// One session at a time on one tab, never together with a run (the recorder's snapshots bump the executor's
+// epoch). The salt and bind hashes stay in memory for the session: here (record_start is re-sent after every
+// full page load of the Teach tab) and in the page's recorder; never in storage. Buffered events are value-free.
+// shortcut: Teach state is worker memory, kept alive by a 20 s extension API call; a worker crash loses the recording and the page keeps recording until reload — upgrade: keep the session id, tab and buffered events in storage.session and refetch the binds on wake
+const TRACE_MAX = 5000;
+const KEEPALIVE_MS = 20_000;
+
+interface Teach {
+  sessionId: string;
+  tabId: number;
+  binds: TeachBinds;
+  events: TraceEvent[];
+  stopping: boolean;
+  keepAlive: ReturnType<typeof setInterval>;
+}
+let teach: Teach | undefined;
+
+const zRecordOk = z.object({ ok: z.literal(true) });
+const zRecordStop = z.object({ ok: z.literal(true), events: z.array(zTraceEvent).max(TRACE_MAX) });
+const zRecordEvents = z.object({ type: z.literal("record_events"), events: z.array(zTraceEvent).max(TRACE_MAX) });
+
+/** (Re)start the page recorder on the Teach tab. False when the tab is gone, not allowlisted or does not answer. */
+async function recordStart(t: Teach): Promise<boolean> {
+  const tab = await chrome.tabs.get(t.tabId).catch(() => null);
+  if (!isAllowedUrl(tab?.url, await loadAllowlist())) return false;
+  await inject(t.tabId);
+  // shortcut: record_start sends an empty static set (the worker has none outside a run), so traces keep labels but no free text or shown options — upgrade: the binds route also returns static sets per page_sig
+  const msg = { type: "record_start", salt: t.binds.salt, binds: t.binds.binds, staticSet: [] };
+  try {
+    return zRecordOk.safeParse(await chrome.tabs.sendMessage(t.tabId, msg, { frameId: 0 })).success;
+  } catch {
+    return false;
+  }
+}
+
+async function startTeach(sessionId: string): Promise<AppReply> {
+  if (teach) return teach.sessionId === sessionId && !teach.stopping ? { ok: true } : { ok: false, error: "busy" };
+  if ((await getSession()).runId) return { ok: false, error: "busy" };
+  const tabId = await pickTab(undefined);
+  if (tabId === undefined) return { ok: false, error: "no_page" };
+  const res = await authFetch(`/api/extension/teach/${encodeURIComponent(sessionId)}/binds`);
+  const binds = res?.ok ? zTeachBinds.safeParse(await res.json().catch(() => null)) : null;
+  if (!binds?.success) return { ok: false, error: "failed" };
+  if (teach || (await getSession()).runId) return { ok: false, error: "busy" }; // a run or session began meanwhile
+  const t: Teach = {
+    sessionId,
+    tabId,
+    binds: binds.data,
+    events: [],
+    stopping: false,
+    keepAlive: setInterval(() => void chrome.runtime.getPlatformInfo(), KEEPALIVE_MS),
+  };
+  teach = t;
+  if (await recordStart(t)) return { ok: true };
+  endTeach(t);
+  return { ok: false, error: "no_page" };
+}
+
+function endTeach(t: Teach): void {
+  clearInterval(t.keepAlive);
+  if (teach === t) teach = undefined;
+  t.binds = { salt: "", binds: [] };
+  t.events = [];
+}
+
+/** Stop the page recorder, append its last events and upload the trace once. */
+async function stopTeach(sessionId?: string): Promise<AppReply> {
+  const t = teach;
+  if (!t || t.stopping || (sessionId !== undefined && t.sessionId !== sessionId)) return { ok: false, error: "failed" };
+  t.stopping = true;
+  let tail: TraceEvent[] = [];
+  try {
+    const r = zRecordStop.safeParse(await chrome.tabs.sendMessage(t.tabId, { type: "record_stop" }, { frameId: 0 }));
+    if (r.success) tail = r.data.events;
+  } catch {
+    // tab closed or loading: upload what was buffered
+  }
+  const trace = zTrace.safeParse({ events: [...t.events, ...tail].slice(0, TRACE_MAX) });
+  endTeach(t);
+  if (!trace.success) return { ok: false, error: "failed" };
+  // shortcut: one upload attempt; a failed POST loses the demonstration — upgrade: keep the trace in memory and retry with backoff until the app acknowledges
+  const res = await authFetch(`/api/extension/teach/${encodeURIComponent(t.sessionId)}/trace`, "POST", {
+    body: JSON.stringify(trace.data),
+    headers: { "content-type": "application/json" },
+  });
+  return res?.ok ? { ok: true } : { ok: false, error: "failed" };
+}
+
+/** `record_events` from the Teach tab's top frame: buffer them. Recording on the page counts as user activity. */
+function onRecordEvents(raw: unknown, sender: chrome.runtime.MessageSender): boolean {
+  const t = teach;
+  if (!t || sender.tab?.id !== t.tabId || sender.frameId !== 0) return false;
+  const msg = zRecordEvents.safeParse(raw);
+  if (!msg.success) return false;
+  // shortcut: events past TRACE_MAX (5000, the zTrace cap) are dropped — upgrade: stop the recording and tell the user at the cap
+  t.events.push(...msg.data.events.slice(0, Math.max(0, TRACE_MAX - t.events.length)));
+  void getSession().then((s) => (s.device && !idleExpired(s) ? setSession({ lastActivity: Date.now() }) : undefined));
+  return false;
+}

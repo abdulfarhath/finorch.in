@@ -1,6 +1,6 @@
 // zod schemas for every message that crosses a boundary into the extension (docs/11 T3).
 // Server frames use zExtMessage from @orchesh/shared; these are the extension's own messages and HTTP bodies.
-import { zFieldState } from "@orchesh/shared";
+import { zBinds, zFieldState } from "@orchesh/shared";
 import { z } from "zod";
 
 /** One-time pairing code: 8 letters or digits, typed by the user (normalised to upper case, no spaces or dashes). */
@@ -24,8 +24,20 @@ export type PairError = z.infer<typeof zPairError>;
 export const zPanelReply = z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ ok: z.literal(false), error: zPairError })]);
 export type PanelReply = z.infer<typeof zPanelReply>;
 
-// App page -> service worker (externally_connectable, sender origin = APP_ORIGIN): a run started for this account.
-export const zAppMessage = z.strictObject({ t: z.literal("run"), run_id: z.uuid() });
+// App page -> service worker (externally_connectable, sender origin = APP_ORIGIN): a run started for this account,
+// or a Teach session (B5.8) starts / stops on the active allowlisted tab.
+export const zAppMessage = z.discriminatedUnion("t", [
+  z.strictObject({ t: z.literal("run"), run_id: z.uuid() }),
+  z.strictObject({ t: z.literal("teach"), session_id: z.uuid() }),
+  z.strictObject({ t: z.literal("teach_stop"), session_id: z.uuid() }),
+]);
+/** Service worker -> app page. `busy` = a run and a Teach session cannot overlap; `no_page` = no allowlisted tab. */
+export type AppReply = { ok: true } | { ok: false; error: "not_paired" | "busy" | "no_page" | "failed" };
+
+/** `GET /api/extension/teach/:sessionId/binds`: per-session salt + bind hashes (hash = fnv64(salt + normalised value)). */
+export const zSalt = z.string().regex(/^[0-9a-f]{16,64}$/);
+export const zTeachBinds = z.object({ salt: zSalt, binds: zBinds });
+export type TeachBinds = z.infer<typeof zTeachBinds>;
 
 // HTTP response bodies from the app.
 export const zPairResponse = z.object({ deviceToken: z.string().min(32).max(512).regex(/^[\x21-\x7e]+$/) });

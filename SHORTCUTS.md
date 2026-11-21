@@ -62,3 +62,7 @@ data-loss handling, accessibility.
 | 40 | B3.3 | apps/web/src/lib/device.ts | No server-side idle expiry for device tokens (only the extension's 30 min drop, A-28) | Treat `last_seen` older than SESSION_IDLE_MINUTES as expired in `requireDevice` / `isDeviceActive` | medium |
 | 41 | B3.3 | apps/web/src/lib/device.ts | Revoke listeners are in-process only; a gateway in another process is not told | Postgres LISTEN/NOTIFY on revoke | low |
 | 42 | B6.1 | packages/db/src/skills.ts | A tx that rolls back after the blob puts leaves unreferenced blobs under its skill id | B9 job deletes blobs under `u/*/skills/<id>/` with no skills row | low |
+| 43 | B5.8 | apps/extension/src/background.ts | Teach state lives in worker memory (kept alive by a 20 s API call); a worker crash loses the recording | Keep session, tab and buffered events in storage.session; refetch binds on wake | medium |
+| 44 | B5.8 | apps/extension/src/background.ts | `record_start` sends an empty static set: traces keep labels but no free text or shown options | Binds route also returns static sets per page_sig | low |
+| 45 | B5.8 | apps/extension/src/background.ts | Trace uploaded once, no retry; a failed POST loses the demonstration | Keep in memory, retry with backoff | medium |
+| 46 | B5.8 | apps/extension/src/background.ts | Events past 5000 (`zTrace` cap) are dropped | Stop recording at the cap and tell the user | low |

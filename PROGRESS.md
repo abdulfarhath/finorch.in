@@ -42,8 +42,8 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [x] B5.4 Executor: CLICK, TYPE, SELECT, UPLOAD (file from server), SCROLL, WAIT; occlusion + freshness check; drops values after typing
 - [x] B5.5 Gate detector (login, captcha, OTP, Aadhaar, DSC, EVC, payment, submit) + side panel "Your turn" + Continue/Pause/Stop
 - [x] B5.6 Evidence capture masked by field role at the 3 moments (docs/03 §5)
-- [ ] B5.7 Prepare + check mode: field sheet with Copy buttons, state ticks
-- [ ] B5.8 Recorder for Teach: events + snapshots + local bind match; no values leave the page
+- [x] B5.7 Prepare + check mode: field sheet with Copy buttons, state ticks
+- [x] B5.8 Recorder for Teach: events + snapshots + local bind match; no values leave the page
 
 ## B6 — Skills and Teach (docs/05)
 - [x] B6.1 Skill files (recipe, fieldmap, gates), content hash, signature (KeyProvider), verify before each run

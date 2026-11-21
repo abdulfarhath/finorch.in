@@ -2,6 +2,7 @@
 // Reads the DOM; acts only on server `do` messages. Never logs or stores field values.
 import { onExecuteMessage } from "./page/execute.ts";
 import { onMaskMessage } from "./page/mask.ts";
+import { onRecorderMessage } from "./page/recorder.ts";
 import { onSnapshotMessage } from "./page/snapshot.ts";
 
 declare global {
@@ -16,6 +17,7 @@ if (!window.__orchesh) {
   chrome.runtime.onMessage.addListener(onSnapshotMessage);
   chrome.runtime.onMessage.addListener(onExecuteMessage);
   chrome.runtime.onMessage.addListener(onMaskMessage); // B5.6 evidence mask
+  chrome.runtime.onMessage.addListener(onRecorderMessage); // B5.8 Teach recorder
 }
 
 export {};

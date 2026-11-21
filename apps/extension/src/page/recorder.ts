@@ -1,79 +1,30 @@
 // B5.8 Teach recorder in the page (docs/05 §2). Records what the user does during a demonstration as
 // value-blind events: element ids in a fresh snapshot, bind names, never a typed value or its hash (R2, R3).
-// Local bind match: the server sends `{ bind, hash }` pairs at record start (hash = bindHash(profile value));
+// Local bind match: the server sends `{ bind, hash }` pairs at record start (hash = bindHash(salt, profile value));
 // a typed value is hashed here, compared, and dropped. Only the matching bind name leaves the page.
-import { type GateKind, zActOp, zFieldState, zGateKind } from "@orchesh/shared";
+import { type Binds, type GateKind, type TraceEvent, zActOp, zBinds, zGateKind, zTraceRole } from "@orchesh/shared";
 import { type Role, type Snapshot, textHash } from "@orchesh/snapshot";
 import { z } from "zod";
+import { zSalt } from "../messages.ts";
 import { detectGates } from "./gates.ts";
 import { refs, takeSnapshot, type SnapshotRequest } from "./snapshot.ts";
 
 const OP = zActOp.enum;
 const zHash = z.string().regex(/^[0-9a-f]{16}$/); // fnv64() output
-const zBindName = z.string().regex(/^[a-z_]+(\.[a-z0-9_]+)+$/); // same as zAct.bind
 
-/** Hash a value for the local bind match. The server hashes profile values the same way. */
-export const bindHash = (v: string) => textHash(v.toLowerCase());
+// The trace schema's roles (shared) must equal the snapshot's: this line fails to compile when they drift.
+void (zTraceRole.options satisfies readonly Role[]);
 
-const zRole = z.enum([
-  "textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link", "heading", "error", "text",
-] as const satisfies readonly Role[]);
-const zShortText = z.string().max(200);
-
-/** Value-blind snapshot as it travels in a trace. `text_hashes` is always empty: traces go to S3 and the AI. */
-const zTraceSnapshot = z.strictObject({
-  page_sig: zHash,
-  url_path: z.string().max(2048),
-  els: z
-    .array(
-      z.strictObject({
-        id: z.int().min(0),
-        role: zRole,
-        label: zShortText.optional(),
-        shape: z.strictObject({ len: z.int().min(0), digits: z.boolean() }).optional(),
-        state: zFieldState.optional(),
-        secret: z.literal(true).optional(),
-        opts: z.int().min(0).optional(),
-        options: z.array(zShortText).max(2000).optional(),
-        selected: zShortText.optional(),
-      }),
-    )
-    .max(5000),
-  text_hashes: z.array(zHash).max(0),
-});
-
-const base = { page_sig: zHash, snapshot: zTraceSnapshot };
-const target = z.int().min(0);
-/** TYPE and unmatched SELECT: one bind name, or `bind: null` + `unmatched: true` (side panel asks the user). */
-const bindMatch = { bind: zBindName.nullable().optional(), unmatched: z.literal(true).optional() };
-
-export const zTraceEvent = z
-  .discriminatedUnion("type", [
-    z.strictObject({ type: z.literal("NAVIGATE"), host: z.string().regex(/^[a-z0-9.-]{1,253}(:\d{1,5})?$/), ...base }),
-    z.strictObject({ type: z.literal(OP.CLICK), target, ...base }),
-    z.strictObject({ type: z.literal(OP.TYPE), target, ...bindMatch, ...base }),
-    z.strictObject({ type: z.literal(OP.SELECT), target, option: zShortText.optional(), ...bindMatch, ...base }),
-    z.strictObject({ type: z.literal(OP.UPLOAD), target, file_selected: z.literal(true), ...base }),
-    /** TR2: the user did a gate here; what happened inside it is not recorded. */
-    z.strictObject({ type: z.literal("GATE"), kind: zGateKind, ...base }),
-  ])
-  .refine((e) => {
-    if (e.type !== OP.TYPE && e.type !== OP.SELECT) return true;
-    if (e.type === OP.SELECT && e.option !== undefined) return e.bind === undefined && e.unmatched === undefined;
-    return typeof e.bind === "string" ? e.unmatched === undefined : e.bind === null && e.unmatched === true;
-  }, "bind xor unmatched (SELECT: option xor bind)");
-export type TraceEvent = z.infer<typeof zTraceEvent>;
-
-/** Upload body for `POST /api/extension/teach/:sessionId/trace`. */
-export const zTrace = z.strictObject({ events: z.array(zTraceEvent).min(1).max(5000) });
-export type Trace = z.infer<typeof zTrace>;
-
-export const zBinds = z.array(z.strictObject({ bind: zBindName, hash: zHash })).max(1000);
-export type Binds = z.infer<typeof zBinds>;
+/**
+ * Hash a value for the local bind match: fnv64(salt + value lower-cased, whitespace collapsed and trimmed).
+ * The server hashes profile values the same way. The salt stops brute-forcing short values (PAN) from the hash.
+ */
+export const bindHash = (salt: string, v: string) => textHash(salt + v.toLowerCase().replace(/\s+/g, " ").trim());
 
 export const zRecorderRequest = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("record_start"),
+    salt: zSalt,
     binds: zBinds,
     staticSet: z.array(zHash).max(20000),
     /** As in the snapshot request (A-27): the static set applies only to the page with this signature. */
@@ -88,6 +39,8 @@ export type RecordEventsMessage = { type: "record_events"; events: TraceEvent[] 
 const FLUSH_AT = 50;
 
 interface Rec {
+  /** Kept only in this content script's memory, for this recording. */
+  salt: string;
   byHash: Map<string, string[]>;
   snapReq: SnapshotRequest;
   events: TraceEvent[];
@@ -105,12 +58,17 @@ function push(e: TraceEvent): void {
   if (rec.events.length >= FLUSH_AT) flush();
 }
 
-function flush(): void {
-  if (!rec || rec.events.length === 0) return;
-  const msg: RecordEventsMessage = { type: "record_events", events: rec.events };
-  rec.events = [];
+function post(events: TraceEvent[]): void {
+  if (events.length === 0) return;
+  const msg: RecordEventsMessage = { type: "record_events", events };
   // shortcut: fire-and-forget; events are lost if the worker is not listening — upgrade: ack + resend from the buffer
   chrome.runtime.sendMessage(msg).catch(() => undefined);
+}
+
+function flush(): void {
+  if (!rec) return;
+  post(rec.events);
+  rec.events = [];
 }
 
 interface Captured {
@@ -164,8 +122,8 @@ function prepare(path: readonly EventTarget[]): (Captured & { id: number }) | un
 function matchBinds(values: readonly string[]): { bind: string } | { bind: null; unmatched: true } {
   const found = new Set<string>();
   for (const v of values) {
-    if (!v.trim()) continue;
-    for (const b of rec?.byHash.get(bindHash(v)) ?? []) found.add(b);
+    if (!rec || !v.trim()) continue;
+    for (const b of rec.byHash.get(bindHash(rec.salt, v)) ?? []) found.add(b);
   }
   // Two binds with the same value (e.g. client.name = director.name) are ambiguous: the user names it.
   const [one] = found;
@@ -221,11 +179,11 @@ function onFocusOut(e: FocusEvent): void {
 const onPageHide = () => flush();
 
 /** Starts recording on this page (replaces any recording in progress). Records the page as NAVIGATE. */
-export function startRecording(binds: Binds, staticSet: readonly string[], page_sig?: string): void {
-  if (rec) stopRecording();
+export function startRecording(salt: string, binds: Binds, staticSet: readonly string[], page_sig?: string): void {
+  if (rec) post(stopRecording()); // a second record_start (SPA load event): keep what was recorded so far
   const byHash = new Map<string, string[]>();
   for (const b of binds) byHash.set(b.hash, [...(byHash.get(b.hash) ?? []), b.bind]);
-  rec = { byHash, snapReq: { type: "snapshot", staticSet: [...staticSet], page_sig }, events: [], at: "" };
+  rec = { salt, byHash, snapReq: { type: "snapshot", staticSet: [...staticSet], page_sig }, events: [], at: "" };
   document.addEventListener("click", onClick, true);
   document.addEventListener("change", onChange, true);
   document.addEventListener("focusout", onFocusOut, true);
@@ -258,7 +216,7 @@ export function onRecorderMessage(
   const req = zRecorderRequest.safeParse(msg);
   if (!req.success) sendResponse({ ok: false, error: "bad_request" });
   else if (req.data.type === "record_start") {
-    startRecording(req.data.binds, req.data.staticSet, req.data.page_sig);
+    startRecording(req.data.salt, req.data.binds, req.data.staticSet, req.data.page_sig);
     sendResponse({ ok: true });
   } else sendResponse({ ok: true, events: stopRecording() });
   return false;

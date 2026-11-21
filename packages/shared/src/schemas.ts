@@ -116,3 +116,67 @@ export const zExtMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("continue"), run_id: z.string() }),
 ]);
 export type ExtMessage = z.infer<typeof zExtMessage>;
+
+// Teach trace (B5.8): extension recorder -> `POST /api/extension/teach/:sessionId/trace` (B6.2 validates with
+// the same schemas). No JSON schema file: these are the source. Value-blind: element ids, bind names, roles,
+// labels and states only; never a typed value or its hash (R2, R3).
+const zHash = z.string().regex(/^[0-9a-f]{16}$/); // fnv64() output
+const zBindName = z.string().regex(/^[a-z_]+(\.[a-z0-9_]+)+$/); // same as zAct.bind
+const zShortText = z.string().max(200);
+
+/** Snapshot roles (`Role` in @orchesh/snapshot; the recorder checks the two stay equal). */
+export const zTraceRole = z.enum([
+  "textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link", "heading", "error", "text",
+]);
+
+/** Value-blind snapshot as it travels in a trace. `text_hashes` is always empty: traces go to S3 and the AI. */
+const zTraceSnapshot = z.strictObject({
+  page_sig: zHash,
+  url_path: z.string().max(2048),
+  els: z
+    .array(
+      z.strictObject({
+        id: z.int().min(0),
+        role: zTraceRole,
+        label: zShortText.optional(),
+        shape: z.strictObject({ len: z.int().min(0), digits: z.boolean() }).optional(),
+        state: zFieldState.optional(),
+        secret: z.literal(true).optional(),
+        opts: z.int().min(0).optional(),
+        options: z.array(zShortText).max(2000).optional(),
+        selected: zShortText.optional(),
+      }),
+    )
+    .max(5000),
+  text_hashes: z.array(zHash).max(0),
+});
+
+const traceBase = { page_sig: zHash, snapshot: zTraceSnapshot };
+const traceTarget = z.int().min(0);
+/** TYPE and unmatched SELECT: one bind name, or `bind: null` + `unmatched: true` (side panel asks the user). */
+const bindMatch = { bind: zBindName.nullable().optional(), unmatched: z.literal(true).optional() };
+
+export const zTraceEvent = z
+  .discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("NAVIGATE"), host: z.string().regex(/^[a-z0-9.-]{1,253}(:\d{1,5})?$/), ...traceBase }),
+    z.strictObject({ type: z.literal(zActOp.enum.CLICK), target: traceTarget, ...traceBase }),
+    z.strictObject({ type: z.literal(zActOp.enum.TYPE), target: traceTarget, ...bindMatch, ...traceBase }),
+    z.strictObject({ type: z.literal(zActOp.enum.SELECT), target: traceTarget, option: zShortText.optional(), ...bindMatch, ...traceBase }),
+    z.strictObject({ type: z.literal(zActOp.enum.UPLOAD), target: traceTarget, file_selected: z.literal(true), ...traceBase }),
+    /** TR2: the user did a gate here; what happened inside it is not recorded. */
+    z.strictObject({ type: z.literal("GATE"), kind: zGateKind, ...traceBase }),
+  ])
+  .refine((e) => {
+    if (e.type !== zActOp.enum.TYPE && e.type !== zActOp.enum.SELECT) return true;
+    if (e.type === zActOp.enum.SELECT && e.option !== undefined) return e.bind === undefined && e.unmatched === undefined;
+    return typeof e.bind === "string" ? e.unmatched === undefined : e.bind === null && e.unmatched === true;
+  }, "bind xor unmatched (SELECT: option xor bind)");
+export type TraceEvent = z.infer<typeof zTraceEvent>;
+
+/** Upload body for `POST /api/extension/teach/:sessionId/trace`. */
+export const zTrace = z.strictObject({ events: z.array(zTraceEvent).min(1).max(5000) });
+export type Trace = z.infer<typeof zTrace>;
+
+/** Bind hashes for the local bind match: hash = fnv64(salt + normalised profile value), see the extension recorder. */
+export const zBinds = z.array(z.strictObject({ bind: zBindName, hash: zHash })).max(1000);
+export type Binds = z.infer<typeof zBinds>;
