@@ -18,10 +18,22 @@ const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const newPairCode = () => Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
 export const PAIR_CODE_TTL_MS = 10 * 60_000;
 
-/** Every extension route checks Origin == EXTENSION_ORIGIN. Unset env fails closed. */
+/**
+ * Every extension route checks the caller is our extension. Unset env fails closed.
+ * Chrome sends `Origin: chrome-extension://<id>` on POST, but NOT on GET/HEAD from an extension that holds the
+ * host permission (first seen in the first real-browser run: every GET got 403). So a GET/HEAD with no Origin
+ * passes only when `Sec-Fetch-Site` is `none` or absent: a web page cannot produce that (its requests are
+ * same-origin / same-site / cross-site, and a page cannot set either header). The device token is the real key.
+ */
 export const extensionOriginOk = (req: Request) => {
   const want = process.env.EXTENSION_ORIGIN;
-  return !!want && req.headers.get("origin") === want;
+  if (!want) return false;
+  const origin = req.headers.get("origin");
+  if (origin !== null) return origin === want;
+  const site = req.headers.get("sec-fetch-site");
+  const ok = (req.method === "GET" || req.method === "HEAD") && (site === null || site === "none");
+  if (!ok) console.warn(`extension request refused: ${req.method} with no Origin, sec-fetch-site=${site}`);
+  return ok;
 };
 
 export const jsonNoStore = (body: unknown, status = 200) =>

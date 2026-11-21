@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-21 16:00",
+  "updated": "2026-11-21 16:50",
   "sections": [
     {
       "title": "Build (code written)",
@@ -229,6 +229,51 @@
           "label": "Evidence page shows missed screenshots; data-model doc",
           "state": "done",
           "note": "query tested under RLS; page not viewed"
+        }
+      ]
+    },
+    {
+      "title": "Real run in Chrome",
+      "items": [
+        {
+          "label": "Chat + keyword routing",
+          "state": "done",
+          "note": "no AI call needed"
+        },
+        {
+          "label": "Run start, extension picks it up, WebSocket",
+          "state": "done"
+        },
+        {
+          "label": "Field sheet fetched (Prepare + check)",
+          "state": "done"
+        },
+        {
+          "label": "Bug: extension GETs refused (no Origin header)",
+          "state": "done",
+          "note": "fixed"
+        },
+        {
+          "label": "Bug: extension watched the Orchesh tab, not the portal",
+          "state": "run",
+          "note": "fixed in code; reload extension"
+        },
+        {
+          "label": "Steps tick as pages are filled",
+          "state": "todo",
+          "note": "blocked by the bug above"
+        },
+        {
+          "label": "Submit + signing gates, receipt, run done",
+          "state": "todo"
+        },
+        {
+          "label": "Evidence screenshots",
+          "state": "todo"
+        },
+        {
+          "label": "Finding: app signs out after 30 min while you work in the portal",
+          "state": "todo"
         }
       ]
     },

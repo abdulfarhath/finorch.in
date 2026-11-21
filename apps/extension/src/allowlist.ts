@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { authFetch } from "./device.ts";
+import { APP_ORIGIN } from "./config.ts";
 
 // Portal hosts the extension may run on. The server owns the list; the extension keeps no copy in storage.
 const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
@@ -29,5 +30,8 @@ export function originPattern(host: string): string {
 export function isAllowedUrl(url: string | undefined, hosts: string[]): boolean {
   if (!url || !URL.canParse(url)) return false;
   const u = new URL(url);
+  // Never the Orchesh app itself: in dev it is on `localhost` like the simulator (other port), and the run tab
+  // picker took the app tab as the portal (first real-browser run). The app is not a portal on any host.
+  if (u.origin === APP_ORIGIN) return false;
   return hosts.includes(u.hostname) && u.protocol === (u.hostname === "localhost" ? "http:" : "https:");
 }
