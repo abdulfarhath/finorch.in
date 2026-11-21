@@ -3,8 +3,17 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.8.0",
+    "@orchesh/db": "workspace:*",
+    "@orchesh/shared": "workspace:*",
+    "@orchesh/vault": "workspace:*",
+    "zod": "4.6.7"
   }
 }

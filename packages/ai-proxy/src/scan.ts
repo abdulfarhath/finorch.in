@@ -1,0 +1,33 @@
+/**
+ * Outgoing request scan (T1, R10). Every string in the request is checked for Indian PII shapes and
+ * every canary value. Any hit blocks the call (fail closed). Only pattern names are reported, never the text.
+ */
+import { CANARY_VALUES } from "@orchesh/shared";
+
+const PII: readonly [string, RegExp][] = [
+  ["gstin", /\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/i],
+  ["pan", /\b[A-Z]{5}\d{4}[A-Z]\b/i],
+  ["aadhaar", /(?<!\d)[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(?!\d)/],
+  ["mobile", /(?<![\d+])(?:\+?91[ -]?)?[6-9]\d{9}(?!\d)/],
+  ["email", /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i],
+  ["account", /(?<!\d)\d{9,18}(?!\d)/],
+];
+
+const CANARIES = CANARY_VALUES.map((v) => v.toLowerCase());
+
+/** Every string leaf of a value (request params, tool input). */
+export function* strings(v: unknown): Generator<string> {
+  if (typeof v === "string") yield v;
+  else if (v && typeof v === "object") for (const x of Object.values(v)) yield* strings(x);
+}
+
+/** Names of the patterns that hit; empty = clean. */
+export const scanPii = (texts: Iterable<string>): string[] => {
+  const hits = new Set<string>();
+  for (const t of texts) {
+    for (const [kind, re] of PII) if (re.test(t)) hits.add(kind);
+    const low = t.toLowerCase();
+    if (CANARIES.some((c) => low.includes(c))) hits.add("canary");
+  }
+  return [...hits];
+};

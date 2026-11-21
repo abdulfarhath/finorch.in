@@ -139,7 +139,20 @@ importers:
         specifier: 0.31.11
         version: 0.31.11
 
-  packages/resolver: {}
+  packages/resolver:
+    dependencies:
+      '@orchesh/db':
+        specifier: workspace:*
+        version: link:../db
+      '@orchesh/shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@orchesh/snapshot':
+        specifier: workspace:*
+        version: link:../snapshot
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(pg@8.23.1)
 
   packages/shared:
     dependencies:

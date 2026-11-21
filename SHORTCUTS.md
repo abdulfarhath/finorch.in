@@ -20,3 +20,8 @@ data-loss handling, accessibility.
 
 | # | Item | File | Shortcut | Upgrade | Severity |
 |---|---|---|---|---|---|
+| 1 | B2.3 | packages/ai-proxy/src/call.ts | Per-run token cap is one constant (docs/06 L2 default) | Add a run token cap column to skills, pass it in CallCtx | low |
+| 2 | B2.3 | packages/ai-proxy/src/call.ts | Caps are summed in JS over ai_usage rows | Add drizzle-orm to ai-proxy, use one SQL sum() | low |
+| 3 | B2.3 | packages/ai-proxy/src/call.ts | Extended thinking off for recipe-writer and legality (API forbids it with a forced tool) | Thinking + tool_choice auto, reject answers without the tool call | medium |
+| 4 | B2.3 | packages/ai-proxy/src/prompts.ts | Tool input_schema is a flattened copy of the JSON schema (top-level allOf/oneOf removed); zod still checks the exact shape | Send the exact schema once the API accepts top-level combinators | low |
+| 5 | B2.3 | packages/ai-proxy/src/call.ts | ai_usage rows are written in the caller's tx; a rollback on AiError loses them (R14, caps) | Write usage on its own connection | medium |

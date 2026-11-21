@@ -1,0 +1,120 @@
+/**
+ * Runtime prompt loader (docs/07). Reads prompts/system/*.md and the tool schema named in its
+ * front matter from disk; never rewrites them. Splits each prompt for caching (docs/06 §5):
+ * stable text (system, cached) first, then the variable sections, cut at `<!-- cache breakpoint -->`.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { TextBlockParam, Tool } from "@anthropic-ai/sdk/resources/messages";
+import { z } from "zod";
+
+export type PromptName = "resolver" | "recipe-writer" | "legality" | "orchestrator" | "change-summary";
+
+export interface Prompt {
+  id: PromptName;
+  version: string;
+  modelClass: "small" | "large";
+  /** Text before the first section that holds a variable. No variables. */
+  stable: string;
+  /** Variable part, split at cache breakpoints. All but the last get a cache breakpoint. */
+  dynamic: string[];
+  tool: Tool;
+}
+
+const zMeta = z.object({
+  id: z.string(),
+  version: z.string(),
+  model_class: z.enum(["small", "large"]),
+  schema: z.string(),
+});
+
+interface JsonSchema {
+  [k: string]: unknown;
+  title?: string;
+  description?: string;
+  properties?: Record<string, Record<string, unknown>>;
+  required?: string[];
+  oneOf?: JsonSchema[];
+}
+
+const BREAKPOINT = "<!-- cache breakpoint -->";
+const EPHEMERAL = { type: "ephemeral" } as const;
+
+let root: string | undefined;
+/** Repo root = first folder above the working directory that has prompts/system. */
+const repoRoot = (): string => {
+  if (root) return root;
+  for (let d = process.cwd(); ; ) {
+    if (existsSync(join(d, "prompts", "system"))) return (root = d);
+    const up = dirname(d);
+    if (up === d) throw new Error(`prompts/system not found above ${process.cwd()}`);
+    d = up;
+  }
+};
+
+/**
+ * Tool definition from a prompts/schemas file. The API needs a plain object at the top, so a top-level
+ * `allOf` is dropped and a top-level `oneOf` is merged into one object (shared `const` keys become an enum).
+ * The zod mirror in @orchesh/shared still checks the exact shape (R13).
+ */
+// shortcut: tool input_schema is a flattened copy of the JSON schema (top-level allOf/oneOf removed) — upgrade: send the exact schema once the API accepts top-level combinators
+const toTool = (s: JsonSchema): Tool => {
+  const { $schema: _s, title = "output", description, allOf: _a, oneOf, ...rest } = s;
+  const name = title.replace(/[^a-zA-Z0-9_-]+/g, "_");
+  const desc = description ?? `Return the ${title} as the input of this tool.`;
+  if (!oneOf) return { name, description: desc, input_schema: { ...rest, type: "object" } };
+  const props: Record<string, Record<string, unknown>[]> = {};
+  for (const v of oneOf) for (const [k, p] of Object.entries(v.properties ?? {})) (props[k] ??= []).push(p);
+  const properties = Object.fromEntries(Object.entries(props).map(([k, ps]) =>
+    [k, ps.every((p) => "const" in p) ? { enum: ps.map((p) => p.const) } : ps[0]]));
+  const required = oneOf.map((v) => v.required ?? []).reduce((a, b) => a.filter((k) => b.includes(k)));
+  return { name, description: desc, input_schema: { type: "object", additionalProperties: false, properties, required } };
+};
+
+const cache = new Map<PromptName, Prompt>();
+
+export const loadPrompt = (name: PromptName): Prompt => {
+  const hit = cache.get(name);
+  if (hit) return hit;
+  const dir = repoRoot();
+  const raw = readFileSync(join(dir, "prompts", "system", `${name}.md`), "utf8").replace(/\r\n/g, "\n");
+  const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw);
+  if (!m) throw new Error(`prompt ${name}: no front matter`);
+  const meta = zMeta.parse(Object.fromEntries(m[1]!.split("\n").map((l) => {
+    const i = l.indexOf(":");
+    return [l.slice(0, i).trim(), l.slice(i + 1).trim()];
+  })));
+  if (meta.id !== name) throw new Error(`prompt ${name}: front matter id is ${meta.id}`);
+  const sections = m[2]!.split(/^(?=# )/m);
+  const first = sections.findIndex((s) => s.includes("{{"));
+  if (first < 1) throw new Error(`prompt ${name}: needs stable text before its variables`);
+  const schema = JSON.parse(readFileSync(join(dir, meta.schema), "utf8")) as JsonSchema;
+  const p: Prompt = {
+    id: name,
+    version: meta.version,
+    modelClass: meta.model_class,
+    stable: sections.slice(0, first).join("").trim(),
+    dynamic: sections.slice(first).join("").split(BREAKPOINT).map((s) => s.trim()),
+    tool: toTool(schema),
+  };
+  cache.set(name, p);
+  return p;
+};
+
+/** Fills `{{name}}` slots. Every slot needs a variable and every variable needs a slot. */
+export const render = (p: Prompt, vars: Record<string, string>) => {
+  const used = new Set<string>();
+  const fill = (t: string) => t.replace(/\{\{(\w+)\}\}/g, (_, k: string) => {
+    const v = vars[k];
+    if (v === undefined) throw new Error(`prompt ${p.id}: missing variable ${k}`);
+    used.add(k);
+    return v;
+  });
+  const system: TextBlockParam[] = [{ type: "text", text: p.stable, cache_control: EPHEMERAL }];
+  const user: TextBlockParam[] = p.dynamic.map((t, i) => (i < p.dynamic.length - 1
+    ? { type: "text", text: fill(t), cache_control: EPHEMERAL }
+    : { type: "text", text: fill(t) }));
+  const extra = Object.keys(vars).filter((k) => !used.has(k));
+  if (extra.length) throw new Error(`prompt ${p.id}: unknown variable(s) ${extra.join(", ")}`);
+  return { system, user };
+};

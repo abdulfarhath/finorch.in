@@ -1,0 +1,178 @@
+/**
+ * The one AI entry point (docs/06). Code owns the loop; this makes one bounded, typed call:
+ * caps -> PII + canary scan (fail closed) -> forced tool use -> zod check (one bounded retry) -> ai_usage row per API call.
+ */
+import Anthropic, { APIError } from "@anthropic-ai/sdk";
+import type { Message, MessageCreateParamsNonStreaming, MessageParam, ToolUseBlock, Usage } from "@anthropic-ai/sdk/resources/messages";
+import { aiUsage, type Tx } from "@orchesh/db";
+import type { AiPurpose } from "@orchesh/shared";
+import { z } from "zod";
+import { openApiKey } from "./keys.ts";
+import { loadPrompt, render, type PromptName } from "./prompts.ts";
+import { scanPii, strings } from "./scan.ts";
+
+/** R4 / L2. */
+export const MAX_TURNS_PER_STEP = 3;
+// shortcut: per-run token cap is one constant (docs/06 L2 default), not a per-skill setting — upgrade: add a run token cap column to skills and pass it in CallCtx
+export const RUN_TOKEN_CAP = 30_000;
+/** docs/06 §4. change-summary is not listed there; a short JSON answer. */
+const MAX_TOKENS: Record<PromptName, number> = {
+  resolver: 300, orchestrator: 800, "recipe-writer": 8_000, legality: 2_000, "change-summary": 800,
+};
+/** L10: backoff on 429/5xx, max 2 retries. */
+const HTTP_RETRIES = 2;
+/** One retry when the tool input fails its schema. */
+const VALIDATION_TRIES = 2;
+
+export type AiErrorCode = "pii_blocked" | "cap_turns" | "cap_run" | "cap_month" | "no_key" | "invalid_output" | "api";
+
+export class AiError extends Error {
+  constructor(readonly code: AiErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "AiError";
+  }
+}
+
+export interface CallCtx {
+  /** From withUser: RLS scopes every read and the ai_usage insert to this user. */
+  tx: Tx;
+  userId: string;
+  runId?: string;
+  /** AI turns already used for the current step. Set for step resolves; enforces R4. */
+  stepTurns?: number;
+}
+
+export interface CallReq<S extends z.ZodType> {
+  purpose: AiPurpose;
+  prompt: PromptName;
+  /** Values for the prompt's `{{slots}}`. Structure only (R3); the scan blocks anything that looks like PII. */
+  vars: Record<string, string>;
+  /** zod mirror of the prompt's tool schema (@orchesh/shared). */
+  schema: S;
+}
+
+const tokens = (r: { inputT: number; outputT: number; cacheReadT: number; cacheWriteT: number }) =>
+  r.inputT + r.outputT + r.cacheReadT + r.cacheWriteT;
+
+const sumColumns = { inputT: true, outputT: true, cacheReadT: true, cacheWriteT: true } as const;
+
+/** Run cap and monthly cap (users.settings.monthlyTokenLimit), counted from ai_usage. Cache tokens count too. */
+// shortcut: caps are summed in JS over ai_usage rows (no drizzle-orm import in this package) — upgrade: add drizzle-orm to ai-proxy and use one SQL sum()
+const checkCaps = async ({ tx, userId, runId }: CallCtx) => {
+  if (runId) {
+    const rows = await tx.query.aiUsage.findMany({ columns: sumColumns, where: (t, { eq }) => eq(t.runId, runId) });
+    const used = rows.reduce((n, r) => n + tokens(r), 0);
+    if (used >= RUN_TOKEN_CAP) throw new AiError("cap_run", `run token cap reached (${used}/${RUN_TOKEN_CAP})`);
+  }
+  const user = await tx.query.users.findFirst({ columns: { settings: true }, where: (t, { eq }) => eq(t.id, userId) });
+  if (!user) throw new AiError("no_key", "user not found");
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const rows = await tx.query.aiUsage.findMany({
+    columns: sumColumns,
+    where: (t, { and, eq, gte }) => and(eq(t.userId, userId), gte(t.createdAt, monthStart)),
+  });
+  const used = rows.reduce((n, r) => n + tokens(r), 0);
+  const limit = user.settings.monthlyTokenLimit;
+  if (used >= limit) throw new AiError("cap_month", `monthly token limit reached (${used}/${limit})`);
+};
+
+/** ai_models row for the purpose, else env by the prompt's model class (A-08). */
+const pickModel = async (tx: Tx, purpose: AiPurpose, modelClass: "small" | "large") => {
+  const row = await tx.query.aiModels.findFirst({ columns: { modelId: true }, where: (t, { eq }) => eq(t.purpose, purpose) });
+  const model = row?.modelId ?? process.env[modelClass === "large" ? "MODEL_LARGE" : "MODEL_SMALL"];
+  if (!model) throw new AiError("api", `no model for ${purpose}: set MODEL_SMALL / MODEL_LARGE`);
+  return model;
+};
+
+const userClient = async ({ tx, userId }: CallCtx) => {
+  const row = await tx.query.apiKeys.findFirst({
+    columns: { id: true, keyCiphertext: true },
+    where: (t, { and, eq }) => and(eq(t.userId, userId), eq(t.provider, "anthropic"), eq(t.status, "active")),
+    orderBy: (t, { desc }) => [desc(t.createdAt)],
+  });
+  if (!row) throw new AiError("no_key", "no active Anthropic API key in Settings");
+  return new Anthropic({ apiKey: await openApiKey(row), maxRetries: 0, timeout: 120_000 });
+};
+
+/** R14: one row per API request, failed ones too (0 tokens when the API returned no usage). */
+// shortcut: ai_usage rows are written in the caller's tx, so a caller that rolls back on AiError loses them — upgrade: write usage on its own connection (jobs role or a separate withUser tx)
+const logUsage = (ctx: CallCtx, purpose: AiPurpose, model: string, ms: number, u: Usage | null) =>
+  ctx.tx.insert(aiUsage).values({
+    userId: ctx.userId,
+    runId: ctx.runId ?? null,
+    purpose,
+    model,
+    inputT: u?.input_tokens ?? 0,
+    outputT: u?.output_tokens ?? 0,
+    cacheReadT: u?.cache_read_input_tokens ?? 0,
+    cacheWriteT: u?.cache_creation_input_tokens ?? 0,
+    ms,
+  });
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** One model request with a small bounded retry on 429 / 5xx (L10). */
+const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, ctx: CallCtx, purpose: AiPurpose): Promise<Message> => {
+  for (let i = 0; ; i++) {
+    const t0 = Date.now();
+    let res: Message;
+    try {
+      res = await client.messages.create(params);
+    } catch (e) {
+      await logUsage(ctx, purpose, params.model, Date.now() - t0, null);
+      const retry = e instanceof APIError && (e.status === 429 || (e.status ?? 0) >= 500);
+      if (!retry || i >= HTTP_RETRIES) throw new AiError("api", e instanceof Error ? e.message : "AI request failed", { cause: e });
+      const after = Number(e.headers?.get("retry-after")) * 1000;
+      await sleep(Math.min(after > 0 ? after : 1000 * 2 ** i, 10_000));
+      continue;
+    }
+    await logUsage(ctx, purpose, params.model, Date.now() - t0, res.usage);
+    return res;
+  }
+};
+
+/**
+ * Run one prompt and return its tool input, checked by `schema` (R13).
+ * `turns` = model requests made (1 or 2); callers add it to the step's AI turn count.
+ * Note: ai_usage rows live in ctx.tx. A caller that rolls back on AiError also drops those rows.
+ */
+export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number }> {
+  const p = loadPrompt(req.prompt);
+  const { system, user } = render(p, req.vars);
+  const model = await pickModel(ctx.tx, req.purpose, p.modelClass);
+  const messages: MessageParam[] = [{ role: "user", content: user }];
+  // shortcut: extended thinking (recipe-writer, legality) is off because the API does not allow it with a forced tool — upgrade: thinking + tool_choice auto, reject answers without the tool call
+  const tool_choice = { type: "tool", name: p.tool.name, disable_parallel_tool_use: true } as const;
+  let client: Anthropic | undefined;
+  let issues = "";
+
+  for (let turn = 1; turn <= VALIDATION_TRIES; turn++) {
+    if (ctx.stepTurns !== undefined && ctx.stepTurns + turn > MAX_TURNS_PER_STEP)
+      throw new AiError("cap_turns", `step used ${MAX_TURNS_PER_STEP} AI turns`);
+    await checkCaps(ctx);
+    const params: MessageCreateParamsNonStreaming = {
+      model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages,
+    };
+    const hits = scanPii(strings(params));
+    if (hits.length) throw new AiError("pii_blocked", `AI request blocked: looks like ${hits.join(", ")}`);
+
+    client ??= await userClient(ctx);
+    const res = await send(client, params, ctx, req.purpose);
+    const text = res.content.filter((b) => b.type === "text").length;
+    if (text) console.warn(`ai-proxy: ignored ${text} text block(s) outside the tool call (${req.prompt})`); // L9
+
+    const block = res.content.find((b): b is ToolUseBlock => b.type === "tool_use" && b.name === p.tool.name);
+    const parsed = block ? req.schema.safeParse(block.input) : undefined;
+    if (parsed?.success) return { output: parsed.data, turns: turn };
+    issues = parsed ? z.prettifyError(parsed.error) : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`;
+    if (block) {
+      messages.push(
+        { role: "assistant", content: [{ type: "tool_use", id: block.id, name: block.name, input: block.input }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: block.id, is_error: true,
+          content: `Invalid tool input:\n${issues.slice(0, 1000)}\nCall ${p.tool.name} again with input that matches the schema.` }] },
+      );
+    }
+  }
+  throw new AiError("invalid_output", `${req.prompt}: tool output failed its schema: ${issues.slice(0, 300)}`);
+}
