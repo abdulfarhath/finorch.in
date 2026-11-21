@@ -32,7 +32,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [x] B4.2 WebSocket gateway: per-run JWT, origin + schema + `seq` checks, message contract from `ext-messages.schema.json`
 - [ ] B4.3 Outer loop: gate handling, resolve → act → expect, autonomy pauses, token caps, step logging
 - [ ] B4.4 Swap-in: bind check against fieldmap → vault decrypt → single `do` message with TTL; never logged
-- [ ] B4.5 Evidence store (masked screenshots, receipts) + deadlines (GSK 15 days) + in-app reminders
+- [x] B4.5 Evidence store (masked screenshots, receipts) + deadlines (GSK 15 days) + in-app reminders
 - [x] B4.6 Government-portal switch (R11): `ORCHESH_GOV_AUTOMATION` off → Prepare + check only on `*.gov.in` / `*.nic.in`
 
 ## B5 — Extension (docs/02 §1, docs/11 §2)

@@ -72,3 +72,5 @@ data-loss handling, accessibility.
 | 50 | B4.2 | apps/web/src/lib/ws/gateway.ts | WebSocket connections live in one process | Sticky routing by run_id, or Postgres LISTEN/NOTIFY | medium |
 | 51 | B4.2 | apps/web/src/lib/ws/gateway.ts | No server ping; a dead socket stays until a reconnect replaces it | `ws.ping()` every 30 s, terminate on missed pong | low |
 | 52 | B6.4 | packages/db/src/autonomy.ts | Per-run autonomy markers found by LIKE on audit_log.target | `run_id` column on audit_log or a skill_autonomy_events table | low |
+| 53 | B4.5 | apps/web/src/app/api/extension/runs/[runId]/evidence/route.ts | Blob written before commit; a failed commit leaves an orphan blob | Job deletes blobs under `u/<userId>/r/` with no evidence row | low |
+| 54 | B4.5 | packages/db/src/deadlines.ts | Deadline idempotency is in code (run row lock + check), no unique index on (run_id, kind) | Add `unique(run_id, kind)` in a migration | low |

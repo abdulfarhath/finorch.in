@@ -12,3 +12,4 @@ export {
 export { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 export * from "./skills.ts";
 export * from "./autonomy.ts";
+export * from "./deadlines.ts";
