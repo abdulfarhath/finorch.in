@@ -27,3 +27,5 @@ data-loss handling, accessibility.
 | 5 | B2.3 | packages/ai-proxy/src/call.ts | ai_usage rows are written in the caller's tx; a rollback on AiError loses them (R14, caps) | Write usage on its own connection | medium |
 | 6 | B5.1 | apps/extension/src/allowlist.ts | Allowlist response checked by hand, not zod | Add zExtensionAllowlist to @orchesh/shared; parse it here and in the route | low |
 | 7 | B5.1 | apps/extension/src/allowlist.ts | Allowlist fetch authenticates with the app session cookie | B5.2 sends the paired extension token instead | medium |
+| 8 | B3.1 | apps/web/src/components | Right panel hidden below lg width, no mobile menu | Collapsible nav/panel (Radix Dialog sheet) for narrow screens | low |
+| 9 | B3.1 | apps/web/src/components/TopBar.tsx, RightPanel.tsx | Top bar chips and right panel show no counts or items | Wire live counts from DB in B7.8 | high |

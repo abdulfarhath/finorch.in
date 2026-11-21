@@ -21,7 +21,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [ ] B2.5 `resolver`: recipe types, cache lookup/write, rule matcher (exact → fuzzy → near text), AI resolve (3 turns), `expect` checker, failure classes (docs/04, docs/06)
 
 ## B3 — Web app base (docs/09)
-- [ ] B3.1 Next.js app, Tailwind + shadcn/ui, tokens (dark default + light), layout: side nav with sections, top bar, right panel
+- [x] B3.1 Next.js app, Tailwind + shadcn/ui, tokens (dark default + light), layout: side nav with sections, top bar, right panel
 - [ ] B3.2 better-auth: sign-up, login, TOTP MFA, session idle timeout 30 min; request sets `app.user_id` for RLS
 - [ ] B3.3 Settings: API key add/test/remove (last 4 only), token limits, extension devices (revoke), rules list
 - [ ] B3.4 Clients: list, profile fields (vault-backed, masked by default), documents upload, consent record; run blocked without consent

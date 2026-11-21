@@ -3,8 +3,33 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
   "scripts": {
-    "typecheck": "tsc --noEmit -p ."
+    "dev": "next dev",
+    "build": "next build",
+    "typecheck": "next typegen && tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@orchesh/ai-proxy": "workspace:*",
+    "@orchesh/db": "workspace:*",
+    "@orchesh/shared": "workspace:*",
+    "@orchesh/vault": "workspace:*",
+    "better-auth": "1.7.22",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "drizzle-orm": "0.45.4",
+    "lucide-react": "1.72.0",
+    "next": "16.4.6",
+    "radix-ui": "1.8.1",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "tailwind-merge": "3.7.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "postcss": "8.5.32",
+    "tailwindcss": "4.3.5"
   }
 }
