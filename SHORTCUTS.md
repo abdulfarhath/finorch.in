@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (6, 7, 9, 12, 25).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (6, 7, 9, 12, 18, 19, 25, 35, 42, 53, 76, 97–100).
 
 | Severity | Meaning |
 |---|---|
@@ -33,9 +33,7 @@ data-loss handling, accessibility.
 | 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
 | 15 | B5.3 | apps/extension/src/page/snapshot.ts | Top frame only; iframe portals are not snapshotted | `allFrames` + one snapshot per frame | medium |
 | 16 | B5.2 | apps/extension/src/socket.ts | No heartbeat frame; in a silent wait the worker may sleep and drop the socket (the 30 s tick reconnects) | Add a `ping` frame to `ext-messages.schema.json`, send every 20 s while a run is open | medium |
-| 17 | B3.2 | apps/web/src/lib/auth.ts | No mail sender; verify links only reach the server log (prod sign-up cannot complete) | SES sender behind this function | medium |
-| 18 | B3.2 | apps/web/src/lib/auth.ts | No forgot/reset-password pages | Add both pages; log the link via sendLink | medium |
-| 19 | B3.2 | apps/web/src/app/(app)/settings/security/TotpSetup.tsx | TOTP setup key shown as text, no QR code | Render `uri` as a QR code | low |
+| 17 | B3.2 | apps/web/src/lib/auth.ts | No mail sender; verify and reset-password links only reach the server log (prod sign-up cannot complete) | SES sender behind this function | medium |
 | 20 | B5.4 | apps/extension/src/page/execute.ts | CLICK gate guard is label words only | Call `page/gates.ts` `detectGates` before every CLICK | medium |
 | 21 | B5.4 | apps/extension/src/page/execute.ts | SELECT handles native `<select>` only; ARIA comboboxes return `no_match` | Open the listbox, click the matching `role=option` | medium |
 | 22 | B5.4 | apps/extension/src/background.ts | Run tab = last-used allowlisted tab, kept in memory, re-picked after worker restart | App names the tab with the run, or the side panel pins it | medium |
@@ -44,20 +42,18 @@ data-loss handling, accessibility.
 | 26 | B5.6 | apps/extension/src/page/mask.ts | Value regex copied from packages/snapshot (not exported there) | Export `VALUE_RE`/`looksLikeValue` from @orchesh/snapshot | medium |
 | 27 | B5.6 | apps/extension/src/page/mask.ts | Text inside open shadow roots is not scanned (fields there still covered via snapshot refs) | Walk shadow roots | low |
 | 28 | B5.6 | apps/extension/src/background.ts | Evidence trigger state is worker memory, lost on worker restart | Keep it in storage.session | low |
-| 29 | B5.6 | apps/extension/src/background.ts | Screenshot capture relies on `activeTab` only (in force only after a toolbar click on the run tab; lost on origin change) — a moment without it has no evidence | Optional `<all_urls>` asked once at pairing, or chrome.debugger `Page.captureScreenshot` | high |
+| 29 | B5.6 | apps/extension/src/background.ts | Evidence capture needs Chrome's activeTab on the run tab (toolbar click or shortcut, per tab, lost on origin change); a run does not wait for it, so a moment before the click has no screenshot (side panel prompt, missed count, `run.evidence.missing` audit row) | Server holds acts while the extension reports no_grant (new gate kind), or owner accepts chrome.debugger Page.captureScreenshot | medium |
 | 30 | B5.6 | apps/extension/src/background.ts | One evidence upload attempt, no retry | Retry with backoff while the run is active | low |
 | 31 | B5.7 | apps/extension/src/prepare.ts | Clipboard cleared after 60 s without checking it still holds our value (no `clipboardRead`); may wipe something the user copied later | Clear from an offscreen document and compare a hash | medium |
 | 32 | B5.7 | apps/extension/src/prepare.ts | Copied value lingers in memory until GC (JS strings cannot be zeroed) | Read bytes, write a ClipboardItem, zero the buffer | low |
 | 33 | B3.4 | apps/web/src/lib/clients.ts | Aadhaar checked by shape only (no Verhoeff) | Add `zAadhaar` with Verhoeff to `packages/shared/src/validators.ts` | low |
 | 34 | B3.4 | apps/web/src/lib/clients.ts | Client kinds listed in web code, not enums.ts (`clients.kind` is text) | Add `clientKind` to enums.ts + pg enum | low |
-| 35 | B3.4 | apps/web/src/app/api/clients/[id]/documents/route.ts | Blob written before commit; a failed commit leaves an orphan blob (consent route too) | Job deletes blobs under `u/<userId>/c/` with no row | low |
 | 36 | B5.8 | apps/extension/src/page/recorder.ts | `record_events` flush is fire-and-forget | Ack + resend from the buffer | medium |
 | 37 | B5.8 | apps/extension/src/page/recorder.ts | An event is dropped when its snapshot fails | Record a `human` gap marker | low |
 | 38 | B5.8 | apps/extension/src/page/recorder.ts | SPA route changes seen only at the next event or stop | Poll `location.href` or a main-world history hook | low |
 | 39 | B3.3 | apps/web/src/app/api/extension/pair/route.ts | Pair rate limit = in-memory per-IP counter per process; trusts the first X-Forwarded-For hop | Shared counter in Postgres keyed by the load balancer's client IP | medium |
 | 40 | B3.3 | apps/web/src/lib/device.ts | No server-side idle expiry for device tokens (only the extension's 30 min drop, A-28) | Treat `last_seen` older than SESSION_IDLE_MINUTES as expired in `requireDevice` / `isDeviceActive` | medium |
 | 41 | B3.3 | apps/web/src/lib/device.ts | Revoke listeners are in-process only; a gateway in another process is not told | Postgres LISTEN/NOTIFY on revoke | low |
-| 42 | B6.1 | packages/db/src/skills.ts | A tx that rolls back after the blob puts leaves unreferenced blobs under its skill id | B9 job deletes blobs under `u/*/skills/<id>/` with no skills row | low |
 | 43 | B5.8 | apps/extension/src/background.ts | Teach state lives in worker memory (kept alive by a 20 s API call); a worker crash loses the recording | Keep session, tab and buffered events in storage.session; refetch binds on wake | medium |
 | 44 | B5.8 | apps/extension/src/background.ts | `record_start` sends an empty static set: traces keep labels but no free text or shown options | Binds route also returns static sets per page_sig | low |
 | 45 | B5.8 | apps/extension/src/background.ts | Trace uploaded once, no retry; a failed POST loses the demonstration | Keep in memory, retry with backoff | medium |
@@ -68,7 +64,6 @@ data-loss handling, accessibility.
 | 50 | B4.2 | apps/web/src/lib/ws/gateway.ts | WebSocket connections live in one process | Sticky routing by run_id, or Postgres LISTEN/NOTIFY | medium |
 | 51 | B4.2 | apps/web/src/lib/ws/gateway.ts | No server ping; a dead socket stays until a reconnect replaces it | `ws.ping()` every 30 s, terminate on missed pong | low |
 | 52 | B6.4 | packages/db/src/autonomy.ts | Per-run autonomy markers found by LIKE on audit_log.target | `run_id` column on audit_log or a skill_autonomy_events table | low |
-| 53 | B4.5 | apps/web/src/app/api/extension/runs/[runId]/evidence/route.ts | Blob written before commit; a failed commit leaves an orphan blob | Job deletes blobs under `u/<userId>/r/` with no evidence row | low |
 | 54 | B4.5 | packages/db/src/deadlines.ts | Deadline idempotency is in code (run row lock + check), no unique index on (run_id, kind) | Add `unique(run_id, kind)` in a migration | low |
 | 55 | B4.3 | apps/web/src/lib/engine/loop.ts | Per-run loop state in process memory (incl. pauses already taken; a restart may ask again) | Persist loop state in runs / a run_state table | medium |
 | 56 | B4.3 | apps/web/src/lib/engine/loop.ts | A lost reply re-syncs by closing the socket with 4001 so the extension reconnects | Explicit resync frame | low |
@@ -91,7 +86,6 @@ data-loss handling, accessibility.
 | 73 | B6.2 | apps/web/src/lib/teach-check.ts | Submit and payment steps spotted by words in intent and labels | Use the gate detector on the stored snapshot | medium |
 | 74 | B6.2 | apps/web/src/lib/teach-check.ts | An unbound bind blocks the draft (record again); no "Which field is this?" picker | Picker that lets the user assign the bind | medium |
 | 75 | B6.2 | apps/web/src/lib/teach.ts | Checker failures are not sent back to the writer for a retry | One bounded writer retry with the checker problems | low |
-| 76 | B6.2 | apps/web/src/app/api/extension/teach/[sessionId]/trace/route.ts | Blob written before commit; a failed commit leaves an orphan trace blob | Job deletes trace blobs with no teach_sessions row | low |
 | 77 | B7.4 | apps/web/src/lib/review.ts | PII with a validator is decrypted twice (mask + check) | loadProfile returns the validator result | low |
 | 78 | B7.3 | apps/web/src/lib/queue.ts | No paging; all tasks read at once | Cursor paging | low |
 | 79 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `RUN_STATUS` copies the map in usage/page.tsx | One shared status module | low |
@@ -112,9 +106,6 @@ data-loss handling, accessibility.
 | 94 | B7.7 | apps/web/src/lib/legality.ts | Fetch address checked by DNS before the fetch, not pinned (DNS rebinding window) | undici Agent whose `connect.lookup` re-checks the address | medium |
 | 95 | B7.7 | apps/web/src/lib/legality.ts | No `rules.terms_url` column; `terms_hash` stores `"<sha256> <url>"` | Add `rules.terms_url` in a migration | medium |
 | 96 | B7.7 | apps/web/src/lib/legality.ts | Only the terms page is fetched (no robots.txt or API policy) | Also fetch `/robots.txt` into `{{terms}}` | low |
-| 97 | B9.1 | apps/web/src/lib/jobs/retention.ts | `legal_hold` is per row, not inherited (a client hold does not keep its runs or evidence) | One hold function for all rows of a client or run | medium |
-| 98 | B9.1 | apps/web/src/lib/jobs/retention.ts | Deleting expired audit_log rows makes `verifyAuditChain` fail at the first kept row | Per-user chain anchor (last deleted hash) | medium |
-| 99 | B9.1 | apps/web/src/lib/jobs/retention.ts | A failed blob delete is logged, never retried | Pending-deletes table | low |
-| 100 | B9.1 | apps/web/src/lib/jobs/retention.ts | Orphan blobs (rows 35, 42, 53, 76) are not swept: BlobStore has no `list` | Add `list(prefix)` to BlobStore, then sweep | low |
 | 101 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `GATE_WORD` copies the words of YourTurnCard's GATE map | Export one gate word map and reuse it | low |
 | 102 | B6.3 | apps/web/src/lib/skill-change.ts | `diffText` is a text copy of SkillDiff's row logic | Export `skillDiffRows(before, after)` from SkillDiff.tsx and use it for both | low |
+| 103 | B8.3 | apps/simulator/src/sigs.ts | Signature check runs the snapshot code on jsdom with no computed-style hidden check (the extension passes one); the simulator CSS hides nothing | Run the extension's isHidden in a real browser (e2e) | low |
