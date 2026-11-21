@@ -7,7 +7,8 @@
     "sim": "tsx --env-file=../../.env src/server.ts",
     "typecheck": "tsc --noEmit -p .",
     "evals": "tsx src/evals.ts",
-    "sigs": "tsx src/sigs.ts"
+    "sigs": "tsx src/sigs.ts",
+    "e2e": "tsx src/e2e/run.ts"
   },
   "dependencies": {
     "@orchesh/ai-proxy": "workspace:*",
@@ -15,10 +16,13 @@
     "@orchesh/resolver": "workspace:*",
     "@orchesh/shared": "workspace:*",
     "@orchesh/snapshot": "workspace:*",
+    "pg": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/jsdom": "28.0.3",
-    "jsdom": "29.1.1"
+    "@types/pg": "8.23.1",
+    "jsdom": "29.1.1",
+    "playwright": "1.65.1"
   }
 }

@@ -9,7 +9,7 @@
  *
  * Every function runs inside the caller's transaction (withUser → RLS) and locks the skill row first.
  */
-import { and, eq, like, sql } from "drizzle-orm";
+import { and, eq, like, notInArray, sql } from "drizzle-orm";
 import { ENUMS, zAutonomy, zRunMode, zRunStatus, zStepMethod, type Autonomy } from "@orchesh/shared";
 import { audit } from "./audit.ts";
 import type { Tx } from "./client.ts";
@@ -65,10 +65,13 @@ export const canRaise = (skill: Pick<SkillRow, "autonomyLevel" | "cleanRunCount"
 /**
  * Counts one clean run. Call after the run reached `done`. Counts only when: the run belongs to this skill,
  * ran at the skill's current level, caused no auto-down (no repair, no new page signature), and — in autofill
- * above `suggest` — no step was taken over by the human except gate steps. Idempotent per run.
+ * above `suggest` — no step was taken over by the human except gate steps (`gateSteps` and steps with a gate row). Idempotent per run.
  * Returns the updated skill, or null when the run did not count.
  */
-export async function recordCleanRun(tx: Tx, { skillId, runId }: { skillId: string; runId: string }): Promise<SkillRow | null> {
+export async function recordCleanRun(
+  tx: Tx,
+  { skillId, runId, gateSteps = [] }: { skillId: string; runId: string; /** Step ids the skill marks as gates (R1: always human). */ gateSteps?: readonly string[] },
+): Promise<SkillRow | null> {
   const skill = await lockSkill(tx, skillId);
   const [run] = await tx.select().from(runs).where(eq(runs.id, runId));
   if (!run || run.skillId !== skillId || run.status !== zRunStatus.enum.done) return null;
@@ -81,6 +84,8 @@ export async function recordCleanRun(tx: Tx, { skillId, runId }: { skillId: stri
       .where(and(
         eq(runSteps.runId, runId),
         eq(runSteps.method, zStepMethod.enum.human),
+        // A gate step the human passed together with another one (login + captcha on one page) has no gate row of its own.
+        ...(gateSteps.length ? [notInArray(runSteps.stepId, [...gateSteps])] : []),
         sql`${runSteps.stepId} not in (select ${gateEvents.stepId} from ${gateEvents} where ${gateEvents.runId} = ${runId} and ${gateEvents.stepId} is not null)`,
       ))
       .limit(1);

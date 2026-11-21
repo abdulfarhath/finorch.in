@@ -45,6 +45,7 @@ li {
 }
 .host { flex: 1; overflow-wrap: anywhere; }
 .badge { white-space: nowrap; }
+p > .badge { white-space: normal; } /* status lines wrap; only badges in a row stay on one line */
 .badge.ok { color: var(--green); }
 .badge.needs { color: var(--amber); }
 .badge.error { color: var(--red); }

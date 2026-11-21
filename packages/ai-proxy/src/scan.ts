@@ -13,6 +13,15 @@ const PII: readonly [string, RegExp][] = [
   ["account", /(?<!\d)\d{9,18}(?!\d)/],
 ];
 
+/**
+ * Machine ids that are not PII: UUIDs (row ids) and 16-hex page signatures that hold at least one letter.
+ * Their digit runs matched the account / mobile / aadhaar shapes at random and blocked calls that carry them
+ * (found in the real-browser test: page signature `12e632535359a6c9` blocked Teach). They are cut out before
+ * the shape tests only; the canary test still sees the full text. An all-digit run is never cut, so a real
+ * account or Aadhaar number still blocks (fail closed).
+ */
+const MACHINE_IDS = /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?=[0-9a-f]*[a-f])[0-9a-f]{16})\b/gi;
+
 const CANARIES = CANARY_VALUES.map((v) => v.toLowerCase());
 
 /** Every string leaf of a value (request params, tool input). */
@@ -25,7 +34,8 @@ export function* strings(v: unknown): Generator<string> {
 export const scanPii = (texts: Iterable<string>): string[] => {
   const hits = new Set<string>();
   for (const t of texts) {
-    for (const [kind, re] of PII) if (re.test(t)) hits.add(kind);
+    const shapes = t.replace(MACHINE_IDS, " ");
+    for (const [kind, re] of PII) if (re.test(shapes)) hits.add(kind);
     const low = t.toLowerCase();
     if (CANARIES.some((c) => low.includes(c))) hits.add("canary");
   }

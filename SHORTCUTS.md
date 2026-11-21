@@ -110,3 +110,5 @@ data-loss handling, accessibility.
 | 110 | B8.2 | apps/web/src/lib/orchestrator-keywords.ts | Task-changing word list (`CHANGES_TASK`: no/not/cancel/revoke/amend/…) in the keyword router is hand-set and English only | Grow it from evals/route cases the router answers wrongly (E2) | medium |
 | 111 | B8.2 | apps/simulator/src/evals/route.ts | Route set has 30 cases (docs/08 says 50); 0-token rate is exactly at the 60 % gate (18/30) and only 20 cases expect `run` | Add 20 cases, more keyword-reachable ones and more traps | medium |
 | 112 | B4.3 | apps/web/src/lib/engine/loop.ts | A page signature the recipe uses again further on (a second login on the same page) reads as "the human moved on" | Follow `expect.next_page` links from the current step instead of a plain search | medium |
+| 113 | post-v1 | apps/web/src/lib/poll.ts | The 25 minute "page was used" window is fixed, not read from `SESSION_IDLE_MINUTES` | Pass the server's idle minutes to the page | low |
+| 114 | post-v1 | apps/web/src/app/api/extension/runs/[runId]/sheet/sheet.ts | Sheet sections are numbered ("Page n"), not named | Keep a page title per recipe page at Teach time | low |

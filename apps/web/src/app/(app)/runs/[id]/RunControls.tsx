@@ -2,8 +2,10 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Pause, Play, StepForward } from "lucide-react";
+import { Ban, PanelRight, Pause, Play, StepForward } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { pollWhileUsed } from "@/lib/poll";
+import { tellExtension } from "@/lib/tell-extension";
 import { runControl } from "./actions";
 
 type Action = "pause" | "resume" | "stop" | "continue";
@@ -17,16 +19,15 @@ const DONE_WORD: Record<Action, string> = {
  * Rendered only for a live run: the page re-reads the database every 5 s so status, steps and gates stay current (R13).
  */
 export function RunControls({
-  runId, canPause, canResume, canStop, canContinue,
-}: { runId: string; canPause: boolean; canResume: boolean; canStop: boolean; canContinue: boolean }) {
+  runId, extensionId, canPause, canResume, canStop, canContinue,
+}: { runId: string; extensionId: string | null; canPause: boolean; canResume: boolean; canStop: boolean; canContinue: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [status, setStatus] = useState("");
 
   useEffect(() => {
     // shortcut: polls with router.refresh — upgrade: push run status to the page (SSE from runStatusChanged).
-    const t = setInterval(() => router.refresh(), 5000);
-    return () => clearInterval(t);
+    return pollWhileUsed(() => router.refresh(), 5000);
   }, [router]);
 
   function act(action: Action) {
@@ -37,6 +38,14 @@ export function RunControls({
       const r = await runControl({ runId, action });
       setStatus(r.error ? `Error: ${r.error}` : DONE_WORD[action]);
     });
+  }
+
+  // The extension forgets its run when the browser restarts, it is paired again or it signed out after 30 idle
+  // minutes; the run itself waits on the server. This hands the live run back to the extension.
+  function follow() {
+    if (pending) return;
+    setStatus("");
+    start(async () => setStatus((await tellExtension(extensionId, runId)).replace(/^Run started\b/, "Run is live")));
   }
 
   return (
@@ -61,6 +70,9 @@ export function RunControls({
           <Ban aria-hidden /> Stop
         </Button>
       )}
+      <Button disabled={pending} onClick={follow}>
+        <PanelRight aria-hidden /> Open in extension
+      </Button>
       <p role="status" aria-live="polite" className="text-sm text-text-dim">
         {pending ? "Working…" : status}
       </p>

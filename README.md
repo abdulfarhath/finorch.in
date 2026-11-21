@@ -131,6 +131,15 @@ The simulator listens on `SIM_PORT` from `.env` (default 4000).
 
 `pnpm evals` runs the eval runner (`apps/simulator/src/evals/`) over `evals/cases`. By default it is a dry run: it builds each AI request and scans it, with no API call. `EVALS_LIVE=1` calls Claude with the key of the user named in `EVAL_USER_EMAIL` and spends tokens. Flags: `--set <name>`, `--case <id>`, `--dry` (`apps/simulator/src/evals.ts`). It exits non-zero when a set is below its docs/08 gate.
 
+### 12. Real-browser test
+
+`pnpm --filter @orchesh/simulator e2e -- <scenario> [client 1-3]` drives the whole product in Playwright's Chromium with the built extension loaded: sign in, pair in the real side panel, a REG-01 run on the simulator with a scripted human at every gate. Code: `apps/simulator/src/e2e/`.
+
+- Once: `pnpm --filter @orchesh/simulator exec playwright install chromium` (the browser is not downloaded by `pnpm install`, and typecheck / lint / build do not need it).
+- Needs `pnpm dev`, `pnpm sim`, a built extension whose ID is `EXTENSION_ORIGIN`, and a test user that owns canary clients and the REG-01 skill: `E2E_EMAIL`, `E2E_PASSWORD`, `E2E_CLIENT` (display name; default `U2 canary client <n>`). Never the demo user.
+- Scenarios: `pair`, `suggest`, `suggest-evidence` (toolbar click first, so masked screenshots are saved), `auto` (skill above Suggest), `teach`, `robust`, `raise`, `docs`.
+- Output (screenshots, socket frames, summaries) goes to `.data/e2e/` or `E2E_OUT`; one line per step is appended to `docs/e2e-log.txt`. `E2E_HEADLESS=1` hides the browser; `E2E_SERVER_LOG=<file>` adds the server log to the leak scan.
+
 ## Repo map
 
 | Path | What it is |

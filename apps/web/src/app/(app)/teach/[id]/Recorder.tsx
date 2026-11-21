@@ -6,6 +6,7 @@ import { CircleDot, FileText, Square } from "lucide-react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { FormMessage } from "@/components/ui/field";
+import { pollWhileUsed } from "@/lib/poll";
 import { writeRecipe } from "../actions";
 
 // Minimal typing for the page → extension call (externally_connectable, CONTRACT.md "Run start").
@@ -43,8 +44,7 @@ export function Recorder({ sessionId, extensionId, status }: { sessionId: string
   // The side panel can stop the recording too: pick up the uploaded trace.
   useEffect(() => {
     if (status !== "recording") return;
-    const t = setInterval(() => router.refresh(), 5000);
-    return () => clearInterval(t);
+    return pollWhileUsed(() => router.refresh(), 5000);
   }, [status, router]);
 
   const write = async () => {

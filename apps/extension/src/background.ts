@@ -158,7 +158,7 @@ chrome.action.onClicked.addListener((tab) => {
 chrome.tabs.onUpdated.addListener((_tabId, _info, tab) => {
   void dropStaleGrant(tab).then((dropped) => (dropped ? syncEvidence() : undefined));
 });
-chrome.tabs.onRemoved.addListener((tabId) => void setGrant(tabId, undefined));
+chrome.tabs.onRemoved.addListener((tabId) => void setGrant(tabId, undefined).then(syncEvidence)); // the run tab may be gone: say so in the panel
 void loadAllowlist();
 void wake();
 
@@ -387,6 +387,7 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   send({ t: "snapshot", snapshot: snap.snapshot }, { epoch: snap.epoch });
   const shown = snap.snapshot as unknown as Snapshot;
   page = { tabId, snapshot: shown, epoch: snap.epoch };
+  await notePortalWork(shown, act.success && act.data.op === zActOp.enum.WAIT && !failure);
   if (sheet?.mode === PREPARE_CHECK) await writeSheetState(frame.run_id, sheet, shown);
   // B5.5: a gate on the fresh page hands control to the human (R1). The snapshot comes from our own content script.
   // Not on a fill-first page (captcha + ordinary fields): code fills the other fields, the executor refuses the
@@ -398,6 +399,20 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     receipt = undefined;
     await capture(frame.run_id, zEvidenceKind.enum.receipt, step); // moment 3: result page (ARN / receipt)
   }
+}
+
+// T6: the human working in the run's portal tab is using Orchesh, though the side panel sees no click. Two polls in
+// a row (WAIT, no act of ours between them) that show another page or other field states mean the human acted:
+// that counts as activity, so the device is not signed out under a person who is typing a long form.
+// Page signature and field states only; never a value.
+let lastFields: string | undefined;
+async function notePortalWork(snap: Snapshot, polled: boolean): Promise<void> {
+  const fields = `${snap.page_sig}|${snap.els.map((e) => e.state ?? "-").join(",")}`;
+  const moved = polled && lastFields !== undefined && lastFields !== fields;
+  lastFields = polled ? fields : undefined; // an act of ours changes the page: start again from the next poll
+  if (!moved) return;
+  const s = await getSession();
+  if (s.device && !idleExpired(s)) await setSession({ lastActivity: Date.now() });
 }
 
 /** Open the gate (R1). Moment 2: when it is a final-submit gate, capture the page first: never during a gate. */
@@ -440,6 +455,7 @@ let finalStep: string | undefined;
 let receipt: { sig: string; step: string | undefined } | undefined;
 
 function resetEvidence(): void {
+  lastFields = undefined;
   page = receipt = finalSig = finalStep = fillStep = lastStep = undefined;
   dirty = finalOpen = false;
 }
@@ -503,7 +519,10 @@ async function capture(runId: string, kind: z.infer<typeof zEvidenceKind>, stepI
   // count by itself (Chromium PermissionsData::CanCaptureVisiblePage), and `<all_urls>` is ruled out (docs/11 T8).
   // shortcut: a run does not wait for the capture grant, so a moment that comes before the user's toolbar click on a new site has no screenshot (prompted in the side panel, counted, reported to the server) — upgrade: the server holds acts while the extension reports `no_grant` (a new gate kind), or the owner accepts chrome.debugger Page.captureScreenshot
   if (!(await hasGrant(before))) return lost("no_grant");
-  const ids = p.snapshot.els.filter((e) => e.secret || FIELD_ROLES.has(e.role)).map((e) => e.id);
+  // Value fields, and every element whose text the snapshot did not keep (docs/03 V2: not a label and not yet static
+  // text, so it may be a client value the portal echoes, like a name on a review page). What the server may not
+  // read, the screenshot does not show.
+  const ids = p.snapshot.els.filter((e) => e.secret || FIELD_ROLES.has(e.role) || e.label === undefined).map((e) => e.id);
   let png = "";
   let masked = false;
   let refused = false;

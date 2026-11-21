@@ -416,6 +416,8 @@ chrome.storage.session.onChanged.addListener((changes) => {
   });
 });
 chrome.permissions.onRemoved.addListener(() => void render());
+// A grant given outside this panel (Chrome's own Site access setting) shows here too.
+chrome.permissions.onAdded.addListener(() => void render(false));
 
 void Promise.all([getSession(), getGate(), getEvidence(), chrome.commands.getAll().catch(() => [])]).then(([s, g, e, commands]) => {
   shortcut = commands.find((c) => c.name === "_execute_action")?.shortcut ?? "";

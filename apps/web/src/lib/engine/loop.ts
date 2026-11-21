@@ -288,6 +288,8 @@ async function view(st: RunState) {
     // Branch steps are alternatives (recipe.branches: DSC or EVC). One is passed over, without a row, when a step of
     // another branch is done in this run, or when the page is already past it: only one of them is ever asked.
     let i = start;
+    /** Branch steps passed over because the page is already past them. */
+    const passed: RecipeStep[] = [];
     if (st.branchOf.size) {
       const done = await t.select({ stepId: runSteps.stepId }).from(runSteps)
         .where(and(eq(runSteps.runId, st.runId), eq(runSteps.ok, true), inArray(runSteps.stepId, [...st.branchOf.keys()])));
@@ -298,6 +300,7 @@ async function view(st: RunState) {
         if (b === undefined) break;
         const past = sig !== undefined && sig !== s.page && laterOn(list, i, sig) >= 0;
         if (!past && ![...taken].some((x) => x !== b)) break;
+        if (past) passed.push(s);
       }
     }
     const step = list[i];
@@ -307,7 +310,7 @@ async function view(st: RunState) {
       : [];
     const [lastGate] = await t.select({ stepId: gateEvents.stepId, kind: gateEvents.kind, closedAt: gateEvents.closedAt })
       .from(gateEvents).where(eq(gateEvents.runId, st.runId)).orderBy(desc(gateEvents.openedAt)).limit(1);
-    return { rp, skillLevel: skill?.autonomyLevel ?? A.suggest, start, i, step, row, lastGate };
+    return { rp, skillLevel: skill?.autonomyLevel ?? A.suggest, start, i, step, row, lastGate, passed };
   });
 }
 
@@ -320,13 +323,17 @@ async function steps(st: RunState): Promise<void> {
     const { rp, i, step } = v;
     if (isTerminal(rp.status) || rp.openGate || rp.status === S.paused || rp.status === S.ready_to_submit) return;
     if (rp.confirmedStepId && v.start === 0) return pauseRun(st, "confirmed step is not in this skill version");
+    // The human did a branch gate (DSC or EVC) and the page moved on before Continue: the step was passed over as
+    // "past" without a row. Its closed gate says the human did it, so it gets its row like any other gate step.
+    const signed = v.passed.find((s) => v.lastGate?.stepId === s.id && v.lastGate.closedAt);
+    if (signed) { await confirmHuman(st, [signed], snap.page_sig); continue; }
 
     if (!step) {
       // Last step confirmed: done, then count the clean run (A-43).
       const run = await tx(st, async (t) => {
         if (rp.status !== S.running) await transition(t, st.runId, S.running);
         const r = await transition(t, st.runId, S.done);
-        await recordCleanRun(t, { skillId: st.skillId, runId: st.runId });
+        await recordCleanRun(t, { skillId: st.skillId, runId: st.runId, gateSteps: st.recipe.steps.filter((s) => gateOf(st, s)).map((s) => s.id) });
         return r;
       });
       return notify(st.runId, run.status);

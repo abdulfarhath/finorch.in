@@ -1,6 +1,41 @@
 {
-  "updated": "2026-11-21 17:50",
+  "updated": "2026-11-21 19:00",
   "sections": [
+    {
+      "title": "Browser test, round 1 (own Chromium + real extension)",
+      "items": [
+        {
+          "label": "1 Sign in, pair extension, allow localhost",
+          "state": "done",
+          "note": "paired via side panel; localhost allowed"
+        },
+        {
+          "label": "2 Prepare + check run: full REG-01 on simulator, gates, ticks, done",
+          "state": "done",
+          "note": "run done; 8 gates, 13 ticks; EVC step row missing"
+        },
+        {
+          "label": "3 Autofill run: code types values, never touches gates",
+          "state": "done",
+          "note": "32 values typed, gates untouched, no leak; 2 fixes"
+        },
+        {
+          "label": "4 Evidence: screenshots fail closed, missed shown, masked PNG",
+          "state": "done",
+          "note": "fails closed w/o click; masked PNGs checked; 2 fixes"
+        },
+        {
+          "label": "5 Teach: record a flow, upload, AI step fails closed (no key)",
+          "state": "done",
+          "note": "trace uploaded; AI step fails closed; scan false positive"
+        },
+        {
+          "label": "6 Robustness: idle sign-out, page reload, tab close, app restart",
+          "state": "done",
+          "note": "all recovered; 5 fixes; run page keeps session alive"
+        }
+      ]
+    },
     {
       "title": "Build (code written)",
       "items": [

@@ -7,6 +7,7 @@ import { isTerminal, RUN_TRANSITIONS, RunError } from "@orchesh/db";
 import { zRunStatus } from "@orchesh/shared";
 import { AUTONOMY_WORD, GATE_WORD, METHOD_WORD, MODE_WORD, RUN_STATUS, TIER_WORD } from "@/app/(app)/queue/status";
 import { Status } from "@/app/(app)/settings/Status";
+import { extensionId } from "@/lib/extension-id";
 import { runPage } from "@/lib/queue";
 import { withRequestUser } from "@/lib/session";
 import { HoldState, LegalHold } from "@/app/(app)/clients/LegalHold";
@@ -97,6 +98,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
         {!terminal && (
           <RunControls
             runId={run.id}
+            extensionId={extensionId()}
             canPause={RUN_TRANSITIONS[run.status].includes(S.paused)}
             canResume={run.status === S.paused}
             canStop={RUN_TRANSITIONS[run.status].includes(S.stopped)}

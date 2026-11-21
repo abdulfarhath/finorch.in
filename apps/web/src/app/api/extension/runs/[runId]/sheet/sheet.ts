@@ -24,16 +24,28 @@ export async function loadRunSheet(tx: Tx, userId: string, runId: string): Promi
   const valid = new Set(binds.length === 0 ? [] : (await tx.select({ field: clientFields.field }).from(clientFields)
     .where(and(eq(clientFields.clientId, run.clientId), inArray(clientFields.field, binds), eq(clientFields.valid, true))))
     .map((r) => r.field));
-  // Section = the recipe page where the field is typed; the fieldmap itself has no section.
-  const page = new Map<string, string>();
-  for (const s of recipe.steps) if (s.bind && !page.has(s.bind)) page.set(s.bind, s.page);
+  // Section = the recipe page where the field is first typed, shown as "Page 1", "Page 2", ... in recipe order
+  // (the fieldmap has no section and a recipe page has no name, only a signature hash, which is not for people).
+  // shortcut: sheet sections are numbered, not named — upgrade: keep a page title per recipe page at Teach time
+  const order = new Map<string, number>();
+  const pageNo = new Map<string, number>();
+  const pages = new Map<string, number>();
+  recipe.steps.forEach((s, n) => {
+    if (!s.bind || order.has(s.bind)) return;
+    order.set(s.bind, n);
+    if (!pages.has(s.page)) pages.set(s.page, pages.size + 1);
+    pageNo.set(s.bind, pages.get(s.page)!);
+  });
+  const last = recipe.steps.length;
   return {
     ...base,
-    fields: binds.map((bind) => ({
-      bind,
-      label: fieldmap[bind]!.label.trim() || bind,
-      section: (page.get(bind) ?? "").slice(0, 200),
-      valid: valid.has(bind),
-    })),
+    fields: binds
+      .sort((a, b) => (order.get(a) ?? last) - (order.get(b) ?? last))
+      .map((bind) => ({
+        bind,
+        label: fieldmap[bind]!.label.trim() || bind,
+        section: pageNo.has(bind) ? `Page ${pageNo.get(bind)}` : "",
+        valid: valid.has(bind),
+      })),
   };
 }

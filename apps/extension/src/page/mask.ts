@@ -13,7 +13,7 @@ export const zMaskRequest = z.discriminatedUnion("op", [
     op: z.literal("on"),
     /** Snapshot epoch the ids belong to; must be the page's current epoch. */
     epoch: z.int().min(0),
-    /** Snapshot ids of value fields (textbox, combobox, file, secret). */
+    /** Snapshot ids of value fields (textbox, combobox, file, secret) and of elements whose text the snapshot did not keep. */
     ids: z.array(z.int().min(0)).max(20000),
   }),
   z.strictObject({ type: z.literal("mask"), op: z.literal("off") }),
@@ -61,6 +61,9 @@ function boxes(ids: readonly number[]): Box[] {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    // White space between tags is no value. Without this, the gap between two blocks made their container (on a
+    // short page: the whole body) the "parent", and one value anywhere boxed the entire page (blank receipt).
+    if (!n.nodeValue?.trim()) continue;
     const parent = n.parentElement;
     const whole = parent?.textContent ?? "";
     if (parent && whole.length <= PARENT_TEXT_MAX && looksLikeValue(whole)) {
