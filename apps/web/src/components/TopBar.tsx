@@ -7,6 +7,7 @@ import { Activity, ChevronRight, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { SignOutButton } from "@/components/SignOutButton";
 import { navLabel } from "@/lib/nav";
 
 /** Breadcrumb · Needs you · Running · [/] Ask (docs/09 §2). Counts are wired in B7.8. */
@@ -64,6 +65,7 @@ export function TopBar() {
         </Link>
       </Button>
       <ThemeToggle />
+      <SignOutButton />
     </header>
   );
 }

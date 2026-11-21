@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { SideNav } from "@/components/SideNav";
-import { TopBar } from "@/components/TopBar";
-import { RightPanel } from "@/components/RightPanel";
 import "./globals.css";
 
 const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
@@ -28,14 +25,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         >
           Skip to content
         </a>
-        <SideNav />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar />
-          <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto">
-            {children}
-          </main>
-        </div>
-        <RightPanel />
+        {children}
       </body>
     </html>
   );

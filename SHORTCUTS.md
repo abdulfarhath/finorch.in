@@ -36,3 +36,6 @@ data-loss handling, accessibility.
 | 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
 | 15 | B5.3 | apps/extension/src/page/snapshot.ts | Top frame only; iframe portals are not snapshotted | `allFrames` + one snapshot per frame | medium |
 | 16 | B5.2 | apps/extension/src/socket.ts | No heartbeat frame; in a silent wait the worker may sleep and drop the socket (the 30 s tick reconnects) | Add a `ping` frame to `ext-messages.schema.json`, send every 20 s while a run is open | medium |
+| 17 | B3.2 | apps/web/src/lib/auth.ts | No mail sender; verify links only reach the server log (prod sign-up cannot complete) | SES sender behind this function | medium |
+| 18 | B3.2 | apps/web/src/lib/auth.ts | No forgot/reset-password pages | Add both pages; log the link via sendLink | medium |
+| 19 | B3.2 | apps/web/src/app/(app)/settings/security/TotpSetup.tsx | TOTP setup key shown as text, no QR code | Render `uri` as a QR code | low |

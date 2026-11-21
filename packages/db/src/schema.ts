@@ -68,7 +68,9 @@ export const users = pgTable("users", {
   ...base("account"),
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
-  mfaEnabled: boolean("mfa_enabled").notNull().default(false),
+  emailVerified: boolean("email_verified").notNull().default(false), // better-auth
+  image: text("image"), // better-auth core field, unused
+  mfaEnabled: boolean("mfa_enabled").notNull().default(false), // better-auth twoFactorEnabled
   settings: jsonb("settings").$type<UserSettings>().notNull()
     .default({ monthlyTokenLimit: 2_000_000, alertPct: 80, defaultAutonomy: "suggest" }),
 });
@@ -89,6 +91,47 @@ export const extensionSessions = pgTable("extension_sessions", {
   extVersion: text("ext_version").notNull(),
   lastSeen: ts("last_seen"),
   status: extensionSessionStatusEnum("status").notNull().default("active"),
+});
+
+// ── Auth (better-auth tables; read and written only by better-auth on the jobs role) ──
+// user_id on sessions / accounts / two_factors -> owner_only RLS. verifications has no owner;
+// migration 0002 keeps it closed to the app role.
+
+export const sessions = pgTable("sessions", {
+  ...owned("security_logs"),
+  token: text("token").notNull().unique(),
+  expiresAt: ts("expires_at").notNull(),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+});
+
+export const accounts = pgTable("accounts", {
+  ...owned("account"),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(), // "credential" = email + password
+  password: text("password"), // scrypt hash
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  accessTokenExpiresAt: ts("access_token_expires_at"),
+  refreshTokenExpiresAt: ts("refresh_token_expires_at"),
+  scope: text("scope"),
+});
+
+export const verifications = pgTable("verifications", {
+  ...base("security_logs"),
+  identifier: text("identifier").notNull(),
+  value: text("value").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+});
+
+export const twoFactors = pgTable("two_factors", {
+  ...owned("account"),
+  secret: text("secret").notNull(), // encrypted by better-auth with BETTER_AUTH_SECRET
+  backupCodes: text("backup_codes").notNull(), // encrypted
+  verified: boolean("verified").notNull().default(true),
+  failedVerificationCount: integer("failed_verification_count").notNull().default(0),
+  lockedUntil: ts("locked_until"),
 });
 
 // ── Clients ────────────────────────────────────────────────────────────────

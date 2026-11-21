@@ -2,18 +2,32 @@
  * pnpm db:seed — demo data for local dev. Canary values only (packages/shared/src/canary.ts), never real data.
  * 1 demo user, 4 agents with sub-agents, 5 synthetic clients (PII in pii_vault as ciphertext),
  * GST domain rule = human. Skills are not seeded here (B8.3 writes the REG-01 seed skill).
+ * The demo user gets an email + password login (DEMO_PASSWORD, printed below, dev only) and no MFA.
  * Idempotent: does nothing when the demo user exists.
  */
+import { randomBytes, scrypt } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { CANARY, CANARY_CLIENTS, type CanaryClient } from "@orchesh/shared";
 import { encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { createDb, withUser } from "./client.ts";
-import { agents, clientFields, clients, consents, piiVault, rules, subagents, users } from "./schema.ts";
+import { accounts, agents, clientFields, clients, consents, piiVault, rules, subagents, users } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is not set (see .env.example)");
 const db = createDb(url);
+
+// Dev-only password for the canary demo user. Never used outside local dev.
+const DEMO_PASSWORD = "orchesh-demo-dev";
+
+/** Same format as better-auth's hashPassword (@better-auth/utils/password): scrypt N=16384 r=16 p=1, "salt:key" hex. */
+async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16).toString("hex");
+  const key = await new Promise<Buffer>((ok, fail) =>
+    scrypt(password.normalize("NFKC"), salt, 64, { N: 16384, r: 16, p: 1, maxmem: 128 * 16384 * 16 * 2 },
+      (err, k) => (err ? fail(err) : ok(k))));
+  return `${salt}:${key.toString("hex")}`;
+}
 const kp = keyProviderFromEnv();
 
 const AGENTS = [
@@ -51,7 +65,10 @@ if (existing.length) {
 } else {
   const userId = uuidv7();
   await withUser(db, userId, async (tx) => {
-    await tx.insert(users).values({ id: userId, email: CANARY.CANARY_DEMO_USER_EMAIL, name: "Demo User" });
+    await tx.insert(users).values({ id: userId, email: CANARY.CANARY_DEMO_USER_EMAIL, name: "Demo User", emailVerified: true });
+    await tx.insert(accounts).values({
+      userId, accountId: userId, providerId: "credential", password: await hashPassword(DEMO_PASSWORD),
+    });
 
     for (const a of AGENTS) {
       const [agent] = await tx.insert(agents).values({
@@ -90,5 +107,6 @@ if (existing.length) {
     });
   });
   console.log("seed: demo user, 4 agents, 5 canary clients, GST rule = human");
+  console.log(`seed: sign in as ${CANARY.CANARY_DEMO_USER_EMAIL} / ${DEMO_PASSWORD} (dev only)`);
 }
 await db.$client.end();
