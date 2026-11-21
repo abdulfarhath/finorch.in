@@ -52,8 +52,8 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [x] B6.4 Autonomy slider per skill: unlock counts, auto-down on repair / new page signature
 
 ## B7 — Orchestrator and pages (docs/09)
-- [ ] B7.1 Orchestrator chat: keyword/example routing first, then orchestrator prompt; renders cards from JSON; facts from DB
-- [ ] B7.2 Cards: `your_turn`, `field_review`, `missing_data`, `result`, `error`, `rule_confirm`, `agent_suggest`, `text`
+- [x] B7.1 Orchestrator chat: keyword/example routing first, then orchestrator prompt; renders cards from JSON; facts from DB
+- [x] B7.2 Cards: `your_turn`, `field_review`, `missing_data`, `result`, `error`, `rule_confirm`, `agent_suggest`, `text`
 - [ ] B7.3 Queue page (tabs, table, keyboard shortcuts) + Task detail
 - [ ] B7.4 Review screen: field, value (masked, show on demand), source, check, changed
 - [ ] B7.5 Agents + Sub-agent/Skill pages (steps, binds, gates, versions with diff, autonomy)

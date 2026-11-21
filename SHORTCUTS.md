@@ -80,3 +80,6 @@ data-loss handling, accessibility.
 | 58 | B4.3 | apps/web/src/lib/engine/pages.ts | Client counts per candidate static hash live in memory (lost on restart) | Store counts in a table | medium |
 | 59 | B4.3 | apps/web/src/lib/engine/pages.ts | Static set updated by read-merge-write of the jsonb column | Atomic jsonb update in SQL | low |
 | 60 | B7.6 | apps/web/src/lib/usage.ts | First run vs replay = row_number() over all the user's runs on every page load | Store a first_run flag in createRun, or index runs (skill_id, started_at) | low |
+| 61 | B7.1 | apps/web/src/lib/orchestrator.ts | Routing scores and thresholds (EXACT_STEP, CONFIDENT, MARGIN) set by hand | Tune on evals/route | medium |
+| 62 | B7.1 | apps/web/src/lib/orchestrator.ts | Whole catalog (agents, sub-agents, versions, clients) read for every message | Cache per user, or match clients in SQL with pg_trgm | low |
+| 63 | B7.1 | apps/web/src/lib/orchestrator-chat.ts | One chat per user (latest), no chat list | Chat list + chatId in the URL | low |
