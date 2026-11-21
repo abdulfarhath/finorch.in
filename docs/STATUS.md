@@ -7,9 +7,10 @@ Updated: 2026-11-21
 | Item | State |
 |---|---|
 | Branch | `master`, local only (never pushed) |
+| Work in progress | Branch `round3-wip` (unverified); read `docs/HANDOFF.md` |
 | Build | All 49 `PROGRESS.md` items (B0.1–B9.4) built and committed |
 | Checks that pass | `pnpm typecheck`, `pnpm build`, `pnpm lint` |
-| Runtime | Never started: app, extension, simulator, seed and evals are untested |
+| Runtime | Running locally and tested in a real browser (6 flows pass); see `docs/HANDOFF.md` and `docs/e2e-log.txt` |
 | Deploy | Nothing deployed. CDK (`infra/`) is written only |
 | Gov automation | Off (`ORCHESH_GOV_AUTOMATION=off`), needs a written legal opinion first |
 
