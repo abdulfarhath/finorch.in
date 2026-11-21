@@ -9,12 +9,14 @@
 #
 # Usage:   ./build.sh            (default: up to 80 sessions)
 #          MAX_SESSIONS=20 ./build.sh
-#          MODEL=<model-id> ./build.sh
+#          MODEL=<model-id> ./build.sh               (default: claude-fable-5-2 on every account)
 #          ACCOUNTS="cvcfo cfarhath" ./build.sh   (order = which account goes first)
 #          LIMIT_SLEEP=1800 ./build.sh            (seconds to wait when all accounts are limited)
 # Stop:    touch .build-stop     (the loop ends after the current session)
 # Needs:   git, node 22+, pnpm, jq, docker (for later local runs), Claude Code CLI (`claude`),
-#          logged in on every account in ACCOUNTS.
+#          logged in on every account in ACCOUNTS. For unattended runs prefer a long-lived token:
+#          run `claude setup-token` as that account and save it (chmod 600) in
+#          ~/.config/orchesh/<account>.token — it is used instead of the normal login.
 # CHECK:   flag names with `claude --help` — they can change between CLI versions.
 #          The limit text match in is_limited() — check it against the first real limit log.
 
@@ -24,8 +26,7 @@ cd "$(dirname "$0")"
 MAX_SESSIONS="${MAX_SESSIONS:-80}"
 LIMIT_SLEEP="${LIMIT_SLEEP:-1800}"
 read -r -a ACCOUNTS <<<"${ACCOUNTS:-cfarhath cvcfo}"
-MODEL_ARG=()
-[ -n "${MODEL:-}" ] && MODEL_ARG=(--model "$MODEL")
+MODEL_ARG=(--model "${MODEL:-claude-fable-5-2}")
 mkdir -p .build-logs
 
 command -v claude >/dev/null || { echo "Claude Code CLI not found. Install it and log in first."; exit 1; }
@@ -40,10 +41,12 @@ run_session() {
   local acct="$1"
   local env_args=(-u CLAUDE_CONFIG_DIR)
   [ "$acct" = cfarhath ] && env_args=(CLAUDE_CONFIG_DIR="$HOME/.claude-account2")
+  local tok="$HOME/.config/orchesh/$acct.token"
+  [ -s "$tok" ] && env_args+=(CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' <"$tok")")
   env "${env_args[@]}" claude -p "$(cat BUILD.md)" \
     --dangerously-skip-permissions \
     --output-format json \
-    ${MODEL_ARG[@]+"${MODEL_ARG[@]}"}
+    "${MODEL_ARG[@]}"
 }
 
 # A session counts as "limited" only when it failed AND its error text talks about a limit.
@@ -53,6 +56,17 @@ is_limited() {
   err=$(jq -r 'select(.is_error == true) | .result // empty' "$log" 2>/dev/null)
   [ "$code" -eq 0 ] && [ -z "$err" ] && return 1
   { [ -n "$err" ] && echo "$err" || cat "$log"; } | grep -qiE 'usage limit|limit reached|hit your limit|rate limit|resets? (at|in)'
+}
+
+# Login problems (expired or missing login) take the account out of the rotation.
+is_auth_error() {
+  grep -qiE 'failed to authenticate|not logged in|please run .?/?login|invalid api key|token (has )?expired' "$1"
+}
+
+drop_account() {
+  local keep=() x
+  for x in "${ACCOUNTS[@]}"; do [ "$x" != "$1" ] && keep+=("$x"); done
+  ACCOUNTS=("${keep[@]+"${keep[@]}"}")
 }
 
 a=0          # index into ACCOUNTS
@@ -74,6 +88,18 @@ while [ "$i" -lt "$MAX_SESSIONS" ]; do
 
   # Safety net: keep whatever the session built, even if it forgot to commit or was cut off.
   git add -A && git commit -qm "session $i checkpoint ($acct)" 2>/dev/null || true
+
+  failed=0
+  { [ "$code" -ne 0 ] || jq -e '.is_error == true' "$log" >/dev/null 2>&1; } && failed=1
+  if [ "$failed" = 1 ] && is_auth_error "$log"; then
+    echo "account $acct cannot log in (see $log). Removing it from this run."
+    echo "  fix: run 'claude setup-token' as $acct and save it in ~/.config/orchesh/$acct.token"
+    i=$((i - 1))
+    drop_account "$acct"
+    [ "${#ACCOUNTS[@]}" -eq 0 ] && { echo "No account can log in. Stopping."; break; }
+    a=$(( a % ${#ACCOUNTS[@]} ))
+    continue
+  fi
 
   if is_limited "$log" "$code"; then
     echo "account $acct is at its usage limit."

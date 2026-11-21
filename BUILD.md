@@ -11,15 +11,45 @@ Each session starts with no memory. The repo and `PROGRESS.md` are the memory.
           the last session was cut off mid-item (usage limit). Run
           `pnpm typecheck && pnpm build` first and finish that item before
           anything else.
- 2 PICK   the first unticked item in PROGRESS.md (top to bottom)
- 3 READ   the docs sections named on that item + the code it touches
- 4 BUILD  the item, ponytail style (CLAUDE.md §2)
- 5 CHECK  pnpm typecheck && pnpm build   (fix until both pass; nothing else)
- 6 MARK   tick the item in PROGRESS.md; add shortcuts to SHORTCUTS.md;
+ 2 PICK   a batch: the first unticked item in PROGRESS.md, plus the next
+          unticked items that can be built at the same time (see "Batches").
+          Max 4 items per batch. If none can run in parallel, the batch is 1 item.
+ 3 READ   the docs sections named on those items + the code they touch
+ 4 BUILD  1 item: build it yourself, ponytail style (CLAUDE.md §2).
+          2-4 items: you are the orchestrator. Start one subagent per item
+          with the Agent tool, all in ONE message so they run in parallel
+          (brief: see "Subagent brief"). Wait for all of them.
+ 5 DEPS   add every dependency the items need yourself, in one
+          `pnpm add` per package (subagents never touch package.json or the lockfile)
+ 6 CHECK  pnpm typecheck && pnpm build   (fix until both pass; nothing else)
+ 7 MARK   tick the items in PROGRESS.md; add shortcuts to SHORTCUTS.md;
           add major decisions to DECISIONS_TAKEN.md
- 7 COMMIT git add -A && git commit -m "<item id>: <what>"
- 8 REPEAT from step 2 for up to 4 items in this session, then stop.
+ 8 COMMIT one commit per item: git add <its files> && git commit -m "<item id>: <what>"
+ 9 REPEAT from step 2 for up to 2 batches in this session, then stop.
           The loop starts a new session with a fresh context.
+```
+
+## Batches (what may run in parallel)
+
+| Rule | Detail |
+|---|---|
+| Same phase or later | Items may come from the current phase and the next one, if nothing they need is still unticked |
+| Own folder | Each item in a batch writes to its own folder (`packages/vault`, `packages/snapshot`, `apps/extension/...`). Two items that would edit the same file are not in the same batch |
+| Shared files | Only you (the orchestrator) edit root files, `package.json`, the lockfile, `packages/db` schema/migrations, `PROGRESS.md`, `SHORTCUTS.md`, `DECISIONS_TAKEN.md` |
+| Always alone | B0.x and B1.x (repo and database base), and B9.4 (final sweep) |
+| Good batches | B2.2 + B2.3 + B2.4 + B2.5 · B3.x pages with B5.x extension parts · B8.1 simulator with B7.x pages |
+
+## Subagent brief (send this, filled in, to each subagent)
+
+```
+You build one item of the Orchesh v1 build: <item id + line from PROGRESS.md>.
+Read CLAUDE.md (rules R1-R16, ponytail style, no tests) and <docs sections>.
+You own only: <folder>. Do not edit files outside it.
+Never edit package.json, the lockfile, PROGRESS.md, SHORTCUTS.md, DECISIONS_TAKEN.md,
+prompts/, enums.ts or docs/. Do not commit. Do not ask questions; decide.
+Run `pnpm --filter <package> typecheck` for your folder when it exists, and fix it.
+Reply with: files written; dependencies to add (package + name@version);
+shortcuts taken (for SHORTCUTS.md); major decisions (for DECISIONS_TAKEN.md).
 ```
 
 ## Hard rules for the session
