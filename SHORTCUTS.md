@@ -58,3 +58,6 @@ data-loss handling, accessibility.
 | 36 | B5.8 | apps/extension/src/page/recorder.ts | `record_events` flush is fire-and-forget | Ack + resend from the buffer | medium |
 | 37 | B5.8 | apps/extension/src/page/recorder.ts | An event is dropped when its snapshot fails | Record a `human` gap marker | low |
 | 38 | B5.8 | apps/extension/src/page/recorder.ts | SPA route changes seen only at the next event or stop | Poll `location.href` or a main-world history hook | low |
+| 39 | B3.3 | apps/web/src/app/api/extension/pair/route.ts | Pair rate limit = in-memory per-IP counter per process; trusts the first X-Forwarded-For hop | Shared counter in Postgres keyed by the load balancer's client IP | medium |
+| 40 | B3.3 | apps/web/src/lib/device.ts | No server-side idle expiry for device tokens (only the extension's 30 min drop, A-28) | Treat `last_seen` older than SESSION_IDLE_MINUTES as expired in `requireDevice` / `isDeviceActive` | medium |
+| 41 | B3.3 | apps/web/src/lib/device.ts | Revoke listeners are in-process only; a gateway in another process is not told | Postgres LISTEN/NOTIFY on revoke | low |

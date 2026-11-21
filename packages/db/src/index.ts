@@ -3,3 +3,6 @@ export * from "./schema.ts";
 export * from "./client.ts";
 export { uuidv7 } from "./uuidv7.ts";
 export { audit, verifyAuditChain, type AuditEntry } from "./audit.ts";
+// Query operators from this package's drizzle-orm copy: apps/web resolves a second copy (better-auth peers)
+// whose SQL types do not match these tables (A-25). Import operators from "@orchesh/db", not "drizzle-orm".
+export { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";

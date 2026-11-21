@@ -23,8 +23,8 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 ## B3 — Web app base (docs/09)
 - [x] B3.1 Next.js app, Tailwind + shadcn/ui, tokens (dark default + light), layout: side nav with sections, top bar, right panel
 - [x] B3.2 better-auth: sign-up, login, TOTP MFA, session idle timeout 30 min; request sets `app.user_id` for RLS
-- [ ] B3.3 Settings: API key add/test/remove (last 4 only), token limits, extension devices (revoke), rules list
-- [ ] B3.4 Clients: list, profile fields (vault-backed, masked by default), documents upload, consent record; run blocked without consent
+- [x] B3.3 Settings: API key add/test/remove (last 4 only), token limits, extension devices (revoke), rules list
+- [x] B3.4 Clients: list, profile fields (vault-backed, masked by default), documents upload, consent record; run blocked without consent
 - [x] B3.5 Audit log writer (seq + hash chain) used by all mutating routes
 
 ## B4 — Run engine (docs/02, docs/04, docs/06)

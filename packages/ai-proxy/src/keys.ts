@@ -28,3 +28,7 @@ export const testApiKey = async (apiKey: string): Promise<boolean> => {
     throw e;
   }
 };
+
+/** Re-test a stored key (Settings). The key is opened here, inside ai-proxy, and never returned. */
+export const testStoredApiKey = async (row: { id: string; keyCiphertext: string }): Promise<boolean> =>
+  testApiKey(await openApiKey(row));

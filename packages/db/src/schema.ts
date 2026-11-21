@@ -91,6 +91,15 @@ export const extensionSessions = pgTable("extension_sessions", {
   extVersion: text("ext_version").notNull(),
   lastSeen: ts("last_seen"),
   status: extensionSessionStatusEnum("status").notNull().default("active"),
+  tokenHash: text("token_hash").notNull().unique(), // sha256 hex of the opaque device token; the token itself is never stored
+});
+
+/** One-time pairing codes (Settings → Devices → Pair). Only the sha256 of the code is stored. */
+export const extensionPairCodes = pgTable("extension_pair_codes", {
+  ...owned("security_logs"),
+  codeHash: text("code_hash").notNull().unique(),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
 });
 
 // ── Auth (better-auth tables; read and written only by better-auth on the jobs role) ──
