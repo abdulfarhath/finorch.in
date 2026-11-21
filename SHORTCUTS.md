@@ -29,3 +29,6 @@ data-loss handling, accessibility.
 | 7 | B5.1 | apps/extension/src/allowlist.ts | Allowlist fetch authenticates with the app session cookie | B5.2 sends the paired extension token instead | medium |
 | 8 | B3.1 | apps/web/src/components | Right panel hidden below lg width, no mobile menu | Collapsible nav/panel (Radix Dialog sheet) for narrow screens | low |
 | 9 | B3.1 | apps/web/src/components/TopBar.tsx, RightPanel.tsx | Top bar chips and right panel show no counts or items | Wire live counts from DB in B7.8 | high |
+| 10 | B2.5 | packages/resolver/src/index.ts | Keyword guard (`GATE_LABEL`) blocks CLICK on gate buttons | Use the B5.5 gate detector result in the snapshot | medium |
+| 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
+| 12 | B2.5 | packages/resolver/src/index.ts | AI turn input has no few-shots | Add `CacheStore.recent(pageSig, 3)` and pass `fewshots` (docs/06 §5) | low |

@@ -1,1 +1,366 @@
-export {};
+// Step resolver core (docs/04, docs/06). Pure TS: no DOM, no network, no db, so the extension
+// and the server share it. Code owns the loop (R4): tiers T1 cache -> T2 rule -> T3 AI -> H (R6).
+// T0 (official API) is v2. Every action, from any tier, is checked by code with `expect` (R5).
+import {
+  zAct, zActOp, zFieldState, zGateKind, zStepMethod, zTier,
+  type Act, type GateKind, type RecipeStep, type StepMethod, type Tier,
+} from "@orchesh/shared";
+import { toTable, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+
+export { zAct, zRecipe, zRecipeStep, type Act, type Recipe, type RecipeStep } from "@orchesh/shared";
+
+// ── Failure classes (docs/04 §4) ───────────────────────────────────────────
+
+export const FAILURES = [
+  "no_match", // no element matches the step target
+  "ambiguous", // two or more elements match equally
+  "expect_failed", // action ran, expect not met (partial save)
+  "field_error", // field error after the action (new required field) -> missing_data
+  "page_left", // URL path changed and the step did not expect it
+  "stale_target", // target id not in the current table (L6)
+  "bad_bind", // bind or file is not the step's or not in the fieldmap (L5)
+  "invalid_act", // AI output failed act.schema
+  "gate", // secret field, gate button or gate step: human only (R1)
+  "blocked", // AI returned BLOCKED
+  "ai_error", // AI call failed (caps, PII scan, API error)
+  "portal_down", // executor error or timeout; never re-typed
+] as const;
+export type Failure = (typeof FAILURES)[number];
+
+/** Gate the human sees for each failure. The extension gate detector may name a sharper one. */
+export const FAILURE_GATE: Record<Failure, GateKind> = {
+  no_match: zGateKind.enum.BLOCKED,
+  ambiguous: zGateKind.enum.BLOCKED,
+  expect_failed: zGateKind.enum.BLOCKED,
+  field_error: zGateKind.enum.MISSING_DATA,
+  page_left: zGateKind.enum.BLOCKED,
+  stale_target: zGateKind.enum.BLOCKED,
+  bad_bind: zGateKind.enum.BLOCKED,
+  invalid_act: zGateKind.enum.BLOCKED,
+  gate: zGateKind.enum.BLOCKED,
+  blocked: zGateKind.enum.BLOCKED,
+  ai_error: zGateKind.enum.BLOCKED,
+  portal_down: zGateKind.enum.PORTAL_DOWN,
+};
+
+/** These go straight to the human: another tier must not act again on this page. */
+const STOP = new Set<Failure>(["field_error", "page_left", "gate", "blocked", "ai_error", "portal_down"]);
+
+// ── Fingerprints (cache value: role, label, near text; never values) ───────
+
+export interface Fingerprint {
+  role: Role;
+  label?: string;
+  near?: string;
+}
+
+const CONTROLS = new Set<Role>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab"]);
+
+const norm = (s: string | undefined) =>
+  (s ?? "").toLowerCase().replace(/[*:]+/g, " ").replace(/\s+/g, " ").trim();
+const tokens = (s: string) => new Set(norm(s).split(/[^a-z0-9]+/).filter(Boolean));
+
+/** Dice score over word tokens, 0..1. */
+function dice(a: string, b: string): number {
+  const x = tokens(a);
+  const y = tokens(b);
+  if (!x.size || !y.size) return 0;
+  let both = 0;
+  for (const t of x) if (y.has(t)) both++;
+  return (2 * both) / (x.size + y.size);
+}
+
+/** Closest labelled text or heading before element `i`, within 3 elements, not across a control. */
+function nearText(s: Snapshot, i: number): string | undefined {
+  for (let j = i - 1; j >= 0 && j >= i - 3; j--) {
+    const e = s.els[j];
+    if (!e || CONTROLS.has(e.role)) return undefined;
+    if ((e.role === "text" || e.role === "heading") && e.label) return e.label;
+  }
+  return undefined;
+}
+
+const indexOf = (s: Snapshot, el: SnapEl) => s.els.findIndex((e) => e.id === el.id);
+
+export function fingerprint(s: Snapshot, el: SnapEl): Fingerprint {
+  const fp: Fingerprint = { role: el.role };
+  if (el.label) fp.label = el.label;
+  const near = nearText(s, indexOf(s, el));
+  if (near) fp.near = near;
+  return fp;
+}
+
+/** The one element that carries this fingerprint, or undefined (missing or not unique). */
+export function findByFingerprint(s: Snapshot, fp: Fingerprint): SnapEl | undefined {
+  let hits = s.els.filter((e) => !e.secret && e.role === fp.role && norm(e.label) === norm(fp.label));
+  if (hits.length > 1) hits = hits.filter((e) => norm(nearText(s, indexOf(s, e))) === norm(fp.near));
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+// ── T2 rule matcher: exact label -> fuzzy label -> near text ───────────────
+
+export type Match = "cache" | "exact" | "fuzzy" | "near" | "ai";
+export type RuleMatch = { el: SnapEl; match: Match } | { el?: undefined; failure: "no_match" | "ambiguous" };
+
+const FUZZY_MIN = 0.6;
+
+/** Unique best scorer at or above FUZZY_MIN; ties are ambiguous. */
+function best(cands: SnapEl[], score: (e: SnapEl) => number): SnapEl | "ambiguous" | undefined {
+  let top: SnapEl | undefined;
+  let topScore = 0;
+  let tie = false;
+  for (const e of cands) {
+    const v = score(e);
+    if (v < FUZZY_MIN || v < topScore) continue;
+    tie = v === topScore;
+    if (v > topScore) { top = e; topScore = v; }
+  }
+  return tie ? "ambiguous" : top;
+}
+
+export function ruleMatch(step: RecipeStep, s: Snapshot): RuleMatch {
+  if (!step.target) return { failure: "no_match" };
+  const labels = step.target.label.map(norm);
+  const cands = s.els.filter((e) => !e.secret && e.role === step.target!.role);
+
+  const exact = cands.filter((e) => labels.includes(norm(e.label)));
+  if (exact.length === 1) return { el: exact[0]!, match: "exact" };
+  if (exact.length > 1) return { failure: "ambiguous" };
+
+  const score = (t: string | undefined) => (t ? Math.max(...labels.map((l) => (norm(t) === l ? 1 : dice(t, l)))) : 0);
+  const fuzzy = best(cands, (e) => score(e.label));
+  if (fuzzy === "ambiguous") return { failure: "ambiguous" };
+  if (fuzzy) return { el: fuzzy, match: "fuzzy" };
+
+  const near = best(cands, (e) => score(nearText(s, indexOf(s, e))));
+  if (near === "ambiguous") return { failure: "ambiguous" };
+  if (near) return { el: near, match: "near" };
+  return { failure: "no_match" };
+}
+
+// ── expect checker (R5: code checks, the model never grades itself) ────────
+
+export type Check = { ok: true } | { ok: false; failure: Failure; detail: string };
+
+/**
+ * Checks the step's expect on a snapshot. `fp` names the element the state checks apply to
+ * (re-found by fingerprint, because ids can shift when error lines appear).
+ */
+export function checkExpect(step: RecipeStep, s: Snapshot, fp: Fingerprint | undefined): Check {
+  const x = step.expect ?? {};
+  if (x.next_page !== undefined && s.page_sig !== x.next_page)
+    return { ok: false, failure: "expect_failed", detail: `page ${s.page_sig} is not ${x.next_page}` };
+  if (x.visible_label !== undefined && !s.els.some((e) => norm(e.label).includes(norm(x.visible_label))))
+    return { ok: false, failure: "expect_failed", detail: `"${x.visible_label}" not visible` };
+  if (x.state === undefined && !x.no_field_error) return { ok: true };
+
+  const el = fp && findByFingerprint(s, fp);
+  if (!el) return { ok: false, failure: "expect_failed", detail: "target not found after action" };
+  if (x.no_field_error) {
+    if (el.state === zFieldState.enum.error) return { ok: false, failure: "field_error", detail: `field error on "${el.label ?? el.role}"` };
+    // Error lines follow their field: scan forward to the next control.
+    for (const e of s.els.slice(indexOf(s, el) + 1)) {
+      if (CONTROLS.has(e.role)) break;
+      if (e.role === "error") return { ok: false, failure: "field_error", detail: `error after "${el.label ?? el.role}": ${e.label ?? "(hidden)"}` };
+    }
+  }
+  if (x.state !== undefined && el.state !== x.state)
+    return { ok: false, failure: "expect_failed", detail: `"${el.label ?? el.role}" is ${el.state ?? "unknown"}, want ${x.state}` };
+  return { ok: true };
+}
+
+// ── Cache store (T1). Server: Drizzle on resolver_cache (./server.ts) ──────
+
+/** Keyed by page signature + step key for the current user. Fingerprints only (no values). */
+export interface CacheStore {
+  /** Fresh entry only: an entry whose last failure is newer than its last success is stale. */
+  lookup(pageSig: string, key: string): Promise<Fingerprint | undefined>;
+  /** Write or replace the fingerprint, bump hits, set last_ok. */
+  ok(pageSig: string, key: string, fp: Fingerprint): Promise<void>;
+  /** Set last_fail. */
+  fail(pageSig: string, key: string): Promise<void>;
+}
+
+/** Cache key for a step. Step id is in it so two steps with the same intent on one page never share a target. */
+export const cacheKey = (step: RecipeStep) => `${step.id}|${step.intent}`;
+
+// ── resolve(): walk the tiers ──────────────────────────────────────────────
+
+export interface AiTurnInput {
+  turn: number;
+  /** intent, target hints, op, bind/file names, expect. Never a value. */
+  step: RecipeStep;
+  page_sig: string;
+  /** Value-blind table from toTable() (docs/03). */
+  table: string;
+  /** Code-written reason the last try failed (labels only). */
+  last_failure?: string;
+}
+
+export interface ResolveDeps {
+  cache: CacheStore;
+  /** Runs one act in the page (extension; value swap-in by bind happens there, B4.4) and returns the next snapshot. Throws on timeout. */
+  execute(act: Act): Promise<Snapshot>;
+  /** One AI turn (ai-proxy, injected by B4.3). Its answer is validated here before anything runs. */
+  aiResolve(input: AiTurnInput): Promise<Act>;
+  /** Bind names in the skill fieldmap (L5). */
+  binds: ReadonlySet<string>;
+}
+
+interface Base { aiTurns: number; snapshot: Snapshot }
+export interface StepOk extends Base {
+  ok: true;
+  tier: Tier;
+  method: StepMethod;
+  match: Match;
+  act: Act;
+  /** false when the expect was already true and nothing was typed again (idempotent). */
+  acted: boolean;
+}
+export interface StepFail extends Base {
+  ok: false;
+  tier: Tier;
+  method: StepMethod;
+  failure: Failure;
+  gate: GateKind;
+  detail: string;
+}
+export type StepResult = StepOk | StepFail;
+
+export const MAX_AI_TURNS = 3; // R4
+
+// shortcut: keyword guard for gate buttons on CLICK — upgrade: use the B5.5 gate detector result in the snapshot
+const GATE_LABEL = /\b(submit|pay|payment|e-?sign|otp|captcha|log ?in|sign ?in|aadhaar|dsc|evc)\b/i;
+
+const clip = (s: string) => (s.length > 120 ? `${s.slice(0, 119)}…` : s);
+const isFieldOp = (op: Act["op"]) => op === zActOp.enum.TYPE || op === zActOp.enum.SELECT || op === zActOp.enum.UPLOAD;
+
+/** Code-side checks on any act before it runs (L5, L6, R1). */
+function vetAct(act: Act, step: RecipeStep, s: Snapshot, binds: ReadonlySet<string>): Check & { el?: SnapEl } {
+  const el = act.target_id === undefined ? undefined : s.els.find((e) => e.id === act.target_id);
+  if (act.target_id !== undefined && !el) return { ok: false, failure: "stale_target", detail: `id ${act.target_id} not in table` };
+  if (el?.secret) return { ok: false, failure: "gate", detail: `"${el.label ?? el.role}" is a secret field` };
+  if (isFieldOp(act.op) && el && el.role !== step.target?.role)
+    return { ok: false, failure: "no_match", detail: `"${el.label ?? el.role}" is a ${el.role}, the step needs a ${step.target?.role}` };
+  if (act.op === zActOp.enum.CLICK && el && GATE_LABEL.test(el.label ?? ""))
+    return { ok: false, failure: "gate", detail: `"${el.label}" is a gate button` };
+  if ((act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) && (act.bind !== step.bind || !binds.has(act.bind ?? "")))
+    return { ok: false, failure: "bad_bind", detail: `bind ${act.bind ?? "(none)"} is not this step's fieldmap bind` };
+  if (act.op === zActOp.enum.UPLOAD && act.file !== step.file)
+    return { ok: false, failure: "bad_bind", detail: `file ${act.file ?? "(none)"} is not this step's file` };
+  return el ? { ok: true, el } : { ok: true };
+}
+
+/**
+ * Resolves and runs one action step. Returns the tier that succeeded, or a failure for the human.
+ * The outer loop (B4.3) owns gates detected on the page, autonomy pauses and step logging.
+ */
+export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDeps): Promise<StepResult> {
+  let aiTurns = 0;
+  const human = (failure: Failure, detail: string, gate = FAILURE_GATE[failure]): StepFail => ({
+    ok: false, tier: zTier.enum.H_human, method: zStepMethod.enum.human, failure, gate, detail, aiTurns, snapshot: snap,
+  });
+  if (step.gate) return human("gate", `gate step ${step.gate}`, step.gate); // R1
+  if (!step.op || !step.target) return human("no_match", "step has no op or target");
+
+  const key = cacheKey(step);
+  const page = snap.page_sig;
+  const path = snap.url_path;
+  let acted = false;
+
+  /** Acts on `act` (unless idempotent and already met), then checks expect on the next snapshot. */
+  const attempt = async (act: Act, el: SnapEl | undefined): Promise<Check & { fp?: Fingerprint }> => {
+    const vet = vetAct(act, step, snap, deps.binds);
+    if (!vet.ok) return vet;
+    const fp = el && fingerprint(snap, el);
+    if (step.idempotent && isFieldOp(act.op) && step.expect?.state && checkExpect(step, snap, fp).ok) {
+      acted = false; // re-read state first; never re-type a filled valid field
+      return { ok: true, fp };
+    }
+    try {
+      snap = await deps.execute(act);
+    } catch (e) {
+      return { ok: false, failure: "portal_down", detail: clip(`executor: ${e instanceof Error ? e.message : String(e)}`) };
+    }
+    acted = true;
+    if (snap.url_path !== path && step.expect?.next_page === undefined)
+      return { ok: false, failure: "page_left", detail: `left ${path} for ${snap.url_path}` };
+    const check = checkExpect(step, snap, fp);
+    return check.ok ? { ok: true, fp } : check;
+  };
+
+  const win = async (tier: Tier, method: StepMethod, match: Match, act: Act, fp: Fingerprint | undefined): Promise<StepOk> => {
+    if (fp) await deps.cache.ok(page, key, fp); // success at T1/T2/T3 writes or bumps the cache entry
+    return { ok: true, tier, method, match, act, acted, aiTurns, snapshot: snap };
+  };
+  const stepAct = (el: SnapEl, match: Match): Act => ({
+    op: step.op!, target_id: el.id, bind: step.bind, file: step.file, reason: clip(`${match}: ${el.label ?? el.role}`),
+  });
+
+  let last: string | undefined;
+
+  // T1 cache
+  const cached = await deps.cache.lookup(page, key);
+  if (cached) {
+    const el = findByFingerprint(snap, cached);
+    if (el) {
+      const act = stepAct(el, "cache");
+      const r = await attempt(act, el);
+      if (r.ok) return win(zTier.enum.T1_cache, zStepMethod.enum.cache, "cache", act, r.fp);
+      await deps.cache.fail(page, key);
+      if (STOP.has(r.failure)) return human(r.failure, r.detail);
+      last = r.detail;
+    } else {
+      await deps.cache.fail(page, key);
+      last = "cached target not on page";
+    }
+  }
+
+  // T2 rules
+  const m = ruleMatch(step, snap);
+  if (m.el) {
+    const act = stepAct(m.el, m.match);
+    const r = await attempt(act, m.el);
+    if (r.ok) return win(zTier.enum.T2_rule, zStepMethod.enum.rule, m.match, act, r.fp);
+    if (STOP.has(r.failure)) return human(r.failure, r.detail);
+    last = r.detail;
+  } else {
+    last = m.failure === "ambiguous" ? "two or more elements match the target labels" : "no element matches the target labels";
+  }
+
+  // T3 AI, max 3 turns (R4)
+  let lastFailure: Failure = "no_match";
+  while (aiTurns < MAX_AI_TURNS) {
+    aiTurns++;
+    let raw: unknown;
+    try {
+      raw = await deps.aiResolve({ turn: aiTurns, step, page_sig: snap.page_sig, table: toTable(snap), last_failure: last });
+    } catch (e) {
+      return human("ai_error", clip(e instanceof Error ? e.message : String(e)));
+    }
+    const parsed = zAct.safeParse(raw); // trust boundary: never run unvalidated model output
+    if (!parsed.success) { lastFailure = "invalid_act"; last = "answer did not match the act schema"; continue; }
+    const act = parsed.data;
+    if (act.op === zActOp.enum.BLOCKED) return human("blocked", clip(act.reason));
+
+    if (act.op === zActOp.enum.DONE) {
+      // The model says the expect is already true. Code checks it on the current table.
+      const vet = vetAct(act, step, snap, deps.binds);
+      const el = vet.ok ? vet.el ?? ruleMatch(step, snap).el : undefined;
+      const fp = el && fingerprint(snap, el);
+      const check = vet.ok ? checkExpect(step, snap, fp) : vet;
+      if (check.ok) { acted = false; return win(zTier.enum.T3_ai, zStepMethod.enum.ai, "ai", act, fp); }
+      if (STOP.has(check.failure)) return human(check.failure, check.detail);
+      lastFailure = check.failure; last = `DONE rejected: ${check.detail}`;
+      continue;
+    }
+
+    const el = act.target_id === undefined ? undefined : snap.els.find((e) => e.id === act.target_id);
+    const r = await attempt(act, el);
+    // Only an act on the step's own kind of element can be cached; a modal close is not the step's target.
+    if (r.ok) return win(zTier.enum.T3_ai, zStepMethod.enum.ai, "ai", act, el?.role === step.target.role ? r.fp : undefined);
+    if (STOP.has(r.failure)) return human(r.failure, r.detail);
+    lastFailure = r.failure; last = r.detail;
+  }
+  return human(lastFailure, `AI turns used up: ${last ?? ""}`);
+}
