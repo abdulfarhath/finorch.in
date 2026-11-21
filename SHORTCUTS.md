@@ -79,3 +79,4 @@ data-loss handling, accessibility.
 | 57 | B4.3 | apps/web/src/lib/engine/loop.ts | No few-shots in the resolver prompt | Recent cache hits per page_sig as few-shots (docs/06 §5) | low |
 | 58 | B4.3 | apps/web/src/lib/engine/pages.ts | Client counts per candidate static hash live in memory (lost on restart) | Store counts in a table | medium |
 | 59 | B4.3 | apps/web/src/lib/engine/pages.ts | Static set updated by read-merge-write of the jsonb column | Atomic jsonb update in SQL | low |
+| 60 | B7.6 | apps/web/src/lib/usage.ts | First run vs replay = row_number() over all the user's runs on every page load | Store a first_run flag in createRun, or index runs (skill_id, started_at) | low |

@@ -57,7 +57,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [ ] B7.3 Queue page (tabs, table, keyboard shortcuts) + Task detail
 - [ ] B7.4 Review screen: field, value (masked, show on demand), source, check, changed
 - [ ] B7.5 Agents + Sub-agent/Skill pages (steps, binds, gates, versions with diff, autonomy)
-- [ ] B7.6 Usage page from `ai_usage` (per run, sub-agent, day; first run vs replay)
+- [x] B7.6 Usage page from `ai_usage` (per run, sub-agent, day; first run vs replay)
 - [ ] B7.7 Legality: fetch terms → legality prompt → `rule_confirm` → rule saved; weekly terms-hash job marks `review_needed`
 - [ ] B7.8 Right panel: Needs you · Running · Recent (live)
 
