@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Download } from "lucide-react";
 import { z } from "zod";
 import { desc, documents, eq } from "@orchesh/db";
 import { DOC_KEYS, FIELDS, GROUPS, kindLabel, type DocKey } from "@/lib/clients";
 import { ClientError, getClient, loadProfile } from "@/lib/clients-server";
 import { CONSENT_VERSION, latestConsent } from "@/lib/consent";
 import { withRequestUser } from "@/lib/session";
+import { setClientHold } from "../actions";
 import { ConsentState, consentStatus } from "../ConsentState";
+import { HoldState, LegalHold } from "../LegalHold";
 import { ConsentForm } from "./ConsentForm";
 import { DeleteDocumentButton, DocumentUpload } from "./Documents";
 import { FieldRow } from "./FieldRow";
@@ -52,6 +55,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           <h1 className="text-xl font-semibold">{client.displayName}</h1>
           <span className="text-sm text-text-dim">{kindLabel(client.kind)}</span>
           <ConsentState status={status} />
+          <HoldState held={client.legalHold} />
         </div>
         <p className="text-sm text-text-dim">
           Personal values are stored encrypted and shown masked. Use Show to see one value; each view is logged.
@@ -108,6 +112,14 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                     <td className="px-3 font-mono text-text-dim">{fmtDate(d.createdAt)}</td>
                     <td className="px-3 font-mono text-text-dim" title={d.sha256}>{d.sha256.slice(0, 12)}…</td>
                     <td className="px-3 text-right">
+                      <a
+                        href={`/api/clients/${clientId}/documents/${d.id}`}
+                        download
+                        className="mr-1 inline-flex h-8 items-center gap-2 rounded-lg px-3 text-sm font-medium text-text-dim hover:bg-surface-2 hover:text-text"
+                      >
+                        <Download aria-hidden className="size-4 shrink-0" />
+                        Download<span className="sr-only"> {label}</span>
+                      </a>
                       {!locked && <DeleteDocumentButton clientId={clientId} documentId={d.id} label={label} />}
                     </td>
                   </tr>
@@ -137,6 +149,14 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           </p>
         )}
         {!locked && <ConsentForm clientId={clientId} version={CONSENT_VERSION} hasConsent={!!consent} />}
+      </section>
+
+      <section aria-labelledby="hold-heading" className="rounded-xl border bg-surface p-4">
+        <LegalHold
+          held={client.legalHold}
+          covers="this client's profile, documents, tasks, runs and evidence"
+          action={setClientHold.bind(null, clientId)}
+        />
       </section>
     </div>
   );

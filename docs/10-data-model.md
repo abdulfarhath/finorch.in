@@ -31,8 +31,10 @@ Postgres (RDS ap-south-1) + Drizzle. Enums come from `packages/shared/src/enums.
         │                                            ├─< evidence
         │                                            └─< deadlines
         ├─< chats ─< messages (card JSON)
-        └─< audit_log (seq, hash chain)
+        ├─< audit_log (seq, hash chain)
+        └── audit_anchors (one row: where the chain starts after retention)
  global: page_signatures · resolver_cache · eval_cases · ai_models · incidents
+ jobs only: blob_deletes
 ```
 
 ## 2. Tables
@@ -64,7 +66,9 @@ Postgres (RDS ap-south-1) + Drizzle. Enums come from `packages/shared/src/enums.
 | resolver_cache | user_id, page_sig, intent, fingerprint jsonb (role, label, near text), hits, last_ok, last_fail | `docs/04` |
 | eval_cases | source_run_id, page_sig, step jsonb, snapshot jsonb, expected jsonb | Structure only |
 | ai_models | purpose, model_id, pinned_at, eval_score | Defaults from env `MODEL_SMALL` / `MODEL_LARGE` |
-| audit_log | seq bigint (sequence), at, actor, action, target, prev_hash, hash | Order by `seq` |
+| audit_log | seq bigint (sequence), at, actor, action, target, prev_hash, hash | Order by `seq`. No detail column: `target` = id, then ` · <detail>`. `run.evidence.missing`: target = `<run id> · <kind> <reason> <step_id?>`, read by the run evidence page |
+| audit_anchors | user_id (unique), seq, hash | One row per user: seq + hash of the last audit row retention deleted; the chain is verified from it. Written by the retention job only (migration 0006, A-58) |
+| blob_deletes | key (unique) | Outbox of blob keys to delete; no `user_id`; written in the retention delete transaction, drained after commit (migration 0006, A-58) |
 | incidents | detected_at, certin_reported_at, dpb_reported_at, summary | CERT-In |
 
 ## 3. RLS
@@ -74,7 +78,9 @@ Postgres (RDS ap-south-1) + Drizzle. Enums come from `packages/shared/src/enums.
 | All user tables | `user_id = current_setting('app.user_id')::uuid`, FORCE RLS |
 | `pii_vault` | App role: SELECT ciphertext only; no UPDATE of ciphertext except via vault function |
 | Global tables | Read for app role; write by jobs role |
-| `audit_log` | INSERT only for app role |
+| `audit_log` | App role: SELECT + INSERT only (own rows); no UPDATE, no DELETE |
+| `audit_anchors` | App role: SELECT only (own row); written by jobs role |
+| `blob_deletes` | Jobs role only; no grant and no policy for app role |
 
 ## 4. Changes from v1.4
 

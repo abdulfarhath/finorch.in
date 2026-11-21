@@ -2,13 +2,12 @@
 import { z } from "zod";
 import { and, audit, eq, extensionPairCodes, extensionSessions, gt, isNull, withUser } from "@orchesh/db";
 import { appDb, dbFor } from "@/lib/db";
-import { extensionOriginOk, jsonNoStore, newDeviceToken, sha256Hex } from "@/lib/device";
+import { EXT_VERSION_RE, extensionOriginOk, extensionTooOld, extensionTooOldResponse, jsonNoStore, newDeviceToken, sha256Hex } from "@/lib/device";
 
 const zPair = z.strictObject({
   code: z.string().regex(/^[A-Z0-9]{8}$/),
   deviceLabel: z.string().trim().min(1).max(60),
-// shortcut: extension version is stored, not enforced (docs/11 §2) — upgrade: MIN_EXTENSION_VERSION check in pair, token and allowlist routes
-  extVersion: z.string().trim().min(1).max(40).regex(/^[\x20-\x7e]+$/),
+  extVersion: z.string().trim().min(1).max(40).regex(EXT_VERSION_RE),
 });
 
 // shortcut: in-memory per-IP attempt counter (per server process; trusts the first X-Forwarded-For hop) — upgrade: shared counter in Postgres keyed by the load balancer's client IP.
@@ -33,6 +32,8 @@ export async function POST(req: Request) {
   const body = zPair.safeParse(await req.json().catch(() => null));
   if (!body.success) return jsonNoStore({ error: "bad_request" }, 400);
   const { code, deviceLabel, extVersion } = body.data;
+  // Before the code lookup: a too-old extension does not use up the one-time code (docs/11 §2).
+  if (extensionTooOld(extVersion)) return extensionTooOldResponse();
 
   // The code's owner is not known yet: this one lookup runs on the jobs pool (cross-user). The rest runs under RLS.
   const [pc] = await dbFor("JOBS_DATABASE_URL")

@@ -9,13 +9,13 @@ import { zEvidenceKind, zRunStatus } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
 import { appDb } from "@/lib/db";
 import { jsonNoStore, requireDevice } from "@/lib/device";
-import { zStepId } from "@/lib/evidence";
+import { MISSING_ACTION, zMissingReason, zStepId } from "@/lib/evidence";
 
 const zRunId = z.uuid();
 // Mirrors zEvidenceMissing in apps/extension/src/messages.ts.
 const zBody = z.strictObject({
   kind: zEvidenceKind,
-  reason: z.enum(["no_grant", "not_visible", "mask_failed", "capture_failed", "upload_failed"]),
+  reason: zMissingReason,
   step_id: zStepId.optional(),
 });
 /** Same late window as the evidence upload: the receipt moment can land just after the run is done. */
@@ -37,7 +37,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
     const late = run.status === zRunStatus.enum.done && !!run.endedAt && Date.now() - run.endedAt.getTime() < DONE_GRACE_MS;
     if (isTerminal(run.status) && !late) return 410 as const;
     const { kind, reason, step_id } = body.data;
-    await auditAs(tx, { userId, actor: "extension" }, "run.evidence.missing", id.data, [kind, reason, step_id].filter(Boolean).join(" "));
+    await auditAs(tx, { userId, actor: "extension" }, MISSING_ACTION, id.data, [kind, reason, step_id].filter(Boolean).join(" "));
     return 204 as const;
   });
   if (result === 404) return jsonNoStore({ error: "not_found" }, 404);

@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-21 14:40",
+  "updated": "2026-11-21 16:00",
   "sections": [
     {
       "title": "Build (code written)",
@@ -117,13 +117,13 @@
       "items": [
         {
           "label": "1 Value reaches AI",
-          "state": "run",
-          "note": "no canary value leaked; log leak fixed"
+          "state": "done",
+          "note": "no value leaked; log leak fixed; server strips value-like labels"
         },
         {
           "label": "2 Gate not blocked",
-          "state": "run",
-          "note": "held over the wire; server guard being fixed"
+          "state": "done",
+          "note": "shared gate rules on server and extension"
         },
         {
           "label": "3 App does not start",
@@ -198,31 +198,73 @@
       ]
     },
     {
-      "title": "Fixes and gaps, round 2 (6 agents)",
+      "title": "Fixes and gaps, round 2",
       "items": [
         {
           "label": "Engine: extra gates, stuck first run, sheet, false auto-down",
-          "state": "run"
+          "state": "done",
+          "note": "7 defects fixed; re-tested with scripted runs"
         },
         {
           "label": "Gate detector: login-link false gate, Sign/Verify guard",
-          "state": "run"
+          "state": "done",
+          "note": "tested on 31 simulator page states; not in Chrome"
         },
         {
           "label": "Legal hold UI, document download, account deletion",
-          "state": "run"
+          "state": "done",
+          "note": "all three tested by curl; not clicked in browser"
         },
         {
           "label": "Mail sender (SES), extension version check, IAM",
-          "state": "run"
+          "state": "done",
+          "note": "mail stub-tested only; never sent"
         },
         {
           "label": "Simulator: 20 clients, all states, uploads; router evals",
-          "state": "run"
+          "state": "done",
+          "note": "router eval: 18 of 30 at 0 tokens, 0 wrong (gate 60 %)"
         },
         {
           "label": "Evidence page shows missed screenshots; data-model doc",
-          "state": "run"
+          "state": "done",
+          "note": "query tested under RLS; page not viewed"
+        }
+      ]
+    },
+    {
+      "title": "Still open",
+      "items": [
+        {
+          "label": "Real run in Chrome with the extension",
+          "state": "todo",
+          "note": "reload extension first"
+        },
+        {
+          "label": "Rotate Anthropic key",
+          "state": "todo",
+          "note": "yours to do"
+        },
+        {
+          "label": "Loop state in DB, not memory",
+          "state": "todo"
+        },
+        {
+          "label": "Custom dropdowns and iframes",
+          "state": "todo"
+        },
+        {
+          "label": "Seed skill: promoters 2+, Aadhaar/GSK",
+          "state": "todo"
+        },
+        {
+          "label": "Teach on simulator",
+          "state": "todo"
+        },
+        {
+          "label": "Decisions: pause run for screenshots; account deletion vs 8-year retention",
+          "state": "todo",
+          "note": "yours"
         }
       ]
     }

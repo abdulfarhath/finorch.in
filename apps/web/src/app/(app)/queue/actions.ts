@@ -38,6 +38,7 @@ export async function newTask(_prev: QueueResult, form: FormData): Promise<Queue
   try {
     await withRequestUser(async (tx, user) => {
       const t = await createTask(tx, { userId: user.id, clientId, subagentId, dueAt: dueAt ? new Date(dueAt) : null });
+      await assertConsent(tx, clientId); // same refusal as POST /api/tasks; the throw rolls the task back
       await auditAs(tx, who(user), "task.create", t.id, `client ${clientId} · subagent ${subagentId}`);
     });
   } catch (e) {

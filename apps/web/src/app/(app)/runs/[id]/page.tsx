@@ -9,6 +9,8 @@ import { AUTONOMY_WORD, GATE_WORD, METHOD_WORD, MODE_WORD, RUN_STATUS, TIER_WORD
 import { Status } from "@/app/(app)/settings/Status";
 import { runPage } from "@/lib/queue";
 import { withRequestUser } from "@/lib/session";
+import { HoldState, LegalHold } from "@/app/(app)/clients/LegalHold";
+import { setRunHold } from "./hold-actions";
 import { RunControls } from "./RunControls";
 
 export const metadata: Metadata = { title: "Run" };
@@ -52,9 +54,12 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
   return (
     <div className="flex max-w-5xl flex-col gap-4 p-6">
       <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold">
-          {ctx.clientName} · {ctx.subagentName}
-        </h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-semibold">
+            {ctx.clientName} · {ctx.subagentName}
+          </h1>
+          <HoldState held={run.legalHold} />
+        </div>
         <p className="flex flex-wrap gap-3 text-sm text-text-dim">
           <Link href={`/runs/${run.id}/review`} className={link}>Review</Link>
           <Link href={`/runs/${run.id}/evidence`} className={link}>Evidence</Link>
@@ -190,6 +195,10 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
             </table>
           </div>
         )}
+      </section>
+
+      <section aria-labelledby="hold-heading" className="rounded-xl border bg-surface p-4">
+        <LegalHold held={run.legalHold} covers="this run's steps, gates and evidence" action={setRunHold.bind(null, run.id)} />
       </section>
     </div>
   );

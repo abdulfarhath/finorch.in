@@ -1,0 +1,107 @@
+{
+  "id": "route-new-gstin",
+  "set": "route",
+  "note": "Keyword phrase of one sub-agent in the message",
+  "input": {
+    "message": "new GSTIN for Demo Stores please",
+    "agents": [
+      {
+        "id": "gst",
+        "name": "GST Agent",
+        "keywords": [
+          "gst",
+          "gstin",
+          "reg-01",
+          "tax"
+        ],
+        "subagents": [
+          {
+            "id": "gst.reg",
+            "name": "Registration (REG-01)",
+            "keywords": [
+              "registration",
+              "register",
+              "reg-01",
+              "new gstin"
+            ],
+            "examples": [
+              "Register a client for GST",
+              "File REG-01 for this client"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shopping",
+        "name": "Shopping",
+        "keywords": [
+          "buy",
+          "order",
+          "purchase"
+        ],
+        "subagents": [
+          {
+            "id": "shopping.supplies",
+            "name": "Office supplies order",
+            "keywords": [
+              "supplies",
+              "stationery"
+            ],
+            "examples": [
+              "Order printer paper"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "reports",
+        "name": "Reports",
+        "keywords": [
+          "report",
+          "summary"
+        ],
+        "subagents": [
+          {
+            "id": "reports.monthly",
+            "name": "Monthly client summary",
+            "keywords": [
+              "monthly",
+              "summary"
+            ],
+            "examples": [
+              "Make the monthly summary"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "hr",
+        "name": "HR",
+        "keywords": [
+          "hr",
+          "payroll",
+          "staff",
+          "leave"
+        ],
+        "subagents": [
+          {
+            "id": "hr.payslips",
+            "name": "Payslip download",
+            "keywords": [
+              "payslip",
+              "salary"
+            ],
+            "examples": [
+              "Download this month's payslips"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "card": "agent_suggest",
+    "action": "run",
+    "subagent_id": "gst.reg"
+  }
+}

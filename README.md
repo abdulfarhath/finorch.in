@@ -122,7 +122,7 @@ Open **`http://localhost:4000`**, not `127.0.0.1`. The extension allows only the
 | Captcha | `7XK2QF` |
 | OTP / EVC | `123456` |
 | Reset all sessions | `http://localhost:4000/sim/reset` |
-| Pre-fill a canary client | `http://localhost:4000/sim/prefill?client=canary1` (`canary1` to `canary5`) |
+| Pre-fill a canary client | `http://localhost:4000/sim/prefill?client=canary1` (`canary1` to `canary20`; the app seed has clients 1 to 5) |
 | Page drift | `?drift=<names>` on any page, or `SIM_DRIFT=<names>` in `.env` (names in `apps/simulator/src/drift.ts`) |
 
 The simulator listens on `SIM_PORT` from `.env` (default 4000).

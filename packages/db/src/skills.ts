@@ -100,7 +100,7 @@ export async function writeSkillVersion(
   }).returning();
   await tx.insert(skillFiles).values(rows.map((r) => ({ ...r, userId: input.userId, skillId })));
   // Blobs last: a failed put throws and rolls the rows back.
-  // shortcut: a tx that rolls back after the puts leaves unreferenced blobs under its fresh skill id — upgrade: B9 job deletes blobs under u/*/skills/<id>/ with no skills row.
+  // A tx that rolls back after the puts leaves unreferenced blobs under its fresh skill id; the retention job sweeps such orphan blobs (A-58).
   const blobs = blobStoreFromEnv();
   for (const path of PATHS) await blobs.put(blobKey(input.userId, skillId, path), bytes[path], "application/json");
   return skill!;

@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (6, 7, 9, 12, 18, 19, 25, 35, 42, 53, 76, 97–100).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (6, 7, 9, 10, 12, 17, 18, 19, 20, 25, 35, 42, 53, 64–66, 76, 88, 89, 97–100).
 
 | Severity | Meaning |
 |---|---|
@@ -27,18 +27,15 @@ data-loss handling, accessibility.
 | 4 | B2.3 | packages/ai-proxy/src/prompts.ts | Tool input_schema is a flattened copy of the JSON schema (top-level allOf/oneOf removed); zod still checks the exact shape | Send the exact schema once the API accepts top-level combinators | low |
 | 5 | B2.3 | packages/ai-proxy/src/call.ts | ai_usage rows are written in the caller's tx; a rollback on AiError loses them (R14, caps) | Write usage on its own connection | medium |
 | 8 | B3.1 | apps/web/src/components/RightPanel.tsx | Right panel hidden below lg width, no mobile menu | Collapsible nav/panel (Radix Dialog sheet) for narrow screens | low |
-| 10 | B2.5 | packages/resolver/src/index.ts | Keyword guard (`GATE_LABEL`, the resolver's own copy of the gate keywords) blocks CLICK on gate buttons | Use the B5.5 gate detector (`detectGates`) result in the snapshot | medium |
 | 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
 | 13 | B3.5 | packages/db/src/audit.ts | `verifyAuditChain` loads the whole chain into memory | Page through by seq in batches | low |
 | 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
 | 15 | B5.3 | apps/extension/src/page/snapshot.ts | Top frame only; iframe portals are not snapshotted | `allFrames` + one snapshot per frame | medium |
 | 16 | B5.2 | apps/extension/src/socket.ts | No heartbeat frame; in a silent wait the worker may sleep and drop the socket (the 30 s tick reconnects) | Add a `ping` frame to `ext-messages.schema.json`, send every 20 s while a run is open | medium |
-| 17 | B3.2 | apps/web/src/lib/auth.ts | No mail sender; verify and reset-password links only reach the server log (prod sign-up cannot complete) | SES sender behind this function | medium |
-| 20 | B5.4 | apps/extension/src/page/execute.ts | CLICK gate guard is label words only | Call `page/gates.ts` `detectGates` before every CLICK | medium |
 | 21 | B5.4 | apps/extension/src/page/execute.ts | SELECT handles native `<select>` only; ARIA comboboxes return `no_match` | Open the listbox, click the matching `role=option` | medium |
 | 22 | B5.4 | apps/extension/src/background.ts | Run tab = last-used allowlisted tab, kept in memory, re-picked after worker restart | App names the tab with the run, or the side panel pins it | medium |
 | 23 | B5.4 | apps/extension/src/background.ts | The WebSocket event's JSON string holds the value until garbage collection | Fetch the value as bytes over a one-shot HTTP route, zero the buffer after typing | low |
-| 24 | B5.5 | apps/extension/src/page/gates.ts | Gate detection is keyword rules on labels only | Per-site gate rules learned from Teach recordings (skill gates file) | medium |
+| 24 | B5.5 | packages/snapshot/src/gates.ts | Gate detection is keyword rules on labels only | Per-site gate rules learned from Teach recordings (skill gates file) | medium |
 | 26 | B5.6 | apps/extension/src/page/mask.ts | Value regex copied from packages/snapshot (not exported there) | Export `VALUE_RE`/`looksLikeValue` from @orchesh/snapshot | medium |
 | 27 | B5.6 | apps/extension/src/page/mask.ts | Text inside open shadow roots is not scanned (fields there still covered via snapshot refs) | Walk shadow roots | low |
 | 28 | B5.6 | apps/extension/src/background.ts | Evidence trigger state is worker memory, lost on worker restart | Keep it in storage.session | low |
@@ -71,12 +68,9 @@ data-loss handling, accessibility.
 | 58 | B4.3 | apps/web/src/lib/engine/pages.ts | Client counts per candidate static hash live in memory (lost on restart) | Store counts in a table | medium |
 | 59 | B4.3 | apps/web/src/lib/engine/pages.ts | Static set updated by read-merge-write of the jsonb column | Atomic jsonb update in SQL | low |
 | 60 | B7.6 | apps/web/src/lib/usage.ts | First run vs replay = row_number() over all the user's runs on every page load | Store a first_run flag in createRun, or index runs (skill_id, started_at) | low |
-| 61 | B7.1 | apps/web/src/lib/orchestrator.ts | Routing scores and thresholds (EXACT_STEP, CONFIDENT, MARGIN) set by hand | Tune on evals/route | medium |
+| 61 | B7.1 | apps/web/src/lib/orchestrator-keywords.ts | Routing scores and thresholds (EXACT_STEP, CONFIDENT, MARGIN) set by hand | Tune on evals/route | medium |
 | 62 | B7.1 | apps/web/src/lib/orchestrator.ts | Whole catalog (agents, sub-agents, versions, clients) read for every message | Cache per user, or match clients in SQL with pg_trgm | low |
 | 63 | B7.1 | apps/web/src/lib/orchestrator-chat.ts | One chat per user (latest), no chat list | Chat list + chatId in the URL | low |
-| 64 | B8.1 | apps/simulator/src/clients.ts | 5 canary clients, not the 20 profiles of docs/08 §2 (no LLP) | Add 15 profiles to packages/shared/src/canary.ts | medium |
-| 65 | B8.1 | apps/simulator/src/pages.ts | 10 states, not all 36 states/UTs | Full state/UT list | low |
-| 66 | B8.1 | apps/simulator/src/pages.ts | Uploads keep only the file name (urlencoded post) | Multipart parse with size/type checks | medium |
 | 67 | B8.1 | apps/simulator/src/server.ts | Sessions in memory, no TTL or cap | TTL + cap | low |
 | 68 | B8.1 | apps/simulator/src/server.ts | A TRN works only in the session that created it | Global TRN → application map | low |
 | 69 | B9.2 | infra/src/stack.ts | RDS single-AZ on t4g.small | `multiAz: true` + bigger class before real clients | medium |
@@ -94,11 +88,9 @@ data-loss handling, accessibility.
 | 82 | B8.3 | packages/db/seed/reg01/README.md | Recipe covers Promoter / Partner 1 only (no loop construct; 2+ rows also change the page signature) | Loop construct in the recipe schema | medium |
 | 83 | B8.3 | packages/db/seed/reg01/README.md | Promoter and signatory personal fields use the business profile binds (right only for a proprietorship) | Per-person binds in the client profile | medium |
 | 84 | B8.3 | packages/db/seed/reg01/README.md | Fields with no client field key (names, DOB, gender, dates, proof-type selects, HSN/SAC, declaration) are left to the human | Add profile fields + binds | medium |
-| 85 | B8.3 | packages/db/seed/reg01/README.md | DSC vs EVC choice is in `branches`, but the loop ignores branches: both signing gates open | Branch support in the outer loop | low |
+| 85 | B8.3 | packages/db/seed/reg01/README.md | DSC vs EVC is in `branches`, but the outer loop does not evaluate `when`: it asks the signing gate whose page comes up and passes over the other branch's step with no `run_steps` row | The loop skips branch steps whose `when` is false | medium |
 | 86 | B8.3 | packages/db/seed/reg01/README.md | No Aadhaar authentication / GSK step (the simulator has none) | Add to simulator + recipe | low |
 | 87 | B8.3 | packages/db/src/seed.ts | The dev seed approves and signs the REG-01 skill on the demo user's behalf | Owner approves the seed skill in the UI | low |
-| 88 | B3.3 | apps/web/src/app/api/extension/pair/route.ts | Extension version is stored but not enforced (docs/11 §2: server rejects old versions) | `MIN_EXTENSION_VERSION` check in pair, token and allowlist routes | medium |
-| 89 | B8.2 | apps/simulator/src/evals/route.ts | Route set covers the AI path only; the 0-token keyword router in apps/web is not importable, so docs/08 "≥ 60 % at 0 tokens" is not measured | Move the router into a package | medium |
 | 90 | B8.2 | apps/simulator/src/evals/leak.ts | Leak page tree built from simulator field lists, not parsed from its HTML | Playwright + the DOM adapter | medium |
 | 91 | B6.3 | apps/web/src/lib/skill-pages.ts | Blob key and byte checks copied from packages/db/src/skills.ts | Export `readSkillVersionFiles` from skills.ts | medium |
 | 92 | B7.5 | apps/web/src/lib/skill-pages.ts | `lastRuns` reads every run and keeps the newest in JS | `distinct on (subagent_id)` query | low |
@@ -109,3 +101,12 @@ data-loss handling, accessibility.
 | 101 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `GATE_WORD` copies the words of YourTurnCard's GATE map | Export one gate word map and reuse it | low |
 | 102 | B6.3 | apps/web/src/lib/skill-change.ts | `diffText` is a text copy of SkillDiff's row logic | Export `skillDiffRows(before, after)` from SkillDiff.tsx and use it for both | low |
 | 103 | B8.3 | apps/simulator/src/sigs.ts | Signature check runs the snapshot code on jsdom with no computed-style hidden check (the extension passes one); the simulator CSS hides nothing | Run the extension's isHidden in a real browser (e2e) | low |
+| 104 | B3.3 | apps/web/src/lib/device.ts | Extension version check: WebSocket upgrade and logout are not version-aware; on a 426 the side panel shows no "update" state after pairing | Check in isDeviceActive; let logout through; session flag in the extension on 426 | low |
+| 105 | B3.2 | apps/web/src/lib/auth.ts | Auth mail is fire-and-forget: a failed SES send is only logged, no retry or outbox | Outbox table drained by a job, or SES event destination for bounces | low |
+| 106 | B9.2 | infra/src/stack.ts | SES API calls leave through the NAT, not a VPC endpoint | Add the SES interface endpoint in the app subnets | low |
+| 107 | post-v1 | apps/web/src/app/(app)/settings/security/actions.ts | Account-deletion password re-check has no rate limit of its own (needs a live session) | Count failures per user and lock, like two_factors.locked_until | low |
+| 108 | B5.4 | apps/extension/src/page/execute.ts | Live-text click backstop (`looksLikeGate`) applies the shared label rule without page context, so a generic "Proceed" whose label the snapshot hid is not caught by it | Keep link text of gate pages in the static set, or scan the live DOM with the page rule | low |
+| 109 | B8.1 | apps/simulator/src/pages.ts | 3 districts per State / UT, offered as datalist suggestions only; District stays a free text box (a select would change the seed's page signatures and targets) | Full district list and a State-dependent District select, then recompute the seed signatures | low |
+| 110 | B8.2 | apps/web/src/lib/orchestrator-keywords.ts | Task-changing word list (`CHANGES_TASK`: no/not/cancel/revoke/amend/…) in the keyword router is hand-set and English only | Grow it from evals/route cases the router answers wrongly (E2) | medium |
+| 111 | B8.2 | apps/simulator/src/evals/route.ts | Route set has 30 cases (docs/08 says 50); 0-token rate is exactly at the 60 % gate (18/30) and only 20 cases expect `run` | Add 20 cases, more keyword-reachable ones and more traps | medium |
+| 112 | B4.3 | apps/web/src/lib/engine/loop.ts | A page signature the recipe uses again further on (a second login on the same page) reads as "the human moved on" | Follow `expect.next_page` links from the current step instead of a plain search | medium |

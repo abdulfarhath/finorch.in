@@ -27,19 +27,59 @@ export const extensionOriginOk = (req: Request) => {
 export const jsonNoStore = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
+/** Extension version as sent at pairing and, by newer builds, in `x-ext-version` on every device call. */
+export const EXT_VERSION_RE = /^[\x20-\x7e]{1,40}$/;
+
+// Chrome manifest versions: 1 to 4 dot-separated integers. Missing parts count as 0.
+const versionParts = (v: string) => (/^\d{1,9}(\.\d{1,9}){0,3}$/.test(v) ? v.split(".").map(Number) : null);
+
+/**
+ * docs/11 §2: the server rejects old extension versions. MIN_EXTENSION_VERSION empty or unset = no check.
+ * A version that is not dotted integers counts as too old; a bad MIN_EXTENSION_VERSION throws (config error).
+ */
+// shortcut: the WebSocket upgrade and logout are not version-aware, and the side panel shows no "update" state on a 426 after pairing — upgrade: check in isDeviceActive, let logout through, session flag in the extension
+export function extensionTooOld(extVersion: string): boolean {
+  const min = process.env.MIN_EXTENSION_VERSION?.trim();
+  if (!min) return false;
+  const want = versionParts(min);
+  if (!want) throw new Error("MIN_EXTENSION_VERSION must be 1 to 4 dot-separated integers (see .env.example)");
+  const have = versionParts(extVersion.trim());
+  if (!have) return true;
+  for (let i = 0; i < 4; i++) {
+    const d = (have[i] ?? 0) - (want[i] ?? 0);
+    if (d !== 0) return d < 0;
+  }
+  return false;
+}
+
+/** 426 Upgrade Required: distinct from 401, so the extension keeps its token and tells the user to update. */
+export const extensionTooOldResponse = () =>
+  jsonNoStore({ error: "extension_too_old", minVersion: process.env.MIN_EXTENSION_VERSION?.trim() }, 426);
+
 export type Device = { id: string; userId: string };
 
-/** Device of this request, or the Response to return (403 wrong origin, 401 bad / revoked / expired token). */
+/**
+ * Device of this request, or the Response to return (403 wrong origin, 401 bad / revoked / expired token,
+ * 426 extension older than MIN_EXTENSION_VERSION). The version checked is the `x-ext-version` header when the
+ * extension sends one, else the version stored at pairing.
+ */
 export async function requireDevice(req: Request): Promise<Device | Response> {
   if (!extensionOriginOk(req)) return jsonNoStore({ error: "forbidden" }, 403);
   const m = /^Bearer ([\x21-\x7e]{32,512})$/.exec(req.headers.get("authorization") ?? "");
   if (!m?.[1]) return jsonNoStore({ error: "unauthorized" }, 401);
   const [row] = await dbFor("JOBS_DATABASE_URL")
-    .select({ id: extensionSessions.id, userId: extensionSessions.userId, status: extensionSessions.status })
+    .select({
+      id: extensionSessions.id,
+      userId: extensionSessions.userId,
+      status: extensionSessions.status,
+      extVersion: extensionSessions.extVersion,
+    })
     .from(extensionSessions)
     .where(eq(extensionSessions.tokenHash, sha256Hex(m[1])))
     .limit(1);
   if (!row || row.status !== "active") return jsonNoStore({ error: "unauthorized" }, 401);
+  const sent = req.headers.get("x-ext-version");
+  if (extensionTooOld(sent && EXT_VERSION_RE.test(sent) ? sent : row.extVersion)) return extensionTooOldResponse();
   // shortcut: no server-side idle expiry of device tokens (the extension drops itself after 30 min idle, A-28) — upgrade: treat last_seen older than SESSION_IDLE_MINUTES as expired here and in isDeviceActive.
   await withUser(appDb(), row.userId, (tx) =>
     tx.update(extensionSessions).set({ lastSeen: new Date() }).where(eq(extensionSessions.id, row.id)),

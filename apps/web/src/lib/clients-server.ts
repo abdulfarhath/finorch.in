@@ -4,7 +4,7 @@
  * Never log values; audit with bind names and row ids only.
  */
 import { randomUUID } from "node:crypto";
-import { and, clientFields, clients, eq, piiVault, uuidv7, vaultSetCiphertext, type Tx } from "@orchesh/db";
+import { and, audit, clientFields, clients, eq, piiVault, runs, uuidv7, vaultSetCiphertext, type Tx } from "@orchesh/db";
 import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { DOC_MAX_BYTES, DOC_MIME, FIELDS, bindName, mask, type FieldKey } from "./clients";
 
@@ -15,6 +15,17 @@ export async function getClient(tx: Tx, clientId: string) {
   const [c] = await tx.select().from(clients).where(eq(clients.id, clientId));
   if (!c) throw new ClientError("Client not found.");
   return c;
+}
+
+/**
+ * Set or lift the legal hold on one client or run (under RLS) and audit it. The retention job keeps the row
+ * and every row below it while the hold is on (A-58); account deletion is blocked too (lib/account.ts).
+ */
+export async function setLegalHold(tx: Tx, userId: string, kind: "client" | "run", id: string, hold: boolean) {
+  const table = kind === "client" ? clients : runs;
+  const [row] = await tx.update(table).set({ legalHold: hold }).where(eq(table.id, id)).returning({ id: table.id });
+  if (!row) throw new ClientError(kind === "client" ? "Client not found." : "Run not found.");
+  await audit(tx, { userId, actor: "user", action: `${kind}.legal_hold.${hold ? "set" : "lift"}`, target: id });
 }
 
 export interface ProfileField {

@@ -44,6 +44,7 @@ export async function pair(code: string, label: string): Promise<PairError | nul
       signal: AbortSignal.timeout(10_000),
     });
     if (res.status === 429) return "rate_limited";
+    if (res.status === 426) return "too_old";
     if (res.status === 403) return "not_allowed";
     if (res.status >= 400 && res.status < 500) return "bad_code";
     if (!res.ok) return "network";
@@ -70,7 +71,7 @@ export async function authFetch(
   try {
     const res = await fetch(`${APP_ORIGIN}${path}`, {
       method,
-      headers: { ...send?.headers, authorization: `Bearer ${token}` },
+      headers: { ...send?.headers, authorization: `Bearer ${token}`, "x-ext-version": chrome.runtime.getManifest().version },
       body: send?.body,
       credentials: "omit",
       cache: "no-store",

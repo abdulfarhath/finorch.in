@@ -3,6 +3,8 @@
   "context": {
     "certificateArn": "",
     "appUrl": "",
-    "extensionOrigin": ""
+    "extensionOrigin": "",
+    "mailFrom": "",
+    "minExtensionVersion": ""
   }
 }

@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { clients, createTask, desc, eq, subagents, tasks } from "@orchesh/db";
 import { auditAs } from "@/lib/audit";
+import { assertConsent } from "@/lib/consent";
 import { runErrorResponse } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
 
@@ -18,6 +19,7 @@ export async function POST(req: Request) {
   try {
     const task = await withRequestUser(async (tx, user) => {
       const t = await createTask(tx, { userId: user.id, clientId, subagentId, dueAt: dueAt ? new Date(dueAt) : null });
+      await assertConsent(tx, clientId); // same refusal as the run (409); the throw rolls the task back
       await auditAs(tx, { userId: user.id, actor: "user" }, "task.create", t.id, `client ${clientId} · subagent ${subagentId}`);
       return t;
     });

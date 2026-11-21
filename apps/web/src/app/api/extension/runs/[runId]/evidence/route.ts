@@ -1,7 +1,7 @@
 /**
  * POST /api/extension/runs/:runId/evidence — one masked PNG from the extension (CONTRACT.md "Evidence (B5.6)").
  * Body = PNG bytes; headers x-evidence-kind (screenshot | receipt), optional x-step-id. 201 { id }.
- * 401 bad device, 403 wrong origin, 404 no such run for this device's user, 410 run finished, 411/413 size, 415 not a PNG.
+ * 401 bad device, 403 wrong origin, 404 no such run for this device's user, 410 run finished, 400 empty body or bad header, 411/413 size, 415 not a PNG.
  * The image is already masked in the extension (docs/03 §5); the server never unmasks or reads it.
  */
 import { createHash } from "node:crypto";
@@ -31,6 +31,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
   if (!id.success) return jsonNoStore({ error: "not_found" }, 404);
   const len = req.headers.get("content-length");
   if (!len) return jsonNoStore({ error: "length_required" }, 411);
+  if (/^0+$/.test(len.trim())) return jsonNoStore({ error: "bad_request" }, 400); // empty body
   const h = zHeaders.safeParse({
     contentType: req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase(),
     kind: req.headers.get("x-evidence-kind"),
@@ -44,6 +45,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
     return jsonNoStore({ error: "bad_request" }, 400);
   }
   const body = Buffer.from(await req.arrayBuffer());
+  if (body.length === 0) return jsonNoStore({ error: "bad_request" }, 400);
   if (body.length > EVIDENCE_MAX_BYTES) return jsonNoStore({ error: "too_large" }, 413);
   if (!isPng(body)) return jsonNoStore({ error: "unsupported_media_type" }, 415);
 
@@ -57,7 +59,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
 
     const s3Key = evidenceBlobKey(userId, id.data);
     const store = blobStoreFromEnv();
-    // shortcut: blob is written before the commit; a failed commit leaves an orphan blob — upgrade: a job deletes blobs under u/<userId>/r/ with no evidence row.
+    // Blob is written before the commit; a failed commit leaves an orphan blob; the retention job sweeps such orphan blobs (A-58).
     await store.put(s3Key, body, "image/png");
     try {
       const [row] = await tx.insert(evidence).values({

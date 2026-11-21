@@ -7,7 +7,7 @@ import { and, clients, documents, eq } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "@/lib/audit";
 import { CLIENT_KINDS, FIELDS, bindName, zFieldKey } from "@/lib/clients";
-import { ClientError, getClient, revealValue, storeValue } from "@/lib/clients-server";
+import { ClientError, getClient, revealValue, setLegalHold, storeValue } from "@/lib/clients-server";
 import { withRequestUser } from "@/lib/session";
 
 export type ActionResult = { error?: string; fieldErrors?: Record<string, string> };
@@ -114,5 +114,21 @@ export async function deleteDocument(input: z.input<typeof zDocDelete>): Promise
     }),
   );
   revalidatePath(`/clients/${clientId}`);
+  return r;
+}
+
+const zHold = z.object({ clientId: zId, hold: z.boolean() });
+
+/** Legal hold on a client: its fields, documents, runs and evidence are kept past their delete dates (A-58). */
+export async function setClientHold(clientId: string, hold: boolean): Promise<ActionResult> {
+  const p = zHold.safeParse({ clientId, hold });
+  if (!p.success) return { error: "Invalid request." };
+  const r = await guard(() =>
+    withRequestUser(async (tx, user) => {
+      await setLegalHold(tx, user.id, "client", p.data.clientId, p.data.hold);
+      return {};
+    }),
+  );
+  revalidatePath(`/clients/${p.data.clientId}`);
   return r;
 }

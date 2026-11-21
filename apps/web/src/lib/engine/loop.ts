@@ -12,8 +12,8 @@
  */
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
-  and, audit, autoDown, closeGate, confirmStep, desc, effectiveAutonomy, eq, gateEvents, gskDeadlineFor, isNull, isTerminal,
-  loadVerifiedSkill, openGate, recordCleanRun, recordStep, resumePoint, runSteps, runs, skills, SkillIntegrityError,
+  and, audit, autoDown, closeGate, confirmStep, desc, effectiveAutonomy, eq, gateEvents, gskDeadlineFor, inArray, isNull, isTerminal,
+  loadVerifiedSkill, openGate, recordCleanRun, recordStep, resumePoint, runSteps, runs, skills, SkillIntegrityError, sql,
   tasks, transition, withUser, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
@@ -24,13 +24,13 @@ import {
   zAct, zActOp, zAutonomy, zGateKind, zRunMode, zRunStatus, zStepMethod, zTier,
   type Act, type Fieldmap, type GateKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
 } from "@orchesh/shared";
-import type { Snapshot } from "@orchesh/snapshot";
+import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "../gov";
 import { onRunStatus, runStatusChanged } from "../runs";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
 import { zExecFailure, zSnapshotFrame } from "./frames";
-import { notePage } from "./pages";
+import { notePage, staticSetIfGrown } from "./pages";
 import { SwapInError, buildDo, clientValueHashes, waitDo } from "./swapin";
 
 const S = zRunStatus.enum;
@@ -44,6 +44,10 @@ const REPLY_MS = 45_000;
 const WATCH_POLL_MS = 3_000;
 /** Retry delay when the extension has no page to snapshot. */
 const NO_PAGE_RETRY_MS = 5_000;
+/** Autofill: polls to wait for a step's page while the tab is on another page of the recipe, before the hand-over. */
+const OFF_PAGE_POLLS = 5;
+/** Gate rows one extension-reported gate (same step, same kind) may add to a run: Continue with the gate still on the page reports it again. */
+const EXT_GATE_ROWS_MAX = 5;
 
 /** Failures where the act may have run but no snapshot came back: never act on that step again. */
 const LOST = new Set(["no_page", "snapshot_failed", "timeout"]);
@@ -68,10 +72,18 @@ interface RunState {
   fieldmap: Fieldmap;
   /** gates.json: gate kind by step id (R1). */
   gateAt: Map<string, GateKind>;
+  /** recipe.branches: branch number by step id. Steps of different branches are alternatives (DSC or EVC). */
+  branchOf: Map<string, number>;
+  /** Page signatures of the recipe's steps. */
+  pages: Set<string>;
   mode: RunMode;
   valueHashes: Set<string>;
   snap?: Snapshot;
   epoch?: number;
+  /** Continue was pressed after `snap` was taken: the human acted, so nothing is decided on it. */
+  stale?: boolean;
+  /** `gate` and `continue` frames are handled one at a time, in arrival order. */
+  human?: Promise<void>;
   /** Replies expected, in send order (one act in flight; WAITs queue behind it). */
   queue: Waiter[];
   driving: boolean;
@@ -86,9 +98,13 @@ interface RunState {
   aiError?: AiError;
   /** Last gate kind the extension reported. */
   extGate?: GateKind;
+  /** Autofill: polls spent waiting for this step's page (OFF_PAGE_POLLS). */
+  offPage?: { stepId: string; polls: number };
   noted: Set<string>;
   /** Static text sets by page signature, as last read (sent with WAIT frames). */
   staticSets: Map<string, string[]>;
+  /** Page signature whose static text set went out with the last `do`: the next snapshot keeps that page's text only. */
+  setSig?: string;
   /** Pauses already taken in this process (a restart may ask again: the safe side). */
   reviewed: Set<string>;
   pagePaused: Set<string>;
@@ -117,11 +133,29 @@ function gateFor(failure: string | null | undefined): GateKind {
   return isFailure(failure) ? FAILURE_GATE[failure] : G.BLOCKED;
 }
 
-/** Did the human finish this step? Code checks the step's expect on the snapshot (R5). */
+/** Index of the nearest step after `i` that lives on page `sig`, or -1. */
+// shortcut: a page signature the recipe uses again further on (a second login on the same page) reads as "the human moved on" — upgrade: follow expect.next_page links from step `i` instead of a plain search
+const laterOn = (list: readonly RecipeStep[], i: number, sig: string) => list.findIndex((s, j) => j > i && s.page === sig);
+
+/**
+ * How the page hashes `label` when it is free text that is not in the static set yet (docs/03 V2): the whole text
+ * node, so the label alone or with the trailing mark portals put after it.
+ */
+const labelHashes = (label: string) => [label, `${label}:`, `${label} :`, `${label}*`, `${label} *`].map(textHash);
+
+/**
+ * Did the human finish this step (or is a WAIT step's expect already on the page)? Code checks the step's expect
+ * on the snapshot (R5). `visible_label` text the snapshot may not show yet (free text is kept only once two clients
+ * have seen it) is proven by its hash in `text_hashes` instead: same text, still value-blind.
+ */
 function humanDone(step: RecipeStep, snap: Snapshot): boolean {
   if (!step.expect) return false;
   const el = step.target ? ruleMatch(step, snap).el : undefined;
-  return checkExpect(step, snap, el && fingerprint(snap, el)).ok;
+  const fp = el && fingerprint(snap, el);
+  if (checkExpect(step, snap, fp).ok) return true;
+  const label = step.expect.visible_label;
+  if (label === undefined || !labelHashes(label).some((h) => snap.text_hashes.includes(h))) return false;
+  return checkExpect({ ...step, expect: { ...step.expect, visible_label: undefined } }, snap, fp).ok;
 }
 
 const HUMAN_OK = (pageSig: string | undefined): StepRecord => ({
@@ -160,9 +194,13 @@ function poll(st: RunState, waitMs: number) {
     if (r.ok) return kick(st);
     if (r.failure === "halt" || r.failure === "timeout") return; // no socket / resync: onOpen polls again
     if (LOST.has(r.failure ?? "")) setTimeout(() => poll(st, 0), NO_PAGE_RETRY_MS);
-    else kick(st); // e.g. `gate`: the extension refused the WAIT but sent a snapshot
+    // `gate`: the extension holds a gate and refused the WAIT at once, but sent a snapshot. Look at it after the
+    // usual wait, not at once: with no gate open on the server (capped, or not written yet) that would spin.
+    else if (r.failure === "gate") setTimeout(() => kick(st), WATCH_POLL_MS);
+    else kick(st);
   });
   const sig = st.snap?.page_sig;
+  st.setSig = sig;
   const { frame, extra } = waitDo(st.current, waitMs, sig, sig ? st.staticSets.get(sig) : undefined);
   if (!sendToRun(st.runId, frame, extra)) settle(st, w, { ok: false, failure: "halt" });
 }
@@ -202,16 +240,31 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
   notify(st.runId, run.status);
 }
 
-/** Opens a human gate for a step (R1), starts the GSK clock when it is a GSK gate, and tells the extension. */
-async function handToHuman(st: RunState, kind: GateKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean } = {}) {
+/**
+ * Opens a human gate for a step (R1), starts the GSK clock when it is a GSK gate, and tells the extension.
+ * `ext`: the gate was reported by the extension. It never replaces a gate that is already open (the human is already
+ * asked), and one gate adds at most EXT_GATE_ROWS_MAX rows to a run; past that the extension still holds its own
+ * gate state and refuses every act until Continue (R1), the run just gets no new row.
+ */
+async function handToHuman(st: RunState, kind: GateKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean } = {}) {
   const status = await tx(st, async (t) => {
     if (opts.row && stepId) await recordStep(t, st.runId, stepId, opts.row);
     if (opts.repair) await autoDown(t, { skillId: st.skillId, reason: "repair", runId: st.runId });
+    if (opts.ext) {
+      await t.select({ id: runs.id }).from(runs).where(eq(runs.id, st.runId)).for("update"); // check + open as one step
+      const [open] = await t.select({ id: gateEvents.id }).from(gateEvents)
+        .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
+      if (open) return null;
+      const [same] = await t.select({ n: sql<number>`count(*)::int` }).from(gateEvents)
+        .where(and(eq(gateEvents.runId, st.runId), eq(gateEvents.kind, kind), stepId ? eq(gateEvents.stepId, stepId) : isNull(gateEvents.stepId)));
+      if ((same?.n ?? 0) >= EXT_GATE_ROWS_MAX) return null;
+    }
     const gate = await openGate(t, st.runId, { kind, stepId });
     await gskDeadlineFor(t, { id: st.runId }, gate);
     const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
     return r!.status;
   });
+  if (!status) return;
   notify(st.runId, status);
   if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
 }
@@ -231,7 +284,22 @@ async function view(st: RunState) {
     const rp = await resumePoint(t, st.runId);
     const [skill] = await t.select({ autonomyLevel: skills.autonomyLevel }).from(skills).where(eq(skills.id, st.skillId));
     const list = st.recipe.steps;
-    const i = rp.confirmedStepId ? list.findIndex((s) => s.id === rp.confirmedStepId) + 1 : 0;
+    const start = rp.confirmedStepId ? list.findIndex((s) => s.id === rp.confirmedStepId) + 1 : 0;
+    // Branch steps are alternatives (recipe.branches: DSC or EVC). One is passed over, without a row, when a step of
+    // another branch is done in this run, or when the page is already past it: only one of them is ever asked.
+    let i = start;
+    if (st.branchOf.size) {
+      const done = await t.select({ stepId: runSteps.stepId }).from(runSteps)
+        .where(and(eq(runSteps.runId, st.runId), eq(runSteps.ok, true), inArray(runSteps.stepId, [...st.branchOf.keys()])));
+      const taken = new Set(done.map((r) => st.branchOf.get(r.stepId)));
+      const sig = st.snap?.page_sig;
+      for (let s = list[i]; s; s = list[++i]) {
+        const b = st.branchOf.get(s.id);
+        if (b === undefined) break;
+        const past = sig !== undefined && sig !== s.page && laterOn(list, i, sig) >= 0;
+        if (!past && ![...taken].some((x) => x !== b)) break;
+      }
+    }
     const step = list[i];
     const [row] = step
       ? await t.select({ ok: runSteps.ok, method: runSteps.method, failureClass: runSteps.failureClass }).from(runSteps)
@@ -239,7 +307,7 @@ async function view(st: RunState) {
       : [];
     const [lastGate] = await t.select({ stepId: gateEvents.stepId, kind: gateEvents.kind, closedAt: gateEvents.closedAt })
       .from(gateEvents).where(eq(gateEvents.runId, st.runId)).orderBy(desc(gateEvents.openedAt)).limit(1);
-    return { rp, skillLevel: skill?.autonomyLevel ?? A.suggest, i, step, row, lastGate };
+    return { rp, skillLevel: skill?.autonomyLevel ?? A.suggest, start, i, step, row, lastGate };
   });
 }
 
@@ -247,11 +315,11 @@ async function steps(st: RunState): Promise<void> {
   for (;;) {
     if (states.get(st.runId) !== st) return;
     const snap = st.snap;
-    if (!snap) return poll(st, 0);
+    if (!snap || st.stale) return poll(st, 0);
     const v = await view(st);
     const { rp, i, step } = v;
     if (isTerminal(rp.status) || rp.openGate || rp.status === S.paused || rp.status === S.ready_to_submit) return;
-    if (rp.confirmedStepId && i === 0) return pauseRun(st, "confirmed step is not in this skill version");
+    if (rp.confirmedStepId && v.start === 0) return pauseRun(st, "confirmed step is not in this skill version");
 
     if (!step) {
       // Last step confirmed: done, then count the clean run (A-43).
@@ -277,17 +345,32 @@ async function steps(st: RunState): Promise<void> {
       st.mode = M.prepare_check;
     }
 
-    // Gate step (recipe gate or gates.json): the human does it (R1). Continue on its gate confirms it.
+    // The page is a later step's page: the human moved on (under a gate, or typing in Prepare + check). The steps
+    // left behind were done by the human, gate steps too (only a human passes a gate, R1): no gate is asked on a
+    // page that is gone, and no step is resolved on the wrong page (no AI turn, no auto-down). Branch steps get no row.
+    if (snap.page_sig !== step.page) {
+      const k = laterOn(st.recipe.steps, i, snap.page_sig);
+      const left = k > i ? st.recipe.steps.slice(i, k).filter((s) => !st.branchOf.has(s.id)) : [];
+      if (left.length) { await confirmHuman(st, left, snap.page_sig); continue; }
+    }
+    /** On another page of the recipe that is not ahead of this step and not where it leads: the step's page is not up. */
+    const behind = snap.page_sig !== step.page && snap.page_sig !== step.expect?.next_page && st.pages.has(snap.page_sig);
+
+    // Gate step (recipe gate or gates.json): the human does it (R1). Continue on a gate opened at this step confirms
+    // it, whatever kind it was opened as (onGate).
     const gk = gateOf(st, step);
     if (gk) {
       const g0 = v.lastGate;
-      if (g0?.stepId === step.id && g0.kind === gk && g0.closedAt) { await confirmHuman(st, [step], snap.page_sig); continue; }
+      if (g0?.stepId === step.id && g0.closedAt) { await confirmHuman(st, [step], snap.page_sig); continue; }
+      // The gate's page is not up yet (the human is still on an earlier page): ask there, not here.
+      if (behind) return poll(st, WATCH_POLL_MS);
       if (gk === G.SUBMIT && st.mode === M.autofill && level === A.fill_all_review && !st.reviewed.has(step.id)) {
         // fill_all_review: stop once before final submit for field_review (docs/06 §6). Resume → the SUBMIT gate.
         st.reviewed.add(step.id);
         const run = await tx(st, (t) => transition(t, st.runId, S.ready_to_submit));
         return notify(st.runId, run.status);
       }
+      if (st.stale) return poll(st, 0); // Continue came in meanwhile: look at the page again first
       return handToHuman(st, gk, step.id);
     }
 
@@ -301,19 +384,39 @@ async function steps(st: RunState): Promise<void> {
 
     if (st.mode === M.prepare_check) {
       // Prepare + check and suggest: no acts. Steps tick when code sees their expect on the page.
-      if (humanDone(step, snap)) { await confirmHuman(st, [step], snap.page_sig); continue; }
-      // The user moved on to a later page: steps on the pages left behind were done by the user.
-      if (snap.page_sig !== step.page) {
-        const list = st.recipe.steps;
-        const k = list.findIndex((s, j) => j > i && s.page === snap.page_sig);
-        let stop = k;
-        for (let j = i; k > 0 && j < k; j++) if (gateOf(st, list[j]!)) { stop = j; break; }
-        if (stop > i) { await confirmHuman(st, list.slice(i, stop), snap.page_sig); continue; }
-      }
+      if (!behind && humanDone(step, snap)) { await confirmHuman(st, [step], snap.page_sig); continue; }
       return poll(st, WATCH_POLL_MS);
     }
 
     if (!isAction(step)) return handToHuman(st, G.BLOCKED, step.id, { row: { ...HUMAN_OK(snap.page_sig), ok: false, failureClass: "no_match" } });
+
+    if (behind) {
+      // The step's target is not on this page, so nothing is resolved here: no AI turn, and no auto-down (R16 is for
+      // repairs). Wait a little for the page (the human may be finishing a gate), then hand the step over.
+      if (st.offPage?.stepId !== step.id) st.offPage = { stepId: step.id, polls: 0 };
+      if (st.offPage.polls++ < OFF_PAGE_POLLS) return poll(st, WATCH_POLL_MS);
+      return handToHuman(st, gateFor("page_left"), step.id, { row: { ...HUMAN_OK(snap.page_sig), ok: false, failureClass: "page_left" } });
+    }
+
+    // The human brought this page up (gate, hand-over), so its snapshot was taken with another page's static text
+    // set and shows link and text labels as shapes. Take it again with this page's set before resolving on labels.
+    if (st.setSig !== snap.page_sig) {
+      const set = st.staticSets.get(snap.page_sig) ?? (await staticSetIfGrown(snap.page_sig, 0));
+      if (set?.length) {
+        st.staticSets.set(snap.page_sig, set);
+        return poll(st, 0);
+      }
+      st.setSig = snap.page_sig; // nothing is static on this page yet
+    }
+
+    // A WAIT step only observes: when code already sees its expect, it is done.
+    if (step.op === zActOp.enum.WAIT && humanDone(step, snap)) {
+      await tx(st, async (t) => {
+        await recordStep(t, st.runId, step.id, { ...HUMAN_OK(snap.page_sig), tier: zTier.enum.T2_rule, method: zStepMethod.enum.rule });
+        await confirmStep(t, st.runId, step.id);
+      });
+      continue;
+    }
 
     // fill_pause_page: pause before the step that leaves the page ("Save & Continue"), docs/06 §6.
     if (level === A.fill_pause_page && leavesPage(step) && !st.pagePaused.has(step.id)) {
@@ -347,7 +450,7 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   if (exec === "halt") return true; // paused, gate open or socket gone before anything was sent
   if (exec === "gate") {
     // The extension refused the act: a gate is open on the page (R1). The act did not run.
-    await handToHuman(st, st.extGate ?? G.BLOCKED, step.id, { announce: false });
+    await handToHuman(st, st.extGate ?? G.BLOCKED, step.id, { announce: false, ext: true });
     return true;
   }
   const cap = (st.aiError as AiError | undefined)?.code; // set inside resolve() by aiResolve
@@ -358,7 +461,8 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
     return true;
   }
   const failure = exec ?? r.failure;
-  await handToHuman(st, gateFor(failure), step.id, {
+  // The resolver names the gate kind when it refused a gate control (A-67): show that, not BLOCKED.
+  await handToHuman(st, exec === undefined && r.failure === "gate" ? r.gate : gateFor(failure), step.id, {
     row: { ...base, tier: zTier.enum.H_human, method: zStepMethod.enum.human, ok: false, failureClass: failure },
     repair: exec === undefined && REPAIR.has(r.failure),
   });
@@ -415,6 +519,7 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
       st.mode = stricter(st.mode, run!.mode);
       assertActAllowed({ mode: st.mode }, act); // R11 on every act
       const pageSig = act.op === zActOp.enum.CLICK && step.expect?.next_page ? step.expect.next_page : st.snap?.page_sig;
+      st.setSig = pageSig;
       return buildDo(t, { clientId: st.clientId, step, epoch: st.epoch, pageSig }, act, st.fieldmap);
     });
   } catch (e) {
@@ -469,6 +574,8 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     runId, userId, clientId, skillId: rp.skillId,
     recipe: skill.recipe, fieldmap: skill.fieldmap,
     gateAt: new Map(skill.gates.map((x) => [x.where.step_id, x.kind])),
+    branchOf: new Map((skill.recipe.branches ?? []).flatMap((b, n) => b.steps.map((id) => [id, n] as const))),
+    pages: new Set(skill.recipe.steps.map((s) => s.page)),
     mode: rp.mode, valueHashes,
     queue: [], driving: false, again: false, stepTurns: 0,
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), reviewed: old?.reviewed ?? new Set(), pagePaused: old?.pagePaused ?? new Set(), watched: old?.watched ?? new Set(),
@@ -511,12 +618,19 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   const { snapshot, epoch } = parsed.data;
   st.snap = snapshot;
   st.epoch = epoch;
+  st.stale = false;
   const govPending = govCheck(st); // sync part flips st.mode before any next act is built
   if (head?.result) settle(st, head, head.result, snapshot);
   else if (!head) kick(st);
   await govPending;
 
-  if (st.noted.has(snapshot.page_sig)) return;
+  if (st.noted.has(snapshot.page_sig)) {
+    // Another client's run may have promoted text on this page since this run first saw it (also across a
+    // reconnect, which keeps `noted`): the next `do` then carries the grown set.
+    const grown = await staticSetIfGrown(snapshot.page_sig, st.staticSets.get(snapshot.page_sig)?.length ?? 0);
+    if (grown) st.staticSets.set(snapshot.page_sig, grown);
+    return;
+  }
   st.noted.add(snapshot.page_sig);
   const { release, set } = await notePage(st.clientId, snapshot, st.valueHashes);
   st.staticSets.set(snapshot.page_sig, set);
@@ -540,11 +654,21 @@ function onResult(st: RunState, msg: Extract<InFrame, { t: "result" }>) {
   if (failure === "no_page" || failure === "snapshot_failed") settle(st, head, head.result); // no snapshot follows
 }
 
+/** The extension saw a gate on the page (CONTRACT.md "Gates") and now refuses every act until Continue. */
 async function onGate(st: RunState, kind: GateKind) {
   st.extGate = kind;
+  await st.loop; // the loop's own decision on this snapshot (confirm, recipe gate) is written first
+  if (states.get(st.runId) !== st) return;
   const v = await view(st);
   if (isTerminal(v.rp.status)) return;
-  await handToHuman(st, kind, v.step?.id ?? null, { announce: false });
+  const step = v.step;
+  const own = step && gateOf(st, step);
+  if (!own) return handToHuman(st, kind, step?.id ?? null, { announce: false, ext: true });
+  // At a recipe gate step the recipe names the gate: the detector's first hit can be another kind (CAPTCHA on the
+  // LOGIN page, EVC on the SUBMIT page). On another page it is not this step's gate (no step id), so Continue on it
+  // does not confirm the step.
+  const onPage = st.snap?.page_sig === step.page;
+  await handToHuman(st, onPage ? own : kind, onPage ? step.id : null, { announce: false, ext: true });
 }
 
 async function onContinue(st: RunState) {
@@ -560,8 +684,12 @@ function onFrame(runId: string, msg: InFrame, raw: Record<string, unknown>) {
   // result / snapshot touch the reply queue synchronously, so frame order is kept.
   if (msg.t === "result") return onResult(st, msg);
   if (msg.t === "snapshot") return onSnapshot(st, raw);
-  if (msg.t === "gate") return onGate(st, msg.gate);
-  return onContinue(st);
+  // A Continue right behind a gate frame must close that gate, not race it.
+  const kind = msg.t === "gate" ? msg.gate : undefined;
+  if (!kind) st.stale = true; // at once: a decision the loop is making on the old snapshot must not open a gate
+  const turn = (st.human ?? Promise.resolve()).then(() => (kind ? onGate(st, kind) : onContinue(st)));
+  st.human = turn.catch(() => undefined);
+  return turn;
 }
 
 // User resumed (ready_to_submit / paused → running): fresh snapshot, then the loop goes on. Terminal: forget the run.

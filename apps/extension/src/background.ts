@@ -37,7 +37,7 @@ import type { Snapshot } from "@orchesh/snapshot";
 import { clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
-import { detectGates } from "./page/gates.ts";
+import { scanGates } from "./page/gates.ts";
 import { type ServerFrame, ensureConnected, send, setFrameHandler, startRun, stop } from "./socket.ts";
 
 /** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
@@ -366,6 +366,12 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     lastStep = x.step_id ?? lastStep;
     if (act.data.op === zActOp.enum.CLICK) await beforeLeave(tabId, frame.run_id, act.data, x);
     failure = await perform(tabId, frame.run_id, act.data, x, deadline);
+    // The executor refused a gate control and no gate is open (a fill-first page, or a guarded control on a page
+    // without a gate): hand over now, before the result, so the server and the panel show the same gate (R1).
+    if (failure === "gate") {
+      const kind = (page ? scanGates(page.snapshot).gates[0]?.kind : undefined) ?? zGateKind.enum.BLOCKED;
+      await openGate(frame.run_id, [kind], lastStep, true);
+    }
     if (!failure && FILL_OPS.has(act.data.op)) {
       dirty = true;
       fillStep = x.step_id;
@@ -383,8 +389,10 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   page = { tabId, snapshot: shown, epoch: snap.epoch };
   if (sheet?.mode === PREPARE_CHECK) await writeSheetState(frame.run_id, sheet, shown);
   // B5.5: a gate on the fresh page hands control to the human (R1). The snapshot comes from our own content script.
-  const gates = detectGates(shown);
-  if (gates[0] && !gateOpen) await openGate(frame.run_id, gates.map((g) => g.kind), x?.step_id ?? lastStep, true);
+  // Not on a fill-first page (captcha + ordinary fields): code fills the other fields, the executor refuses the
+  // captcha box and the form's buttons, and the gate opens on the server's `gate` frame or on such a refusal.
+  const { gates, fillFirst } = scanGates(shown);
+  if (gates[0] && !gateOpen && !fillFirst) await openGate(frame.run_id, gates.map((g) => g.kind), x?.step_id ?? lastStep, true);
   else if (!gates[0] && receipt && shown.page_sig !== receipt.sig) {
     const step = receipt.step;
     receipt = undefined;

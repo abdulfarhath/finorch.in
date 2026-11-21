@@ -5,14 +5,18 @@
  * -> RDS Postgres 17 (RLS, A-16) + S3 (SSE-KMS) + KMS (data key, signing key) + Secrets Manager + CloudWatch.
  *
  * Network: two AZs. Public subnets hold the ALB and one NAT gateway. The app runs in private subnets with
- * egress: the NAT is there only for api.anthropic.com (the AI proxy, user's own key). AWS traffic (S3, KMS,
- * Secrets Manager, ECR, CloudWatch Logs) stays on VPC endpoints, so the NAT carries little (docs/13 §1).
+ * egress: the NAT is there for api.anthropic.com (the AI proxy, user's own key) and the SES API in ap-south-1
+ * (auth mails, a few a day). AWS traffic (S3, KMS, Secrets Manager, ECR, CloudWatch Logs) stays on VPC
+ * endpoints, so the NAT carries little (docs/13 §1).
  * RDS sits in isolated subnets with no route out.
  *
  * Context values (no lookups, so `cdk synth` needs no AWS calls):
  *   certificateArn   ACM certificate in ap-south-1 for the app domain
  *   appUrl           public app URL, e.g. https://app.example.in (APP_URL and BETTER_AUTH_URL)
  *   extensionOrigin  chrome-extension://<id> of the published extension (EXTENSION_ORIGIN)
+ *   mailFrom         optional: plain sender address, e.g. no-reply@example.in (MAIL_FROM). Its SES identity (the
+ *                    address or its domain) must be verified by hand in ap-south-1. Empty = no mail is sent.
+ *   minExtensionVersion  optional: oldest extension version accepted, e.g. 0.2.0 (MIN_EXTENSION_VERSION). Empty = no check.
  * DNS: point the app domain (CNAME / alias) at the `LoadBalancerDNS` output by hand.
  *
  * First deploy, then once per schema change: run the `MigrateTaskArn` task (`pnpm db:migrate`) in the
@@ -27,6 +31,7 @@ import * as ecrAssets from "aws-cdk-lib/aws-ecr-assets";
 import * as ecs from "aws-cdk-lib/aws-ecs";
 import * as patterns from "aws-cdk-lib/aws-ecs-patterns";
 import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as rds from "aws-cdk-lib/aws-rds";
@@ -38,6 +43,8 @@ export interface OrcheshStackProps extends cdk.StackProps {
   certificateArn: string;
   appUrl: string;
   extensionOrigin: string;
+  mailFrom?: string;
+  minExtensionVersion?: string;
 }
 
 const PORT = 3000;
@@ -218,6 +225,8 @@ export class OrcheshStack extends cdk.Stack {
           APP_URL: props.appUrl,
           BETTER_AUTH_URL: props.appUrl,
           EXTENSION_ORIGIN: props.extensionOrigin,
+          MAIL_FROM: props.mailFrom ?? "",
+          MIN_EXTENSION_VERSION: props.minExtensionVersion ?? "",
           SESSION_IDLE_MINUTES: "30",
           KEY_PROVIDER: "kms",
           BLOB_STORE: "s3",
@@ -244,13 +253,25 @@ export class OrcheshStack extends cdk.Stack {
     service.loadBalancer.logAccessLogs(accessLogs);
     service.loadBalancer.setAttribute("routing.http.drop_invalid_header_fields.enabled", "true");
 
-    // Task role, least privilege: vault envelope keys, skill signatures, blob objects.
+    // Task role, least privilege: vault envelope keys, skill signatures, blob objects, auth mails.
     const taskRole = service.taskDefinition.taskRole;
     dataKey.grantEncryptDecrypt(taskRole);
     signingKey.grant(taskRole, "kms:Sign", "kms:Verify");
-    bucket.grantRead(taskRole);
+    bucket.grantRead(taskRole); // includes s3:List* on the bucket: the retention orphan sweep lists keys (A-58)
     bucket.grantPut(taskRole);
     bucket.grantDelete(taskRole);
+    if (props.mailFrom) {
+      // SES checks the identity that owns the From address: the address itself or its domain, whichever is verified.
+      const identity = (name: string) => this.formatArn({ service: "ses", resource: "identity", resourceName: name });
+      taskRole.addToPrincipalPolicy(
+        // shortcut: SES API calls leave through the NAT, not a VPC endpoint — upgrade: add the SES interface endpoint in the app subnets
+        new iam.PolicyStatement({
+          actions: ["ses:SendEmail"],
+          resources: [identity(props.mailFrom), identity(props.mailFrom.slice(props.mailFrom.lastIndexOf("@") + 1))],
+          conditions: { StringEquals: { "ses:FromAddress": props.mailFrom } },
+        }),
+      );
+    }
     db.connections.allowDefaultPortFrom(service.service, "app service to Postgres");
 
     // ---- Migrate task (run by hand, see header) ----

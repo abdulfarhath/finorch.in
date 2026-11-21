@@ -1,5 +1,5 @@
 // B8.1 portal simulator (docs/08 §2): synthetic GST REG-01-like flow on http://localhost:SIM_PORT.
-// node:http + HTML strings, no framework. One in-memory session per cookie. Gates (login, captcha,
+// node:http + HTML strings, no framework. One in-memory session per cookie (uploads included, no disk). Gates (login, captcha,
 // OTP, DSC, EVC, final submit) are real controls the extension's gate detector catches (R1).
 // Built, never run by the builder (R15, B3). Run: `pnpm sim`.
 import { randomUUID } from "node:crypto";
@@ -10,7 +10,7 @@ import { delayMs, driftFields, driftHtml, parseDrift, type DriftConfig } from ".
 import {
   LOGIN, MAX_PROMOTERS, PART_A, PROMOTER_BASE, SIM, STATES, TABS,
   button, captchaHtml, esc, fieldHtml, fieldsHtml, form, layout, notice, otpHtml, promoterRows, tabsNav, validate,
-  type Field, type Tab, type TabId,
+  type Field, type Tab, type TabId, type Upload,
 } from "./pages.ts";
 
 interface Session {
@@ -18,6 +18,8 @@ interface Session {
   drift: DriftConfig;
   /** Form values by field name (synthetic only). Captcha, OTP and password are checked, never kept. */
   data: Record<string, string>;
+  /** Accepted uploads by field name. Memory only, gone with the session; never written to disk or logged. */
+  files: Map<string, Upload>;
   promoters: number;
   saved: Set<TabId>;
   /** Which OTP page is open. */
@@ -38,7 +40,10 @@ interface Session {
   next?: string;
 }
 
-type Out = { html: string; status?: number } | { go: string };
+type Out = { html: string; status?: number } | { go: string } | { file: Upload };
+/** A posted form: text fields, plus the files of a multipart post (empty file inputs left out). */
+interface Posted { body: URLSearchParams; uploads: Map<string, { name: string; bytes: Buffer }> }
+const NO_POST: Posted = { body: new URLSearchParams(), uploads: new Map() };
 
 const COOKIE = "SIMSESSID";
 // shortcut: sessions live in memory with no expiry or cap — upgrade: TTL sweep + max session count
@@ -47,7 +52,7 @@ let seq = 0;
 
 function newSession(res: ServerResponse): Session {
   const s: Session = {
-    id: randomUUID(), drift: parseDrift(process.env.SIM_DRIFT), data: {}, promoters: 1, saved: new Set(),
+    id: randomUUID(), drift: parseDrift(process.env.SIM_DRIFT), data: {}, files: new Map(), promoters: 1, saved: new Set(),
     user: false, authed: false, steps: 0, hits: 0, expired: false, captchaMid: false,
   };
   sessions.set(s.id, s);
@@ -60,15 +65,28 @@ function sessionOf(req: IncomingMessage, res: ServerResponse): Session {
   return (id && sessions.get(id)) || newSession(res);
 }
 
-async function readBody(req: IncomingMessage): Promise<URLSearchParams> {
+/** Whole-post cap. Above the per-file limits of pages.ts, so a too-large file gets the field error, not a 500. */
+const MAX_BODY = 8_000_000;
+
+async function readBody(req: IncomingMessage): Promise<Posted> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > 1_000_000) throw new Error("body too large");
+    if (size > MAX_BODY) throw new Error("body too large");
     chunks.push(c as Buffer);
   }
-  return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+  const raw = Buffer.concat(chunks);
+  const type = req.headers["content-type"] ?? "";
+  if (!type.startsWith("multipart/form-data")) return { body: new URLSearchParams(raw.toString("utf8")), uploads: new Map() };
+  // The platform parses multipart (Request.formData); no parser dependency.
+  const fd = await new Request("http://localhost/", { method: "POST", headers: { "content-type": type }, body: raw }).formData();
+  const out: Posted = { body: new URLSearchParams(), uploads: new Map() };
+  for (const [k, v] of fd) {
+    if (typeof v === "string") out.body.append(k, v);
+    else if (v.size) out.uploads.set(k, { name: v.name, bytes: Buffer.from(await v.arrayBuffer()) });
+  }
+  return out;
 }
 
 const go = (to: string): Out => ({ go: to });
@@ -77,7 +95,7 @@ const notFound = (): Out => ({ html: layout("Page not found", `<p><a href="/">Ba
 
 const yymm = () => new Date().toISOString().slice(2, 7).replace("-", "");
 const newTrn = () => `${yymm()}${String(++seq).padStart(9, "0")}TRN`;
-const newArn = (s: Session) => `AA${STATES[s.data.state ?? ""] ?? "00"}${yymm()}${String(++seq).padStart(7, "0")}Z`;
+const newArn = (s: Session) => `AA${STATES[s.data.state ?? ""]?.code ?? "00"}${yymm()}${String(++seq).padStart(7, "0")}Z`;
 
 // ---------- home + user login (username, password, captcha, OTP) ----------
 
@@ -253,30 +271,42 @@ function tabPage(s: Session, tab: Tab, errors: Record<string, string>): Out {
   return page(s, tab.title, tabsNav(tab.id, s.saved) + `<p>TRN: ${esc(s.trn!)}</p>` + head + form(inner, buttons), "app");
 }
 
-function promoterAction(s: Session, tab: Tab, action: string, body: URLSearchParams): Out {
-  Object.assign(s.data, validate(tabFields(s, tab), body, s.data).values); // keep typed values, no checks
+function promoterAction(s: Session, tab: Tab, action: string, { body, uploads }: Posted): Out {
+  const r = validate(tabFields(s, tab), body, s.data, uploads); // keep typed values and good files, no checks
+  Object.assign(s.data, r.values);
+  for (const [k, f] of r.files) s.files.set(k, f);
   s.saved.delete("promoters");
   const del = Number(/^del_(\d+)$/.exec(action)?.[1]);
   if (action === "add" && s.promoters < MAX_PROMOTERS) s.promoters++;
   else if (del >= 1 && del <= s.promoters && s.promoters > 1) {
-    for (let r = del; r < s.promoters; r++) for (const b of PROMOTER_BASE) s.data[`p${r}_${b}`] = s.data[`p${r + 1}_${b}`] ?? "";
-    for (const b of PROMOTER_BASE) delete s.data[`p${s.promoters}_${b}`];
+    for (let r = del; r < s.promoters; r++) for (const b of PROMOTER_BASE) {
+      s.data[`p${r}_${b}`] = s.data[`p${r + 1}_${b}`] ?? "";
+      const f = s.files.get(`p${r + 1}_${b}`);
+      if (f) s.files.set(`p${r}_${b}`, f);
+      else s.files.delete(`p${r}_${b}`);
+    }
+    for (const b of PROMOTER_BASE) {
+      delete s.data[`p${s.promoters}_${b}`];
+      s.files.delete(`p${s.promoters}_${b}`);
+    }
     s.promoters--;
   }
   return go("/registration/partB/promoters");
 }
 
-function partB(s: Session, id: string, post: boolean, body: URLSearchParams): Out {
+function partB(s: Session, id: string, post: boolean, posted: Posted): Out {
+  const { body, uploads } = posted;
   const tab = TABS.find((t) => t.id === id);
   if (!tab) return notFound();
   const guard = appGuard(s, `/registration/partB/${tab.id}`);
   if (guard) return guard;
   if (!post) return tabPage(s, tab, {});
   const action = body.get("action") ?? "save";
-  if (tab.id === "promoters" && action !== "save") return promoterAction(s, tab, action, body);
-  const { values, errors } = validate(tabFields(s, tab), body, s.data);
+  if (tab.id === "promoters" && action !== "save") return promoterAction(s, tab, action, posted);
+  const { values, errors, files } = validate(tabFields(s, tab), body, s.data, uploads);
   Object.assign(errors, tab.check?.(values));
   Object.assign(s.data, values);
+  for (const [k, f] of files) s.files.set(k, f);
   if (Object.keys(errors).length) {
     s.saved.delete(tab.id);
     return tabPage(s, tab, errors);
@@ -308,14 +338,17 @@ function captchaCheck(s: Session, post: boolean, body: URLSearchParams): Out {
 
 // ---------- review -> submit (DSC / EVC) -> ARN ----------
 
-const show = (f: Field, v: string) => (!v ? "-" : f.kind === "file" ? "Uploaded" : f.kind === "checkbox" ? "Yes" : v.replaceAll("|", ", "));
+const show = (f: Field, v: string) => (!v ? "-" : f.kind === "checkbox" ? "Yes" : v.replaceAll("|", ", "));
+/** Review cell of an upload: file name, type, size and a link that opens the file held in this session. */
+const showFile = (f: Field, u: Upload) =>
+  `${esc(u.name)} (${u.type === "image/jpeg" ? "JPEG" : "PDF"}, ${Math.ceil(u.bytes.length / 1024)} KB) <a href="/registration/file/${f.name}">View ${esc(f.label)}</a>`;
 
 function review(s: Session): Out {
   const guard = appGuard(s, "/registration/review");
   if (guard) return guard;
   const missing = TABS.filter((t) => !s.saved.has(t.id));
   const sections = TABS.map((t) => `<section><h2>${esc(t.title)}</h2><dl>${tabFields(s, t)
-    .map((f) => `<dt>${esc(f.label)}</dt><dd>${esc(show(f, s.data[f.name] ?? ""))}</dd>`)
+    .map((f) => `<dt>${esc(f.label)}</dt><dd>${s.files.has(f.name) ? showFile(f, s.files.get(f.name)!) : esc(show(f, s.data[f.name] ?? ""))}</dd>`)
     .join("")}</dl><p><a href="/registration/partB/${t.id}">Edit ${esc(t.title)}</a></p></section>`).join("");
   const top = missing.length
     ? `<div class="field_error error-msg" role="alert">Complete these sections before you submit: ${missing.map((t) => esc(t.title)).join(", ")}.</div>`
@@ -377,9 +410,18 @@ function ack(s: Session): Out {
 <p>Application Reference Number (ARN): <strong>${esc(s.arn)}</strong></p><p>TRN: ${esc(s.trn!)}</p><p><a href="/logout">Logout</a></p>`);
 }
 
+/** One uploaded file of this session, for the review page links. */
+function uploaded(s: Session, name: string): Out {
+  const guard = appGuard(s, "/registration/review");
+  if (guard) return guard;
+  const file = s.files.get(name);
+  return file ? { file } : notFound();
+}
+
 // ---------- router ----------
 
-async function route(s: Session, path: string, post: boolean, body: URLSearchParams, q: URLSearchParams): Promise<Out> {
+async function route(s: Session, path: string, post: boolean, posted: Posted, q: URLSearchParams): Promise<Out> {
+  const { body } = posted;
   switch (path) {
     case "/": return home(s);
     case "/login": return login(s, post, body);
@@ -403,12 +445,14 @@ async function route(s: Session, path: string, post: boolean, body: URLSearchPar
     case "/sim/prefill": {
       const c = simClient(q.get("client") ?? "");
       if (!c) return notFound();
-      Object.assign(s, { data: prefillAll(c), promoters: 1, saved: new Set(), trn: newTrn(), arn: undefined, authed: true, steps: 0, expired: false, captchaMid: false });
+      Object.assign(s, { data: prefillAll(c), files: new Map(), promoters: 1, saved: new Set(), trn: newTrn(), arn: undefined, authed: true, steps: 0, expired: false, captchaMid: false });
       return go("/registration/applications");
     }
   }
+  const file = /^\/registration\/file\/(\w+)$/.exec(path);
+  if (file) return uploaded(s, file[1]!);
   const m = /^\/registration\/partB\/([a-z]+)$/.exec(path);
-  return m ? partB(s, m[1]!, post, body) : notFound();
+  return m ? partB(s, m[1]!, post, posted) : notFound();
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -420,10 +464,15 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   const s = url.pathname === "/sim/reset" ? newSession(res) : sessionOf(req, res);
   if (url.searchParams.has("drift")) s.drift = parseDrift(url.searchParams.get("drift") ?? "");
-  const body = post ? await readBody(req) : new URLSearchParams();
-  const out = await route(s, url.pathname, post, body, url.searchParams);
+  const out = await route(s, url.pathname, post, post ? await readBody(req) : NO_POST, url.searchParams);
   if ("go" in out) {
     res.writeHead(303, { Location: out.go, "Cache-Control": "no-store" }).end();
+    return;
+  }
+  if ("file" in out) {
+    // The type comes from the content check in pages.ts, never from the upload's own headers.
+    res.writeHead(200, { "Content-Type": out.file.type, "Content-Length": out.file.bytes.length, "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" })
+      .end(out.file.bytes);
     return;
   }
   const wait = delayMs(s.drift, s.hits++);

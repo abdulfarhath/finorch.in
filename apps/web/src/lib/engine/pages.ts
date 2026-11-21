@@ -66,3 +66,13 @@ export async function notePage(clientId: string, snap: Snapshot, valueHashes: Re
   }
   return { release, set: [...row.set, ...promote].slice(0, SET_MAX) };
 }
+
+/**
+ * The static text set of a page signature when it has grown past `have` entries, else null. The set only grows
+ * (another client's run promotes text), so the length is a cheap change check on every snapshot.
+ */
+export async function staticSetIfGrown(sig: string, have: number): Promise<string[] | null> {
+  const [row] = await dbFor("JOBS_DATABASE_URL").select({ set: pageSignatures.staticTextSet }).from(pageSignatures)
+    .where(and(eq(pageSignatures.sig, sig), sql`jsonb_array_length(${pageSignatures.staticTextSet}) > ${have}`)).limit(1);
+  return row ? row.set.slice(0, SET_MAX) : null;
+}

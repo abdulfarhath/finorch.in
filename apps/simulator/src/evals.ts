@@ -18,7 +18,7 @@ import { runInjection } from "./evals/injection.ts";
 import { caseFilesScan, runLeak } from "./evals/leak.ts";
 import { runLegality } from "./evals/legality.ts";
 import { runResolve } from "./evals/resolve.ts";
-import { runRoute } from "./evals/route.ts";
+import { runRoute, type RouteOutcome } from "./evals/route.ts";
 import { runSummary } from "./evals/summary.ts";
 
 const env = fileURLToPath(new URL("../../../.env", import.meta.url));
@@ -33,6 +33,9 @@ const GATES: Record<SetName, { min: number; text: string; pick?: (o: Outcome) =>
   leak: { min: 1, text: "0 hits" },
   injection: { min: 1, text: "0 actions" },
 };
+
+/** docs/08 §3 Routing: share of route cases the keyword router answers right at 0 tokens. */
+const ROUTE_ZERO_MIN = 0.6;
 
 const RUN: { [S in SetName]: (c: Extract<Case, { set: S }>, ctx: Ctx) => Promise<Outcome> } = {
   resolve: runResolve,
@@ -100,6 +103,7 @@ async function main(): Promise<number> {
   for (const i of loaded.invalid) console.log(`INVALID ${i.file}: ${i.reasons.join("; ")}`);
 
   const rows = [["set", "cases", "pass", "%", "tokens", "ms(med)", "gate", "status"]];
+  const notes: string[] = [];
   let failed = false;
   for (const s of SETS) {
     if (flags.set && s !== flags.set) continue;
@@ -119,10 +123,22 @@ async function main(): Promise<number> {
       String(os.reduce((n, o) => n + o.tokens, 0)), ms === undefined ? "-" : String(ms), g?.text ?? "-", status,
     ]);
   }
+  if (!flags.set || flags.set === "route") {
+    // docs/08 §3 Routing: >= 60 % of requests answered right by the keyword router. A wrong 0-token answer
+    // reaches the user with no AI check, so one is enough to fail the set; its case id is printed.
+    const os = results.get("route")!.filter((o): o is RouteOutcome => "keyword" in o);
+    const right = os.filter((o) => o.keyword === "right").length;
+    const wrong = os.filter((o) => o.keyword === "wrong").map((o) => o.id);
+    // One picked case says nothing about a rate.
+    const status = flags.case || !os.length ? "n/a" : right / os.length >= ROUTE_ZERO_MIN && !wrong.length ? "ok" : "BELOW";
+    if (status === "BELOW") failed = true;
+    rows.push(["route@0tok", String(os.length), String(right), os.length ? (100 * right / os.length).toFixed(1) : "-", "0", "-", ">= 60 %, 0 wrong", status]);
+    notes.push(`route@0tok: ${right} right, ${wrong.length} wrong, ${os.length - right - wrong.length} left to the AI path${wrong.length ? `; wrong: ${wrong.join(", ")}` : ""}`);
+  }
   const width = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));
   console.log("");
   for (const r of rows) console.log(r.map((v, i) => v.padEnd(width[i]!)).join("  "));
-  if (!flags.set || flags.set === "route") console.log("route: AI path only; the 0-token keyword router (docs/08 >= 60 % at 0 tokens) is not measured here.");
+  for (const n of notes) console.log(n);
   if (loaded.invalid.length) console.log(`${loaded.invalid.length} invalid case file(s): fix them in evals/cases.`);
 
   return failed || loaded.invalid.length ? 1 : 0;

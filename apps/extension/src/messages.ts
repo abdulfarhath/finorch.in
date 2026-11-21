@@ -17,7 +17,7 @@ export const zPanelMessage = z.discriminatedUnion("t", [
 ]);
 export type PanelMessage = z.infer<typeof zPanelMessage>;
 
-export const zPairError = z.enum(["bad_code", "not_allowed", "rate_limited", "network"]);
+export const zPairError = z.enum(["bad_code", "not_allowed", "too_old", "rate_limited", "network"]);
 export type PairError = z.infer<typeof zPairError>;
 
 // Service worker -> side panel (sendResponse).

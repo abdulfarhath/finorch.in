@@ -88,7 +88,7 @@ const VALUE_RE = [
   /\d{4}[ -]\d{4}[ -]\d{4}/, // spaced Aadhaar
   /[^\s@]+@[^\s@]+\.[^\s@]+/, // email
 ];
-const looksLikeValue = (t: string) => VALUE_RE.some((re) => re.test(t));
+export const looksLikeValue = (t: string) => VALUE_RE.some((re) => re.test(t));
 const clip = (t: string) => {
   const s = t.replace(/[<>]/g, "");
   return s.length > 200 ? `${s.slice(0, 199)}…` : s;

@@ -7,46 +7,15 @@ import { AiError, call } from "@orchesh/ai-proxy";
 import { agents, and, clients, eq, isNotNull, skills, subagents, type Tx } from "@orchesh/db";
 import { zAiPurpose, zCard, zOrchestratorCard } from "@orchesh/shared";
 import { zChatCard, type AgentSuggestCardData, type ChatCardData, type ErrorCardData } from "@/components/cards/schema";
+import { agentsVar, clip, containsPhrase, keywordRoute, normalise, text, tokens, type KeywordCatalog } from "./orchestrator-keywords";
 
 const C = zCard.enum;
 const RUN = zOrchestratorCard.options[0].shape.action.enum.run;
 type SuggestAction = AgentSuggestCardData["action"];
 
-// ── Text matching ──────────────────────────────────────────────────────────
-
-/** Lower case, NFKC, punctuation → space. "GST REG-01" → "gst reg 01". */
-export const normalise = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-
-const STOP = new Set(["a", "an", "the", "for", "of", "to", "do", "please", "my", "me", "i", "and", "in", "on", "with", "is", "it", "this", "that", "can", "you", "we", "our"]);
-const tokens = (s: string) => normalise(s).split(" ").filter((t) => t.length > 1 && !STOP.has(t));
-
-interface Text { norm: string; toks: Set<string> }
-const text = (s: string): Text => ({ norm: ` ${normalise(s)} `, toks: new Set(tokens(s)) });
-const containsPhrase = (t: Text, phrase: string) => {
-  const p = normalise(phrase);
-  return p.length > 0 && t.norm.includes(` ${p} `);
-};
-
-// shortcut: routing scores and thresholds are hand-set, not tuned — upgrade: tune EXACT_STEP / CONFIDENT / MARGIN on evals/route
-/** Whole phrase in the message: 1 + 0.2 per token (longer phrases win). Else share of phrase tokens present, max 0.9. */
-const EXACT_STEP = 0.2;
-const OVERLAP_MAX = 0.9;
-/** A route is confident when the best sub-agent scores ≥ CONFIDENT and beats the next one by ≥ MARGIN. */
-const CONFIDENT = 0.6;
-const MARGIN = 0.15;
-
-const phraseScore = (t: Text, phrase: string): number => {
-  const pt = tokens(phrase);
-  if (!pt.length) return 0;
-  if (containsPhrase(t, phrase)) return 1 + EXACT_STEP * Math.min(pt.length, 5);
-  return (OVERLAP_MAX * pt.filter((x) => t.toks.has(x)).length) / pt.length;
-};
-
 // ── Catalog (DB, under RLS) ────────────────────────────────────────────────
 
-interface Catalog {
-  agents: { id: string; name: string; keywords: string[] }[];
-  subagents: { id: string; agentId: string; name: string; keywords: string[]; examples: string[] }[];
+interface Catalog extends KeywordCatalog {
   /** Latest approved + signed skill version per sub-agent (same filter as createRun). */
   versions: Map<string, number>;
   clients: { id: string; displayName: string }[];
@@ -86,25 +55,6 @@ function matchClient(cat: Catalog, ref: string) {
   return loose.length === 1 ? loose[0]! : null;
 }
 
-/** 0-token route: the one sub-agent whose name / keyword / example clearly fits, with the phrase that hit. */
-function keywordRoute(cat: Catalog, message: string) {
-  const t = text(message);
-  const scored = cat.subagents.map((s) => {
-    let score = 0;
-    let phrase = "";
-    for (const p of [s.name, ...s.keywords, ...s.examples]) {
-      const n = phraseScore(t, p);
-      if (n > score) [score, phrase] = [n, p];
-    }
-    return { s, score, phrase };
-  }).sort((x, y) => y.score - x.score);
-  const [best, next] = scored;
-  if (!best || best.score < CONFIDENT || (next && best.score - next.score < MARGIN)) return null;
-  return best;
-}
-
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-
 /**
  * The agent_suggest card with server-filled facts. Ids the AI gave are only used to look rows up;
  * unknown ids become null facts and the card falls back to Teach (A-40).
@@ -132,17 +82,6 @@ function suggestCard(
       client: client ? { id: client.id, name: clip(client.displayName, 120) } : null,
     },
   };
-}
-
-/** `{{agents}}` (docs/07 §3): agent + sub-agent ids, names, keywords, examples. No client data. */
-function agentsVar(cat: Catalog): string {
-  if (!cat.agents.length) return "(none yet)";
-  const q = (s: string) => JSON.stringify(clip(s, 120));
-  return cat.agents.map((a) => {
-    const subs = cat.subagents.filter((s) => s.agentId === a.id).map((s) =>
-      `  - sub-agent id=${s.id} name=${q(s.name)} keywords: ${s.keywords.map(q).join(", ") || "-"}; examples: ${s.examples.slice(0, 5).map(q).join(" | ") || "-"}`);
-    return [`- agent id=${a.id} name=${q(a.name)} keywords: ${a.keywords.map(q).join(", ") || "-"}`, ...subs].join("\n");
-  }).join("\n");
 }
 
 const PII_MESSAGE = "This looks like personal data. Do not type PAN, Aadhaar, OTP, passwords or bank numbers in chat; Orchesh takes them from the client profile or the portal.";

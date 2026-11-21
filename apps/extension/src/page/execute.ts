@@ -4,7 +4,8 @@
 // into a local variable at typing time, overwritten right after, never stored or logged (R2, docs/11 §2).
 import { zAct, zActOp } from "@orchesh/shared";
 import { z } from "zod";
-import { epoch, refs } from "./snapshot.ts";
+import { gateOfControl } from "./gates.ts";
+import { epoch, gated, refs } from "./snapshot.ts";
 
 const OP = zActOp.enum;
 
@@ -48,9 +49,6 @@ const fail = (failure: ExecFailure): ExecReply => ({ ok: false, failure });
 
 const TEXT_TYPES = new Set(["text", "email", "tel", "number", "search", "url", "date", "month", "time", "datetime-local"]);
 const BUTTON_TYPES = new Set(["submit", "button", "reset", "image"]);
-// Same words as the resolver's gate-label check (packages/resolver).
-// shortcut: minimal gate guard by label words only — upgrade: call the B5.5 gate detector (page/gates.ts) before every CLICK
-const GATE_TEXT = /\b(submit|pay|payment|e-?sign|otp|captcha|log ?in|sign ?in|aadhaar|dsc|evc)\b/i;
 
 /** Take the value out of the request (one owner: the caller's local), checking the TTL. */
 function takeValue(req: ExecRequest): { value: string } | { failure: ExecFailure } {
@@ -90,10 +88,18 @@ function isOccluded(el: Element): boolean {
   return !Array.from(labels ?? []).some((l) => l.contains(hit));
 }
 
+/**
+ * Backstop for the click guard: the shared label rule on the live text. The snapshot keeps a link's text only
+ * when it is in the static set, so `gated` (built from the snapshot) can miss a gate word the page shows.
+ */
+// shortcut: this live-text backstop applies the shared label rule without page context, so a generic "Proceed" whose label the snapshot hid is not caught by it — upgrade: keep link text of gate pages in the static set, or scan the live DOM with the page rule
 function looksLikeGate(el: Element): boolean {
   // Only button text is read; a text input's value is user data and is never looked at.
   const own = el instanceof HTMLInputElement ? (BUTTON_TYPES.has(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
-  return GATE_TEXT.test(`${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`);
+  const role = el instanceof HTMLAnchorElement ? "link"
+    : el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.type
+    : "button";
+  return gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`) !== undefined;
 }
 
 function click(el: Element): ExecReply {
@@ -172,6 +178,8 @@ function exec(req: ExecRequest): ExecReply {
   if (!el?.isConnected) return fail("stale_target");
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   if (act.op === OP.SCROLL) return OK;
+  // R1: a gate control of this snapshot (shared rules: secret field, captcha / OTP box, login field, gate button).
+  if (gated.has(act.target_id)) return fail("gate");
   // Setting input.files needs no pointer, and file inputs are often hidden under a styled button.
   if (act.op === OP.UPLOAD) return upload(el, req);
   if (isOccluded(el)) return fail("occluded");

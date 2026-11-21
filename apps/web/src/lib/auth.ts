@@ -10,6 +10,7 @@ import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import { accounts, sessions, twoFactors, users, uuidv7, verifications } from "@orchesh/db";
 import { dbFor } from "./db";
+import { sendMail } from "./mail";
 
 const need = (name: string): string => {
   const v = process.env[name];
@@ -17,11 +18,26 @@ const need = (name: string): string => {
   return v;
 };
 
-/** Dev: links are printed to the server log (A-09). */
-// shortcut: no mail sender; verify and reset-password links only reach the server log in dev — upgrade: add an SES sender behind this function.
-function sendLink(kind: string, to: string, url: string) {
-  if (process.env.NODE_ENV === "production") console.error(`auth: no mail sender, ${kind} link for a user was not sent`);
-  else console.log(`auth: ${kind} link for ${to}: ${url}`);
+const MAILS = {
+  verify: { subject: "Orchesh: confirm your email address", line: "Open this link to confirm your email address for Orchesh:" },
+  "reset-password": { subject: "Orchesh: reset your password", line: "Open this link to set a new Orchesh password:" },
+} as const;
+
+/**
+ * Verify and reset-password links (A-09). Production with MAIL_FROM set: one plain-text mail over SES (lib/mail.ts).
+ * Dev: the link is printed to the server log. Never awaited by the caller's response: a slow or failed send
+ * must not show whether the address has an account. The link is never logged in production.
+ */
+function sendLink(kind: keyof typeof MAILS, to: string, url: string) {
+  if (process.env.NODE_ENV !== "production") return console.log(`auth: ${kind} link for ${to}: ${url}`);
+  const from = process.env.MAIL_FROM;
+  if (!from) return console.error(`auth: MAIL_FROM is not set, ${kind} link for a user was not sent`);
+  const m = MAILS[kind];
+  const text = `${m.line}\n\n${url}\n\nIf you did not ask for this, ignore this mail.\n`;
+  // shortcut: auth mail is fire-and-forget; a failed SES send is only logged, no retry or outbox — upgrade: outbox table drained by a job, or an SES event destination for bounces
+  void sendMail(from, to, m.subject, text).catch((e: unknown) =>
+    console.error(`auth: ${kind} mail was not sent: ${e instanceof Error ? e.name : "error"}`),
+  );
 }
 
 function build() {
@@ -42,13 +58,13 @@ function build() {
       requireEmailVerification: true,
       minPasswordLength: 12,
       revokeSessionsOnPasswordReset: true,
-      sendResetPassword: async ({ user, url }) => sendLink("reset-password", user.email, url),
+      sendResetPassword: async ({ user, url }) => void sendLink("reset-password", user.email, url),
     },
     emailVerification: {
       sendOnSignUp: true,
       sendOnSignIn: true,
       autoSignInAfterVerification: true,
-      sendVerificationEmail: async ({ user, url }) => sendLink("verify", user.email, url),
+      sendVerificationEmail: async ({ user, url }) => void sendLink("verify", user.email, url),
     },
     session: { expiresIn: idleSeconds, updateAge: 60 },
     plugins: [

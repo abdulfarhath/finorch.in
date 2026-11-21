@@ -16,7 +16,7 @@ const client = simClient("canary1")!;
 let cookie = "";
 
 /** One request, redirects not followed. Returns the redirect target or the page HTML. */
-async function hit(path: string, body?: URLSearchParams): Promise<{ go?: string; html: string }> {
+async function hit(path: string, body?: URLSearchParams | FormData): Promise<{ go?: string; html: string }> {
   const res = await fetch(BASE + path, { method: body ? "POST" : "GET", body, redirect: "manual", headers: { cookie } });
   const set = res.headers.get("set-cookie");
   if (set) cookie = set.split(";")[0]!;
@@ -48,7 +48,7 @@ async function get(path: string, state?: string): Promise<string> {
 }
 
 /** Posts a form that must be accepted; returns the redirect target. */
-async function post(path: string, body: URLSearchParams): Promise<string> {
+async function post(path: string, body: URLSearchParams | FormData): Promise<string> {
   const r = await hit(path, body);
   if (!r.go) throw new Error(`POST ${path} was not accepted`); // no page text: it echoes posted values
   return r.go;
@@ -56,15 +56,24 @@ async function post(path: string, body: URLSearchParams): Promise<string> {
 
 const form = (o: Record<string, string>) => new URLSearchParams(o);
 
-/** Valid values for a field list: canary values for bound fields, fixed dummies for other required fields. */
-function fill(fields: readonly Field[], more: Record<string, string> = {}): URLSearchParams {
-  const b = form(more);
+/** Synthetic upload: only the bytes the simulator's type check reads (JPEG or PDF magic) plus filler. */
+const sample = (f: Field) => f.jpegOnly
+  ? new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), "synthetic"], "sample.jpg")
+  : new File(["%PDF-1.4\n% synthetic\n"], "sample.pdf");
+
+/** Valid values for a field list (multipart): canary values for bound fields, fixed dummies for other required fields. */
+function fill(fields: readonly Field[], more: Record<string, string> = {}): FormData {
+  const b = new FormData();
+  for (const [k, v] of Object.entries(more)) b.set(k, v);
   for (const f of fields) {
+    if (f.kind === "file") {
+      if (f.required) b.set(f.name, sample(f));
+      continue;
+    }
     const v = f.bind ? client[f.bind]
       : !f.required ? ""
       : f.options ? f.options[0]!
       : f.kind === "checkbox" ? "on"
-      : f.kind === "file" ? "sample.pdf"
       : f.kind === "date" ? "2020-01-01"
       : "Test";
     if (v) b.set(f.name, v);

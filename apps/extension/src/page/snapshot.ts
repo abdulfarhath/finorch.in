@@ -1,7 +1,8 @@
 // B5.3 snapshotter in the page (docs/03). Builds the value-blind snapshot with @orchesh/snapshot and
 // keeps the live element refs in memory for the executor (B5.4). Nothing here is stored or logged;
 // field values never leave fromDom() (it reads only "filled?"), non-static text leaves only as a hash.
-import { fromDom, snapshot, type DomLike, type Snapshot } from "@orchesh/snapshot";
+import type { GateKind } from "@orchesh/shared";
+import { fromDom, scanGates, snapshot, type DomLike, type Snapshot } from "@orchesh/snapshot";
 import { z } from "zod";
 
 const zHash = z.string().regex(/^[0-9a-f]{16}$/); // fnv64() output
@@ -22,6 +23,8 @@ export type SnapshotReply =
 export let epoch = 0;
 /** `refs[id]` = live element for snapshot element `id` of the current epoch. Content-script memory only. */
 export let refs: readonly (Element | undefined)[] = [];
+/** Gate controls of the current epoch (shared rules, R1): snapshot id -> gate kind. The executor refuses these. */
+export let gated: ReadonlyMap<number, GateKind> = new Map();
 
 /**
  * Hidden = not rendered (display:none, closed <details>, detached) or visibility hidden. Not opacity:
@@ -47,9 +50,11 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
     });
     epoch += 1;
     refs = res.refs.map((r) => (r instanceof Element ? r : undefined));
+    gated = scanGates(res.snapshot).controls;
     return { ok: true, snapshot: res.snapshot, epoch };
   } catch {
     refs = [];
+    gated = new Map();
     epoch += 1;
     return { ok: false, error: "snapshot_failed" }; // no error text: it could quote page content
   }

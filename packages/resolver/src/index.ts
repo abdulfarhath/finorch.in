@@ -5,7 +5,7 @@ import {
   zAct, zActOp, zFieldState, zGateKind, zStepMethod, zTier,
   type Act, type GateKind, type RecipeStep, type StepMethod, type Tier,
 } from "@orchesh/shared";
-import { toTable, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { scanGates, toTable, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 
 export { zAct, zRecipe, zRecipeStep, type Act, type Recipe, type RecipeStep } from "@orchesh/shared";
 
@@ -140,7 +140,8 @@ export function ruleMatch(step: RecipeStep, s: Snapshot): RuleMatch {
 
 // ── expect checker (R5: code checks, the model never grades itself) ────────
 
-export type Check = { ok: true } | { ok: false; failure: Failure; detail: string };
+/** `gate`: the gate kind the human sees, when the failure names a sharper one than FAILURE_GATE. */
+export type Check = { ok: true } | { ok: false; failure: Failure; detail: string; gate?: GateKind };
 
 /**
  * Checks the step's expect on a snapshot. `fp` names the element the state checks apply to
@@ -229,21 +230,20 @@ export type StepResult = StepOk | StepFail;
 
 export const MAX_AI_TURNS = 3; // R4
 
-// shortcut: keyword guard for gate buttons on CLICK — upgrade: use the B5.5 gate detector result in the snapshot
-const GATE_LABEL = /\b(submit|pay|payment|e-?sign|otp|captcha|log ?in|sign ?in|aadhaar|dsc|evc)\b/i;
-
 const clip = (s: string) => (s.length > 120 ? `${s.slice(0, 119)}…` : s);
 const isFieldOp = (op: Act["op"]) => op === zActOp.enum.TYPE || op === zActOp.enum.SELECT || op === zActOp.enum.UPLOAD;
+const isFieldOrClick = (op: Act["op"]) => op === zActOp.enum.CLICK || isFieldOp(op);
 
 /** Code-side checks on any act before it runs (L5, L6, R1). */
 function vetAct(act: Act, step: RecipeStep, s: Snapshot, binds: ReadonlySet<string>): Check & { el?: SnapEl } {
   const el = act.target_id === undefined ? undefined : s.els.find((e) => e.id === act.target_id);
   if (act.target_id !== undefined && !el) return { ok: false, failure: "stale_target", detail: `id ${act.target_id} not in table` };
-  if (el?.secret) return { ok: false, failure: "gate", detail: `"${el.label ?? el.role}" is a secret field` };
+  // R1: the shared gate rules (@orchesh/snapshot scanGates, the same the extension uses) name the controls of a gate.
+  const gate = el && isFieldOrClick(act.op) ? scanGates(s).controls.get(el.id) : undefined;
+  if (el?.secret) return { ok: false, failure: "gate", detail: `"${el.label ?? el.role}" is a secret field`, gate };
+  if (gate) return { ok: false, failure: "gate", detail: `"${el?.label ?? el?.role}" is a ${gate} gate control`, gate };
   if (isFieldOp(act.op) && el && el.role !== step.target?.role)
     return { ok: false, failure: "no_match", detail: `"${el.label ?? el.role}" is a ${el.role}, the step needs a ${step.target?.role}` };
-  if (act.op === zActOp.enum.CLICK && el && GATE_LABEL.test(el.label ?? ""))
-    return { ok: false, failure: "gate", detail: `"${el.label}" is a gate button` };
   if ((act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) && (act.bind !== step.bind || !binds.has(act.bind ?? "")))
     return { ok: false, failure: "bad_bind", detail: `bind ${act.bind ?? "(none)"} is not this step's fieldmap bind` };
   if (act.op === zActOp.enum.UPLOAD && act.file !== step.file)
@@ -308,7 +308,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
       const r = await attempt(act, el);
       if (r.ok) return win(zTier.enum.T1_cache, zStepMethod.enum.cache, "cache", act, r.fp);
       await deps.cache.fail(page, key);
-      if (STOP.has(r.failure)) return human(r.failure, r.detail);
+      if (STOP.has(r.failure)) return human(r.failure, r.detail, r.gate);
       last = r.detail;
     } else {
       await deps.cache.fail(page, key);
@@ -322,7 +322,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     const act = stepAct(m.el, m.match);
     const r = await attempt(act, m.el);
     if (r.ok) return win(zTier.enum.T2_rule, zStepMethod.enum.rule, m.match, act, r.fp);
-    if (STOP.has(r.failure)) return human(r.failure, r.detail);
+    if (STOP.has(r.failure)) return human(r.failure, r.detail, r.gate);
     last = r.detail;
   } else {
     last = m.failure === "ambiguous" ? "two or more elements match the target labels" : "no element matches the target labels";
@@ -350,7 +350,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
       const fp = el && fingerprint(snap, el);
       const check = vet.ok ? checkExpect(step, snap, fp) : vet;
       if (check.ok) { acted = false; return win(zTier.enum.T3_ai, zStepMethod.enum.ai, "ai", act, fp); }
-      if (STOP.has(check.failure)) return human(check.failure, check.detail);
+      if (STOP.has(check.failure)) return human(check.failure, check.detail, check.gate);
       lastFailure = check.failure; last = `DONE rejected: ${check.detail}`;
       continue;
     }
@@ -359,7 +359,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     const r = await attempt(act, el);
     // Only an act on the step's own kind of element can be cached; a modal close is not the step's target.
     if (r.ok) return win(zTier.enum.T3_ai, zStepMethod.enum.ai, "ai", act, el?.role === step.target.role ? r.fp : undefined);
-    if (STOP.has(r.failure)) return human(r.failure, r.detail);
+    if (STOP.has(r.failure)) return human(r.failure, r.detail, r.gate);
     lastFailure = r.failure; last = r.detail;
   }
   return human(lastFailure, `AI turns used up: ${last ?? ""}`);

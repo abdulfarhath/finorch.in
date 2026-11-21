@@ -41,7 +41,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ session
     if (!s) return 404 as const;
     if (s.status !== "recording") return 409 as const; // sent once; a second upload is refused
     const key = traceBlobKey(userId, id.data);
-    // shortcut: blob is written before the commit; a failed commit leaves an orphan trace blob (same key on retry) — upgrade: job deletes u/*/teach/<id>/ blobs with no uploaded session
+    // Blob is written before the commit; a failed commit leaves an orphan trace blob (same key on retry); the retention job sweeps such orphan blobs (A-58).
     // Canonical bytes of the parsed trace: only schema keys are stored.
     await blobStoreFromEnv().put(key, Buffer.from(JSON.stringify(trace.data)), "application/json");
     await tx.update(teachSessions).set({ status: "uploaded", traceKey: key }).where(eq(teachSessions.id, id.data));

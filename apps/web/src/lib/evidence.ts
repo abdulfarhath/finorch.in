@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { asc, eq, evidence, type Tx } from "@orchesh/db";
+import { and, asc, auditLog, eq, evidence, sql, type Tx } from "@orchesh/db";
 import { zEvidenceKind } from "@orchesh/shared";
 
 /** CONTRACT.md: body ≤ 16 MB. */
@@ -29,3 +29,33 @@ export const listEvidence = (tx: Tx, runId: string) =>
     .from(evidence)
     .where(eq(evidence.runId, runId))
     .orderBy(asc(evidence.createdAt));
+
+/** Why an evidence moment has no screenshot (mirrors zEvidenceMissing in apps/extension/src/messages.ts). */
+export const zMissingReason = z.enum(["no_grant", "not_visible", "mask_failed", "capture_failed", "upload_failed"]);
+export type MissingReason = z.infer<typeof zMissingReason>;
+export const MISSING_ACTION = "run.evidence.missing";
+
+/** Plain-language reason for the evidence page. */
+export const MISSING_REASON_TEXT: Record<MissingReason, string> = {
+  no_grant: "Screenshots were not allowed on this tab yet",
+  not_visible: "The portal tab was not open in front",
+  mask_failed: "The values could not be covered, so no screenshot was taken",
+  capture_failed: "The browser did not give a screenshot",
+  upload_failed: "The screenshot could not be saved",
+};
+
+/**
+ * A run's evidence moments that have no screenshot, oldest first (RLS: the caller's own audit rows).
+ * Row format (audit()): target = "<runId> · <kind> <reason> <step_id?>".
+ */
+export const listMissingEvidence = async (tx: Tx, runId: string) => {
+  const prefix = `${runId} · `;
+  const rows = await tx.select({ seq: auditLog.seq, at: auditLog.at, target: auditLog.target })
+    .from(auditLog)
+    .where(and(eq(auditLog.action, MISSING_ACTION), sql`left(${auditLog.target}, ${prefix.length}) = ${prefix}`))
+    .orderBy(asc(auditLog.seq));
+  return rows.map((r) => {
+    const [kind, reason, stepId] = (r.target ?? "").slice(prefix.length).split(" ");
+    return { seq: r.seq, at: r.at, kind: kind ?? "", reason: zMissingReason.safeParse(reason).data ?? null, stepId: zStepId.safeParse(stepId).data ?? null };
+  });
+};

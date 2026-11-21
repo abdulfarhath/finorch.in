@@ -3,6 +3,7 @@
  * None of these are real. They pass format checks (PAN shape, GSTIN checksum, Aadhaar Verhoeff)
  * so validators accept them. Any of them appearing in an AI request, log or blob is a leak.
  */
+import { gstinCheckChar } from "./validators.ts";
 
 export const CANARY = {
   CANARY_NAME_1: "CANARY ONE TRADERS",
@@ -101,3 +102,59 @@ export const CANARY_CLIENTS: CanaryClient[] = ([1, 2, 3, 4, 5] as const).map((i)
 
 /** Every canary string — the leak scanner searches for these. */
 export const CANARY_VALUES: readonly string[] = Object.values(CANARY);
+
+// ── Canary clients 6–20: simulator pre-fill only (docs/08 §2: 20 profiles) ──
+// Not in CANARY_CLIENTS: the DB seed and the stored REG-01 skill use clients 1–5 only.
+
+/** [number word, constitution, name suffix, PAN entity letter, city, state, GST state code, PIN] */
+const SIM_ROWS = [
+  ["SIX", "Limited Liability Partnership", "LLP", "F", "Ahmedabad", "Gujarat", "24", "380001"],
+  ["SEVEN", "Partnership", "ASSOCIATES", "F", "Kolkata", "West Bengal", "19", "700001"],
+  ["EIGHT", "Proprietorship", "TRADERS", "P", "Jaipur", "Rajasthan", "08", "302001"],
+  ["NINE", "Private Limited Company", "PRIVATE LIMITED", "C", "Lucknow", "Uttar Pradesh", "09", "226001"],
+  ["TEN", "Limited Liability Partnership", "LLP", "F", "Kochi", "Kerala", "32", "682001"],
+  ["ELEVEN", "Partnership", "ASSOCIATES", "F", "Bhopal", "Madhya Pradesh", "23", "462001"],
+  ["TWELVE", "Proprietorship", "TRADERS", "P", "Patna", "Bihar", "10", "800001"],
+  ["THIRTEEN", "Private Limited Company", "PRIVATE LIMITED", "C", "Chandigarh", "Chandigarh", "04", "160001"],
+  ["FOURTEEN", "Limited Liability Partnership", "LLP", "F", "Guwahati", "Assam", "18", "781001"],
+  ["FIFTEEN", "Partnership", "ASSOCIATES", "F", "Bhubaneswar", "Odisha", "21", "751001"],
+  ["SIXTEEN", "Proprietorship", "TRADERS", "P", "Panaji", "Goa", "30", "403001"],
+  ["SEVENTEEN", "Private Limited Company", "PRIVATE LIMITED", "C", "Dehradun", "Uttarakhand", "05", "248001"],
+  ["EIGHTEEN", "Limited Liability Partnership", "LLP", "F", "Ranchi", "Jharkhand", "20", "834001"],
+  ["NINETEEN", "Partnership", "ASSOCIATES", "F", "Visakhapatnam", "Andhra Pradesh", "37", "530001"],
+  ["TWENTY", "Proprietorship", "TRADERS", "P", "Puducherry", "Puducherry", "34", "605001"],
+] as const;
+
+/**
+ * Canary clients 6–20, same value pattern as 1–5: ZZX PAN, 9999 Aadhaar / mobile / account ranges,
+ * example.invalid email. GSTIN check character is valid (zGstin accepts it); the Aadhaar last digit
+ * (`i % 10`) fails Verhoeff for every one of them.
+ */
+export const CANARY_SIM_CLIENTS: CanaryClient[] = SIM_ROWS.map(([word, constitution, suffix, entity, city, state, code, pin], k) => {
+  const i = k + 6;
+  const n = String(i).padStart(4, "0");
+  const pan = `ZZX${entity}Q${n}Z`;
+  const first14 = `${code}${pan}1Z`;
+  const name = `CANARY ${word} ${suffix}`;
+  return {
+    ref: `canary${i}`,
+    legal_name: name,
+    trade_name: name,
+    constitution,
+    pan,
+    gstin: first14 + gstinCheckChar(first14),
+    aadhaar: `9999000${n}${i % 10}`,
+    mobile: `999990${n}`,
+    email: `canary${i}@example.invalid`,
+    "address.line1": `${i} Canary Lane`,
+    "address.city": city,
+    "address.state": state,
+    "address.pin": pin,
+    "bank.account": `9999000000${n}`,
+    "bank.ifsc": `ZZZZ0${String(i).padStart(6, "0")}`,
+  };
+});
+
+// The leak scanner (packages/ai-proxy scan.ts) reads CANARY_VALUES, so the values of clients 6–20 join it here.
+(CANARY_VALUES as string[]).push(...CANARY_SIM_CLIENTS.flatMap((c) =>
+  [c.legal_name, c.pan, c.gstin, c.aadhaar, c.mobile, c.email, c["address.line1"], c["bank.account"]]));

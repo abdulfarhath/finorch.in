@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { requireUser } from "@/lib/session";
+import { DeleteAccount } from "./DeleteAccount";
 import { TotpSetup } from "./TotpSetup";
 
 export const metadata: Metadata = { title: "Security" };
@@ -31,6 +32,10 @@ export default async function SecurityPage() {
         ) : (
           <TotpSetup />
         )}
+      </section>
+      <section aria-labelledby="delete-heading" className="flex flex-col gap-3 rounded-xl border border-red/40 bg-surface p-4">
+        <h2 id="delete-heading" className="font-medium">Delete my account</h2>
+        <DeleteAccount />
       </section>
     </div>
   );

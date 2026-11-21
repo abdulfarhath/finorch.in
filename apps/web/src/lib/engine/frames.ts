@@ -4,26 +4,35 @@
  */
 import { z } from "zod";
 import { zFieldState, zTraceRole } from "@orchesh/shared";
-import type { Snapshot } from "@orchesh/snapshot";
+import { looksLikeValue, type Snapshot } from "@orchesh/snapshot";
 
 const zHash = z.string().regex(/^[0-9a-f]{16}$/);
 const zText = z.string().max(200);
+
+const zEl = z.strictObject({
+  id: z.int().min(0),
+  role: zTraceRole,
+  label: zText.optional(),
+  shape: z.strictObject({ len: z.int().min(0), digits: z.boolean() }).optional(),
+  state: zFieldState.optional(),
+  secret: z.literal(true).optional(),
+  opts: z.int().min(0).optional(),
+  options: z.array(zText).max(2000).optional(),
+  selected: zText.optional(),
+}).transform((el) => {
+  // Value guard again on the server (docs/03 V8): the snapshotter drops value-looking text, but the frame comes
+  // from outside. Such text is stripped here, so it never reaches the resolver, the AI table or a log.
+  if (el.label !== undefined && looksLikeValue(el.label)) delete el.label;
+  if (el.selected !== undefined && looksLikeValue(el.selected)) delete el.selected;
+  if (el.options) el.options = el.options.filter((o) => !looksLikeValue(o));
+  return el;
+});
 
 /** Mirror of `Snapshot` in @orchesh/snapshot (value-blind: labels, shapes, states; never values). */
 export const zSnapshot: z.ZodType<Snapshot> = z.strictObject({
   page_sig: zHash,
   url_path: z.string().max(2048),
-  els: z.array(z.strictObject({
-    id: z.int().min(0),
-    role: zTraceRole,
-    label: zText.optional(),
-    shape: z.strictObject({ len: z.int().min(0), digits: z.boolean() }).optional(),
-    state: zFieldState.optional(),
-    secret: z.literal(true).optional(),
-    opts: z.int().min(0).optional(),
-    options: z.array(zText).max(2000).optional(),
-    selected: zText.optional(),
-  })).max(5000),
+  els: z.array(zEl).max(5000),
   /** Server-only input for the static text counter; never passed to toTable() or the AI. */
   text_hashes: z.array(zHash).max(20_000),
 });

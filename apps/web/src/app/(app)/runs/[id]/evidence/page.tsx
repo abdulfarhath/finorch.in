@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Camera, FileText, Receipt } from "lucide-react";
+import { Camera, CameraOff, FileText, Receipt } from "lucide-react";
 import { z } from "zod";
 import { clients, eq, runs, subagents, tasks } from "@orchesh/db";
-import { KIND_LABEL, listEvidence } from "@/lib/evidence";
+import { KIND_LABEL, MISSING_REASON_TEXT, listEvidence, listMissingEvidence } from "@/lib/evidence";
 import { withRequestUser } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Evidence" };
@@ -25,10 +25,15 @@ export default async function RunEvidencePage({ params }: { params: Promise<{ id
       .innerJoin(subagents, eq(subagents.id, tasks.subagentId))
       .where(eq(runs.id, runId))
       .limit(1);
-    return run ? { run, items: await listEvidence(tx, runId) } : null;
+    return run ? { run, items: await listEvidence(tx, runId), missing: await listMissingEvidence(tx, runId) } : null;
   });
   if (!data) notFound();
-  const { run, items } = data;
+  const { run, items, missing } = data;
+  // One list in time order: what was captured and what was not.
+  const rows = [
+    ...items.map((e) => ({ at: e.createdAt, e, m: null })),
+    ...missing.map((m) => ({ at: m.at, e: null, m })),
+  ].sort((a, b) => a.at.getTime() - b.at.getTime());
 
   return (
     <div className="flex max-w-4xl flex-col gap-6 p-6">
@@ -42,7 +47,7 @@ export default async function RunEvidencePage({ params }: { params: Promise<{ id
 
       <section aria-labelledby="evidence-heading" className="flex flex-col gap-3 rounded-xl border bg-surface p-4">
         <h2 id="evidence-heading" className="font-medium">Screenshots and receipts</h2>
-        {items.length === 0 ? (
+        {rows.length === 0 ? (
           <p className="text-sm text-text-dim">No evidence for this run yet.</p>
         ) : (
           <table className="w-full text-sm">
@@ -50,13 +55,30 @@ export default async function RunEvidencePage({ params }: { params: Promise<{ id
               <tr className="h-8 border-b">
                 <th scope="col" className="px-3 font-medium">Kind</th>
                 <th scope="col" className="px-3 font-medium">Step</th>
-                <th scope="col" className="px-3 font-medium">Captured</th>
-                <th scope="col" className="px-3 font-medium">SHA-256</th>
+                <th scope="col" className="px-3 font-medium">Time</th>
+                <th scope="col" className="px-3 font-medium">SHA-256 or reason</th>
                 <th scope="col" className="px-3 font-medium"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
-              {items.map((e) => {
+              {rows.map(({ e, m }) => {
+                if (m) {
+                  // U3: icon + word + colour. Amber = the user can fix it; red = it failed.
+                  const tone = m.reason === "no_grant" || m.reason === "not_visible" ? "text-amber" : "text-red";
+                  return (
+                    <tr key={`m${m.seq}`} className="h-9 border-b last:border-b-0">
+                      <td className="px-3 py-1.5">
+                        <span className={`inline-flex items-center gap-2 ${tone}`}>
+                          <CameraOff aria-hidden className="size-4 shrink-0" />
+                          {m.kind === "receipt" ? "No receipt" : "No screenshot"}
+                        </span>
+                      </td>
+                      <td className="px-3 font-mono text-text-dim">{m.stepId ?? "—"}</td>
+                      <td className="px-3 font-mono text-text-dim">{fmtTime(m.at)}</td>
+                      <td colSpan={2} className="px-3 py-1.5">{m.reason ? MISSING_REASON_TEXT[m.reason] : "Reason not recorded"}</td>
+                    </tr>
+                  );
+                }
                 const Icon = KIND_ICON[e.kind as keyof typeof KIND_ICON] ?? FileText;
                 const label = KIND_LABEL[e.kind] ?? e.kind;
                 return (

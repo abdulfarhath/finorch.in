@@ -2,11 +2,11 @@
 // value-blind events: element ids in a fresh snapshot, bind names, never a typed value or its hash (R2, R3).
 // Local bind match: the server sends `{ bind, hash }` pairs at record start (hash = bindHash(salt, profile value));
 // a typed value is hashed here, compared, and dropped. Only the matching bind name leaves the page.
-import { type Binds, type GateKind, type TraceEvent, zActOp, zBinds, zGateKind, zTraceRole } from "@orchesh/shared";
+import { type Binds, type GateKind, type TraceEvent, zActOp, zBinds, zTraceRole } from "@orchesh/shared";
 import { type Role, type Snapshot, textHash } from "@orchesh/snapshot";
 import { z } from "zod";
 import { zSalt } from "../messages.ts";
-import { detectGates } from "./gates.ts";
+import { scanGates } from "./gates.ts";
 import { refs, takeSnapshot, type SnapshotRequest } from "./snapshot.ts";
 
 const OP = zActOp.enum;
@@ -98,8 +98,7 @@ function capture(path: readonly EventTarget[]): Captured | undefined {
 
 /** TR2 + R1: an event on a gate control or a secret field becomes one GATE event; nothing else of it is kept. */
 function gateOf(c: Captured & { id: number }): GateKind | undefined {
-  const gate = detectGates(c.snapshot).find((g) => g.elementIds.includes(c.id))?.kind;
-  return gate ?? (c.snapshot.els[c.id]?.secret ? zGateKind.enum.LOGIN : undefined);
+  return scanGates(c.snapshot).controls.get(c.id);
 }
 
 function recordGate(c: Captured, kind: GateKind): void {

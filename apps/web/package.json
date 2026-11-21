@@ -10,6 +10,7 @@
     "start": "NODE_ENV=production tsx --env-file=../../.env server.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-sesv2": "3.1168.0",
     "@orchesh/ai-proxy": "workspace:*",
     "@orchesh/db": "workspace:*",
     "@orchesh/resolver": "workspace:*",

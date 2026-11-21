@@ -24,7 +24,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (c.restricted) throw new ClientError("This client is restricted. Uploads are blocked.");
       const s3Key = clientBlobKey(user.id, clientId);
       const store = blobStoreFromEnv();
-      // shortcut: blob is written before the commit; a failed commit leaves an orphan blob — upgrade: a job deletes blobs under u/<userId>/c/ with no documents/consents row.
+      // Blob is written before the commit; a failed commit leaves an orphan blob; the retention job sweeps such orphan blobs (A-58).
       await store.put(s3Key, body, mime);
       try {
         const [d] = await tx.insert(documents).values({

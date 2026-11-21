@@ -7,7 +7,7 @@ Check `Origin == EXTENSION_ORIGIN` on every route and on the WebSocket upgrade. 
 
 | Route | Auth | Request | Response |
 |---|---|---|---|
-| `POST /api/extension/pair` | none (one-time code, short TTL, rate-limited) | `{ code: /^[A-Z0-9]{8}$/, deviceLabel: 1–60 chars trimmed, extVersion }` | 200 `{ deviceToken }` (opaque, 32–512 printable ASCII, maps to an `extension_sessions` row); 429 rate limited; other 4xx bad/expired code |
+| `POST /api/extension/pair` | none (one-time code, short TTL, rate-limited) | `{ code: /^[A-Z0-9]{8}$/, deviceLabel: 1–60 chars trimmed, extVersion }` | 200 `{ deviceToken }` (opaque, 32–512 printable ASCII, maps to an `extension_sessions` row); 429 rate limited; 403 extension origin not accepted (`not_allowed`); 426 `{ error: "extension_too_old", minVersion }` when `MIN_EXTENSION_VERSION` is set (`too_old`, the code is not used up); other 4xx bad/expired code. Every Bearer route also takes the optional request header `x-ext-version` and can answer 426. |
 | `GET /api/extension/allowlist` | `Authorization: Bearer <deviceToken>` | — | 200 `{ hosts: string[] }` (≤ 500 exact lowercase hostnames, https except `localhost`); 401 → device dropped; any other failure → no site allowed |
 | `POST /api/extension/runs/:runId/token` | Bearer | — | 200 `{ jwt }` (short-lived; run_id, extension_sessions id, account); 401 → device dropped; 403/404/409/410 → run not active, extension forgets it; other → retry with backoff |
 | `GET /api/extension/runs/:runId/files/:docKey` | Bearer | `docKey` = the act's `file` (`docs.<key>`) | 200 body = file bytes, `Content-Type` one of `application/pdf`, `image/jpeg`, `image/png`, `application/json`, `application/xml`, `text/xml`, `application/zip`; ≤ 10 MB. Only for the active run of this device, only a file the run's step names. Any other answer → `file_unavailable`. Never cached (`Cache-Control: no-store`). |
@@ -99,9 +99,7 @@ The server runs one act at a time: it sends one `do`, waits for its `result` (+ 
 | `POST /api/extension/runs/:runId/pause` | Run status → `paused` (stays at its current step) |
 | `POST /api/extension/runs/:runId/stop` | Run status → `stopped`; server closes the socket with 1000 |
 
-Gates: the extension runs `detectGates` (`src/page/gates.ts`) on every fresh snapshot. On a hit it sends `{ t: "gate", gate }`
-and refuses every `do` with `result.failure = "gate"` until the user presses Continue (`{ t: "continue" }`).
-A server `gate` frame opens the same state.
+Gates: the extension runs `scanGates` (`@orchesh/snapshot`, re-exported by `src/page/gates.ts`) on every fresh snapshot. On a hit it sends `{ t: "gate", gate }` and refuses every `do` with `result.failure = "gate"` until the user presses Continue (`{ t: "continue" }`); a server `gate` frame opens the same state — except on a fill-first page (captcha is the only gate and the page has ordinary fields): there only gate controls are refused, and the gate opens on the server's `gate` frame or on the first refused gate control (the extension then sends `gate` before the `result`). A link or tab alone never opens a gate (A-67).
 
 ## Evidence (B5.6, docs/03 §5)
 

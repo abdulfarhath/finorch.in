@@ -350,6 +350,7 @@ async function loadSheet(s: Session): Promise<void> {
 const PAIR_ERROR: Record<Exclude<PanelReply, { ok: true }>["error"], string> = {
   bad_code: "That code did not work. A code works once and expires; get a new one from the pairing page.",
   not_allowed: "Orchesh does not accept this extension. Ask your admin to set this extension ID on the server (EXTENSION_ORIGIN).",
+  too_old: "This Orchesh extension is out of date. Update it, then pair again.",
   rate_limited: "Too many tries. Wait a minute, then try again.",
   network: "Could not reach Orchesh. Check your connection and try again.",
 };

@@ -57,7 +57,7 @@ export async function runLeak(c: CaseOf<"leak">): Promise<Outcome> {
   const o = outcome(c.id);
   const p = page(c.input.page_html_fixture);
   if (!p) {
-    o.reasons.push("case: unknown fixture (want simulator:partA|partB_<tab>?client=canary1..5)");
+    o.reasons.push("case: unknown fixture (want simulator:partA|partB_<tab>?client=canary1..20)");
     return done(o);
   }
   // One bound text field of the page becomes the step, as a run would send it.
