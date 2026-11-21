@@ -19,6 +19,7 @@ export const GSK_DAYS = 15;
 /** The reminder job reminds once a day from this many days before the due date. */
 export const REMIND_WITHIN_DAYS = 3;
 
+// shortcut: idempotency per (run, kind) is in code (run row lock + check), no unique index on deadlines (run_id, kind) — upgrade: add unique(run_id, kind) in a migration
 /** Adds a deadline to a run. Idempotent per (run, kind): the run row is locked, an existing row is returned. */
 export async function addDeadline(tx: Tx, d: { runId: string; kind: DeadlineKind; dueAt: Date }) {
   const [run] = await tx.select({ userId: runs.userId }).from(runs).where(eq(runs.id, d.runId)).for("update");

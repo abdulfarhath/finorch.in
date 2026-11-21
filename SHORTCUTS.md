@@ -7,7 +7,8 @@ Every deliberate shortcut in the code has a comment:
 ```
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
-`grep -rn "shortcut:" apps packages infra` must match this table.
+`grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (6, 7, 9, 12, 25).
 
 | Severity | Meaning |
 |---|---|
@@ -25,12 +26,9 @@ data-loss handling, accessibility.
 | 3 | B2.3 | packages/ai-proxy/src/call.ts | Extended thinking off for recipe-writer and legality (API forbids it with a forced tool) | Thinking + tool_choice auto, reject answers without the tool call | medium |
 | 4 | B2.3 | packages/ai-proxy/src/prompts.ts | Tool input_schema is a flattened copy of the JSON schema (top-level allOf/oneOf removed); zod still checks the exact shape | Send the exact schema once the API accepts top-level combinators | low |
 | 5 | B2.3 | packages/ai-proxy/src/call.ts | ai_usage rows are written in the caller's tx; a rollback on AiError loses them (R14, caps) | Write usage on its own connection | medium |
-| 6 | B5.1 | apps/extension/src/allowlist.ts | Allowlist response checked by hand, not zod | Add zExtensionAllowlist to @orchesh/shared; parse it here and in the route | low |
-| 7 | B5.1 | apps/extension/src/allowlist.ts | Allowlist fetch authenticates with the app session cookie | B5.2 sends the paired extension token instead | medium |
-| 8 | B3.1 | apps/web/src/components | Right panel hidden below lg width, no mobile menu | Collapsible nav/panel (Radix Dialog sheet) for narrow screens | low |
-| 10 | B2.5 | packages/resolver/src/index.ts | Keyword guard (`GATE_LABEL`) blocks CLICK on gate buttons | Use the B5.5 gate detector result in the snapshot | medium |
+| 8 | B3.1 | apps/web/src/components/RightPanel.tsx | Right panel hidden below lg width, no mobile menu | Collapsible nav/panel (Radix Dialog sheet) for narrow screens | low |
+| 10 | B2.5 | packages/resolver/src/index.ts | Keyword guard (`GATE_LABEL`, the resolver's own copy of the gate keywords) blocks CLICK on gate buttons | Use the B5.5 gate detector (`detectGates`) result in the snapshot | medium |
 | 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
-| 12 | B2.5 | packages/resolver/src/index.ts | AI turn input has no few-shots | Add `CacheStore.recent(pageSig, 3)` and pass `fewshots` (docs/06 §5) | low |
 | 13 | B3.5 | packages/db/src/audit.ts | `verifyAuditChain` loads the whole chain into memory | Page through by seq in batches | low |
 | 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
 | 15 | B5.3 | apps/extension/src/page/snapshot.ts | Top frame only; iframe portals are not snapshotted | `allFrames` + one snapshot per frame | medium |
@@ -43,7 +41,6 @@ data-loss handling, accessibility.
 | 22 | B5.4 | apps/extension/src/background.ts | Run tab = last-used allowlisted tab, kept in memory, re-picked after worker restart | App names the tab with the run, or the side panel pins it | medium |
 | 23 | B5.4 | apps/extension/src/background.ts | The WebSocket event's JSON string holds the value until garbage collection | Fetch the value as bytes over a one-shot HTTP route, zero the buffer after typing | low |
 | 24 | B5.5 | apps/extension/src/page/gates.ts | Gate detection is keyword rules on labels only | Per-site gate rules learned from Teach recordings (skill gates file) | medium |
-| 25 | B5.5 | packages/resolver/src/index.ts | The resolver has its own copy of the gate keywords (`GATE_LABEL`) | Switch it to `detectGates` | low |
 | 26 | B5.6 | apps/extension/src/page/mask.ts | Value regex copied from packages/snapshot (not exported there) | Export `VALUE_RE`/`looksLikeValue` from @orchesh/snapshot | medium |
 | 27 | B5.6 | apps/extension/src/page/mask.ts | Text inside open shadow roots is not scanned (fields there still covered via snapshot refs) | Walk shadow roots | low |
 | 28 | B5.6 | apps/extension/src/background.ts | Evidence trigger state is worker memory, lost on worker restart | Keep it in storage.session | low |
@@ -75,7 +72,7 @@ data-loss handling, accessibility.
 | 54 | B4.5 | packages/db/src/deadlines.ts | Deadline idempotency is in code (run row lock + check), no unique index on (run_id, kind) | Add `unique(run_id, kind)` in a migration | low |
 | 55 | B4.3 | apps/web/src/lib/engine/loop.ts | Per-run loop state in process memory (incl. pauses already taken; a restart may ask again) | Persist loop state in runs / a run_state table | medium |
 | 56 | B4.3 | apps/web/src/lib/engine/loop.ts | A lost reply re-syncs by closing the socket with 4001 so the extension reconnects | Explicit resync frame | low |
-| 57 | B4.3 | apps/web/src/lib/engine/loop.ts | No few-shots in the resolver prompt | Recent cache hits per page_sig as few-shots (docs/06 §5) | low |
+| 57 | B4.3 | apps/web/src/lib/engine/loop.ts | No few-shots in the resolver prompt (`fewshots` is "None.") | Add `CacheStore.recent(pageSig, 3)`; pass recent cache hits per page_sig as few-shots (docs/06 §5) | low |
 | 58 | B4.3 | apps/web/src/lib/engine/pages.ts | Client counts per candidate static hash live in memory (lost on restart) | Store counts in a table | medium |
 | 59 | B4.3 | apps/web/src/lib/engine/pages.ts | Static set updated by read-merge-write of the jsonb column | Atomic jsonb update in SQL | low |
 | 60 | B7.6 | apps/web/src/lib/usage.ts | First run vs replay = row_number() over all the user's runs on every page load | Store a first_run flag in createRun, or index runs (skill_id, started_at) | low |
@@ -97,7 +94,7 @@ data-loss handling, accessibility.
 | 76 | B6.2 | apps/web/src/app/api/extension/teach/[sessionId]/trace/route.ts | Blob written before commit; a failed commit leaves an orphan trace blob | Job deletes trace blobs with no teach_sessions row | low |
 | 77 | B7.4 | apps/web/src/lib/review.ts | PII with a validator is decrypted twice (mask + check) | loadProfile returns the validator result | low |
 | 78 | B7.3 | apps/web/src/lib/queue.ts | No paging; all tasks read at once | Cursor paging | low |
-| 79 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `RUN_STATUS` copies the map in usage/page.tsx; `GATE_WORD` copies YourTurnCard's words | One shared status/gate word module | low |
+| 79 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `RUN_STATUS` copies the map in usage/page.tsx | One shared status module | low |
 | 80 | B7.3 | apps/web/src/app/(app)/runs/[id]/RunControls.tsx | Live run page refreshes from the DB every 5 s | Push status from `runStatusChanged` | medium |
 | 81 | B7.8 | apps/web/src/components/RightPanel.tsx | Gate icons copied from YourTurnCard's GATE map | Export one gate map (icon + word), reuse in panel, queue and card | low |
 | 82 | B8.3 | packages/db/seed/reg01/README.md | Recipe covers Promoter / Partner 1 only (no loop construct; 2+ rows also change the page signature) | Loop construct in the recipe schema | medium |
@@ -111,7 +108,7 @@ data-loss handling, accessibility.
 | 90 | B8.2 | apps/simulator/src/evals/leak.ts | Leak page tree built from simulator field lists, not parsed from its HTML | Playwright + the DOM adapter | medium |
 | 91 | B6.3 | apps/web/src/lib/skill-pages.ts | Blob key and byte checks copied from packages/db/src/skills.ts | Export `readSkillVersionFiles` from skills.ts | medium |
 | 92 | B7.5 | apps/web/src/lib/skill-pages.ts | `lastRuns` reads every run and keeps the newest in JS | `distinct on (subagent_id)` query | low |
-| 93 | B6.3 | apps/web/src/lib/skill-change.ts | `SUBMIT_WORDS` regex copied from teach-check.ts; `diffText` is a text copy of SkillDiff's row logic | Export both and reuse | low |
+| 93 | B6.3 | apps/web/src/lib/skill-change.ts | `SUBMIT_WORDS` regex copied from teach-check.ts | Export it from teach-check.ts and reuse | low |
 | 94 | B7.7 | apps/web/src/lib/legality.ts | Fetch address checked by DNS before the fetch, not pinned (DNS rebinding window) | undici Agent whose `connect.lookup` re-checks the address | medium |
 | 95 | B7.7 | apps/web/src/lib/legality.ts | No `rules.terms_url` column; `terms_hash` stores `"<sha256> <url>"` | Add `rules.terms_url` in a migration | medium |
 | 96 | B7.7 | apps/web/src/lib/legality.ts | Only the terms page is fetched (no robots.txt or API policy) | Also fetch `/robots.txt` into `{{terms}}` | low |
@@ -119,3 +116,5 @@ data-loss handling, accessibility.
 | 98 | B9.1 | apps/web/src/lib/jobs/retention.ts | Deleting expired audit_log rows makes `verifyAuditChain` fail at the first kept row | Per-user chain anchor (last deleted hash) | medium |
 | 99 | B9.1 | apps/web/src/lib/jobs/retention.ts | A failed blob delete is logged, never retried | Pending-deletes table | low |
 | 100 | B9.1 | apps/web/src/lib/jobs/retention.ts | Orphan blobs (rows 35, 42, 53, 76) are not swept: BlobStore has no `list` | Add `list(prefix)` to BlobStore, then sweep | low |
+| 101 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `GATE_WORD` copies the words of YourTurnCard's GATE map | Export one gate word map and reuse it | low |
+| 102 | B6.3 | apps/web/src/lib/skill-change.ts | `diffText` is a text copy of SkillDiff's row logic | Export `skillDiffRows(before, after)` from SkillDiff.tsx and use it for both | low |

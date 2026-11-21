@@ -35,6 +35,7 @@ const When = ({ at, text, prefix }: { at: string; text: string; prefix: string }
 
 const dueWord = (d: number) => (d < 0 ? `${-d} d overdue` : d === 0 ? "due today" : `due in ${d} d`);
 
+// shortcut: the panel is hidden below lg width and there is no mobile menu for it or the side nav — upgrade: collapsible nav and panel (Radix Dialog sheet) on narrow screens
 /** Right panel: Needs you · Running · Recent (docs/09 §1), live from the database via usePanel (R13). */
 export function RightPanel() {
   const p = usePanel();
