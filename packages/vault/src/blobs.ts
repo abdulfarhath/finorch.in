@@ -1,0 +1,66 @@
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, resolve, sep } from "node:path";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+
+/** Documents, evidence and receipts. Local folder for dev, S3 with SSE-KMS for prod (A-04). */
+export interface BlobStore {
+  put(key: string, body: Buffer, mime: string): Promise<void>;
+  get(key: string): Promise<Buffer>;
+  delete(key: string): Promise<void>;
+}
+
+const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,511}$/;
+const checkKey = (key: string) => {
+  if (!KEY_RE.test(key) || key.includes("..")) throw new Error("invalid blob key");
+  return key;
+};
+
+export class LocalBlobStore implements BlobStore {
+  readonly #root: string;
+  constructor(dir: string) { this.#root = resolve(dir); }
+  #path(key: string) {
+    const p = resolve(this.#root, checkKey(key));
+    if (!p.startsWith(this.#root + sep)) throw new Error("invalid blob key");
+    return p;
+  }
+  async put(key: string, body: Buffer) {
+    const p = this.#path(key);
+    await mkdir(dirname(p), { recursive: true });
+    await writeFile(p, body, { mode: 0o600 });
+  }
+  async get(key: string) { return readFile(this.#path(key)); }
+  async delete(key: string) { await rm(this.#path(key), { force: true }); }
+}
+
+export class S3BlobStore implements BlobStore {
+  readonly #s3: S3Client;
+  constructor(private readonly bucket: string, private readonly kmsKeyId: string, region: string) {
+    this.#s3 = new S3Client({ region });
+  }
+  async put(key: string, body: Buffer, mime: string) {
+    await this.#s3.send(new PutObjectCommand({
+      Bucket: this.bucket, Key: checkKey(key), Body: body, ContentType: mime,
+      ServerSideEncryption: "aws:kms", SSEKMSKeyId: this.kmsKeyId,
+    }));
+  }
+  async get(key: string) {
+    const r = await this.#s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: checkKey(key) }));
+    if (!r.Body) throw new Error("blob not found");
+    return Buffer.from(await r.Body.transformToByteArray());
+  }
+  async delete(key: string) {
+    await this.#s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: checkKey(key) }));
+  }
+}
+
+let store: BlobStore | undefined;
+
+/** BLOB_STORE=local (LOCAL_BLOB_DIR) or s3 (S3_BUCKET, KMS_KEY_ID, AWS_REGION). */
+export const blobStoreFromEnv = (env = process.env): BlobStore => {
+  if (store) return store;
+  const need = (k: string) => env[k] || (() => { throw new Error(`${k} is not set`); })();
+  store = env.BLOB_STORE === "s3"
+    ? new S3BlobStore(need("S3_BUCKET"), need("KMS_KEY_ID"), need("AWS_REGION"))
+    : new LocalBlobStore(env.LOCAL_BLOB_DIR || ".data/blobs");
+  return store;
+};
