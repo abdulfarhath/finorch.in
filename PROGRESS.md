@@ -69,5 +69,5 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 ## B9 — Ship shape
 - [ ] B9.1 Retention job (delete past `delete_after`), terms-watch job, reminder job (simple scheduled route or worker)
 - [x] B9.2 `infra/`: AWS CDK app for ap-south-1 (VPC + endpoints, Fargate service, RDS, S3, KMS, Secrets Manager, ALB) + Dockerfile — not deployed
-- [ ] B9.3 Root `README.md` run guide (compose up, migrate, seed, dev, load extension, open simulator) + `apps/extension/INSTALL.md`: firm IT install guide (Chrome/Edge enterprise policy `ExtensionInstallForcelist` / self-hosted update URL, allowlisted hosts, how to remove) — risk K2
+- [x] B9.3 Root `README.md` run guide (compose up, migrate, seed, dev, load extension, open simulator) + `apps/extension/INSTALL.md`: firm IT install guide (Chrome/Edge enterprise policy `ExtensionInstallForcelist` / self-hosted update URL, allowlisted hosts, how to remove) — risk K2
 - [ ] B9.4 Final sweep: `pnpm typecheck && pnpm build` on all packages; complete `SHORTCUTS.md` + `DECISIONS_TAKEN.md`; write `BUILD_REPORT.md`

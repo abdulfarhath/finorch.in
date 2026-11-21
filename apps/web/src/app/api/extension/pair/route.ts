@@ -7,6 +7,7 @@ import { extensionOriginOk, jsonNoStore, newDeviceToken, sha256Hex } from "@/lib
 const zPair = z.strictObject({
   code: z.string().regex(/^[A-Z0-9]{8}$/),
   deviceLabel: z.string().trim().min(1).max(60),
+// shortcut: extension version is stored, not enforced (docs/11 §2) — upgrade: MIN_EXTENSION_VERSION check in pair, token and allowlist routes
   extVersion: z.string().trim().min(1).max(40).regex(/^[\x20-\x7e]+$/),
 });
 

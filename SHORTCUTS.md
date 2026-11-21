@@ -106,3 +106,4 @@ data-loss handling, accessibility.
 | 85 | B8.3 | packages/db/seed/reg01/README.md | DSC vs EVC choice is in `branches`, but the loop ignores branches: both signing gates open | Branch support in the outer loop | low |
 | 86 | B8.3 | packages/db/seed/reg01/README.md | No Aadhaar authentication / GSK step (the simulator has none) | Add to simulator + recipe | low |
 | 87 | B8.3 | packages/db/src/seed.ts | The dev seed approves and signs the REG-01 skill on the demo user's behalf | Owner approves the seed skill in the UI | low |
+| 88 | B3.3 | apps/web/src/app/api/extension/pair/route.ts | Extension version is stored but not enforced (docs/11 §2: server rejects old versions) | `MIN_EXTENSION_VERSION` check in pair, token and allowlist routes | medium |

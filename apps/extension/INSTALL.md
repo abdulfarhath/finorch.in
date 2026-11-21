@@ -1,0 +1,159 @@
+# Orchesh extension: install guide for firm IT
+
+This guide is for the person who manages browsers at a CA firm. It covers what the extension does, the permissions it asks for, how to install it on many PCs, how to revoke it and how to remove it.
+
+Status (v1): the build makes an **unpacked folder only** (A-10). Nothing is packed, signed or published. Options 2 and 3 below need steps that the Orchesh owner does first. Each one is marked **Owner step**.
+
+## 1. What the extension does and does not do
+
+| Does | Does not |
+|---|---|
+| Opens a side panel that shows run steps and "Your turn" prompts | Store client values. The pairing token lives in `chrome.storage.session` and is cleared when the browser closes (A-28) |
+| Reads the structure of a portal page (roles, labels, states) and sends it to the Orchesh server | Send field values to the AI. Values come from the server one at a time, at typing time, and are dropped after use |
+| Fills fields and clicks controls, one server-checked act at a time | Do any gate. Login, captcha, OTP, Aadhaar, DSC, EVC, payment and final submit are always done by a person. The extension refuses to click gate-looking controls or type into password fields |
+| Takes masked screenshots as evidence (value fields covered before capture) | Run on any site the Orchesh server has not allowlisted, or that the user has not allowed in the side panel |
+| Records a demonstration in Teach mode (field values are hashed and dropped in the page; only the matching field name leaves the page) | Automate `*.gov.in` / `*.nic.in` while the server keeps `ORCHESH_GOV_AUTOMATION=off`. There it only shows a field sheet with Copy buttons |
+
+The extension talks only to one Orchesh server (`APP_URL`, fixed at build time) over HTTPS and WSS. Every request carries the device token. The server checks that the request `Origin` equals its `EXTENSION_ORIGIN`.
+
+## 2. Permissions in the manifest
+
+From `apps/extension/static/manifest.json` (Manifest V3, Chrome/Edge 116 or newer):
+
+| Permission | Why |
+|---|---|
+| `sidePanel` | The Orchesh side panel (steps, gates, allowed sites, pairing) |
+| `scripting` | Injects the content script into the top frame of an allowed portal tab only. There are no static content scripts |
+| `storage` | `chrome.storage.session` only: device token, run state, field labels. No values |
+| `alarms` | A 30-second tick that keeps the run connection alive and enforces the idle logout |
+| `activeTab` | Needed by `captureVisibleTab` for masked evidence screenshots. It is active only after the user clicks the toolbar icon on the run tab. No install warning |
+| `host_permissions`: `<APP_URL>/*` | The Orchesh server itself. This is the only host granted at install |
+| `optional_host_permissions`: `https://*/*`, `http://localhost/*` | Not granted at install. The user grants one portal host at a time in the side panel. `http://localhost` is for the local simulator only |
+| `externally_connectable`: `<APP_URL>/*` | Lets Orchesh web pages tell the extension to start a run or a Teach session. Only that origin can |
+
+The content security policy allows connections only to the Orchesh server's `https://` and `wss://` origin.
+
+## 3. Allowed sites (allowlist)
+
+- The Orchesh server owns the list: `GET /api/extension/allowlist`. It holds only sites whose rule a user confirmed in the app (not "stop", not "review needed"), up to 500 exact host names.
+- The side panel shows each listed site under **Allowed sites**. The user clicks **Allow** once per site. The browser then shows its own permission prompt.
+- When a site leaves the server list, the extension removes its host grant by itself.
+- If the list cannot be fetched, no site is allowed.
+- IT does not need to list portal hosts in policy. If firm policy blocks extensions on some hosts (`runtime_blocked_hosts` in `ExtensionSettings`), the extension cannot run there even if Orchesh allows it.
+
+## 4. Install options
+
+### Option 1: unpacked, for pilots (one PC at a time)
+
+1. Get the built folder from the Orchesh owner. It is built against the firm's server URL:
+   `APP_URL=https://<orchesh server> pnpm --filter @orchesh/extension build` writes `apps/extension/dist/`. `APP_URL` must be `https` unless it is `localhost`.
+2. Copy the folder to a fixed path on the PC.
+3. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked**, pick the folder.
+4. Send the extension ID shown on the card to the Orchesh owner. The server's `EXTENSION_ORIGIN` must be `chrome-extension://<ID>`.
+
+Limits: the manifest has no `key` (A-21), so the ID depends on the folder path and differs per PC. The server accepts one `EXTENSION_ORIGIN`. Use one PC per pilot server, or ask the owner to add a `key` (see 4.2, step 2). Developer mode must stay on, and Chrome may show a warning about developer-mode extensions at start-up.
+
+### Option 2: enterprise policy, self-hosted CRX (many PCs)
+
+**Owner steps first** (not done by the build, A-10, A-21):
+
+1. Build `dist/` against the firm's server URL, as in Option 1.
+2. Fix the extension ID. Make one private key, kept by the owner only. Put its public key, base64 encoded, in the manifest as `"key"`. The ID is derived from it, so unpacked and packed copies share one ID.
+3. Add `"update_url": "https://<your host>/orchesh/update.xml"` to the manifest. Chrome uses it for later updates.
+4. Pack and sign `dist/` into a `.crx` with that private key. For example, from Chrome's **Pack extension** button on `chrome://extensions`, or `chrome --pack-extension=<dist folder> --pack-extension-key=<key.pem>`.
+5. Set the server's `EXTENSION_ORIGIN` (and the CDK context `extensionOrigin` in `infra/cdk.json`) to `chrome-extension://<fixed ID>`.
+6. Host the `.crx` and `update.xml` over HTTPS.
+
+`update.xml`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">
+  <app appid="<EXTENSION_ID>">
+    <updatecheck codebase="https://<your host>/orchesh/orchesh-0.1.0.crx" version="0.1.0" />
+  </app>
+</gupdate>
+```
+
+`version` must equal `"version"` in the packed manifest (now `0.1.0`). For an update, raise the manifest version, pack again with the same key, upload the new `.crx` and change both values in `update.xml`.
+
+**IT step: force-install by policy.** The policy value is `<EXTENSION_ID>;<update.xml URL>`.
+
+Windows, Chrome (registry or the matching ADMX setting "Configure the list of force-installed apps and extensions"):
+
+```reg
+Windows Registry Editor Version 5.00
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist]
+"1"="<EXTENSION_ID>;https://<your host>/orchesh/update.xml"
+```
+
+Windows, Edge:
+
+```reg
+Windows Registry Editor Version 5.00
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist]
+"1"="<EXTENSION_ID>;https://<your host>/orchesh/update.xml"
+```
+
+Linux, Chrome: `/etc/opt/chrome/policies/managed/orchesh.json` (Edge: `/etc/opt/edge/policies/managed/orchesh.json`):
+
+```json
+{
+  "ExtensionInstallForcelist": [
+    "<EXTENSION_ID>;https://<your host>/orchesh/update.xml"
+  ]
+}
+```
+
+macOS: set the same `ExtensionInstallForcelist` array in a configuration profile for `com.google.Chrome` or `com.microsoft.Edge`.
+
+Notes:
+
+- Use a free number (`"1"`, `"2"`, …) if the key already has entries.
+- Chrome and Edge on Windows and macOS install off-store extensions by policy only on managed devices (domain-joined, MDM-enrolled, or enrolled in the browser's cloud management). Check the current Google and Microsoft policy pages for your setup.
+- Check the result at `chrome://policy` / `edge://policy` and `chrome://extensions`. A force-installed extension cannot be turned off or removed by the user.
+- `ExtensionInstallAllowlist` is needed only if the firm blocks all extensions with `ExtensionInstallBlocklist: ["*"]`. Then add the Orchesh ID to the allowlist too.
+
+### Option 3: Chrome Web Store / Edge Add-ons (not done)
+
+v1 is not published. If the owner publishes it later, the policy value becomes `<store ID>` with the store update URL, and the server's `EXTENSION_ORIGIN` must use the store ID.
+
+### Version pinning
+
+`docs/11` asks for a version pin per firm. In v1 the server records each device's extension version (shown in Settings → Extension devices) but does not reject old versions. Control versions through `update.xml`.
+
+## 5. Pair a browser
+
+The extension does nothing until it is paired to one Orchesh account.
+
+1. Click the Orchesh toolbar icon. The side panel opens.
+2. Click **Open pairing page**, or in the Orchesh app go to Settings → Extension devices → **Pair a device**. The page shows an 8-character code. It works once and expires after 10 minutes.
+3. In the side panel, type a device name (for example "Office PC 3") and the code, then click **Pair**.
+
+Pairing is limited to 10 attempts per 10 minutes per address.
+
+## 6. Revoke a device
+
+- In the Orchesh app: Settings → Extension devices → **Revoke** on the device's row. The server closes its open connection at once and refuses its token from then on.
+- In the side panel: **Unpair**.
+- Either way, pairing again needs a new code.
+
+## 7. Remove the extension
+
+| Installed by | Remove by |
+|---|---|
+| Unpacked (Option 1) | `chrome://extensions` / `edge://extensions` → Orchesh → **Remove** |
+| Policy (Option 2) | Delete the entry from `ExtensionInstallForcelist` (registry value, policy JSON or profile). The browser removes the extension at the next policy refresh (`chrome://policy` → **Reload policies**) or restart |
+| Block it everywhere | Add `<EXTENSION_ID>` to `ExtensionInstallBlocklist` (same registry paths with `ExtensionInstallBlocklist` in place of `ExtensionInstallForcelist`) |
+
+Also revoke the device in Settings → Extension devices (section 6). Removing the extension does not delete anything on the Orchesh server. There are no client values on the PC to clean up.
+
+## 8. Shared office PCs
+
+- **Idle logout:** after 30 minutes without side panel activity (or gate Continue), the extension drops its device token. The user must pair again with a new code. A run that waits more than 30 minutes with no user activity is logged out too.
+- **Session storage only:** the token and run state are in `chrome.storage.session`. Closing the browser clears them. Nothing is kept on disk by the extension.
+- **App sign-in:** the Orchesh web session also ends after 30 minutes idle by default (`SESSION_IDLE_MINUTES` on the server). There is no "trust this device".
+- Use a separate browser profile per staff member. Each person pairs their own profile to their own Orchesh account.
+- Gates still need the person at the PC: DSC tokens, OTP phones and Aadhaar stay with the human.

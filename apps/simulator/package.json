@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "sim": "tsx src/server.ts",
+    "sim": "tsx --env-file=../../.env src/server.ts",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
