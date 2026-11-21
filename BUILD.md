@@ -1,16 +1,15 @@
 # BUILD.md — the build prompt
 
-This file is the prompt for every build session. `build.sh` feeds it to Claude Code in a loop.
-Each session starts with no memory. The repo and `PROGRESS.md` are the memory.
+This file is the procedure for every build session.
+A session may start with no memory. The repo and `PROGRESS.md` are the memory.
 
 ## Your job in this session
 
 ```
  1 READ   CLAUDE.md (rules) -> PROGRESS.md (state) -> DECISIONS_TAKEN.md
-          then `git log -1 --format=%s`. If it is "session N checkpoint (...)",
-          the last session was cut off mid-item (usage limit). Run
-          `pnpm typecheck && pnpm build` first and finish that item before
-          anything else.
+          then `git status`. If there is uncommitted work, the last session
+          was cut off mid-item. Run `pnpm typecheck && pnpm build` first and
+          finish that item before anything else.
  2 PICK   a batch: the first unticked item in PROGRESS.md, plus the next
           unticked items that can be built at the same time (see "Batches").
           Max 4 items per batch. If none can run in parallel, the batch is 1 item.
@@ -25,8 +24,7 @@ Each session starts with no memory. The repo and `PROGRESS.md` are the memory.
  7 MARK   tick the items in PROGRESS.md; add shortcuts to SHORTCUTS.md;
           add major decisions to DECISIONS_TAKEN.md
  8 COMMIT one commit per item: git add <its files> && git commit -m "<item id>: <what>"
- 9 REPEAT from step 2 for up to 2 batches in this session, then stop.
-          The loop starts a new session with a fresh context.
+ 9 REPEAT from step 2 until PROGRESS.md has no open item.
 ```
 
 ## Batches (what may run in parallel)
@@ -65,7 +63,7 @@ shortcuts taken (for SHORTCUTS.md); major decisions (for DECISIONS_TAKEN.md).
 | 7 | Keep the product rules R1–R16 true in the code even when it costs more lines. |
 | 8 | Do not edit `prompts/system/*.md`, `prompts/schemas/*.json`, `packages/shared/src/enums.ts` or the docs, except to fix a contradiction that blocks the build — and then log it as a decision. |
 | 9 | Do not build v2 features (docs/01 §3, right column). |
-| 10 | When all items are ticked, do CLAUDE.md §7 (write `BUILD_REPORT.md`) and create the empty file `.build-done`. |
+| 10 | When all items are ticked, do CLAUDE.md §7 (write `BUILD_REPORT.md`). |
 
 ## What "decide" means
 

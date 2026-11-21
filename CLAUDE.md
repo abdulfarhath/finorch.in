@@ -1,7 +1,7 @@
 # CLAUDE.md — Orchesh build kit (plan v2.1, autonomous build)
 
 You are the builder. Build all of Orchesh v1 from this kit, alone, start to end.
-Start with `BUILD.md`. It tells you the loop. This file holds the rules.
+Start with `BUILD.md`. It tells you the steps. This file holds the rules.
 
 ## 1. Build mode (read twice)
 
@@ -101,7 +101,6 @@ face mascot in that image: avatars are coloured tiles with an icon (A-07).
 | 13 | `docs/13-cost-risks.md` | Cost model, risks (owner reading) |
 | 14 | `docs/14-open-questions.md` | Open questions + the default you must use |
 | 15 | `docs/15-glossary.md` | Terms |
-| 16 | `docs/16-autonomous-build.md` | How the build loop works |
 
 ## 6. Stack (fixed — do not re-decide)
 

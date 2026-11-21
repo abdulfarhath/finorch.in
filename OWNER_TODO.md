@@ -6,9 +6,8 @@ The build does not wait for any of them.
 
 | # | Action |
 |---|---|
-| 1 | Use a throwaway machine, VM or container. The loop runs with permission prompts OFF. |
-| 2 | Install git, Node 22+, pnpm, Docker, and the Claude Code CLI. Log in to Claude Code. |
-| 3 | Run `./build.sh`. Stop it any time with `touch .build-stop`. |
+| 1 | Install git, Node 22+, pnpm, Docker, and the Claude Code CLI. |
+| 2 | Open Claude Code in this folder and ask it to continue the build (`BUILD.md`). |
 
 ## After the build
 
