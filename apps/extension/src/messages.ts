@@ -1,5 +1,6 @@
 // zod schemas for every message that crosses a boundary into the extension (docs/11 T3).
 // Server frames use zExtMessage from @orchesh/shared; these are the extension's own messages and HTTP bodies.
+import { zFieldState } from "@orchesh/shared";
 import { z } from "zod";
 
 /** One-time pairing code: 8 letters or digits, typed by the user (normalised to upper case, no spaces or dashes). */
@@ -32,3 +33,33 @@ export const zRunToken = z.object({ jwt: z.string().max(4096).regex(/^[\w-]+\.[\
 
 /** Every server -> extension frame carries a per-connection `seq` (1, 2, 3, ...), also on frames whose schema has none. */
 export const zFrameSeq = z.object({ seq: z.int().min(1) });
+
+// Prepare + check (B5.7). enums.ts has no run-mode enum; the server's sheet route names the mode.
+export const PREPARE_CHECK = "prepare_check";
+/** Same pattern as `act.bind` in @orchesh/shared (`client.pan`). */
+export const BIND = /^[a-z_]+(\.[a-z0-9_]+)+$/;
+const zBind = z.string().max(120).regex(BIND);
+
+/** `GET /api/extension/runs/:runId/sheet`. Strict rows: a row that carries a value (or any extra key) fails closed. */
+export const zSheet = z.object({
+  mode: z.string().max(40),
+  fields: z
+    .array(
+      z.strictObject({
+        bind: zBind,
+        label: z.string().trim().min(1).max(200),
+        section: z.string().trim().max(200),
+        valid: z.boolean(),
+      }),
+    )
+    .max(500),
+});
+export type Sheet = z.infer<typeof zSheet>;
+
+/** `POST /api/extension/runs/:runId/sheet/copy` request and response. The value is used once, never stored or logged. */
+export const zSheetCopyRequest = z.strictObject({ bind: zBind });
+export const zSheetCopy = z.object({ value: z.string().max(4096) });
+
+/** chrome.storage.session `sheetState` (worker writes, side panel reads): field state per bind from the last snapshot. */
+export const zSheetState = z.record(zBind, zFieldState);
+export type SheetState = z.infer<typeof zSheetState>;

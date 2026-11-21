@@ -79,3 +79,7 @@ section.turn { border-color: var(--amber); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 button.danger { color: var(--red); border-color: var(--red); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
+h3 { font-size: 13px; margin: 12px 0 4px; color: var(--text-dim); }
+.field { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+code { font: 12px/1.4 "Geist Mono", ui-monospace, monospace; color: var(--text-dim); }
+#sheet-progress { font-family: "Geist Mono", ui-monospace, monospace; }

@@ -1,11 +1,21 @@
-// Side panel. Pairing state (B5.2), allowed sites, and "Your turn" with Continue / Pause / Stop (B5.5).
+// Side panel. Pairing state (B5.2), allowed sites, "Your turn" with Continue / Pause / Stop (B5.5), and the
+// Prepare + check field sheet with Copy buttons and state ticks (B5.7).
 // Reads the device state from chrome.storage.session (never shows the token); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, PAIR_PAGE } from "./config.ts";
-import { type GateKind, zGateKind } from "@orchesh/shared";
+import { type FieldState, type GateKind, zFieldState, zGateKind } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
-import { PAIR_CODE, type PanelMessage, type PanelReply, zPanelReply } from "./messages.ts";
+import {
+  PAIR_CODE,
+  PREPARE_CHECK,
+  type PanelMessage,
+  type PanelReply,
+  type Sheet,
+  type SheetState,
+  zPanelReply,
+} from "./messages.ts";
+import { SHEET_STATE_KEY, copyValue, fetchSheet, getSheetState } from "./prepare.ts";
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -34,6 +44,10 @@ const turnLive = byId<HTMLParagraphElement>("turn-live");
 const continueButton = byId<HTMLButtonElement>("turn-continue");
 const pauseButton = byId<HTMLButtonElement>("turn-pause");
 const stopButton = byId<HTMLButtonElement>("turn-stop");
+const sheetSection = byId<HTMLElement>("sheet");
+const sheetProgress = byId<HTMLParagraphElement>("sheet-progress");
+const sheetLive = byId<HTMLParagraphElement>("sheet-live");
+const sheetFields = byId<HTMLDivElement>("sheet-fields");
 byId<HTMLAnchorElement>("app-link").href = APP_ORIGIN;
 
 type Tone = "ok" | "needs" | "error" | "dim";
@@ -180,6 +194,126 @@ stopButton.addEventListener("click", () => {
   control({ t: "stop" }, "Stopping…", "Run stopped.", runHeading);
 });
 
+// Prepare + check (B5.7). The sheet holds labels and bind names only; values are fetched one per Copy click.
+type SheetField = Sheet["fields"][number];
+const F = zFieldState.enum;
+// Tick per field state (U3). Amber = needs you: the field is still empty.
+const TICK: Record<FieldState, { tone: Tone; word: string }> = {
+  [F.filled]: { tone: "ok", word: "Filled" },
+  [F.empty]: { tone: "needs", word: "Empty" },
+  [F.error]: { tone: "error", word: "Error" },
+  [F.disabled]: { tone: "dim", word: "Disabled" },
+};
+
+/** Sheet of the active run; `fields: null` = the run is not in Prepare + check mode. */
+let sheet: { runId: string; fields: SheetField[] | null } | undefined;
+let sheetLoading: string | undefined;
+const ticks = new Map<string, HTMLElement>();
+
+function fieldRow(runId: string, f: SheetField): HTMLLIElement {
+  const li = document.createElement("li");
+  const text = document.createElement("div");
+  text.className = "field";
+  const label = document.createElement("span");
+  label.textContent = f.label;
+  const bind = document.createElement("code");
+  bind.textContent = f.bind;
+  text.append(label, bind);
+  const tick = document.createElement("span");
+  ticks.set(f.bind, tick);
+  li.append(text, tick);
+  if (!f.valid) {
+    // Copying a value that failed its validator only moves the error to the portal.
+    const hint = document.createElement("span");
+    hint.className = "dim";
+    hint.textContent = "Fix it in the client profile, then reopen this panel.";
+    text.append(hint);
+    li.append(badge("needs", "Not valid"));
+    return li;
+  }
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary";
+  button.textContent = "Copy";
+  button.setAttribute("aria-label", `Copy ${f.label}`);
+  // The clipboard write needs the click's focus and activation: start the copy in the handler itself.
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    void copyValue(runId, f.bind).then((ok) => {
+      button.disabled = false;
+      button.focus();
+      // Never announce or show the value: the label only.
+      if (ok) say("ok", `Copied ${f.label}. Paste it into the field on the page.`, sheetLive);
+      else say("error", `Could not copy ${f.label}. Press Copy again.`, sheetLive);
+    });
+  });
+  li.append(button);
+  return li;
+}
+
+function buildSheet(): void {
+  ticks.clear();
+  const fields = sheet?.fields;
+  if (!fields) {
+    if (sheetSection.contains(document.activeElement)) runHeading.focus();
+    sheetSection.hidden = true;
+    sheetFields.replaceChildren();
+    return;
+  }
+  const out: HTMLElement[] = [];
+  let ul: HTMLUListElement | undefined;
+  let section: string | undefined;
+  for (const f of fields) {
+    if (!ul || f.section !== section) {
+      section = f.section;
+      if (section) {
+        const h = document.createElement("h3");
+        h.textContent = section;
+        out.push(h);
+      }
+      ul = document.createElement("ul");
+      out.push(ul);
+    }
+    ul.append(fieldRow(sheet!.runId, f));
+  }
+  sheetFields.replaceChildren(...out);
+  if (fields.length === 0) say("dim", "This run has no fields to fill.", sheetLive);
+  sheetSection.hidden = false;
+}
+
+/** Ticks only: rows are not rebuilt, so focus stays on the Copy button the user pressed. */
+function renderTicks(state: SheetState): void {
+  if (!sheet?.fields) return;
+  let filled = 0;
+  for (const [bind, el] of ticks) {
+    const st = state[bind];
+    if (st === F.filled) filled += 1;
+    const t = st ? TICK[st] : { tone: "dim" as const, word: "Not on this page" };
+    el.replaceChildren(badge(t.tone, t.word));
+  }
+  sheetProgress.textContent = `${filled} of ${ticks.size} fields filled.`;
+}
+
+/** Fetch the sheet once per run. A failed fetch is retried on the next storage change or panel open. */
+async function loadSheet(s: Session): Promise<void> {
+  const runId = s.device ? s.runId : undefined;
+  if (!runId) {
+    if (sheet) {
+      sheet = undefined;
+      buildSheet();
+    }
+    return;
+  }
+  if (sheet?.runId === runId || sheetLoading === runId) return;
+  sheetLoading = runId;
+  const got = await fetchSheet(runId);
+  sheetLoading = undefined;
+  if ((await getSession()).runId !== runId || !got) return;
+  sheet = { runId, fields: got.mode === PREPARE_CHECK ? got.fields : null };
+  buildSheet();
+  renderTicks(await getSheetState());
+}
+
 const PAIR_ERROR: Record<Exclude<PanelReply, { ok: true }>["error"], string> = {
   bad_code: "That code did not work. A code works once and expires; get a new one from the pairing page.",
   rate_limited: "Too many tries. Wait a minute, then try again.",
@@ -238,6 +372,8 @@ chrome.storage.session.onChanged.addListener((changes) => {
     renderDevice(s);
     renderRun(s);
     renderGate(g, s);
+    void loadSheet(s);
+    if (changes[SHEET_STATE_KEY]) void getSheetState().then(renderTicks);
     if (!changes.device) return;
     if (!s.device && changes.device.oldValue !== undefined) say("dim", "Not paired. Orchesh cannot run in this browser until you pair it again.", deviceStatus);
     void render();
@@ -249,6 +385,7 @@ void Promise.all([getSession(), getGate()]).then(([s, g]) => {
   renderDevice(s);
   renderRun(s);
   renderGate(g, s);
+  void loadSheet(s);
   void render();
 });
 activity(); // opening the panel counts as activity and wakes the worker to reconnect a run
