@@ -9,6 +9,7 @@ export const actOpEnum = pgEnum("act_op", ENUMS.actOp);
 export const fieldStateEnum = pgEnum("field_state", ENUMS.fieldState);
 export const autonomyEnum = pgEnum("autonomy", ENUMS.autonomy);
 export const runStatusEnum = pgEnum("run_status", ENUMS.runStatus);
+export const runModeEnum = pgEnum("run_mode", ENUMS.runMode);
 export const taskStatusEnum = pgEnum("task_status", ENUMS.taskStatus);
 export const cardEnum = pgEnum("card", ENUMS.card);
 export const valueSourceEnum = pgEnum("value_source", ENUMS.valueSource);

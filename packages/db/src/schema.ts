@@ -5,12 +5,12 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  bigint, boolean, integer, jsonb, pgTable, real, text, timestamp, unique, uuid,
+  bigint, boolean, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { Autonomy, RetentionClass } from "@orchesh/shared";
 import {
   aiPurposeEnum, autonomyEnum, evidenceKindEnum, extensionSessionStatusEnum, gateKindEnum,
-  retentionClassEnum, ruleVerdictEnum, runStatusEnum, stepMethodEnum, taskStatusEnum, tierEnum,
+  retentionClassEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, stepMethodEnum, taskStatusEnum, tierEnum,
   valueSourceEnum,
 } from "./gen/enums.ts";
 import { uuidv7 } from "./uuidv7.ts";
@@ -254,13 +254,20 @@ export const runs = pgTable("runs", {
   ...owned("run_logs"),
   taskId: uuid("task_id").notNull().references(() => tasks.id),
   skillId: uuid("skill_id").notNull().references(() => skills.id),
-  status: runStatusEnum("status").notNull().default("queued"),
+  status: runStatusEnum("status").notNull().default("queued"), // legal moves: RUN_TRANSITIONS (runs.ts) + trigger (0004)
+  // Fail closed (R11): B4.6 sets autofill only where automation is allowed.
+  mode: runModeEnum("mode").notNull().default("prepare_check"),
   autonomyLevel: autonomyEnum("autonomy_level").notNull(),
+  confirmedStepId: text("confirmed_step_id"), // last recipe step whose expect passed and was confirmed; resume after it
   startedAt: ts("started_at"),
   endedAt: ts("ended_at"),
   tokensTotal: integer("tokens_total").notNull().default(0),
   activeHumanS: integer("active_human_s").notNull().default(0),
-});
+}, (t) => [
+  // One active run per task: a double start cannot create two runs on one portal session.
+  uniqueIndex("runs_one_active_per_task").on(t.taskId)
+    .where(sql`${t.status} not in ('done', 'failed', 'stopped')`),
+]);
 
 export const runSteps = pgTable("run_steps", {
   ...owned("run_logs"),
@@ -273,7 +280,7 @@ export const runSteps = pgTable("run_steps", {
   failureClass: text("failure_class"),
   ms: integer("ms"),
   aiTurns: integer("ai_turns").notNull().default(0),
-});
+}, (t) => [unique().on(t.runId, t.stepId)]); // recordStep is idempotent on (run_id, step_id)
 
 export const gateEvents = pgTable("gate_events", {
   ...owned("run_logs"),
@@ -282,7 +289,10 @@ export const gateEvents = pgTable("gate_events", {
   kind: gateKindEnum("kind").notNull(),
   openedAt: ts("opened_at").notNull().defaultNow(),
   closedAt: ts("closed_at"),
-});
+}, (t) => [
+  // At most one open gate per run.
+  uniqueIndex("gate_events_one_open_per_run").on(t.runId).where(sql`${t.closedAt} is null`),
+]);
 
 export const evidence = pgTable("evidence", {
   ...owned("evidence_tax"),

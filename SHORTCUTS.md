@@ -66,3 +66,5 @@ data-loss handling, accessibility.
 | 44 | B5.8 | apps/extension/src/background.ts | `record_start` sends an empty static set: traces keep labels but no free text or shown options | Binds route also returns static sets per page_sig | low |
 | 45 | B5.8 | apps/extension/src/background.ts | Trace uploaded once, no retry; a failed POST loses the demonstration | Keep in memory, retry with backoff | medium |
 | 46 | B5.8 | apps/extension/src/background.ts | Events past 5000 (`zTrace` cap) are dropped | Stop recording at the cap and tell the user | low |
+| 47 | B4.1 | apps/web/src/lib/runs.ts | Run status listeners are in-process only | Postgres LISTEN/NOTIFY on run status | low |
+| 48 | B4.1 | apps/web/src/app/api/tasks/route.ts | GET /api/tasks has no paging | Cursor on created_at | low |

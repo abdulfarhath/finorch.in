@@ -9,6 +9,7 @@ export const zActOp = z.enum(ENUMS.actOp);
 export const zFieldState = z.enum(ENUMS.fieldState);
 export const zAutonomy = z.enum(ENUMS.autonomy);
 export const zRunStatus = z.enum(ENUMS.runStatus);
+export const zRunMode = z.enum(ENUMS.runMode);
 export const zTaskStatus = z.enum(ENUMS.taskStatus);
 export const zCard = z.enum(ENUMS.card);
 export const zValueSource = z.enum(ENUMS.valueSource);

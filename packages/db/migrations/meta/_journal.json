@@ -29,6 +29,13 @@
       "when": 1795225722337,
       "tag": "0003_extension_pairing",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795226624518,
+      "tag": "0004_run_state_machine",
+      "breakpoints": true
     }
   ]
 }

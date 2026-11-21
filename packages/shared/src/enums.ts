@@ -32,6 +32,9 @@ export const ENUMS = {
     "done", "failed", "stopped",
   ] as const,
 
+  /** How a run works on the portal. prepare_check = side panel sheet + Copy, no acts (R11, docs/01). */
+  runMode: ["autofill", "prepare_check"] as const,
+
   taskStatus: ["todo", "needs_you", "running", "done", "blocked"] as const,
 
   /** v1 cards. v2 cards are listed in docs/09-ui.md §6 and are NOT in v1 code. */
@@ -69,6 +72,7 @@ export type ActOp = (typeof ENUMS.actOp)[number];
 export type FieldState = (typeof ENUMS.fieldState)[number];
 export type Autonomy = (typeof ENUMS.autonomy)[number];
 export type RunStatus = (typeof ENUMS.runStatus)[number];
+export type RunMode = (typeof ENUMS.runMode)[number];
 export type TaskStatus = (typeof ENUMS.taskStatus)[number];
 export type Card = (typeof ENUMS.card)[number];
 export type RetentionClass = (typeof ENUMS.retentionClass)[number];

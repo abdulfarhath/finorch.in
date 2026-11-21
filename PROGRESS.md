@@ -28,7 +28,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [x] B3.5 Audit log writer (seq + hash chain) used by all mutating routes
 
 ## B4 — Run engine (docs/02, docs/04, docs/06)
-- [ ] B4.1 Tasks + runs + run_steps + gate_events APIs; run state machine in Postgres (statuses from enums; resume at last confirmed step)
+- [x] B4.1 Tasks + runs + run_steps + gate_events APIs; run state machine in Postgres (statuses from enums; resume at last confirmed step)
 - [ ] B4.2 WebSocket gateway: per-run JWT, origin + schema + `seq` checks, message contract from `ext-messages.schema.json`
 - [ ] B4.3 Outer loop: gate handling, resolve → act → expect, autonomy pauses, token caps, step logging
 - [ ] B4.4 Swap-in: bind check against fieldmap → vault decrypt → single `do` message with TTL; never logged
