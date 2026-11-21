@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-21 16:50",
+  "updated": "2026-11-21 17:50",
   "sections": [
     {
       "title": "Build (code written)",
@@ -255,8 +255,13 @@
         },
         {
           "label": "Bug: extension watched the Orchesh tab, not the portal",
-          "state": "run",
-          "note": "fixed in code; reload extension"
+          "state": "done",
+          "note": "fixed; your run now watches the simulator"
+        },
+        {
+          "label": "Bug: seed example had a client name, blocked every AI chat reply",
+          "state": "done",
+          "note": "fixed"
         },
         {
           "label": "Steps tick as pages are filled",
@@ -274,6 +279,11 @@
         {
           "label": "Finding: app signs out after 30 min while you work in the portal",
           "state": "todo"
+        },
+        {
+          "label": "Own browser test: Chromium + real extension, no human",
+          "state": "run",
+          "note": "agent running"
         }
       ]
     },

@@ -46,7 +46,7 @@ const AGENTS = [
     subs: [{
       name: "Registration (REG-01)", slug: "registration",
       keywords: ["registration", "register", "reg-01", "new gstin"],
-      examples: ["Register Canary One Traders for GST", "File REG-01 for this client"],
+      examples: ["Register a new client for GST", "File REG-01 for this client"], // no client name here: examples go to the AI, and a canary name blocks the call (found in the first real run)
     }],
   },
   {
