@@ -61,3 +61,4 @@ data-loss handling, accessibility.
 | 39 | B3.3 | apps/web/src/app/api/extension/pair/route.ts | Pair rate limit = in-memory per-IP counter per process; trusts the first X-Forwarded-For hop | Shared counter in Postgres keyed by the load balancer's client IP | medium |
 | 40 | B3.3 | apps/web/src/lib/device.ts | No server-side idle expiry for device tokens (only the extension's 30 min drop, A-28) | Treat `last_seen` older than SESSION_IDLE_MINUTES as expired in `requireDevice` / `isDeviceActive` | medium |
 | 41 | B3.3 | apps/web/src/lib/device.ts | Revoke listeners are in-process only; a gateway in another process is not told | Postgres LISTEN/NOTIFY on revoke | low |
+| 42 | B6.1 | packages/db/src/skills.ts | A tx that rolls back after the blob puts leaves unreferenced blobs under its skill id | B9 job deletes blobs under `u/*/skills/<id>/` with no skills row | low |
