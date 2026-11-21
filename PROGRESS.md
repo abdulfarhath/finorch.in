@@ -62,7 +62,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [ ] B7.8 Right panel: Needs you · Running · Recent (live)
 
 ## B8 — Simulator, evals, seed skill (docs/08) — build only, do not run
-- [ ] B8.1 `apps/simulator`: REG-01-like pages (Part A, TRN, Part B pages, review, submit), login/captcha/OTP/DSC gates, synthetic clients, drift scripts
+- [x] B8.1 `apps/simulator`: REG-01-like pages (Part A, TRN, Part B pages, review, submit), login/captcha/OTP/DSC gates, synthetic clients, drift scripts
 - [ ] B8.2 Eval runner (`pnpm evals`): loads `evals/cases`, runs resolve/route/legality/summary/leak/injection sets, prints scores
 - [ ] B8.3 Seed skill "GST › Registration (REG-01)" written against the simulator pages, autonomy `suggest`, plus its fieldmap
 

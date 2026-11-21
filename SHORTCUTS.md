@@ -83,3 +83,8 @@ data-loss handling, accessibility.
 | 61 | B7.1 | apps/web/src/lib/orchestrator.ts | Routing scores and thresholds (EXACT_STEP, CONFIDENT, MARGIN) set by hand | Tune on evals/route | medium |
 | 62 | B7.1 | apps/web/src/lib/orchestrator.ts | Whole catalog (agents, sub-agents, versions, clients) read for every message | Cache per user, or match clients in SQL with pg_trgm | low |
 | 63 | B7.1 | apps/web/src/lib/orchestrator-chat.ts | One chat per user (latest), no chat list | Chat list + chatId in the URL | low |
+| 64 | B8.1 | apps/simulator/src/clients.ts | 5 canary clients, not the 20 profiles of docs/08 §2 (no LLP) | Add 15 profiles to packages/shared/src/canary.ts | medium |
+| 65 | B8.1 | apps/simulator/src/pages.ts | 10 states, not all 36 states/UTs | Full state/UT list | low |
+| 66 | B8.1 | apps/simulator/src/pages.ts | Uploads keep only the file name (urlencoded post) | Multipart parse with size/type checks | medium |
+| 67 | B8.1 | apps/simulator/src/server.ts | Sessions in memory, no TTL or cap | TTL + cap | low |
+| 68 | B8.1 | apps/simulator/src/server.ts | A TRN works only in the session that created it | Global TRN → application map | low |
