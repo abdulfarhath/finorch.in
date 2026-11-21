@@ -1,0 +1,339 @@
+/**
+ * Orchesh schema — every table in docs/10 §2 with the common columns (docs/10 §0).
+ * Enums come from ./gen/enums.ts only. PII lives only in pii_vault as ciphertext.
+ * RLS (enable + force + policy) is added in the migrations, not here.
+ */
+import { sql } from "drizzle-orm";
+import {
+  bigint, boolean, integer, jsonb, pgTable, real, text, timestamp, unique, uuid,
+} from "drizzle-orm/pg-core";
+import type { Autonomy, RetentionClass } from "@orchesh/shared";
+import {
+  aiPurposeEnum, autonomyEnum, evidenceKindEnum, extensionSessionStatusEnum, gateKindEnum,
+  retentionClassEnum, ruleVerdictEnum, runStatusEnum, stepMethodEnum, taskStatusEnum, tierEnum,
+  valueSourceEnum,
+} from "./gen/enums.ts";
+import { uuidv7 } from "./uuidv7.ts";
+
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+
+/** Default retention period per class (docs/14 Q-109 — CHECK with CA/lawyer). null = kept until deleted. */
+const RETENTION_YEARS: Record<RetentionClass, number | null> = {
+  account: null,
+  client_profile: null,
+  documents: null,
+  evidence_tax: 8,
+  run_logs: 2,
+  ai_usage: 2,
+  audit: 8,
+  security_logs: 2,
+  eval_data: null,
+};
+
+/** Common columns for every table. The retention class and delete date default per table. */
+const base = (rc: RetentionClass) => {
+  const years = RETENTION_YEARS[rc];
+  const deleteAfter = ts("delete_after");
+  return {
+    id: uuid("id").primaryKey().$defaultFn(uuidv7),
+    orgId: uuid("org_id"), // unused in v1 (teams are v2)
+    retentionClass: retentionClassEnum("retention_class").notNull().default(rc),
+    deleteAfter: years === null ? deleteAfter : deleteAfter.default(sql.raw(`now() + interval '${years} years'`)),
+    legalHold: boolean("legal_hold").notNull().default(false),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow().$onUpdate(() => new Date()),
+  };
+};
+
+/** Common columns + owner. RLS filters on user_id. */
+const owned = (rc: RetentionClass) => ({
+  ...base(rc),
+  userId: uuid("user_id").notNull().references(() => users.id),
+});
+
+const approval = () => ({
+  approvedBy: uuid("approved_by").references(() => users.id),
+  approvedAt: ts("approved_at"),
+});
+
+export interface UserSettings {
+  monthlyTokenLimit: number;
+  alertPct: number;
+  defaultAutonomy: Autonomy;
+}
+
+// ── Account ────────────────────────────────────────────────────────────────
+
+export const users = pgTable("users", {
+  ...base("account"),
+  email: text("email").notNull().unique(),
+  name: text("name").notNull(),
+  mfaEnabled: boolean("mfa_enabled").notNull().default(false),
+  settings: jsonb("settings").$type<UserSettings>().notNull()
+    .default({ monthlyTokenLimit: 2_000_000, alertPct: 80, defaultAutonomy: "suggest" }),
+});
+
+export const apiKeys = pgTable("api_keys", {
+  ...owned("account"),
+  provider: text("provider").notNull().default("anthropic"),
+  label: text("label").notNull(),
+  keyCiphertext: text("key_ciphertext").notNull(),
+  keyLast4: text("key_last4").notNull(),
+  status: text("status").notNull().default("active"),
+  lastTestedAt: ts("last_tested_at"),
+});
+
+export const extensionSessions = pgTable("extension_sessions", {
+  ...owned("account"),
+  deviceLabel: text("device_label").notNull(),
+  extVersion: text("ext_version").notNull(),
+  lastSeen: ts("last_seen"),
+  status: extensionSessionStatusEnum("status").notNull().default("active"),
+});
+
+// ── Clients ────────────────────────────────────────────────────────────────
+
+export const clients = pgTable("clients", {
+  ...owned("client_profile"),
+  displayName: text("display_name").notNull(), // non-PII display only
+  kind: text("kind").notNull().default("other"), // proprietor | partnership | company | llp | other
+  notes: text("notes"),
+  restricted: boolean("restricted").notNull().default(false), // erasure asked, legal retention still runs (docs/11 L7)
+});
+
+export const piiVault = pgTable("pii_vault", {
+  ...owned("client_profile"),
+  token: uuid("token").notNull().unique().$defaultFn(uuidv7),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  piiType: text("pii_type").notNull(),
+  ciphertext: text("ciphertext").notNull(),
+  dataKeyId: text("data_key_id").notNull(),
+});
+
+export const clientFields = pgTable("client_fields", {
+  ...owned("client_profile"),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  field: text("field").notNull(), // bind name, e.g. client.pan
+  vaultToken: uuid("vault_token").references(() => piiVault.token),
+  plainValue: text("plain_value"), // non-PII only
+  source: valueSourceEnum("source").notNull().default("manual"),
+  valid: boolean("valid").notNull().default(false),
+}, (t) => [unique().on(t.clientId, t.field)]);
+
+export const documents = pgTable("documents", {
+  ...owned("documents"),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  key: text("key").notNull(), // e.g. docs.pan_card
+  s3Key: text("s3_key").notNull(),
+  sha256: text("sha256").notNull(),
+  mime: text("mime").notNull(),
+});
+
+export const consents = pgTable("consents", {
+  ...owned("client_profile"),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  version: text("version").notNull(),
+  s3Key: text("s3_key"),
+  signedAt: ts("signed_at").notNull(),
+});
+
+// ── Agents and skills ──────────────────────────────────────────────────────
+
+export const agents = pgTable("agents", {
+  ...owned("account"),
+  name: text("name").notNull(),
+  slug: text("slug").notNull(),
+  colour: text("colour").notNull(),
+  icon: text("icon").notNull(),
+  keywords: text("keywords").array().notNull().default([]),
+}, (t) => [unique().on(t.userId, t.slug)]);
+
+export const subagents = pgTable("subagents", {
+  ...owned("account"),
+  agentId: uuid("agent_id").notNull().references(() => agents.id),
+  name: text("name").notNull(),
+  slug: text("slug").notNull(),
+  keywords: text("keywords").array().notNull().default([]),
+  examples: text("examples").array().notNull().default([]),
+}, (t) => [unique().on(t.agentId, t.slug)]);
+
+export const skills = pgTable("skills", {
+  ...owned("account"),
+  subagentId: uuid("subagent_id").notNull().references(() => subagents.id),
+  version: integer("version").notNull(),
+  contentHash: text("content_hash").notNull(),
+  kmsSignature: text("kms_signature"),
+  autonomyLevel: autonomyEnum("autonomy_level").notNull().default("suggest"),
+  cleanRunCount: integer("clean_run_count").notNull().default(0),
+  status: text("status").notNull().default("draft"), // draft | approved | retired
+  ...approval(),
+}, (t) => [unique().on(t.subagentId, t.version)]);
+
+export const skillFiles = pgTable("skill_files", {
+  ...owned("account"),
+  skillId: uuid("skill_id").notNull().references(() => skills.id),
+  path: text("path").notNull(), // recipe.json, fieldmap.json, gates.json, tests.json
+  sha256: text("sha256").notNull(),
+}, (t) => [unique().on(t.skillId, t.path)]);
+
+export const rules = pgTable("rules", {
+  ...owned("account"),
+  domain: text("domain").notNull(),
+  action: text("action").notNull(),
+  verdict: ruleVerdictEnum("verdict").notNull(),
+  apiCallAllowed: boolean("api_call_allowed").notNull().default(false),
+  excerpts: jsonb("excerpts").$type<string[]>().notNull().default([]),
+  termsHash: text("terms_hash"),
+  reviewNeeded: boolean("review_needed").notNull().default(false),
+  ...approval(),
+}, (t) => [unique().on(t.userId, t.domain, t.action)]);
+
+// ── Tasks and runs ─────────────────────────────────────────────────────────
+
+export const tasks = pgTable("tasks", {
+  ...owned("run_logs"),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  subagentId: uuid("subagent_id").notNull().references(() => subagents.id),
+  dueAt: ts("due_at"),
+  status: taskStatusEnum("status").notNull().default("todo"),
+});
+
+export const runs = pgTable("runs", {
+  ...owned("run_logs"),
+  taskId: uuid("task_id").notNull().references(() => tasks.id),
+  skillId: uuid("skill_id").notNull().references(() => skills.id),
+  status: runStatusEnum("status").notNull().default("queued"),
+  autonomyLevel: autonomyEnum("autonomy_level").notNull(),
+  startedAt: ts("started_at"),
+  endedAt: ts("ended_at"),
+  tokensTotal: integer("tokens_total").notNull().default(0),
+  activeHumanS: integer("active_human_s").notNull().default(0),
+});
+
+export const runSteps = pgTable("run_steps", {
+  ...owned("run_logs"),
+  runId: uuid("run_id").notNull().references(() => runs.id),
+  stepId: text("step_id").notNull(),
+  pageSig: text("page_sig"),
+  tier: tierEnum("tier"),
+  method: stepMethodEnum("method"),
+  ok: boolean("ok"),
+  failureClass: text("failure_class"),
+  ms: integer("ms"),
+  aiTurns: integer("ai_turns").notNull().default(0),
+});
+
+export const gateEvents = pgTable("gate_events", {
+  ...owned("run_logs"),
+  runId: uuid("run_id").notNull().references(() => runs.id),
+  stepId: text("step_id"),
+  kind: gateKindEnum("kind").notNull(),
+  openedAt: ts("opened_at").notNull().defaultNow(),
+  closedAt: ts("closed_at"),
+});
+
+export const evidence = pgTable("evidence", {
+  ...owned("evidence_tax"),
+  runId: uuid("run_id").notNull().references(() => runs.id),
+  stepId: text("step_id"),
+  kind: evidenceKindEnum("kind").notNull(),
+  s3Key: text("s3_key").notNull(),
+  sha256: text("sha256").notNull(),
+  masked: boolean("masked").notNull().default(true),
+});
+
+export const deadlines = pgTable("deadlines", {
+  ...owned("run_logs"),
+  runId: uuid("run_id").notNull().references(() => runs.id),
+  kind: text("kind").notNull(), // e.g. gsk_15d
+  dueAt: ts("due_at").notNull(),
+  remindedAt: ts("reminded_at"),
+});
+
+export const aiUsage = pgTable("ai_usage", {
+  ...owned("ai_usage"),
+  runId: uuid("run_id").references(() => runs.id), // null for calls outside a run (chat, legality)
+  purpose: aiPurposeEnum("purpose").notNull(),
+  model: text("model").notNull(),
+  inputT: integer("input_t").notNull().default(0),
+  outputT: integer("output_t").notNull().default(0),
+  cacheReadT: integer("cache_read_t").notNull().default(0),
+  cacheWriteT: integer("cache_write_t").notNull().default(0),
+  ms: integer("ms").notNull().default(0),
+});
+
+// ── Chat ───────────────────────────────────────────────────────────────────
+
+export const chats = pgTable("chats", {
+  ...owned("run_logs"),
+  title: text("title"),
+});
+
+export const messages = pgTable("messages", {
+  ...owned("run_logs"),
+  chatId: uuid("chat_id").notNull().references(() => chats.id),
+  role: text("role").notNull(), // user | assistant
+  card: jsonb("card").notNull(), // card JSON, validated by the card schemas in @orchesh/shared
+});
+
+// ── Audit ──────────────────────────────────────────────────────────────────
+
+export const auditLog = pgTable("audit_log", {
+  ...owned("audit"),
+  seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity().notNull().unique(),
+  at: ts("at").notNull().defaultNow(),
+  actor: text("actor").notNull(),
+  action: text("action").notNull(),
+  target: text("target"),
+  prevHash: text("prev_hash"),
+  hash: text("hash").notNull(),
+});
+
+// ── Resolver cache (per user, structure only) ──────────────────────────────
+
+export const resolverCache = pgTable("resolver_cache", {
+  ...owned("eval_data"),
+  pageSig: text("page_sig").notNull(),
+  intent: text("intent").notNull(),
+  fingerprint: jsonb("fingerprint").notNull(), // role, label, near text — no values
+  hits: integer("hits").notNull().default(0),
+  lastOk: ts("last_ok"),
+  lastFail: ts("last_fail"),
+}, (t) => [unique().on(t.userId, t.pageSig, t.intent)]);
+
+// ── Global tables (no owner; app role reads, jobs role writes) ─────────────
+
+export const pageSignatures = pgTable("page_signatures", {
+  ...base("eval_data"),
+  sig: text("sig").notNull().unique(),
+  urlPattern: text("url_pattern").notNull(),
+  staticTextSet: jsonb("static_text_set").$type<string[]>().notNull().default([]),
+  firstSeen: ts("first_seen").notNull().defaultNow(),
+  lastSeen: ts("last_seen").notNull().defaultNow(),
+  clientCount: integer("client_count").notNull().default(1),
+});
+
+export const evalCases = pgTable("eval_cases", {
+  ...base("eval_data"),
+  sourceRunId: uuid("source_run_id"),
+  pageSig: text("page_sig").notNull(),
+  step: jsonb("step").notNull(),
+  snapshot: jsonb("snapshot").notNull(),
+  expected: jsonb("expected").notNull(),
+});
+
+export const aiModels = pgTable("ai_models", {
+  ...base("account"),
+  purpose: aiPurposeEnum("purpose").notNull().unique(),
+  modelId: text("model_id").notNull(),
+  pinnedAt: ts("pinned_at").notNull().defaultNow(),
+  evalScore: real("eval_score"),
+});
+
+export const incidents = pgTable("incidents", {
+  ...base("security_logs"),
+  detectedAt: ts("detected_at").notNull(),
+  certinReportedAt: ts("certin_reported_at"),
+  dpbReportedAt: ts("dpb_reported_at"),
+  summary: text("summary").notNull(),
+});

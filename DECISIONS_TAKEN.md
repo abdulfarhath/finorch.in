@@ -39,3 +39,5 @@ Not major (do not log): names, file layout, helper functions, styling details, l
 
 | ID | Item | Decision | Why | Other options | Undo |
 |---|---|---|---|---|---|
+| A-14 | B1.1 | Schema adds three things not in docs/10: `legal_hold` on every table, `clients.restricted`, and a default `delete_after` per retention class (2 years logs/usage, 8 years evidence/audit; none for account, client and eval data). `resolver_cache` is a user-owned table (RLS on `user_id`), not global. | docs/10 §0 says the retention job skips legal holds and docs/11 L7 needs a restricted flag, but no column was listed; docs/10 §2 gives `resolver_cache` a `user_id`. | Separate holds table; set dates in app code | Edit `RETENTION_YEARS` and the columns in `packages/db/src/schema.ts`, then a new migration. Effort S. |
+| A-15 | B1.1 | UUID v7 ids are generated in app code (`packages/db/src/uuidv7.ts`), not by a database default. | Postgres 17 has no `uuidv7()`; no extension or new dependency needed. | Postgres 18 `uuidv7()`; `uuid` npm package | Move to Postgres 18 and set a column default. Effort S. |
