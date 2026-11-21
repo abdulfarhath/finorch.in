@@ -39,3 +39,7 @@ data-loss handling, accessibility.
 | 17 | B3.2 | apps/web/src/lib/auth.ts | No mail sender; verify links only reach the server log (prod sign-up cannot complete) | SES sender behind this function | medium |
 | 18 | B3.2 | apps/web/src/lib/auth.ts | No forgot/reset-password pages | Add both pages; log the link via sendLink | medium |
 | 19 | B3.2 | apps/web/src/app/(app)/settings/security/TotpSetup.tsx | TOTP setup key shown as text, no QR code | Render `uri` as a QR code | low |
+| 20 | B5.4 | apps/extension/src/page/execute.ts | CLICK gate guard is label words only | Call `page/gates.ts` `detectGates` before every CLICK | medium |
+| 21 | B5.4 | apps/extension/src/page/execute.ts | SELECT handles native `<select>` only; ARIA comboboxes return `no_match` | Open the listbox, click the matching `role=option` | medium |
+| 22 | B5.4 | apps/extension/src/background.ts | Run tab = last-used allowlisted tab, kept in memory, re-picked after worker restart | App names the tab with the run, or the side panel pins it | medium |
+| 23 | B5.4 | apps/extension/src/background.ts | The WebSocket event's JSON string holds the value until garbage collection | Fetch the value as bytes over a one-shot HTTP route, zero the buffer after typing | low |

@@ -24,10 +24,13 @@ let retry: ReturnType<typeof setTimeout> | undefined;
 let failures = 0;
 let inSeq = 0;
 let outSeq = 0;
-let onFrame: (msg: ServerFrame) => void = () => undefined;
+let onFrame: (msg: ServerFrame, raw: Record<string, unknown>) => void = () => undefined;
 
-/** Receives validated, in-order server frames. B5.4 registers the `do` executor, B5.5 the `gate` side panel view. */
-export function setFrameHandler(handler: (msg: ServerFrame) => void): void {
+/**
+ * Receives validated, in-order server frames. B5.4 registers the `do` executor, B5.5 the `gate` side panel view.
+ * `raw` is the parsed frame before zod stripped keys the schema lacks (CONTRACT.md `do` extras: value, epoch...).
+ */
+export function setFrameHandler(handler: (msg: ServerFrame, raw: Record<string, unknown>) => void): void {
   onFrame = handler;
 }
 
@@ -120,17 +123,20 @@ function receive(sock: WebSocket, id: string, data: unknown): void {
   if (!msg.success || !seq.success || msg.data.run_id !== id) return;
   if (seq.data.seq <= inSeq) return sock.close(CLOSE.protocol, "seq");
   inSeq = seq.data.seq;
-  if (msg.data.t === "do" || msg.data.t === "gate") onFrame(msg.data);
+  if (msg.data.t === "do" || msg.data.t === "gate") onFrame(msg.data, raw as Record<string, unknown>);
 }
 
-/** Send one frame for the active run with the next outgoing seq. False when not connected or the frame is invalid. */
-export function send(frame: OutFrame): boolean {
+/**
+ * Send one frame for the active run with the next outgoing seq. False when not connected or the frame is invalid.
+ * `extra` = numeric keys the schema lacks (like `seq`), e.g. `epoch` on `snapshot`; they cannot override schema keys.
+ */
+export function send(frame: OutFrame, extra: Record<string, number> = {}): boolean {
   if (!ws || ws.readyState !== WebSocket.OPEN || !runId) return false;
   const seq = outSeq + 1;
   const msg = zExtMessage.safeParse({ ...frame, run_id: runId, seq });
   if (!msg.success) return false;
   outSeq = seq;
-  ws.send(JSON.stringify({ ...msg.data, seq }));
+  ws.send(JSON.stringify({ ...extra, ...msg.data, seq }));
   return true;
 }
 

@@ -1,0 +1,212 @@
+// B5.4 executor in the page (docs/04 §4, docs/03 swap-in). Runs one act from the service worker on the live
+// element of the snapshot the server acted on. Replies `{ok:true}` or `{ok:false, failure}`: never page text.
+// The real value (TYPE / SELECT) and file bytes (UPLOAD) are used once and dropped: taken out of the request
+// into a local variable at typing time, overwritten right after, never stored or logged (R2, docs/11 §2).
+import { zAct, zActOp } from "@orchesh/shared";
+import { z } from "zod";
+import { epoch, refs } from "./snapshot.ts";
+
+const OP = zActOp.enum;
+
+/** Executor failures (CONTRACT.md `result.failure`). Names match the resolver failure classes where one exists. */
+export const zExecFailure = z.enum([
+  "invalid_act", // request or act failed validation, or op not runnable here
+  "stale_target", // epoch is not the current snapshot's, or the element left the page
+  "occluded", // another element covers the target centre (modal, overlay)
+  "gate", // looks like a gate control (submit, pay, login...) or a password field: human only (R1)
+  "no_match", // element is not the right kind for the op, disabled, or the option is not there
+  "value_expired", // value older than its TTL (30 s max)
+  "file_unavailable", // UPLOAD without usable file bytes
+  "exec_error", // the page threw while acting
+  "no_page", // worker: no run tab or no content script reply
+  "snapshot_failed", // worker: act ran (or not) but no fresh snapshot could be taken
+]);
+export type ExecFailure = z.infer<typeof zExecFailure>;
+export type ExecReply = { ok: true } | { ok: false; failure: ExecFailure };
+
+/** Worker -> content script. `file.b64` because runtime messages are JSON (no ArrayBuffer). */
+export const zExecRequest = z.strictObject({
+  type: z.literal("do"),
+  act: zAct,
+  /** Snapshot epoch the server acted on. */
+  epoch: z.int().min(0).optional(),
+  value: z.string().max(4096).optional(),
+  /** Value expiry, ms since 1970 (worker receive time + value_ttl_ms, max 30 s). */
+  deadline: z.number().optional(),
+  file: z
+    .strictObject({
+      name: z.string().regex(/^[a-z0-9_]{1,60}\.[a-z]{2,4}$/),
+      mime: z.string().regex(/^[a-z]+\/[a-z0-9.+-]+$/),
+      b64: z.string().max(14_000_000),
+    })
+    .optional(),
+});
+export type ExecRequest = z.infer<typeof zExecRequest>;
+
+const OK: ExecReply = { ok: true };
+const fail = (failure: ExecFailure): ExecReply => ({ ok: false, failure });
+
+const TEXT_TYPES = new Set(["text", "email", "tel", "number", "search", "url", "date", "month", "time", "datetime-local"]);
+const BUTTON_TYPES = new Set(["submit", "button", "reset", "image"]);
+// Same words as the resolver's gate-label check (packages/resolver).
+// shortcut: minimal gate guard by label words only — upgrade: call the B5.5 gate detector (page/gates.ts) before every CLICK
+const GATE_TEXT = /\b(submit|pay|payment|e-?sign|otp|captcha|log ?in|sign ?in|aadhaar|dsc|evc)\b/i;
+
+/** Take the value out of the request (one owner: the caller's local), checking the TTL. */
+function takeValue(req: ExecRequest): { value: string } | { failure: ExecFailure } {
+  const value = req.value;
+  req.value = undefined;
+  if (value === undefined) return { failure: "invalid_act" };
+  if (req.deadline === undefined || Date.now() > req.deadline) return { failure: "value_expired" };
+  return { value };
+}
+
+function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void {
+  // The prototype setter, not `el.value =`: React/Angular wrap the instance setter and would miss the change.
+  const proto =
+    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
+    : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype
+    : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(el, value);
+}
+
+function fireChange(el: Element): void {
+  el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/** Covered = the hit point at the element centre is not the element, its descendant or one of its labels. */
+function isOccluded(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  if (r.width === 0 || r.height === 0 || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return true;
+  const root = el.getRootNode();
+  const hit = (root instanceof ShadowRoot ? root : document).elementFromPoint(x, y);
+  if (!hit) return true;
+  if (hit === el || el.contains(hit)) return false;
+  // Styled checkbox/radio: a visible label over an opacity:0 input (A-27).
+  const labels = el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? el.labels : null;
+  return !Array.from(labels ?? []).some((l) => l.contains(hit));
+}
+
+function looksLikeGate(el: Element): boolean {
+  // Only button text is read; a text input's value is user data and is never looked at.
+  const own = el instanceof HTMLInputElement ? (BUTTON_TYPES.has(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
+  return GATE_TEXT.test(`${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`);
+}
+
+function click(el: Element): ExecReply {
+  if (looksLikeGate(el)) return fail("gate");
+  if ((el as HTMLButtonElement).disabled) return fail("no_match");
+  const opts = { bubbles: true, cancelable: true, composed: true, view: window };
+  el.dispatchEvent(new PointerEvent("pointerdown", opts));
+  el.dispatchEvent(new MouseEvent("mousedown", opts));
+  if (el instanceof HTMLElement) el.focus();
+  el.dispatchEvent(new PointerEvent("pointerup", opts));
+  el.dispatchEvent(new MouseEvent("mouseup", opts));
+  if (el instanceof HTMLElement) el.click();
+  else el.dispatchEvent(new MouseEvent("click", opts));
+  return OK;
+}
+
+function type(el: Element, req: ExecRequest): ExecReply {
+  if (el instanceof HTMLInputElement && el.type === "password") return fail("gate");
+  if (!(el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type)))) return fail("no_match");
+  if (el.disabled || el.readOnly) return fail("no_match");
+  const v = takeValue(req);
+  if ("failure" in v) return fail(v.failure);
+  el.focus();
+  setNativeValue(el, v.value);
+  v.value = "";
+  fireChange(el);
+  el.blur(); // portals often validate on blur
+  return OK;
+}
+
+function select(el: Element, req: ExecRequest): ExecReply {
+  if (!(el instanceof HTMLSelectElement) || el.disabled) return fail("no_match");
+  const v = takeValue(req);
+  if ("failure" in v) return fail(v.failure);
+  let want = v.value.trim();
+  v.value = "";
+  // shortcut: native <select> only; ARIA comboboxes (custom dropdowns) return no_match — upgrade: open the listbox and click the matching role=option
+  const opt = Array.from(el.options).find((o) => o.value === want || o.label.trim() === want || o.text.trim() === want);
+  if (!opt || opt.disabled) {
+    want = "";
+    return fail("no_match");
+  }
+  want = "";
+  el.focus();
+  setNativeValue(el, opt.value);
+  fireChange(el);
+  el.blur();
+  return OK;
+}
+
+function upload(el: Element, req: ExecRequest): ExecReply {
+  if (!(el instanceof HTMLInputElement) || el.type !== "file" || el.disabled) return fail("no_match");
+  const file = req.file;
+  req.file = undefined;
+  if (!file) return fail("file_unavailable");
+  const bin = atob(file.b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  const dt = new DataTransfer();
+  dt.items.add(new File([bytes], file.name, { type: file.mime }));
+  el.files = dt.files;
+  fireChange(el);
+  return OK;
+}
+
+function exec(req: ExecRequest): ExecReply {
+  const { act } = req;
+  if (act.op === OP.SCROLL && act.target_id === undefined) {
+    window.scrollBy({ top: Math.round(innerHeight * 0.8), behavior: "instant" });
+    return OK;
+  }
+  if (act.target_id === undefined) return fail("invalid_act"); // WAIT runs in the worker; DONE/BLOCKED never reach the page
+  // Freshness: act only on refs of the snapshot the server saw.
+  if (req.epoch !== epoch) return fail("stale_target");
+  const el = refs[act.target_id];
+  if (!el?.isConnected) return fail("stale_target");
+  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  if (act.op === OP.SCROLL) return OK;
+  // Setting input.files needs no pointer, and file inputs are often hidden under a styled button.
+  if (act.op === OP.UPLOAD) return upload(el, req);
+  if (isOccluded(el)) return fail("occluded");
+  if (act.op === OP.CLICK) return click(el);
+  if (act.op === OP.TYPE) return type(el, req);
+  if (act.op === OP.SELECT) return select(el, req);
+  return fail("invalid_act");
+}
+
+/** Runtime message handler for `{type:"do"}` from the service worker. Other messages are ignored. */
+export function onExecuteMessage(
+  msg: unknown,
+  sender: chrome.runtime.MessageSender,
+  sendResponse: (r: ExecReply) => void,
+): boolean {
+  if (sender.id !== chrome.runtime.id || sender.tab) return false; // only our own service worker
+  if (typeof msg !== "object" || msg === null || (msg as { type?: unknown }).type !== "do") return false;
+  const parsed = zExecRequest.safeParse(msg);
+  // Drop the value and bytes from the incoming message: from here on only `req` holds them, until use.
+  delete (msg as { value?: unknown }).value;
+  delete (msg as { file?: unknown }).file;
+  if (!parsed.success) {
+    sendResponse(fail("invalid_act"));
+    return false;
+  }
+  const req = parsed.data;
+  let reply: ExecReply;
+  try {
+    reply = exec(req);
+  } catch {
+    reply = fail("exec_error"); // no error text: it could quote page content
+  } finally {
+    req.value = undefined;
+    req.file = undefined;
+  }
+  sendResponse(reply);
+  return false;
+}

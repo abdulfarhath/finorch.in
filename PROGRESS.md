@@ -39,7 +39,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [x] B5.1 MV3 scaffold: manifest (minimum permissions, allowlisted hosts from server), service worker, content script, side panel, build to `apps/extension/dist`
 - [x] B5.2 Pairing + WebSocket client, reconnect on worker wake, idle logout
 - [x] B5.3 Snapshotter in the page (uses `packages/snapshot`) + page signature + static-text reporting
-- [ ] B5.4 Executor: CLICK, TYPE, SELECT, UPLOAD (file from server), SCROLL, WAIT; occlusion + freshness check; drops values after typing
+- [x] B5.4 Executor: CLICK, TYPE, SELECT, UPLOAD (file from server), SCROLL, WAIT; occlusion + freshness check; drops values after typing
 - [ ] B5.5 Gate detector (login, captcha, OTP, Aadhaar, DSC, EVC, payment, submit) + side panel "Your turn" + Continue/Pause/Stop
 - [ ] B5.6 Evidence capture masked by field role at the 3 moments (docs/03 §5)
 - [ ] B5.7 Prepare + check mode: field sheet with Copy buttons, state ticks
