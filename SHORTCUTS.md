@@ -88,3 +88,6 @@ data-loss handling, accessibility.
 | 66 | B8.1 | apps/simulator/src/pages.ts | Uploads keep only the file name (urlencoded post) | Multipart parse with size/type checks | medium |
 | 67 | B8.1 | apps/simulator/src/server.ts | Sessions in memory, no TTL or cap | TTL + cap | low |
 | 68 | B8.1 | apps/simulator/src/server.ts | A TRN works only in the session that created it | Global TRN → application map | low |
+| 69 | B9.2 | infra/src/stack.ts | RDS single-AZ on t4g.small | `multiAz: true` + bigger class before real clients | medium |
+| 70 | B9.2 | infra/src/stack.ts | Service runs one task (docs/02 says two): the WebSocket map is per process (A-42) | LISTEN/NOTIFY for sendToRun/closeRun, then `desiredCount: 2` | medium |
+| 71 | B9.2 | infra/src/stack.ts | DB URL secrets built once at deploy, never rotated | Rotation Lambda rewriting the URL secret + role password together | low |

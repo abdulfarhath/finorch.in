@@ -5,3 +5,4 @@ dist/
 .env.local
 .data/
 next-env.d.ts
+infra/cdk.out/

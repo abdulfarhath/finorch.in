@@ -1,0 +1,18 @@
+# Never in the image: dependencies (installed fresh), build output, secrets, local data, VCS, owner docs.
+**/node_modules
+**/.next
+**/dist
+**/cdk.out
+**/*.tsbuildinfo
+.git
+.claude
+.data
+.env
+.env.*
+!.env.example
+docs
+reference
+# root-level docs only (Docker patterns are anchored at the context root); prompts/**/*.md stay
+/*.md
+Dockerfile
+.dockerignore

@@ -1,0 +1,8 @@
+{
+  "app": "npx tsx src/app.ts",
+  "context": {
+    "certificateArn": "",
+    "appUrl": "",
+    "extensionOrigin": ""
+  }
+}
