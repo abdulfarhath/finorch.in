@@ -32,3 +32,4 @@ data-loss handling, accessibility.
 | 10 | B2.5 | packages/resolver/src/index.ts | Keyword guard (`GATE_LABEL`) blocks CLICK on gate buttons | Use the B5.5 gate detector result in the snapshot | medium |
 | 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
 | 12 | B2.5 | packages/resolver/src/index.ts | AI turn input has no few-shots | Add `CacheStore.recent(pageSig, 3)` and pass `fewshots` (docs/06 §5) | low |
+| 13 | B3.5 | packages/db/src/audit.ts | `verifyAuditChain` loads the whole chain into memory | Page through by seq in batches | low |

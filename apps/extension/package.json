@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@orchesh/shared": "workspace:*",
-    "@orchesh/snapshot": "workspace:*"
+    "@orchesh/snapshot": "workspace:*",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/chrome": "0.3.7",

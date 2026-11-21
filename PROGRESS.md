@@ -25,7 +25,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [ ] B3.2 better-auth: sign-up, login, TOTP MFA, session idle timeout 30 min; request sets `app.user_id` for RLS
 - [ ] B3.3 Settings: API key add/test/remove (last 4 only), token limits, extension devices (revoke), rules list
 - [ ] B3.4 Clients: list, profile fields (vault-backed, masked by default), documents upload, consent record; run blocked without consent
-- [ ] B3.5 Audit log writer (seq + hash chain) used by all mutating routes
+- [x] B3.5 Audit log writer (seq + hash chain) used by all mutating routes
 
 ## B4 — Run engine (docs/02, docs/04, docs/06)
 - [ ] B4.1 Tasks + runs + run_steps + gate_events APIs; run state machine in Postgres (statuses from enums; resume at last confirmed step)
