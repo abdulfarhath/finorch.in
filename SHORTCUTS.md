@@ -96,3 +96,4 @@ data-loss handling, accessibility.
 | 74 | B6.2 | apps/web/src/lib/teach-check.ts | An unbound bind blocks the draft (record again); no "Which field is this?" picker | Picker that lets the user assign the bind | medium |
 | 75 | B6.2 | apps/web/src/lib/teach.ts | Checker failures are not sent back to the writer for a retry | One bounded writer retry with the checker problems | low |
 | 76 | B6.2 | apps/web/src/app/api/extension/teach/[sessionId]/trace/route.ts | Blob written before commit; a failed commit leaves an orphan trace blob | Job deletes trace blobs with no teach_sessions row | low |
+| 77 | B7.4 | apps/web/src/lib/review.ts | PII with a validator is decrypted twice (mask + check) | loadProfile returns the validator result | low |
