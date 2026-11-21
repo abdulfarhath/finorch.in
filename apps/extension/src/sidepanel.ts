@@ -1,8 +1,10 @@
-// Side panel. Pairing state (B5.2) and allowed sites; B5.5 adds steps, "Your turn", Continue/Pause/Stop in #run.
+// Side panel. Pairing state (B5.2), allowed sites, and "Your turn" with Continue / Pause / Stop (B5.5).
 // Reads the device state from chrome.storage.session (never shows the token); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, PAIR_PAGE } from "./config.ts";
+import { type GateKind, zGateKind } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
+import { type GateView, getGate } from "./gate-ui.ts";
 import { PAIR_CODE, type PanelMessage, type PanelReply, zPanelReply } from "./messages.ts";
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -23,6 +25,15 @@ const form = byId<HTMLFormElement>("pair-form");
 const labelInput = byId<HTMLInputElement>("pair-label");
 const codeInput = byId<HTMLInputElement>("pair-code");
 const runStatus = byId<HTMLParagraphElement>("run-status");
+const runHeading = byId<HTMLHeadingElement>("run-h");
+const turn = byId<HTMLElement>("your-turn");
+const turnHeading = byId<HTMLHeadingElement>("turn-h");
+const turnKind = byId<HTMLParagraphElement>("turn-kind");
+const turnText = byId<HTMLParagraphElement>("turn-text");
+const turnLive = byId<HTMLParagraphElement>("turn-live");
+const continueButton = byId<HTMLButtonElement>("turn-continue");
+const pauseButton = byId<HTMLButtonElement>("turn-pause");
+const stopButton = byId<HTMLButtonElement>("turn-stop");
 byId<HTMLAnchorElement>("app-link").href = APP_ORIGIN;
 
 type Tone = "ok" | "needs" | "error" | "dim";
@@ -104,6 +115,71 @@ function renderRun(s: Session): void {
   say("dim", "Connecting to the run…", runStatus);
 }
 
+// Plain, specific copy per gate kind (U6). Every kind is a human step (R1); amber = needs you.
+const G = zGateKind.enum;
+const GATE_COPY: Record<GateKind, { word: string; text: string }> = {
+  [G.LOGIN]: { word: "Log in", text: "Log in to the portal on the page. Type your user ID and password yourself." },
+  [G.CAPTCHA]: { word: "Captcha", text: "Type the characters shown in the captcha image." },
+  [G.OTP]: { word: "OTP", text: "Type the one-time password sent to the registered mobile or email." },
+  [G.AADHAAR]: { word: "Aadhaar", text: "Complete the Aadhaar authentication (OTP or e-Sign) on the page." },
+  [G.GSK]: { word: "GSK visit", text: "Book or attend the GST Suvidha Kendra biometric visit, then come back." },
+  [G.DSC]: { word: "DSC", text: "Plug in the DSC token and sign on the page." },
+  [G.EVC]: { word: "EVC", text: "Generate the EVC and type it on the page." },
+  [G.PAYMENT]: { word: "Payment", text: "Check the amount and make the payment on the page." },
+  [G.SUBMIT]: { word: "Final submit", text: "Check every field, then press Submit on the page yourself." },
+  [G.BLOCKED]: { word: "Blocked", text: "Orchesh could not do this step. Do it on the page, or stop the run." },
+  [G.MISSING_DATA]: { word: "Missing data", text: "A value is missing or not valid. Enter it on the page or add it to the client profile." },
+  [G.PORTAL_DOWN]: { word: "Portal down", text: "The portal is not responding. Wait until it works again, then press Continue." },
+};
+
+let shownGate: GateKind | undefined;
+
+function renderGate(g: GateView | undefined, s: Session): void {
+  if (!g || !s.runId) {
+    if (turn.contains(document.activeElement)) runHeading.focus();
+    turn.hidden = true;
+    shownGate = undefined;
+    return;
+  }
+  const copy = GATE_COPY[g.kind];
+  turnKind.replaceChildren(badge("needs", g.paused ? `${copy.word}: paused` : `${copy.word}: needs you`));
+  turnText.textContent = copy.text;
+  pauseButton.disabled = g.paused;
+  turn.hidden = false;
+  if (shownGate === g.kind) return;
+  shownGate = g.kind;
+  turnHeading.focus();
+  say("needs", `Your turn: ${copy.word}. ${copy.text}`, turnLive);
+}
+
+function setTurnBusy(busy: boolean): void {
+  for (const b of [continueButton, pauseButton, stopButton]) b.disabled = busy;
+}
+
+/** Sends a run control to the worker; the worker updates the gate key and the panel re-renders from it. */
+function control(msg: PanelMessage, pending: string, done: string, focus: HTMLElement): void {
+  setTurnBusy(true);
+  say("dim", pending, turnLive);
+  void ask(msg).then(async (reply) => {
+    setTurnBusy(false);
+    renderGate(await getGate(), await getSession());
+    if (!reply.ok) return say("error", "Could not reach Orchesh. Try again.", turnLive);
+    say("ok", done, turnLive);
+    focus.focus();
+  });
+}
+
+continueButton.addEventListener("click", () =>
+  control({ t: "continue" }, "Continuing…", "Sent. Orchesh goes on with the run.", runHeading),
+);
+pauseButton.addEventListener("click", () =>
+  control({ t: "pause" }, "Pausing…", "Paused. Press Continue when you are ready.", continueButton),
+);
+stopButton.addEventListener("click", () => {
+  if (!confirm("Stop this run? Orchesh will not do any more steps in it.")) return stopButton.focus();
+  control({ t: "stop" }, "Stopping…", "Run stopped.", runHeading);
+});
+
 const PAIR_ERROR: Record<Exclude<PanelReply, { ok: true }>["error"], string> = {
   bad_code: "That code did not work. A code works once and expires; get a new one from the pairing page.",
   rate_limited: "Too many tries. Wait a minute, then try again.",
@@ -158,9 +234,10 @@ document.addEventListener("pointerdown", activity);
 document.addEventListener("keydown", activity);
 
 chrome.storage.session.onChanged.addListener((changes) => {
-  void getSession().then((s) => {
+  void Promise.all([getSession(), getGate()]).then(([s, g]) => {
     renderDevice(s);
     renderRun(s);
+    renderGate(g, s);
     if (!changes.device) return;
     if (!s.device && changes.device.oldValue !== undefined) say("dim", "Not paired. Orchesh cannot run in this browser until you pair it again.", deviceStatus);
     void render();
@@ -168,9 +245,10 @@ chrome.storage.session.onChanged.addListener((changes) => {
 });
 chrome.permissions.onRemoved.addListener(() => void render());
 
-void getSession().then((s) => {
+void Promise.all([getSession(), getGate()]).then(([s, g]) => {
   renderDevice(s);
   renderRun(s);
+  renderGate(g, s);
   void render();
 });
 activity(); // opening the panel counts as activity and wakes the worker to reconnect a run

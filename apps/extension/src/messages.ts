@@ -10,7 +10,9 @@ export const zPanelMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("pair"), code: z.string().regex(PAIR_CODE), label: z.string().trim().min(1).max(60) }),
   z.strictObject({ t: z.literal("unpair") }),
   z.strictObject({ t: z.literal("activity") }), // panel opened or used: counts as user activity, reconnects a run
-  z.strictObject({ t: z.literal("continue") }), // user pressed Continue after a gate (button arrives in B5.5)
+  z.strictObject({ t: z.literal("continue") }), // user pressed Continue: gate done, the run goes on
+  z.strictObject({ t: z.literal("pause") }), // user pressed Pause: hold the run at this gate
+  z.strictObject({ t: z.literal("stop") }), // user pressed Stop (confirmed): end the run
 ]);
 export type PanelMessage = z.infer<typeof zPanelMessage>;
 

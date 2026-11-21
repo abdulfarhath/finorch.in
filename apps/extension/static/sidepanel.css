@@ -75,3 +75,7 @@ input {
 input[aria-invalid="true"] { border-color: var(--red); }
 form button { align-self: flex-start; margin-top: 4px; }
 button.secondary { background: transparent; border-color: var(--border-strong); }
+section.turn { border-color: var(--amber); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+button.danger { color: var(--red); border-color: var(--red); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }

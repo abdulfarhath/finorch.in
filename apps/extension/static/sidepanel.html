@@ -35,9 +35,21 @@
         </div>
         <p id="device-status" role="status"></p>
       </section>
+      <section id="your-turn" class="turn" aria-labelledby="turn-h" hidden>
+        <h2 id="turn-h" tabindex="-1">Your turn</h2>
+        <p id="turn-kind"></p>
+        <p id="turn-text"></p>
+        <p class="dim">Orchesh never does this step for you. Do it on the page, then press Continue.</p>
+        <div class="actions">
+          <button type="button" id="turn-continue">Continue</button>
+          <button type="button" id="turn-pause" class="secondary">Pause</button>
+          <button type="button" id="turn-stop" class="secondary danger">Stop run</button>
+        </div>
+      </section>
       <section id="run" aria-labelledby="run-h">
-        <h2 id="run-h">Run</h2>
+        <h2 id="run-h" tabindex="-1">Run</h2>
         <p id="run-status" role="status"></p>
+        <p id="turn-live" role="status"></p>
       </section>
       <section aria-labelledby="sites-h">
         <h2 id="sites-h" tabindex="-1">Allowed sites</h2>
