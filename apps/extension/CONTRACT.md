@@ -80,3 +80,16 @@ The server runs one act at a time: it sends one `do`, waits for its `result` (+ 
 
 `chrome.tabs.sendMessage(tabId, { type: "do", act, epoch?, value?, deadline? /* ms since 1970 */, file?: { name, mime, b64 } }, { frameId: 0 })`
 → `{ ok: true }` or `{ ok: false, failure }`. No page text in either direction. The page drops `value` and `file` from the message on receipt and from its copy right after use.
+
+## Pause and stop (B5.5)
+
+`ext-messages.schema.json` has no pause/stop frame, so the side panel uses HTTP (Bearer device token, no body):
+
+| Route | Server effect |
+|---|---|
+| `POST /api/extension/runs/:runId/pause` | Run status → `paused` (stays at its current step) |
+| `POST /api/extension/runs/:runId/stop` | Run status → `stopped`; server closes the socket with 1000 |
+
+Gates: the extension runs `detectGates` (`src/page/gates.ts`) on every fresh snapshot. On a hit it sends `{ t: "gate", gate }`
+and refuses every `do` with `result.failure = "gate"` until the user presses Continue (`{ t: "continue" }`).
+A server `gate` frame opens the same state.

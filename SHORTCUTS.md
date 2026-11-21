@@ -43,3 +43,5 @@ data-loss handling, accessibility.
 | 21 | B5.4 | apps/extension/src/page/execute.ts | SELECT handles native `<select>` only; ARIA comboboxes return `no_match` | Open the listbox, click the matching `role=option` | medium |
 | 22 | B5.4 | apps/extension/src/background.ts | Run tab = last-used allowlisted tab, kept in memory, re-picked after worker restart | App names the tab with the run, or the side panel pins it | medium |
 | 23 | B5.4 | apps/extension/src/background.ts | The WebSocket event's JSON string holds the value until garbage collection | Fetch the value as bytes over a one-shot HTTP route, zero the buffer after typing | low |
+| 24 | B5.5 | apps/extension/src/page/gates.ts | Gate detection is keyword rules on labels only | Per-site gate rules learned from Teach recordings (skill gates file) | medium |
+| 25 | B5.5 | packages/resolver/src/index.ts | The resolver has its own copy of the gate keywords (`GATE_LABEL`) | Switch it to `detectGates` | low |

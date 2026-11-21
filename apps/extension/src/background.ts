@@ -7,8 +7,14 @@ import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN } from "./config.ts";
 import { authFetch, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
 import { type PanelMessage, type PanelReply, zAppMessage, zPanelMessage } from "./messages.ts";
+import type { Snapshot } from "@orchesh/snapshot";
+import { clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
+import { detectGates } from "./page/gates.ts";
 import { type ServerFrame, ensureConnected, send, setFrameHandler, startRun, stop } from "./socket.ts";
+
+/** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
+let gateOpen = false;
 
 const TICK = "tick";
 
@@ -80,7 +86,25 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
     return { ok: true };
   }
   if (s.device) await setSession({ lastActivity: Date.now() });
-  if (msg.t === "continue") send({ t: "continue" });
+  if (msg.t === "continue") {
+    gateOpen = false;
+    send({ t: "continue" });
+    await clearGate();
+  }
+  // Pause / Stop have no frame in ext-messages.schema.json, so they go over HTTP (CONTRACT.md "Pause and stop").
+  if (msg.t === "pause") {
+    await pauseGate();
+    if (s.runId) await authFetch(`/api/extension/runs/${encodeURIComponent(s.runId)}/pause`, "POST");
+    return { ok: true };
+  }
+  if (msg.t === "stop") {
+    if (s.runId) await authFetch(`/api/extension/runs/${encodeURIComponent(s.runId)}/stop`, "POST");
+    gateOpen = false;
+    stop();
+    await chrome.storage.session.remove(["runId", "conn"]);
+    await clearGate();
+    return { ok: true };
+  }
   await wake();
   return { ok: true };
 }
@@ -100,6 +124,8 @@ chrome.storage.session.onChanged.addListener((changes) => {
   if (!changes.device || changes.device.newValue !== undefined) return;
   stop();
   allowlist = null;
+  gateOpen = false;
+  void clearGate();
   void chrome.alarms.clear(TICK);
 });
 
@@ -259,7 +285,8 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   const act = zAct.safeParse(frame.act);
   const tabId = await findRunTab();
   let failure: ExecFailure | undefined;
-  if (!act.success || !x) failure = "invalid_act";
+  if (gateOpen || (await getGate()) !== undefined) failure = "gate"; // R1 (storage.session survives worker sleep): nothing runs while a gate is open; the human acts, then Continue
+  else if (!act.success || !x) failure = "invalid_act";
   else if (tabId === undefined) failure = "no_page";
   else failure = await perform(tabId, frame.run_id, act.data, x, deadline);
   if (x) x.value = undefined;
@@ -270,11 +297,24 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   }
   send(failure ? { t: "result", ok: false, failure } : { t: "result", ok: true });
   send({ t: "snapshot", snapshot: snap.snapshot }, { epoch: snap.epoch });
+  // B5.5: a gate on the fresh page hands control to the human (R1). The snapshot comes from our own content script.
+  const gate = detectGates(snap.snapshot as unknown as Snapshot)[0];
+  if (gate && !gateOpen) {
+    gateOpen = true;
+    send({ t: "gate", gate: gate.kind });
+    await onGate(gate.kind);
+  }
 }
+
 
 let doQueue: Promise<void> = Promise.resolve();
 setFrameHandler((msg, raw) => {
-  if (msg.t !== "do") return; // `gate` frames: B5.5 side panel view
+  if (msg.t === "gate") {
+    gateOpen = true;
+    void onGate(msg.gate);
+    return;
+  }
+  if (msg.t !== "do") return;
   const deadline = Date.now() + Math.min(msg.value_ttl_ms ?? VALUE_TTL_MS, VALUE_TTL_MS); // by receive time: the frame has no issued time
   const extra = zDoExtra.safeParse(raw);
   delete raw.value; // the parsed copy in `extra` is now the only holder
