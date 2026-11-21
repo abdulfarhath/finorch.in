@@ -5,7 +5,7 @@ The build loop ticks one box at a time, top to bottom. "Built" = code exists, wi
 
 ## B0 — Repo
 - [x] B0.1 pnpm monorepo: `apps/web`, `apps/extension`, `apps/simulator`, `packages/shared|db|vault|ai-proxy|snapshot|resolver`, `infra/`; TS strict; ESLint; root scripts `dev`, `build`, `typecheck`, `lint`, `gen:enums`, `sim`, `evals`, `db:migrate`, `db:seed`
-- [ ] B0.2 `docker-compose.yml` (Postgres) + `.env.example` + `packages/shared/src/canary.ts` (fake PAN/GSTIN/Aadhaar/mobile/email marked CANARY)
+- [x] B0.2 `docker-compose.yml` (Postgres) + `.env.example` + `packages/shared/src/canary.ts` (fake PAN/GSTIN/Aadhaar/mobile/email marked CANARY)
 - [ ] B0.3 `gen:enums`: `enums.ts` → Drizzle pg enums + zod enums
 
 ## B1 — Database (docs/10)
