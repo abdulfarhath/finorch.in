@@ -6,7 +6,7 @@ Updated: 2026-11-21 (after testing round 3)
 
 | Item | State |
 |---|---|
-| Branch | `round3-wip`, one WIP commit on top of `master`, plus fixes not yet committed. Local only (never pushed) |
+| Branch | `master`, round 3 merged (`round3-wip` kept as a pointer). Local only (never pushed) |
 | Build | All 49 `PROGRESS.md` items (B0.1–B9.4) built. Testing rounds 1–3 fixed defects and closed gaps on top |
 | Runs on this laptop | Yes: Postgres (port 5433), app (port 3100), simulator (port 4000), extension loaded in Chrome |
 | Database | Migrations 0000–0007 applied to the dev database |
