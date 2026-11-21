@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import next from "next";
 import { WebSocketServer } from "ws";
 import { startGateway } from "./src/lib/ws/gateway.ts";
+import "./src/lib/engine/loop.ts"; // B4.3: registers the run handler on the gateway at boot
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.PORT ?? 3000);

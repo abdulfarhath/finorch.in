@@ -74,3 +74,8 @@ data-loss handling, accessibility.
 | 52 | B6.4 | packages/db/src/autonomy.ts | Per-run autonomy markers found by LIKE on audit_log.target | `run_id` column on audit_log or a skill_autonomy_events table | low |
 | 53 | B4.5 | apps/web/src/app/api/extension/runs/[runId]/evidence/route.ts | Blob written before commit; a failed commit leaves an orphan blob | Job deletes blobs under `u/<userId>/r/` with no evidence row | low |
 | 54 | B4.5 | packages/db/src/deadlines.ts | Deadline idempotency is in code (run row lock + check), no unique index on (run_id, kind) | Add `unique(run_id, kind)` in a migration | low |
+| 55 | B4.3 | apps/web/src/lib/engine/loop.ts | Per-run loop state in process memory (incl. pauses already taken; a restart may ask again) | Persist loop state in runs / a run_state table | medium |
+| 56 | B4.3 | apps/web/src/lib/engine/loop.ts | A lost reply re-syncs by closing the socket with 4001 so the extension reconnects | Explicit resync frame | low |
+| 57 | B4.3 | apps/web/src/lib/engine/loop.ts | No few-shots in the resolver prompt | Recent cache hits per page_sig as few-shots (docs/06 §5) | low |
+| 58 | B4.3 | apps/web/src/lib/engine/pages.ts | Client counts per candidate static hash live in memory (lost on restart) | Store counts in a table | medium |
+| 59 | B4.3 | apps/web/src/lib/engine/pages.ts | Static set updated by read-merge-write of the jsonb column | Atomic jsonb update in SQL | low |
