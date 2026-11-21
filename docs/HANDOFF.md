@@ -43,21 +43,22 @@ and `.../scratchpad/pw/`. The e2e suite in the repo replaces most of them.
 Last commit: `773428f` (real-browser test fixes). Everything before it is done and verified:
 all 49 build items, round 1–2 gap work, a 6-flow real-browser test that passed (see `docs/e2e-log.txt`).
 
-**Round 3 was in flight — four agents, uncommitted work in the tree (`git status`):**
+**Round 3 was stopped mid-work at the account switch.** Account deletion is done and committed on `main`.
+The other three areas are committed **unverified** on branch `round3-wip` (one WIP commit on top of `main`).
+`pnpm typecheck` passed on that tree; lint, evals, sigs, migration 0007 and the e2e were NOT run on it.
 
-| Work | Files | State at handoff |
+| Area | Files on `round3-wip` | Last known state (from the stopped agents) |
 |---|---|---|
-| Account deletion keeps evidence + audit for their retention (tombstone user) | `apps/web/src/lib/account.ts`, `settings/security/DeleteAccount.tsx`, `lib/jobs/retention.ts` | **Done and tested**, not committed. A-66 already updated |
-| Engine: drift run stays paused with "skill needs repair"; steps ordered by recipe position; no pause on pages with nothing to fill; receipt keeps ARN readable (send the next page's static set after Continue); durable run state — used JWT `jti`s, loop state, static-hash counts in DB (SHORTCUTS 49, 50, 55, 58) | `apps/web/src/lib/engine/**`, `lib/ws/**`, `packages/db/src/{runs,autonomy,schema,index}.ts`, `packages/db/migrations/0007_durable_run_state.sql` + meta | **In progress** |
-| Extension: Teach section in side panel (Stop reachable); receipt captured only on the result page, evidence step ids not lagging; panel "fields filled" copy and tick matching reuse the resolver's T2 match; ARIA comboboxes (row 21); iframes (row 15) | `apps/extension/**`, `packages/snapshot/**` | **In progress** |
-| Seed skill: promoters 2+ (row 82), per-person binds (83), profile fields for every required field (84), DSC/EVC `when` (85), Aadhaar + GSK gate pages in simulator and recipe (86); `packages/db/src/reseed-skill.ts` writes a NEW skill version for a user (dev only) | `packages/db/seed/**`, `packages/db/src/{seed,deadlines,reseed-skill}.ts`, `packages/shared/src/{canary,client-fields,skill-files}.ts`, `apps/simulator/**`, maybe `apps/web/src/app/(app)/clients/**` | **In progress** |
+| Engine: drift run stays paused with "skill needs repair"; steps in recipe order; no pause on empty pages; readable receipt (next page's static set after Continue); durable run state — used JWT `jti`s, loop state, static-hash counts in DB (SHORTCUTS 49, 50, 55, 58) | `apps/web/src/lib/engine/{loop,pages}.ts`, `lib/ws/{gateway,jwt}.ts`, `packages/db/src/{runs,schema,index}.ts`, `packages/db/migrations/0007_durable_run_state.sql` + `meta/0007_snapshot.json` + `_journal.json`, `apps/web/src/app/(app)/runs/[id]/page.tsx` | Was testing on a private engine: "autofill path ends in the repair pause and stays paused across two Resumes". Migration 0007 not yet applied to the dev DB (check `drizzle.__drizzle_migrations`). Restart + receipt + jti-after-restart tests not confirmed |
+| Extension: Teach section in the side panel (new `src/teach-ui.ts`); receipt only on the result page; panel copy / tick matching; ARIA comboboxes (row 21); iframes (row 15) | `apps/extension/src/{background,gate-ui,messages,sidepanel,teach-ui}.ts`, `src/page/{execute,recorder,snapshot}.ts`, `static/sidepanel.html`, `apps/extension/package.json`, `packages/snapshot/src/{core,dom}.ts` | Last note: "granted at install now, so remove the Allow-click step" — **check** it did not widen host permissions in the manifest beyond allowlisted sites (docs/11 T8); `static/manifest.json` showed no diff at the stop. Page signatures must still match (`sigs`) |
+| Seed skill: promoters 2+, per-person binds, profile fields for every required field, DSC/EVC `when`, Aadhaar + GSK gate pages | `packages/db/seed/reg01/*`, `packages/db/src/{seed,reseed-skill}.ts`, `packages/db/package.json`, `packages/shared/src/{canary,client-fields,schemas,skill-files,index}.ts`, `apps/web/src/lib/clients.ts`, `apps/simulator/src/{clients,pages,server,sigs,autofill}.ts`, `apps/simulator/src/e2e/{lib,run}.ts`, `apps/simulator/package.json`, `pnpm-lock.yaml` | Was at its final gates (typecheck, lint, evals, sigs, autofill run on a simulator copy :4010, now stopped). Not run: reseed for e2e-user2 |
 
-If the agents did not finish: read `git diff` per area, finish or revert that area, then
-`pnpm typecheck && pnpm lint && pnpm evals` and the sigs check. Delete stray `apps/simulator/.q.mjs` if still there.
+Start: `git checkout round3-wip`, then `pnpm install`, `pnpm lint`, `pnpm evals`, start a simulator copy and run
+`sigs`, `pnpm db:migrate`, restart app + simulator, run the e2e. Fix per area, then merge into `main`.
 
 ## Next steps, in order
 
-1. Finish / verify the three in-progress areas above. Run `pnpm db:migrate` (0007), restart app + simulator,
+1. Finish / verify the three areas on `round3-wip` above, then merge into `main`. Run `pnpm db:migrate` (0007), restart app + simulator,
    rebuild the extension (tell the owner to reload it).
 2. Merge ledgers: close SHORTCUTS 15, 21, 49, 50, 55, 58, 82–86 as done; add DECISIONS rows for the engine state,
    extension panel/iframes/combobox, seed skill. Recount rows vs comments.
