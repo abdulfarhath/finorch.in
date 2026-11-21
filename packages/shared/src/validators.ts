@@ -1,0 +1,24 @@
+/** Format validators for Indian identifiers. Shape checks only; no lookups. */
+import { z } from "zod";
+
+const B36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/** GSTIN check character: mod-36 over the first 14 chars, weights 1,2,1,2,... */
+export function gstinCheckChar(first14: string): string {
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const p = B36.indexOf(first14[i]!) * (i % 2 === 0 ? 1 : 2);
+    sum += Math.floor(p / 36) + (p % 36);
+  }
+  return B36[(36 - (sum % 36)) % 36]!;
+}
+
+export const zPan = z.string().regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, "invalid PAN");
+export const zGstin = z
+  .string()
+  .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "invalid GSTIN")
+  .refine((g) => gstinCheckChar(g.slice(0, 14)) === g[14], "GSTIN checksum mismatch");
+export const zIfsc = z.string().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "invalid IFSC");
+export const zPin = z.string().regex(/^[1-9][0-9]{5}$/, "invalid PIN");
+export const zMobile = z.string().regex(/^[6-9][0-9]{9}$/, "invalid mobile");
+export const zEmail = z.email("invalid email");

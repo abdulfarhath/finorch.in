@@ -14,7 +14,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [x] B1.3 Seed: 1 demo user, 4 agents + sub-agents (docs/01), 5 synthetic clients with canary values, GST domain rule = `human`
 
 ## B2 — Core packages
-- [ ] B2.1 `shared`: zod schemas for cards, recipe, act, legality, summary, extension messages (mirror `prompts/schemas`), validators (PAN, GSTIN checksum, IFSC, PIN, mobile, email)
+- [x] B2.1 `shared`: zod schemas for cards, recipe, act, legality, summary, extension messages (mirror `prompts/schemas`), validators (PAN, GSTIN checksum, IFSC, PIN, mobile, email)
 - [x] B2.2 `vault`: `KeyProvider` (local AES-GCM, AWS KMS), envelope encrypt/decrypt, decrypt-one-field, `BlobStore` (local, S3)
 - [ ] B2.3 `ai-proxy`: Anthropic client with user key, prompt loader + variable injection, prompt caching order, tool-use output validation, caps (turns, run tokens, month tokens), PII regex + canary scan (fail closed), `ai_usage` row per call, retry/backoff
 - [ ] B2.4 `snapshot`: value-blind snapshotter, element ids, states, static-text rule, page signature (docs/03)
