@@ -1,0 +1,163 @@
+{
+  "updated": "2026-11-21 13:05",
+  "sections": [
+    {
+      "title": "Build (code written)",
+      "items": [
+        {
+          "label": "B0 Repo",
+          "state": "done"
+        },
+        {
+          "label": "B1 Database",
+          "state": "done"
+        },
+        {
+          "label": "B2 Core packages",
+          "state": "done"
+        },
+        {
+          "label": "B3 Web base + auth",
+          "state": "done"
+        },
+        {
+          "label": "B4 Run engine",
+          "state": "done"
+        },
+        {
+          "label": "B5 Extension",
+          "state": "done"
+        },
+        {
+          "label": "B6 Skills + Teach",
+          "state": "done"
+        },
+        {
+          "label": "B7 Orchestrator + pages",
+          "state": "done"
+        },
+        {
+          "label": "B8 Simulator + evals",
+          "state": "done"
+        },
+        {
+          "label": "B9 Jobs, CDK, README",
+          "state": "done"
+        }
+      ]
+    },
+    {
+      "title": "First run (does it work)",
+      "items": [
+        {
+          "label": "Postgres + migrate",
+          "state": "done",
+          "note": "port 5433"
+        },
+        {
+          "label": "Seed demo data",
+          "state": "done"
+        },
+        {
+          "label": "Extension build",
+          "state": "done"
+        },
+        {
+          "label": "Simulator starts",
+          "state": "done",
+          "note": ":4000"
+        },
+        {
+          "label": "App boots",
+          "state": "done",
+          "note": ":3100, 1 crash fixed"
+        },
+        {
+          "label": "Login",
+          "state": "done"
+        },
+        {
+          "label": "All pages load",
+          "state": "done",
+          "note": "20 routes, 200"
+        },
+        {
+          "label": "WebSocket refuses unknown origin",
+          "state": "done",
+          "note": "403"
+        },
+        {
+          "label": "Chat + AI call",
+          "state": "todo",
+          "note": "needs API key"
+        },
+        {
+          "label": "Extension pair + WebSocket",
+          "state": "todo",
+          "note": "needs Chrome"
+        },
+        {
+          "label": "Run on simulator",
+          "state": "todo"
+        },
+        {
+          "label": "Teach on simulator",
+          "state": "todo"
+        },
+        {
+          "label": "Evals dry run",
+          "state": "done",
+          "note": "8 of 8 pass"
+        }
+      ]
+    },
+    {
+      "title": "Top risks",
+      "items": [
+        {
+          "label": "1 Value reaches AI",
+          "state": "todo"
+        },
+        {
+          "label": "2 Gate not blocked",
+          "state": "todo"
+        },
+        {
+          "label": "3 App does not start",
+          "state": "done",
+          "note": "fixed"
+        },
+        {
+          "label": "4 Auth on jobs pool",
+          "state": "todo"
+        },
+        {
+          "label": "5 Second drizzle copy",
+          "state": "done",
+          "note": "queries work across both copies"
+        },
+        {
+          "label": "6 Evidence capture",
+          "state": "todo"
+        },
+        {
+          "label": "7 In-memory state",
+          "state": "todo"
+        },
+        {
+          "label": "8 Seed page signatures",
+          "state": "todo"
+        },
+        {
+          "label": "9 RLS on live DB",
+          "state": "done",
+          "note": "34 tables forced; app role sees 0 rows with no user"
+        },
+        {
+          "label": "10 Retention + audit chain",
+          "state": "todo"
+        }
+      ]
+    }
+  ]
+}

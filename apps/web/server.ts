@@ -6,6 +6,7 @@
  * that never listens, and non-/ws upgrades are re-emitted on it, so Next never sees `/ws` (its proxy matcher
  * would answer that request and end the socket).
  */
+import "./als-global.ts";
 import { createServer } from "node:http";
 import next from "next";
 import { WebSocketServer } from "ws";
