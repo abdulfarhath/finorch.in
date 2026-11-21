@@ -25,3 +25,5 @@ data-loss handling, accessibility.
 | 3 | B2.3 | packages/ai-proxy/src/call.ts | Extended thinking off for recipe-writer and legality (API forbids it with a forced tool) | Thinking + tool_choice auto, reject answers without the tool call | medium |
 | 4 | B2.3 | packages/ai-proxy/src/prompts.ts | Tool input_schema is a flattened copy of the JSON schema (top-level allOf/oneOf removed); zod still checks the exact shape | Send the exact schema once the API accepts top-level combinators | low |
 | 5 | B2.3 | packages/ai-proxy/src/call.ts | ai_usage rows are written in the caller's tx; a rollback on AiError loses them (R14, caps) | Write usage on its own connection | medium |
+| 6 | B5.1 | apps/extension/src/allowlist.ts | Allowlist response checked by hand, not zod | Add zExtensionAllowlist to @orchesh/shared; parse it here and in the route | low |
+| 7 | B5.1 | apps/extension/src/allowlist.ts | Allowlist fetch authenticates with the app session cookie | B5.2 sends the paired extension token instead | medium |

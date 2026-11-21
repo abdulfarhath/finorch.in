@@ -1,0 +1,62 @@
+/* Dark tokens from docs/09 §8. */
+:root {
+  --bg: #000000;
+  --surface: #0d0d0f;
+  --surface-2: #18181b;
+  --border: #27272a;
+  --border-strong: #3f3f46;
+  --text: #fafafa;
+  --text-dim: #a1a1aa;
+  --purple-bright: #7c3aed;
+  --purple-light: #a78bfa;
+  --green: #00b8a3;
+  --amber: #ffb800;
+  --red: #ff375f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 16px;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 Geist, system-ui, sans-serif;
+}
+header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 14px; margin: 0 0 8px; }
+section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+p { margin: 0 0 8px; }
+.dim { color: var(--text-dim); }
+a { color: var(--purple-light); }
+ul { list-style: none; margin: 0; padding: 0; }
+li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.host { flex: 1; overflow-wrap: anywhere; }
+.badge { white-space: nowrap; }
+.badge.ok { color: var(--green); }
+.badge.needs { color: var(--amber); }
+.badge.error { color: var(--red); }
+.badge.dim { color: var(--text-dim); }
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--purple-bright);
+  border: 1px solid var(--purple-bright);
+  border-radius: 8px;
+  padding: 4px 12px;
+  min-height: 32px;
+  cursor: pointer;
+}
+:focus-visible { outline: 2px solid var(--purple-bright); outline-offset: 2px; }

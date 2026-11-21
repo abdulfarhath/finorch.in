@@ -36,7 +36,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 - [ ] B4.6 Government-portal switch (R11): `ORCHESH_GOV_AUTOMATION` off → Prepare + check only on `*.gov.in` / `*.nic.in`
 
 ## B5 — Extension (docs/02 §1, docs/11 §2)
-- [ ] B5.1 MV3 scaffold: manifest (minimum permissions, allowlisted hosts from server), service worker, content script, side panel, build to `apps/extension/dist`
+- [x] B5.1 MV3 scaffold: manifest (minimum permissions, allowlisted hosts from server), service worker, content script, side panel, build to `apps/extension/dist`
 - [ ] B5.2 Pairing + WebSocket client, reconnect on worker wake, idle logout
 - [ ] B5.3 Snapshotter in the page (uses `packages/snapshot`) + page signature + static-text reporting
 - [ ] B5.4 Executor: CLICK, TYPE, SELECT, UPLOAD (file from server), SCROLL, WAIT; occlusion + freshness check; drops values after typing

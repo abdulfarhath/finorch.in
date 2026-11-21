@@ -3,8 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
   "scripts": {
+    "build": "node build.mjs",
     "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@orchesh/shared": "workspace:*",
+    "@orchesh/snapshot": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.7",
+    "esbuild": "0.28.2"
   }
 }

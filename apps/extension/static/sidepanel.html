@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orchesh</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+    <script src="sidepanel.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <h1>Orchesh</h1>
+      <a id="app-link" target="_blank" rel="noopener noreferrer">Open app</a>
+    </header>
+    <main>
+      <section id="run" aria-labelledby="run-h">
+        <h2 id="run-h">Run</h2>
+        <p class="dim">No run in progress. Start a task in the Orchesh app.</p>
+      </section>
+      <section aria-labelledby="sites-h">
+        <h2 id="sites-h" tabindex="-1">Allowed sites</h2>
+        <p class="dim">Orchesh works only on these sites, and only after you allow each one.</p>
+        <p id="status" role="status"></p>
+        <ul id="hosts"></ul>
+      </section>
+    </main>
+  </body>
+</html>

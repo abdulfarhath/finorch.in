@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Orchesh",
+  "version": "0.1.0",
+  "description": "Runs approved Orchesh skills in your own browser. A human does every gate.",
+  "minimum_chrome_version": "116",
+  "action": { "default_title": "Open Orchesh" },
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "permissions": ["sidePanel", "scripting", "storage"],
+  "host_permissions": ["__APP_ORIGIN__/*"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src __APP_ORIGIN__ __APP_WS_ORIGIN__; object-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}
