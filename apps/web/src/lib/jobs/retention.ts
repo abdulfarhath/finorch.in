@@ -13,6 +13,10 @@
  *     skill files) go to `blob_deletes` in that transaction, and the blobs are deleted after it commits.
  *     A key stays in `blob_deletes` until its delete succeeds, so a failed delete is retried on the next run;
  *   - one audit row per user and table per batch, with counts only;
+ *   - deleted accounts (lib/account.ts, A-66): a `users` row with `delete_after` set is a tombstone whose kept rows
+ *     (evidence, audit, run logs, AI usage) wait for their own date. Its batches write no audit row (that would
+ *     add a new 8-year row to a chain that is being emptied; the log line has the counts). When no audit row of
+ *     the user is left its anchor goes, and when no row at all points to it the tombstone goes;
  *   - last, blobs older than a day that no row points to (blob written, row insert rolled back) are deleted.
  * Runs on the jobs pool (BYPASSRLS, A-16).
  */
@@ -22,12 +26,12 @@ import { blobStoreFromEnv, type BlobStore } from "@orchesh/vault";
 const BATCH = 1000;
 /** Per table per run; the rest waits for the next run. */
 const MAX_BATCHES = 50;
-/** Account deletion is its own flow (all of a user's rows at once), not a retention date. */
+/** Users are deleted only as tombstones of deleted accounts, after every other table (deleteTombstones). */
 const SKIP = new Set(["users"]);
 /** A hold on a row of these tables also holds every row below it. Both tables have `user_id`. */
 const HOLD_ROOTS = ["clients", "runs"];
 /** SQL (over the deleted row) for the blob key a row points to. Keys: documents/consents `u/<user>/c/…`, evidence `u/<user>/r/…`. */
-const BLOB_KEY: Record<string, string> = {
+export const BLOB_KEY: Record<string, string> = { // also lib/account.ts: blobs of kept rows stay
   documents: "s3_key",
   consents: "s3_key",
   evidence: "s3_key",
@@ -166,10 +170,24 @@ async function sweepOrphans(db: Db, blobs: BlobStore) {
   return swept;
 }
 
+/**
+ * Deleted accounts: the anchor of a chain with no rows left, then each tombstone that nothing points to any more
+ * (generic delete over every foreign key to users). Live users have no `delete_after`, so they never match.
+ */
+async function deleteTombstones(db: Db, fks: Fk[]) {
+  await db.execute(sql`delete from audit_anchors a using users u
+    where u.id = a.user_id and u.delete_after is not null
+      and not exists (select 1 from audit_log l where l.user_id = a.user_id)`);
+  const { rows } = await db.execute<Deleted>(deleteSql({ name: "users", owned: false }, fks));
+  return rows.length;
+}
+
 export async function retentionJob(db: Db): Promise<string> {
   const { tables, fks } = await catalog(db);
   const blobs = blobStoreFromEnv();
   const totals: string[] = [];
+  const { rows: gone } = await db.execute<{ id: string }>(sql`select id::text as id from users where delete_after is not null`);
+  const tombstones = new Set(gone.map((u) => u.id));
   for (const name of order(tables.map((t) => t.name), fks)) {
     const t = tables.find((x) => x.name === name)!;
     const stmt = deleteSql(t, fks);
@@ -190,6 +208,7 @@ export async function retentionJob(db: Db): Promise<string> {
           const keys = [...new Set(rows.flatMap((r) => (r.blob ? [r.blob] : [])))];
           if (keys.length) await tx.insert(blobDeletes).values(keys.map((key) => ({ key }))).onConflictDoNothing();
           for (const [userId, count] of perUser) {
+            if (tombstones.has(userId)) continue;
             await audit(tx, { userId, actor: "system", action: "retention.delete", target: name, detail: `${count} rows` });
           }
           return rows.length;
@@ -202,6 +221,13 @@ export async function retentionJob(db: Db): Promise<string> {
       console.error(`jobs: retention ${name} stopped: ${e instanceof Error ? e.name : "error"}`);
     }
     if (total) totals.push(`${name} ${total}`);
+  }
+  if (tombstones.size) {
+    const n = await deleteTombstones(db, fks).catch((e: unknown) => {
+      console.error(`jobs: retention users stopped: ${e instanceof Error ? e.name : "error"}`);
+      return 0;
+    });
+    if (n) totals.push(`users ${n} (deleted accounts)`);
   }
   // After the commits: a blob is never deleted for a row that still exists. Also retries earlier failures.
   const failedBlobs = await drainBlobDeletes(db, blobs);
