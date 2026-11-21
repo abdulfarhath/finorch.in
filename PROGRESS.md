@@ -10,7 +10,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 
 ## B1 — Database (docs/10)
 - [x] B1.1 Drizzle schema for every table in docs/10 §2 with the common columns
-- [ ] B1.2 Migrations incl. RLS (enable + force + policy per table), `audit_log.seq`, vault access function
+- [x] B1.2 Migrations incl. RLS (enable + force + policy per table), `audit_log.seq`, vault access function
 - [ ] B1.3 Seed: 1 demo user, 4 agents + sub-agents (docs/01), 5 synthetic clients with canary values, GST domain rule = `human`
 
 ## B2 — Core packages
