@@ -54,7 +54,7 @@ The build ticks one box at a time, top to bottom. "Built" = code exists, wired i
 ## B7 — Orchestrator and pages (docs/09)
 - [x] B7.1 Orchestrator chat: keyword/example routing first, then orchestrator prompt; renders cards from JSON; facts from DB
 - [x] B7.2 Cards: `your_turn`, `field_review`, `missing_data`, `result`, `error`, `rule_confirm`, `agent_suggest`, `text`
-- [ ] B7.3 Queue page (tabs, table, keyboard shortcuts) + Task detail
+- [x] B7.3 Queue page (tabs, table, keyboard shortcuts) + Task detail
 - [x] B7.4 Review screen: field, value (masked, show on demand), source, check, changed
 - [ ] B7.5 Agents + Sub-agent/Skill pages (steps, binds, gates, versions with diff, autonomy)
 - [x] B7.6 Usage page from `ai_usage` (per run, sub-agent, day; first run vs replay)

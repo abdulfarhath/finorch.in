@@ -97,3 +97,6 @@ data-loss handling, accessibility.
 | 75 | B6.2 | apps/web/src/lib/teach.ts | Checker failures are not sent back to the writer for a retry | One bounded writer retry with the checker problems | low |
 | 76 | B6.2 | apps/web/src/app/api/extension/teach/[sessionId]/trace/route.ts | Blob written before commit; a failed commit leaves an orphan trace blob | Job deletes trace blobs with no teach_sessions row | low |
 | 77 | B7.4 | apps/web/src/lib/review.ts | PII with a validator is decrypted twice (mask + check) | loadProfile returns the validator result | low |
+| 78 | B7.3 | apps/web/src/lib/queue.ts | No paging; all tasks read at once | Cursor paging | low |
+| 79 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `RUN_STATUS` copies the map in usage/page.tsx; `GATE_WORD` copies YourTurnCard's words | One shared status/gate word module | low |
+| 80 | B7.3 | apps/web/src/app/(app)/runs/[id]/RunControls.tsx | Live run page refreshes from the DB every 5 s | Push status from `runStatusChanged` | medium |
