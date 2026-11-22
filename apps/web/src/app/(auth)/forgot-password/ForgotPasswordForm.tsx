@@ -3,8 +3,8 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { z } from "zod";
-import { Button } from "@/components/ui/button";
-import { Field, FormMessage, fieldErrors } from "@/components/ui/field";
+import { AUTH_TERMS } from "@orchesh/shared";
+import { Button, Field, FormMessage, fieldErrors } from "../ui";
 import { authClient, authErrorText } from "@/lib/auth-client";
 
 const forgot = z.object({ email: z.email("Enter a valid email address.") });
@@ -32,12 +32,12 @@ export function ForgotPasswordForm() {
   if (sentTo) {
     return (
       <div className="flex flex-col gap-3">
-        <h1 className="text-xl font-semibold">Check your email</h1>
-        <p role="status" className="text-sm text-text-dim">
-          If an account exists for <span className="text-text">{sentTo}</span>, we sent a link to set a new password.
+        <h1>Check your email</h1>
+        <p role="status" className="small muted">
+          If an account exists for <span className="auth-strong">{sentTo}</span>, we sent a link to set a new password.
           The link works for 1 hour. In local development the link is printed in the server log.
         </p>
-        <Link href="/login" className="text-sm text-purple-light underline underline-offset-2">
+        <Link href="/login" className="small link">
           Back to log in
         </Link>
       </div>
@@ -47,15 +47,15 @@ export function ForgotPasswordForm() {
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
       <div>
-        <h1 className="text-xl font-semibold">Forgot your password?</h1>
-        <p className="mt-1 text-sm text-text-dim">Enter your email. We send a link to set a new password.</p>
+        <h1>{AUTH_TERMS.forgot}</h1>
+        <p className="small muted auth-sub">Enter your email. We send a link to set a new password.</p>
       </div>
       <FormMessage error={formError} />
       <Field id="email" label="Email" type="email" autoComplete="email" autoFocus required error={errors.email} />
       <Button type="submit" variant="primary" disabled={pending}>
         {pending ? "Sending…" : "Send reset link"}
       </Button>
-      <Link href="/login" className="text-sm text-purple-light underline underline-offset-2">
+      <Link href="/login" className="small link">
         Back to log in
       </Link>
     </form>

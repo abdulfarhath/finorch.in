@@ -12,5 +12,10 @@
 .mark.sand { background: oklch(76% 0.08 80); }
 .mark.cyan { background: oklch(76% 0.08 215); }
 .officers .officer .btn { text-decoration: none; }
+/* sign in (FX8.6) */
+.auth.auth-shell { min-height: 100dvh; }
+.auth-form .auth-sub { margin-top: var(--space-2xs); }
+.auth-form .auth-strong { color: var(--color-ink); }
+.auth-form .auth-input[aria-invalid="true"] { border-color: var(--color-error); }
 @media (max-width: 80rem) { .shell .shell-aside { position: static; height: auto; } }
 @media (max-width: 60rem) { .shell .side { position: static; height: auto; } }

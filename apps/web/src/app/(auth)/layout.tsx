@@ -1,8 +1,31 @@
-/** Signed-out pages (login, sign-up, forgot and reset password): one centred card, no app shell. */
+import { AUTH_TERMS, SHELL_TERMS } from "@orchesh/shared";
+import { Avatar, type AvatarWho } from "@/components/Avatar";
+import { BrandMark } from "@/components/shell/icons";
+import "@/components/shell/shell.css";
+
+const SCENE: AvatarWho[] = ["gst", "shopping", "reports", "hr"];
+
+/** Signed-out pages (login, sign-up, forgot and reset password): SignIn.html, form left, commander and officers right. */
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <main id="main" tabIndex={-1} className="flex flex-1 items-start justify-center overflow-y-auto px-4 pt-[12vh]">
-      <div className="w-full max-w-sm rounded-xl border bg-surface p-6">{children}</div>
-    </main>
+    <div className="shell-scroll">
+      <div className="hm auth auth-shell">
+        <main id="main" tabIndex={-1} className="auth-form">
+          <div className="brand">
+            <BrandMark />
+            {SHELL_TERMS.brand}
+          </div>
+          {children}
+        </main>
+        <div className="auth-scene">
+          <div className="stack">
+            <Avatar role="commander" size={180} label={AUTH_TERMS.commander} className="big" />
+            <div className="row">
+              {SCENE.map((w) => <Avatar key={w} role="officer" who={w} state="idle" size={96} decorative />)}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

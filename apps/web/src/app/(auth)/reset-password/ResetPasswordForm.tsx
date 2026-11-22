@@ -3,8 +3,8 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { z } from "zod";
-import { Button } from "@/components/ui/button";
-import { Field, FormMessage, fieldErrors } from "@/components/ui/field";
+import { AUTH_TERMS } from "@orchesh/shared";
+import { Button, Field, FormMessage, fieldErrors } from "../ui";
 import { authClient, authErrorText } from "@/lib/auth-client";
 import { MIN_PASSWORD } from "../sign-up/SignUpForm";
 
@@ -15,7 +15,7 @@ const reset = z
   })
   .refine((v) => v.password === v.confirm, { path: ["confirm"], message: "The passwords do not match." });
 
-const linkClass = "text-sm text-purple-light underline underline-offset-2";
+const linkClass = "small link";
 
 /** Set a new password with the token from the reset link. No token = the link was wrong, used or expired. */
 export function ResetPasswordForm({ token }: { token: string }) {
@@ -45,8 +45,8 @@ export function ResetPasswordForm({ token }: { token: string }) {
   if (state === "badLink") {
     return (
       <div className="flex flex-col gap-3">
-        <h1 className="text-xl font-semibold">This link does not work</h1>
-        <p role="alert" className="text-sm text-text-dim">
+        <h1>This link does not work</h1>
+        <p role="alert" className="small muted">
           The reset link is wrong, already used, or older than 1 hour. Ask for a new one.
         </p>
         <Link href="/forgot-password" className={linkClass}>
@@ -59,8 +59,8 @@ export function ResetPasswordForm({ token }: { token: string }) {
   if (state === "done") {
     return (
       <div className="flex flex-col gap-3">
-        <h1 className="text-xl font-semibold">Password changed</h1>
-        <p role="status" className="text-sm text-text-dim">
+        <h1>Password changed</h1>
+        <p role="status" className="small muted">
           Your new password is saved and other devices are logged out. Log in with the new password.
         </p>
         <Link href="/login" className={linkClass}>
@@ -72,7 +72,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
 
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Set a new password</h1>
+      <h1>{AUTH_TERMS.reset}</h1>
       <FormMessage error={formError} />
       <Field
         id="password"

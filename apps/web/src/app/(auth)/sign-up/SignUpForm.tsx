@@ -3,8 +3,8 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { z } from "zod";
-import { Button } from "@/components/ui/button";
-import { Field, FormMessage, fieldErrors } from "@/components/ui/field";
+import { AUTH_TERMS } from "@orchesh/shared";
+import { Button, Field, FormMessage, fieldErrors } from "../ui";
 import { authClient, authErrorText } from "@/lib/auth-client";
 
 export const MIN_PASSWORD = 12; // same as emailAndPassword.minPasswordLength in src/lib/auth.ts
@@ -46,12 +46,12 @@ export function SignUpForm() {
   if (sentTo) {
     return (
       <div className="flex flex-col gap-3">
-        <h1 className="text-xl font-semibold">Check your email</h1>
-        <p role="status" className="text-sm text-text-dim">
-          We sent a link to <span className="text-text">{sentTo}</span>. Open it to verify your address and log in. In
+        <h1>Check your email</h1>
+        <p role="status" className="small muted">
+          We sent a link to <span className="auth-strong">{sentTo}</span>. Open it to verify your address and log in. In
           local development the link is printed in the server log.
         </p>
-        <Link href="/login" className="text-sm text-purple-light underline underline-offset-2">
+        <Link href="/login" className="small link">
           Back to log in
         </Link>
       </div>
@@ -60,7 +60,7 @@ export function SignUpForm() {
 
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Create your account</h1>
+      <h1>{AUTH_TERMS.signUp}</h1>
       <FormMessage error={formError} />
       <Field id="name" label="Name" autoComplete="name" autoFocus required error={errors.name} />
       <Field id="email" label="Email" type="email" autoComplete="email" required error={errors.email} />
@@ -84,9 +84,9 @@ export function SignUpForm() {
       <Button type="submit" variant="primary" disabled={pending}>
         {pending ? "Creating account…" : "Create account"}
       </Button>
-      <p className="text-sm text-text-dim">
+      <p className="small muted">
         Have an account?{" "}
-        <Link href="/login" className="text-purple-light underline underline-offset-2">
+        <Link href="/login" className="link">
           Log in
         </Link>
       </p>

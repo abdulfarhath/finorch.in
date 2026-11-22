@@ -4,8 +4,8 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
-import { Button } from "@/components/ui/button";
-import { Field, FormMessage, fieldErrors } from "@/components/ui/field";
+import { AUTH_TERMS } from "@orchesh/shared";
+import { Button, Field, FormMessage, fieldErrors } from "../ui";
 import { authClient, authErrorText } from "@/lib/auth-client";
 
 const passwordStep = z.object({
@@ -71,8 +71,8 @@ export function LoginForm({ next }: { next: string }) {
     return (
       <form onSubmit={onCode} noValidate className="flex flex-col gap-4">
         <div>
-          <h1 className="text-xl font-semibold">Two-step check</h1>
-          <p className="mt-1 text-sm text-text-dim">
+          <h1>{AUTH_TERMS.twoStep}</h1>
+          <p className="small muted auth-sub">
             {useBackup ? "Enter one of your backup codes." : "Enter the 6-digit code from your authenticator app."}
           </p>
         </div>
@@ -108,7 +108,7 @@ export function LoginForm({ next }: { next: string }) {
 
   return (
     <form onSubmit={onPassword} noValidate className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Log in to Orchesh</h1>
+      <h1>{AUTH_TERMS.signIn}</h1>
       <FormMessage error={formError} />
       <Field id="email" label="Email" type="email" autoComplete="email" autoFocus required error={errors.email} />
       <Field
@@ -120,14 +120,14 @@ export function LoginForm({ next }: { next: string }) {
         error={errors.password}
       />
       <Button type="submit" variant="primary" disabled={pending}>
-        {pending ? "Logging in…" : "Log in"}
+        {pending ? "Signing in…" : AUTH_TERMS.signIn}
       </Button>
-      <Link href="/forgot-password" className="text-sm text-purple-light underline underline-offset-2">
+      <Link href="/forgot-password" className="small link">
         Forgot password?
       </Link>
-      <p className="text-sm text-text-dim">
+      <p className="small muted">
         No account?{" "}
-        <Link href="/sign-up" className="text-purple-light underline underline-offset-2">
+        <Link href="/sign-up" className="link">
           Sign up
         </Link>
       </p>
