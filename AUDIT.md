@@ -16,6 +16,7 @@ delete = remove with its imports, routes and seed rows.
 | X5 | Large-model prompts must use `tool_choice: auto` (A-87). FX0.2 switched `call.ts` on `modelClass === "large"` (explorer has no `extended_thinking`). | Keep for every new large prompt. |
 | X6 | `prompts/system/commander.md` front matter `schema:` is not a file path ("union of the 17 template schemas"). `loadPrompt("commander")` would throw. | FX4.2/FX4.4: build the `show_card` tool schema in code (from the 17 zod schemas) and teach `loadPrompt` to take a code schema for commander. Until then `orchestrator.md` + `card.schema.json` (old, not in the kit) stay and are used. |
 | X7 | Dev login bypass, A-87 tool choice, `logFailure`, extension allow-list refresh, site check (A-88), token limit 2,000,000 must survive (CARRY_OVER §2). | Check on every item that touches session.ts / proxy.ts / server.ts, call.ts, background.ts, site-check.ts, seed.ts. |
+| X8 | FX1.1 drops tables that live code still imports (`clients`, `clientFields`, `consents`, `tasks`, `deadlines`, `documents`, autonomy columns): the queue, clients, consent, autonomy and reminder code (FX2.1 scope) stops compiling the moment the Drizzle exports go. | FX1.1 must delete or stub those callers in the same commit (pull the FX2.1 deletions forward as needed; FX2.1 then removes what is left). Use the table in §2/§7 as the list. Migrations are hand-written SQL in `packages/db/migrations/` with a `meta/_journal.json` entry; `pnpm db:migrate` may be run on the local dev DB (CARRY_OVER §1). |
 
 ## 1. Data model (`packages/db`)
 
