@@ -10,7 +10,7 @@ import {
 import type { HandoverKind } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
-  aiPurposeEnum, evidenceKindEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, stepMethodEnum,
+  aiPurposeEnum, evidenceKindEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
 } from "./gen/enums.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
@@ -148,16 +148,54 @@ export const twoFactors = pgTable("two_factors", {
   lockedUntil: ts("locked_until"),
 });
 
-// ── Vault ──────────────────────────────────────────────────────────────────
+// ── Work sessions (FX1.2, DATA_MODEL §2) ──────────────────────────────────
+// SQL name work_sessions: better-auth owns `sessions` (AUDIT X1). UI word: "session".
 
-/** Ciphertext of every real value (R2, R3). FX1.2/FX1.3 key it by work session. */
+/** One piece of work. Title from the first order. Deleted with everything under it after `delete_after` (F-17). */
+export const workSessions = pgTable("work_sessions", {
+  ...owned(),
+  title: text("title").notNull(),
+  chatId: uuid("chat_id").references(() => chats.id),
+  // Salt of the teach bind hashes (CONTRACT.md "Bind hash"), so they are computed once, at write time (FX1.3).
+  bindSalt: text("bind_salt").notNull().default(sql`replace(gen_random_uuid()::text, '-', '')`),
+  deleteAfter: ts("delete_after").notNull().default(sql`now() + interval '90 days'`),
+});
+
+/** Ciphertext of every real value (R2, R3), keyed by work session. Decrypted only by readValueForTyping (FX1.3). */
 export const piiVault = pgTable("pii_vault", {
   ...owned(),
+  sessionId: uuid("session_id").notNull().references(() => workSessions.id),
   token: uuid("token").notNull().unique().$defaultFn(uuidv7),
   piiType: text("pii_type").notNull(),
   ciphertext: text("ciphertext").notNull(),
   dataKeyId: text("data_key_id").notNull(),
 });
+
+/** Values the AI may name (`session.pan`). The real value is only in pii_vault (vault_token). */
+export const sessionValues = pgTable("session_values", {
+  ...owned(),
+  sessionId: uuid("session_id").notNull().references(() => workSessions.id),
+  name: text("name").notNull(), // session.<snake>, checked in SQL too
+  label: text("label").notNull(),
+  vaultToken: uuid("vault_token").notNull().references(() => piiVault.token),
+  source: sessionValueSourceEnum("source").notNull(),
+  valid: boolean("valid").notNull().default(false),
+  // Hashes taken when the value is written, so nothing but readValueForTyping ever decrypts (FX1.3):
+  textHash: text("text_hash").notNull(), // snapshot textHash: keeps an echoed value out of the static text set
+  bindHash: text("bind_hash").notNull(), // teach bind hash with work_sessions.bind_salt
+}, (t) => [unique().on(t.sessionId, t.name)]);
+
+/** Files the AI may name for UPLOAD (`file.pan_card`). Blob key `u/<user>/s/<session>/<id>`. */
+export const sessionFiles = pgTable("session_files", {
+  ...owned(),
+  sessionId: uuid("session_id").notNull().references(() => workSessions.id),
+  name: text("name").notNull(), // file.<snake>
+  fileName: text("file_name").notNull(),
+  s3Key: text("s3_key").notNull(),
+  sha256: text("sha256").notNull(),
+  size: bigint("size", { mode: "number" }).notNull(),
+  mime: text("mime").notNull(),
+}, (t) => [unique().on(t.sessionId, t.name)]);
 
 // ── Agents and skills ──────────────────────────────────────────────────────
 
@@ -220,12 +258,14 @@ export const teachSessions = pgTable("teach_sessions", {
   traceKey: text("trace_key"), // BlobStore key of the uploaded trace
   draft: jsonb("draft").$type<TeachDraft>(), // checker + dry run + placement; recipe only when the checker passed
   skillId: uuid("skill_id").references(() => skills.id), // set on approve
+  sessionId: uuid("session_id").references(() => workSessions.id), // values hashed for the local bind match; null = demo
 });
 
 // ── Runs ─────────────────────────────────────────────────────────
 
 export const runs = pgTable("runs", {
   ...owned(),
+  sessionId: uuid("session_id").notNull().references(() => workSessions.id),
   // null for a training run until its steps are saved as a skill (FX5.4 / FX5.6)
   skillId: uuid("skill_id").references(() => skills.id),
   goal: text("goal"), // training: the user's order, given to the explorer (structure only, no values)
@@ -238,7 +278,10 @@ export const runs = pgTable("runs", {
   tokensTotal: integer("tokens_total").notNull().default(0),
   activeHumanS: integer("active_human_s").notNull().default(0),
   loopState: jsonb("loop_state").$type<RunLoopState>().notNull().default({}), // engine/loop.ts, written with each pause
-});
+}, (t) => [
+  // One active run per work session.
+  uniqueIndex("runs_one_active_per_session").on(t.sessionId).where(sql`${t.status} not in ('done', 'failed', 'stopped')`),
+]);
 
 export const runSteps = pgTable("run_steps", {
   ...owned(),
@@ -251,6 +294,7 @@ export const runSteps = pgTable("run_steps", {
   ms: integer("ms"),
   aiTurns: integer("ai_turns").notNull().default(0),
   position: integer("position"), // index of step_id in the run's recipe: the run page lists steps in recipe order
+  savedStepId: text("saved_step_id"), // training: the saved skill step this step became (TRAINING_LOOP §3)
 }, (t) => [unique().on(t.runId, t.stepId)]); // recordStep is idempotent on (run_id, step_id)
 
 export const gateEvents = pgTable("gate_events", {
@@ -279,6 +323,7 @@ export const evidence = pgTable("evidence", {
 export const aiUsage = pgTable("ai_usage", {
   ...owned(),
   runId: uuid("run_id").references(() => runs.id), // null for calls outside a run (chat, legality)
+  sessionId: uuid("session_id").references(() => workSessions.id),
   purpose: aiPurposeEnum("purpose").notNull(),
   model: text("model").notNull(),
   inputT: integer("input_t").notNull().default(0),

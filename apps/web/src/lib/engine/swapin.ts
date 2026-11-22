@@ -1,14 +1,13 @@
 /**
  * Swap-in (B4.4, docs/02 §3, docs/03 §3, CONTRACT.md "Executor"). The AI and the resolver only ever name a bind
- * (`client.pan`); here code checks the bind against the step and the fieldmap, decrypts that one value and puts it
+ * (`session.pan`); here code checks the bind against the step and the fieldmap, decrypts that one value and puts it
  * in the `do` frame's top-level `value` extra, never in `act` (A-31). TTL 30 s on the extension side.
  *
  * PRIVACY: the value is never logged, never stored, never returned in an error. Callers send the frame once with
  * sendToRun and then drop `extra.value`.
  */
-import { eq, pageSignatures, type Tx } from "@orchesh/db";
+import { eq, pageSignatures, readValueForTyping, sessionValueHashes, type Tx } from "@orchesh/db";
 import { FIELD_VALIDATORS, evalWhen, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
-import { textHash } from "@orchesh/snapshot";
 import type { OutFrame } from "../ws/gateway";
 
 export const VALUE_TTL_MS = 30_000;
@@ -41,19 +40,13 @@ export interface DoContext {
   pageSig?: string;
 }
 
-/**
- * THE decrypt-at-typing-time function: one session value, decrypted, for the one act (or clipboard copy) that
- * types it now. null when there is none.
- */
-// shortcut: no value source between FX1.1 (clients dropped) and FX1.3 (session values) — upgrade: FX1.3 reads session_values + pii_vault here
-export async function readValueForTyping(_tx: Tx, _sessionId: string | null, _name: string): Promise<{ value: string; valid: boolean } | null> {
-  return null;
-}
+/** THE decrypt-at-typing-time function lives in @orchesh/db (work-sessions.ts); nothing else decrypts (FX1.3). */
+export { readValueForTyping, sessionValueHashes };
 const readValue = readValueForTyping;
 
 /**
- * Step ids of this recipe that do not apply to the client: the steps of every branch whose `when` is false on the
- * client's profile (docs/04 §6). Code reads the few values the conditions name, here on the server; they never
+ * Step ids of this recipe that do not apply to this session: the steps of every branch whose `when` is false on the
+ * session's values (docs/04 §6). Code reads the few values the conditions name, here on the server; they never
  * leave it (R2, R3). Fail closed (evalWhen): a missing or invalid value switches the branch off, so the human sees
  * the field instead of code guessing.
  */
@@ -115,14 +108,4 @@ export function waitDo(step: RecipeStep | undefined, waitMs: number, pageSig?: s
   const act: Act = { op: zActOp.enum.WAIT, reason: "snapshot" };
   const extra = withPage({ wait_ms: Math.max(0, Math.min(10_000, waitMs)) }, step, pageSig, set);
   return { frame: { t: "do", act, value_ttl_ms: VALUE_TTL_MS }, extra };
-}
-
-/**
- * Hashes of the session's values (textHash, as the snapshot hashes free text), so a value echoed on a
- * portal page never enters the static text set (docs/03 §4). Values are dropped right after hashing.
- */
-export async function sessionValueHashes(_tx: Tx, _sessionId: string | null): Promise<Set<string>> {
-  // shortcut: empty until FX1.3 reads session values — upgrade: hash every session value (FX1.3)
-  void textHash;
-  return new Set();
 }

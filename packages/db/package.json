@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@orchesh/shared": "workspace:*",
+    "@orchesh/snapshot": "workspace:*",
     "@orchesh/vault": "workspace:*",
     "drizzle-orm": "0.45.4",
     "pg": "8.23.1"

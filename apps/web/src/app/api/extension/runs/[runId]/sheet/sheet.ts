@@ -16,10 +16,10 @@ export interface RunSheet { mode: RunMode; sessionId: string | null; status: Run
 
 /** The run (RLS: the device user's only) and its sheet, or null when the run is not found. Throws if the skill fails verification. */
 export async function loadRunSheet(tx: Tx, userId: string, runId: string): Promise<RunSheet | null> {
-  const [run] = await tx.select({ userId: runs.userId, skillId: runs.skillId, mode: runs.mode, status: runs.status })
+  const [run] = await tx.select({ userId: runs.userId, sessionId: runs.sessionId, skillId: runs.skillId, mode: runs.mode, status: runs.status })
     .from(runs).where(eq(runs.id, runId));
   if (!run || run.userId !== userId) return null;
-  const sessionId: string | null = null; // FX1.2: runs.session_id
+  const sessionId = run.sessionId;
   const base = { mode: run.mode, sessionId, status: run.status };
   if (run.mode !== zRunMode.enum.prepare || !run.skillId) return { ...base, fields: [] };
 

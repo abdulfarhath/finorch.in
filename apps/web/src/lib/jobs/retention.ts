@@ -19,14 +19,15 @@ const BATCH = 1000;
 const MAX_BATCHES = 50;
 /** Users are deleted only by account deletion (lib/account.ts). */
 const SKIP = new Set(["users"]);
-/** SQL (over the deleted row) for the blob key a row points to. Keys: evidence `u/<user>/r/…`. */
+/** SQL (over the deleted row) for the blob key a row points to. Keys: evidence `u/<user>/r/…`, session files `u/<user>/s/…`. */
 export const BLOB_KEY: Record<string, string> = {
   evidence: "s3_key",
+  session_files: "s3_key",
   teach_sessions: "trace_key",
   skill_files: "'u/' || user_id || '/skills/' || skill_id || '/' || path", // packages/db/src/skills.ts blobKey
 };
 /** The key shapes of BLOB_KEY. The orphan sweep never touches a key outside them. */
-const SWEEP_KEY = /^u\/[^/]+\/(r|skills|teach)\//;
+const SWEEP_KEY = /^u\/[^/]+\/(r|s|skills|teach)\//;
 /** An upload writes the blob before its row commits; a blob this young may still get its row. */
 const SWEEP_AGE_MS = 24 * 60 * 60 * 1000;
 

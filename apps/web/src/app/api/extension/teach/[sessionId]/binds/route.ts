@@ -1,7 +1,8 @@
 /**
  * GET /api/extension/teach/:sessionId/binds — salt + bind hashes for the recorder's local bind match
  * (CONTRACT.md "Teach recorder", A-38). Only for a recording session of this device's account. Values are
- * decrypted, hashed with a fresh salt and dropped; one audit row with the session id only. `no-store`.
+ * never decrypted here: the hashes were taken when each value was written (FX1.3). One audit row with the session id
+ * only. `no-store`.
  */
 import { z } from "zod";
 import { and, eq, teachSessions, withUser } from "@orchesh/db";
@@ -20,17 +21,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ sessionI
   const userId = device.userId;
   try {
     const body = await withUser(appDb(), userId, async (tx) => {
-      const [s] = await tx.select({ status: teachSessions.status }).from(teachSessions)
+      const [s] = await tx.select({ status: teachSessions.status, sessionId: teachSessions.sessionId }).from(teachSessions)
         .where(and(eq(teachSessions.id, id.data), eq(teachSessions.userId, userId)));
       if (!s || s.status !== "recording") return null;
-      const out = await teachBinds(tx, null); // FX1.2: teach_sessions.session_id
+      const out = await teachBinds(tx, s.sessionId);
       await auditAs(tx, { userId, actor: "extension" }, "teach.binds", id.data, `${out.binds.length} binds`);
       return out;
     });
     if (!body) return jsonNoStore({ error: "not_found" }, 404);
     return jsonNoStore(body);
   } catch {
-    // Decrypt or DB failure: no detail (never echo a value). The extension answers `failed`.
+    // DB failure: no detail (never echo a value). The extension answers `failed`.
     return jsonNoStore({ error: "unavailable" }, 409);
   }
 }

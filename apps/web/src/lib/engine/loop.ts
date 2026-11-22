@@ -642,9 +642,9 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     // This loop replays a saved skill; a training run (no skill yet) is driven by the training loop (FX5.2).
     const skillId = rp.skillId;
     if (!skillId) return null;
-    const [run] = await t.select({ loopState: runs.loopState }).from(runs).where(eq(runs.id, runId));
+    const [run] = await t.select({ loopState: runs.loopState, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId));
     if (!run) return null;
-    const sessionId: string | null = null; // FX1.2: runs.session_id
+    const sessionId = run.sessionId;
     try {
       const skill = await t.transaction((sp) => loadVerifiedSkill(sp, skillId)); // savepoint: a failure keeps the tx usable
       const valueHashes = old?.valueHashes ?? (await sessionValueHashes(t, sessionId));

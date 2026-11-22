@@ -1,16 +1,15 @@
 /**
  * Teach, server side (B6.2, docs/05): bind hashes for the extension's local bind match, trace storage,
- * the recipe writer call, and the draft (checker + dry run + placement). Values are decrypted only to be hashed
- * with a per-request salt and dropped; they never reach the AI, a log or the draft (R2, R3, R10).
+ * the recipe writer call, and the draft (checker + dry run + placement). Nothing here decrypts a value; bind hashes
+ * are taken when a value is written (FX1.3). Values never reach the AI, a log or the draft (R2, R3, R10).
  */
 import { randomBytes } from "node:crypto";
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
   type TeachDraft, type TeachPlacement, type TeachStatus, type Tx,
-  agents, and, eq, inArray, loadVerifiedSkill, skills, subagents, teachSessions, withUser,
+  agents, and, eq, inArray, loadVerifiedSkill, sessionBindHashes, sessionNames, skills, subagents, teachSessions, withUser,
 } from "@orchesh/db";
 import { type Binds, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
-import { textHash } from "@orchesh/snapshot";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
 import { appDb } from "./db";
@@ -20,24 +19,15 @@ export class TeachError extends Error {}
 
 export const traceBlobKey = (userId: string, sessionId: string) => `u/${userId}/teach/${sessionId}/trace.json`;
 
-/** Same as `bindHash` in apps/extension/src/page/recorder.ts (CONTRACT.md "Bind hash"). */
-const bindHash = (salt: string, v: string) => textHash(salt + v.toLowerCase().replace(/\s+/g, " ").trim());
-
 /**
- * `{ salt, binds }` for the teach session's work session: one fresh random salt, one hash per session value.
- * Each value is decrypted, hashed and dropped.
+ * `{ salt, binds }` for the teach session's work session: the session's salt and one hash per session value,
+ * taken when each value was written (nothing decrypts here, FX1.3). A demo teach session (no work session) gets a
+ * fresh salt and no binds.
  */
-export async function teachBinds(_tx: Tx, _workSessionId: string | null): Promise<{ salt: string; binds: Binds }> {
-  const salt = randomBytes(16).toString("hex");
-  // shortcut: no session values to hash between FX1.1 and FX1.3 — upgrade: FX1.3 hashes the work session's values here
-  void bindHash;
-  return { salt, binds: zBinds.parse([]) };
-}
-
-/** Value and file names the recipe writer may use: the teach session's work session (FX1.2). */
-async function sessionNames(_tx: Tx, _workSessionId: string | null): Promise<{ values: string[]; files: string[] }> {
-  // shortcut: empty until FX1.2 adds session_values / session_files — upgrade: read the names (FX1.2)
-  return { values: [], files: [] };
+export async function teachBinds(tx: Tx, workSessionId: string | null): Promise<{ salt: string; binds: Binds }> {
+  const got = await sessionBindHashes(tx, workSessionId);
+  if (!got) return { salt: randomBytes(16).toString("hex"), binds: [] };
+  return { salt: got.salt, binds: zBinds.parse(got.binds.slice(0, 1000)) };
 }
 
 // ── Draft ──────────────────────────────────────────────────────────────────
@@ -90,7 +80,7 @@ export async function writeDraft(userId: string, sessionId: string): Promise<Tea
       let recipe: Recipe;
       try {
         ({ output: recipe } = await call(
-          { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(await sessionNames(tx, null)), trace: traceVar(trace) }, schema: zRecipe },
+          { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(await sessionNames(tx, s.sessionId)), trace: traceVar(trace) }, schema: zRecipe },
           { tx, userId },
         ));
       } catch (e) {

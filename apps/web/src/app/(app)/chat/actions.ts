@@ -4,14 +4,14 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
-import { closeGate, createRun, RunError } from "@orchesh/db";
+import { closeGate, createRun, RunError, SessionError } from "@orchesh/db";
 import { zCard, zRunMode } from "@orchesh/shared";
 import { zChatAction } from "@/components/cards/actions";
 import type { ErrorCardData } from "@/components/cards/schema";
 import { auditAs } from "@/lib/audit";
 import { applyRunMode } from "@/lib/gov";
 import { aiErrorCard, route } from "@/lib/orchestrator";
-import { appendCard } from "@/lib/orchestrator-chat";
+import { appendCard, runSession } from "@/lib/orchestrator-chat";
 import { RuleError, confirmRule } from "@/lib/rules";
 import { runStatusChanged } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
@@ -53,7 +53,7 @@ export async function sendMessage(input: string): Promise<ChatResult> {
 
 /** Expected refusal → an error card in the chat + the message for the live region. Anything else is rethrown. */
 async function refuse(e: unknown): Promise<ChatResult> {
-  if (!(e instanceof RunError || e instanceof RuleError)) throw e;
+  if (!(e instanceof RunError || e instanceof RuleError || e instanceof SessionError)) throw e;
   const card: ErrorCardData = { card: C.error, message: e.message.slice(0, 300), next: null };
   await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant", card));
   revalidatePath("/");
@@ -70,9 +70,10 @@ export async function runAction(input: unknown): Promise<ChatResult> {
     // Same path as POST /api/runs: run of the soldier's signed skill, gov run mode (R11), audit.
     try {
       const run = await withRequestUser(async (tx, user) => {
-        const created = await createRun(tx, { userId: user.id, mode: zRunMode.enum.prepare, subagentId: a.subagentId });
+        const session = await runSession(tx, user.id, a);
+        const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.prepare, subagentId: a.subagentId });
         const r = { ...created, mode: await applyRunMode(tx, created) };
-        await auditAs(tx, who(user), "run.create", r.id, `subagent ${a.subagentId} · skill ${r.skillId} · ${r.mode}`);
+        await auditAs(tx, who(user), "run.create", r.id, `session ${session.id} · subagent ${a.subagentId} · skill ${r.skillId} · ${r.mode}`);
         const mode = r.mode === zRunMode.enum.replay ? "Replay" : "Prepare + check";
         await appendCard(tx, user.id, "assistant", { card: C.text, text: `Run started (${mode} mode). Follow it in the Orchesh side panel.` });
         return r;

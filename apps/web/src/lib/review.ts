@@ -40,13 +40,13 @@ export class ReviewError extends Error {}
 /** The run's header facts, under RLS. Only runs of a saved soldier have a review. */
 async function runFacts(tx: Tx, runId: string) {
   const [r] = await tx
-    .select({ status: runs.status, skillId: runs.skillId, startedAt: runs.startedAt, subagentName: subagents.name })
+    .select({ status: runs.status, sessionId: runs.sessionId, skillId: runs.skillId, startedAt: runs.startedAt, subagentName: subagents.name })
     .from(runs)
     .innerJoin(skills, eq(skills.id, runs.skillId))
     .innerJoin(subagents, eq(subagents.id, skills.subagentId))
     .where(eq(runs.id, runId));
   if (!r || !r.skillId) throw new ReviewError("Run not found.");
-  return { ...r, skillId: r.skillId, sessionId: null as string | null }; // FX1.2: runs.session_id
+  return { ...r, skillId: r.skillId };
 }
 
 /** Value names the verified skill fills: first recipe step per name, in recipe order. Throws SkillIntegrityError (fail closed). */

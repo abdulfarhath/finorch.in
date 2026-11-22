@@ -4,10 +4,10 @@
  * as RUN_TRANSITIONS below — change both together.
  * Every function runs inside the caller's transaction (withUser → RLS), so a failed step rolls back whole.
  */
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { zRunStatus, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
-import { gateEvents, runSteps, runs, skills, subagents } from "./schema.ts";
+import { gateEvents, runSteps, runs, skills, subagents, workSessions } from "./schema.ts";
 
 const S = zRunStatus.enum;
 
@@ -61,15 +61,22 @@ export async function latestSignedSkill(tx: Tx, subagentId: string) {
 /**
  * Creates a run. `replay` / `prepare` / `demo` of a saved soldier: pass `subagentId`, the run takes its latest
  * signed skill version. `training`: no skill yet (FX5.4 saves the steps); pass the order as `goal`.
+ * Every run belongs to a work session; one active run per session (unique index `runs_one_active_per_session`).
  */
 export async function createRun(
   tx: Tx,
-  r: { userId: string; mode: RunMode; subagentId?: string | null; goal?: string | null },
+  r: { userId: string; sessionId: string; mode: RunMode; subagentId?: string | null; goal?: string | null },
 ) {
   const skill = r.subagentId ? await latestSignedSkill(tx, r.subagentId) : null;
   if (!skill && r.mode !== "training") throw new RunError("conflict", "Only a training run starts without a saved soldier.");
+  // Lock the session row, so two starts cannot both pass the check below.
+  const [s] = await tx.select({ id: workSessions.id }).from(workSessions).where(eq(workSessions.id, r.sessionId)).for("update");
+  if (!s) throw new RunError("not_found", "Session not found.");
+  const [active] = await tx.select({ id: runs.id }).from(runs)
+    .where(and(eq(runs.sessionId, r.sessionId), notInArray(runs.status, [...TERMINAL_RUN_STATUSES]))).limit(1);
+  if (active) throw new RunError("conflict", "This session already has a run in progress. Finish or stop it first.");
   const [run] = await tx.insert(runs).values({
-    userId: r.userId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
+    userId: r.userId, sessionId: r.sessionId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
   }).returning();
   return run!;
 }

@@ -4,7 +4,7 @@
  */
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
 import type { Message, MessageCreateParamsNonStreaming, MessageParam, ToolUseBlock, Usage } from "@anthropic-ai/sdk/resources/messages";
-import { aiUsage, type Tx } from "@orchesh/db";
+import { aiUsage, sql, type Tx } from "@orchesh/db";
 import type { AiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { openApiKey } from "./keys.ts";
@@ -41,6 +41,8 @@ export interface CallCtx {
   tx: Tx;
   userId: string;
   runId?: string;
+  /** Work session the call belongs to (ai_usage.session_id); a run's session when not given. */
+  sessionId?: string | null;
   /** AI turns already used for the current step. Set for step resolves; enforces R4. */
   stepTurns?: number;
 }
@@ -104,6 +106,7 @@ const logUsage = (ctx: CallCtx, purpose: AiPurpose, model: string, ms: number, u
   ctx.tx.insert(aiUsage).values({
     userId: ctx.userId,
     runId: ctx.runId ?? null,
+    sessionId: ctx.sessionId ?? (ctx.runId ? sql`(select session_id from runs where id = ${ctx.runId})` : null),
     purpose,
     model,
     inputT: u?.input_tokens ?? 0,

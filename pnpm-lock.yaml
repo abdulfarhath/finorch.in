@@ -210,6 +210,9 @@ importers:
       '@orchesh/shared':
         specifier: workspace:*
         version: link:../shared
+      '@orchesh/snapshot':
+        specifier: workspace:*
+        version: link:../snapshot
       '@orchesh/vault':
         specifier: workspace:*
         version: link:../vault

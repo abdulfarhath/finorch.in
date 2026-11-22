@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved).
 
 | Severity | Meaning |
 |---|---|
@@ -113,9 +113,4 @@ data-loss handling, accessibility.
 | 133 | FX3.1 | apps/web/src/app/globals.css | Purple tokens (`--purple*`) and the light theme are not yet moved to the Hallmark accent / paper tokens | Map them to `--color-accent` and Hallmark light tokens when the pages are rebuilt | low |
 | 134 | FX4.1 | apps/web/src/components/templates/renderers/data.tsx | Chart template draws every kind as a horizontal bar list of the first series, plus an accessible data table | Real line / stacked charts | low |
 | 135 | FX4.1 | apps/web/src/components/templates/renderers/data.tsx | Text template shows markdown as plain paragraphs (no markup parsed) | A tiny safe markdown renderer (bold, lists, links) | low |
-| 136 | FX1.1 | apps/web/src/lib/engine/swapin.ts | `readValueForTyping` returns null (no value source between FX1.1 and FX1.3) | FX1.3 reads session_values + pii_vault and decrypts at typing time | high |
-| 137 | FX1.1 | apps/web/src/lib/engine/swapin.ts | `sessionValueHashes` returns an empty set | FX1.3 hashes every session value | high |
-| 138 | FX1.1 | apps/web/src/lib/session-values.ts | `sessionValueMeta` returns an empty map | FX1.2 reads session_values | high |
-| 139 | FX1.1 | apps/web/src/app/api/extension/runs/[runId]/files/[docKey]/route.ts | `sessionFile` returns null (no session files yet) | FX1.2 reads session_files | high |
-| 140 | FX1.1 | apps/web/src/lib/teach.ts | `teachBinds` hashes no values | FX1.3 hashes the work session's values | high |
-| 141 | FX1.1 | apps/web/src/lib/teach.ts | `sessionNames` returns empty lists | FX1.2 reads session_values / session_files names | high |
+
