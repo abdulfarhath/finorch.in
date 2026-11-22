@@ -7,9 +7,9 @@
  */
 import {
   aiUsage, and, agents, apiKeys, asc, eq, extensionSessions, gateEvents, inArray, isNull, runSteps, runs, rules, skills, sql,
-  subagents, users, type Tx,
+  subagents, users, workSessions, type Tx,
 } from "@orchesh/db";
-import { ENUMS, type GateKind, type RunStatus, type StepMethod } from "@orchesh/shared";
+import { ENUMS, type GateKind, type RunMode, type RunStatus, type StepMethod, TERMS } from "@orchesh/shared";
 import { AVATAR_WHO, avatarWhoFor, type AvatarState, type AvatarWho } from "@/components/Avatar";
 import { requireUser, withRequestUser } from "./session";
 
@@ -41,10 +41,10 @@ export type YourTurnItem = {
   /** True when the open hand-over is not a gate (BLOCKED / MISSING_DATA / PORTAL_DOWN, FIX_DECISIONS D-05). */
   handover: boolean;
   since: string;
-  // shortcut: filled after FX1.2 — upgrade: read runs.mode / session title
-  mode?: string;
-  // shortcut: filled after FX1.2 — upgrade: read runs.mode / session title
-  sessionTitle?: string;
+  /** runs.mode: training / replay / demo / prepare. */
+  mode: RunMode;
+  /** Title of the run's work session. */
+  sessionTitle: string;
 };
 
 export type PendingRule = { id: string; domain: string; action: string; proposed: string };
@@ -57,15 +57,16 @@ export type OnMissionItem = {
   status: RunStatus;
   /** Steps done (run_steps with ok = true). */
   stepsDone: number;
-  // shortcut: the saved step count is not in the database yet (recipe lives in the skill blob) — upgrade: read it from the saved steps table after FX1.2 / FX5.4
+  /** Saved steps of the run's skill that apply (runs.loop_state.stepsTotal, written by the replay loop); undefined
+   * for a run without a skill (training) or before the loop has loaded the skill. */
   stepsTotal?: number;
   /** Method of the last step (replay, ai, you …). */
   method?: StepMethod;
   tokens: number;
-  // shortcut: filled after FX1.2 — upgrade: read runs.mode / session title
-  mode?: string;
-  // shortcut: filled after FX1.2 — upgrade: read runs.mode / session title
-  sessionTitle?: string;
+  /** runs.mode: training / replay / demo / prepare. */
+  mode: RunMode;
+  /** Title of the run's work session. */
+  sessionTitle: string;
 };
 
 export type KeyLimit = { used: number; limit: number; pct: number };
@@ -115,25 +116,28 @@ export async function loadOfficers(tx: Tx): Promise<ShellOfficer[]> {
 }
 
 const whoMap = (officers: ShellOfficer[]) => new Map(officers.map((o) => [o.id, o.who]));
+const officerWho = (who: Map<string, AvatarWho>, agentId: string | null): AvatarWho => (agentId && who.get(agentId)) || "gst";
 
 /** Runs waiting for the user, oldest first, with their open gate (if any). */
 export async function loadYourTurn(tx: Tx, officers: ShellOfficer[]): Promise<YourTurnItem[]> {
   const who = whoMap(officers);
   const rows = await tx.select({
     runId: runs.id, status: runs.status, updatedAt: runs.updatedAt, soldierName: subagents.name, agentId: subagents.agentId,
-    kind: gateEvents.kind, openedAt: gateEvents.openedAt,
+    kind: gateEvents.kind, openedAt: gateEvents.openedAt, mode: runs.mode, sessionTitle: workSessions.title,
   })
     .from(runs)
-    .innerJoin(skills, eq(skills.id, runs.skillId))
-    .innerJoin(subagents, eq(subagents.id, skills.subagentId))
+    .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
+    // A training run has no skill (and so no soldier) yet: left joins keep it in the list.
+    .leftJoin(skills, eq(skills.id, runs.skillId))
+    .leftJoin(subagents, eq(subagents.id, skills.subagentId))
     .leftJoin(gateEvents, and(eq(gateEvents.runId, runs.id), isNull(gateEvents.closedAt)))
     .where(inArray(runs.status, WAITING))
     .orderBy(asc(sql`coalesce(${gateEvents.openedAt}, ${runs.updatedAt})`));
   return rows.map((r) => ({
-    runId: r.runId, runNo: runNo(r.runId), soldierName: r.soldierName, who: who.get(r.agentId) ?? "gst", status: r.status,
+    runId: r.runId, runNo: runNo(r.runId), soldierName: r.soldierName ?? TERMS.training, who: officerWho(who, r.agentId), status: r.status,
     gate: isGate(r.kind) ? r.kind : null, handover: !!r.kind && !isGate(r.kind),
     since: (r.openedAt ?? r.updatedAt).toISOString(),
-    mode: undefined, sessionTitle: undefined,
+    mode: r.mode, sessionTitle: r.sessionTitle,
   }));
 }
 
@@ -151,18 +155,20 @@ export async function loadOnMission(tx: Tx, officers: ShellOfficer[]): Promise<O
   const who = whoMap(officers);
   const rows = await tx.select({
     runId: runs.id, status: runs.status, tokens: runs.tokensTotal, soldierName: subagents.name, agentId: subagents.agentId,
+    mode: runs.mode, sessionTitle: workSessions.title, skillId: runs.skillId, loopState: runs.loopState,
     stepsDone: sql<number>`(select count(*)::int from ${runSteps} where ${runSteps.runId} = ${runs.id} and ${runSteps.ok} = true)`,
     method: sql<StepMethod | null>`(select ${runSteps.method} from ${runSteps} where ${runSteps.runId} = ${runs.id} order by ${runSteps.updatedAt} desc limit 1)`,
   })
     .from(runs)
-    .innerJoin(skills, eq(skills.id, runs.skillId))
-    .innerJoin(subagents, eq(subagents.id, skills.subagentId))
+    .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
+    .leftJoin(skills, eq(skills.id, runs.skillId))
+    .leftJoin(subagents, eq(subagents.id, skills.subagentId))
     .where(inArray(runs.status, LIVE))
     .orderBy(asc(runs.createdAt));
   return rows.map((r) => ({
-    runId: r.runId, runNo: runNo(r.runId), soldierName: r.soldierName, who: who.get(r.agentId) ?? "gst", status: r.status,
-    stepsDone: r.stepsDone, stepsTotal: undefined, method: r.method ?? undefined, tokens: r.tokens,
-    mode: undefined, sessionTitle: undefined,
+    runId: r.runId, runNo: runNo(r.runId), soldierName: r.soldierName ?? TERMS.training, who: officerWho(who, r.agentId), status: r.status,
+    stepsDone: r.stepsDone, stepsTotal: r.skillId ? r.loopState.stepsTotal : undefined, method: r.method ?? undefined, tokens: r.tokens,
+    mode: r.mode, sessionTitle: r.sessionTitle,
   }));
 }
 

@@ -12,15 +12,10 @@ export const metadata: Metadata = {
   title: { default: "Orchesh", template: "%s · Orchesh" },
 };
 
-// Applies the saved theme before first paint (dark is the default).
-const themeScript = `(function(){try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}})()`;
-
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="dark" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable}`}>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
-      </head>
+    // Dark only: the theme toggle went with the old top bar (FIX_DECISIONS D-25).
+    <html lang="en" data-theme="dark" className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable}`}>
       <body className="flex h-dvh overflow-hidden font-sans antialiased">
         <a
           href="#main"

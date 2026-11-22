@@ -62,6 +62,7 @@ function push(e: TraceEvent): void {
   if (!rec) return;
   if (rec.once) {
     // FX5.5 human step: exactly ONE user action (or the gate it hit), sent at once; page moves are not steps.
+    // shortcut: the first action seen is kept (a mis-click is the step; "record again" redoes it) — upgrade: keep the last action before "i did it, continue"
     if (e.type === "NAVIGATE") return;
     post([e]);
     teardown();

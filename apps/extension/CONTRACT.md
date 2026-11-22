@@ -1,9 +1,9 @@
 # Extension ↔ server contract (fix kit v3: FX5.3, FX5.5, FX7.1)
 
 For the server developer. You do not need to read the extension to implement the other side.
-Source of truth for frame shapes: `fix-kit/prompts/schemas/ext-messages.schema.json`, mirrored in zod in
-`apps/extension/src/protocol.ts`. Everything marked **EXT** is an extension of the kit schema (see §11): the
-integrator copies it into `prompts/schemas/ext-messages.schema.json` and `@orchesh/shared`.
+Source of truth for frame shapes: `prompts/schemas/ext-messages.schema.json` (the kit schema plus the **EXT**
+additions of §11), validated at runtime by `packages/shared/src/ext-protocol.ts` (`zServerFrame`, `zClientFrame`,
+`zRunAct`, `zDoExtra`, exported from `@orchesh/shared`). Everything marked **EXT** is an extension of the kit schema.
 
 Rules that hold everywhere:
 

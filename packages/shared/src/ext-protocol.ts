@@ -1,14 +1,14 @@
-// zod mirror of fix-kit/prompts/schemas/ext-messages.schema.json (the v3 extension <-> server contract), plus the
-// extension's documented additions to it. Every WebSocket frame in both directions passes `zServerFrame` /
-// `zClientFrame` here. The kit schema has no additionalProperties:false, so z.object (unknown keys stripped, read
-// from the raw frame where needed, like `seq` today) mirrors it; new frames and keys are marked EXTENSION.
-// The integrator moves this into `prompts/schemas/ext-messages.schema.json` + @orchesh/shared (CONTRACT.md §9).
-// shortcut: mirror lives in the extension because @orchesh/shared still exports the v2.1 zExtMessage that apps/web uses — upgrade: after the server side moves to v3, move these schemas to packages/shared/src/schemas.ts and import them on both sides
-import { zFieldState, zHandoverKind } from "@orchesh/shared";
+// zod validator of the v3 extension <-> server WebSocket frames: fix-kit/prompts/schemas/ext-messages.schema.json
+// plus the extension's documented additions to it (marked EXTENSION; X1–X11 in apps/extension/CONTRACT.md §11).
+// The repo's prompts/schemas/ext-messages.schema.json documents the same shapes; this file is the runtime validator
+// for both sides (the extension today; the server when it moves off the v2.1 `zExtMessage`). The kit schema has no
+// additionalProperties:false, so z.object (unknown keys stripped, read from the raw frame where needed, like `seq`)
+// mirrors it.
+import { ENUMS } from "./enums.ts";
+import { zFieldState, zOfficerPalette, zRunMode } from "./gen/enums.zod.ts";
+import { zHandoverKind } from "./legacy-enums.ts";
 import { z } from "zod";
-import { OFFICER_PALETTE, RUN_MODES, STEP_GATES } from "./kit.ts";
 
-export const zRunMode = z.enum(RUN_MODES);
 const zSeq = z.int().min(1);
 const zStepId = z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/);
 const zHash = z.string().regex(/^[0-9a-f]{16}$/);
@@ -82,7 +82,7 @@ export const zServerFrame = z.discriminatedUnion("t", [
     mode: zRunMode,
     start_url: z.string().max(500).optional(),
     /** EXTENSION: officer palette for the soldier avatar in the side panel. */
-    who: z.enum(OFFICER_PALETTE).optional(),
+    who: zOfficerPalette.optional(),
     /** EXTENSION: soldier / task name shown in the side panel ("Training: LUT renewal"). No value. */
     title: z.string().trim().max(80).optional(),
   }),
@@ -182,4 +182,4 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 export type OutFrame = DistributiveOmit<ClientFrame, "run_id" | "seq">;
 
 /** Gates a training run saves as a gate step (v3: no BLOCKED / MISSING_DATA / PORTAL_DOWN). */
-export const zStepGate = z.enum(STEP_GATES);
+export const zStepGate = z.enum(ENUMS.gateKind);

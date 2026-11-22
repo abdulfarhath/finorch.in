@@ -134,9 +134,12 @@ const saveState = (t: Tx, st: RunState) => {
   const loopState: RunLoopState = {
     reviewed: [...st.reviewed], watched: [...st.watched], current: st.current?.id, offPage: st.offPage,
     inFlight: st.inFlight, turns: st.turnsOf ? { stepId: st.turnsOf, n: st.stepTurns } : undefined,
+    stepsTotal: stepsTotal(st.recipe, st.off),
   };
   return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
 };
+/** Saved steps that apply to this session (the shell shows "steps done of stepsTotal"). */
+const stepsTotal = (recipe: Recipe, off: Set<string>) => recipe.steps.filter((s) => !off.has(s.id)).length;
 /** recordStep with the step's recipe position (run page order). */
 const rec = (t: Tx, st: RunState, stepId: string, row: StepRecord) =>
   recordStep(t, st.runId, stepId, { ...row, position: st.recipe.steps.findIndex((s) => s.id === stepId) });
@@ -649,6 +652,10 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
       const skill = await t.transaction((sp) => loadVerifiedSkill(sp, skillId)); // savepoint: a failure keeps the tx usable
       const valueHashes = old?.valueHashes ?? (await sessionValueHashes(t, sessionId));
       const off = await inactiveSteps(t, sessionId, skill.recipe);
+      const total = stepsTotal(skill.recipe, off);
+      if (run.loopState.stepsTotal !== total) {
+        await t.update(runs).set({ loopState: { ...run.loopState, stepsTotal: total } }).where(eq(runs.id, runId));
+      }
       return { rp, skillId, sessionId, skill, valueHashes, off, ls: run.loopState };
     } catch (e) {
       if (!(e instanceof SkillIntegrityError)) throw e;

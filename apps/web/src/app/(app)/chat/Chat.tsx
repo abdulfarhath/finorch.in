@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { tellExtension } from "@/lib/tell-extension";
 import { runAction, sendMessage } from "./actions";
 
-/** Home chat: thread from the DB (server-rendered), input `#ask` (the `/` shortcut in TopBar focuses it). */
+/** Home chat: thread from the DB (server-rendered), input `#ask`. */
 export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensionId: string | null }) {
   const router = useRouter();
   const [text, setText] = useState("");

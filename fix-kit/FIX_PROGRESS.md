@@ -20,8 +20,8 @@ Read the files named on the item before you change code. Kit paths are relative 
 ## FX3 — Look (plan/UI.md, design/)
 - [x] FX3.1 Port `design/css/hallmark.css` + `design/css/screens.css` into the app (global CSS, or map Tailwind/shadcn tokens to the same variables). Load Instrument Serif, Geist, Geist Mono.
 - [x] FX3.2 `<Avatar role who state size>`: port `design/avatars/avatar.py` to TypeScript (same SVG output) or serve `design/avatars/svg/*.svg`. State map per `plan/UI.md` §3.
-- [ ] FX3.3 App shell: side nav (brand, new session, command deck, runs, skills, files, usage, settings, officers with marks + counts, user), right panel (your turn, on mission, tokens this month) as in `design/screens/Main.html`.
-- [ ] FX3.4 All UI words from `packages/shared/src/terms.ts` (commander / officer / soldier).
+- [x] FX3.3 App shell: side nav (brand, new session, command deck, runs, skills, files, usage, settings, officers with marks + counts, user), right panel (your turn, on mission, tokens this month) as in `design/screens/Main.html`.
+- [x] FX3.4 All UI words from `packages/shared/src/terms.ts` (commander / officer / soldier).
 
 ## FX4 — Commander, templates, sessions
 - [x] FX4.1 Template registry: 17 zod schemas (`plan/TEMPLATES.md`) + 17 renderers in the Hallmark style.
@@ -33,19 +33,22 @@ Read the files named on the item before you change code. Kit paths are relative 
 ## FX5 — Training: the AI does the new task and saves steps (plan/TRAINING_LOOP.md) — CORE
 - [ ] FX5.1 Explorer call: `prompts/system/explorer.md`, tool schema `prompts/schemas/explore-act.schema.json`, purpose `explore`, prompt-cache order as in the prompt header.
 - [ ] FX5.2 Run mode `training` in the run state machine: loop of TRAINING_LOOP §2 (60-step cap, token cap, 3 tries per step, OPEN only on allowed sites, ASK, GATE, DONE, STUCK).
-- [ ] FX5.3 Extension: `start` message with mode; executor supports OPEN, SELECT by `option`; before/after snapshot; expect check result back to the server.
+- [x] FX5.3 Extension: `start` message with mode; executor supports OPEN, SELECT by `option`; before/after snapshot; expect check result back to the server.
 - [ ] FX5.4 Step saver: build each saved step (TRAINING_LOOP §3) from the act + snapshots; append to a draft skill; run step shows "done, saved".
-- [ ] FX5.5 Human step: side panel "I am stuck" (`ExtStuck.html`); record ONE user action; `manual_step` message; saved with `by: "you"`; AI goes on.
+- [x] FX5.5 Human step: side panel "I am stuck" (`ExtStuck.html`); record ONE user action; `manual_step` message; saved with `by: "you"`; AI goes on.
 - [ ] FX5.6 Finish: `recipe-tidy` call → `save_subagent` card (placement by keyword + site overlap, best match first, new officer option) → save and sign → soldier v1 under the chosen officer.
 - [ ] FX5.7 `teach` card buttons: start training (primary) · upload a guide (text passed to the explorer as hints) · i will show you (existing recorder = `demo` mode, fallback).
 - [ ] FX5.8 Screens: training run page (`RunTraining.html`), extension training panel (`ExtTraining.html`), train offer in chat (`Train.html`).
+  - extension part done (commit 9a5cfee); server/page part open
 
 ## FX6 — Replay and repair
 - [ ] FX6.1 Replay reads v3 saved steps (`value: "session.x"`); resolver cache → label rules → AI repair (`resolver.md`, max 3); small fix → cache; new field / gate / site → draft version → `save_subagent` with change summary.
 - [ ] FX6.2 Screens: your turn (`RunYourTurn.html`), field review with session sources (`FieldReview.html`), result with tokens + evidence (`RunResult.html`), extension replay panel (`ExtReplay.html`), extension your turn (`ExtYourTurn.html`).
+  - extension part done (commit 9a5cfee); server/page part open
 
 ## FX7 — Gates, rules, government flag, evidence
 - [ ] FX7.1 Gate flow (TRAINING_LOOP §4) in training and replay: AI off, no snapshot or screenshot, `your_turn` in chat + right panel + side panel, "i entered it, continue", page check.
+  - extension part done (commit 72592a2); server/page part open
 - [ ] FX7.2 `ORCHESH_GOV_AUTOMATION` = `off` (prepare mode: copy buttons only) | `fill` (AI fills; user does every gate and submit). Default `off`. Add to `.env.example` with a comment.
 - [ ] FX7.3 Site rules: `rule_confirm` card + Settings › site rules (`SettingsRules.html`).
 - [ ] FX7.4 Evidence: masked screenshot before submit + receipt only.
@@ -56,7 +59,7 @@ Read the files named on the item before you change code. Kit paths are relative 
 - [ ] FX8.3 Usage: tokens per session / run / soldier (`Usage.html`).
 - [ ] FX8.4 Settings › API keys: add, test, remove, spare key, one monthly limit + warn % (`SettingsKeys.html`).
 - [ ] FX8.5 Files (`Files.html`), Templates gallery under skills (`Templates.html`).
-- [ ] FX8.6 Sign in (`SignIn.html`), Welcome with 3 steps (`Welcome.html`), list states (`States.html`).
+- [x] FX8.6 Sign in (`SignIn.html`), Welcome with 3 steps (`Welcome.html`), list states (`States.html`).
 
 ## FX9 — Finish
 - [ ] FX9.1 One retention job (delete session data after `session_retention_days`, default 90); plain audit log.

@@ -8,7 +8,7 @@ import { z } from "zod";
 import { WS_ORIGIN } from "./config.ts";
 import { type Conn, authFetch, drop, getSession, setSession } from "./device.ts";
 import { zFrameSeq, zRunToken } from "./messages.ts";
-import { type OutFrame, type ServerFrame, zClientFrame, zServerFrame } from "./protocol.ts";
+import { type OutFrame, type ServerFrame, zClientFrame, zServerFrame } from "@orchesh/shared";
 
 /** Close codes. Server: 1000 run over, 4001 JWT bad/expired (retry), 4003 device revoked, 4004 run not active. */
 const CLOSE = { done: 1000, revoked: 4003, notActive: 4004, protocol: 4400 } as const;

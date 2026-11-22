@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated).
 
 | Severity | Meaning |
 |---|---|
@@ -25,7 +25,6 @@ data-loss handling, accessibility.
 | 2 | B2.3 | packages/ai-proxy/src/call.ts | Caps are summed in JS over ai_usage rows | Add drizzle-orm to ai-proxy, use one SQL sum() | low |
 | 4 | B2.3 | packages/ai-proxy/src/prompts.ts | Tool input_schema is a flattened copy of the JSON schema (top-level allOf/oneOf removed); zod still checks the exact shape | Send the exact schema once the API accepts top-level combinators | low |
 | 5 | B2.3 | packages/ai-proxy/src/call.ts | ai_usage rows are written in the caller's tx; a rollback on AiError loses them (R14, caps) | Write usage on its own connection | medium |
-| 8 | B3.1 | apps/web/src/components/RightPanel.tsx | Right panel hidden below lg width, no mobile menu | Collapsible nav/panel (Radix Dialog sheet) for narrow screens | low |
 | 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
 | 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
 | 16 | B5.2 | apps/extension/src/socket.ts | No heartbeat frame; in a silent wait the worker may sleep and drop the socket (the 30 s tick reconnects) | Add a `ping` frame to `ext-messages.schema.json`, send every 20 s while a run is open | medium |
@@ -70,7 +69,6 @@ data-loss handling, accessibility.
 | 75 | B6.2 | apps/web/src/lib/teach.ts | Checker failures are not sent back to the writer for a retry | One bounded writer retry with the checker problems | low |
 | 79 | B7.3 | apps/web/src/lib/run-words.ts | `RUN_STATUS` copies the map in usage/page.tsx | One shared status module | low |
 | 80 | B7.3 | apps/web/src/app/(app)/runs/[id]/RunControls.tsx | Live run page refreshes from the DB every 5 s | Push status from `runStatusChanged` | medium |
-| 81 | B7.8 | apps/web/src/components/RightPanel.tsx | Gate icons copied from YourTurnCard's GATE map | Export one gate map (icon + word), reuse in panel, queue and card | low |
 | 87 | B8.3 | packages/db/src/seed.ts | The dev seed approves and signs the REG-01 skill on the demo user's behalf | Owner approves the seed skill in the UI | low |
 | 90 | B8.2 | apps/simulator/src/evals/leak.ts | Leak page tree built from simulator field lists, not parsed from its HTML | Playwright + the DOM adapter | medium |
 | 91 | B6.3 | apps/web/src/lib/skill-pages.ts | Blob key and byte checks copied from packages/db/src/skills.ts | Export `readSkillVersionFiles` from skills.ts | medium |
@@ -113,4 +111,9 @@ data-loss handling, accessibility.
 | 133 | FX3.1 | apps/web/src/app/globals.css | Purple tokens (`--purple*`) and the light theme are not yet moved to the Hallmark accent / paper tokens | Map them to `--color-accent` and Hallmark light tokens when the pages are rebuilt | low |
 | 134 | FX4.1 | apps/web/src/components/templates/renderers/data.tsx | Chart template draws every kind as a horizontal bar list of the first series, plus an accessible data table | Real line / stacked charts | low |
 | 135 | FX4.1 | apps/web/src/components/templates/renderers/data.tsx | Text template shows markdown as plain paragraphs (no markup parsed) | A tiny safe markdown renderer (bold, lists, links) | low |
-
+| 142 | FX3.3 | apps/web/src/components/shell/SideNav.tsx | "new session" links to `/sessions/new`, which does not exist yet | Point at the real new-session flow when FX4.5 builds it | medium |
+| 143 | FX3.3 | apps/web/src/components/shell/SideNav.tsx | Officer nav items link to `/skills?officer=<slug>` (a filter the skills page does not read yet) | Link the officer page once FX8.2 builds it | low |
+| 144 | FX8.6 | apps/web/src/app/(app)/welcome/page.tsx | Welcome "install" step links to the pairing page `/settings/devices/pair` (it survived FX2.1, D-18; the extension's `PAIR_PAGE` uses the same path), not an install page | Keep this path alive in FX8.4 or move both links together; add an install page | low |
+| 145 | FX5.8 | apps/extension/static/sidepanel.css | Extension side panel uses system serif / sans fonts: the extension CSP allows no font origin | Bundle the font files in the extension and add `font-src 'self'` | low |
+| 146 | FX5.5 | apps/extension/src/background.ts | If the binds route fails during a human step, every typed value is reported `unmatched` (the server asks the user to name it) | Retry the binds route with backoff | medium |
+| 147 | FX5.5 | apps/extension/src/page/recorder.ts | The human step keeps the first action seen; "record again" redoes it | Keep the last action before "i did it, continue" | low |

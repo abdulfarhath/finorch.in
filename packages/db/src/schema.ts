@@ -55,6 +55,8 @@ export interface RunLoopState {
   inFlight?: string;
   /** Model requests the step has used (R4: the cap of 3 holds across pauses, reconnects and restarts). */
   turns?: { stepId: string; n: number };
+  /** Saved steps of the run's skill that apply to this session (branch steps that are off excluded); the shell's "n of m". */
+  stepsTotal?: number;
 }
 
 export interface UserSettings {

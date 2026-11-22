@@ -5,11 +5,10 @@
 // Reads state from chrome.storage.session (never the token, never a value); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, PAIR_PAGE } from "./config.ts";
-import { type FieldState, type HandoverKind, zFieldState, zHandoverKind } from "@orchesh/shared";
+import { type AvatarState, type FieldState, type HandoverKind, TERMS, zFieldState, zHandoverKind } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
 import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
-import { type AvatarState, TERMS } from "./kit.ts";
 import {
   PAIR_CODE,
   PREPARE_CHECK,

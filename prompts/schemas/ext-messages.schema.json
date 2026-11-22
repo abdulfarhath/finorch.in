@@ -1,195 +1,709 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "extension <-> server messages (contract)",
+  "title": "extension <-> server messages (contract, v3 + extension additions)",
+  "description": "Kit ext-messages.schema.json plus the extension additions X1-X11 of apps/extension/CONTRACT.md \u00a711. Runtime validator: packages/shared/src/ext-protocol.ts (zServerFrame, zClientFrame, zRunAct, zDoExtra), which this file mirrors. X11 (HTTP routes GET /api/extension/runs/:id/binds, POST /api/extension/runs/:id/trace; /pause no longer used) is in CONTRACT.md \u00a72, not in this schema.",
   "oneOf": [
     {
-      "type": "object",
-      "required": [
-        "t",
-        "run_id",
-        "seq",
-        "snapshot"
-      ],
-      "properties": {
-        "t": {
-          "const": "snapshot"
-        },
-        "run_id": {
-          "type": "string"
-        },
-        "seq": {
-          "type": "integer"
-        },
-        "snapshot": {
-          "type": "object"
-        }
-      }
+      "$ref": "#/definitions/server_frame"
     },
     {
-      "type": "object",
-      "required": [
-        "t",
-        "run_id",
-        "seq",
-        "act"
-      ],
-      "properties": {
-        "t": {
-          "const": "do"
-        },
-        "run_id": {
-          "type": "string"
-        },
-        "seq": {
-          "type": "integer"
-        },
-        "act": {
-          "type": "object"
-        },
-        "value_ttl_ms": {
-          "type": "integer",
-          "maximum": 30000
-        }
-      }
-    },
-    {
-      "type": "object",
-      "required": [
-        "t",
-        "run_id",
-        "seq",
-        "ok"
-      ],
-      "properties": {
-        "t": {
-          "const": "result"
-        },
-        "run_id": {
-          "type": "string"
-        },
-        "seq": {
-          "type": "integer"
-        },
-        "ok": {
-          "type": "boolean"
-        },
-        "failure": {
-          "type": "string"
-        }
-      }
-    },
-    {
-      "type": "object",
-      "required": [
-        "t",
-        "run_id",
-        "gate"
-      ],
-      "properties": {
-        "t": {
-          "const": "gate"
-        },
-        "run_id": {
-          "type": "string"
-        },
-        "gate": {
-          "enum": [
-            "LOGIN",
-            "CAPTCHA",
-            "OTP",
-            "AADHAAR",
-            "GSK",
-            "DSC",
-            "EVC",
-            "PAYMENT",
-            "SUBMIT",
-            "BLOCKED",
-            "MISSING_DATA",
-            "PORTAL_DOWN"
-          ]
-        }
-      }
-    },
-    {
-      "type": "object",
-      "required": [
-        "t",
-        "run_id"
-      ],
-      "properties": {
-        "t": {
-          "const": "continue"
-        },
-        "run_id": {
-          "type": "string"
-        }
-      }
-    },
-    {
-      "type": "object",
-      "required": [
-        "t",
-        "run_id",
-        "seq",
-        "step"
-      ],
-      "properties": {
-        "t": {
-          "const": "manual_step"
-        },
-        "run_id": {
-          "type": "string"
-        },
-        "seq": {
-          "type": "integer"
-        },
-        "step": {
-          "type": "object",
-          "description": "One recorded user action: op, target (role+label), value name match or null. Never the typed value."
-        }
-      }
-    },
-    {
-      "type": "object",
-      "required": [
-        "t",
-        "run_id"
-      ],
-      "properties": {
-        "t": {
-          "const": "focus_tab"
-        },
-        "run_id": {
-          "type": "string"
-        }
-      }
-    },
-    {
-      "type": "object",
-      "required": [
-        "t",
-        "run_id",
-        "mode"
-      ],
-      "properties": {
-        "t": {
-          "const": "start"
-        },
-        "run_id": {
-          "type": "string"
-        },
-        "mode": {
-          "enum": [
-            "training",
-            "replay",
-            "demo",
-            "prepare"
-          ]
-        },
-        "start_url": {
-          "type": "string"
-        }
-      }
+      "$ref": "#/definitions/client_frame"
     }
-  ]
+  ],
+  "definitions": {
+    "server_frame": {
+      "description": "Server -> extension (zServerFrame).",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "start"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "training",
+                "replay",
+                "demo",
+                "prepare"
+              ]
+            },
+            "start_url": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "who": {
+              "type": "string",
+              "enum": [
+                "gst",
+                "shopping",
+                "reports",
+                "hr",
+                "sand",
+                "cyan"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "mode"
+          ],
+          "description": "Server -> extension, first frame after every (re)connect; also sent by the app page via externally_connectable with a reply. EXTENSION X1 (seq), X2 (who, title)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "do"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "act": {
+              "$ref": "#/definitions/run_act"
+            },
+            "value_ttl_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30000
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "wait_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "static_set": {
+              "maxItems": 20000,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{16}$"
+              }
+            },
+            "page_sig": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            },
+            "step_id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "act"
+          ],
+          "description": "Server -> extension: one act. `act` is checked by the executor against #/definitions/run_act. EXTENSION X3: the extras epoch, value, wait_ms, static_set, page_sig, step_id are top-level keys of this frame, never inside act (value is the real value, sent once, at typing time)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "gate"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "gate": {
+              "type": "string",
+              "enum": [
+                "LOGIN",
+                "CAPTCHA",
+                "OTP",
+                "AADHAAR",
+                "GSK",
+                "DSC",
+                "EVC",
+                "PAYMENT",
+                "SUBMIT",
+                "BLOCKED",
+                "MISSING_DATA",
+                "PORTAL_DOWN"
+              ]
+            },
+            "step_id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "gate"
+          ],
+          "description": "Server -> extension: hand a gate (or a BLOCKED / MISSING_DATA / PORTAL_DOWN hand-over) to the user. EXTENSION X1 (seq), X7 (step_id), X10 (12 kinds)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "focus_tab"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq"
+          ],
+          "description": "Server -> extension: bring the run tab to the front. EXTENSION X1 (seq)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "stuck"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "intent": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "step_id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+            },
+            "tries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "intent"
+          ],
+          "description": "EXTENSION X8. Server -> extension: the AI is stuck (3 failed tries or STUCK); the user does ONE step. intent is plain words, never a value."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "progress"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "saved": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "maxItems": 12,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "intent": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "working",
+                      "saved",
+                      "done",
+                      "failed",
+                      "next_gate",
+                      "you"
+                    ]
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "replay",
+                      "cache",
+                      "rule",
+                      "ai",
+                      "repair",
+                      "human"
+                    ]
+                  },
+                  "turns": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10
+                  }
+                },
+                "required": [
+                  "intent",
+                  "state"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "saved",
+            "steps"
+          ],
+          "description": "EXTENSION X8. Server -> extension: side panel counters and the last steps (newest last). Intents never hold values."
+        }
+      ]
+    },
+    "client_frame": {
+      "description": "Extension -> server (zClientFrame).",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "snapshot"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "snapshot": {
+              "type": "object"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "snapshot",
+            "epoch"
+          ],
+          "description": "Extension -> server: value-blind snapshot after every act. EXTENSION X5 (epoch: freshness token for the next do)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "result"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "failure": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,40}$"
+            },
+            "check": {
+              "type": "object",
+              "properties": {
+                "before_epoch": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "page_changed": {
+                  "type": "boolean"
+                },
+                "url_changed": {
+                  "type": "boolean"
+                },
+                "target_after": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state_before": {
+                  "type": "string",
+                  "enum": [
+                    "filled",
+                    "empty",
+                    "error",
+                    "disabled"
+                  ]
+                },
+                "state_after": {
+                  "type": "string",
+                  "enum": [
+                    "filled",
+                    "empty",
+                    "error",
+                    "disabled"
+                  ]
+                },
+                "errors_before": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "errors_after": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "new_error": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "before_epoch",
+                "page_changed",
+                "url_changed",
+                "target_after",
+                "errors_before",
+                "errors_after",
+                "new_error"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "ok"
+          ],
+          "description": "Extension -> server: answer to each do. EXTENSION X6: check (expect-check data) and failure codes open_bad_url, open_not_allowed, open_not_granted, human_step, paused, taken_over (CONTRACT.md \u00a75.3)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "gate"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "gate": {
+              "type": "string",
+              "enum": [
+                "LOGIN",
+                "CAPTCHA",
+                "OTP",
+                "AADHAAR",
+                "GSK",
+                "DSC",
+                "EVC",
+                "PAYMENT",
+                "SUBMIT",
+                "BLOCKED",
+                "MISSING_DATA",
+                "PORTAL_DOWN"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "gate"
+          ],
+          "description": "Extension -> server: the detector, an act or the user's manual step hit a gate; re-sent after every reconnect while a gate is open. EXTENSION X1 (seq), X10 (12 kinds)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "continue"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq"
+          ],
+          "description": "Extension -> server: the user pressed 'i entered it, continue'. A fresh snapshot follows. EXTENSION X1 (seq)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "manual_step"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "step": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "CLICK",
+                    "TYPE",
+                    "SELECT",
+                    "UPLOAD"
+                  ]
+                },
+                "target_id": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "label": {
+                      "maxItems": 3,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 200
+                      }
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "label"
+                  ],
+                  "additionalProperties": false
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 120,
+                      "pattern": "^[a-z_]+(\\.[a-z0-9_]+)+$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "unmatched": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "option": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "file_selected": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "page_sig": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$"
+                },
+                "snapshot": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "op",
+                "target_id",
+                "target",
+                "page_sig",
+                "snapshot"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "step"
+          ],
+          "description": "Extension -> server: the one recorded user action of a human step. EXTENSION X9: step shape. Rules not expressible here: CLICK / UPLOAD carry no value, unmatched or option; SELECT with option carries no value; otherwise exactly one of value (a session.x) or value:null + unmatched:true. Never the typed value."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "control"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "pause",
+                "resume",
+                "take_over",
+                "skip",
+                "stop"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "run_id",
+            "seq",
+            "action"
+          ],
+          "description": "EXTENSION X8. Extension -> server: side panel buttons. Never lost: queued in an outbox while the socket is down."
+        }
+      ]
+    },
+    "run_act": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "CLICK",
+            "TYPE",
+            "SELECT",
+            "UPLOAD",
+            "SCROLL",
+            "WAIT",
+            "OPEN"
+          ]
+        },
+        "target_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-z_]+(\\.[a-z0-9_]+)+$"
+        },
+        "bind": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-z_]+(\\.[a-z0-9_]+)+$"
+        },
+        "option": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "file": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^(file|docs)\\.[a-z0-9_]+$"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "op",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "description": "EXTENSION X4: executable subset of explore-act.schema.json (value, option, url, file) and act.schema.json (bind); OPEN is executable. Rules not expressible here: CLICK / TYPE / SELECT / UPLOAD need target_id; TYPE needs value or bind; SELECT needs value, bind or option; UPLOAD needs file; OPEN needs url; value and bind never both."
+    }
+  }
 }

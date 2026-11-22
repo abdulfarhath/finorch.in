@@ -8,3 +8,4 @@ export * from "./schemas.ts";
 export * from "./validators.ts";
 export * from "./skill-files.ts";
 export * from "./value-names.ts";
+export * from "./ext-protocol.ts";

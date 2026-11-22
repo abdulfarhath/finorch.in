@@ -3,7 +3,7 @@
 // The real value (TYPE / SELECT) and file bytes (UPLOAD) are used once and dropped: taken out of the request
 // into a local variable at typing time, overwritten right after, never stored or logged (R2, docs/11 §2).
 import { z } from "zod";
-import { zRunAct } from "../protocol.ts";
+import { zRunAct } from "@orchesh/shared";
 import { gateOfControl } from "./gates.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
 

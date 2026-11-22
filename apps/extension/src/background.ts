@@ -2,7 +2,23 @@
 // Wakes (browser start, install, the 30 s tick alarm, side panel or app messages) re-check idle logout and
 // reconnect the active run. What the worker must know after a restart (run mode, phase, run tab, open gate, the
 // stuck step) is in chrome.storage.session; see CONTRACT.md §8.
-import { type HandoverKind, type TraceEvent, zEvidenceKind, zHandoverKind, zTrace, zTraceEvent } from "@orchesh/shared";
+import {
+  type Check,
+  type DoExtra,
+  type HandoverKind,
+  type ManualStep,
+  type RunAct,
+  type RunMode,
+  type ServerFrame,
+  type TraceEvent,
+  zDoExtra,
+  zEvidenceKind,
+  zHandoverKind,
+  zManualStep,
+  zRunAct,
+  zTrace,
+  zTraceEvent,
+} from "@orchesh/shared";
 import { z } from "zod";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN } from "./config.ts";
@@ -24,8 +40,6 @@ import {
   zTeachBinds,
 } from "./messages.ts";
 import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
-import { type Check, type DoExtra, type ManualStep, type RunAct, type ServerFrame, zDoExtra, zManualStep, zRunAct } from "./protocol.ts";
-import type { RunMode } from "./kit.ts";
 import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
