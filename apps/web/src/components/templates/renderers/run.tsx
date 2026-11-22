@@ -1,0 +1,590 @@
+"use client";
+
+import { useId, useState, type FormEvent } from "react";
+import { CircleCheck, CircleX, Hand, TriangleAlert } from "lucide-react";
+import { zEmail, zGstin, zIfsc, zMobile, zPan, zPin } from "@orchesh/shared";
+import type { z } from "zod";
+import { Avatar } from "../Avatar";
+import type {
+  Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
+  YourTurnData,
+} from "../schemas";
+import { TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
+import {
+  Btn, fmtBytes, fmtDateTime, fmtDuration, fmtTokens, methodWord, Pending, RUN_STATE, Shell, StateWord, STEP_STATE,
+  VERDICT, type RendererProps,
+} from "../ui";
+
+// ---- 3.5 run_progress ----
+export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) {
+  const f = data.facts;
+  const [confirmStop, setConfirmStop] = useState(false);
+  if (!f) {
+    return (
+      <Shell title={TERMS.run}>
+        <Pending what={TERMS.run} />
+      </Shell>
+    );
+  }
+  const state = RUN_STATE[f.status];
+  const done = f.steps.filter((s) => s.status === "done").length;
+  const live = !["done", "failed", "stopped"].includes(f.status);
+  const percent = f.totalSteps > 0 ? Math.round((done / f.totalSteps) * 100) : 0;
+  return (
+    <Shell
+      title={`${f.runLabel}, ${f.title}`}
+      tone={state.tone === "err" ? "err" : undefined}
+      head={<Avatar role="soldier" who={f.who} state={state.avatar} size={40} />}
+      actions={
+        live && (
+          <>
+            <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to site tab</Btn>
+            {f.status !== "paused" && <Btn onClick={() => onAction({ type: "run_pause", runId: data.runId })}>pause</Btn>}
+            {confirmStop ? (
+              <>
+                <Btn onClick={() => onAction({ type: "run_stop", runId: data.runId })}>yes, stop the {TERMS.run}</Btn>
+                <Btn onClick={() => setConfirmStop(false)}>keep going</Btn>
+              </>
+            ) : (
+              <Btn onClick={() => setConfirmStop(true)}>stop</Btn>
+            )}
+          </>
+        )
+      }
+    >
+      <div className="line">
+        <StateWord {...state} />
+        <span className="readout">
+          {f.mode}, {done} of {f.totalSteps}
+        </span>
+      </div>
+      <div
+        className="track"
+        role="progressbar"
+        aria-label={`${f.runLabel} progress`}
+        aria-valuenow={percent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <div className={`fill${state.tone === "wait" ? " wait" : ""}`} style={{ width: `${percent}%` }} />
+      </div>
+      <div className="tablebox">
+        <table>
+          <caption className="tpl-sr-only">steps</caption>
+          <thead>
+            <tr>
+              <th scope="col" className="num">no</th>
+              <th scope="col">step</th>
+              <th scope="col">state</th>
+              <th scope="col">method</th>
+              <th scope="col" className="num">tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {f.steps.map((s) => (
+              <tr key={s.no}>
+                <th scope="row" className="num">{s.no}</th>
+                <td>
+                  {s.title}
+                  {s.note && <span className="small muted"> · {s.note}</span>}
+                </td>
+                <td>
+                  <StateWord {...STEP_STATE[s.status]} />
+                </td>
+                <td className="readout">{methodWord(s.method)}</td>
+                <td className="num readout">{s.tokens === null ? "" : fmtTokens(s.tokens)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <span className="readout">
+        tokens this {TERMS.run}: {fmtTokens(f.tokens)}, {fmtDuration(f.elapsedSec)}
+      </span>
+    </Shell>
+  );
+}
+
+// ---- 3.6 your_turn ----
+const CHECKPOINT_WORD: Record<z.infer<typeof Checkpoint>, string> = {
+  LOGIN: "sign in",
+  CAPTCHA: "captcha",
+  OTP: "otp",
+  AADHAAR_OTP: "aadhaar otp",
+  GSK_VISIT: "gsk visit",
+  DSC: "dsc sign",
+  EVC: "evc",
+  PAYMENT: "payment",
+  SUBMIT: "final submit",
+  REVIEW: "review",
+  OTHER: "a step for you",
+};
+
+export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
+  const f = data.facts;
+  const [value, setValue] = useState("");
+  const inputId = useId();
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    onAction({ type: "gate_input_save", runId: data.runId, stepNo: data.stepNo, value });
+  };
+  return (
+    <Shell
+      title={`${TERMS.gate}: ${CHECKPOINT_WORD[data.kind]}`}
+      tone="wait"
+      head={<Avatar role="soldier" who={f?.who} state="waiting" size={40} />}
+      actions={
+        <>
+          <Btn primary onClick={() => onAction({ type: "continue", runId: data.runId })}>
+            {TERMS.continueAfterGate}
+          </Btn>
+          <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to site tab</Btn>
+          <Btn onClick={() => onAction({ type: "run_stop", runId: data.runId })}>stop {TERMS.run}</Btn>
+        </>
+      }
+    >
+      <div className="line">
+        <StateWord icon={Hand} word={TERMS.stateLabel.waiting} tone="wait" />
+        <span className="readout">
+          {f ? `${f.runLabel}, ${f.title}, ` : ""}step {data.stepNo}
+          {f && `, since ${fmtDateTime(f.openedAt)}`}
+          {f?.deadlineAt && `, by ${fmtDateTime(f.deadlineAt)}`}
+        </span>
+      </div>
+      <ol className="tpl-ol">
+        {data.instructions.map((s, i) => (
+          <li key={i}>{s}</li>
+        ))}
+      </ol>
+      <p className="note">I do not see what you type. Nothing is recorded during this step.</p>
+      {data.needsInput && (
+        <form className="field" onSubmit={save}>
+          <label htmlFor={inputId}>{data.needsInput.label}</label>
+          <div className="btns">
+            <input
+              id={inputId}
+              className="input"
+              value={value}
+              maxLength={200}
+              pattern={data.needsInput.pattern}
+              required
+              onChange={(e) => setValue(e.target.value)}
+            />
+            <Btn type="submit">save</Btn>
+          </div>
+        </form>
+      )}
+    </Shell>
+  );
+}
+
+// ---- 3.7 field_review ----
+const SOURCE_WORD = { upload: "session, file", you: "session, you", ai_ask: "you, in chat" } as const;
+
+export function FieldReview({ data, onAction }: RendererProps<FieldReviewData>) {
+  const f = data.facts;
+  const filled = f ? data.fields.filter((x) => f.values[x.key]?.valueMasked).length : 0;
+  const allOk = !!f && data.fields.every((x) => f.values[x.key]?.check.ok);
+  return (
+    <Shell
+      title={`check fields, then you submit: ${data.section}`}
+      tone="wait"
+      actions={
+        <Btn primary disabled={!allOk} onClick={() => onAction({ type: "field_review_confirm", runId: data.runId })}>
+          all correct, i will submit
+        </Btn>
+      }
+    >
+      <p className="small muted">Values come from this {TERMS.session} and are shown only to you. The AI never saw them.</p>
+      {f ? (
+        <>
+          <span className={`readout${filled === data.fields.length ? " live" : " wait"}`}>
+            {f.runLabel}, {filled} of {data.fields.length} filled
+          </span>
+          <div className="well tablebox">
+            <table>
+              <caption className="tpl-sr-only">fields in {data.section}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">field</th>
+                  <th scope="col">value</th>
+                  <th scope="col">source</th>
+                  <th scope="col">check</th>
+                  <th scope="col" className="act">
+                    <span className="tpl-sr-only">actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.fields.map((x) => {
+                  const v = f.values[x.key];
+                  return (
+                    <tr key={x.key}>
+                      <th scope="row">{x.label}</th>
+                      <td>{v?.valueMasked ?? <span className="muted">empty</span>}</td>
+                      <td className="readout">
+                        {v ? (v.sourceNote ? `${TERMS.session}, ${v.sourceNote}` : SOURCE_WORD[v.source]) : ""}
+                      </td>
+                      <td>
+                        {v ? (
+                          <StateWord icon={v.check.ok ? CircleCheck : TriangleAlert} word={v.check.word} tone={v.check.ok ? "live" : "err"} />
+                        ) : (
+                          <StateWord icon={TriangleAlert} word="missing" tone="wait" />
+                        )}
+                      </td>
+                      <td className="act">
+                        <div className="btns tpl-nowrap">
+                          {v?.valueMasked && (
+                            <button
+                              type="button"
+                              className="btn btn--secondary btn--sm"
+                              aria-label={`show value of ${x.label}`}
+                              onClick={() => onAction({ type: "vault_reveal", runId: data.runId, key: x.key })}
+                            >
+                              show
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn--secondary btn--sm"
+                            aria-label={`edit ${x.label}`}
+                            onClick={() => onAction({ type: "field_edit", runId: data.runId, key: x.key })}
+                          >
+                            edit
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : (
+        <Pending what="fields" />
+      )}
+    </Shell>
+  );
+}
+
+// ---- 3.8 rule_confirm ----
+export function RuleConfirm({ data, onAction }: RendererProps<RuleConfirmData>) {
+  const p = VERDICT[data.proposal];
+  const save = (verdict: RuleVerdict) =>
+    onAction({ type: "rule_save", domain: data.domain, action: data.action, verdict, runId: data.runId });
+  return (
+    <Shell
+      title={`New action on ${data.domain}`}
+      tone="wait"
+      actions={
+        <>
+          <Btn primary onClick={() => save("allow")}>yes, allow always</Btn>
+          <Btn onClick={() => save("human")}>you do it each time</Btn>
+          <Btn onClick={() => save("stop")}>stop</Btn>
+        </>
+      }
+    >
+      <p>“{data.action}”</p>
+      <div className="line">
+        <span className="small muted">AI proposes:</span>
+        <StateWord {...p} />
+      </div>
+      <p className="small">Why: {data.reason}</p>
+      {data.sources.length > 0 && (
+        <ul className="tpl-list">
+          {data.sources.map((s, i) => (
+            <li key={i}>
+              <a className="link small" href={s.url} target="_blank" rel="noopener noreferrer nofollow">
+                {s.title}
+                <span className="tpl-sr-only"> (opens in a new tab)</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {data.facts && (
+        <span className="readout">
+          {data.facts.existingRules.length > 0
+            ? `saved on this site: ${data.facts.existingRules.map((r) => `${r.action} ${VERDICT[r.verdict].word}`).join(", ")}`
+            : "no saved rules on this site"}
+          {data.facts.lastCheckedAt && `, terms read ${fmtDateTime(data.facts.lastCheckedAt)}`}
+        </span>
+      )}
+      <p className="note">Login, captcha, OTP, Aadhaar, DSC, EVC, payment and final submit are always yours.</p>
+    </Shell>
+  );
+}
+
+// ---- 3.10 result ----
+export function Result({ data, onAction }: RendererProps<ResultData>) {
+  const f = data.facts;
+  const state = f ? RUN_STATE[f.status] : RUN_STATE.done;
+  const byMethod = f
+    ? Object.entries(f.stepsByMethod)
+        .filter(([, n]) => n > 0)
+        .map(([m, n]) => `${n} ${methodWord(m as StepMethod)}`)
+    : [];
+  const steps = f ? Object.values(f.stepsByMethod).reduce((a, b) => a + b, 0) : 0;
+  return (
+    <Shell
+      title={f ? `${f.runLabel}, ${f.title}` : TERMS.run}
+      head={<Avatar role="soldier" who={f?.who} state={state.avatar} size={40} />}
+      actions={
+        <>
+          <Btn onClick={() => onAction({ type: "open_run", runId: data.runId })}>open {TERMS.run}</Btn>
+          <Btn onClick={() => onAction({ type: "run_again", runId: data.runId })}>{TERMS.run} again</Btn>
+        </>
+      }
+    >
+      <div className="line">
+        <StateWord {...state} />
+        {f && <span className="readout">{fmtDuration(f.durationSec)}</span>}
+      </div>
+      <p>{data.summary}</p>
+      {f ? (
+        <>
+          <dl className="kv">
+            {data.refLabel && f.refValue && (
+              <>
+                <dt>{data.refLabel}</dt>
+                <dd>
+                  <span className="readout">{f.refValue}</span>
+                </dd>
+              </>
+            )}
+            <dt>steps</dt>
+            <dd>
+              <span className="readout">
+                {steps}
+                {byMethod.length > 0 && `: ${byMethod.join(", ")}`}, {fmtTokens(f.tokens)}
+              </span>
+            </dd>
+          </dl>
+          {f.evidence.length > 0 && (
+            <div className="well tablebox">
+              <table>
+                <caption className="tpl-sr-only">evidence</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">kind</th>
+                    <th scope="col">name</th>
+                    <th scope="col" className="num">size</th>
+                    <th scope="col" className="act">
+                      <span className="tpl-sr-only">action</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {f.evidence.map((e) => (
+                    <tr key={e.id}>
+                      <th scope="row">{e.kind}</th>
+                      <td>{e.label}</td>
+                      <td className="num readout">{fmtBytes(e.sizeBytes)}</td>
+                      <td className="act">
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--sm"
+                          aria-label={`open ${e.label}`}
+                          onClick={() => onAction({ type: "open_evidence", evidenceId: e.id })}
+                        >
+                          open
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : (
+        <Pending what="details" />
+      )}
+    </Shell>
+  );
+}
+
+// ---- 3.11 error ----
+export function ErrorTemplate({ data, onAction }: RendererProps<ErrorData>) {
+  const f = data.facts;
+  const where = f?.runLabel
+    ? `${f.runLabel} ${f.stopped ? "stopped" : "failed"}${f.stepNo ? ` at step ${f.stepNo}` : ""}${f.stepTitle ? `, ${f.stepTitle}` : ""}`
+    : "failed";
+  const runId = data.runId;
+  return (
+    <Shell
+      title={where}
+      tone={f?.stopped ? "err" : undefined}
+      head={<Avatar role="soldier" state="blocked" size={40} />}
+      actions={
+        <>
+          {data.code === "KEY_FAILED" && <Btn primary onClick={() => onAction({ type: "open_settings", page: "keys" })}>fix key</Btn>}
+          {data.code === "RULE_STOP" && <Btn onClick={() => onAction({ type: "open_settings", page: "rules" })}>open site rules</Btn>}
+          {runId && data.canRetry && (
+            <Btn primary={data.code !== "KEY_FAILED"} onClick={() => onAction({ type: "run_retry", runId, fromStep: f?.stepNo ?? undefined })}>
+              try again
+            </Btn>
+          )}
+          {runId && <Btn onClick={() => onAction({ type: "edit_steps", runId, stepNo: f?.stepNo ?? undefined })}>edit steps</Btn>}
+          {runId && <Btn onClick={() => onAction({ type: "take_over", runId })}>take over</Btn>}
+        </>
+      }
+    >
+      <StateWord icon={CircleX} word={`${TERMS.stateLabel.blocked}, ${data.code.toLowerCase().replaceAll("_", " ")}`} tone="err" />
+      <p>{data.message}</p>
+      {f && (
+        <span className="readout">
+          {fmtDateTime(f.at)}
+          {f.retryCount > 0 && `, tried ${f.retryCount} times`}
+        </span>
+      )}
+    </Shell>
+  );
+}
+
+// ---- 3.12 missing_data ----
+const zTan = /^[A-Z]{4}[0-9]{5}[A-Z]$/;
+const zCin = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/;
+const zDin = /^[0-9]{8}$/;
+
+/** Shape check per type, client side; the server checks again at the action boundary. */
+function check(type: z.infer<typeof MissingType>, v: string): string | null {
+  const s = type === "email" ? v.trim() : v.trim().toUpperCase();
+  if (!s) return "Enter a value.";
+  const ok = (zs: { safeParse: (x: string) => { success: boolean } }) => zs.safeParse(s).success;
+  switch (type) {
+    case "pan": return ok(zPan) ? null : "Use 10 characters, like ABCDE1234F.";
+    case "gstin": return ok(zGstin) ? null : "Use the 15-character GSTIN.";
+    case "ifsc": return ok(zIfsc) ? null : "Use 11 characters, like HDFC0001234.";
+    case "tan": return zTan.test(s) ? null : "Use 10 characters, like ABCD12345E.";
+    case "cin": return zCin.test(s) ? null : "Use the 21-character CIN.";
+    case "din": return zDin.test(s) ? null : "Use 8 digits.";
+    case "pincode": return ok(zPin) ? null : "Use 6 digits.";
+    case "email": return ok(zEmail) ? null : "Use an email address.";
+    case "phone": return ok(zMobile) ? null : "Use a 10-digit mobile number.";
+    default: return null;
+  }
+}
+
+const UPPER: ReadonlySet<string> = new Set(["pan", "gstin", "ifsc", "tan", "cin"]);
+
+export function MissingData({ data, onAction }: RendererProps<MissingDataData>) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [files, setFiles] = useState<Record<string, File>>({});
+  const [tried, setTried] = useState(false);
+  const base = useId();
+
+  const errors: Record<string, string | null> = {};
+  for (const it of data.items) {
+    errors[it.key] =
+      it.type === "file" ? (files[it.key] ? null : "Choose a file.")
+      : it.type === "choice" || it.type === "date" ? ((values[it.key] ?? "") ? null : "Choose a value.")
+      : check(it.type, values[it.key] ?? "");
+  }
+  const valid = Object.values(errors).every((e) => e === null);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTried(true);
+    if (!valid) return;
+    const fileKeys = data.items.filter((i) => i.type === "file").map((i) => i.key);
+    onAction(
+      {
+        type: "missing_data_submit",
+        runId: data.runId,
+        values: data.items
+          .filter((i) => i.type !== "file")
+          .map((i) => {
+            const v = (values[i.key] ?? "").trim();
+            return { key: i.key, value: UPPER.has(i.type) ? v.toUpperCase() : v };
+          }),
+        fileKeys,
+      },
+      { files },
+    );
+  };
+
+  const count = data.items.length;
+  return (
+    <Shell
+      title={`I need ${count} ${count === 1 ? "value" : "values"} for this ${TERMS.session}${data.facts?.runLabel ? ` (${data.facts.runLabel})` : ""}`}
+    >
+      <form noValidate onSubmit={submit} className="tpl-form">
+        <div className="formrow">
+          {data.items.map((it, i) => {
+            const id = `${base}-${i}`;
+            const errId = `${id}-err`;
+            const err = tried ? errors[it.key] : null;
+            const common = {
+              id,
+              "aria-invalid": err ? true : undefined,
+              "aria-describedby": err ? errId : undefined,
+            } as const;
+            return (
+              <div className="field" key={it.key}>
+                <label htmlFor={id}>{it.label}</label>
+                {it.type === "choice" ? (
+                  <select
+                    {...common}
+                    className="select"
+                    value={values[it.key] ?? ""}
+                    onChange={(e) => setValues((v) => ({ ...v, [it.key]: e.target.value }))}
+                  >
+                    <option value="">choose</option>
+                    {(it.choices ?? []).map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                ) : it.type === "file" ? (
+                  <input
+                    {...common}
+                    type="file"
+                    className="input"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      setFiles((fs) => {
+                        const next = { ...fs };
+                        if (file) next[it.key] = file;
+                        else delete next[it.key];
+                        return next;
+                      });
+                    }}
+                  />
+                ) : (
+                  <input
+                    {...common}
+                    className="input"
+                    type={it.type === "date" ? "date" : it.type === "email" ? "email" : it.type === "phone" ? "tel" : "text"}
+                    autoComplete="off"
+                    maxLength={500}
+                    value={values[it.key] ?? ""}
+                    onChange={(e) => setValues((v) => ({ ...v, [it.key]: e.target.value }))}
+                  />
+                )}
+                {err && (
+                  <p id={errId} className="errline">
+                    {err}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <p className="note">Saved in this {TERMS.session} only. The AI sees the field names, never the values.</p>
+        {tried && !valid && (
+          <p className="errline" role="alert">
+            Some values need a fix.
+          </p>
+        )}
+        <div className="btns">
+          <Btn primary type="submit">
+            save and continue
+          </Btn>
+        </div>
+      </form>
+    </Shell>
+  );
+}
