@@ -17,6 +17,7 @@
   --text: var(--color-ink);
   --text-dim: var(--color-ink-2);
   --text-faint: var(--color-muted); /* placeholders only */
+  /* shortcut: purple tokens and the light theme are not yet moved to the Hallmark accent — upgrade: map --purple* to --color-accent and give [data-theme="light"] Hallmark paper tokens when pages are rebuilt (FX3.3+) */
   --purple: #5f259f; /* brand fills only */
   --purple-bright: #7c3aed; /* primary button, focus ring */
   --purple-light: #a78bfa; /* purple text */

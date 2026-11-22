@@ -18,13 +18,13 @@ Read the files named on the item before you change code. Kit paths are relative 
 - [ ] FX2.2 Remove dead imports, enum values and seed rows left by FX2.1. Typecheck + build.
 
 ## FX3 — Look (plan/UI.md, design/)
-- [ ] FX3.1 Port `design/css/hallmark.css` + `design/css/screens.css` into the app (global CSS, or map Tailwind/shadcn tokens to the same variables). Load Instrument Serif, Geist, Geist Mono.
-- [ ] FX3.2 `<Avatar role who state size>`: port `design/avatars/avatar.py` to TypeScript (same SVG output) or serve `design/avatars/svg/*.svg`. State map per `plan/UI.md` §3.
+- [x] FX3.1 Port `design/css/hallmark.css` + `design/css/screens.css` into the app (global CSS, or map Tailwind/shadcn tokens to the same variables). Load Instrument Serif, Geist, Geist Mono.
+- [x] FX3.2 `<Avatar role who state size>`: port `design/avatars/avatar.py` to TypeScript (same SVG output) or serve `design/avatars/svg/*.svg`. State map per `plan/UI.md` §3.
 - [ ] FX3.3 App shell: side nav (brand, new session, command deck, runs, skills, files, usage, settings, officers with marks + counts, user), right panel (your turn, on mission, tokens this month) as in `design/screens/Main.html`.
 - [ ] FX3.4 All UI words from `packages/shared/src/terms.ts` (commander / officer / soldier).
 
 ## FX4 — Commander, templates, sessions
-- [ ] FX4.1 Template registry: 17 zod schemas (`plan/TEMPLATES.md`) + 17 renderers in the Hallmark style.
+- [x] FX4.1 Template registry: 17 zod schemas (`plan/TEMPLATES.md`) + 17 renderers in the Hallmark style.
 - [ ] FX4.2 AI proxy tool `show_card(t, v, data)`; validate; one retry with the error; else `text`; enricher fills facts from the DB; cards stored as `{t, v, data}`.
 - [ ] FX4.3 Command deck page (`Main.html`): commander greeting + counts, order box, route of last order, officer cards; right panel live.
 - [ ] FX4.4 Commander chat (`Commander.html`): router (keywords + saved examples, 0 tokens) → `prompts/system/commander.md` only if unsure → `agent_suggest` / `subagent_pick` / `teach`.
