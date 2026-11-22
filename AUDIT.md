@@ -136,3 +136,81 @@ delete = remove with its imports, routes and seed rows.
 | Simulator + evals | `apps/simulator`, `evals/` | not run (B3); must still typecheck: fix imports when enums / tables go | FX2.2 |
 | Infra (CDK) | `infra/` | keep | — |
 | Old docs | `docs/`, `BUILD_REPORT.md`, `DECISIONS_TAKEN.md` | keep as history; README run guide updated | FX9.2 |
+
+## 9. Interfaces after FX1/FX2 (commits 3313146, 67362dc, b5b447f, 17cdc68, f855762)
+
+Migrations `0008_fix_drop_v21.sql` (drops) and `0009_fix_work_sessions.sql` (adds) are applied to the local DB, and the seed has been rerun.
+
+### New tables and columns (`packages/db/src/schema.ts`)
+
+| SQL | Drizzle export | Columns / notes |
+|---|---|---|
+| `work_sessions` | `workSessions` | id, org_id, user_id, title, chat_id (FK chats, nullable), bind_salt (per-session salt of the teach bind hashes), delete_after (NOT NULL, default now()+90 d), created_at, updated_at |
+| `session_values` | `sessionValues` | session_id, name (`session.x`, SQL check), label, vault_token (FK pii_vault.token), source (`session_value_source`: upload / you / ai_ask), valid, text_hash, bind_hash; unique(session_id, name) |
+| `session_files` | `sessionFiles` | session_id, name (`file.x`, SQL check), file_name, s3_key (`u/<user>/s/<session>/<id>`), sha256, size, mime; unique(session_id, name) |
+| `runs.session_id` | `runs.sessionId` | NOT NULL FK; partial unique index `runs_one_active_per_session` (status not done/failed/stopped) |
+| `runs.goal` | `runs.goal` | text: the order of a training run. `runs.skill_id` is nullable (training run has no skill yet) |
+| `run_steps.saved_step_id` | `runSteps.savedStepId` | text, nullable |
+| `ai_usage.session_id`, `pii_vault.session_id` (NOT NULL), `teach_sessions.session_id` | `.sessionId` | FK work_sessions |
+| `page_sessions` (was page_clients), `page_signatures.session_count`, `page_text_hashes.session_id` | `pageSessions`, `pageSignatures.sessionCount` | the page counters are per session |
+| `gate_events.kind` | `gateEvents.kind` | text typed `HandoverKind` (D-13) |
+| `extension_sessions.status` | | text `"active" \| "revoked" \| "expired"` |
+| `users.settings` | `UserSettings` | `{monthlyTokenLimit, alertPct, sessionRetentionDays?}`; `SESSION_RETENTION_DAYS = 90` |
+
+`delete_after` remains only on `work_sessions`, `run_jwt_uses` and `page_text_hashes`. These pg enum types were recreated with the kit values: run_mode, ai_purpose, step_method, evidence_kind and gate_kind (gate_kind is not used by any column).
+
+### Session helpers (`packages/db/src/work-sessions.ts`, exported from `@orchesh/db`)
+
+- `createWorkSession(tx, {userId, title, chatId?})`, `chatWorkSession(tx, {userId, chatId, title})` (latest of the chat, or new), `getWorkSession(tx, id)` (throws `SessionError`), `touchWorkSession(tx, id)` (resets delete_after).
+- `putSessionValue(tx, {userId, sessionId, name, value, source, label?})` encrypts the value (aad = vault token), takes `text_hash` + `bind_hash`, and sets `valid` from `validatorOfName(name)`. It replaces an existing value in place with `vault_set_ciphertext`.
+- **`readValueForTyping(tx, sessionId, name) -> {value, valid} | null` is THE one decrypt of a session value.** It is used by `apps/web/src/lib/engine/swapin.ts` (re-exported there) and the prepare-mode copy route. The only other `decryptField` call is the API key in `ai-proxy/keys.ts`.
+- These return no values: `sessionValueMeta(tx, sessionId)` (name, label, source, valid, updatedAt), `sessionNames(tx, sessionId)` ({values, files}), `sessionValueHashes(tx, sessionId)` (Set of text_hash), `sessionBindHashes(tx, sessionId)` ({salt, binds}).
+- `putSessionFile(tx, {...})` returns `{replacedKey}`. `sessionFile(tx, sessionId, name)` and `sessionFileKey(userId, sessionId, fileId)`. Nothing uploads a session file yet; that is FX4 or later.
+- `apps/web/src/lib/orchestrator-chat.ts` `runSession(tx, userId, {sessionId?, subagentId?})` returns the session a new run goes into.
+
+### Runs
+
+- `createRun(tx, {userId, sessionId, mode, subagentId?, goal?})` (`packages/db/src/runs.ts`). With `subagentId` it uses the latest signed skill (`latestSignedSkill`); without one it is allowed only for `mode: "training"`, which has `skillId` null and sets `goal`. It locks the session row and refuses a second active run with `RunError("conflict")`.
+- `mode` is the `run_mode` enum: training / replay / demo / prepare (default prepare). `applyRunMode` (lib/gov.ts) still picks replay or prepare for skill runs.
+- There are no tasks and no autonomy. The replay loop stops for field review before every SUBMIT (`loopState.reviewed`). `loop.ts load()` skips runs that have no skill (training is FX5.2).
+
+### What replaced `clientId`
+
+- Chat action `start_run` is now `{subagentId, sessionId?}` (`components/cards/actions.ts`). `POST /api/runs` takes `{subagentId, sessionId?}`.
+- Without a `sessionId`, the run goes into the current chat's latest work session, or into a new session titled after the soldier.
+- `DoContext.sessionId`, `RunState.sessionId`, `RunSheet.sessionId` and `runFacts().sessionId` all come from `runs.session_id`.
+- Teach binds come from `teach_sessions.session_id`. Null means a demo session with no binds.
+- Card fields `client_name` / `task_name` were renamed to `session_title` / `soldier_name`.
+
+### Saved step format (v3, `zRecipeStep`)
+
+- `value` (`session.x` or `UNBOUND`) replaces `bind`. New fields: `by` (ai / you / gate) and `option`.
+- `file` must be `file.x`.
+- `when` conditions use `session.x`.
+- The act sent to the extension still carries `bind` (act.schema.json).
+- `zBindName` is `^session\.[a-z0-9_]+$`.
+
+### Deleted
+
+- **Pages:** `/clients`, `/clients/[id]`, `/queue`, `/tasks/[id]`. The Settings devices list and the revoke button were removed; `/settings/devices/pair` stays. The Usage "per day" table was removed.
+- **API routes:** `/api/clients/[id]/consent`, `/api/clients/[id]/documents`, `/api/clients/[id]/documents/[docId]`, `/api/tasks`.
+- **Components and actions:** `AutonomyControl`, `RevealValue` (review is value-blind), `hold-actions`, `RevokeButton`, `revokeDevice`, `autonomyAction`, `revealReviewField`.
+- **Libraries:** `lib/clients*.ts`, `lib/consent.ts`, `lib/queue.ts`, `lib/reminders.ts`, `lib/jobs/reminders.ts`, `lib/jobs/terms-watch.ts`.
+- **Database package:** `packages/db/src/{autonomy,deadlines,legacy-enums}.ts`.
+- **Nav:** the Queue and Clients entries. The top-bar chips link to `/`.
+- **Database:** tables clients, client_fields, documents, consents, tasks, deadlines, incidents and audit_anchors. Also the retention_class and legal_hold columns, the hash chain, and the skill autonomy / clean-run columns.
+
+### New web files
+
+- `lib/run-words.ts`: status, mode, method and gate words.
+- `lib/run-page.ts`: `runPage(tx, runId)`.
+- `lib/session-values.ts`: re-exports `sessionValueMeta`.
+
+### Still stubbed or open
+
+- The training loop and training runs, including how they get created, are not built yet. There is no UI to create a session or add values and files.
+- The retention job deletes only unreferenced expired rows. Work sessions are always referenced, so deleting a session with everything under it is FX9.1.
+- Account deletion is a full delete (D-10).
+- `packages/shared/src/legacy-enums.ts` still holds `card` / `HandoverKind` / `FieldState` for the old cards (FX4).
+- `client-fields.ts` / `CANARY_CLIENTS` stay as canary data for the seed and the simulator.
+- The simulator e2e scripts still query dropped columns and the old names. They only typecheck, which B3 allows.
