@@ -29,6 +29,8 @@ export const zRecorderRequest = z.discriminatedUnion("type", [
     staticSet: z.array(zHash).max(20000),
     /** As in the snapshot request (A-27): the static set applies only to the page with this signature. */
     page_sig: zHash.optional(),
+    /** FX5.5 human step: record ONE action, send it, stop. */
+    once: z.boolean().optional(),
   }),
   z.object({ type: z.literal("record_stop") }),
 ]);
@@ -47,6 +49,7 @@ interface Rec {
   events: TraceEvent[];
   /** `host + url_path` of the last NAVIGATE. */
   at: string;
+  once: boolean;
 }
 let rec: Rec | undefined;
 
@@ -57,6 +60,13 @@ let flushTimer: ReturnType<typeof setTimeout> | undefined;
 
 function push(e: TraceEvent): void {
   if (!rec) return;
+  if (rec.once) {
+    // FX5.5 human step: exactly ONE user action (or the gate it hit), sent at once; page moves are not steps.
+    if (e.type === "NAVIGATE") return;
+    post([e]);
+    teardown();
+    return;
+  }
   rec.events.push(e);
   clearTimeout(flushTimer);
   // Soon after the user stops, so the side panel's event count is current; at once at FLUSH_AT.
@@ -185,11 +195,11 @@ function onFocusOut(e: FocusEvent): void {
 const onPageHide = () => flush();
 
 /** Starts recording on this page (replaces any recording in progress). Records the page as NAVIGATE. */
-export function startRecording(salt: string, binds: Binds, staticSet: readonly string[], page_sig?: string): void {
+export function startRecording(salt: string, binds: Binds, staticSet: readonly string[], page_sig?: string, once = false): void {
   if (rec) post(stopRecording()); // a second record_start (SPA load event): keep what was recorded so far
   const byHash = new Map<string, string[]>();
   for (const b of binds) byHash.set(b.hash, [...(byHash.get(b.hash) ?? []), b.bind]);
-  rec = { salt, byHash, snapReq: { type: "snapshot", staticSet: [...staticSet], page_sig }, events: [], at: "" };
+  rec = { salt, byHash, snapReq: { type: "snapshot", staticSet: [...staticSet], page_sig }, events: [], at: "", once };
   document.addEventListener("click", onClick, true);
   document.addEventListener("change", onChange, true);
   document.addEventListener("focusout", onFocusOut, true);
@@ -197,17 +207,22 @@ export function startRecording(salt: string, binds: Binds, staticSet: readonly s
   capture([]);
 }
 
-/** Stops recording and returns the events not yet flushed to the worker, in order. */
-export function stopRecording(): TraceEvent[] {
-  if (!rec) return [];
-  capture([]); // last page (e.g. the result page) if the route changed after the last event
+function teardown(): TraceEvent[] {
   document.removeEventListener("click", onClick, true);
   document.removeEventListener("change", onChange, true);
   document.removeEventListener("focusout", onFocusOut, true);
   removeEventListener("pagehide", onPageHide);
-  const events = rec.events;
+  clearTimeout(flushTimer);
+  const events = rec?.events ?? [];
   rec = undefined;
   return events;
+}
+
+/** Stops recording and returns the events not yet flushed to the worker, in order. */
+export function stopRecording(): TraceEvent[] {
+  if (!rec) return [];
+  if (!rec.once) capture([]); // last page (e.g. the result page) if the route changed after the last event
+  return teardown();
 }
 
 /** Runtime message handler for `record_start` / `record_stop` from the service worker. Other messages are ignored. */
@@ -222,7 +237,7 @@ export function onRecorderMessage(
   const req = zRecorderRequest.safeParse(msg);
   if (!req.success) sendResponse({ ok: false, error: "bad_request" });
   else if (req.data.type === "record_start") {
-    startRecording(req.data.salt, req.data.binds, req.data.staticSet, req.data.page_sig);
+    startRecording(req.data.salt, req.data.binds, req.data.staticSet, req.data.page_sig, req.data.once ?? false);
     sendResponse({ ok: true });
   } else sendResponse({ ok: true, events: stopRecording() });
   return false;

@@ -2,6 +2,8 @@
 // Server frames use zExtMessage from @orchesh/shared; these are the extension's own messages and HTTP bodies.
 import { zBinds, zEvidenceKind, zFieldState } from "@orchesh/shared";
 import { z } from "zod";
+import { OFFICER_PALETTE } from "./kit.ts";
+import { zRunMode } from "./protocol.ts";
 
 /** One-time pairing code: 8 letters or digits, typed by the user (normalised to upper case, no spaces or dashes). */
 export const PAIR_CODE = /^[A-Z0-9]{8}$/;
@@ -11,13 +13,19 @@ export const zPanelMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("pair"), code: z.string().regex(PAIR_CODE), label: z.string().trim().min(1).max(60) }),
   z.strictObject({ t: z.literal("unpair") }),
   z.strictObject({ t: z.literal("activity") }), // panel opened or used: counts as user activity, reconnects a run
-  z.strictObject({ t: z.literal("continue") }), // user pressed Continue: gate done, the run goes on
-  z.strictObject({ t: z.literal("pause") }), // user pressed Pause: hold the run at this gate
-  z.strictObject({ t: z.literal("stop") }), // user pressed Stop (confirmed): end the run
+  z.strictObject({ t: z.literal("continue") }), // user pressed "i entered it, continue": gate done, the run goes on
+  z.strictObject({ t: z.literal("pause") }), // user pressed pause: hold the run after the current step
+  z.strictObject({ t: z.literal("resume") }), // user pressed resume (after pause) or "hand back to the ai" (after take over)
+  z.strictObject({ t: z.literal("take_over") }), // user takes over: the AI stops acting, the user works by hand
+  z.strictObject({ t: z.literal("stuck_done") }), // FX5.5 "i did it, continue": send the recorded step
+  z.strictObject({ t: z.literal("stuck_redo") }), // FX5.5 record the step again (the first try caught the wrong action)
+  z.strictObject({ t: z.literal("skip") }), // FX5.5 "skip step"
+  z.strictObject({ t: z.literal("stop") }), // user pressed stop (confirmed): end the run
 ]);
 export type PanelMessage = z.infer<typeof zPanelMessage>;
 
-export const zPairError = z.enum(["bad_code", "not_allowed", "too_old", "rate_limited", "network"]);
+/** Pairing errors, plus `not_seen` = "i did it, continue" before the recorder saw an action (FX5.5). */
+export const zPairError = z.enum(["bad_code", "not_allowed", "too_old", "rate_limited", "network", "not_seen"]);
 export type PairError = z.infer<typeof zPairError>;
 
 // Service worker -> side panel (sendResponse).
@@ -27,6 +35,16 @@ export type PanelReply = z.infer<typeof zPanelReply>;
 // App page -> service worker (externally_connectable, sender origin = APP_ORIGIN): a run started for this account,
 // or a Teach session (B5.8) starts / stops on the active allowlisted tab.
 export const zAppMessage = z.discriminatedUnion("t", [
+  /** FX5.3: the v3 start (same fields as the WebSocket `start` frame, without `seq`). */
+  z.strictObject({
+    t: z.literal("start"),
+    run_id: z.uuid(),
+    mode: zRunMode,
+    start_url: z.string().max(500).optional(),
+    who: z.enum(OFFICER_PALETTE).optional(),
+    title: z.string().trim().max(80).optional(),
+  }),
+  /** v2.1 start (mode learned from the sheet route). Kept until the app sends `start`. */
   z.strictObject({ t: z.literal("run"), run_id: z.uuid() }),
   z.strictObject({ t: z.literal("teach"), session_id: z.uuid() }),
   z.strictObject({ t: z.literal("teach_stop"), session_id: z.uuid() }),
@@ -40,7 +58,21 @@ export const zAppMessage = z.discriminatedUnion("t", [
 export type AppReply =
   | { ok: true }
   | { ok: false; error: "not_paired" | "busy" | "failed" }
-  | { ok: false; error: "no_hosts" | "no_tab" | "no_recorder" | "binds_failed"; detail?: string };
+  | { ok: false; error: StartError; detail?: string };
+/**
+ * Distinct start errors (CONTRACT.md §6). FX5.3 adds the `start_url` checks: `bad_url` (not https, or http off
+ * localhost), `not_allowed_url` (host has no confirmed site rule; `detail` = host), `not_granted` (on the list but
+ * the user has not pressed Allow in the side panel; `detail` = host), `open_failed` (the browser refused the tab).
+ */
+export type StartError =
+  | "no_hosts"
+  | "no_tab"
+  | "no_recorder"
+  | "binds_failed"
+  | "bad_url"
+  | "not_allowed_url"
+  | "not_granted"
+  | "open_failed";
 
 /** `GET /api/extension/teach/:sessionId/binds`: per-session salt + bind hashes (hash = fnv64(salt + normalised value)). */
 export const zSalt = z.string().regex(/^[0-9a-f]{16,64}$/);

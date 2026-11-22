@@ -1,0 +1,185 @@
+// zod mirror of fix-kit/prompts/schemas/ext-messages.schema.json (the v3 extension <-> server contract), plus the
+// extension's documented additions to it. Every WebSocket frame in both directions passes `zServerFrame` /
+// `zClientFrame` here. The kit schema has no additionalProperties:false, so z.object (unknown keys stripped, read
+// from the raw frame where needed, like `seq` today) mirrors it; new frames and keys are marked EXTENSION.
+// The integrator moves this into `prompts/schemas/ext-messages.schema.json` + @orchesh/shared (CONTRACT.md §9).
+// shortcut: mirror lives in the extension because @orchesh/shared still exports the v2.1 zExtMessage that apps/web uses — upgrade: after the server side moves to v3, move these schemas to packages/shared/src/schemas.ts and import them on both sides
+import { zFieldState, zHandoverKind } from "@orchesh/shared";
+import { z } from "zod";
+import { OFFICER_PALETTE, RUN_MODES, STEP_GATES } from "./kit.ts";
+
+export const zRunMode = z.enum(RUN_MODES);
+const zSeq = z.int().min(1);
+const zStepId = z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/);
+const zHash = z.string().regex(/^[0-9a-f]{16}$/);
+const obj = z.record(z.string(), z.unknown());
+
+/** Value name (R2): `session.x` (kit act / explore-act). The v2.1 pattern (`client.pan`) is still accepted from older servers. */
+export const zValueName = z.string().max(120).regex(/^[a-z_]+(\.[a-z0-9_]+)+$/);
+/** File name: `file.x` (kit) or the v2.1 `docs.x`. */
+export const zFileName = z.string().max(80).regex(/^(file|docs)\.[a-z0-9_]+$/);
+
+// ── acts the executor receives inside `do.act` ─────────────────────────────────────────────────────────────
+
+const exec = ["CLICK", "TYPE", "SELECT", "UPLOAD", "SCROLL", "WAIT", "OPEN"] as const;
+/**
+ * One act to execute: the executable subset of explore-act.schema.json (training) and act.schema.json (replay):
+ * `value` (explore) and `bind` (act) are both a value name; `option` = a SELECT option label the AI saw in the
+ * snapshot (static text, not a session value); `url` = OPEN target. ASK / GATE / DONE / STUCK / BLOCKED are server
+ * decisions and never sent (→ `invalid_act`).
+ */
+export const zRunAct = z
+  .strictObject({
+    op: z.enum(exec),
+    target_id: z.int().min(0).optional(),
+    value: zValueName.optional(),
+    bind: zValueName.optional(),
+    option: z.string().min(1).max(120).optional(),
+    file: zFileName.optional(),
+    url: z.string().min(1).max(500).optional(),
+    reason: z.string().max(120),
+  })
+  .superRefine((a, ctx) => {
+    const need = (ok: boolean, path: string, message: string) => ok || ctx.addIssue({ code: "custom", path: [path], message });
+    if (a.op === "CLICK" || a.op === "TYPE" || a.op === "SELECT" || a.op === "UPLOAD") need(a.target_id !== undefined, "target_id", `${a.op} needs target_id`);
+    if (a.op === "TYPE") need((a.value ?? a.bind) !== undefined, "value", "TYPE needs value");
+    if (a.op === "SELECT") need((a.value ?? a.bind ?? a.option) !== undefined, "value", "SELECT needs value or option");
+    if (a.op === "UPLOAD") need(a.file !== undefined, "file", "UPLOAD needs file");
+    if (a.op === "OPEN") need(a.url !== undefined, "url", "OPEN needs url");
+    need(a.value === undefined || a.bind === undefined, "bind", "value and bind are the same field");
+  });
+export type RunAct = z.infer<typeof zRunAct>;
+
+/** `do` keys beside the schema's (CONTRACT.md "do extras"): read from the raw frame, never inside `act`. */
+export const zDoExtra = z.object({
+  epoch: z.int().min(0).optional(),
+  value: z.string().max(4096).optional(),
+  wait_ms: z.int().min(0).max(10_000).optional(),
+  static_set: z.array(zHash).max(20000).optional(),
+  page_sig: zHash.optional(),
+  step_id: zStepId.optional(),
+});
+export type DoExtra = z.infer<typeof zDoExtra>;
+
+// ── server -> extension ────────────────────────────────────────────────────────────────────────────────────
+
+/** EXTENSION: one row of the side panel's step list (`progress.steps`). Plain intent text, never a value. */
+export const zProgressStep = z.strictObject({
+  intent: z.string().trim().min(1).max(120),
+  /** `working` = the AI is on it; `saved` = done and saved (training); `done` = done (replay); `next_gate` = the next step is yours. */
+  state: z.enum(["working", "saved", "done", "failed", "next_gate", "you"]),
+  /** How it was done (enums `stepMethod`): replay, cache, rule, ai, repair, human. */
+  method: z.enum(["replay", "cache", "rule", "ai", "repair", "human"]).optional(),
+  /** AI turns spent on this step so far (1–3). */
+  turns: z.int().min(0).max(10).optional(),
+});
+
+export const zServerFrame = z.discriminatedUnion("t", [
+  z.object({
+    t: z.literal("start"),
+    run_id: z.string(),
+    seq: zSeq,
+    mode: zRunMode,
+    start_url: z.string().max(500).optional(),
+    /** EXTENSION: officer palette for the soldier avatar in the side panel. */
+    who: z.enum(OFFICER_PALETTE).optional(),
+    /** EXTENSION: soldier / task name shown in the side panel ("Training: LUT renewal"). No value. */
+    title: z.string().trim().max(80).optional(),
+  }),
+  z.object({ t: z.literal("do"), run_id: z.string(), seq: zSeq, act: obj, value_ttl_ms: z.int().min(0).max(30000).optional() }),
+  z.object({ t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind, step_id: zStepId.optional() }),
+  z.object({ t: z.literal("focus_tab"), run_id: z.string(), seq: zSeq }),
+  /** EXTENSION: the AI is stuck (3 failed tries or STUCK): the user does ONE step, the extension records it. */
+  z.object({
+    t: z.literal("stuck"),
+    run_id: z.string(),
+    seq: zSeq,
+    intent: z.string().trim().min(1).max(120),
+    step_id: zStepId.optional(),
+    tries: z.int().min(0).max(10).optional(),
+  }),
+  /** EXTENSION: side panel counters and the last few steps. Sent after each saved/done step and on reconnect. */
+  z.object({
+    t: z.literal("progress"),
+    run_id: z.string(),
+    seq: zSeq,
+    saved: z.int().min(0).max(1000),
+    total: z.int().min(0).max(1000).optional(),
+    tokens: z.int().min(0).optional(),
+    steps: z.array(zProgressStep).max(12),
+  }),
+]);
+export type ServerFrame = z.infer<typeof zServerFrame>;
+
+// ── extension -> server ────────────────────────────────────────────────────────────────────────────────────
+
+/** EXTENSION: data for the server's expect check (TRAINING_LOOP §2), computed from the before and after snapshots. */
+export const zCheck = z.strictObject({
+  /** Epoch of the snapshot the act ran on (the server's `before`); null when the act had none (OPEN, WAIT, page scroll). */
+  before_epoch: z.int().min(0).nullable(),
+  page_changed: z.boolean(),
+  url_changed: z.boolean(),
+  /** Id of the acted element in the `after` snapshot (same live element), null when it left the page. */
+  target_after: z.int().min(0).nullable(),
+  state_before: zFieldState.optional(),
+  state_after: zFieldState.optional(),
+  /** Elements with role `error` in each snapshot. */
+  errors_before: z.int().min(0),
+  errors_after: z.int().min(0),
+  /** An error element appeared that was not in `before` (by label), or the target's state became `error`. */
+  new_error: z.boolean(),
+});
+export type Check = z.infer<typeof zCheck>;
+
+/**
+ * `manual_step.step` (kit: "one recorded user action: op, target (role+label), value name match or null; never the
+ * typed value"). `snapshot` = the value-blind snapshot the action was recorded on (`text_hashes` empty), so
+ * `target_id` and `page_sig` can be read against it.
+ */
+export const zManualStep = z
+  .strictObject({
+    op: z.enum(["CLICK", "TYPE", "SELECT", "UPLOAD"]),
+    target_id: z.int().min(0),
+    target: z.strictObject({ role: z.string().max(40), label: z.array(z.string().max(200)).max(3) }),
+    /** TYPE / SELECT matched to one session value name; null with `unmatched: true` when it matched none (or two). */
+    value: zValueName.nullable().optional(),
+    unmatched: z.literal(true).optional(),
+    /** SELECT of an option the snapshot shows as static text: the option label, no value name. */
+    option: z.string().max(200).optional(),
+    file_selected: z.literal(true).optional(),
+    page_sig: zHash,
+    snapshot: obj,
+  })
+  .refine((s) => {
+    if (s.op === "CLICK" || s.op === "UPLOAD") return s.value === undefined && s.unmatched === undefined && s.option === undefined;
+    if (s.option !== undefined) return s.op === "SELECT" && s.value === undefined && s.unmatched === undefined;
+    return typeof s.value === "string" ? s.unmatched === undefined : s.value === null && s.unmatched === true;
+  }, "value xor unmatched (SELECT: option xor value)");
+export type ManualStep = z.infer<typeof zManualStep>;
+
+/** EXTENSION: side panel controls. `skip` = skip the stuck step; `resume` = after pause or take over. */
+export const zControlAction = z.enum(["pause", "resume", "take_over", "skip", "stop"]);
+export type ControlAction = z.infer<typeof zControlAction>;
+
+export const zClientFrame = z.discriminatedUnion("t", [
+  z.object({ t: z.literal("snapshot"), run_id: z.string(), seq: zSeq, snapshot: obj, epoch: z.int().min(0) }),
+  z.object({
+    t: z.literal("result"),
+    run_id: z.string(),
+    seq: zSeq,
+    ok: z.boolean(),
+    failure: z.string().regex(/^[a-z_]{1,40}$/).optional(),
+    check: zCheck.optional(),
+  }),
+  z.object({ t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind }),
+  z.object({ t: z.literal("continue"), run_id: z.string(), seq: zSeq }),
+  z.object({ t: z.literal("manual_step"), run_id: z.string(), seq: zSeq, step: zManualStep }),
+  z.object({ t: z.literal("control"), run_id: z.string(), seq: zSeq, action: zControlAction }),
+]);
+export type ClientFrame = z.infer<typeof zClientFrame>;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+/** A client frame before the socket adds `run_id` and `seq`. */
+export type OutFrame = DistributiveOmit<ClientFrame, "run_id" | "seq">;
+
+/** Gates a training run saves as a gate step (v3: no BLOCKED / MISSING_DATA / PORTAL_DOWN). */
+export const zStepGate = z.enum(STEP_GATES);

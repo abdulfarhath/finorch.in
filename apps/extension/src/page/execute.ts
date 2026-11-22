@@ -2,12 +2,12 @@
 // element of the snapshot the server acted on. Replies `{ok:true}` or `{ok:false, failure}`: never page text.
 // The real value (TYPE / SELECT) and file bytes (UPLOAD) are used once and dropped: taken out of the request
 // into a local variable at typing time, overwritten right after, never stored or logged (R2, docs/11 §2).
-import { zAct, zActOp } from "@orchesh/shared";
 import { z } from "zod";
+import { zRunAct } from "../protocol.ts";
 import { gateOfControl } from "./gates.ts";
-import { epoch, gated, refs } from "./snapshot.ts";
+import { epoch, gated, markActed, refs } from "./snapshot.ts";
 
-const OP = zActOp.enum;
+const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
 
 /** Executor failures (CONTRACT.md `result.failure`). Names match the resolver failure classes where one exists. */
 export const zExecFailure = z.enum([
@@ -21,6 +21,14 @@ export const zExecFailure = z.enum([
   "exec_error", // the page threw while acting
   "no_page", // worker: no run tab or no content script reply
   "snapshot_failed", // worker: act ran (or not) but no fresh snapshot could be taken
+  // FX5.3 OPEN (worker only)
+  "open_bad_url", // OPEN url is not https (http only for localhost) or not a URL
+  "open_not_allowed", // OPEN host is not on the allow-list (no confirmed site rule)
+  "open_not_granted", // OPEN host is on the allow-list but the user has not allowed it in the side panel
+  // FX7.1 / FX5.5: states in which the worker refuses every act (no snapshot is sent)
+  "human_step", // the user is doing the stuck step
+  "paused", // the user pressed pause
+  "taken_over", // the user took over the run by hand
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 export type ExecReply = { ok: true } | { ok: false; failure: ExecFailure };
@@ -28,7 +36,7 @@ export type ExecReply = { ok: true } | { ok: false; failure: ExecFailure };
 /** Worker -> content script. `file.b64` because runtime messages are JSON (no ArrayBuffer). */
 export const zExecRequest = z.strictObject({
   type: z.literal("do"),
-  act: zAct,
+  act: zRunAct,
   /** Snapshot epoch the server acted on. */
   epoch: z.int().min(0).optional(),
   value: z.string().max(4096).optional(),
@@ -49,6 +57,11 @@ const fail = (failure: ExecFailure): ExecReply => ({ ok: false, failure });
 
 const TEXT_TYPES = new Set(["text", "email", "tel", "number", "search", "url", "date", "month", "time", "datetime-local"]);
 const BUTTON_TYPES = new Set(["submit", "button", "reset", "image"]);
+
+/** SELECT by `option`: the option label the AI saw in the snapshot (static text, not a session value). */
+function wanted(req: ExecRequest): { value: string } | { failure: ExecFailure } {
+  return req.act.option !== undefined ? { value: req.act.option } : takeValue(req);
+}
 
 /** Take the value out of the request (one owner: the caller's local), checking the TTL. */
 function takeValue(req: ExecRequest): { value: string } | { failure: ExecFailure } {
@@ -138,11 +151,14 @@ function type(el: Element, req: ExecRequest): ExecReply {
 function select(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
   if (!(el instanceof HTMLSelectElement)) return ARIA_LIST.has(roleOf(el)) ? ariaSelect(el, req) : fail("no_match");
   if (el.disabled) return fail("no_match");
-  const v = takeValue(req);
+  const byOption = req.act.option !== undefined;
+  const v = wanted(req);
   if ("failure" in v) return fail(v.failure);
-  let want = v.value.trim();
+  let want = byOption ? squash(v.value) : v.value.trim();
   v.value = "";
-  const opt = Array.from(el.options).find((o) => o.value === want || o.label.trim() === want || o.text.trim() === want);
+  const opt = Array.from(el.options).find((o) =>
+    byOption ? squash(o.label) === want || squash(o.text) === want : o.value === want || o.label.trim() === want || o.text.trim() === want,
+  );
   if (!opt || opt.disabled) {
     want = "";
     return fail("no_match");
@@ -199,7 +215,7 @@ function widgetText(el: Element): string {
 
 async function ariaSelect(el: Element, req: ExecRequest): Promise<ExecReply> {
   if (el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") return fail("no_match");
-  const v = takeValue(req);
+  const v = wanted(req);
   if ("failure" in v) return fail(v.failure);
   let want = squash(v.value);
   v.value = "";
@@ -256,6 +272,7 @@ function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
   if (req.epoch !== epoch) return fail("stale_target");
   const el = refs[act.target_id];
   if (!el?.isConnected) return fail("stale_target");
+  markActed(el); // the next snapshot reports this element's new id (`acted_id`) for the expect check
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   if (act.op === OP.SCROLL) return OK;
   // R1: a gate control of this snapshot (shared rules: secret field, captcha / OTP box, login field, gate button).
