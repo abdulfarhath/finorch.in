@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { SHELL_TERMS } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ActivityPanel } from "./ActivityPanel";
 import { SideNav } from "./SideNav";
@@ -42,7 +43,7 @@ export function AppFrame({ initial, children }: { initial: ShellData; children: 
         if (now.turn !== last.turn || now.live !== last.live) {
           last = now;
           // Polite live region: count changes only, never every refresh.
-          setSaid(`${now.turn} your turn, ${now.live} on mission.`);
+          setSaid(SHELL_TERMS.announce(now.turn, now.live));
         }
       } catch {
         // Offline or signed out: keep the last data, try again on the next tick.

@@ -58,6 +58,9 @@ export const SHELL_TERMS = {
   ruleNote: (proposed: string) => `The AI proposes ${proposed}. You confirm once.`,
   noneYourTurn: "Nothing needs you now.",
   noneOnMission: "No run is on a mission.",
+  /** Polite live region when the panel counts change. */
+  announce: (turn: number, live: number) => `${turn} ${TERMS.gate}, ${live} ${TERMS.onMission}.`,
+  ruleUnreadable: "This rule could not be read.",
   /** "step 7 of 10, replay, 0 tok". */
   stepReadout: (done: number, total: number | undefined, method: string | undefined, tokens: string) =>
     [total ? `step ${done} of ${total}` : `step ${done}`, method, `${tokens} tok`].filter(Boolean).join(", "),
@@ -81,4 +84,46 @@ export const SHELL_TERMS = {
     paused: "Paused, continue when ready",
     ready_to_submit: "Check fields, then submit",
   },
+} as const;
+
+/** List states (States.html): loading, empty, error, offline, no api key. */
+export const STATE_TERMS = {
+  loading: "loading",
+  retry: "retry",
+  addKey: "add key",
+  giveOrder: "give an order",
+  error: (what: string) => `${what} did not load. The server did not answer.`,
+  offline: "You are offline. What you see may be old.",
+  noKey: "Add your Anthropic API key to give orders. Saved soldiers can still replay.",
+} as const;
+
+/** Welcome (Welcome.html): three steps, then the first order. */
+export const WELCOME_TERMS = {
+  pageTitle: "welcome",
+  title: (name: string) => `welcome, ${name}`,
+  lead: "Three steps, then give your first order.",
+  doneCount: (n: number, of: number) => `${n} of ${of} done`,
+  cols: { step: "step", why: "why", state: "state", action: "action" },
+  steps: {
+    mfa: { title: "Turn on MFA", why: "Your account holds work data", act: "turn on" },
+    key: { title: "Add your Anthropic API key", why: "The AI runs on your own key", act: "add key" },
+    extension: { title: "Install the browser extension", why: "Soldiers work in your own browser", act: "install" },
+  },
+  view: "view",
+  state: { done: "done", next: TERMS.gate, todo: "not begun" },
+  officersTitle: `meet your ${TERMS.agents}`,
+  officerSummary: (officers: number, soldiers: number) =>
+    `${officers} ${officers === 1 ? TERMS.agent : TERMS.agents}, ${soldiers} ${soldiers === 1 ? TERMS.subagent : TERMS.subagents}`,
+  soldierCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
+  firstOrder: TERMS.giveOrder,
+} as const;
+
+/** Sign-in pages (SignIn.html). Field labels stay in the auth forms (their logic is kept as is). */
+export const AUTH_TERMS = {
+  signIn: "sign in",
+  twoStep: "two-step check",
+  signUp: "create your account",
+  forgot: "reset your password",
+  reset: "set a new password",
+  commander: "the commander",
 } as const;
