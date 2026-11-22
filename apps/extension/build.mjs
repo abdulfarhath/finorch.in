@@ -39,4 +39,7 @@ const manifest = readFileSync(join(root, "static/manifest.json"), "utf8")
   .replaceAll("__APP_WS_ORIGIN__", wsOrigin)
   .replaceAll("__APP_ORIGIN__", app.origin);
 writeFileSync(join(out, "manifest.json"), JSON.stringify(JSON.parse(manifest), null, 2));
-for (const file of ["sidepanel.html", "sidepanel.css"]) cpSync(join(root, "static", file), join(out, file));
+// Hallmark look (F-07): stylesheets and soldier avatars copied from fix-kit/design into static/ (extension pages
+// cannot load from the app origin; the CSP stays 'self' only).
+for (const file of ["sidepanel.html", "sidepanel.css", "hallmark.css", "screens.css", "avatars"])
+  cpSync(join(root, "static", file), join(out, file), { recursive: true });

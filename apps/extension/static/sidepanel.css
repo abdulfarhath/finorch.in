@@ -1,86 +1,26 @@
-/* Dark tokens from docs/09 §8. */
-:root {
-  --bg: #000000;
-  --surface: #0d0d0f;
-  --surface-2: #18181b;
-  --border: #27272a;
-  --border-strong: #3f3f46;
-  --text: #fafafa;
-  --text-dim: #a1a1aa;
-  --purple-bright: #7c3aed;
-  --purple-light: #a78bfa;
-  --green: #00b8a3;
-  --amber: #ffb800;
-  --red: #ff375f;
-  color-scheme: dark;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  padding: 16px;
-  background: var(--bg);
-  color: var(--text);
-  font: 14px/1.5 Geist, system-ui, sans-serif;
-}
-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-h1 { font-size: 18px; margin: 0; }
-h2 { font-size: 14px; margin: 0 0 8px; }
-section {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px;
-  margin-bottom: 12px;
-}
-p { margin: 0 0 8px; }
-.dim { color: var(--text-dim); }
-a { color: var(--purple-light); }
-ul { list-style: none; margin: 0; padding: 0; }
-li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
-}
-.host { flex: 1; overflow-wrap: anywhere; }
-.badge { white-space: nowrap; }
-p > .badge { white-space: normal; } /* status lines wrap; only badges in a row stay on one line */
-.badge.ok { color: var(--green); }
-.badge.needs { color: var(--amber); }
-.badge.error { color: var(--red); }
-.badge.dim { color: var(--text-dim); }
-button {
-  font: inherit;
-  color: var(--text);
-  background: var(--purple-bright);
-  border: 1px solid var(--purple-bright);
-  border-radius: 8px;
-  padding: 4px 12px;
-  min-height: 32px;
-  cursor: pointer;
-}
-:focus-visible { outline: 2px solid var(--purple-bright); outline-offset: 2px; }
+/* Side panel on top of hallmark.css + screens.css (copied from fix-kit/design/css, same values; F-07, UI.md §1).
+ * shortcut: no web fonts (the panel CSP allows no font origin), so Instrument Serif / Geist fall back to system serif / sans — upgrade: bundle the font files in the extension and add font-src 'self' */
+.xp { width: 100%; height: auto; min-height: 100vh; border-left: 0; }
+.xp-head .end { margin-left: auto; }
+.xp-body { overflow: visible; }
+.xp-foot { position: sticky; bottom: 0; background: var(--color-paper); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 [hidden] { display: none !important; }
-form { display: flex; flex-direction: column; gap: 4px; }
-label { font-weight: 600; }
-input {
-  font: inherit;
-  color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  padding: 6px 8px;
-  min-height: 32px;
-}
-input[aria-invalid="true"] { border-color: var(--red); }
-form button { align-self: flex-start; margin-top: 4px; }
-button.secondary { background: transparent; border-color: var(--border-strong); }
-section.turn { border-color: var(--amber); }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; }
-button.danger { color: var(--red); border-color: var(--red); }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
-h3 { font-size: 13px; margin: 12px 0 4px; color: var(--text-dim); }
-.field { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
-code { font: 12px/1.4 "Geist Mono", ui-monospace, monospace; color: var(--text-dim); }
-#sheet-progress { font-family: "Geist Mono", ui-monospace, monospace; }
+h2.row-title { font-family: var(--font-body); font-size: var(--text-sm); font-weight: 500; letter-spacing: 0; text-transform: none; line-height: 1.4; }
+.readout.ok { color: var(--color-live); }
+.readout.needs { color: var(--color-accent); }
+.readout.error { color: var(--color-error); }
+.readout.dim { color: var(--color-muted); }
+.badge { white-space: nowrap; }
+p > .badge { white-space: normal; }
+.sites > li { padding-inline: 0; }
+.host { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--text-sm); }
+form { display: flex; flex-direction: column; gap: var(--space-xs); }
+form label { color: var(--color-muted); font-size: var(--text-sm); }
+form .btn { align-self: flex-start; }
+.input { height: 40px; }
+.input[aria-invalid="true"] { border-color: var(--color-error); }
+.field-row { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+code { font: 400 var(--text-xs)/1.4 var(--font-outlier); color: var(--color-muted); }
+h3 { font-size: var(--text-md); margin: var(--space-sm) 0 var(--space-2xs); color: var(--color-ink-2); }
+.card > .rows > li { padding-inline: 0; }

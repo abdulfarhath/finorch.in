@@ -4,82 +4,153 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Orchesh</title>
+    <link rel="stylesheet" href="hallmark.css" />
+    <link rel="stylesheet" href="screens.css" />
     <link rel="stylesheet" href="sidepanel.css" />
     <script src="sidepanel.js" defer></script>
   </head>
   <body>
-    <header>
-      <h1>Orchesh</h1>
-      <a id="app-link" target="_blank" rel="noopener noreferrer">Open app</a>
-    </header>
-    <main>
-      <section aria-labelledby="device-h">
-        <h2 id="device-h" tabindex="-1">This browser</h2>
-        <div id="unpaired" hidden>
-          <p class="dim">Pair this browser with your Orchesh account. Open the pairing page, then type the code it shows.</p>
-          <p><button type="button" id="open-pair">Open pairing page</button></p>
-          <form id="pair-form" novalidate>
-            <label for="pair-label">Device name</label>
-            <input id="pair-label" name="label" type="text" required maxlength="60" autocomplete="off" aria-describedby="pair-label-hint" />
-            <p id="pair-label-hint" class="dim">Shown in your device list, for example "Office PC".</p>
-            <label for="pair-code">Pairing code</label>
-            <input id="pair-code" name="code" type="text" required maxlength="12" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" aria-describedby="pair-code-hint" />
-            <p id="pair-code-hint" class="dim">8 letters or numbers from the pairing page.</p>
-            <button type="submit">Pair</button>
-          </form>
+    <div class="xp">
+      <header class="xp-head">
+        <span class="brand"
+          ><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="7.5" /><circle cx="12" cy="4.5" r="2" fill="currentColor" /></svg>orchesh</span
+        >
+        <span class="end"><span id="conn" class="readout" role="status"></span></span>
+      </header>
+      <main class="xp-body">
+        <h1 class="sr-only">Orchesh side panel</h1>
+
+        <!-- run: soldier, progress, state cards (ExtTraining / ExtReplay / ExtYourTurn / ExtStuck) -->
+        <div id="who" class="xp-who" hidden>
+          <img id="who-img" src="avatars/soldier-gst-idle.svg" alt="" width="56" height="56" />
+          <div class="row-text">
+            <h2 id="run-h" class="row-title" tabindex="-1"></h2>
+            <span id="who-sub" class="readout"></span>
+          </div>
         </div>
-        <div id="paired" hidden>
-          <p id="paired-as"></p>
-          <p class="dim">You are signed out here after 30 minutes without use.</p>
-          <button type="button" id="unpair" class="secondary">Unpair</button>
+        <ul id="progress" class="well rows" hidden>
+          <li>
+            <div class="row-text">
+              <span id="progress-title" class="row-title"></span>
+              <div id="progress-bar" class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="progress-fill" class="fill"></div></div>
+              <span id="progress-readout" class="readout"></span>
+            </div>
+          </li>
+        </ul>
+
+        <section id="your-turn" class="panel" aria-labelledby="turn-h" hidden>
+          <div class="section-head"><h2 id="turn-h" tabindex="-1">your turn</h2></div>
+          <div class="well card">
+            <p id="turn-title" class="row-title"></p>
+            <p id="turn-text" class="note"></p>
+            <p class="note">Orchesh does not read what you type here. The AI is off for this step, and nothing on the page is captured.</p>
+            <span id="turn-kind"></span>
+          </div>
+        </section>
+
+        <section id="stuck" class="panel" aria-labelledby="stuck-h" hidden>
+          <div class="section-head"><h2 id="stuck-h" tabindex="-1">i am stuck</h2></div>
+          <div class="well card">
+            <p id="stuck-title" class="row-title"></p>
+            <p class="note">Do this one step yourself. I will save it.</p>
+            <p class="note">Click, choose or type in the page once. Orchesh saves which field or button you used and the name of the value, never what you type.</p>
+            <span id="stuck-seen"></span>
+          </div>
+        </section>
+
+        <section id="taken" class="panel" aria-labelledby="taken-h" hidden>
+          <div class="section-head"><h2 id="taken-h" tabindex="-1">you have control</h2></div>
+          <div class="well card">
+            <p class="row-title">The AI is off. Work in the page yourself.</p>
+            <p class="note">What you do now is not saved as a step. Press "hand back to the ai" when Orchesh should go on from the page as it is.</p>
+          </div>
+        </section>
+
+        <section id="steps" class="panel" aria-labelledby="steps-h" hidden>
+          <div class="section-head"><h2 id="steps-h">now</h2></div>
+          <ul id="steps-list" class="well rows"></ul>
+        </section>
+
+        <p id="live" class="note" role="status"></p>
+
+        <section id="teach" class="panel" aria-labelledby="teach-h" hidden>
+          <div class="section-head"><h2 id="teach-h" tabindex="-1">i will show you</h2></div>
+          <div class="well card">
+            <p id="teach-state"></p>
+            <p id="teach-count" class="readout"></p>
+            <p class="note">Do the task on the site tab as you always do. Orchesh records which fields and buttons you use, never what you type. Do every login, OTP, captcha and signing step yourself, as usual.</p>
+            <div class="btns"><button type="button" id="teach-stop" class="btn btn--secondary btn--sm">stop recording</button></div>
+            <p id="teach-live" role="status"></p>
+          </div>
+        </section>
+
+        <section id="evidence" class="panel" aria-labelledby="evidence-h" hidden>
+          <div class="section-head"><h2 id="evidence-h">evidence screenshots</h2></div>
+          <div class="well card">
+            <p id="evidence-state" role="status"></p>
+            <p id="evidence-text" class="note"></p>
+            <p id="evidence-missed" role="status"></p>
+          </div>
+        </section>
+
+        <section id="sheet" class="panel" aria-labelledby="sheet-h" hidden>
+          <div class="section-head"><h2 id="sheet-h" tabindex="-1">prepare + check</h2></div>
+          <div class="well card">
+            <p class="note">Orchesh does not type on this site. Press copy, then paste the value into the field yourself. The clipboard is cleared after 60 seconds.</p>
+            <p id="sheet-progress" class="readout"></p>
+            <p id="sheet-live" role="status"></p>
+            <div id="sheet-fields"></div>
+          </div>
+        </section>
+
+        <section id="no-run" class="panel" hidden>
+          <div class="well card"><p class="note">No run in progress. Give an order in the Orchesh app.</p></div>
+        </section>
+
+        <section class="panel" aria-labelledby="device-h">
+          <div class="section-head"><h2 id="device-h" tabindex="-1">this browser</h2></div>
+          <div class="well card">
+            <div id="unpaired" hidden>
+              <p class="note">Pair this browser with your Orchesh account. Open the pairing page, then type the code it shows.</p>
+              <p><button type="button" id="open-pair" class="btn btn--secondary btn--sm">open pairing page</button></p>
+              <form id="pair-form" novalidate>
+                <label for="pair-label">device name</label>
+                <input id="pair-label" class="input" name="label" type="text" required maxlength="60" autocomplete="off" aria-describedby="pair-label-hint" />
+                <p id="pair-label-hint" class="note">Shown in your device list, for example "Office PC".</p>
+                <label for="pair-code">pairing code</label>
+                <input id="pair-code" class="input" name="code" type="text" required maxlength="12" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" aria-describedby="pair-code-hint" />
+                <p id="pair-code-hint" class="note">8 letters or numbers from the pairing page.</p>
+                <button type="submit" class="btn btn--primary btn--sm">pair</button>
+              </form>
+            </div>
+            <div id="paired" hidden>
+              <p id="paired-as"></p>
+              <p class="note">You are signed out here after 30 minutes without use.</p>
+              <div class="btns"><button type="button" id="unpair" class="btn btn--secondary btn--sm">unpair</button><a id="app-link" class="link small" target="_blank" rel="noopener noreferrer">open app</a></div>
+            </div>
+            <p id="device-status" role="status"></p>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="sites-h">
+          <div class="section-head"><h2 id="sites-h" tabindex="-1">allowed sites</h2></div>
+          <div class="well card">
+            <p class="note">Orchesh works only on these sites, and only after you allow each one.</p>
+            <p id="status" role="status"></p>
+            <ul id="hosts" class="rows sites"></ul>
+          </div>
+        </section>
+      </main>
+      <footer id="foot" class="xp-foot" hidden>
+        <button type="button" id="btn-primary" class="btn btn--primary"></button>
+        <div class="btns">
+          <button type="button" id="btn-pause" class="btn btn--secondary btn--sm">pause</button>
+          <button type="button" id="btn-takeover" class="btn btn--secondary btn--sm">take over</button>
+          <button type="button" id="btn-redo" class="btn btn--secondary btn--sm">record again</button>
+          <button type="button" id="btn-skip" class="btn btn--secondary btn--sm">skip step</button>
+          <button type="button" id="btn-stop" class="btn btn--secondary btn--sm">stop</button>
         </div>
-        <p id="device-status" role="status"></p>
-      </section>
-      <section id="teach" aria-labelledby="teach-h" hidden>
-        <h2 id="teach-h" tabindex="-1">Teach</h2>
-        <p id="teach-state"></p>
-        <p id="teach-count"></p>
-        <p class="dim">Do the task on the portal tab as you always do. Orchesh records which fields and buttons you use, never what you type. Do every login, OTP, captcha and signing step yourself, as usual.</p>
-        <div class="actions">
-          <button type="button" id="teach-stop" class="secondary danger">Stop recording</button>
-        </div>
-        <p id="teach-live" role="status"></p>
-      </section>
-      <section id="your-turn" class="turn" aria-labelledby="turn-h" hidden>
-        <h2 id="turn-h" tabindex="-1">Your turn</h2>
-        <p id="turn-kind"></p>
-        <p id="turn-text"></p>
-        <p class="dim">Orchesh never does this step for you. Do it on the page, then press Continue.</p>
-        <div class="actions">
-          <button type="button" id="turn-continue">Continue</button>
-          <button type="button" id="turn-pause" class="secondary">Pause</button>
-          <button type="button" id="turn-stop" class="secondary danger">Stop run</button>
-        </div>
-      </section>
-      <section id="evidence" aria-labelledby="evidence-h" hidden>
-        <h2 id="evidence-h">Evidence screenshots</h2>
-        <p id="evidence-state" role="status"></p>
-        <p id="evidence-text"></p>
-        <p id="evidence-missed" role="status"></p>
-      </section>
-      <section id="sheet" aria-labelledby="sheet-h" hidden>
-        <h2 id="sheet-h" tabindex="-1">Prepare + check</h2>
-        <p class="dim">Orchesh does not type on this portal. Press Copy, then paste the value into the field yourself. The clipboard is cleared after 60 seconds.</p>
-        <p id="sheet-progress"></p>
-        <p id="sheet-live" role="status"></p>
-        <div id="sheet-fields"></div>
-      </section>
-      <section id="run" aria-labelledby="run-h">
-        <h2 id="run-h" tabindex="-1">Run</h2>
-        <p id="run-status" role="status"></p>
-        <p id="turn-live" role="status"></p>
-      </section>
-      <section aria-labelledby="sites-h">
-        <h2 id="sites-h" tabindex="-1">Allowed sites</h2>
-        <p class="dim">Orchesh works only on these sites, and only after you allow each one.</p>
-        <p id="status" role="status"></p>
-        <ul id="hosts"></ul>
-      </section>
-    </main>
+      </footer>
+    </div>
   </body>
 </html>
