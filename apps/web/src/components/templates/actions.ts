@@ -1,0 +1,82 @@
+import { z } from "zod";
+import { zChatAction } from "@/components/cards/actions";
+import { ENUMS } from "./shared-shim";
+import { Id } from "./schemas";
+
+/**
+ * What a template button asks the page to do (T6: buttons send actions, never AI text).
+ * Reused from the chat cards: `continue`, `open_run`, `open_evidence` (zChatAction).
+ * New here (server handlers come in FX4.2–FX5): every other type below.
+ * This union is also the zod schema for the trust boundary when an action is posted to the server.
+ */
+const runId = { runId: Id };
+
+export const zTemplateOwnAction = [
+  // agent_suggest / subagent_pick
+  z.strictObject({ type: z.literal("run_start"), subagentId: Id, contextLabel: z.string().max(80).optional() }),
+  z.strictObject({ type: z.literal("open_officer"), agentId: Id }),
+  z.strictObject({ type: z.literal("pick_another"), taskText: z.string().max(200) }),
+  // agent_create
+  z.strictObject({ type: z.literal("agent_create"), name: z.string().trim().min(2).max(40), taskText: z.string().max(200) }),
+  // teach (start training = main path, F-02; demo = "i will show you" fallback, F-03)
+  z.strictObject({
+    type: z.literal("teach_start"),
+    mode: z.enum(["training", "demo"]),
+    taskText: z.string().max(200),
+    agentId: Id.optional(),
+    startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+  }),
+  z.strictObject({ type: z.literal("teach_upload_guide"), taskText: z.string().max(200), agentId: Id.optional() }),
+  // run_progress / your_turn
+  z.strictObject({ type: z.literal("focus_tab"), ...runId }),
+  z.strictObject({ type: z.literal("run_pause"), ...runId }),
+  z.strictObject({ type: z.literal("run_stop"), ...runId }),
+  z.strictObject({ type: z.literal("gate_input_save"), ...runId, stepNo: z.number().int(), value: z.string().max(200) }),
+  // field_review
+  z.strictObject({ type: z.literal("vault_reveal"), ...runId, key: z.string().max(120) }),
+  z.strictObject({ type: z.literal("field_edit"), ...runId, key: z.string().max(120) }),
+  z.strictObject({ type: z.literal("field_review_confirm"), ...runId }),
+  // rule_confirm (the old `confirm_rule` needs a stored rule id; this card has domain + action only)
+  z.strictObject({
+    type: z.literal("rule_save"),
+    domain: z.string().max(253),
+    action: z.string().max(60),
+    verdict: z.enum(ENUMS.ruleVerdict),
+    runId: Id.optional(),
+  }),
+  // save_subagent
+  z.strictObject({
+    type: z.literal("subagent_save"),
+    draftSkillId: Id,
+    name: z.string().trim().min(2).max(40),
+    place: z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("agent"), agentId: Id }),
+      z.strictObject({ kind: z.literal("new"), name: z.string().trim().min(2).max(40) }),
+    ]),
+  }),
+  z.strictObject({ type: z.literal("open_draft"), draftSkillId: Id }),
+  z.strictObject({ type: z.literal("draft_discard"), draftSkillId: Id }),
+  // result / error
+  z.strictObject({ type: z.literal("run_again"), ...runId }),
+  z.strictObject({ type: z.literal("run_retry"), ...runId, fromStep: z.number().int().min(1).optional() }),
+  z.strictObject({ type: z.literal("edit_steps"), ...runId, stepNo: z.number().int().min(1).optional() }),
+  z.strictObject({ type: z.literal("take_over"), ...runId }),
+  z.strictObject({ type: z.literal("open_settings"), page: z.enum(["keys", "rules"]) }),
+  // missing_data: typed values go to the session vault through the app, never to the AI (R2/R3).
+  // Files are passed out of band (OnTemplateAction `extra.files`) and uploaded by the page.
+  z.strictObject({
+    type: z.literal("missing_data_submit"),
+    runId: Id.optional(),
+    values: z.array(z.strictObject({ key: z.string().max(120), value: z.string().max(500) })).max(10),
+    fileKeys: z.array(z.string().max(120)).max(10),
+  }),
+  // file_card
+  z.strictObject({ type: z.literal("file_open"), fileId: Id }),
+  z.strictObject({ type: z.literal("file_download"), fileId: Id }),
+  // client only: hide the card (agent_create "cancel")
+  z.strictObject({ type: z.literal("dismiss") }),
+] as const;
+
+export const zTemplateAction = z.discriminatedUnion("type", [...zChatAction.options, ...zTemplateOwnAction]);
+export type TemplateAction = z.infer<typeof zTemplateAction>;
+export type OnTemplateAction = (action: TemplateAction, extra?: { files?: Record<string, File> }) => void;
