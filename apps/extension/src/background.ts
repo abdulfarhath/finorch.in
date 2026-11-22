@@ -24,14 +24,17 @@ import {
   zTeachBinds,
 } from "./messages.ts";
 import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
+import { type Check, type DoExtra, type ManualStep, type RunAct, type ServerFrame, zDoExtra, zManualStep, zRunAct } from "./protocol.ts";
+import type { RunMode } from "./kit.ts";
 import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
+import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
 import { scanGates } from "./page/gates.ts";
-import { type ServerFrame, ensureConnected, send, setFrameHandler, startRun, stop } from "./socket.ts";
+import { ensureConnected, send, sendDurable, setFrameHandler, setOpenHandler, startRun, stop } from "./socket.ts";
 
 /** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
 let gateOpen = false;
@@ -589,6 +592,16 @@ async function waitLoaded(tabId: number): Promise<chrome.tabs.Tab | null> {
     await sleep(200);
     tab = await chrome.tabs.get(tabId).catch(() => null);
   }
+  return tab;
+}
+
+/**
+ * Wait for the tab to settle, (re)inject the content script and take a snapshot: one per frame, merged with
+ * frame-scoped ids. null when not possible. `epoch` = the top frame's epoch (bumped on every snapshot).
+ * Never during a gate (FX7.1): callers check first.
+ */
+async function snapshotTab(tabId: number, x: DoExtra | null): Promise<Taken | null> {
+  const tab = await waitLoaded(tabId);
   const hosts = await loadAllowlist();
   if (tab?.status !== "complete" || !isAllowedUrl(tab.url, hosts)) return null;
   const frames = await inject(tabId); // no-op in frames that already have it
@@ -689,6 +702,8 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
       const id = act.data.target_id;
       const kind = (id === undefined ? undefined : page?.scan.controls.get(id)) ?? page?.scan.gates[0]?.kind ?? zGateKind.enum.BLOCKED;
       await openGate(frame.run_id, [kind], lastStep, true);
+      send({ t: "result", ok: false, failure }); // FX7.1: the gate is open, no snapshot
+      return;
     }
     if (!failure && FILL_OPS.has(act.data.op)) {
       dirty = true;
@@ -696,6 +711,8 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     }
   }
   if (x) x.value = undefined;
+  // An OPEN refused by the guard did not touch the page: no snapshot needed, the server sees the reason.
+  if (failure?.startsWith("open_")) return void send({ t: "result", ok: false, failure });
   const snap = tabId === undefined ? null : await snapshotTab(tabId, x);
   if (!snap || tabId === undefined) {
     send({ t: "result", ok: false, failure: tabId === undefined ? "no_page" : "snapshot_failed" });
