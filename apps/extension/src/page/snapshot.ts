@@ -16,13 +16,19 @@ export const zSnapshotRequest = z.object({
 export type SnapshotRequest = z.infer<typeof zSnapshotRequest>;
 
 export type SnapshotReply =
-  | { ok: true; snapshot: Snapshot; epoch: number }
+  | { ok: true; snapshot: Snapshot; epoch: number; acted_id?: number }
   | { ok: false; error: "bad_request" | "snapshot_failed" };
 
 /** Freshness token: bumped on every snapshot. B5.4 acts only on refs from the epoch the server acted on. */
 export let epoch = 0;
 /** `refs[id]` = live element for snapshot element `id` of the current epoch. Content-script memory only. */
 export let refs: readonly (Element | undefined)[] = [];
+/** Element of the last executed act (FX5.3 expect check): the next snapshot reports its new id, then forgets it. */
+let acted: Element | undefined;
+export function markActed(el: Element): void {
+  acted = el;
+}
+
 /** Gate controls of the current epoch (shared rules, R1): snapshot id -> gate kind. The executor refuses these. */
 export let gated: ReadonlyMap<number, GateKind> = new Map();
 
@@ -54,8 +60,11 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
     epoch += 1;
     refs = res.refs.map((r) => (r instanceof Element ? r : undefined));
     gated = scanGates(res.snapshot).controls;
-    return { ok: true, snapshot: res.snapshot, epoch };
+    const id = acted ? refs.indexOf(acted) : -1;
+    acted = undefined;
+    return id >= 0 ? { ok: true, snapshot: res.snapshot, epoch, acted_id: id } : { ok: true, snapshot: res.snapshot, epoch };
   } catch {
+    acted = undefined;
     refs = [];
     gated = new Map();
     epoch += 1;

@@ -1,0 +1,61 @@
+// FX5.3 / FX5.5 run view, shared by the service worker (writes) and the side panel (reads). One chrome.storage.session
+// key: run id, mode, phase, the stuck step's intent and what was recorded (op + label only), the server's progress
+// rows. Never a value. Kept across worker restarts so the worker resumes the same state (CONTRACT.md §8 "reconnect").
+import { z } from "zod";
+import { OFFICER_PALETTE } from "./kit.ts";
+import { zProgressStep, zRunMode } from "./protocol.ts";
+
+export const RUN_KEY = "run";
+
+export const zRunView = z.strictObject({
+  runId: z.string(),
+  /** From `start` (app message or WebSocket). Absent: a v2.1 `{t:"run"}` start, mode learned from the sheet route. */
+  mode: zRunMode.optional(),
+  who: z.enum(OFFICER_PALETTE).optional(),
+  title: z.string().max(80).optional(),
+  /** The run's tab (picked or opened at start / OPEN). */
+  tabId: z.int().min(0).optional(),
+  /** `running`; `paused` (user pressed pause); `taken_over` (user does it by hand, AI off); `stuck` (human step). */
+  phase: z.enum(["running", "paused", "taken_over", "stuck"]),
+  stuck: z
+    .strictObject({
+      intent: z.string().max(120),
+      step_id: z.string().max(64).optional(),
+      tries: z.int().min(0).optional(),
+      /** What the recorder saw: op + the element's label. No value. */
+      seen: z.strictObject({ op: z.string().max(10), label: z.string().max(200) }).optional(),
+    })
+    .optional(),
+  progress: z
+    .strictObject({
+      saved: z.int().min(0),
+      total: z.int().min(0).optional(),
+      tokens: z.int().min(0).optional(),
+      steps: z.array(zProgressStep).max(12),
+    })
+    .optional(),
+});
+export type RunView = z.infer<typeof zRunView>;
+
+export async function getRunView(): Promise<RunView | undefined> {
+  const parsed = zRunView.safeParse((await chrome.storage.session.get(RUN_KEY))[RUN_KEY]);
+  return parsed.success ? parsed.data : undefined;
+}
+
+let write: Promise<unknown> = Promise.resolve();
+
+/** Worker: change the view of `runId` (read-modify-write, one at a time). A view of another run is replaced. */
+export function updateRunView(runId: string, change: (v: RunView) => RunView): Promise<void> {
+  const next = write.then(async () => {
+    const cur = await getRunView();
+    const base: RunView = cur?.runId === runId ? cur : { runId, phase: "running" };
+    const v = zRunView.safeParse(change(base));
+    if (v.success) await chrome.storage.session.set({ [RUN_KEY]: v.data });
+  });
+  write = next.catch(() => undefined);
+  return next.catch(() => undefined);
+}
+
+export function clearRunView(): Promise<void> {
+  return chrome.storage.session.remove(RUN_KEY);
+}
