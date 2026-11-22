@@ -127,3 +127,26 @@ export const AUTH_TERMS = {
   reset: "set a new password",
   commander: "the commander",
 } as const;
+
+/** Usage (Usage.html): raw token counts, no billing, no money. */
+export const USAGE_TERMS = {
+  pageTitle: "usage",
+  filterLabel: "filter",
+  tabs: { session: "by session", run: "by run", soldier: "by soldier" },
+  cols: {
+    session: "session", run: "run", soldier: "soldier", runs: "runs", state: "state",
+    input: "input", output: "output", cacheRead: "cache read", cacheWrite: "cache write", total: "total",
+  },
+  noSession: "no session (chat, site rules)",
+  noSoldier: "no soldier yet (training)",
+  empty: "No tokens used yet.",
+  note: "Raw token counts only. No billing.",
+  monthLabel: "this month",
+  monthLine: (used: string, limit: string, pct: number) => `${used} of ${limit} tokens, ${pct}%`,
+  overLimit: "limit reached, AI calls stop until next month",
+  overWarn: (pct: number) => `past your ${pct}% warning`,
+  underWarn: (pct: number) => `under your ${pct}% warning`,
+  meterLabel: "tokens used this month against the monthly limit",
+  limitLink: "change limit",
+  runLabel: (when: string) => `run, ${when}`,
+} as const;
