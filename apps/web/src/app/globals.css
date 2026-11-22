@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "./hallmark.css";
+@import "./screens.css";
 
 /* Light theme variant: <html data-theme="light">. Dark is the default. */
 @custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
@@ -6,21 +8,22 @@
 /* Design tokens: docs/09-ui.md §8. Dark (default). */
 :root {
   color-scheme: dark;
-  --bg: #000000;
-  --surface: #0d0d0f;
-  --surface-2: #18181b;
-  --border: #27272a;
-  --border-strong: #3f3f46;
-  --text: #fafafa;
-  --text-dim: #a1a1aa;
-  --text-faint: #52525b; /* placeholders only */
+  /* FX3.1: neutrals mapped to the Hallmark tokens (hallmark.css) so existing components take the new look. */
+  --bg: var(--color-paper);
+  --surface: var(--color-paper-2);
+  --surface-2: var(--color-paper-3);
+  --border: var(--color-rule);
+  --border-strong: var(--color-rule-2);
+  --text: var(--color-ink);
+  --text-dim: var(--color-ink-2);
+  --text-faint: var(--color-muted); /* placeholders only */
   --purple: #5f259f; /* brand fills only */
   --purple-bright: #7c3aed; /* primary button, focus ring */
   --purple-light: #a78bfa; /* purple text */
   --purple-dim: #3c1f63; /* soft chip */
-  --green: #00b8a3; /* running, done */
-  --amber: #ffb800; /* needs you only */
-  --red: #ff375f; /* stopped, failed */
+  --green: var(--color-live); /* running, done */
+  --amber: var(--color-accent); /* needs you only */
+  --red: var(--color-error); /* stopped, failed */
 }
 
 [data-theme="light"] {
