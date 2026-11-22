@@ -79,7 +79,7 @@ export function Avatar({
     ? ""
     : (label ?? (role === "commander" ? "commander" : `${who} ${role}, ${STATE_WORD[state]}`));
   return (
-    // eslint-disable-next-line @next/next/no-img-element -- static SVG, no optimisation needed
+    // plain <img>: static SVG, no optimisation needed
     <img
       src={avatarSrc(role, who, state)}
       alt={alt}

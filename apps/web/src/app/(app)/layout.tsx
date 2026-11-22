@@ -1,25 +1,14 @@
-import { SideNav } from "@/components/SideNav";
-import { TopBar } from "@/components/TopBar";
-import { RightPanel } from "@/components/RightPanel";
-import { PanelProvider } from "@/components/usePanel";
-import { loadPanel } from "@/lib/panel";
-import { requireUser, withRequestUser } from "@/lib/session";
+import { AppFrame } from "@/components/shell/AppFrame";
+import "@/components/shell/shell.css";
+import { loadShell } from "@/lib/shell-data";
+import { requireUser } from "@/lib/session";
 
-/** Signed-in shell. The proxy already sends signed-out users to /login; this check is the second line. */
+/**
+ * Signed-in shell (FX3.3, design/screens/Main.html): side nav, page, right panel (your turn, on mission, tokens).
+ * The proxy already sends signed-out users to /login; requireUser is the second line (and keeps the dev bypass working).
+ */
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await requireUser();
-  // First paint of the right panel and top bar counts; PanelProvider then polls /api/panel (B7.8).
-  const panel = await withRequestUser((tx) => loadPanel(tx));
-  return (
-    <PanelProvider initial={panel}>
-      <SideNav />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar />
-        <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto">
-          {children}
-        </main>
-      </div>
-      <RightPanel />
-    </PanelProvider>
-  );
+  const shell = await loadShell();
+  return <AppFrame initial={shell}>{children}</AppFrame>;
 }
