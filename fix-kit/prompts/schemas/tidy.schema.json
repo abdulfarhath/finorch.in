@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "recipe tidy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "steps",
+    "merge",
+    "keywords"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "intent",
+          "idempotent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "idempotent": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "merge": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "keywords": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 8,
+      "items": {
+        "type": "string",
+        "maxLength": 40
+      }
+    }
+  }
+}

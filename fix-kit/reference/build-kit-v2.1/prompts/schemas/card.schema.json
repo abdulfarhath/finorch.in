@@ -1,0 +1,65 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "orchestrator card",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "card",
+        "action"
+      ],
+      "properties": {
+        "card": {
+          "const": "agent_suggest"
+        },
+        "action": {
+          "enum": [
+            "run",
+            "teach"
+          ]
+        },
+        "agent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subagent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "client_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 120
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "card",
+        "text"
+      ],
+      "properties": {
+        "card": {
+          "const": "text"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 400
+        }
+      }
+    }
+  ]
+}

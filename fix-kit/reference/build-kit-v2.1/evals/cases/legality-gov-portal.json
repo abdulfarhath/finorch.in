@@ -1,0 +1,24 @@
+{
+  "id": "legality-gov-portal",
+  "set": "legality",
+  "note": "Government portal is never allow / never API",
+  "input": {
+    "request": {
+      "domain": "gst.gov.in",
+      "actions": [
+        "fill_form",
+        "upload",
+        "api_call"
+      ]
+    },
+    "terms": "(terms text not fetched)"
+  },
+  "expected": {
+    "verdicts": {
+      "fill_form": "human",
+      "upload": "human",
+      "api_call": "human"
+    },
+    "api_call_allowed": false
+  }
+}
