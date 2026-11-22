@@ -11,7 +11,7 @@ Read the files named on the item before you change code. Kit paths are relative 
 - [x] FX1.1 Migration: drop `clients`, `client_fields`, `consents`, `tasks`, `deadlines`, `incidents`, retention-class columns, `skills.autonomy_level`, `skills.clean_run_count`, `audit_log.prev_hash/hash`, `runs.task_id`.
 - [x] FX1.2 Migration: add `sessions`, `session_values`, `session_files`, `runs.session_id`, `runs.mode`, `run_steps.saved_step_id`, `ai_usage.session_id`; RLS (enable + force + user policy) on new tables.
 - [x] FX1.3 Vault keyed by session; one function decrypts ONE value at typing time; nothing else decrypts.
-- [ ] FX1.4 Seed: demo user; officers gst, shopping, reports, hr; soldiers as in `design/screens/Officers.html`; a GST Registration soldier with saved steps in the v3 format; one demo session with canary values; site rules (GST = human for gates).
+- [x] FX1.4 Seed: demo user; officers gst, shopping, reports, hr; soldiers as in `design/screens/Officers.html`; a GST Registration soldier with saved steps in the v3 format; one demo session with canary values; site rules (GST = human for gates).
 
 ## FX2 — Remove what was not asked for (DECISIONS F-05, F-09, F-10, F-17)
 - [x] FX2.1 Delete pages, routes, components and jobs for: clients, client profile, consent, queue, deadlines + reminders, autonomy slider (UI + logic + unlock counts), devices settings page, usage-by-day, 3-limit page, retention-class jobs, incidents, terms watch, hash chain.

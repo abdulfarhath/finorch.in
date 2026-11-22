@@ -41,13 +41,13 @@ export type Gates = z.infer<typeof zGates>;
 // ── recipe.branches[].when (docs/04 §6: steps that apply to some clients only) ──
 // Grammar: one or more conditions joined by " && "; a condition is `<bind> in [<JSON strings>]` or
 // `<bind> not in [<JSON strings>]`, e.g. `session.promoter_count in ["2","3"] && session.promoter2_gender in ["Female"]`.
-// Code evaluates it on the run's client profile (the value never leaves the server, never reaches the AI, R2/R3).
+// Code evaluates it on the run's session values (the value never leaves the server, never reaches the AI, R2/R3).
 // Fail closed: a condition on a value that is missing is false, for `in` and `not in` alike, so the step is
 // skipped and the human sees the field (or the gate page) instead of code guessing.
 
 export interface WhenCondition { bind: string; not: boolean; values: string[] }
 
-const COND = /^(client(?:\.[a-z0-9_]+)+) (not in|in) (\[.*\])$/;
+const COND = /^(session\.[a-z0-9_]+) (not in|in) (\[.*\])$/;
 
 /** Parses a `when` string. Throws on anything outside the grammar (writeSkillVersion rejects the recipe). */
 export function parseWhen(when: string): WhenCondition[] {
