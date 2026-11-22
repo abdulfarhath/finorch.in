@@ -63,8 +63,8 @@ const parseFiles = (files: Record<string, unknown>, fail: (reason: string) => ne
     gates: parse<Gates>("gates.json", zGates),
   };
   for (const s of content.recipe.steps) {
-    if ((s.op === zActOp.enum.TYPE || s.op === zActOp.enum.SELECT) && !(s.bind && s.bind in content.fieldmap))
-      fail(`step ${s.id}: bind ${s.bind ?? "(none)"} is not in fieldmap.json`);
+    if ((s.op === zActOp.enum.TYPE || s.op === zActOp.enum.SELECT) && !(s.value && s.value in content.fieldmap))
+      fail(`step ${s.id}: bind ${s.value ?? "(none)"} is not in fieldmap.json`);
     if (s.gate != null && !content.gates.some((g) => g.kind === s.gate && g.where.step_id === s.id))
       fail(`step ${s.id}: gate ${s.gate} is not in gates.json`);
   }

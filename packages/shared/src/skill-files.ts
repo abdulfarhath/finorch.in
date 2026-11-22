@@ -17,7 +17,7 @@ export type FieldValidator = keyof typeof FIELD_VALIDATORS;
 export const zFieldValidator = z.enum(Object.keys(FIELD_VALIDATORS) as [FieldValidator, ...FieldValidator[]]);
 
 /** Same bind-name shape the AI may return in act() (act.schema.json). */
-export const zBindName = z.string().regex(/^[a-z_]+(\.[a-z0-9_]+)+$/);
+export const zBindName = z.string().regex(/^session\.[a-z0-9_]+$/);
 
 // fieldmap.json: bind name -> what the field is on the page
 export const zFieldmapEntry = z.strictObject({
@@ -40,7 +40,7 @@ export type Gates = z.infer<typeof zGates>;
 
 // ── recipe.branches[].when (docs/04 §6: steps that apply to some clients only) ──
 // Grammar: one or more conditions joined by " && "; a condition is `<bind> in [<JSON strings>]` or
-// `<bind> not in [<JSON strings>]`, e.g. `client.promoter_count in ["2","3"] && client.promoter2.gender in ["Female"]`.
+// `<bind> not in [<JSON strings>]`, e.g. `session.promoter_count in ["2","3"] && session.promoter2_gender in ["Female"]`.
 // Code evaluates it on the run's client profile (the value never leaves the server, never reaches the AI, R2/R3).
 // Fail closed: a condition on a value that is missing is false, for `in` and `not in` alike, so the step is
 // skipped and the human sees the field (or the gate page) instead of code guessing.
@@ -62,7 +62,7 @@ export function parseWhen(when: string): WhenCondition[] {
   });
 }
 
-/** Evaluates a `when` string. `valueOf(bind)` reads the client's value (server side); undefined = no value. */
+/** Evaluates a `when` string. `valueOf(bind)` reads the session's value (server side); undefined = no value. */
 export function evalWhen(when: string, valueOf: (bind: string) => string | undefined): boolean {
   return parseWhen(when).every((c) => {
     const v = valueOf(c.bind);

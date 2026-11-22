@@ -561,7 +561,7 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
         fewshots: "None.",
         step: JSON.stringify({
           id: input.step.id, intent: input.step.intent, target: input.step.target, op: input.step.op,
-          bind: input.step.bind, file: input.step.file, expect: input.step.expect, turn: input.turn, last_failure: input.last_failure ?? null,
+          bind: input.step.value, file: input.step.file, expect: input.step.expect, turn: input.turn, last_failure: input.last_failure ?? null,
         }),
         snapshot: input.table, // toTable(): no text_hashes, no values (R3)
       };

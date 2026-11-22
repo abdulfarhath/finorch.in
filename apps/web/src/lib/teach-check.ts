@@ -134,17 +134,17 @@ export function checkRecipe(raw: unknown, trace: Trace, aligned?: (number | unde
     const labels = [s.intent, ...(s.target?.label ?? [])].join(" ");
     if (SUBMIT_WORDS.test(labels)) p("looks like a submit or payment action; it must be a gate step (R1)");
     if (s.op === zActOp.enum.TYPE || s.op === zActOp.enum.SELECT) {
-      const known = s.bind ? knownBind(s.bind) : null;
+      const known = s.value ? knownBind(s.value) : null;
       // shortcut: an UNBOUND step blocks the draft (record again) instead of asking "Which field is this?" (docs/05 §1) — upgrade: bind picker per UNBOUND step on /teach/[id], then re-run the checker
-      if (!s.bind || s.bind === "UNBOUND") p("no session value matched what was typed or chosen (bind UNBOUND); add the value to the session and record again");
-      else if (!known) p(`bind ${s.bind} is not a session value name (session.<name>)`);
+      if (!s.value || s.value === "UNBOUND") p("no session value matched what was typed or chosen (bind UNBOUND); add the value to the session and record again");
+      else if (!known) p(`bind ${s.value} is not a session value name (session.<name>)`);
       else {
-        fieldmap[s.bind] = {
+        fieldmap[s.value] = {
           label: known.label, role: (s.target?.role ?? "textbox").slice(0, 40), required: true,
           ...(known.validator ? { validator: known.validator } : {}),
         };
       }
-    } else if (s.bind !== undefined) p(`${s.op} cannot have a bind`);
+    } else if (s.value !== undefined) p(`${s.op} cannot have a bind`);
     if (s.op === zActOp.enum.UPLOAD && !(s.file && isSessionFileName(s.file))) p(`file ${s.file ?? "(none)"} is not a session file name (file.<name>)`);
 
     const i = at[n];

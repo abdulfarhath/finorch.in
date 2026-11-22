@@ -32,7 +32,7 @@ const stepText = (s: RecipeStep): string => {
   if (s.gate != null) return `gate ${s.gate} (you do it) · page ${s.page}`;
   const parts = [s.op ?? "?"];
   if (s.target) parts.push(`${s.target.role} "${s.target.label.join(" / ")}"`);
-  if (s.bind) parts.push(`bind ${s.bind}`);
+  if (s.value) parts.push(`bind ${s.value}`);
   if (s.file) parts.push(`file ${s.file}`);
   const x = s.expect ?? {};
   const want = [
@@ -44,7 +44,7 @@ const stepText = (s: RecipeStep): string => {
   return parts.join(" · ");
 };
 
-const STEP_KEYS = ["intent", "page", "op", "target", "bind", "file", "gate", "expect", "idempotent"] as const;
+const STEP_KEYS = ["intent", "page", "op", "target", "value", "file", "gate", "expect", "idempotent", "by", "option"] as const;
 const show = (v: unknown) => (v === undefined || v === null ? "(none)" : typeof v === "string" ? v : stable(v));
 
 function stepRows(before: RecipeStep[], after: RecipeStep[]): { rows: Row[]; same: RecipeStep[] } {

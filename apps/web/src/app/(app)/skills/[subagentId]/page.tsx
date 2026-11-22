@@ -120,7 +120,7 @@ export default async function SkillPage({
                       <td className={`${TD} font-mono`}>{s.op ?? "—"}</td>
                       <td className={TD}>{s.target?.role ?? "—"}</td>
                       <td className={TD}>{s.target ? s.target.label.join(" / ") : "—"}</td>
-                      <td className={`${TD} font-mono`}>{s.bind ?? s.file ?? "—"}</td>
+                      <td className={`${TD} font-mono`}>{s.value ?? s.file ?? "—"}</td>
                       <td className={TD}>{expectText(s)}</td>
                       <td className={TD}>{s.gate != null ? <Status icon={Hand} word={`You do it: ${s.gate}`} tone="amber" /> : "—"}</td>
                     </tr>

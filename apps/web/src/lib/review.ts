@@ -54,7 +54,7 @@ async function filledBinds(tx: Tx, skillId: string) {
   const { recipe, fieldmap } = await loadVerifiedSkill(tx, skillId);
   const out = new Map<string, { stepId: string; page: string }>();
   for (const s of recipe.steps) {
-    if (s.bind && Object.hasOwn(fieldmap, s.bind) && !out.has(s.bind)) out.set(s.bind, { stepId: s.id, page: s.page });
+    if (s.value && Object.hasOwn(fieldmap, s.value) && !out.has(s.value)) out.set(s.value, { stepId: s.id, page: s.page });
   }
   return { binds: out, fieldmap };
 }

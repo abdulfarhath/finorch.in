@@ -3,7 +3,7 @@
  * additionalProperties:false -> z.strictObject. Enums come from gen/enums.zod.ts.
  */
 import { z } from "zod";
-import { zActOp, zFieldState, zGateKind, zRuleVerdict } from "./gen/enums.zod.ts";
+import { zActOp, zFieldState, zGateKind, zRuleVerdict, zStepBy } from "./gen/enums.zod.ts";
 import { zCard, zHandoverKind } from "./legacy-enums.ts";
 import { parseWhen } from "./skill-files.ts";
 
@@ -17,8 +17,8 @@ export const zAct = z
   .strictObject({
     op: zActOp,
     target_id: z.int().min(0).optional(),
-    bind: z.string().regex(/^[a-z_]+(\.[a-z0-9_]+)+$/).optional(),
-    file: z.string().regex(/^docs\.[a-z0-9_]+$/).optional(),
+    bind: z.string().regex(/^session\.[a-z0-9_]+$/).optional(),
+    file: z.string().regex(/^file\.[a-z0-9_]+$/).optional(),
     reason: z.string().max(120),
   })
   .superRefine((a, ctx) => {
@@ -58,8 +58,7 @@ export const zRecipeStep = z
     page: z.string(),
     target: z.strictObject({ role: z.string(), label: z.array(z.string()).min(1).max(3) }).optional(),
     op: zActOp.exclude([zActOp.enum.DONE, zActOp.enum.BLOCKED]).optional(),
-    bind: z.string().optional(),
-    file: z.string().optional(),
+    file: z.string().regex(/^file\.[a-z0-9_]+$/).optional(),
     gate: zStepGate.nullable().optional(),
     expect: z
       .strictObject({
@@ -70,6 +69,10 @@ export const zRecipeStep = z
       })
       .optional(),
     idempotent: z.boolean().optional(),
+    // v3 (TRAINING_LOOP §3): the session value name this step types or chooses; UNBOUND = not matched yet.
+    value: z.string().regex(/^(session\.[a-z0-9_]+|UNBOUND)$/).optional(),
+    by: zStepBy.optional(),
+    option: z.string().optional(),
   })
   .superRefine((s, ctx) => {
     // oneOf: exactly one of (gate step) or (action step with op + target + expect)
@@ -140,7 +143,7 @@ export type ExtMessage = z.infer<typeof zExtMessage>;
 // the same schemas). No JSON schema file: these are the source. Value-blind: element ids, bind names, roles,
 // labels and states only; never a typed value or its hash (R2, R3).
 const zHash = z.string().regex(/^[0-9a-f]{16}$/); // fnv64() output
-const zBindName = z.string().regex(/^[a-z_]+(\.[a-z0-9_]+)+$/); // same as zAct.bind
+const zBindName = z.string().regex(/^session\.[a-z0-9_]+$/); // same as zAct.bind
 const zShortText = z.string().max(200);
 
 /** Snapshot roles (`Role` in @orchesh/snapshot; the recorder checks the two stay equal). */

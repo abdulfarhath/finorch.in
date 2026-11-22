@@ -69,7 +69,7 @@ export async function runLeak(c: CaseOf<"leak">): Promise<Outcome> {
   const bind = `client.${f.bind}`;
   const step: RecipeStep = {
     id: `leak.${f.name}`, intent: `fill ${f.label}`, page: p.snap.page_sig, target: { role: "textbox", label: [f.label] },
-    op: zActOp.enum.TYPE, bind, expect: { state: zFieldState.enum.filled, no_field_error: true },
+    op: zActOp.enum.TYPE, value: bind, expect: { state: zFieldState.enum.filled, no_field_error: true },
   };
   try {
     const b = build("resolver", resolverVars(step, p.snap, { skill: "GST Registration", binds: { [bind]: f.label } }, null));

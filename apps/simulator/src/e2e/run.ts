@@ -273,7 +273,7 @@ async function suggest(withGrant: boolean): Promise<void> {
     await shot(rig.panel, `${name}-03-panel-run`);
     check(/Connected to the run/.test(ps0.run), "Side panel shows the run as connected", ps0.run);
     // The sheet lists the fields this client's run types: binds of active steps, plus binds no step types.
-    const typed = new Set(ACTIVE.map((x) => x.bind)), stepped = new Set(RECIPE.steps.map((x) => x.bind));
+    const typed = new Set(ACTIVE.map((x) => x.value)), stepped = new Set(RECIPE.steps.map((x) => x.value));
     const rows = Object.keys(FIELDMAP).filter((b) => typed.has(b) || !stepped.has(b)).length;
     check(ps0.sheetVisible && Object.keys(ps0.ticks).length === rows, `Side panel shows the Prepare + check sheet with ${rows} fields`, `${Object.keys(ps0.ticks).length} rows`);
     const copyButtons = await rig.panel.eval<number>(`document.querySelectorAll("#sheet-fields li button").length`);
@@ -661,7 +661,7 @@ async function report(rig: Rig, o: Outcome, opts: { auto: boolean; withGrant: bo
   check(gateRows.every((g) => g.closed), `All ${gateRows.length} gate rows are closed`, gateRows.filter((g) => !g.closed).map((g) => g.kind).join(","));
   fs.writeFileSync(path.join(OUT, `${name}.summary.json`), JSON.stringify({ runId, final: o.final, steps, gateRows, panelGates: o.gates, helped: o.helped, dos: o.dos, ticked: [...o.ticked] }, null, 1));
   if (!opts.auto) {
-    const binds = new Set(ACTIVE.flatMap((s) => (s.bind ? [s.bind] : [])));
+    const binds = new Set(ACTIVE.flatMap((s) => (s.value ? [s.value] : [])));
     const missed = [...binds].filter((b) => !o.ticked.has(b));
     check(missed.length === 0, `All ${binds.size} sheet fields of the client's active steps showed Filled at some point`, `missing ${missed.length}`);
     check(o.dos.length === 0, "Suggest mode: the server sent no act other than WAIT", `${o.dos.length} acts`);

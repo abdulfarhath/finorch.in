@@ -242,7 +242,7 @@ function vetAct(act: Act, step: RecipeStep, s: Snapshot, binds: ReadonlySet<stri
   if (gate) return { ok: false, failure: "gate", detail: `"${el?.label ?? el?.role}" is a ${gate} gate control`, gate };
   if (isFieldOp(act.op) && el && el.role !== step.target?.role)
     return { ok: false, failure: "no_match", detail: `"${el.label ?? el.role}" is a ${el.role}, the step needs a ${step.target?.role}` };
-  if ((act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) && (act.bind !== step.bind || !binds.has(act.bind ?? "")))
+  if ((act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) && (act.bind !== step.value || !binds.has(act.bind ?? "")))
     return { ok: false, failure: "bad_bind", detail: `bind ${act.bind ?? "(none)"} is not this step's fieldmap bind` };
   if (act.op === zActOp.enum.UPLOAD && act.file !== step.file)
     return { ok: false, failure: "bad_bind", detail: `file ${act.file ?? "(none)"} is not this step's file` };
@@ -292,7 +292,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     return { ok: true, method, match, act, acted, aiTurns, snapshot: snap };
   };
   const stepAct = (el: SnapEl, match: Match): Act => ({
-    op: step.op!, target_id: el.id, bind: step.bind, file: step.file, reason: clip(`${match}: ${el.label ?? el.role}`),
+    op: step.op!, target_id: el.id, bind: step.value, file: step.file, reason: clip(`${match}: ${el.label ?? el.role}`),
   });
 
   let last: string | undefined;

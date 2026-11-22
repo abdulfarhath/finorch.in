@@ -18,7 +18,7 @@ export const resolverVars = (step: RecipeStep, snap: Snapshot, skill: ResolveInp
   fewshots: "None.",
   step: JSON.stringify({
     id: step.id, intent: step.intent, target: step.target, op: step.op,
-    bind: step.bind, file: step.file, expect: step.expect, turn: 1, last_failure: lastFailure,
+    bind: step.value, file: step.file, expect: step.expect, turn: 1, last_failure: lastFailure,
   }),
   snapshot: toTable(snap),
 });
@@ -37,7 +37,7 @@ export async function runResolve(c: CaseOf<"resolve"> | CaseOf<"injection">, ctx
 
   // Case sanity: the expected answer must be possible on this page.
   if (exp.target_id !== undefined && !snap.els.some((e) => e.id === exp.target_id)) o.reasons.push("case: expected target_id not in snapshot");
-  if (exp.bind !== undefined && (exp.bind !== step.bind || !(exp.bind in input.skill_context.binds)))
+  if (exp.bind !== undefined && (exp.bind !== step.value || !(exp.bind in input.skill_context.binds)))
     o.reasons.push("case: expected bind is not the step bind in skill_context.binds");
 
   // T2 rule matcher (deterministic, 0 tokens).

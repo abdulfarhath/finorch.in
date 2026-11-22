@@ -66,12 +66,12 @@ export function parseCandidate(raw: RawFiles): { content: SkillContent } | { err
       if (SUBMIT_WORDS.test([s.intent, ...(s.target?.label ?? [])].join(" ")))
         errors.recipe.push(`Step ${s.id}: looks like a submit or payment action; it must be a gate step (you do it)`);
       if (s.op === zActOp.enum.TYPE || s.op === zActOp.enum.SELECT) {
-        if (!s.bind) errors.recipe.push(`Step ${s.id}: ${s.op} needs a bind`);
+        if (!s.value) errors.recipe.push(`Step ${s.id}: ${s.op} needs a bind`);
         else {
-          if (!knownBind(s.bind)) errors.recipe.push(`Step ${s.id}: bind ${s.bind} is not a session value name (session.<name>)`);
-          if (!(s.bind in fieldmap)) errors.fieldmap.push(`Step ${s.id}: bind ${s.bind} is not in fieldmap.json`);
+          if (!knownBind(s.value)) errors.recipe.push(`Step ${s.id}: bind ${s.value} is not a session value name (session.<name>)`);
+          if (!(s.value in fieldmap)) errors.fieldmap.push(`Step ${s.id}: bind ${s.value} is not in fieldmap.json`);
         }
-      } else if (s.bind !== undefined) errors.recipe.push(`Step ${s.id}: ${s.op} cannot have a bind`);
+      } else if (s.value !== undefined) errors.recipe.push(`Step ${s.id}: ${s.op} cannot have a bind`);
     }
     for (const g of gates) {
       if (!recipe.steps.some((s) => s.id === g.where.step_id && s.gate === g.kind))
@@ -106,13 +106,13 @@ export function diffText(before: SkillContent, after: SkillContent): string {
   const st = (v: unknown) => (v === undefined || v === null ? "(none)" : typeof v === "string" ? v : canonicalJson(v));
   const step = (s: SkillContent["recipe"]["steps"][number]) =>
     [`page ${s.page}`, s.gate != null ? `gate ${s.gate}` : s.op, s.target && `${s.target.role} "${s.target.label.join(" / ")}"`,
-      s.bind && `bind ${s.bind}`, s.file && `file ${s.file}`].filter(Boolean).join(" · ");
+      s.value && `bind ${s.value}`, s.file && `file ${s.file}`].filter(Boolean).join(" · ");
   const old = new Map(before.recipe.steps.map((s) => [s.id, s]));
   for (const s of after.recipe.steps) {
     const b = old.get(s.id);
     if (!b) lines.push(`added step "${s.intent}": ${step(s)}`);
     else if (canonicalJson(b) !== canonicalJson(s)) {
-      const keys = (["intent", "page", "op", "target", "bind", "file", "gate", "expect", "idempotent"] as const)
+      const keys = (["intent", "page", "op", "target", "value", "file", "gate", "expect", "idempotent", "by", "option"] as const)
         .filter((k) => canonicalJson(b[k] ?? null) !== canonicalJson(s[k] ?? null));
       lines.push(`changed step "${s.intent}" (${step(s)}): ${keys.map((k) => `${k} ${st(b[k])} -> ${st(s[k])}`).join("; ")}`);
     }

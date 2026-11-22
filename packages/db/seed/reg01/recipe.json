@@ -8,19 +8,22 @@
       "id": "login.credentials",
       "intent": "human: enter username and password",
       "page": "12e632535359a6c9",
-      "gate": "LOGIN"
+      "gate": "LOGIN",
+      "by": "gate"
     },
     {
       "id": "login.captcha",
       "intent": "human: type the captcha, then press LOGIN",
       "page": "12e632535359a6c9",
-      "gate": "CAPTCHA"
+      "gate": "CAPTCHA",
+      "by": "gate"
     },
     {
       "id": "login.otp",
       "intent": "human: enter the OTP, then press Verify",
       "page": "eba1e1fe89c99fc7",
-      "gate": "OTP"
+      "gate": "OTP",
+      "by": "gate"
     },
     {
       "id": "dashboard.new",
@@ -36,7 +39,8 @@
       "expect": {
         "next_page": "b849b857e027e47c"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "partA.applicant_type",
@@ -49,12 +53,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.applicant_type",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.applicant_type",
+      "by": "ai"
     },
     {
       "id": "partA.state",
@@ -68,12 +73,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.address.state",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_state",
+      "by": "ai"
     },
     {
       "id": "partA.district",
@@ -86,12 +92,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.city",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_city",
+      "by": "ai"
     },
     {
       "id": "partA.legal_name",
@@ -105,12 +112,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.legal_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.legal_name",
+      "by": "ai"
     },
     {
       "id": "partA.pan",
@@ -124,12 +132,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.pan",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.pan",
+      "by": "ai"
     },
     {
       "id": "partA.email",
@@ -143,12 +152,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.email",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.email",
+      "by": "ai"
     },
     {
       "id": "partA.mobile",
@@ -162,24 +172,27 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.mobile",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.mobile",
+      "by": "ai"
     },
     {
       "id": "partA.captcha",
       "intent": "human: type the captcha, then press Proceed",
       "page": "b849b857e027e47c",
-      "gate": "CAPTCHA"
+      "gate": "CAPTCHA",
+      "by": "gate"
     },
     {
       "id": "partA.otp",
       "intent": "human: enter Mobile OTP and Email OTP, then press Proceed",
       "page": "9d00d0d832691bbe",
-      "gate": "OTP"
+      "gate": "OTP",
+      "by": "gate"
     },
     {
       "id": "trn.issued",
@@ -195,25 +208,29 @@
       "expect": {
         "next_page": "3239f6f24686e066"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "trn.login",
       "intent": "human: type the Temporary Reference Number (TRN)",
       "page": "3239f6f24686e066",
-      "gate": "LOGIN"
+      "gate": "LOGIN",
+      "by": "gate"
     },
     {
       "id": "trn.captcha",
       "intent": "human: type the captcha, then press Proceed",
       "page": "3239f6f24686e066",
-      "gate": "CAPTCHA"
+      "gate": "CAPTCHA",
+      "by": "gate"
     },
     {
       "id": "trn.otp",
       "intent": "human: enter the OTP, then press Proceed",
       "page": "4b9d49268c19816c",
-      "gate": "OTP"
+      "gate": "OTP",
+      "by": "gate"
     },
     {
       "id": "applications.edit",
@@ -229,7 +246,8 @@
       "expect": {
         "next_page": "11371cdade3763f8"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "business.trade_name",
@@ -242,12 +260,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.trade_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.trade_name",
+      "by": "ai"
     },
     {
       "id": "business.constitution",
@@ -261,12 +280,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.constitution",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.constitution",
+      "by": "ai"
     },
     {
       "id": "business.district",
@@ -279,12 +299,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.city",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_city",
+      "by": "ai"
     },
     {
       "id": "business.composition.yes",
@@ -301,7 +322,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "business.composition.no",
@@ -318,7 +340,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "business.commencement",
@@ -331,12 +354,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.business.commencement",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.business_commencement",
+      "by": "ai"
     },
     {
       "id": "business.liability_date",
@@ -349,12 +373,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.business.liability_date",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.business_liability_date",
+      "by": "ai"
     },
     {
       "id": "business.reason",
@@ -367,12 +392,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.business.reason",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.business_reason",
+      "by": "ai"
     },
     {
       "id": "business.save",
@@ -388,7 +414,8 @@
       "expect": {
         "next_page": "ed0d739a7c7a6cca"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter1.first_name",
@@ -401,12 +428,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.first_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_first_name",
+      "by": "ai"
     },
     {
       "id": "promoter1.last_name",
@@ -419,12 +447,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.last_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_last_name",
+      "by": "ai"
     },
     {
       "id": "promoter1.father",
@@ -437,12 +466,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.father_first_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_father_first_name",
+      "by": "ai"
     },
     {
       "id": "promoter1.dob",
@@ -455,12 +485,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.dob",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_dob",
+      "by": "ai"
     },
     {
       "id": "promoter1.mobile",
@@ -474,12 +505,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.mobile",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_mobile",
+      "by": "ai"
     },
     {
       "id": "promoter1.email",
@@ -493,12 +525,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.email",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_email",
+      "by": "ai"
     },
     {
       "id": "promoter1.gender.male",
@@ -515,7 +548,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter1.gender.female",
@@ -532,7 +566,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter1.gender.others",
@@ -549,7 +584,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter1.designation",
@@ -562,12 +598,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.designation",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_designation",
+      "by": "ai"
     },
     {
       "id": "promoter1.din",
@@ -581,12 +618,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.din",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_din",
+      "by": "ai"
     },
     {
       "id": "promoter1.pan",
@@ -600,12 +638,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.pan",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_pan",
+      "by": "ai"
     },
     {
       "id": "promoter1.aadhaar",
@@ -619,12 +658,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.aadhaar",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_aadhaar",
+      "by": "ai"
     },
     {
       "id": "promoter1.building",
@@ -638,12 +678,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.address.line1",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_address_line1",
+      "by": "ai"
     },
     {
       "id": "promoter1.city",
@@ -657,12 +698,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.address.city",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_address_city",
+      "by": "ai"
     },
     {
       "id": "promoter1.state",
@@ -675,12 +717,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.promoter1.address.state",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_address_state",
+      "by": "ai"
     },
     {
       "id": "promoter1.pin",
@@ -694,12 +737,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter1.address.pin",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter1_address_pin",
+      "by": "ai"
     },
     {
       "id": "promoter1.photo",
@@ -713,12 +757,13 @@
         ]
       },
       "op": "UPLOAD",
-      "file": "docs.photo",
+      "file": "file.photo",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoters.save1",
@@ -734,7 +779,8 @@
       "expect": {
         "next_page": "67dd13e604cb0854"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoters.add1",
@@ -751,7 +797,8 @@
         "next_page": "61e4ca273e9ae137",
         "visible_label": "Promoter / Partner 2"
       },
-      "idempotent": false
+      "idempotent": false,
+      "by": "ai"
     },
     {
       "id": "promoter2.first_name",
@@ -764,12 +811,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.first_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_first_name",
+      "by": "ai"
     },
     {
       "id": "promoter2.last_name",
@@ -782,12 +830,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.last_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_last_name",
+      "by": "ai"
     },
     {
       "id": "promoter2.father",
@@ -800,12 +849,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.father_first_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_father_first_name",
+      "by": "ai"
     },
     {
       "id": "promoter2.dob",
@@ -818,12 +868,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.dob",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_dob",
+      "by": "ai"
     },
     {
       "id": "promoter2.mobile",
@@ -837,12 +888,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.mobile",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_mobile",
+      "by": "ai"
     },
     {
       "id": "promoter2.email",
@@ -856,12 +908,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.email",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_email",
+      "by": "ai"
     },
     {
       "id": "promoter2.gender.male",
@@ -878,7 +931,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter2.gender.female",
@@ -895,7 +949,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter2.gender.others",
@@ -912,7 +967,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter2.designation",
@@ -925,12 +981,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.designation",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_designation",
+      "by": "ai"
     },
     {
       "id": "promoter2.din",
@@ -944,12 +1001,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.din",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_din",
+      "by": "ai"
     },
     {
       "id": "promoter2.pan",
@@ -963,12 +1021,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.pan",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_pan",
+      "by": "ai"
     },
     {
       "id": "promoter2.aadhaar",
@@ -982,12 +1041,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.aadhaar",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_aadhaar",
+      "by": "ai"
     },
     {
       "id": "promoter2.building",
@@ -1001,12 +1061,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.address.line1",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_address_line1",
+      "by": "ai"
     },
     {
       "id": "promoter2.city",
@@ -1020,12 +1081,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.address.city",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_address_city",
+      "by": "ai"
     },
     {
       "id": "promoter2.state",
@@ -1038,12 +1100,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.promoter2.address.state",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_address_state",
+      "by": "ai"
     },
     {
       "id": "promoter2.pin",
@@ -1057,12 +1120,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter2.address.pin",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter2_address_pin",
+      "by": "ai"
     },
     {
       "id": "promoter2.photo",
@@ -1076,12 +1140,13 @@
         ]
       },
       "op": "UPLOAD",
-      "file": "docs.photo",
+      "file": "file.photo",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoters.add2",
@@ -1098,7 +1163,8 @@
         "next_page": "61e4ca273e9ae137",
         "visible_label": "Promoter / Partner 3"
       },
-      "idempotent": false
+      "idempotent": false,
+      "by": "ai"
     },
     {
       "id": "promoter3.first_name",
@@ -1111,12 +1177,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.first_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_first_name",
+      "by": "ai"
     },
     {
       "id": "promoter3.last_name",
@@ -1129,12 +1196,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.last_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_last_name",
+      "by": "ai"
     },
     {
       "id": "promoter3.father",
@@ -1147,12 +1215,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.father_first_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_father_first_name",
+      "by": "ai"
     },
     {
       "id": "promoter3.dob",
@@ -1165,12 +1234,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.dob",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_dob",
+      "by": "ai"
     },
     {
       "id": "promoter3.mobile",
@@ -1184,12 +1254,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.mobile",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_mobile",
+      "by": "ai"
     },
     {
       "id": "promoter3.email",
@@ -1203,12 +1274,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.email",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_email",
+      "by": "ai"
     },
     {
       "id": "promoter3.gender.male",
@@ -1225,7 +1297,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter3.gender.female",
@@ -1242,7 +1315,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter3.gender.others",
@@ -1259,7 +1333,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoter3.designation",
@@ -1272,12 +1347,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.designation",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_designation",
+      "by": "ai"
     },
     {
       "id": "promoter3.din",
@@ -1291,12 +1367,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.din",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_din",
+      "by": "ai"
     },
     {
       "id": "promoter3.pan",
@@ -1310,12 +1387,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.pan",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_pan",
+      "by": "ai"
     },
     {
       "id": "promoter3.aadhaar",
@@ -1329,12 +1407,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.aadhaar",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_aadhaar",
+      "by": "ai"
     },
     {
       "id": "promoter3.building",
@@ -1348,12 +1427,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.address.line1",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_address_line1",
+      "by": "ai"
     },
     {
       "id": "promoter3.city",
@@ -1367,12 +1447,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.address.city",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_address_city",
+      "by": "ai"
     },
     {
       "id": "promoter3.state",
@@ -1385,12 +1466,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.promoter3.address.state",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_address_state",
+      "by": "ai"
     },
     {
       "id": "promoter3.pin",
@@ -1404,12 +1486,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.promoter3.address.pin",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.promoter3_address_pin",
+      "by": "ai"
     },
     {
       "id": "promoter3.photo",
@@ -1423,12 +1506,13 @@
         ]
       },
       "op": "UPLOAD",
-      "file": "docs.photo",
+      "file": "file.photo",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "promoters.save",
@@ -1444,7 +1528,8 @@
       "expect": {
         "next_page": "67dd13e604cb0854"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "signatory.first_name",
@@ -1457,12 +1542,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.first_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_first_name",
+      "by": "ai"
     },
     {
       "id": "signatory.last_name",
@@ -1475,12 +1561,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.last_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_last_name",
+      "by": "ai"
     },
     {
       "id": "signatory.father",
@@ -1493,12 +1580,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.father_first_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_father_first_name",
+      "by": "ai"
     },
     {
       "id": "signatory.dob",
@@ -1511,12 +1599,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.dob",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_dob",
+      "by": "ai"
     },
     {
       "id": "signatory.mobile",
@@ -1530,12 +1619,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.mobile",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_mobile",
+      "by": "ai"
     },
     {
       "id": "signatory.email",
@@ -1549,12 +1639,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.email",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_email",
+      "by": "ai"
     },
     {
       "id": "signatory.gender.male",
@@ -1571,7 +1662,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "signatory.gender.female",
@@ -1588,7 +1680,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "signatory.gender.others",
@@ -1605,7 +1698,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "signatory.designation",
@@ -1618,12 +1712,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.designation",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_designation",
+      "by": "ai"
     },
     {
       "id": "signatory.pan",
@@ -1637,12 +1732,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.pan",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_pan",
+      "by": "ai"
     },
     {
       "id": "signatory.aadhaar",
@@ -1656,12 +1752,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.aadhaar",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_aadhaar",
+      "by": "ai"
     },
     {
       "id": "signatory.proof_type",
@@ -1674,12 +1771,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.signatory.proof_type",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_proof_type",
+      "by": "ai"
     },
     {
       "id": "signatory.proof",
@@ -1693,12 +1791,13 @@
         ]
       },
       "op": "UPLOAD",
-      "file": "docs.authorisation",
+      "file": "file.authorisation",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "signatory.photo",
@@ -1712,12 +1811,13 @@
         ]
       },
       "op": "UPLOAD",
-      "file": "docs.photo",
+      "file": "file.photo",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "signatory.save",
@@ -1733,7 +1833,8 @@
       "expect": {
         "next_page": "8ddfb74b4e321061"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.pin",
@@ -1747,12 +1848,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.pin",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_pin",
+      "by": "ai"
     },
     {
       "id": "place.state",
@@ -1765,12 +1867,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.address.state",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_state",
+      "by": "ai"
     },
     {
       "id": "place.district",
@@ -1783,12 +1886,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.city",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_city",
+      "by": "ai"
     },
     {
       "id": "place.city",
@@ -1802,12 +1906,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.city",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_city",
+      "by": "ai"
     },
     {
       "id": "place.street",
@@ -1821,12 +1926,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.line1",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_line1",
+      "by": "ai"
     },
     {
       "id": "place.building",
@@ -1840,12 +1946,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.line1",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_line1",
+      "by": "ai"
     },
     {
       "id": "place.email",
@@ -1859,12 +1966,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.email",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.email",
+      "by": "ai"
     },
     {
       "id": "place.mobile",
@@ -1878,12 +1986,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.mobile",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.mobile",
+      "by": "ai"
     },
     {
       "id": "place.possession",
@@ -1896,12 +2005,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.place.possession",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.place_possession",
+      "by": "ai"
     },
     {
       "id": "place.proof_type",
@@ -1914,12 +2024,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.place.proof_type",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.place_proof_type",
+      "by": "ai"
     },
     {
       "id": "place.proof",
@@ -1933,12 +2044,13 @@
         ]
       },
       "op": "UPLOAD",
-      "file": "docs.address_proof",
+      "file": "file.address_proof",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.bonded_warehouse",
@@ -1955,7 +2067,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.eou_stp_ehtp",
@@ -1972,7 +2085,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.export",
@@ -1989,7 +2103,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.factory_manufacturing",
@@ -2006,7 +2121,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.import",
@@ -2023,7 +2139,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.supplier_of_services",
@@ -2040,7 +2157,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.leasing_business",
@@ -2057,7 +2175,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.office_sale_office",
@@ -2074,7 +2193,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.recipient_of_goods_or_services",
@@ -2091,7 +2211,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.retail_business",
@@ -2108,7 +2229,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.warehouse_depot",
@@ -2125,7 +2247,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.wholesale_business",
@@ -2142,7 +2265,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.works_contract",
@@ -2159,7 +2283,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.activity.others",
@@ -2176,7 +2301,8 @@
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "place.save",
@@ -2192,7 +2318,8 @@
       "expect": {
         "next_page": "aaabf53e721583c3"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "bank.account",
@@ -2206,12 +2333,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.bank.account",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.bank_account",
+      "by": "ai"
     },
     {
       "id": "bank.type",
@@ -2224,12 +2352,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.bank.type",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.bank_type",
+      "by": "ai"
     },
     {
       "id": "bank.ifsc",
@@ -2243,12 +2372,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.bank.ifsc",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.bank_ifsc",
+      "by": "ai"
     },
     {
       "id": "bank.proof_type",
@@ -2261,12 +2391,13 @@
         ]
       },
       "op": "SELECT",
-      "bind": "client.bank.proof_type",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.bank_proof_type",
+      "by": "ai"
     },
     {
       "id": "bank.proof",
@@ -2280,12 +2411,13 @@
         ]
       },
       "op": "UPLOAD",
-      "file": "docs.bank_proof",
+      "file": "file.bank_proof",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "bank.save",
@@ -2301,7 +2433,8 @@
       "expect": {
         "next_page": "1cb47960d0200fec"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "goods.hsn",
@@ -2315,12 +2448,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.goods.hsn",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.goods_hsn",
+      "by": "ai"
     },
     {
       "id": "goods.save",
@@ -2336,7 +2470,8 @@
       "expect": {
         "next_page": "d78754478f42ed63"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "verification.signatory",
@@ -2349,12 +2484,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.full_name",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_full_name",
+      "by": "ai"
     },
     {
       "id": "verification.place",
@@ -2367,12 +2503,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.address.city",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.address_city",
+      "by": "ai"
     },
     {
       "id": "verification.designation",
@@ -2385,12 +2522,13 @@
         ]
       },
       "op": "TYPE",
-      "bind": "client.signatory.designation",
       "expect": {
         "state": "filled",
         "no_field_error": true
       },
-      "idempotent": true
+      "idempotent": true,
+      "value": "session.signatory_designation",
+      "by": "ai"
     },
     {
       "id": "verification.save",
@@ -2406,7 +2544,8 @@
       "expect": {
         "next_page": "fe0f95f4a8fb9b12"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "review.proceed",
@@ -2422,37 +2561,43 @@
       "expect": {
         "next_page": "0bda054b2b23742d"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     },
     {
       "id": "submit.choose",
       "intent": "human: tick the declaration, then press Submit with DSC or with EVC",
       "page": "0bda054b2b23742d",
-      "gate": "SUBMIT"
+      "gate": "SUBMIT",
+      "by": "gate"
     },
     {
       "id": "submit.dsc",
       "intent": "human: plug in the DSC, select the certificate, then press Sign",
       "page": "44942e41c863c1ca",
-      "gate": "DSC"
+      "gate": "DSC",
+      "by": "gate"
     },
     {
       "id": "submit.evc",
       "intent": "human: enter the EVC sent to the signatory, then press Validate EVC",
       "page": "7969d851a2c11f2b",
-      "gate": "EVC"
+      "gate": "EVC",
+      "by": "gate"
     },
     {
       "id": "aadhaar.auth",
       "intent": "human: enter the Aadhaar OTP, then press Authenticate with Aadhaar",
       "page": "3074f3890fbeab70",
-      "gate": "AADHAAR"
+      "gate": "AADHAAR",
+      "by": "gate"
     },
     {
       "id": "gsk.book",
       "intent": "human: choose GSK centre and slot, then press Book GSK Appointment",
       "page": "a8b84a7af0f06ada",
-      "gate": "GSK"
+      "gate": "GSK",
+      "by": "gate"
     },
     {
       "id": "ack.arn",
@@ -2468,55 +2613,56 @@
       "expect": {
         "visible_label": "Application Reference Number (ARN)"
       },
-      "idempotent": true
+      "idempotent": true,
+      "by": "ai"
     }
   ],
   "branches": [
     {
-      "when": "client.business.composition in [\"Yes\"]",
+      "when": "session.business_composition in [\"Yes\"]",
       "steps": [
         "business.composition.yes"
       ]
     },
     {
-      "when": "client.business.composition in [\"No\"]",
+      "when": "session.business_composition in [\"No\"]",
       "steps": [
         "business.composition.no"
       ]
     },
     {
-      "when": "client.promoter1.gender in [\"Male\"]",
+      "when": "session.promoter1_gender in [\"Male\"]",
       "steps": [
         "promoter1.gender.male"
       ]
     },
     {
-      "when": "client.promoter1.gender in [\"Female\"]",
+      "when": "session.promoter1_gender in [\"Female\"]",
       "steps": [
         "promoter1.gender.female"
       ]
     },
     {
-      "when": "client.promoter1.gender in [\"Others\"]",
+      "when": "session.promoter1_gender in [\"Others\"]",
       "steps": [
         "promoter1.gender.others"
       ]
     },
     {
-      "when": "client.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
+      "when": "session.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
       "steps": [
         "promoter1.din",
         "submit.dsc"
       ]
     },
     {
-      "when": "client.promoter_count in [\"1\"]",
+      "when": "session.promoter_count in [\"1\"]",
       "steps": [
         "promoters.save1"
       ]
     },
     {
-      "when": "client.promoter_count in [\"2\",\"3\"]",
+      "when": "session.promoter_count in [\"2\",\"3\"]",
       "steps": [
         "promoters.add1",
         "promoter2.first_name",
@@ -2537,31 +2683,31 @@
       ]
     },
     {
-      "when": "client.promoter_count in [\"2\",\"3\"] && client.promoter2.gender in [\"Male\"]",
+      "when": "session.promoter_count in [\"2\",\"3\"] && session.promoter2_gender in [\"Male\"]",
       "steps": [
         "promoter2.gender.male"
       ]
     },
     {
-      "when": "client.promoter_count in [\"2\",\"3\"] && client.promoter2.gender in [\"Female\"]",
+      "when": "session.promoter_count in [\"2\",\"3\"] && session.promoter2_gender in [\"Female\"]",
       "steps": [
         "promoter2.gender.female"
       ]
     },
     {
-      "when": "client.promoter_count in [\"2\",\"3\"] && client.promoter2.gender in [\"Others\"]",
+      "when": "session.promoter_count in [\"2\",\"3\"] && session.promoter2_gender in [\"Others\"]",
       "steps": [
         "promoter2.gender.others"
       ]
     },
     {
-      "when": "client.promoter_count in [\"2\",\"3\"] && client.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
+      "when": "session.promoter_count in [\"2\",\"3\"] && session.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
       "steps": [
         "promoter2.din"
       ]
     },
     {
-      "when": "client.promoter_count in [\"3\"]",
+      "when": "session.promoter_count in [\"3\"]",
       "steps": [
         "promoters.add2",
         "promoter3.first_name",
@@ -2581,133 +2727,133 @@
       ]
     },
     {
-      "when": "client.promoter_count in [\"3\"] && client.promoter3.gender in [\"Male\"]",
+      "when": "session.promoter_count in [\"3\"] && session.promoter3_gender in [\"Male\"]",
       "steps": [
         "promoter3.gender.male"
       ]
     },
     {
-      "when": "client.promoter_count in [\"3\"] && client.promoter3.gender in [\"Female\"]",
+      "when": "session.promoter_count in [\"3\"] && session.promoter3_gender in [\"Female\"]",
       "steps": [
         "promoter3.gender.female"
       ]
     },
     {
-      "when": "client.promoter_count in [\"3\"] && client.promoter3.gender in [\"Others\"]",
+      "when": "session.promoter_count in [\"3\"] && session.promoter3_gender in [\"Others\"]",
       "steps": [
         "promoter3.gender.others"
       ]
     },
     {
-      "when": "client.promoter_count in [\"3\"] && client.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
+      "when": "session.promoter_count in [\"3\"] && session.constitution in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
       "steps": [
         "promoter3.din"
       ]
     },
     {
-      "when": "client.signatory.gender in [\"Male\"]",
+      "when": "session.signatory_gender in [\"Male\"]",
       "steps": [
         "signatory.gender.male"
       ]
     },
     {
-      "when": "client.signatory.gender in [\"Female\"]",
+      "when": "session.signatory_gender in [\"Female\"]",
       "steps": [
         "signatory.gender.female"
       ]
     },
     {
-      "when": "client.signatory.gender in [\"Others\"]",
+      "when": "session.signatory_gender in [\"Others\"]",
       "steps": [
         "signatory.gender.others"
       ]
     },
     {
-      "when": "client.place.activity in [\"Bonded Warehouse\"]",
+      "when": "session.place_activity in [\"Bonded Warehouse\"]",
       "steps": [
         "place.activity.bonded_warehouse"
       ]
     },
     {
-      "when": "client.place.activity in [\"EOU / STP / EHTP\"]",
+      "when": "session.place_activity in [\"EOU / STP / EHTP\"]",
       "steps": [
         "place.activity.eou_stp_ehtp"
       ]
     },
     {
-      "when": "client.place.activity in [\"Export\"]",
+      "when": "session.place_activity in [\"Export\"]",
       "steps": [
         "place.activity.export"
       ]
     },
     {
-      "when": "client.place.activity in [\"Factory / Manufacturing\"]",
+      "when": "session.place_activity in [\"Factory / Manufacturing\"]",
       "steps": [
         "place.activity.factory_manufacturing"
       ]
     },
     {
-      "when": "client.place.activity in [\"Import\"]",
+      "when": "session.place_activity in [\"Import\"]",
       "steps": [
         "place.activity.import"
       ]
     },
     {
-      "when": "client.place.activity in [\"Supplier of Services\"]",
+      "when": "session.place_activity in [\"Supplier of Services\"]",
       "steps": [
         "place.activity.supplier_of_services"
       ]
     },
     {
-      "when": "client.place.activity in [\"Leasing Business\"]",
+      "when": "session.place_activity in [\"Leasing Business\"]",
       "steps": [
         "place.activity.leasing_business"
       ]
     },
     {
-      "when": "client.place.activity in [\"Office / Sale Office\"]",
+      "when": "session.place_activity in [\"Office / Sale Office\"]",
       "steps": [
         "place.activity.office_sale_office"
       ]
     },
     {
-      "when": "client.place.activity in [\"Recipient of Goods or Services\"]",
+      "when": "session.place_activity in [\"Recipient of Goods or Services\"]",
       "steps": [
         "place.activity.recipient_of_goods_or_services"
       ]
     },
     {
-      "when": "client.place.activity in [\"Retail Business\"]",
+      "when": "session.place_activity in [\"Retail Business\"]",
       "steps": [
         "place.activity.retail_business"
       ]
     },
     {
-      "when": "client.place.activity in [\"Warehouse / Depot\"]",
+      "when": "session.place_activity in [\"Warehouse / Depot\"]",
       "steps": [
         "place.activity.warehouse_depot"
       ]
     },
     {
-      "when": "client.place.activity in [\"Wholesale Business\"]",
+      "when": "session.place_activity in [\"Wholesale Business\"]",
       "steps": [
         "place.activity.wholesale_business"
       ]
     },
     {
-      "when": "client.place.activity in [\"Works Contract\"]",
+      "when": "session.place_activity in [\"Works Contract\"]",
       "steps": [
         "place.activity.works_contract"
       ]
     },
     {
-      "when": "client.place.activity in [\"Others\"]",
+      "when": "session.place_activity in [\"Others\"]",
       "steps": [
         "place.activity.others"
       ]
     },
     {
-      "when": "client.constitution not in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
+      "when": "session.constitution not in [\"Private Limited Company\",\"Public Limited Company\",\"Limited Liability Partnership\"]",
       "steps": [
         "submit.evc"
       ]

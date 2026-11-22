@@ -26,8 +26,8 @@ export async function loadRunSheet(tx: Tx, userId: string, runId: string): Promi
   const { recipe, fieldmap } = await loadVerifiedSkill(tx, run.skillId);
   // Only fields this run types: a bind used only by steps of a branch that is off (`when`) gets no row.
   const off = await inactiveSteps(tx, sessionId, recipe);
-  const used = new Set(recipe.steps.filter((s) => s.bind && !off.has(s.id)).map((s) => s.bind!));
-  const stepped = new Set(recipe.steps.map((s) => s.bind));
+  const used = new Set(recipe.steps.filter((s) => s.value && !off.has(s.id)).map((s) => s.value!));
+  const stepped = new Set(recipe.steps.map((s) => s.value));
   const binds = Object.keys(fieldmap).filter((b) => used.has(b) || !stepped.has(b)).slice(0, 500); // the extension's sheet schema caps rows at 500
   const meta = await sessionValueMeta(tx, sessionId);
   const valid = new Set(binds.filter((b) => meta.get(b)?.valid));
@@ -39,11 +39,11 @@ export async function loadRunSheet(tx: Tx, userId: string, runId: string): Promi
   const pages = new Map<string, number>();
   const pagesOf = new Map<string, Set<string>>();
   recipe.steps.forEach((s, n) => {
-    if (s.bind && !off.has(s.id)) pagesOf.set(s.bind, (pagesOf.get(s.bind) ?? new Set()).add(s.page));
-    if (!s.bind || order.has(s.bind)) return;
-    order.set(s.bind, n);
+    if (s.value && !off.has(s.id)) pagesOf.set(s.value, (pagesOf.get(s.value) ?? new Set()).add(s.page));
+    if (!s.value || order.has(s.value)) return;
+    order.set(s.value, n);
     if (!pages.has(s.page)) pages.set(s.page, pages.size + 1);
-    pageNo.set(s.bind, pages.get(s.page)!);
+    pageNo.set(s.value, pages.get(s.page)!);
   });
   const last = recipe.steps.length;
   return {

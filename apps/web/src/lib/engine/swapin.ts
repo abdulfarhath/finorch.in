@@ -63,7 +63,7 @@ export async function inactiveSteps(tx: Tx, sessionId: string | null, recipe: Pi
 async function swapIn(tx: Tx, sessionId: string | null, step: RecipeStep | undefined, act: Act, fieldmap: Fieldmap): Promise<string> {
   const bind = act.bind;
   // L5 + R2: the act's bind must be this step's bind and in the signed fieldmap.
-  if (!bind || !step || bind !== step.bind || !Object.hasOwn(fieldmap, bind)) throw new SwapInError("bad_bind");
+  if (!bind || !step || bind !== step.value || !Object.hasOwn(fieldmap, bind)) throw new SwapInError("bad_bind");
   const field = await readValue(tx, sessionId, bind).catch(() => null);
   if (!field || !field.valid || field.value.length === 0 || field.value.length > VALUE_MAX) throw new SwapInError("missing_data");
   const validator = fieldmap[bind]!.validator;
