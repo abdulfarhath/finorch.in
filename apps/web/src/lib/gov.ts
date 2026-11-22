@@ -4,7 +4,7 @@
  * Hosts come from the verified skill's recipe.json `domains` (zRecipe). Every doubt resolves to prepare_check.
  */
 import { eq, loadVerifiedSkill, runs, type Tx } from "@orchesh/db";
-import { zActOp, zAutonomy, zRunMode, type Act, type Autonomy, type RunMode } from "@orchesh/shared";
+import { zActOp, zRunMode, type Act, type RunMode } from "@orchesh/shared";
 
 const M = zRunMode.enum;
 const GOV_SUFFIXES = ["gov.in", "nic.in"] as const;
@@ -42,15 +42,16 @@ export async function setRunMode(tx: Tx, runId: string, mode: RunMode) {
 
 /**
  * Decides and stores the mode of a new run from its verified skill. Fail closed: a skill that does not load
- * or verify leaves the run in prepare_check. A savepoint keeps a failed read from aborting the caller's transaction.
- * A run at autonomy `suggest` never acts (docs/06 §6), so it is Prepare + check from the start: the extension reads
- * the mode once at run start to show the sheet.
+ * or verify leaves the run in prepare. A savepoint keeps a failed read from aborting the caller's transaction.
+ * No autonomy levels (F-09): a saved soldier replays at once unless the government switch says prepare.
  */
-export async function applyRunMode(tx: Tx, run: { id: string; skillId: string; autonomyLevel: Autonomy }): Promise<RunMode> {
+export async function applyRunMode(tx: Tx, run: { id: string; skillId: string | null }): Promise<RunMode> {
+  if (!run.skillId) return M.prepare;
+  const skillId = run.skillId;
   try {
     return await tx.transaction(async (sp) => {
-      const { recipe } = await loadVerifiedSkill(sp, run.skillId);
-      const mode = run.autonomyLevel === zAutonomy.enum.suggest ? M.prepare : runModeFor(recipe.domains);
+      const { recipe } = await loadVerifiedSkill(sp, skillId);
+      const mode = runModeFor(recipe.domains);
       await setRunMode(sp, run.id, mode);
       return mode;
     });

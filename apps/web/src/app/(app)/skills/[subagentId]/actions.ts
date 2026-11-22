@@ -3,9 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { AutonomyError, lowerAutonomy, raiseAutonomy } from "@orchesh/db";
-import { zAutonomy } from "@orchesh/shared";
-import { requireUser, withRequestUser } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { ChangeError, type FileErrors, type Preview, approveChange, parseCandidate, proposeChange } from "@/lib/skill-change";
 
 const MAX_FILE = 200_000;
@@ -51,25 +49,4 @@ export async function approveAction(_prev: ApproveState, form: FormData): Promis
   revalidatePath("/skills");
   revalidatePath("/agents");
   redirect(`/skills/${subagentId}?diff=${version}#history`);
-}
-
-const zAutonomyForm = z.object({ subagentId: z.uuid(), skillId: z.uuid(), to: zAutonomy, dir: z.enum(["raise", "lower"]) });
-
-export type AutonomyState = { error?: string };
-
-/** Raise (one level, when earned) or lower (any lower level). Both audited in packages/db/src/autonomy.ts. No new version (R8). */
-export async function autonomyAction(_prev: AutonomyState, form: FormData): Promise<AutonomyState> {
-  const p = zAutonomyForm.safeParse({ subagentId: form.get("subagentId"), skillId: form.get("skillId"), to: form.get("to"), dir: form.get("dir") });
-  if (!p.success) return { error: "Choose a level." };
-  const { skillId, to, dir, subagentId } = p.data;
-  try {
-    await withRequestUser((tx, user) => (dir === "raise" ? raiseAutonomy : lowerAutonomy)(tx, { skillId, userId: user.id, to }));
-  } catch (e) {
-    if (e instanceof AutonomyError) return { error: e.code === "not_found" ? "Skill not found." : `Not changed: ${e.message}.` };
-    throw e;
-  }
-  revalidatePath(`/skills/${subagentId}`);
-  revalidatePath("/skills");
-  revalidatePath("/agents");
-  return {};
 }

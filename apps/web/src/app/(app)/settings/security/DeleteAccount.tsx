@@ -13,20 +13,11 @@ export function DeleteAccount() {
   return (
     <form action={action} noValidate className="flex flex-col gap-3">
       <p className="text-sm text-text-dim">
-        Deleted now: your profile, password and sign-in, sessions, two-factor setup, paired devices, API key, clients
-        with their PII vault, fields, documents and consents, chats, reminders, skills, rules and Teach recordings. You
-        can no longer sign in, and your email address is free again. This cannot be undone.
+        Everything is deleted now: your profile, password and sign-in, two-factor setup, paired devices, API keys,
+        sessions with their values and files, chats, runs, evidence, skills, site rules and the audit log. You can no
+        longer sign in, and your email address is free again. This cannot be undone. Download any evidence you need first.
       </p>
-      <p className="text-sm text-text-dim">
-        Kept because the law asks for it, then deleted on its own: tax evidence (masked screenshots, receipts, field
-        sheets) and the audit log for 8 years from the day each item was recorded; run records (steps and checks, no
-        values) and AI token counts for 2 years, or as long as evidence of that run is kept. Nobody can open them
-        from the app. They keep no name, email or client detail; a client they belong to stays only as
-        &ldquo;Deleted client&rdquo;. Download any document or evidence you need before you delete.
-      </p>
-      <p className="text-sm text-text-dim">
-        Deletion is blocked while a client or run is on legal hold, or a run is still open.
-      </p>
+      <p className="text-sm text-text-dim">Deletion is blocked while a run is still open.</p>
       <FormMessage error={state.error} />
       <Field
         id="delete-password"

@@ -5,10 +5,10 @@
  * not returned, not logged, not audited.
  */
 import { revalidatePath } from "next/cache";
-import { and, apiKeys, eq, extensionPairCodes, extensionSessions, isNull, users, uuidv7 } from "@orchesh/db";
+import { and, apiKeys, eq, extensionPairCodes, isNull, users, uuidv7 } from "@orchesh/db";
 import { sealApiKey, testApiKey, testStoredKey } from "@orchesh/ai-proxy";
 import { auditAs } from "@/lib/audit";
-import { deviceRevoked, newPairCode, PAIR_CODE_TTL_MS, sha256Hex } from "@/lib/device";
+import { newPairCode, PAIR_CODE_TTL_MS, sha256Hex } from "@/lib/device";
 import { withRequestUser } from "@/lib/session";
 import { fieldErrors } from "@/components/ui/field";
 import { type ActionResult, zApiKeyForm, zLimitsForm, zRowId } from "@/lib/settings";
@@ -93,27 +93,6 @@ export async function saveLimits(input: unknown): Promise<ActionResult> {
     revalidatePath("/settings");
     return { ok: true } as const;
   });
-}
-
-/** Revoke: later HTTP calls get 401; the WS gateway (B4.2) closes open sockets with 4003 via onDeviceRevoked. */
-export async function revokeDevice(input: unknown): Promise<ActionResult> {
-  const id = zRowId.safeParse(input);
-  if (!id.success) return { ok: false, error: "Unknown device." };
-  const res = await withRequestUser(async (tx, user) => {
-    const done = await tx
-      .update(extensionSessions)
-      .set({ status: "revoked" })
-      .where(and(eq(extensionSessions.id, id.data), eq(extensionSessions.status, "active")))
-      .returning({ id: extensionSessions.id });
-    if (!done.length) return { ok: false, error: "This device is not active." } as const;
-    await auditAs(tx, who(user.id), "device.revoke", id.data);
-    return { ok: true } as const;
-  });
-  if (res.ok) {
-    deviceRevoked(id.data); // after commit
-    revalidatePath("/settings");
-  }
-  return res;
 }
 
 /** New one-time pairing code. Unused older codes of this user are deleted, so only one code is live. */

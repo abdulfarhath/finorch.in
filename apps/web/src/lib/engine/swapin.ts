@@ -6,10 +6,9 @@
  * PRIVACY: the value is never logged, never stored, never returned in an error. Callers send the frame once with
  * sendToRun and then drop `extra.value`.
  */
-import { and, clientFields, eq, pageSignatures, piiVault, type Tx } from "@orchesh/db";
+import { eq, pageSignatures, type Tx } from "@orchesh/db";
 import { FIELD_VALIDATORS, evalWhen, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
-import { decryptField, keyProviderFromEnv } from "@orchesh/vault";
 import type { OutFrame } from "../ws/gateway";
 
 export const VALUE_TTL_MS = 30_000;
@@ -34,7 +33,7 @@ export type DoExtra = {
 };
 
 export interface DoContext {
-  clientId: string;
+  sessionId: string | null;
   step?: RecipeStep;
   /** Epoch of the snapshot `act.target_id` was resolved on. */
   epoch?: number;
@@ -42,22 +41,15 @@ export interface DoContext {
   pageSig?: string;
 }
 
-/** One client field, decrypted (aad = vault token) or plain (non-PII). null when there is none. */
-async function readValue(tx: Tx, clientId: string, bind: string): Promise<{ value: string; valid: boolean } | null> {
-  const [r] = await tx.select({
-    plain: clientFields.plainValue, token: clientFields.vaultToken, valid: clientFields.valid,
-    ciphertext: piiVault.ciphertext, dataKeyId: piiVault.dataKeyId,
-  }).from(clientFields)
-    .leftJoin(piiVault, eq(piiVault.token, clientFields.vaultToken))
-    .where(and(eq(clientFields.clientId, clientId), eq(clientFields.field, bind)));
-  if (!r) return null;
-  if (r.token) {
-    if (!r.ciphertext || !r.dataKeyId) return null;
-    const value = await decryptField(keyProviderFromEnv(), { ciphertext: r.ciphertext, dataKeyId: r.dataKeyId }, r.token);
-    return { value, valid: r.valid };
-  }
-  return r.plain === null ? null : { value: r.plain, valid: r.valid };
+/**
+ * THE decrypt-at-typing-time function: one session value, decrypted, for the one act (or clipboard copy) that
+ * types it now. null when there is none.
+ */
+// shortcut: no value source between FX1.1 (clients dropped) and FX1.3 (session values) — upgrade: FX1.3 reads session_values + pii_vault here
+export async function readValueForTyping(_tx: Tx, _sessionId: string | null, _name: string): Promise<{ value: string; valid: boolean } | null> {
+  return null;
 }
+const readValue = readValueForTyping;
 
 /**
  * Step ids of this recipe that do not apply to the client: the steps of every branch whose `when` is false on the
@@ -65,21 +57,21 @@ async function readValue(tx: Tx, clientId: string, bind: string): Promise<{ valu
  * leave it (R2, R3). Fail closed (evalWhen): a missing or invalid value switches the branch off, so the human sees
  * the field instead of code guessing.
  */
-export async function inactiveSteps(tx: Tx, clientId: string, recipe: Pick<Recipe, "branches">): Promise<Set<string>> {
+export async function inactiveSteps(tx: Tx, sessionId: string | null, recipe: Pick<Recipe, "branches">): Promise<Set<string>> {
   const values = new Map<string, string>();
   for (const bind of whenBinds(recipe)) {
-    const v = await readValue(tx, clientId, bind).catch(() => null);
+    const v = await readValue(tx, sessionId, bind).catch(() => null);
     if (v?.valid) values.set(bind, v.value);
   }
   return new Set((recipe.branches ?? []).filter((b) => !evalWhen(b.when, (bind) => values.get(bind))).flatMap((b) => b.steps));
 }
 
 /** The value for a TYPE/SELECT act, after every check. Throws SwapInError. */
-async function swapIn(tx: Tx, clientId: string, step: RecipeStep | undefined, act: Act, fieldmap: Fieldmap): Promise<string> {
+async function swapIn(tx: Tx, sessionId: string | null, step: RecipeStep | undefined, act: Act, fieldmap: Fieldmap): Promise<string> {
   const bind = act.bind;
   // L5 + R2: the act's bind must be this step's bind and in the signed fieldmap.
   if (!bind || !step || bind !== step.bind || !Object.hasOwn(fieldmap, bind)) throw new SwapInError("bad_bind");
-  const field = await readValue(tx, clientId, bind).catch(() => null);
+  const field = await readValue(tx, sessionId, bind).catch(() => null);
   if (!field || !field.valid || field.value.length === 0 || field.value.length > VALUE_MAX) throw new SwapInError("missing_data");
   const validator = fieldmap[bind]!.validator;
   if (validator && !FIELD_VALIDATORS[validator].safeParse(field.value).success) throw new SwapInError("missing_data");
@@ -98,7 +90,7 @@ export async function buildDo(tx: Tx, run: DoContext, act: Act, fieldmap: Fieldm
   if (act.file !== undefined) clean.file = act.file;
 
   const extra: DoExtra = {};
-  if (act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) extra.value = await swapIn(tx, run.clientId, run.step, act, fieldmap);
+  if (act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) extra.value = await swapIn(tx, run.sessionId, run.step, act, fieldmap);
   if (act.op === zActOp.enum.UPLOAD && (!run.step || act.file !== run.step.file)) throw new SwapInError("bad_bind");
   if (act.target_id !== undefined && run.epoch !== undefined) extra.epoch = run.epoch;
   let set: string[] | undefined;
@@ -126,16 +118,11 @@ export function waitDo(step: RecipeStep | undefined, waitMs: number, pageSig?: s
 }
 
 /**
- * Hashes of the client's profile values (textHash, as the snapshot hashes free text), so a value echoed on a
+ * Hashes of the session's values (textHash, as the snapshot hashes free text), so a value echoed on a
  * portal page never enters the static text set (docs/03 §4). Values are dropped right after hashing.
  */
-export async function clientValueHashes(tx: Tx, clientId: string): Promise<Set<string>> {
-  const rows = await tx.select({ field: clientFields.field }).from(clientFields).where(eq(clientFields.clientId, clientId));
-  const out = new Set<string>();
-  for (const { field } of rows) {
-    const r = await readValue(tx, clientId, field).catch(() => null);
-    if (!r) continue;
-    for (const v of [r.value, r.value.toLowerCase(), r.value.toUpperCase()]) out.add(textHash(v));
-  }
-  return out;
+export async function sessionValueHashes(_tx: Tx, _sessionId: string | null): Promise<Set<string>> {
+  // shortcut: empty until FX1.3 reads session values — upgrade: hash every session value (FX1.3)
+  void textHash;
+  return new Set();
 }

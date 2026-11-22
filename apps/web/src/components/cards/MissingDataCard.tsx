@@ -5,7 +5,7 @@ import type { OnAction } from "./actions";
 import { CardShell } from "./CardShell";
 import type { MissingDataCardData } from "./schema";
 
-/** Missing or invalid profile value. The user fixes it in the client profile, never in chat (R2). */
+/** Missing or invalid session value (R2). FX4.5 replaces this card with the `missing_data` template that saves to the session. */
 export function MissingDataCard({ card, onAction }: { card: MissingDataCardData; onAction: OnAction }) {
   return (
     <CardShell
@@ -13,9 +13,6 @@ export function MissingDataCard({ card, onAction }: { card: MissingDataCardData;
       status={{ icon: UserRound, word: "Needs you", tone: "amber" }}
       actions={
         <>
-          <Button variant="primary" size="sm" onClick={() => onAction({ type: "open_client", clientId: card.client_id })}>
-            Open client profile
-          </Button>
           <Button size="sm" onClick={() => onAction({ type: "continue", runId: card.run_id })}>
             Continue
           </Button>
@@ -34,7 +31,7 @@ export function MissingDataCard({ card, onAction }: { card: MissingDataCardData;
           </li>
         ))}
       </ul>
-      <p className="text-xs text-text-dim">Add the value in the client profile, then continue.</p>
+      <p className="text-xs text-text-dim">Add the value to the session, then continue.</p>
     </CardShell>
   );
 }

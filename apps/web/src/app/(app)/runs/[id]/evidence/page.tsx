@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Camera, CameraOff, FileText, Receipt } from "lucide-react";
 import { z } from "zod";
-import { clients, eq, runs, subagents, tasks } from "@orchesh/db";
+import { eq, runs, skills, subagents } from "@orchesh/db";
 import { KIND_LABEL, MISSING_REASON_TEXT, listEvidence, listMissingEvidence } from "@/lib/evidence";
 import { withRequestUser } from "@/lib/session";
 
@@ -18,11 +18,10 @@ export default async function RunEvidencePage({ params }: { params: Promise<{ id
   const runId = id.data;
 
   const data = await withRequestUser(async (tx) => {
-    const [run] = await tx.select({ status: runs.status, clientName: clients.displayName, subagentName: subagents.name })
+    const [run] = await tx.select({ status: runs.status, goal: runs.goal, subagentName: subagents.name })
       .from(runs)
-      .innerJoin(tasks, eq(tasks.id, runs.taskId))
-      .innerJoin(clients, eq(clients.id, tasks.clientId))
-      .innerJoin(subagents, eq(subagents.id, tasks.subagentId))
+      .leftJoin(skills, eq(skills.id, runs.skillId))
+      .leftJoin(subagents, eq(subagents.id, skills.subagentId))
       .where(eq(runs.id, runId))
       .limit(1);
     return run ? { run, items: await listEvidence(tx, runId), missing: await listMissingEvidence(tx, runId) } : null;
@@ -40,7 +39,7 @@ export default async function RunEvidencePage({ params }: { params: Promise<{ id
       <div className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold">Evidence</h1>
         <p className="text-sm text-text-dim">
-          {run.clientName} · {run.subagentName} · run {run.status.replaceAll("_", " ")}
+          {run.subagentName ?? run.goal ?? "Training"} · run {run.status.replaceAll("_", " ")}
         </p>
         <p className="text-sm text-text-dim">Values were covered in the browser before each screenshot was taken.</p>
       </div>

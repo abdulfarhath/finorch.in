@@ -4,7 +4,7 @@
  * unconfirmed rule (approved_at null, so the allowlist ignores it) and shown as a `rule_confirm` card; the user
  * confirms once (confirmRule). Unsure or nothing cited → `human`.
  *
- * Fetch rules: only on a user request or the weekly terms watch (B9.1); https only; never a government portal
+ * Fetch rules: only on a user request or a new site in chat (A-88); https only; never a government portal
  * (R11, B7); never a private or loopback address; timeout, size cap, text only.
  */
 import { createHash } from "node:crypto";
@@ -19,7 +19,7 @@ import { isGovHost } from "./gov";
 import { appendCard } from "./orchestrator-chat";
 
 export class LegalityError extends Error {
-  /** true = the site could not be reached right now (DNS, timeout, 429, 5xx); the terms watch tries again later. */
+  /** true = the site could not be reached right now (DNS, timeout, 429, 5xx); the user can check again later. */
   constructor(message: string, readonly transient = false) {
     super(message);
   }

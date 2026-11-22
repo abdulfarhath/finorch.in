@@ -15,7 +15,7 @@ import { type ChangeSummary, zActOp, zAiPurpose, zChangeSummary, zFieldmap, zGat
 import { auditAs } from "./audit";
 import { appDb } from "./db";
 import { liveSkillRow } from "./skill-pages";
-import { KNOWN_BINDS } from "./teach-check";
+import { knownBind } from "./teach-check";
 
 export const FILE_KEYS = ["recipe", "fieldmap", "gates"] as const;
 export type FileKey = (typeof FILE_KEYS)[number];
@@ -68,7 +68,7 @@ export function parseCandidate(raw: RawFiles): { content: SkillContent } | { err
       if (s.op === zActOp.enum.TYPE || s.op === zActOp.enum.SELECT) {
         if (!s.bind) errors.recipe.push(`Step ${s.id}: ${s.op} needs a bind`);
         else {
-          if (!KNOWN_BINDS.has(s.bind)) errors.recipe.push(`Step ${s.id}: bind ${s.bind} is not a client profile field`);
+          if (!knownBind(s.bind)) errors.recipe.push(`Step ${s.id}: bind ${s.bind} is not a session value name (session.<name>)`);
           if (!(s.bind in fieldmap)) errors.fieldmap.push(`Step ${s.id}: bind ${s.bind} is not in fieldmap.json`);
         }
       } else if (s.bind !== undefined) errors.recipe.push(`Step ${s.id}: ${s.op} cannot have a bind`);
@@ -201,7 +201,6 @@ export async function proposeChange(userId: string, subagentId: string, after: S
 /**
  * The user's "Approve and sign" (R8). Locks the sub-agent, checks the live version is still the diff's base and the
  * files hash to what the diff showed, then writeSkillVersion + approveAndSign (the old live version is retired, A-37).
- * The new version starts at autonomy `suggest` (column default), as a taught version does.
  */
 export async function approveChange(
   userId: string,

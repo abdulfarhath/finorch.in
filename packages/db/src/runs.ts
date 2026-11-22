@@ -4,13 +4,12 @@
  * as RUN_TRANSITIONS below — change both together.
  * Every function runs inside the caller's transaction (withUser → RLS), so a failed step rolls back whole.
  */
-import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
-import { zRunStatus, zTaskStatus, type HandoverKind, type RunStatus, type TaskStatus } from "@orchesh/shared";
+import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { zRunStatus, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
-import { clients, gateEvents, runSteps, runs, skills, subagents, tasks } from "./schema.ts";
+import { gateEvents, runSteps, runs, skills, subagents } from "./schema.ts";
 
 const S = zRunStatus.enum;
-const T = zTaskStatus.enum;
 
 /** Legal run status moves. Same pairs as orchesh_run_status_check() in migration 0004. */
 export const RUN_TRANSITIONS: Record<RunStatus, readonly RunStatus[]> = {
@@ -27,18 +26,6 @@ export const RUN_TRANSITIONS: Record<RunStatus, readonly RunStatus[]> = {
 export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = [S.done, S.failed, S.stopped];
 export const isTerminal = (s: RunStatus) => TERMINAL_RUN_STATUSES.includes(s);
 
-/** Task status shown in the queue, derived from its latest run's status. */
-const TASK_STATUS: Record<RunStatus, TaskStatus> = {
-  [S.queued]: T.running,
-  [S.running]: T.running,
-  [S.waiting_human]: T.needs_you,
-  [S.paused]: T.needs_you,
-  [S.ready_to_submit]: T.needs_you,
-  [S.done]: T.done,
-  [S.failed]: T.blocked,
-  [S.stopped]: T.todo, // the user stopped it; the task can be started again
-};
-
 /** Expected refusals. Routes map `not_found` → 404 and `conflict` → 409. */
 export class RunError extends Error {
   constructor(readonly code: "not_found" | "conflict", message: string) {
@@ -52,47 +39,38 @@ export class RunError extends Error {
  */
 export const PAUSE_REPAIR = "Skill needs repair";
 
-// ── Tasks ──────────────────────────────────────────────────────────────────
-
-export async function createTask(
-  tx: Tx,
-  t: { userId: string; clientId: string; subagentId: string; dueAt?: Date | null },
-) {
-  // FK checks ignore RLS, so look both rows up under RLS first: no task on another user's client.
-  const [c] = await tx.select({ id: clients.id }).from(clients).where(eq(clients.id, t.clientId));
-  if (!c) throw new RunError("not_found", "Client not found.");
-  const [s] = await tx.select({ id: subagents.id }).from(subagents).where(eq(subagents.id, t.subagentId));
-  if (!s) throw new RunError("not_found", "Sub-agent not found.");
-  const [row] = await tx.insert(tasks).values({ ...t, dueAt: t.dueAt ?? null }).returning();
-  return row!;
-}
-
 // ── Runs ───────────────────────────────────────────────────────────────────
 
-/**
- * Starts a run for a task (R7): one client (the task's), one skill version — the sub-agent's latest
- * approved and signed version — and that version's autonomy level. The caller checks consent first.
- */
-export async function createRun(tx: Tx, { taskId }: { taskId: string }) {
-  // Row lock: two starts of the same task serialise here (the partial unique index is the backstop).
-  const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for("update");
-  if (!task) throw new RunError("not_found", "Task not found.");
-  const [active] = await tx.select({ id: runs.id }).from(runs)
-    .where(and(eq(runs.taskId, taskId), notInArray(runs.status, [...TERMINAL_RUN_STATUSES]))).limit(1);
-  if (active) throw new RunError("conflict", "This task already has a run in progress.");
-  const [skill] = await tx.select({ id: skills.id, autonomyLevel: skills.autonomyLevel }).from(skills)
+/** The sub-agent's latest approved and signed skill version (R7, R8), or RunError("conflict"). */
+export async function latestSignedSkill(tx: Tx, subagentId: string) {
+  // FK checks ignore RLS, so look the sub-agent up under RLS first: no run on another user's soldier.
+  const [s] = await tx.select({ id: subagents.id }).from(subagents).where(eq(subagents.id, subagentId));
+  if (!s) throw new RunError("not_found", "Soldier not found.");
+  const [skill] = await tx.select({ id: skills.id }).from(skills)
     .where(and(
-      eq(skills.subagentId, task.subagentId),
+      eq(skills.subagentId, subagentId),
       eq(skills.status, "approved"),
       isNotNull(skills.approvedAt),
       isNotNull(skills.kmsSignature),
     ))
     .orderBy(desc(skills.version)).limit(1);
-  if (!skill) throw new RunError("conflict", "This sub-agent has no approved, signed skill version yet.");
+  if (!skill) throw new RunError("conflict", "This soldier has no approved, signed skill version yet.");
+  return skill;
+}
+
+/**
+ * Creates a run. `replay` / `prepare` / `demo` of a saved soldier: pass `subagentId`, the run takes its latest
+ * signed skill version. `training`: no skill yet (FX5.4 saves the steps); pass the order as `goal`.
+ */
+export async function createRun(
+  tx: Tx,
+  r: { userId: string; mode: RunMode; subagentId?: string | null; goal?: string | null },
+) {
+  const skill = r.subagentId ? await latestSignedSkill(tx, r.subagentId) : null;
+  if (!skill && r.mode !== "training") throw new RunError("conflict", "Only a training run starts without a saved soldier.");
   const [run] = await tx.insert(runs).values({
-    userId: task.userId, taskId, skillId: skill.id, autonomyLevel: skill.autonomyLevel,
+    userId: r.userId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
   }).returning();
-  await tx.update(tasks).set({ status: TASK_STATUS[run!.status] }).where(eq(tasks.id, taskId));
   return run!;
 }
 
@@ -103,7 +81,7 @@ const lockRun = async (tx: Tx, runId: string) => {
 };
 
 /**
- * Moves a run to `to` and keeps its task status in sync. Same status → no-op (idempotent retries).
+ * Moves a run to `to`. Same status → no-op (idempotent retries).
  * Illegal move → RunError("conflict"); the DB trigger refuses it too.
  */
 export async function transition(tx: Tx, runId: string, to: RunStatus) {
@@ -119,14 +97,13 @@ export async function transition(tx: Tx, runId: string, to: RunStatus) {
     startedAt: to === S.running && !run.startedAt ? now : undefined,
     endedAt: isTerminal(to) ? now : undefined,
   }).where(eq(runs.id, runId)).returning();
-  await tx.update(tasks).set({ status: TASK_STATUS[to] }).where(eq(tasks.id, run.taskId));
   return row!;
 }
 
 // ── Steps ──────────────────────────────────────────────────────────────────
 
 export type StepRecord = Pick<typeof runSteps.$inferInsert,
-  "pageSig" | "tier" | "method" | "ok" | "failureClass" | "ms" | "aiTurns" | "position">;
+  "pageSig" | "method" | "ok" | "failureClass" | "ms" | "aiTurns" | "position">;
 
 /** Logs one recipe step. Idempotent on (run_id, step_id): a retry overwrites the same row. */
 export async function recordStep(tx: Tx, runId: string, stepId: string, s: StepRecord) {
@@ -149,7 +126,7 @@ export async function confirmStep(tx: Tx, runId: string, stepId: string) {
 /** Where a reconnecting extension / restarted loop picks up: the step after `confirmedStepId`. */
 export async function resumePoint(tx: Tx, runId: string) {
   const [run] = await tx.select({
-    status: runs.status, mode: runs.mode, skillId: runs.skillId, autonomyLevel: runs.autonomyLevel,
+    status: runs.status, mode: runs.mode, skillId: runs.skillId,
     confirmedStepId: runs.confirmedStepId,
   }).from(runs).where(eq(runs.id, runId));
   if (!run) throw new RunError("not_found", "Run not found.");

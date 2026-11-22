@@ -1,41 +1,35 @@
 /**
- * Review screen data (B7.4, docs/09 §4, docs/01 "CA / partner checks before submit"). Server only.
- * Rows = the fieldmap binds that recipe steps fill, in recipe order, grouped by recipe page.
- * PII leaves this file masked (loadProfile); the validator check decrypts on the server and drops the value.
- * Never log values; the AI never sees any of this (R2, R3). Every fact comes from the database (R13).
+ * Review screen data (B7.4, docs/09 §4, F-09: the user checks fields before submit). Server only.
+ * Rows = the fieldmap value names that recipe steps fill, in recipe order, grouped by recipe page.
+ * No value is decrypted here (FX1.3: only typing time decrypts): a row shows the session value's name, label,
+ * source and whether it passed its check when it was saved. The AI never sees any of this (R2, R3).
+ * Every fact comes from the database (R13).
  */
-import { clientFields, clients, eq, loadVerifiedSkill, runSteps, runs, subagents, tasks, type Tx } from "@orchesh/db";
-import { FIELD_VALIDATORS, zStepMethod, type RunStatus, type zValueSource } from "@orchesh/shared";
-import type { z } from "zod";
-import { FIELDS, type FieldKey } from "./clients";
-import { ClientError, loadProfile, revealValue } from "./clients-server";
+import { eq, loadVerifiedSkill, runSteps, runs, skills, subagents, type Tx } from "@orchesh/db";
+import { zStepMethod, type RunStatus } from "@orchesh/shared";
+import { sessionValueMeta, type SessionValueSource } from "./session-values";
 
-/** pass/fail = validator result; missing = required and no value (fails); empty = optional, no value; none = no validator. */
-export type CheckState = "pass" | "fail" | "missing" | "empty" | "none";
+/** pass/fail = saved validity; missing = required and no value (fails); empty = optional, no value. */
+export type CheckState = "pass" | "fail" | "missing" | "empty";
 export type FillState = "ok" | "failed" | "human" | "not_reached";
-export type ValueSource = z.infer<typeof zValueSource>;
+export type ValueSource = SessionValueSource;
 
 export interface ReviewRow {
   bind: string;
   label: string;
-  /** Profile key when the bind is a profile field (`client.<key>`), else null. */
-  key: FieldKey | null;
-  /** Plain value, or the mask of a PII value. null = no value. */
-  shown: string | null;
-  /** true = PII with a value: Show decrypts it on demand (audited). */
-  canReveal: boolean;
+  /** true = the session holds a value for this name. */
+  has: boolean;
   source: ValueSource | null;
   check: CheckState;
   fill: FillState;
-  /** client_fields.updated_at after the run started (docs/09 U4). */
+  /** The session value changed after the run started (docs/09 U4). */
   changed: boolean;
 }
 
 export interface Review {
   runId: string;
   status: RunStatus;
-  clientId: string;
-  clientName: string;
+  sessionId: string | null;
   subagentName: string;
   pages: { page: string; rows: ReviewRow[] }[];
   summary: { total: number; filled: number; failing: number; changed: number };
@@ -43,28 +37,19 @@ export interface Review {
 
 export class ReviewError extends Error {}
 
-const keyOf = (bind: string): FieldKey | null => {
-  const k = bind.startsWith("client.") ? bind.slice("client.".length) : "";
-  return Object.hasOwn(FIELDS, k) ? (k as FieldKey) : null;
-};
-
-/** The run's header facts, under RLS. */
+/** The run's header facts, under RLS. Only runs of a saved soldier have a review. */
 async function runFacts(tx: Tx, runId: string) {
   const [r] = await tx
-    .select({
-      status: runs.status, skillId: runs.skillId, startedAt: runs.startedAt,
-      clientId: clients.id, clientName: clients.displayName, subagentName: subagents.name,
-    })
+    .select({ status: runs.status, skillId: runs.skillId, startedAt: runs.startedAt, subagentName: subagents.name })
     .from(runs)
-    .innerJoin(tasks, eq(tasks.id, runs.taskId))
-    .innerJoin(clients, eq(clients.id, tasks.clientId))
-    .innerJoin(subagents, eq(subagents.id, tasks.subagentId))
+    .innerJoin(skills, eq(skills.id, runs.skillId))
+    .innerJoin(subagents, eq(subagents.id, skills.subagentId))
     .where(eq(runs.id, runId));
-  if (!r) throw new ReviewError("Run not found.");
-  return r;
+  if (!r || !r.skillId) throw new ReviewError("Run not found.");
+  return { ...r, skillId: r.skillId, sessionId: null as string | null }; // FX1.2: runs.session_id
 }
 
-/** Binds the verified skill fills: first recipe step per bind, in recipe order. Throws SkillIntegrityError (fail closed). */
+/** Value names the verified skill fills: first recipe step per name, in recipe order. Throws SkillIntegrityError (fail closed). */
 async function filledBinds(tx: Tx, skillId: string) {
   const { recipe, fieldmap } = await loadVerifiedSkill(tx, skillId);
   const out = new Map<string, { stepId: string; page: string }>();
@@ -78,12 +63,7 @@ async function filledBinds(tx: Tx, skillId: string) {
 export async function loadReview(tx: Tx, runId: string): Promise<Review> {
   const run = await runFacts(tx, runId);
   const { binds, fieldmap } = await filledBinds(tx, run.skillId);
-  const profile = new Map((await loadProfile(tx, run.clientId)).map((f) => [f.key, f]));
-  const updated = new Map(
-    (await tx.select({ field: clientFields.field, updatedAt: clientFields.updatedAt })
-      .from(clientFields).where(eq(clientFields.clientId, run.clientId)))
-      .map((r) => [r.field, r.updatedAt]),
-  );
+  const values = await sessionValueMeta(tx, run.sessionId);
   const steps = new Map(
     (await tx.select({ stepId: runSteps.stepId, ok: runSteps.ok, method: runSteps.method })
       .from(runSteps).where(eq(runSteps.runId, runId)))
@@ -93,39 +73,22 @@ export async function loadReview(tx: Tx, runId: string): Promise<Review> {
   const pages = new Map<string, ReviewRow[]>();
   for (const [bind, at] of binds) {
     const entry = fieldmap[bind]!;
-    const key = keyOf(bind);
-    const f = key ? profile.get(key) : undefined;
-    const has = !!f && f.shown !== null && !f.unreadable;
-
-    let check: CheckState;
-    if (!has) check = entry.required ? "missing" : "empty";
-    else if (!f.valid) check = "fail";
-    else if (!entry.validator) check = "none";
-    else {
-      // The full value stays here: validated, then dropped. Not a reveal, so no audit row.
-      // shortcut: PII with a validator is decrypted twice (loadProfile for the mask, revealValue here) — upgrade: have loadProfile return a check callback or the validator result.
-      const value = FIELDS[f.key].pii ? await revealValue(tx, run.clientId, f.key).catch(() => null) : f.shown;
-      check = value !== null && FIELD_VALIDATORS[entry.validator].safeParse(value).success ? "pass" : "fail";
-    }
-
+    const v = values.get(bind);
+    const check: CheckState = !v ? (entry.required ? "missing" : "empty") : v.valid ? "pass" : "fail";
     const s = steps.get(at.stepId);
     const fill: FillState = !s ? "not_reached"
       : s.method === zStepMethod.enum.human ? "human"
       : s.ok === true ? "ok"
       : s.ok === false ? "failed"
       : "not_reached";
-
-    const u = updated.get(bind);
     const row: ReviewRow = {
       bind,
-      label: entry.label.trim() || (key ? FIELDS[key].label : bind),
-      key,
-      shown: has ? f.shown : null,
-      canReveal: has && FIELDS[f.key].pii,
-      source: has ? (f.source as ValueSource) : null,
+      label: entry.label.trim() || v?.label || bind,
+      has: !!v,
+      source: v?.source ?? null,
       check,
       fill,
-      changed: !!u && !!run.startedAt && u > run.startedAt,
+      changed: !!v && !!run.startedAt && v.updatedAt > run.startedAt,
     };
     pages.set(at.page, [...(pages.get(at.page) ?? []), row]);
   }
@@ -134,8 +97,7 @@ export async function loadReview(tx: Tx, runId: string): Promise<Review> {
   return {
     runId,
     status: run.status,
-    clientId: run.clientId,
-    clientName: run.clientName,
+    sessionId: run.sessionId,
     subagentName: run.subagentName,
     pages: [...pages].map(([page, rows]) => ({ page, rows })),
     summary: {
@@ -145,18 +107,4 @@ export async function loadReview(tx: Tx, runId: string): Promise<Review> {
       changed: rows.filter((r) => r.changed).length,
     },
   };
-}
-
-/** Full value of one bind of this run's review (reveal on demand). The caller audits `run.review.reveal`. */
-export async function revealReviewValue(tx: Tx, runId: string, bind: string): Promise<string> {
-  const run = await runFacts(tx, runId);
-  const { binds } = await filledBinds(tx, run.skillId);
-  const key = keyOf(bind);
-  if (!binds.has(bind) || !key) throw new ReviewError("This field is not part of this review.");
-  try {
-    return await revealValue(tx, run.clientId, key);
-  } catch (e) {
-    if (e instanceof ClientError) throw new ReviewError(e.message);
-    throw new ReviewError("This value cannot be read.");
-  }
 }

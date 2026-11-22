@@ -7,26 +7,23 @@ import type { DryRunStep } from "@orchesh/db";
 import { checkExpect, fingerprint, ruleMatch } from "@orchesh/resolver";
 import {
   type Fieldmap, type FieldValidator, type Gates, type Recipe, type RecipeStep, type Trace, type TraceEvent,
-  zActOp, zFieldmap, zGates, zRecipe,
+  zActOp, zFieldmap, zGates, zRecipe, isSessionFileName, isSessionValueName, labelOfName, validatorOfName,
 } from "@orchesh/shared";
 import { toTable, type Snapshot } from "@orchesh/snapshot";
-import { DOC_KEYS, FIELDS, bindName, type FieldKey } from "./clients";
 
-// ── Fieldmap variable and known binds ──────────────────────────────────────
+// ── Fieldmap variable and known value names (v3: names come from the session, DATA_MODEL §4) ──
 
-const VALIDATOR: Partial<Record<FieldKey, FieldValidator>> = {
-  pan: "pan", gstin: "gstin", mobile: "mobile", email: "email", "address.pin": "pin", "bank.ifsc": "ifsc",
-};
+/** A value name a skill may name: any `session.<snake_case>` name. Its label and validator follow from the name. */
+export function knownBind(bind: string): { label: string; validator?: FieldValidator } | null {
+  if (!isSessionValueName(bind)) return null;
+  const validator = validatorOfName(bind);
+  return { label: labelOfName(bind), ...(validator ? { validator } : {}) };
+}
 
-/** Every bind a skill may name: the client profile field keys (= canary client keys). */
-export const KNOWN_BINDS: ReadonlyMap<string, { key: FieldKey; label: string }> = new Map(
-  (Object.keys(FIELDS) as FieldKey[]).map((key) => [bindName(key), { key, label: FIELDS[key].label }]),
-);
-
-/** `{{fieldmap}}` for the recipe writer: bind names + labels, document keys + labels. No values. */
-export function fieldmapVar(): string {
-  const binds = [...KNOWN_BINDS].map(([bind, f]) => `${bind} = "${f.label}"`);
-  const docs = Object.entries(DOC_KEYS).map(([k, label]) => `${k} = "${label}" (UPLOAD file)`);
+/** `{{fieldmap}}` for the recipe writer: the session's value and file names + labels. No values. */
+export function fieldmapVar(names: { values: string[]; files: string[] }): string {
+  const binds = names.values.filter(isSessionValueName).map((n) => `${n} = "${labelOfName(n)}"`);
+  const docs = names.files.filter(isSessionFileName).map((n) => `${n} = "${labelOfName(n)}" (UPLOAD file)`);
   return [...binds, ...docs].join("\n");
 }
 
@@ -137,19 +134,18 @@ export function checkRecipe(raw: unknown, trace: Trace, aligned?: (number | unde
     const labels = [s.intent, ...(s.target?.label ?? [])].join(" ");
     if (SUBMIT_WORDS.test(labels)) p("looks like a submit or payment action; it must be a gate step (R1)");
     if (s.op === zActOp.enum.TYPE || s.op === zActOp.enum.SELECT) {
-      const known = s.bind ? KNOWN_BINDS.get(s.bind) : undefined;
+      const known = s.bind ? knownBind(s.bind) : null;
       // shortcut: an UNBOUND step blocks the draft (record again) instead of asking "Which field is this?" (docs/05 §1) — upgrade: bind picker per UNBOUND step on /teach/[id], then re-run the checker
-      if (!s.bind || s.bind === "UNBOUND") p("no profile field matched what was typed or chosen (bind UNBOUND); fill the client's field and record again");
-      else if (!known) p(`bind ${s.bind} is not a client profile field`);
+      if (!s.bind || s.bind === "UNBOUND") p("no session value matched what was typed or chosen (bind UNBOUND); add the value to the session and record again");
+      else if (!known) p(`bind ${s.bind} is not a session value name (session.<name>)`);
       else {
-        const validator = VALIDATOR[known.key];
         fieldmap[s.bind] = {
           label: known.label, role: (s.target?.role ?? "textbox").slice(0, 40), required: true,
-          ...(validator ? { validator } : {}),
+          ...(known.validator ? { validator: known.validator } : {}),
         };
       }
     } else if (s.bind !== undefined) p(`${s.op} cannot have a bind`);
-    if (s.op === zActOp.enum.UPLOAD && !(s.file && s.file in DOC_KEYS)) p(`file ${s.file ?? "(none)"} is not a document key`);
+    if (s.op === zActOp.enum.UPLOAD && !(s.file && isSessionFileName(s.file))) p(`file ${s.file ?? "(none)"} is not a session file name (file.<name>)`);
 
     const i = at[n];
     const e = i === undefined ? undefined : events[i];

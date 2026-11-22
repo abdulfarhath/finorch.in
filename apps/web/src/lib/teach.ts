@@ -7,14 +7,14 @@ import { randomBytes } from "node:crypto";
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
   type TeachDraft, type TeachPlacement, type TeachStatus, type Tx,
-  agents, and, clientFields, eq, inArray, loadVerifiedSkill, piiVault, skills, subagents, teachSessions, withUser,
+  agents, and, eq, inArray, loadVerifiedSkill, skills, subagents, teachSessions, withUser,
 } from "@orchesh/db";
 import { type Binds, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
-import { blobStoreFromEnv, decryptField, keyProviderFromEnv } from "@orchesh/vault";
+import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
 import { appDb } from "./db";
-import { alignSteps, checkRecipe, dryRun, fieldmapVar, keywordTokens, KNOWN_BINDS, recipeTexts, traceVar } from "./teach-check";
+import { alignSteps, checkRecipe, dryRun, fieldmapVar, keywordTokens, recipeTexts, traceVar } from "./teach-check";
 
 export class TeachError extends Error {}
 
@@ -24,29 +24,20 @@ export const traceBlobKey = (userId: string, sessionId: string) => `u/${userId}/
 const bindHash = (salt: string, v: string) => textHash(salt + v.toLowerCase().replace(/\s+/g, " ").trim());
 
 /**
- * `{ salt, binds }` for the session's client: one fresh random salt, one hash per stored profile field.
- * Each value is decrypted (aad = vault token), hashed and dropped.
+ * `{ salt, binds }` for the teach session's work session: one fresh random salt, one hash per session value.
+ * Each value is decrypted, hashed and dropped.
  */
-export async function teachBinds(tx: Tx, clientId: string): Promise<{ salt: string; binds: Binds }> {
+export async function teachBinds(_tx: Tx, _workSessionId: string | null): Promise<{ salt: string; binds: Binds }> {
   const salt = randomBytes(16).toString("hex");
-  const rows = await tx.select({
-    field: clientFields.field, plain: clientFields.plainValue, token: clientFields.vaultToken,
-    ciphertext: piiVault.ciphertext, dataKeyId: piiVault.dataKeyId,
-  }).from(clientFields)
-    .leftJoin(piiVault, eq(piiVault.token, clientFields.vaultToken))
-    .where(eq(clientFields.clientId, clientId));
-  const kp = keyProviderFromEnv();
-  const binds: Binds = [];
-  for (const r of rows) {
-    if (!KNOWN_BINDS.has(r.field)) continue;
-    let v = r.plain;
-    if (r.token) {
-      if (!r.ciphertext || !r.dataKeyId) continue;
-      v = await decryptField(kp, { ciphertext: r.ciphertext, dataKeyId: r.dataKeyId }, r.token).catch(() => null);
-    }
-    if (v?.trim()) binds.push({ bind: r.field, hash: bindHash(salt, v) });
-  }
-  return { salt, binds: zBinds.parse(binds.slice(0, 1000)) };
+  // shortcut: no session values to hash between FX1.1 and FX1.3 — upgrade: FX1.3 hashes the work session's values here
+  void bindHash;
+  return { salt, binds: zBinds.parse([]) };
+}
+
+/** Value and file names the recipe writer may use: the teach session's work session (FX1.2). */
+async function sessionNames(_tx: Tx, _workSessionId: string | null): Promise<{ values: string[]; files: string[] }> {
+  // shortcut: empty until FX1.2 adds session_values / session_files — upgrade: read the names (FX1.2)
+  return { values: [], files: [] };
 }
 
 // ── Draft ──────────────────────────────────────────────────────────────────
@@ -99,7 +90,7 @@ export async function writeDraft(userId: string, sessionId: string): Promise<Tea
       let recipe: Recipe;
       try {
         ({ output: recipe } = await call(
-          { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(), trace: traceVar(trace) }, schema: zRecipe },
+          { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(await sessionNames(tx, null)), trace: traceVar(trace) }, schema: zRecipe },
           { tx, userId },
         ));
       } catch (e) {

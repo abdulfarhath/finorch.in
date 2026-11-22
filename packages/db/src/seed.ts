@@ -9,11 +9,10 @@
 import { randomBytes, scrypt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
-import { CANARY, CANARY_CLIENTS, type CanaryClient, isPlainField, zAutonomy } from "@orchesh/shared";
-import { encrypt, keyProviderFromEnv } from "@orchesh/vault";
+import { CANARY } from "@orchesh/shared";
 import { audit } from "./audit.ts";
 import { createDb, withUser } from "./client.ts";
-import { accounts, agents, clientFields, clients, consents, piiVault, rules, skills, subagents, users } from "./schema.ts";
+import { accounts, agents, rules, subagents, users } from "./schema.ts";
 import { approveAndSign, writeSkillVersion } from "./skills.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
@@ -32,7 +31,6 @@ async function hashPassword(password: string): Promise<string> {
       (err, k) => (err ? fail(err) : ok(k))));
   return `${salt}:${key.toString("hex")}`;
 }
-const kp = keyProviderFromEnv();
 
 // A relative LOCAL_BLOB_DIR resolves against the repo root in packages/vault, so seed and app share one folder.
 
@@ -63,10 +61,6 @@ const AGENTS = [
   },
 ];
 
-const KIND: Record<string, string> = {
-  Proprietorship: "proprietor", Partnership: "partnership", "Private Limited Company": "company",
-};
-
 const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, CANARY.CANARY_DEMO_USER_EMAIL));
 if (existing.length) {
   console.log("seed: demo user exists, nothing to do");
@@ -89,30 +83,6 @@ if (existing.length) {
     }
     if (!registrationId) throw new Error("seed: GST › Registration sub-agent missing");
 
-    for (const [i, c] of CANARY_CLIENTS.entries()) {
-      const [client] = await tx.insert(clients).values({
-        userId, displayName: `Canary client ${i + 1}`, kind: KIND[c.constitution] ?? "other", notes: "CANARY synthetic client",
-      }).returning({ id: clients.id });
-      const clientId = client!.id;
-
-      for (const key of Object.keys(c) as (keyof CanaryClient)[]) {
-        const value = c[key];
-        if (key === "ref" || value === undefined) continue;
-        const field = `client.${key}`;
-        if (isPlainField(key)) {
-          await tx.insert(clientFields).values({ userId, clientId, field, plainValue: value, valid: true });
-          continue;
-        }
-        const token = uuidv7();
-        const sealed = await encrypt(kp, value, token);
-        await tx.insert(piiVault).values({ userId, token, clientId, piiType: key, ...sealed });
-        await tx.insert(clientFields).values({ userId, clientId, field, vaultToken: token, valid: true });
-      }
-
-      // Client 5 has no consent, so a run for it is blocked (docs/10: run blocked without consent).
-      if (i < 4) await tx.insert(consents).values({ userId, clientId, version: "v1", signedAt: new Date() });
-    }
-
     // GST portal: human does it until a rule says otherwise (R9, R11).
     await tx.insert(rules).values({
       userId, domain: "gst.gov.in", action: "*", verdict: "human",
@@ -123,8 +93,6 @@ if (existing.length) {
     // shortcut: the dev seed approves and signs on the demo user's behalf; the product needs the user's approve click in the UI (R8) — upgrade: seed a draft and let the user approve it in the Teach diff view
     const draft = await writeSkillVersion(tx, { userId, subagentId: registrationId, files: REG01 });
     const skill = await approveAndSign(tx, { skillId: draft.id, userId });
-    // New skills start at suggest (docs/05); set it explicitly so the seed never depends on the column default.
-    await tx.update(skills).set({ autonomyLevel: zAutonomy.enum.suggest }).where(eq(skills.id, skill.id));
     await audit(tx, {
       userId, actor: "system", action: "skill.approve", target: skill.id,
       detail: `v${skill.version} · ${skill.contentHash.slice(0, 12)} · dev seed signed for the demo user`,

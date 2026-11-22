@@ -4,13 +4,13 @@
  */
 import { createHash } from "node:crypto";
 import {
-  Archive, Bot, CircleCheck, CircleDashed, FileChartColumn, Landmark, Lightbulb, ListChecks, ShoppingCart, StepForward, Users,
+  Archive, Bot, CircleCheck, CircleDashed, FileChartColumn, Landmark, ShoppingCart, Users,
   type LucideIcon,
 } from "lucide-react";
 import {
   type SkillContent, type SkillRow, type Tx, and, contentHash, desc, eq, inArray, loadVerifiedSkill, runs, skillFiles, skills,
 } from "@orchesh/db";
-import { type Autonomy, type RecipeStep, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
+import { type RecipeStep, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 
 type Tone = "green" | "amber" | "red" | "dim";
@@ -26,13 +26,6 @@ export const agentLook = (a: { icon: string; colour: string }) => ({
   icon: ICONS[a.icon] ?? Bot,
   color: COLOURS[a.colour] ?? "var(--purple-bright)",
 });
-
-/** Autonomy = icon + word + colour (docs/09 U3). Amber stays for "needs you", so no level uses it. */
-export const AUTONOMY: Record<Autonomy, StatusWord> = {
-  suggest: { icon: Lightbulb, word: "Suggest", tone: "dim" },
-  fill_pause_page: { icon: StepForward, word: "Fill + pause per page", tone: "green" },
-  fill_all_review: { icon: ListChecks, word: "Fill all + review", tone: "green" },
-};
 
 /** skills.status (draft | approved | retired). */
 export const VERSION_STATUS: Record<string, StatusWord> = {

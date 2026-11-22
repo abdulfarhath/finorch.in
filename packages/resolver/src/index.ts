@@ -2,8 +2,8 @@
 // and the server share it. Code owns the loop (R4): tiers T1 cache -> T2 rule -> T3 AI -> H (R6).
 // T0 (official API) is v2. Every action, from any tier, is checked by code with `expect` (R5).
 import {
-  zAct, zActOp, zFieldState, zHandoverKind, zStepMethod, zTier,
-  type Act, type HandoverKind, type RecipeStep, type StepMethod, type Tier,
+  zAct, zActOp, zFieldState, zHandoverKind, zStepMethod,
+  type Act, type HandoverKind, type RecipeStep, type StepMethod,
 } from "@orchesh/shared";
 import { scanGates, toTable, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 
@@ -211,7 +211,6 @@ export interface ResolveDeps {
 interface Base { aiTurns: number; snapshot: Snapshot }
 export interface StepOk extends Base {
   ok: true;
-  tier: Tier;
   method: StepMethod;
   match: Match;
   act: Act;
@@ -220,7 +219,6 @@ export interface StepOk extends Base {
 }
 export interface StepFail extends Base {
   ok: false;
-  tier: Tier;
   method: StepMethod;
   failure: Failure;
   gate: HandoverKind;
@@ -258,7 +256,7 @@ function vetAct(act: Act, step: RecipeStep, s: Snapshot, binds: ReadonlySet<stri
 export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDeps): Promise<StepResult> {
   let aiTurns = 0;
   const human = (failure: Failure, detail: string, gate = FAILURE_GATE[failure]): StepFail => ({
-    ok: false, tier: zTier.enum.H_human, method: zStepMethod.enum.human, failure, gate, detail, aiTurns, snapshot: snap,
+    ok: false, method: zStepMethod.enum.human, failure, gate, detail, aiTurns, snapshot: snap,
   });
   if (step.gate) return human("gate", `gate step ${step.gate}`, step.gate); // R1
   if (!step.op || !step.target) return human("no_match", "step has no op or target");
@@ -289,9 +287,9 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     return check.ok ? { ok: true, fp } : check;
   };
 
-  const win = async (tier: Tier, method: StepMethod, match: Match, act: Act, fp: Fingerprint | undefined): Promise<StepOk> => {
+  const win = async (method: StepMethod, match: Match, act: Act, fp: Fingerprint | undefined): Promise<StepOk> => {
     if (fp) await deps.cache.ok(page, key, fp); // success at T1/T2/T3 writes or bumps the cache entry
-    return { ok: true, tier, method, match, act, acted, aiTurns, snapshot: snap };
+    return { ok: true, method, match, act, acted, aiTurns, snapshot: snap };
   };
   const stepAct = (el: SnapEl, match: Match): Act => ({
     op: step.op!, target_id: el.id, bind: step.bind, file: step.file, reason: clip(`${match}: ${el.label ?? el.role}`),
@@ -306,7 +304,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     if (el) {
       const act = stepAct(el, "cache");
       const r = await attempt(act, el);
-      if (r.ok) return win(zTier.enum.T1_cache, zStepMethod.enum.cache, "cache", act, r.fp);
+      if (r.ok) return win(zStepMethod.enum.cache, "cache", act, r.fp);
       await deps.cache.fail(page, key);
       if (STOP.has(r.failure)) return human(r.failure, r.detail, r.gate);
       last = r.detail;
@@ -321,7 +319,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
   if (m.el) {
     const act = stepAct(m.el, m.match);
     const r = await attempt(act, m.el);
-    if (r.ok) return win(zTier.enum.T2_rule, zStepMethod.enum.rule, m.match, act, r.fp);
+    if (r.ok) return win(zStepMethod.enum.rule, m.match, act, r.fp);
     if (STOP.has(r.failure)) return human(r.failure, r.detail, r.gate);
     last = r.detail;
   } else {
@@ -349,7 +347,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
       const el = vet.ok ? vet.el ?? ruleMatch(step, snap).el : undefined;
       const fp = el && fingerprint(snap, el);
       const check = vet.ok ? checkExpect(step, snap, fp) : vet;
-      if (check.ok) { acted = false; return win(zTier.enum.T3_ai, zStepMethod.enum.ai, "ai", act, fp); }
+      if (check.ok) { acted = false; return win(zStepMethod.enum.ai, "ai", act, fp); }
       if (STOP.has(check.failure)) return human(check.failure, check.detail, check.gate);
       lastFailure = check.failure; last = `DONE rejected: ${check.detail}`;
       continue;
@@ -358,7 +356,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     const el = act.target_id === undefined ? undefined : snap.els.find((e) => e.id === act.target_id);
     const r = await attempt(act, el);
     // Only an act on the step's own kind of element can be cached; a modal close is not the step's target.
-    if (r.ok) return win(zTier.enum.T3_ai, zStepMethod.enum.ai, "ai", act, el?.role === step.target.role ? r.fp : undefined);
+    if (r.ok) return win(zStepMethod.enum.ai, "ai", act, el?.role === step.target.role ? r.fp : undefined);
     if (STOP.has(r.failure)) return human(r.failure, r.detail, r.gate);
     lastFailure = r.failure; last = r.detail;
   }

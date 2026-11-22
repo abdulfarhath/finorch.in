@@ -20,10 +20,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ sessionI
   const userId = device.userId;
   try {
     const body = await withUser(appDb(), userId, async (tx) => {
-      const [s] = await tx.select({ clientId: teachSessions.clientId, status: teachSessions.status }).from(teachSessions)
+      const [s] = await tx.select({ status: teachSessions.status }).from(teachSessions)
         .where(and(eq(teachSessions.id, id.data), eq(teachSessions.userId, userId)));
       if (!s || s.status !== "recording") return null;
-      const out = await teachBinds(tx, s.clientId);
+      const out = await teachBinds(tx, null); // FX1.2: teach_sessions.session_id
       await auditAs(tx, { userId, actor: "extension" }, "teach.binds", id.data, `${out.binds.length} binds`);
       return out;
     });

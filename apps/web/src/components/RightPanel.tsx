@@ -2,16 +2,16 @@
 
 import Link from "next/link";
 import {
-  Activity, Ban, BadgeCheck, Building2, CalendarClock, CircleDashed, Clock, CloudOff, CreditCard, Fingerprint, KeyRound,
+  Activity, Ban, BadgeCheck, Building2, CircleDashed, Clock, CloudOff, CreditCard, Fingerprint, KeyRound,
   LogIn, PenLine, Puzzle, Send, UserRound, type LucideIcon,
 } from "lucide-react";
 import { zRunStatus, type HandoverKind } from "@orchesh/shared";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Status } from "@/app/(app)/settings/Status";
-import { GATE_WORD, RUN_STATUS } from "@/app/(app)/queue/status";
+import { GATE_WORD, RUN_STATUS } from "@/lib/run-words";
 import { needsYouCount, usePanel } from "./usePanel";
 
-// shortcut: gate icons copied from GATE in components/cards/YourTurnCard.tsx (not exported) — upgrade: export one gate map (icon + word) and reuse it here, in the queue and in the card.
+// shortcut: gate icons copied from GATE in components/cards/YourTurnCard.tsx (not exported) — upgrade: export one gate map (icon + word) and reuse it here and in the card.
 const GATE_ICON: Record<HandoverKind, LucideIcon> = {
   LOGIN: LogIn, CAPTCHA: Puzzle, OTP: KeyRound, AADHAAR: Fingerprint, GSK: Building2, DSC: PenLine, EVC: BadgeCheck,
   PAYMENT: CreditCard, SUBMIT: Send, BLOCKED: Ban, MISSING_DATA: CircleDashed, PORTAL_DOWN: CloudOff,
@@ -21,10 +21,10 @@ const row = "flex flex-col gap-1 rounded-md border bg-bg p-2.5 text-sm";
 const link = "font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 rounded-sm";
 const empty = "text-sm text-text-dim";
 
-function Who({ runId, clientName, subagentName }: { runId: string; clientName: string; subagentName: string }) {
+function Who({ runId, subagentName }: { runId: string; subagentName: string }) {
   return (
     <Link href={`/runs/${runId}`} className={link}>
-      {clientName} <span className="font-normal text-text-dim">· {subagentName}</span>
+      {subagentName}
     </Link>
   );
 }
@@ -32,8 +32,6 @@ function Who({ runId, clientName, subagentName }: { runId: string; clientName: s
 const When = ({ at, text, prefix }: { at: string; text: string; prefix: string }) => (
   <span className="text-xs text-text-dim">{prefix} <time dateTime={at}>{text}</time></span>
 );
-
-const dueWord = (d: number) => (d < 0 ? `${-d} d overdue` : d === 0 ? "due today" : `due in ${d} d`);
 
 // shortcut: the panel is hidden below lg width and there is no mobile menu for it or the side nav — upgrade: collapsible nav and panel (Radix Dialog sheet) on narrow screens
 /** Right panel: Needs you · Running · Recent (docs/09 §1), live from the database via usePanel (R13). */
@@ -85,13 +83,6 @@ export function RightPanel() {
                       </Link>
                     )}
                   </span>
-                </li>
-              ))}
-              {p.reminders.map((r) => (
-                <li key={r.id} className={row}>
-                  <Who {...r} />
-                  <Status icon={CalendarClock} word={`${r.label} ${dueWord(r.daysLeft)}`} tone="amber" />
-                  <span className="text-xs text-text-dim">Due {r.dueText}</span>
                 </li>
               ))}
             </ul>

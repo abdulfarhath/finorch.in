@@ -4,16 +4,16 @@ import { notFound } from "next/navigation";
 import { GraduationCap } from "lucide-react";
 import { z } from "zod";
 import { agents, and, asc, eq, inArray, skills, subagents } from "@orchesh/db";
-import { RUN_STATUS } from "@/app/(app)/queue/status";
+import { RUN_STATUS } from "@/lib/run-words";
 import { Status } from "@/app/(app)/settings/Status";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { Button } from "@/components/ui/button";
 import { withRequestUser } from "@/lib/session";
-import { AUTONOMY, agentLook, fmtDate, lastRuns } from "@/lib/skill-pages";
+import { agentLook, fmtDate, lastRuns } from "@/lib/skill-pages";
 
 export const metadata: Metadata = { title: "Agent" };
 
-/** One agent: its sub-agents with live version, autonomy and last run (docs/09 §1). */
+/** One agent: its sub-agents with live version and last run (docs/09 §1). */
 export default async function AgentPage({ params }: { params: Promise<{ id: string }> }) {
   const id = z.uuid().safeParse((await params).id);
   if (!id.success) notFound();
@@ -24,7 +24,7 @@ export default async function AgentPage({ params }: { params: Promise<{ id: stri
       .where(eq(subagents.agentId, agent.id)).orderBy(asc(subagents.name));
     const ids = subs.map((s) => s.id);
     const live = ids.length
-      ? await tx.select({ subagentId: skills.subagentId, version: skills.version, autonomy: skills.autonomyLevel }).from(skills)
+      ? await tx.select({ subagentId: skills.subagentId, version: skills.version }).from(skills)
         .where(and(inArray(skills.subagentId, ids), eq(skills.status, "approved")))
       : [];
     return { agent, subs, live: new Map(live.map((l) => [l.subagentId, l])), last: await lastRuns(tx, ids) };
@@ -62,7 +62,6 @@ export default async function AgentPage({ params }: { params: Promise<{ id: stri
                 <tr className="h-8 border-b">
                   <th scope="col" className="px-3 font-medium">Sub-agent</th>
                   <th scope="col" className="px-3 font-medium">Live version</th>
-                  <th scope="col" className="px-3 font-medium">Autonomy</th>
                   <th scope="col" className="px-3 font-medium">Last run</th>
                   <th scope="col" className="px-3 font-medium"><span className="sr-only">Links</span></th>
                 </tr>
@@ -75,7 +74,6 @@ export default async function AgentPage({ params }: { params: Promise<{ id: stri
                     <tr key={s.id} className="h-9 border-b last:border-b-0 hover:bg-surface-2">
                       <td className="px-3"><Link href={`/skills/${s.id}`} className="font-medium hover:underline">{s.name}</Link></td>
                       <td className="px-3 font-mono">{l ? `v${l.version}` : <span className="font-sans text-text-dim">None</span>}</td>
-                      <td className="px-3">{l ? <Status {...AUTONOMY[l.autonomy]} /> : "—"}</td>
                       <td className="px-3">
                         {r ? (
                           <span className="inline-flex flex-wrap items-center gap-2">

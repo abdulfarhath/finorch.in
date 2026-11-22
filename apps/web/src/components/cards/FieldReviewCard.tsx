@@ -5,7 +5,7 @@ import type { OnAction } from "./actions";
 import { CardShell } from "./CardShell";
 import type { FieldReviewCardData } from "./schema";
 
-const SOURCE_WORD: Record<FieldReviewCardData["fields"][number]["source"], string> = { manual: "Profile", upload: "Upload", you: "You" };
+const SOURCE_WORD: Record<FieldReviewCardData["fields"][number]["source"], string> = { upload: "Upload", you: "You", ai_ask: "You (asked)" };
 
 /** Before submit: field, masked value, source, check. The full diff is on the Review screen (B7.4). */
 export function FieldReviewCard({ card, onAction }: { card: FieldReviewCardData; onAction: OnAction }) {

@@ -29,6 +29,5 @@ export async function runControl(input: unknown): Promise<{ error?: string }> {
     throw e;
   }
   revalidatePath(`/runs/${runId}`);
-  revalidatePath("/queue");
   return {};
 }

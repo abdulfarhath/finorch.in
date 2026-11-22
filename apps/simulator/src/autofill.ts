@@ -203,7 +203,7 @@ async function run(client: CanaryClient): Promise<Result> {
       aiResolve: async () => { throw new Error("no AI in this check"); },
     });
     if (!out.ok) {
-      r.fail = `${step.id}: ${out.failure} (${out.tier}) ${out.detail.replace(/"[^"]*"/g, '"…"').slice(0, 100)}`;
+      r.fail = `${step.id}: ${out.failure} (${out.method}) ${out.detail.replace(/"[^"]*"/g, '"…"').slice(0, 100)}`;
       return r;
     }
     r.code++;

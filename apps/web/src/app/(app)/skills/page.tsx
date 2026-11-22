@@ -4,17 +4,17 @@ import { agents, asc, eq, skills, subagents } from "@orchesh/db";
 import { Status } from "@/app/(app)/settings/Status";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { withRequestUser } from "@/lib/session";
-import { AUTONOMY, agentLook } from "@/lib/skill-pages";
+import { agentLook } from "@/lib/skill-pages";
 
 export const metadata: Metadata = { title: "Skills" };
 
-/** Every sub-agent with its live version and autonomy (docs/09 §1). */
+/** Every sub-agent with its live version (docs/09 §1). */
 export default async function SkillsPage() {
   const { rows, versions } = await withRequestUser(async (tx) => {
     const rows = await tx.select({
       id: subagents.id, name: subagents.name, agentId: agents.id, agentName: agents.name, icon: agents.icon, colour: agents.colour,
     }).from(subagents).innerJoin(agents, eq(agents.id, subagents.agentId)).orderBy(asc(agents.name), asc(subagents.name));
-    const versions = await tx.select({ subagentId: skills.subagentId, version: skills.version, status: skills.status, autonomy: skills.autonomyLevel })
+    const versions = await tx.select({ subagentId: skills.subagentId, version: skills.version, status: skills.status })
       .from(skills);
     return { rows, versions };
   });
@@ -37,7 +37,6 @@ export default async function SkillsPage() {
                   <th scope="col" className="px-3 font-medium">Sub-agent</th>
                   <th scope="col" className="px-3 font-medium">Agent</th>
                   <th scope="col" className="px-3 font-medium">Live version</th>
-                  <th scope="col" className="px-3 font-medium">Autonomy</th>
                   <th scope="col" className="px-3 font-medium">Versions</th>
                 </tr>
               </thead>
@@ -54,7 +53,6 @@ export default async function SkillsPage() {
                         </Link>
                       </td>
                       <td className="px-3 font-mono">{live ? `v${live.version}` : <span className="font-sans text-text-dim">None</span>}</td>
-                      <td className="px-3">{live ? <Status {...AUTONOMY[live.autonomy]} /> : "—"}</td>
                       <td className="px-3 font-mono">{mine.length}</td>
                     </tr>
                   );

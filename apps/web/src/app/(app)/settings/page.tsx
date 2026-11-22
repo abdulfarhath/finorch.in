@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { apiKeys, desc, eq, extensionSessions, rules, users } from "@orchesh/db";
+import { apiKeys, eq, rules, users } from "@orchesh/db";
 import { withRequestUser } from "@/lib/session";
 import { ApiKeySection } from "./ApiKeySection";
 import { LimitsForm } from "./LimitsForm";
-import { RevokeButton } from "./RevokeButton";
-import { DEVICE_STATUS, REVIEW_NEEDED, Status, VERDICT } from "./Status";
+import { REVIEW_NEEDED, Status, VERDICT } from "./Status";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -28,23 +27,12 @@ function Section({ id, title, children }: { id: string; title: string; children:
 
 export default async function SettingsPage() {
   // All reads under RLS as the signed-in user. key_ciphertext is never selected.
-  const { key, settings, devices, siteRules } = await withRequestUser(async (tx, user) => {
+  const { key, settings, siteRules } = await withRequestUser(async (tx, user) => {
     const [key] = await tx
       .select({ id: apiKeys.id, label: apiKeys.label, last4: apiKeys.keyLast4, status: apiKeys.status, lastTestedAt: apiKeys.lastTestedAt })
       .from(apiKeys)
       .limit(1);
     const [u] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, user.id)).limit(1);
-    const devices = await tx
-      .select({
-        id: extensionSessions.id,
-        label: extensionSessions.deviceLabel,
-        version: extensionSessions.extVersion,
-        status: extensionSessions.status,
-        createdAt: extensionSessions.createdAt,
-        lastSeen: extensionSessions.lastSeen,
-      })
-      .from(extensionSessions)
-      .orderBy(desc(extensionSessions.createdAt));
     const siteRules = await tx
       .select({
         id: rules.id,
@@ -56,7 +44,7 @@ export default async function SettingsPage() {
       })
       .from(rules)
       .orderBy(rules.domain, rules.action);
-    return { key, settings: u?.settings, devices, siteRules };
+    return { key, settings: u?.settings, siteRules };
   });
 
   return (
@@ -69,43 +57,12 @@ export default async function SettingsPage() {
         />
       </Section>
 
-      <Section id="limits-heading" title="Token limits">
+      <Section id="limits-heading" title="Monthly token limit">
         <LimitsForm monthlyTokenLimit={settings?.monthlyTokenLimit ?? 2_000_000} alertPct={settings?.alertPct ?? 80} />
       </Section>
 
-      <Section id="devices-heading" title="Extension devices">
-        {devices.length === 0 ? (
-          <p className="text-sm text-text-dim">No devices paired yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b">
-                <tr>
-                  <th scope="col" className={th}>Device</th>
-                  <th scope="col" className={th}>Version</th>
-                  <th scope="col" className={th}>Status</th>
-                  <th scope="col" className={th}>Paired</th>
-                  <th scope="col" className={th}>Last seen</th>
-                  <th scope="col" className={th}><span className="sr-only">Actions</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {devices.map((d) => (
-                  <tr key={d.id} className="border-b last:border-0">
-                    <td className={td}>{d.label}</td>
-                    <td className={`${td} font-mono`}>{d.version}</td>
-                    <td className={td}><Status {...DEVICE_STATUS[d.status]} /></td>
-                    <td className={`${td} font-mono`}>{fmt(d.createdAt)}</td>
-                    <td className={`${td} font-mono`}>{fmt(d.lastSeen) ?? "—"}</td>
-                    <td className={`${td} text-right`}>
-                      {d.status === "active" && <RevokeButton id={d.id} label={d.label} />}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+      <Section id="devices-heading" title="Extension">
+        <p className="text-sm text-text-dim">Pair the Orchesh extension in your browser so the AI can act in your tab.</p>
         <Link
           href="/settings/devices/pair"
           className="self-start text-sm text-purple-light underline underline-offset-2"

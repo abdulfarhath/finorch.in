@@ -3,10 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { eq, RunError, runs, SkillIntegrityError } from "@orchesh/db";
-import { zBindName, zRunStatus } from "@orchesh/shared";
+import { zRunStatus } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
-import { assertConsent, ConsentError } from "@/lib/consent";
-import { loadReview, revealReviewValue, ReviewError } from "@/lib/review";
+import { loadReview, ReviewError } from "@/lib/review";
 import { controlRun, runStatusChanged } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
 
@@ -17,26 +16,10 @@ async function guard<T>(fn: () => Promise<T>): Promise<T | { error: string }> {
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof ReviewError || e instanceof RunError || e instanceof ConsentError) return { error: e.message };
+    if (e instanceof ReviewError || e instanceof RunError) return { error: e.message };
     if (e instanceof SkillIntegrityError) return { error: "This skill version failed its integrity check." };
     throw e;
   }
-}
-
-const zReveal = z.strictObject({ runId: z.uuid(), bind: zBindName.max(120) });
-
-/** Decrypts one field of this run's review and audits `run.review.reveal` (bind name only, never the value). */
-export async function revealReviewField(input: z.input<typeof zReveal>): Promise<{ value?: string; error?: string }> {
-  const p = zReveal.safeParse(input);
-  if (!p.success) return { error: "Invalid request." };
-  const { runId, bind } = p.data;
-  return guard(() =>
-    withRequestUser(async (tx, user) => {
-      const value = await revealReviewValue(tx, runId, bind);
-      await auditAs(tx, who(user), "run.review.reveal", runId, bind);
-      return { value };
-    }),
-  );
 }
 
 const zApprove = z.strictObject({ runId: z.uuid() });
@@ -58,8 +41,7 @@ export async function approveReview(input: z.input<typeof zApprove>): Promise<{ 
         throw new ReviewError(`This run is ${locked.status.replaceAll("_", " ")}, not ready to submit.`);
       }
       const review = await loadReview(tx, runId);
-      if (review.summary.failing > 0) throw new ReviewError("Fix the failing checks in the client profile first.");
-      await assertConsent(tx, review.clientId);
+      if (review.summary.failing > 0) throw new ReviewError("Fix the failing values in the session first.");
       await auditAs(tx, who(user), "run.review.approve", runId, `${review.summary.filled}/${review.summary.total} filled`);
       const run = await controlRun(tx, who(user), runId, "resume");
       return { id: run.id, status: run.status };

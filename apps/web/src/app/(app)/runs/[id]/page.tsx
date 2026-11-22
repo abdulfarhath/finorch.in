@@ -5,13 +5,11 @@ import { CircleCheck, CircleX, Clock, Hand, Wrench } from "lucide-react";
 import { z } from "zod";
 import { isTerminal, PAUSE_REPAIR, RUN_TRANSITIONS, RunError } from "@orchesh/db";
 import { zRunStatus } from "@orchesh/shared";
-import { AUTONOMY_WORD, GATE_WORD, METHOD_WORD, MODE_WORD, RUN_STATUS, TIER_WORD } from "@/app/(app)/queue/status";
+import { GATE_WORD, METHOD_WORD, MODE_WORD, RUN_STATUS } from "@/lib/run-words";
 import { Status } from "@/app/(app)/settings/Status";
 import { extensionId } from "@/lib/extension-id";
-import { runPage } from "@/lib/queue";
+import { runPage } from "@/lib/run-page";
 import { withRequestUser } from "@/lib/session";
-import { HoldState, LegalHold } from "@/app/(app)/clients/LegalHold";
-import { setRunHold } from "./hold-actions";
 import { RunControls } from "./RunControls";
 
 export const metadata: Metadata = { title: "Run" };
@@ -37,7 +35,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-/** Task detail = run page (docs/09 §1): status, mode, autonomy, steps, gates, controls. Facts from the DB (R13). */
+/** Task detail = run page (docs/09 §1): status, mode, steps, gates, controls. Facts from the DB (R13). */
 export default async function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const id = z.uuid().safeParse((await params).id);
   if (!id.success) notFound();
@@ -57,16 +55,11 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
     <div className="flex max-w-5xl flex-col gap-4 p-6">
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold">
-            {ctx.clientName} · {ctx.subagentName}
-          </h1>
-          <HoldState held={run.legalHold} />
+          <h1 className="text-xl font-semibold">{ctx.subagentName}</h1>
         </div>
         <p className="flex flex-wrap gap-3 text-sm text-text-dim">
           <Link href={`/runs/${run.id}/review`} className={link}>Review</Link>
           <Link href={`/runs/${run.id}/evidence`} className={link}>Evidence</Link>
-          <Link href={`/tasks/${run.taskId}`} className={link}>All runs of this task</Link>
-          <Link href="/queue" className={link}>Queue</Link>
         </p>
       </div>
 
@@ -75,8 +68,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <Fact label="Status"><Status {...RUN_STATUS[run.status]} /></Fact>
           <Fact label="Mode">{MODE_WORD[run.mode]}</Fact>
-          <Fact label="Autonomy">{AUTONOMY_WORD[run.autonomyLevel]}</Fact>
-          <Fact label="Skill version"><span className="font-mono">v{ctx.skillVersion}</span></Fact>
+          <Fact label="Skill version"><span className="font-mono">{ctx.skillVersion === null ? "—" : `v${ctx.skillVersion}`}</span></Fact>
           <Fact label="Started"><span className="font-mono">{fmt(run.startedAt)}</span></Fact>
           <Fact label="Ended"><span className="font-mono">{fmt(run.endedAt)}</span></Fact>
           <Fact label="Tokens"><span className="font-mono">{n(run.tokensTotal)}</span></Fact>
@@ -94,7 +86,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
             <Status icon={Wrench} word={PAUSE_REPAIR} tone="amber" />
             <p>{pauseReason.slice(PAUSE_REPAIR.length).replace(/^:\s*/, "")}</p>
             <p className="text-text-dim">
-              Resume only checks the page again. To go on, <Link href="/teach" className={link}>teach the sub-agent again</Link> on
+              Resume only checks the page again. To go on, <Link href="/teach" className={link}>teach the soldier again</Link> on
               the changed portal; or stop this run.
             </p>
           </div>
@@ -127,7 +119,6 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
               <thead>
                 <tr className="border-b">
                   <th scope="col" className={th}>Step</th>
-                  <th scope="col" className={th}>Tier</th>
                   <th scope="col" className={th}>Method</th>
                   <th scope="col" className={th}>Check</th>
                   <th scope="col" className={th}>Failure</th>
@@ -142,7 +133,6 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
                       {s.stepId}
                       {s.stepId === run.confirmedStepId && <span className="text-text-dim"> · last confirmed</span>}
                     </td>
-                    <td className={td}>{s.tier ? TIER_WORD[s.tier] : "—"}</td>
                     <td className={td}>{s.method ? METHOD_WORD[s.method] : "—"}</td>
                     <td className={td}>
                       {s.ok === null ? (
@@ -207,10 +197,6 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
             </table>
           </div>
         )}
-      </section>
-
-      <section aria-labelledby="hold-heading" className="rounded-xl border bg-surface p-4">
-        <LegalHold held={run.legalHold} covers="this run's steps, gates and evidence" action={setRunHold.bind(null, run.id)} />
       </section>
     </div>
   );

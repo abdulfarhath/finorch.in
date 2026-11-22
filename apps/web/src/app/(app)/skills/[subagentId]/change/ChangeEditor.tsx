@@ -34,8 +34,8 @@ function ApproveForm({ p }: { p: Preview }) {
         </Button>
       </div>
       <p className="text-xs text-text-dim">
-        Signs exactly the files in this diff as v{p.baseVersion + 1} and retires v{p.baseVersion}. The new version starts at
-        autonomy “Suggest”. Gates stay yours at every level.
+        Signs exactly the files in this diff as v{p.baseVersion + 1} and retires v{p.baseVersion}. Gates stay yours on every
+        run.
       </p>
     </form>
   );

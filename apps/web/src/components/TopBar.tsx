@@ -4,7 +4,6 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Activity, ChevronRight, UserRound } from "lucide-react";
-import { zTaskStatus } from "@orchesh/shared";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -53,14 +52,14 @@ export function TopBar() {
       </nav>
 
       <Link
-        href={`/queue?tab=${zTaskStatus.enum.needs_you}`}
+        href="/"
         className={cn(chip, needs > 0 ? "border-amber/40 text-amber" : "text-text-dim")}
       >
         <UserRound aria-hidden className="size-3.5" />
         Needs you <span className="tabular-nums">{needs}</span>
       </Link>
       <Link
-        href={`/queue?tab=${zTaskStatus.enum.running}`}
+        href="/"
         className={cn(chip, running > 0 ? "border-green/40 text-green" : "text-text-dim")}
       >
         <Activity aria-hidden className="size-3.5" />

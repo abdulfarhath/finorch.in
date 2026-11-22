@@ -12,7 +12,6 @@ import { Status } from "@/app/(app)/settings/Status";
 import { loadReview, ReviewError, type CheckState, type FillState, type ValueSource } from "@/lib/review";
 import { withRequestUser } from "@/lib/session";
 import { ApproveButton } from "./ApproveButton";
-import { RevealValue } from "./RevealValue";
 
 export const metadata: Metadata = { title: "Review before submit" };
 
@@ -30,9 +29,9 @@ const RUN_STATUS: Record<RunStatus, S> = {
 };
 
 const SOURCE: Record<ValueSource, S> = {
-  manual: { icon: PencilLine, word: "Profile", tone: "dim" },
   upload: { icon: FileUp, word: "Upload", tone: "dim" },
   you: { icon: UserRound, word: "You", tone: "dim" },
+  ai_ask: { icon: PencilLine, word: "You (asked)", tone: "dim" },
 };
 
 const CHECK: Record<CheckState, S> = {
@@ -40,7 +39,6 @@ const CHECK: Record<CheckState, S> = {
   fail: { icon: CircleX, word: "Fails", tone: "red" },
   missing: { icon: CircleAlert, word: "No value", tone: "red" },
   empty: { icon: CircleDashed, word: "Optional, empty", tone: "dim" },
-  none: { icon: CircleDashed, word: "No check set", tone: "dim" },
 };
 
 const FILL: Record<FillState, S> = {
@@ -50,7 +48,7 @@ const FILL: Record<FillState, S> = {
   not_reached: { icon: CircleDot, word: "Not reached", tone: "dim" },
 };
 
-/** Review screen (B7.4, docs/09 §4): field, masked value, source, check, portal fill, changed since run start (U4). */
+/** Review screen (B7.4, docs/09 §4): field, value on file, source, check, portal fill, changed since run start (U4). */
 export default async function RunReviewPage({ params }: { params: Promise<{ id: string }> }) {
   const id = z.uuid().safeParse((await params).id);
   if (!id.success) notFound();
@@ -80,12 +78,11 @@ export default async function RunReviewPage({ params }: { params: Promise<{ id: 
   const r = data.review;
   const ready = r.status === zRunStatus.enum.ready_to_submit;
   const { total, filled, failing, changed } = r.summary;
-  const profileHref = `/clients/${r.clientId}`;
 
   return (
     <div className="flex max-w-5xl flex-col gap-6 p-6">
       <div className="flex flex-col gap-2">
-        <h1 className="text-xl font-semibold">Review before submit · {r.clientName}</h1>
+        <h1 className="text-xl font-semibold">Review before submit · {r.subagentName}</h1>
         <div className="flex flex-wrap items-center gap-3 text-sm text-text-dim">
           <span>{r.subagentName}</span>
           <Status {...RUN_STATUS[r.status]} />
@@ -110,12 +107,12 @@ export default async function RunReviewPage({ params }: { params: Promise<{ id: 
           </li>
         </ul>
         <p className="text-sm text-text-dim">
-          Values are shown masked. Use Show to see one value; each view is logged. Values are never sent to the AI.
+          Values are not shown here: check them on the portal page. Values are never sent to the AI.
         </p>
       </div>
 
       {r.pages.length === 0 && (
-        <p className="rounded-xl border bg-surface p-4 text-sm text-text-dim">This skill fills no profile fields.</p>
+        <p className="rounded-xl border bg-surface p-4 text-sm text-text-dim">This skill fills no fields.</p>
       )}
 
       {r.pages.map((p, i) => (
@@ -137,12 +134,10 @@ export default async function RunReviewPage({ params }: { params: Promise<{ id: 
                 <tr key={f.bind} className="h-9 border-b align-middle last:border-b-0">
                   <th scope="row" className="px-3 text-left font-normal text-text-dim">{f.label}</th>
                   <td className="px-3 py-1">
-                    {f.shown === null ? (
-                      <span className="text-text-faint">—<span className="sr-only">No value</span></span>
-                    ) : f.canReveal ? (
-                      <RevealValue runId={r.runId} bind={f.bind} label={f.label} masked={f.shown} />
+                    {f.has ? (
+                      <span className="font-mono">{f.bind}</span>
                     ) : (
-                      <span className="font-mono">{f.shown}</span>
+                      <span className="text-text-faint">—<span className="sr-only">No value</span></span>
                     )}
                   </td>
                   <td className="px-3">
@@ -181,16 +176,11 @@ export default async function RunReviewPage({ params }: { params: Promise<{ id: 
             {failing > 0 && (
               <p className="flex items-start gap-2 text-sm text-red">
                 <CircleX aria-hidden className="mt-0.5 size-4 shrink-0" />
-                Fix the failing checks in the client profile before you approve.
+                Fix the failing values in the session before you approve.
               </p>
             )}
             <div className="flex flex-wrap items-start gap-3">
               <ApproveButton runId={r.runId} disabled={failing > 0} />
-              {failing > 0 && (
-                <Link href={profileHref} className="inline-flex h-9 items-center rounded-lg border border-border-strong px-4 text-sm font-medium hover:bg-surface-2">
-                  Back to client profile
-                </Link>
-              )}
             </div>
           </>
         ) : (
@@ -198,11 +188,6 @@ export default async function RunReviewPage({ params }: { params: Promise<{ id: 
             <p className="text-sm text-text-dim">
               This run is not waiting for review ({RUN_STATUS[r.status].word.toLowerCase()}). This page is read-only.
             </p>
-            {failing > 0 && (
-              <Link href={profileHref} className="self-start text-sm text-text-dim underline hover:text-text">
-                Back to client profile
-              </Link>
-            )}
           </>
         )}
       </section>

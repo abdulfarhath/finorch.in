@@ -4,12 +4,11 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
-import { closeGate, createRun, createTask, RunError } from "@orchesh/db";
+import { closeGate, createRun, RunError } from "@orchesh/db";
 import { zCard, zRunMode } from "@orchesh/shared";
 import { zChatAction } from "@/components/cards/actions";
 import type { ErrorCardData } from "@/components/cards/schema";
 import { auditAs } from "@/lib/audit";
-import { assertConsent, ConsentError } from "@/lib/consent";
 import { applyRunMode } from "@/lib/gov";
 import { aiErrorCard, route } from "@/lib/orchestrator";
 import { appendCard } from "@/lib/orchestrator-chat";
@@ -53,9 +52,9 @@ export async function sendMessage(input: string): Promise<ChatResult> {
 }
 
 /** Expected refusal → an error card in the chat + the message for the live region. Anything else is rethrown. */
-async function refuse(e: unknown, next: ErrorCardData["next"] = null): Promise<ChatResult> {
-  if (!(e instanceof RunError || e instanceof ConsentError || e instanceof RuleError)) throw e;
-  const card: ErrorCardData = { card: C.error, message: e.message.slice(0, 300), next: e instanceof ConsentError ? next : null };
+async function refuse(e: unknown): Promise<ChatResult> {
+  if (!(e instanceof RunError || e instanceof RuleError)) throw e;
+  const card: ErrorCardData = { card: C.error, message: e.message.slice(0, 300), next: null };
   await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant", card));
   revalidatePath("/");
   return { error: e.message };
@@ -68,23 +67,20 @@ export async function runAction(input: unknown): Promise<ChatResult> {
   const a = p.data;
 
   if (a.type === "start_run") {
-    // Same path as POST /api/tasks + POST /api/runs: consent gate, task, run, gov run mode (R11), audit.
+    // Same path as POST /api/runs: run of the soldier's signed skill, gov run mode (R11), audit.
     try {
       const run = await withRequestUser(async (tx, user) => {
-        await assertConsent(tx, a.clientId);
-        const task = await createTask(tx, { userId: user.id, clientId: a.clientId, subagentId: a.subagentId });
-        await auditAs(tx, who(user), "task.create", task.id, `client ${a.clientId} · subagent ${a.subagentId}`);
-        const created = await createRun(tx, { taskId: task.id });
+        const created = await createRun(tx, { userId: user.id, mode: zRunMode.enum.prepare, subagentId: a.subagentId });
         const r = { ...created, mode: await applyRunMode(tx, created) };
-        await auditAs(tx, who(user), "run.create", r.id, `task ${task.id} · skill ${r.skillId} · ${r.mode}`);
-        const mode = r.mode === zRunMode.enum.replay ? "Autofill" : "Prepare + check";
+        await auditAs(tx, who(user), "run.create", r.id, `subagent ${a.subagentId} · skill ${r.skillId} · ${r.mode}`);
+        const mode = r.mode === zRunMode.enum.replay ? "Replay" : "Prepare + check";
         await appendCard(tx, user.id, "assistant", { card: C.text, text: `Run started (${mode} mode). Follow it in the Orchesh side panel.` });
         return r;
       });
       revalidatePath("/");
       return { runId: run.id };
     } catch (e) {
-      return refuse(e, { label: "Open client", action: { type: "open_client", clientId: a.clientId } });
+      return refuse(e);
     }
   }
 

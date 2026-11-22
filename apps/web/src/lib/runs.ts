@@ -3,7 +3,6 @@ import { z } from "zod";
 import { resumePoint, RunError, transition, withUser, type Tx } from "@orchesh/db";
 import { zRunStatus, type RunStatus } from "@orchesh/shared";
 import { auditAs } from "./audit";
-import { ConsentError } from "./consent";
 import { appDb } from "./db";
 import { jsonNoStore, requireDevice } from "./device";
 import { withRequestUser } from "./session";
@@ -44,7 +43,6 @@ export function runStatusChanged(runId: string, status: RunStatus) {
 /** Expected refusals → JSON error response; anything else is rethrown (500, or Next's login redirect). */
 export function runErrorResponse(e: unknown, headers?: HeadersInit): Response {
   if (e instanceof RunError) return Response.json({ error: e.message }, { status: e.code === "not_found" ? 404 : 409, headers });
-  if (e instanceof ConsentError) return Response.json({ error: e.message }, { status: 409, headers });
   throw e;
 }
 

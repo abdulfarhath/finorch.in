@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { zCard, zEvidenceKind, zGateKind, zLegality, zOrchestratorCard, zRuleVerdict, zRunStatus, zValueSource } from "@orchesh/shared";
+import { ENUMS, zCard, zEvidenceKind, zGateKind, zLegality, zOrchestratorCard, zRuleVerdict, zRunStatus } from "@orchesh/shared";
 import { zChatAction } from "./actions";
 
 /**
@@ -15,12 +15,11 @@ const S = zRunStatus.enum;
 const [zAiAgentSuggest, zAiText] = zOrchestratorCard.options;
 
 export const zAgentSuggestCard = zAiAgentSuggest.extend({
-  // Looked up by the page from agent_id / subagent_id / client_ref. null = not found in the DB.
+  // Looked up by the page from agent_id / subagent_id. null = not found in the DB.
   facts: z
     .strictObject({
       agent: z.strictObject({ id: zId, name: zName }).nullable(),
       subagent: z.strictObject({ id: zId, name: zName, version: z.int().min(1) }).nullable(),
-      client: z.strictObject({ id: zId, name: zName }).nullable(),
     })
     .optional(),
 });
@@ -46,7 +45,7 @@ export const zFieldReviewCard = z.strictObject({
       z.strictObject({
         label: zName,
         value_masked: z.string().max(200), // masked by the server, never the raw value
-        source: zValueSource,
+        source: z.enum(ENUMS.sessionValueSource),
         check: z.strictObject({ ok: z.boolean(), word: z.string().max(40) }),
       }),
     )
@@ -56,7 +55,6 @@ export const zFieldReviewCard = z.strictObject({
 export const zMissingDataCard = z.strictObject({
   card: z.literal(C.missing_data),
   run_id: zId,
-  client_id: zId,
   client_name: zName,
   fields: z.array(z.strictObject({ label: zName, invalid: z.boolean() })).min(1).max(50),
 });

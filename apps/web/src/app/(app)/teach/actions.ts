@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import {
-  SkillIntegrityError, agents, and, approveAndSign, clients, eq, skills, subagents, teachSessions, writeSkillVersion,
+  SkillIntegrityError, agents, and, approveAndSign, eq, skills, subagents, teachSessions, writeSkillVersion,
   type Tx,
 } from "@orchesh/db";
 import { auditAs } from "@/lib/audit";
@@ -17,17 +17,14 @@ export type TeachActionResult = { error?: string };
 const who = (user: { id: string }) => ({ userId: user.id, actor: "user" });
 const zId = z.uuid();
 
-const zStart = z.object({ clientId: z.uuid("Choose a client."), target: zTarget.or(z.literal("")) });
+const zStart = z.object({ target: zTarget.or(z.literal("")) });
 
 /** Opens a Teach session (status recording) and goes to its page. */
 export async function startTeach(_prev: TeachActionResult, form: FormData): Promise<TeachActionResult> {
-  const p = zStart.safeParse({ clientId: form.get("clientId"), target: form.get("target") ?? "" });
+  const p = zStart.safeParse({ target: form.get("target") ?? "" });
   if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid request." };
   const t = p.data.target ? parseTarget(p.data.target) : null;
   const id = await withRequestUser(async (tx, user) => {
-    const [c] = await tx.select({ id: clients.id, restricted: clients.restricted }).from(clients).where(eq(clients.id, p.data.clientId));
-    if (!c) return { error: "Client not found." };
-    if (c.restricted) return { error: "This client is restricted. Choose another client." };
     let agentId: string | null = null;
     let subagentId: string | null = null;
     if (t?.kind === "agent") {
@@ -41,7 +38,7 @@ export async function startTeach(_prev: TeachActionResult, form: FormData): Prom
       subagentId = s.id;
     }
     const [row] = await tx.insert(teachSessions)
-      .values({ userId: user.id, clientId: c.id, agentId, subagentId }).returning({ id: teachSessions.id });
+      .values({ userId: user.id, agentId, subagentId }).returning({ id: teachSessions.id });
     await auditAs(tx, who(user), "teach.start", row!.id);
     return row!.id;
   });

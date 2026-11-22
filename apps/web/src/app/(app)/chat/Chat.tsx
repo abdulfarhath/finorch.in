@@ -66,8 +66,6 @@ export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensi
         return router.push(`/runs/${a.runId}/review`);
       case "open_run":
         return router.push(`/runs/${a.runId}`);
-      case "open_client":
-        return router.push(a.clientId ? `/clients/${a.clientId}` : "/clients");
       case "check_site":
         return router.push(`/settings/rules?domain=${encodeURIComponent(a.domain)}`);
       case "open_evidence":

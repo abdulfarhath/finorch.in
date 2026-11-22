@@ -8,7 +8,7 @@ export class RuleError extends Error {}
 /**
  * Sets the user's verdict on a proposed rule (B7.7 `checkSite`), marks it approved, and audits it.
  * Only an open proposal can be confirmed: a rule that is already confirmed, or whose terms changed since
- * (review_needed, set by the terms watch), needs a new "Check site terms" first, so an old chat card can
+ * (review_needed), needs a new "Check site terms" first, so an old chat card can
  * never approve terms the user has not seen. Runs in the caller's withUser tx (RLS: own rules only).
  */
 export async function confirmRule(tx: Tx, user: { id: string }, ruleId: string, verdict: RuleVerdict) {

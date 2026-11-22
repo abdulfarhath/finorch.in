@@ -3,17 +3,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Hand, PenLine } from "lucide-react";
 import { z } from "zod";
-import { LEGACY_ENUMS } from "@orchesh/shared";
-import { UNLOCK_RUNS, agents, canRaise, desc, eq, nextLevel, skills, subagents } from "@orchesh/db";
+import { agents, desc, eq, skills, subagents } from "@orchesh/db";
 import { Status } from "@/app/(app)/settings/Status";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { SkillDiff } from "@/components/SkillDiff";
 import { Button } from "@/components/ui/button";
 import { withRequestUser } from "@/lib/session";
 import {
-  AUTONOMY, VERSION_STATUS, agentLook, expectText, fmtDate, liveFiles, shortHash, versionFiles,
+  VERSION_STATUS, agentLook, expectText, fmtDate, liveFiles, shortHash, versionFiles,
 } from "@/lib/skill-pages";
-import { AutonomyControl } from "./AutonomyControl";
 
 export const metadata: Metadata = { title: "Skill" };
 
@@ -29,7 +27,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
-/** Sub-agent / Skill page (docs/09 §1): live recipe, binds, gates, autonomy, version history with diffs. */
+/** Sub-agent / Skill page (docs/09 §1): live recipe, binds, gates, version history with diffs. */
 export default async function SkillPage({
   params,
   searchParams,
@@ -177,33 +175,6 @@ export default async function SkillPage({
             </Section>
           </div>
 
-          <Section id="autonomy" title="Autonomy">
-            {(() => {
-              const next = nextLevel(skill.autonomyLevel);
-              const rank = LEGACY_ENUMS.autonomy.indexOf(skill.autonomyLevel);
-              const ok = canRaise(skill);
-              return (
-                <>
-                  <p className="flex flex-wrap items-center gap-2 text-sm">
-                    Now: <Status {...AUTONOMY[skill.autonomyLevel]} />
-                    <span className="text-text-dim">
-                      · <span className="font-mono">{skill.cleanRunCount}</span> clean {skill.cleanRunCount === 1 ? "run" : "runs"} at this level
-                      {next && <> · <span className="font-mono">{UNLOCK_RUNS[next]}</span> needed for {AUTONOMY[next].word}</>}
-                    </span>
-                  </p>
-                  <AutonomyControl
-                    subagentId={sub.id}
-                    skillId={skill.id}
-                    next={next && { value: next, word: AUTONOMY[next].word }}
-                    raiseOk={ok}
-                    raiseHint={ok ? "Earned. Raise when you are ready." : `Needs ${next ? UNLOCK_RUNS[next] - skill.cleanRunCount : 0} more clean runs.`}
-                    lower={LEGACY_ENUMS.autonomy.slice(0, rank).map((l) => ({ value: l, word: AUTONOMY[l].word }))}
-                  />
-                  <p className="text-xs text-text-dim">A repair or a new page drops it one level. Changing autonomy does not make a new version.</p>
-                </>
-              );
-            })()}
-          </Section>
         </>
       )}
 

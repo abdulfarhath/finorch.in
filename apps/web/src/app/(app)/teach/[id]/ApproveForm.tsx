@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FormMessage } from "@/components/ui/field";
 import { approveTeach, type TeachActionResult } from "../actions";
 
-/** Approve = the user's sign-off (R8): new skill version, content hash, signature. Autonomy starts at suggest. */
+/** Approve = the user's sign-off (R8): new skill version, content hash, signature. */
 export function ApproveForm({
   sessionId,
   target,
@@ -34,7 +34,7 @@ export function ApproveForm({
           {pending ? "Approving…" : "Approve and sign"}
         </Button>
       </div>
-      <p className="text-xs text-text-dim">The new version starts at autonomy “Suggest”. Gates stay yours at every level.</p>
+      <p className="text-xs text-text-dim">Gates stay yours on every run.</p>
     </form>
   );
 }

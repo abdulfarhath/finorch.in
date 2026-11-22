@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code).
 
 | Severity | Meaning |
 |---|---|
@@ -27,7 +27,6 @@ data-loss handling, accessibility.
 | 5 | B2.3 | packages/ai-proxy/src/call.ts | ai_usage rows are written in the caller's tx; a rollback on AiError loses them (R14, caps) | Write usage on its own connection | medium |
 | 8 | B3.1 | apps/web/src/components/RightPanel.tsx | Right panel hidden below lg width, no mobile menu | Collapsible nav/panel (Radix Dialog sheet) for narrow screens | low |
 | 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
-| 13 | B3.5 | packages/db/src/audit.ts | `verifyAuditChain` loads the whole chain into memory | Page through by seq in batches | low |
 | 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
 | 16 | B5.2 | apps/extension/src/socket.ts | No heartbeat frame; in a silent wait the worker may sleep and drop the socket (the 30 s tick reconnects) | Add a `ping` frame to `ext-messages.schema.json`, send every 20 s while a run is open | medium |
 | 22 | B5.4 | apps/extension/src/background.ts | Run tab = last-used allowlisted tab, kept in memory, re-picked after worker restart | App names the tab with the run, or the side panel pins it | medium |
@@ -40,8 +39,6 @@ data-loss handling, accessibility.
 | 30 | B5.6 | apps/extension/src/background.ts | One evidence upload attempt, no retry | Retry with backoff while the run is active | low |
 | 31 | B5.7 | apps/extension/src/prepare.ts | Clipboard cleared after 60 s without checking it still holds our value (no `clipboardRead`); may wipe something the user copied later | Clear from an offscreen document and compare a hash | medium |
 | 32 | B5.7 | apps/extension/src/prepare.ts | Copied value lingers in memory until GC (JS strings cannot be zeroed) | Read bytes, write a ClipboardItem, zero the buffer | low |
-| 33 | B3.4 | apps/web/src/lib/clients.ts | Aadhaar checked by shape only (no Verhoeff) | Add `zAadhaar` with Verhoeff to `packages/shared/src/validators.ts` | low |
-| 34 | B3.4 | apps/web/src/lib/clients.ts | Client kinds listed in web code, not enums.ts (`clients.kind` is text) | Add `clientKind` to enums.ts + pg enum | low |
 | 36 | B5.8 | apps/extension/src/page/recorder.ts | `record_events` flush is fire-and-forget | Ack + resend from the buffer | medium |
 | 37 | B5.8 | apps/extension/src/page/recorder.ts | An event is dropped when its snapshot fails | Record a `human` gap marker | low |
 | 38 | B5.8 | apps/extension/src/page/recorder.ts | SPA route changes seen only at the next event or stop | Poll `location.href` or a main-world history hook | low |
@@ -53,17 +50,14 @@ data-loss handling, accessibility.
 | 45 | B5.8 | apps/extension/src/background.ts | Trace uploaded once, no retry; a failed POST loses the demonstration | Keep in memory, retry with backoff | medium |
 | 46 | B5.8 | apps/extension/src/background.ts | Events past 5000 (`zTrace` cap) are dropped | Stop recording at the cap and tell the user | low |
 | 47 | B4.1 | apps/web/src/lib/runs.ts | Run status listeners are in-process only | Postgres LISTEN/NOTIFY on run status | low |
-| 48 | B4.1 | apps/web/src/app/api/tasks/route.ts | GET /api/tasks has no paging | Cursor on created_at | low |
 | 50 | B4.2 | apps/web/src/lib/ws/gateway.ts | WebSocket connections live in one process; a second app process is refused per run by a Postgres advisory lock (socket closed with 4001) | Sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket | medium |
 | 51 | B4.2 | apps/web/src/lib/ws/gateway.ts | No server ping; a dead socket stays until a reconnect replaces it | `ws.ping()` every 30 s, terminate on missed pong | low |
-| 52 | B6.4 | packages/db/src/autonomy.ts | Per-run autonomy markers found by LIKE on audit_log.target | `run_id` column on audit_log or a skill_autonomy_events table | low |
-| 54 | B4.5 | packages/db/src/deadlines.ts | Deadline idempotency is in code (run row lock + check), no unique index on (run_id, kind) | Add `unique(run_id, kind)` in a migration | low |
 | 56 | B4.3 | apps/web/src/lib/engine/loop.ts | A lost reply re-syncs by closing the socket with 4001 so the extension reconnects | Echo a do id in result frames | low |
 | 57 | B4.3 | apps/web/src/lib/engine/loop.ts | No few-shots in the resolver prompt (`fewshots` is "None.") | Add `CacheStore.recent(pageSig, 3)`; pass recent cache hits per page_sig as few-shots (docs/06 §5) | low |
 | 59 | B4.3 | apps/web/src/lib/engine/pages.ts | Static set updated by read-merge-write of the jsonb column | Atomic jsonb update in SQL | low |
 | 60 | B7.6 | apps/web/src/lib/usage.ts | First run vs replay = row_number() over all the user's runs on every page load | Store a first_run flag in createRun, or index runs (skill_id, started_at) | low |
 | 61 | B7.1 | apps/web/src/lib/orchestrator-keywords.ts | Routing scores and thresholds (EXACT_STEP, CONFIDENT, MARGIN) set by hand | Tune on evals/route | medium |
-| 62 | B7.1 | apps/web/src/lib/orchestrator.ts | Whole catalog (agents, sub-agents, versions, clients) read for every message | Cache per user, or match clients in SQL with pg_trgm | low |
+| 62 | B7.1 | apps/web/src/lib/orchestrator.ts | Whole catalog (agents, sub-agents, versions) read for every message | Cache per user | low |
 | 63 | B7.1 | apps/web/src/lib/orchestrator-chat.ts | One chat per user (latest), no chat list | Chat list + chatId in the URL | low |
 | 67 | B8.1 | apps/simulator/src/server.ts | Sessions in memory, no TTL or cap | TTL + cap | low |
 | 68 | B8.1 | apps/simulator/src/server.ts | A TRN works only in the session that created it | Global TRN → application map | low |
@@ -74,9 +68,7 @@ data-loss handling, accessibility.
 | 73 | B6.2 | apps/web/src/lib/teach-check.ts | Submit and payment steps spotted by words in intent and labels | Use the gate detector on the stored snapshot | medium |
 | 74 | B6.2 | apps/web/src/lib/teach-check.ts | An unbound bind blocks the draft (record again); no "Which field is this?" picker | Picker that lets the user assign the bind | medium |
 | 75 | B6.2 | apps/web/src/lib/teach.ts | Checker failures are not sent back to the writer for a retry | One bounded writer retry with the checker problems | low |
-| 77 | B7.4 | apps/web/src/lib/review.ts | PII with a validator is decrypted twice (mask + check) | loadProfile returns the validator result | low |
-| 78 | B7.3 | apps/web/src/lib/queue.ts | No paging; all tasks read at once | Cursor paging | low |
-| 79 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `RUN_STATUS` copies the map in usage/page.tsx | One shared status module | low |
+| 79 | B7.3 | apps/web/src/lib/run-words.ts | `RUN_STATUS` copies the map in usage/page.tsx | One shared status module | low |
 | 80 | B7.3 | apps/web/src/app/(app)/runs/[id]/RunControls.tsx | Live run page refreshes from the DB every 5 s | Push status from `runStatusChanged` | medium |
 | 81 | B7.8 | apps/web/src/components/RightPanel.tsx | Gate icons copied from YourTurnCard's GATE map | Export one gate map (icon + word), reuse in panel, queue and card | low |
 | 87 | B8.3 | packages/db/src/seed.ts | The dev seed approves and signs the REG-01 skill on the demo user's behalf | Owner approves the seed skill in the UI | low |
@@ -87,7 +79,7 @@ data-loss handling, accessibility.
 | 94 | B7.7 | apps/web/src/lib/legality.ts | Fetch address checked by DNS before the fetch, not pinned (DNS rebinding window) | undici Agent whose `connect.lookup` re-checks the address | medium |
 | 95 | B7.7 | apps/web/src/lib/legality.ts | No `rules.terms_url` column; `terms_hash` stores `"<sha256> <url>"` | Add `rules.terms_url` in a migration | medium |
 | 96 | B7.7 | apps/web/src/lib/legality.ts | Only the terms page is fetched (no robots.txt or API policy) | Also fetch `/robots.txt` into `{{terms}}` | low |
-| 101 | B7.3 | apps/web/src/app/(app)/queue/status.ts | `GATE_WORD` copies the words of YourTurnCard's GATE map | Export one gate word map and reuse it | low |
+| 101 | B7.3 | apps/web/src/lib/run-words.ts | `GATE_WORD` copies the words of YourTurnCard's GATE map | Export one gate word map and reuse it | low |
 | 102 | B6.3 | apps/web/src/lib/skill-change.ts | `diffText` is a text copy of SkillDiff's row logic | Export `skillDiffRows(before, after)` from SkillDiff.tsx and use it for both | low |
 | 103 | B8.3 | apps/simulator/src/sigs.ts | Signature check runs the snapshot code on jsdom with no computed-style hidden check (the extension passes one); the simulator CSS hides nothing | Run the extension's isHidden in a real browser (e2e) | low |
 | 104 | B3.3 | apps/web/src/lib/device.ts | Extension version check: WebSocket upgrade and logout are not version-aware; on a 426 the side panel shows no "update" state after pairing | Check in isDeviceActive; let logout through; session flag in the extension on 426 | low |
@@ -114,7 +106,6 @@ data-loss handling, accessibility.
 | 125 | dev | apps/web/src/lib/dev-auth.ts | Dev-only login bypass: `ORCHESH_DEV_AUTH_BYPASS=1` (not in production) makes every request the seeded demo user (owner request 2026-11-23, for local testing) | Unset the variable and delete `dev-auth.ts` and its callers in `session.ts`, `proxy.ts`, `server.ts` before any deployment | high |
 | 126 | B7.7 | apps/web/src/lib/site-check.ts | Bare site names in a chat message are told apart from file names (`report.pdf`) by a short list of file endings, not the public suffix list; a word like `notes.final` can still start a (harmless, guarded) terms lookup | Check the last label against the IANA TLD list | low |
 | 127 | FX0.2 | packages/shared/src/legacy-enums.ts | v2.1 enums the v3 `enums.ts` dropped (autonomy, taskStatus, retentionClass, valueSource, tier, extensionSessionStatus, card) kept so old tables and pages still typecheck | Delete each with FX1.1 (columns), FX2.1/FX2.2 (pages, logic), FX4.1 (cards), then delete the file | medium |
-| 128 | FX0.2 | packages/db/src/legacy-enums.ts | pg enums for the columns FX1.1 drops, defined by hand from LEGACY_ENUMS | Delete with those columns in FX1.1 | medium |
 | 129 | FX0.2 | packages/shared/src/legacy-enums.ts | BLOCKED / MISSING_DATA / PORTAL_DOWN hand-over kinds kept beside the 9 real gates (`HandoverKind`) for the replay loop, resolver, panels | FX5.5 / FX6.1 / FX7.1 turn them into the stuck step, missing_data card and a plain error; drop the list | medium |
 | 130 | FX0.2 | packages/db/src/schema.ts | `gate_events.kind` typed as HandoverKind; the DB gate_kind type still holds the old values | FX1 migration keeps them in gate_kind or makes the column text; FX7.1 stores real gates only | medium |
 | 131 | FX0.2 | packages/ai-proxy/src/call.ts | max_tokens for explorer / recipe-tidy / commander are guesses from TRAINING_LOOP §6 | Set from measured ai_usage after the first training runs | low |
@@ -122,3 +113,9 @@ data-loss handling, accessibility.
 | 133 | FX3.1 | apps/web/src/app/globals.css | Purple tokens (`--purple*`) and the light theme are not yet moved to the Hallmark accent / paper tokens | Map them to `--color-accent` and Hallmark light tokens when the pages are rebuilt | low |
 | 134 | FX4.1 | apps/web/src/components/templates/renderers/data.tsx | Chart template draws every kind as a horizontal bar list of the first series, plus an accessible data table | Real line / stacked charts | low |
 | 135 | FX4.1 | apps/web/src/components/templates/renderers/data.tsx | Text template shows markdown as plain paragraphs (no markup parsed) | A tiny safe markdown renderer (bold, lists, links) | low |
+| 136 | FX1.1 | apps/web/src/lib/engine/swapin.ts | `readValueForTyping` returns null (no value source between FX1.1 and FX1.3) | FX1.3 reads session_values + pii_vault and decrypts at typing time | high |
+| 137 | FX1.1 | apps/web/src/lib/engine/swapin.ts | `sessionValueHashes` returns an empty set | FX1.3 hashes every session value | high |
+| 138 | FX1.1 | apps/web/src/lib/session-values.ts | `sessionValueMeta` returns an empty map | FX1.2 reads session_values | high |
+| 139 | FX1.1 | apps/web/src/app/api/extension/runs/[runId]/files/[docKey]/route.ts | `sessionFile` returns null (no session files yet) | FX1.2 reads session_files | high |
+| 140 | FX1.1 | apps/web/src/lib/teach.ts | `teachBinds` hashes no values | FX1.3 hashes the work session's values | high |
+| 141 | FX1.1 | apps/web/src/lib/teach.ts | `sessionNames` returns empty lists | FX1.2 reads session_values / session_files names | high |

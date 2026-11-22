@@ -1,16 +1,16 @@
 /**
  * Page signatures and the static text set (docs/03 §4, A-18). page_signatures is a global table: the app role
  * reads it, the jobs role writes it (A-16). Only FNV hashes of free text are handled here, never the text.
- * A hash becomes static for a page signature once seen there for STATIC_MIN_CLIENTS distinct clients (docs/03 V2),
- * unless it equals a hash of one of the reporting client's profile values.
+ * A hash becomes static for a page signature once seen there for STATIC_MIN_SESSIONS distinct work sessions (docs/03 V2),
+ * unless it equals a hash of one of the reporting session's values.
  */
 import { createHmac } from "node:crypto";
-import { and, eq, inArray, ne, pageClients, pageSignatures, pageTextHashes, sql } from "@orchesh/db";
+import { and, eq, inArray, ne, pageSessions, pageSignatures, pageTextHashes, sql } from "@orchesh/db";
 import type { Snapshot } from "@orchesh/snapshot";
 import { dbFor } from "../db";
 
-/** docs/03 V2: "seen identically on pages of ≥ 2 different clients". */
-export const STATIC_MIN_CLIENTS = 2;
+/** docs/03 V2: "seen identically on pages of ≥ 2 different clients" (v3: work sessions). */
+export const STATIC_MIN_SESSIONS = 2;
 const SET_MAX = 20_000; // CONTRACT.md: staticSet ≤ 20000
 const CANDIDATES_MAX = 20_000;
 
@@ -29,16 +29,16 @@ function candidateKey(sig: string, hash: string): string {
 }
 
 /**
- * Records one snapshot's page for one client: upserts the signature, counts its free-text hashes, promotes hashes.
- * Counts live in page_clients / page_text_hashes (jobs role), so a restart or a second process keeps them.
+ * Records one snapshot's page for one work session: upserts the signature, counts its free-text hashes, promotes hashes.
+ * Counts live in page_sessions / page_text_hashes (jobs role), so a restart or a second process keeps them.
  * `release` is true when the signature is new on a URL path that already had another signature (portal release, docs/04 §3).
  */
-export async function notePage(clientId: string, snap: Snapshot, valueHashes: ReadonlySet<string>): Promise<{ release: boolean; set: string[] }> {
+export async function notePage(sessionId: string, snap: Snapshot, valueHashes: ReadonlySet<string>): Promise<{ release: boolean; set: string[] }> {
   const jobs = dbFor("JOBS_DATABASE_URL");
   const sig = snap.page_sig;
   const [row] = await jobs.insert(pageSignatures).values({ sig, urlPattern: snap.url_path })
     .onConflictDoUpdate({ target: pageSignatures.sig, set: { lastSeen: new Date() } })
-    .returning({ inserted: sql<boolean>`(xmax = 0)`, set: pageSignatures.staticTextSet, clientCount: pageSignatures.clientCount });
+    .returning({ inserted: sql<boolean>`(xmax = 0)`, set: pageSignatures.staticTextSet, sessionCount: pageSignatures.sessionCount });
   if (!row) return { release: false, set: [] };
 
   let release = false;
@@ -48,8 +48,8 @@ export async function notePage(clientId: string, snap: Snapshot, valueHashes: Re
     release = !!other;
   }
 
-  const seen = await jobs.insert(pageClients).values({ sig, clientId }).onConflictDoNothing().returning({ id: pageClients.id });
-  const newClient = seen.length > 0;
+  const seen = await jobs.insert(pageSessions).values({ sig, sessionId }).onConflictDoNothing().returning({ id: pageSessions.id });
+  const newSession = seen.length > 0;
 
   const have = new Set(row.set);
   const byKey = new Map<string, string>();
@@ -58,25 +58,25 @@ export async function notePage(clientId: string, snap: Snapshot, valueHashes: Re
   if (byKey.size) {
     const [n] = await jobs.select({ n: sql<number>`count(*)::int` }).from(pageTextHashes).where(eq(pageTextHashes.sig, sig));
     const keys = [...byKey.keys()];
-    const room = (n?.n ?? 0) < CANDIDATES_MAX; // full: only hashes another client already reported are counted
+    const room = (n?.n ?? 0) < CANDIDATES_MAX; // full: only hashes another session already reported are counted
     // unnest: one statement for up to 20000 hashes (bind parameters are capped at 65535).
     await jobs.execute(sql`
-      insert into ${pageTextHashes} (id, sig, hash, client_id, delete_after)
-      select gen_random_uuid(), ${sig}, k, ${clientId}::uuid, now() + make_interval(days => ${CANDIDATE_DAYS})
+      insert into ${pageTextHashes} (id, sig, hash, session_id, delete_after)
+      select gen_random_uuid(), ${sig}, k, ${sessionId}::uuid, now() + make_interval(days => ${CANDIDATE_DAYS})
       from unnest(${sql.param(keys)}::text[]) as k
       where ${room} or exists (select 1 from ${pageTextHashes} p where p.sig = ${sig} and p.hash = k)
-      on conflict (sig, hash, client_id) do nothing`);
+      on conflict (sig, hash, session_id) do nothing`);
     const hits = await jobs.select({ hash: pageTextHashes.hash }).from(pageTextHashes)
       .where(and(eq(pageTextHashes.sig, sig), inArray(pageTextHashes.hash, keys)))
-      .groupBy(pageTextHashes.hash).having(sql`count(distinct ${pageTextHashes.clientId}) >= ${STATIC_MIN_CLIENTS}`);
+      .groupBy(pageTextHashes.hash).having(sql`count(distinct ${pageTextHashes.sessionId}) >= ${STATIC_MIN_SESSIONS}`);
     for (const { hash } of hits) promote.push(byKey.get(hash)!);
     if (hits.length) await jobs.delete(pageTextHashes).where(and(eq(pageTextHashes.sig, sig), inArray(pageTextHashes.hash, hits.map((x) => x.hash))));
   }
-  if (promote.length || (newClient && !row.inserted)) {
+  if (promote.length || (newSession && !row.inserted)) {
     // shortcut: read-merge-write of the jsonb set (a concurrent promotion on the same signature can be lost; it is re-learnt) — upgrade: jsonb union in one UPDATE
     await jobs.update(pageSignatures).set({
       staticTextSet: [...row.set, ...promote].slice(0, SET_MAX), // A-18: hashes only
-      clientCount: newClient && !row.inserted ? row.clientCount + 1 : row.clientCount,
+      sessionCount: newSession && !row.inserted ? row.sessionCount + 1 : row.sessionCount,
     }).where(eq(pageSignatures.sig, sig));
   }
   return { release, set: [...row.set, ...promote].slice(0, SET_MAX) };
@@ -84,7 +84,7 @@ export async function notePage(clientId: string, snap: Snapshot, valueHashes: Re
 
 /**
  * The static text set of a page signature when it has grown past `have` entries, else null. The set only grows
- * (another client's run promotes text), so the length is a cheap change check on every snapshot.
+ * (another session's run promotes text), so the length is a cheap change check on every snapshot.
  */
 export async function staticSetIfGrown(sig: string, have: number): Promise<string[] | null> {
   const [row] = await dbFor("JOBS_DATABASE_URL").select({ set: pageSignatures.staticTextSet }).from(pageSignatures)

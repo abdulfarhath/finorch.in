@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { TriangleAlert } from "lucide-react";
 import { z } from "zod";
-import { agents, and, asc, clients, eq, loadVerifiedSkill, skills, subagents, teachSessions } from "@orchesh/db";
+import { agents, and, asc, eq, loadVerifiedSkill, skills, subagents, teachSessions } from "@orchesh/db";
 import { Status } from "@/app/(app)/settings/Status";
 import { SkillDiff, type SkillFilesView } from "@/components/SkillDiff";
 import { Button } from "@/components/ui/button";
@@ -55,8 +55,7 @@ export default async function TeachSessionPage({
   const wanted = zTarget.safeParse((await searchParams).target);
 
   const data = await withRequestUser(async (tx) => {
-    const [s] = await tx.select({ session: teachSessions, client: clients.displayName }).from(teachSessions)
-      .innerJoin(clients, eq(clients.id, teachSessions.clientId)).where(eq(teachSessions.id, id.data));
+    const [s] = await tx.select({ session: teachSessions }).from(teachSessions).where(eq(teachSessions.id, id.data));
     if (!s) return null;
     const as = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.name));
     const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents).orderBy(asc(subagents.name));
@@ -92,11 +91,11 @@ export default async function TeachSessionPage({
         .innerJoin(subagents, eq(subagents.id, skills.subagentId)).where(eq(skills.id, session.skillId));
       approved = k ?? null;
     }
-    return { session, client: s.client, as, subs, target, base, baseSkillId, baseError, approved };
+    return { session, as, subs, target, base, baseSkillId, baseError, approved };
   });
   if (!data) notFound();
 
-  const { session, client, as, subs, target, base, baseSkillId, baseError, approved } = data;
+  const { session, as, subs, target, base, baseSkillId, baseError, approved } = data;
   const draft = session.draft;
   const status = session.status;
   const stale = status === "drafting" && Date.now() - session.updatedAt.getTime() > DRAFTING_STALE_MS;
@@ -110,7 +109,7 @@ export default async function TeachSessionPage({
       <div className="flex flex-col gap-1">
         <p className="text-sm"><Link href="/teach" className="text-purple-light underline underline-offset-2">Teach</Link></p>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold">Teach session · {client}</h1>
+          <h1 className="text-xl font-semibold">Demo session</h1>
           <Status {...(TEACH_STATUS[status] ?? TEACH_STATUS.failed)} />
         </div>
       </div>

@@ -14,8 +14,8 @@ export function usePanel(): Panel {
   return p;
 }
 
-/** Needs you = runs waiting on the user + due reminders (both are rows in the Needs you tab). */
-export const needsYouCount = (p: Panel) => p.needsYou.length + p.reminders.length;
+/** Needs you = runs waiting on the user. */
+export const needsYouCount = (p: Panel) => p.needsYou.length;
 
 /**
  * Holds the server-rendered panel data and polls GET /api/panel every 5 s while the tab is visible.
