@@ -1,11 +1,11 @@
 /**
- * Client profile field keys beyond the 14 business keys of `CanaryClient`: registration details, up to
- * PROMOTER_SLOTS promoters / partners / directors, and the authorized signatory. A key is a bind name without
- * `client.` (`client.promoter2.pan`). Structure only: labels, groups, checks. Never a value (R2).
- * The app profile page (apps/web/src/lib/clients.ts), the dev seed and the simulator all read this list.
+ * Synthetic business profile keys beyond the 14 business keys of `CanaryClient`: registration details, up to
+ * PROMOTER_SLOTS promoters / partners / directors, and the authorized signatory. The seed turns each key into a
+ * session value name (`promoter2.pan` -> `session.promoter2_pan`). Structure only: labels, groups, checks. Never a
+ * value (R2). Read by the canary data (seed demo session) and the simulator.
  */
 
-/** Promoter rows a client profile (and the REG-01 seed recipe) holds. */
+/** Promoter rows the canary profiles (and the REG-01 seed recipe) hold. */
 // shortcut: 3 promoter / partner slots in the profile and the recipe; the portal takes up to 10 — upgrade: more slots, or a repeat construct in the recipe schema
 export const PROMOTER_SLOTS = 3;
 
@@ -13,7 +13,7 @@ export type FieldCheck = "pan" | "aadhaar" | "mobile" | "email" | "pin" | "date"
 export interface ClientFieldSpec {
   label: string;
   group: "registration" | "promoter1" | "promoter2" | "promoter3" | "signatory";
-  /** true = the value is personal data and lives in pii_vault; false = client_fields.plain_value. */
+  /** true = personal data (the leak scanner looks for it). Every session value is encrypted in pii_vault either way. */
   pii: boolean;
   check?: FieldCheck;
   /** Allowed values, exactly as the portal shows them (recipe `when` conditions compare against these). */

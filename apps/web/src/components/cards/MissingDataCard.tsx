@@ -9,7 +9,7 @@ import type { MissingDataCardData } from "./schema";
 export function MissingDataCard({ card, onAction }: { card: MissingDataCardData; onAction: OnAction }) {
   return (
     <CardShell
-      title={`Missing data · ${card.client_name}`}
+      title={`Missing data · ${card.session_title}`}
       status={{ icon: UserRound, word: "Needs you", tone: "amber" }}
       actions={
         <>

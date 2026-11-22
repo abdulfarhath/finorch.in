@@ -16,8 +16,6 @@ export class AccountError extends Error {}
 
 type Fk = { child: string; parent: string; child_cols: string[]; parent_cols: string[] };
 
-const q = (id: string) => `"${id.replace(/"/g, '""')}"`;
-
 /** Tables with a `user_id` column, children before parents over the foreign keys (as lib/jobs/retention.ts orders its deletes). */
 function deleteOrder(names: string[], fks: Fk[]) {
   const out: string[] = [];

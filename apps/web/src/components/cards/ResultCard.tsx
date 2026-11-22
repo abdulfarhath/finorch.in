@@ -23,7 +23,7 @@ const EVIDENCE_WORD: Record<ResultCardData["evidence"][number]["kind"], string> 
 export function ResultCard({ card, onAction }: { card: ResultCardData; onAction: OnAction }) {
   return (
     <CardShell
-      title={`${card.task_name} · ${card.client_name}`}
+      title={`${card.soldier_name} · ${card.session_title}`}
       status={ENDED[card.status]}
       actions={
         <Button size="sm" onClick={() => onAction({ type: "open_run", runId: card.run_id })}>

@@ -12,7 +12,7 @@ export function FieldReviewCard({ card, onAction }: { card: FieldReviewCardData;
   const failed = card.fields.filter((f) => !f.check.ok).length;
   return (
     <CardShell
-      title={`Review before submit · ${card.client_name}`}
+      title={`Review before submit · ${card.session_title}`}
       status={{ icon: UserRound, word: "Needs you", tone: "amber" }}
       actions={
         <Button variant="primary" size="sm" onClick={() => onAction({ type: "open_review", runId: card.run_id })}>

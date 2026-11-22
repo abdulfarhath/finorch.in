@@ -53,7 +53,7 @@ export const CANARY = {
 export type CanaryId = keyof typeof CANARY;
 
 /**
- * Profile shape of one synthetic client. Keys are bind names without the `client.` prefix. The 14 business keys
+ * Profile shape of one synthetic business. Keys map to session value names (`address.city` -> `session.address_city`). The 14 business keys
  * are always set; the extra keys (client-fields.ts) are set where they apply (promoter 2 and 3, DIN for directors).
  */
 export interface CanaryClient extends Partial<Record<ExtraFieldKey, string>> {
@@ -175,12 +175,6 @@ export const CANARY_CLIENTS: CanaryClient[] = ([1, 2, 3, 4, 5] as const).map((i)
     "bank.ifsc": `ZZZZ000000${i}`,
   });
 });
-
-/** Business keys kept as plain values (not personal data). Every other business key goes to the vault. */
-const PLAIN_BASE = new Set<string>(["constitution", "address.city", "address.state", "address.pin", "bank.ifsc"]);
-/** true = the profile key's value is not personal data and is stored as client_fields.plain_value (seed, reseed). */
-export const isPlainField = (key: string) =>
-  PLAIN_BASE.has(key) || (Object.hasOwn(EXTRA_FIELDS, key) && !EXTRA_FIELDS[key as ExtraFieldKey].pii);
 
 /** Every canary string — the leak scanner searches for these. */
 export const CANARY_VALUES: readonly string[] = Object.values(CANARY);

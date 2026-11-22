@@ -15,7 +15,7 @@ Read the files named on the item before you change code. Kit paths are relative 
 
 ## FX2 — Remove what was not asked for (DECISIONS F-05, F-09, F-10, F-17)
 - [x] FX2.1 Delete pages, routes, components and jobs for: clients, client profile, consent, queue, deadlines + reminders, autonomy slider (UI + logic + unlock counts), devices settings page, usage-by-day, 3-limit page, retention-class jobs, incidents, terms watch, hash chain.
-- [ ] FX2.2 Remove dead imports, enum values and seed rows left by FX2.1. Typecheck + build.
+- [x] FX2.2 Remove dead imports, enum values and seed rows left by FX2.1. Typecheck + build.
 
 ## FX3 — Look (plan/UI.md, design/)
 - [x] FX3.1 Port `design/css/hallmark.css` + `design/css/screens.css` into the app (global CSS, or map Tailwind/shadcn tokens to the same variables). Load Instrument Serif, Geist, Geist Mono.

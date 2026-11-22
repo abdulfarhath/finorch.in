@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { agents, asc, eq, skills, subagents } from "@orchesh/db";
-import { Status } from "@/app/(app)/settings/Status";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { withRequestUser } from "@/lib/session";
 import { agentLook } from "@/lib/skill-pages";

@@ -199,6 +199,6 @@ export type TraceEvent = z.infer<typeof zTraceEvent>;
 export const zTrace = z.strictObject({ events: z.array(zTraceEvent).min(1).max(5000) });
 export type Trace = z.infer<typeof zTrace>;
 
-/** Bind hashes for the local bind match: hash = fnv64(salt + normalised profile value), see the extension recorder. */
+/** Bind hashes for the local bind match: hash = fnv64(salt + normalised session value), see the extension recorder. */
 export const zBinds = z.array(z.strictObject({ bind: zBindName, hash: zHash })).max(1000);
 export type Binds = z.infer<typeof zBinds>;

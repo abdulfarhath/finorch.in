@@ -247,7 +247,7 @@ export const rules = pgTable("rules", {
 }, (t) => [unique().on(t.userId, t.domain, t.action)]);
 
 // ── Teach sessions (B6.2, docs/05) ──────────────────────────────────────────
-// One demonstration: who records, whose profile values are hashed for the local bind match, where the skill may go.
+// One demonstration: who records, which work session's value hashes feed the local bind match, where the skill may go.
 // Structure only: the trace blob and the draft hold roles, labels, bind names and page signatures, never a value.
 
 export const teachSessions = pgTable("teach_sessions", {

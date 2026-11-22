@@ -20,7 +20,7 @@ const GATE: Record<HandoverKind, { icon: LucideIcon; word: string; todo: string 
   PAYMENT: { icon: CreditCard, word: "Payment", todo: "Make the payment on the portal tab." },
   SUBMIT: { icon: Send, word: "Final submit", todo: "Check the form and submit it on the portal tab." },
   BLOCKED: { icon: Ban, word: "Blocked", todo: "The page needs a person. Finish this step on the portal tab." },
-  MISSING_DATA: { icon: CircleDashed, word: "Missing data", todo: "Add the missing value in the client profile." },
+  MISSING_DATA: { icon: CircleDashed, word: "Missing data", todo: "Add the missing value to this session." },
   PORTAL_DOWN: { icon: CloudOff, word: "Portal down", todo: "The portal is not responding. Try again later." },
 };
 
@@ -29,7 +29,7 @@ export function YourTurnCard({ card, onAction }: { card: YourTurnCardData; onAct
   const gate = GATE[card.gate];
   return (
     <CardShell
-      title={`Your turn · ${card.client_name}`}
+      title={`Your turn · ${card.session_title}`}
       status={{ icon: gate.icon, word: gate.word, tone: "amber" }}
       actions={
         <Button variant="primary" size="sm" onClick={() => onAction({ type: "continue", runId: card.run_id })}>
@@ -38,7 +38,7 @@ export function YourTurnCard({ card, onAction }: { card: YourTurnCardData; onAct
       }
     >
       <p className="text-sm text-text-dim">
-        {card.task_name}
+        {card.soldier_name}
         {card.step && ` · ${card.step}`}
       </p>
       <p className="text-sm">{gate.todo}</p>

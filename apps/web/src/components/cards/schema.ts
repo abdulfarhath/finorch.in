@@ -30,15 +30,15 @@ export const zYourTurnCard = z.strictObject({
   card: z.literal(C.your_turn),
   run_id: zId,
   gate: zGateKind,
-  client_name: zName,
-  task_name: zName,
+  session_title: zName,
+  soldier_name: zName,
   step: z.string().max(120).nullable().optional(),
 });
 
 export const zFieldReviewCard = z.strictObject({
   card: z.literal(C.field_review),
   run_id: zId,
-  client_name: zName,
+  session_title: zName,
   page: z.string().max(120).nullable().optional(),
   fields: z
     .array(
@@ -55,7 +55,7 @@ export const zFieldReviewCard = z.strictObject({
 export const zMissingDataCard = z.strictObject({
   card: z.literal(C.missing_data),
   run_id: zId,
-  client_name: zName,
+  session_title: zName,
   fields: z.array(z.strictObject({ label: zName, invalid: z.boolean() })).min(1).max(50),
 });
 
@@ -63,8 +63,8 @@ export const zResultCard = z.strictObject({
   card: z.literal(C.result),
   run_id: zId,
   status: zRunStatus.extract([S.done, S.failed, S.stopped]),
-  client_name: zName,
-  task_name: zName,
+  session_title: zName,
+  soldier_name: zName,
   arn: z.string().max(40).nullable().optional(),
   evidence: z.array(z.strictObject({ id: zId, kind: zEvidenceKind, label: zName })).max(20),
 });

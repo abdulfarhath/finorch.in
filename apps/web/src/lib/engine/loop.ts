@@ -72,9 +72,9 @@ interface RunState {
   fieldmap: Fieldmap;
   /** gates.json: gate kind by step id (R1). */
   gateAt: Map<string, HandoverKind>;
-  /** recipe.branches: branch number by step id. A branch applies when its `when` is true for the client (see `off`). */
+  /** recipe.branches: branch number by step id. A branch applies when its `when` is true for the session (see `off`). */
   branchOf: Map<string, number>;
-  /** Branch steps whose `when` is false for this run's client: never asked, never acted on, no row. */
+  /** Branch steps whose `when` is false for this run's session: never asked, never acted on, no row. */
   off: Set<string>;
   /** Page signatures of the recipe's steps. */
   pages: Set<string>;
@@ -311,7 +311,7 @@ async function view(st: RunState) {
     const rp = await resumePoint(t, st.runId);
     const list = st.recipe.steps;
     const start = rp.confirmedStepId ? list.findIndex((s) => s.id === rp.confirmedStepId) + 1 : 0;
-    // Branch steps (recipe.branches) apply to some clients only. One whose `when` is false for this client is passed
+    // Branch steps (recipe.branches) apply to some sessions only. One whose `when` is false for this session is passed
     // over without a row (st.off, A-83). A gate step that applies is passed over only when the page is already past it.
     let i = start;
     /** Branch steps passed over because the page is already past them. */
@@ -629,7 +629,7 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
 
 // ── Frames ─────────────────────────────────────────────────────────────────
 
-/** Loads the run, its verified skill (fail closed) and the client's value hashes. null = do not drive this run. */
+/** Loads the run, its verified skill (fail closed) and the session's value hashes. null = do not drive this run. */
 async function load(runId: string, old: RunState | undefined): Promise<RunState | null> {
   // The gateway authenticated the socket for this run; its owner is looked up once on the jobs pool (A-36 pattern),
   // and everything after runs under RLS as that owner.
@@ -728,7 +728,7 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   await govPending;
 
   if (st.noted.has(snapshot.page_sig)) {
-    // Another client's run may have promoted text on this page since this run first saw it (also across a
+    // Another session's run may have promoted text on this page since this run first saw it (also across a
     // reconnect, which keeps `noted`): the next `do` then carries the grown set.
     const grown = await staticSetIfGrown(snapshot.page_sig, st.staticSets.get(snapshot.page_sig)?.length ?? 0);
     if (grown) st.staticSets.set(snapshot.page_sig, grown);

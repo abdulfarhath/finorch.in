@@ -37,7 +37,7 @@ export const pretty = (c: SkillContent): RawFiles => ({
 
 /**
  * JSON.parse + zod per file, then the cross-file rules writeSkillVersion enforces (A-37) plus: unique step ids,
- * binds are client profile fields, submit/payment steps are gates (R1), gates.json lists only gate steps.
+ * values are session value names (`session.x`), submit/payment steps are gates (R1), gates.json lists only gate steps.
  * Errors are keyed by the file to fix, so the editor shows them next to that textarea.
  */
 export function parseCandidate(raw: RawFiles): { content: SkillContent } | { errors: FileErrors } {

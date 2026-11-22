@@ -128,7 +128,7 @@ export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensi
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
           }}
           aria-describedby="ask-hint"
-          placeholder="Ask anything, for example: do GST registration for a client"
+          placeholder="Ask anything, for example: do GST registration"
           className="w-full resize-none bg-transparent text-sm focus-visible:outline-none"
         />
         <div className="flex items-center justify-end gap-3">
