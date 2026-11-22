@@ -1,4 +1,6 @@
 export * from "./enums.ts";
+export * from "./terms.ts";
+export * from "./legacy-enums.ts";
 export * from "./canary.ts";
 export * from "./client-fields.ts";
 export * from "./gen/enums.zod.ts";

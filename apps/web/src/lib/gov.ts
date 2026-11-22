@@ -26,13 +26,13 @@ export const govAutomationOn = () => process.env.ORCHESH_GOV_AUTOMATION === "on"
 
 /** prepare_check when any host is a government host (or not a clean hostname, or there are none) and automation is off. */
 export function runModeFor(recipeHosts: string[]): RunMode {
-  if (govAutomationOn()) return M.autofill;
-  if (recipeHosts.length === 0) return M.prepare_check;
+  if (govAutomationOn()) return M.replay;
+  if (recipeHosts.length === 0) return M.prepare;
   const gov = recipeHosts.some((d) => {
     const h = bareHost(d);
     return h === null || isGovHost(h);
   });
-  return gov ? M.prepare_check : M.autofill;
+  return gov ? M.prepare : M.replay;
 }
 
 /** Sets the run's mode (runs.mode defaults to prepare_check). Call inside the run's transaction. */
@@ -50,12 +50,12 @@ export async function applyRunMode(tx: Tx, run: { id: string; skillId: string; a
   try {
     return await tx.transaction(async (sp) => {
       const { recipe } = await loadVerifiedSkill(sp, run.skillId);
-      const mode = run.autonomyLevel === zAutonomy.enum.suggest ? M.prepare_check : runModeFor(recipe.domains);
+      const mode = run.autonomyLevel === zAutonomy.enum.suggest ? M.prepare : runModeFor(recipe.domains);
       await setRunMode(sp, run.id, mode);
       return mode;
     });
   } catch {
-    return M.prepare_check;
+    return M.prepare;
   }
 }
 
@@ -63,7 +63,7 @@ export class ActNotAllowedError extends Error {}
 
 /** Server-side R11 check for the run loop (B4.3), before any `do` is sent: in prepare_check only WAIT is allowed. */
 export function assertActAllowed(run: { mode: RunMode }, act: Pick<Act, "op">) {
-  if (run.mode !== M.autofill && act.op !== zActOp.enum.WAIT) {
+  if (run.mode !== M.replay && act.op !== zActOp.enum.WAIT) {
     throw new ActNotAllowedError("Prepare + check run: only WAIT is allowed (R11).");
   }
 }

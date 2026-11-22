@@ -368,7 +368,7 @@ export async function checkSite(
   let proposal: Legality;
   try {
     const { output } = await call(
-      { purpose: "legality_proposal", prompt: "legality", schema: zLegality,
+      { purpose: "legality", prompt: "legality", schema: zLegality,
         vars: { request: `Domain: ${domain}\nActions: ${action === "*" ? "all (read, fill form, upload, API-style call)" : action}`, terms } },
       { tx, userId: user.id },
     );

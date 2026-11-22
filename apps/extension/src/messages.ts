@@ -67,8 +67,8 @@ export type EvidenceMissing = z.infer<typeof zEvidenceMissing>;
 /** Every server -> extension frame carries a per-connection `seq` (1, 2, 3, ...), also on frames whose schema has none. */
 export const zFrameSeq = z.object({ seq: z.int().min(1) });
 
-// Prepare + check (B5.7). enums.ts has no run-mode enum; the server's sheet route names the mode.
-export const PREPARE_CHECK = "prepare_check";
+// Prepare + check (B5.7): run mode `prepare` (enums.ts runMode). The server's sheet route names the mode.
+export const PREPARE_CHECK = "prepare";
 /** Same pattern as `act.bind` in @orchesh/shared (`client.pan`). */
 export const BIND = /^[a-z_]+(\.[a-z0-9_]+)+$/;
 const zBind = z.string().max(120).regex(BIND);

@@ -4,7 +4,7 @@
 // Reads the device state from chrome.storage.session (never shows the token); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, PAIR_PAGE } from "./config.ts";
-import { type FieldState, type GateKind, zFieldState, zGateKind } from "@orchesh/shared";
+import { type FieldState, type HandoverKind, zFieldState, zHandoverKind } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
 import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
@@ -143,8 +143,8 @@ function renderRun(s: Session): void {
 }
 
 // Plain, specific copy per gate kind (U6). Every kind is a human step (R1); amber = needs you.
-const G = zGateKind.enum;
-const GATE_COPY: Record<GateKind, { word: string; text: string }> = {
+const G = zHandoverKind.enum;
+const GATE_COPY: Record<HandoverKind, { word: string; text: string }> = {
   [G.LOGIN]: { word: "Log in", text: "Log in to the portal on the page. Type your user ID and password yourself." },
   [G.CAPTCHA]: { word: "Captcha", text: "Type the characters shown in the captcha image." },
   [G.OTP]: { word: "OTP", text: "Type the one-time password sent to the registered mobile or email." },

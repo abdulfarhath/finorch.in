@@ -3,7 +3,7 @@ import {
   Ban, CircleCheck, CircleDashed, CircleX, Clock, Hand, Loader, Pause, type LucideIcon,
 } from "lucide-react";
 import {
-  zTaskStatus, type Autonomy, type GateKind, type RunMode, type RunStatus, type StepMethod, type TaskStatus, type Tier,
+  zTaskStatus, type Autonomy, type HandoverKind, type RunMode, type RunStatus, type StepMethod, type TaskStatus, type Tier,
 } from "@orchesh/shared";
 
 type Tone = "green" | "amber" | "red" | "dim";
@@ -39,11 +39,11 @@ export const AUTONOMY_WORD: Record<Autonomy, string> = {
   fill_all_review: "Fill all + review",
 };
 
-export const MODE_WORD: Record<RunMode, string> = { autofill: "Autofill", prepare_check: "Prepare + check" };
+export const MODE_WORD: Record<RunMode, string> = { training: "Training", replay: "Autofill", demo: "Demo", prepare: "Prepare + check" };
 
 /** Step method; the UI word for "human" is "You" (enums.ts). */
 export const METHOD_WORD: Record<StepMethod, string> = {
-  api: "API", replay: "Replay", cache: "Cache", rule: "Rule", ai: "AI", human: "You",
+  replay: "Replay", cache: "Cache", rule: "Rule", ai: "AI", repair: "Repair", human: "You",
 };
 
 export const TIER_WORD: Record<Tier, string> = {
@@ -51,7 +51,7 @@ export const TIER_WORD: Record<Tier, string> = {
 };
 
 // shortcut: words copied from GATE in components/cards/YourTurnCard.tsx (not exported) — upgrade: export that map and reuse it.
-export const GATE_WORD: Record<GateKind, string> = {
+export const GATE_WORD: Record<HandoverKind, string> = {
   LOGIN: "Login", CAPTCHA: "Captcha", OTP: "OTP", AADHAAR: "Aadhaar", GSK: "GSK visit", DSC: "DSC sign", EVC: "EVC",
   PAYMENT: "Payment", SUBMIT: "Final submit", BLOCKED: "Blocked", MISSING_DATA: "Missing data", PORTAL_DOWN: "Portal down",
 };

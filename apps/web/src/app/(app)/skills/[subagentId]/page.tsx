@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Hand, PenLine } from "lucide-react";
 import { z } from "zod";
-import { ENUMS } from "@orchesh/shared";
+import { LEGACY_ENUMS } from "@orchesh/shared";
 import { UNLOCK_RUNS, agents, canRaise, desc, eq, nextLevel, skills, subagents } from "@orchesh/db";
 import { Status } from "@/app/(app)/settings/Status";
 import { AgentAvatar } from "@/components/AgentAvatar";
@@ -180,7 +180,7 @@ export default async function SkillPage({
           <Section id="autonomy" title="Autonomy">
             {(() => {
               const next = nextLevel(skill.autonomyLevel);
-              const rank = ENUMS.autonomy.indexOf(skill.autonomyLevel);
+              const rank = LEGACY_ENUMS.autonomy.indexOf(skill.autonomyLevel);
               const ok = canRaise(skill);
               return (
                 <>
@@ -197,7 +197,7 @@ export default async function SkillPage({
                     next={next && { value: next, word: AUTONOMY[next].word }}
                     raiseOk={ok}
                     raiseHint={ok ? "Earned. Raise when you are ready." : `Needs ${next ? UNLOCK_RUNS[next] - skill.cleanRunCount : 0} more clean runs.`}
-                    lower={ENUMS.autonomy.slice(0, rank).map((l) => ({ value: l, word: AUTONOMY[l].word }))}
+                    lower={LEGACY_ENUMS.autonomy.slice(0, rank).map((l) => ({ value: l, word: AUTONOMY[l].word }))}
                   />
                   <p className="text-xs text-text-dim">A repair or a new page drops it one level. Changing autonomy does not make a new version.</p>
                 </>

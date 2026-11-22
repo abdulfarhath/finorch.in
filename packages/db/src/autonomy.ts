@@ -1,5 +1,5 @@
 /**
- * Autonomy slider per skill (docs/01 §4, docs/06 §6, R16). Level order comes from ENUMS.autonomy.
+ * Autonomy slider per skill (docs/01 §4, docs/06 §6, R16). Level order comes from LEGACY_ENUMS.autonomy.
  * Gates stay human at every level (R1): nothing here touches gates.
  * Changing autonomy or clean_run_count is an update on the skill row, never a new skill version (R8).
  *
@@ -10,14 +10,14 @@
  * Every function runs inside the caller's transaction (withUser → RLS) and locks the skill row first.
  */
 import { and, eq, like, notInArray, sql } from "drizzle-orm";
-import { ENUMS, zAutonomy, zRunMode, zRunStatus, zStepMethod, type Autonomy } from "@orchesh/shared";
+import { LEGACY_ENUMS, zAutonomy, zRunMode, zRunStatus, zStepMethod, type Autonomy } from "@orchesh/shared";
 import { audit } from "./audit.ts";
 import type { Tx } from "./client.ts";
 import { auditLog, gateEvents, runSteps, runs, skills } from "./schema.ts";
 import type { SkillRow } from "./skills.ts";
 
 const A = zAutonomy.enum;
-const LEVELS = ENUMS.autonomy;
+const LEVELS = LEGACY_ENUMS.autonomy;
 const rank = (l: Autonomy) => LEVELS.indexOf(l);
 
 /** Clean runs needed at the level below before the user may raise to this level (docs/01 §4). */
@@ -79,7 +79,7 @@ export async function recordCleanRun(
   if (await auditedForRun(tx, skill.userId, "skill.autonomy.down", skillId, runId)) return null;
   if (await auditedForRun(tx, skill.userId, "skill.autonomy.clean_run", skillId, runId)) return null;
   // In suggest level or prepare_check mode the human types every field by design: that is not a takeover.
-  if (run.mode === zRunMode.enum.autofill && run.autonomyLevel !== A.suggest) {
+  if (run.mode === zRunMode.enum.replay && run.autonomyLevel !== A.suggest) {
     const [takeover] = await tx.select({ id: runSteps.id }).from(runSteps)
       .where(and(
         eq(runSteps.runId, runId),

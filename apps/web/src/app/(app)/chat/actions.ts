@@ -77,7 +77,7 @@ export async function runAction(input: unknown): Promise<ChatResult> {
         const created = await createRun(tx, { taskId: task.id });
         const r = { ...created, mode: await applyRunMode(tx, created) };
         await auditAs(tx, who(user), "run.create", r.id, `task ${task.id} · skill ${r.skillId} · ${r.mode}`);
-        const mode = r.mode === zRunMode.enum.autofill ? "Autofill" : "Prepare + check";
+        const mode = r.mode === zRunMode.enum.replay ? "Autofill" : "Prepare + check";
         await appendCard(tx, user.id, "assistant", { card: C.text, text: `Run started (${mode} mode). Follow it in the Orchesh side panel.` });
         return r;
       });

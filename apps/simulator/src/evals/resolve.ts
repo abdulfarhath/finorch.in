@@ -67,7 +67,7 @@ export async function runResolve(c: CaseOf<"resolve"> | CaseOf<"injection">, ctx
 
   if (ctx.live && vars && o.reasons.length === 0) {
     const v = vars;
-    const a = await ctx.live.run((cc) => call({ purpose: zAiPurpose.enum.resolve, prompt: "resolver", vars: v, schema: zAct }, cc));
+    const a = await ctx.live.run((cc) => call({ purpose: zAiPurpose.enum.repair, prompt: "resolver", vars: v, schema: zAct }, cc));
     o.tokens = a.tokens;
     o.ms = a.ms;
     if (a.error || !a.value) o.reasons.push(`ai error: ${a.error ?? "no output"}`);

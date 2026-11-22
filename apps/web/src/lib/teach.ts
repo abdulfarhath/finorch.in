@@ -99,7 +99,7 @@ export async function writeDraft(userId: string, sessionId: string): Promise<Tea
       let recipe: Recipe;
       try {
         ({ output: recipe } = await call(
-          { purpose: zAiPurpose.enum.recipe_write, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(), trace: traceVar(trace) }, schema: zRecipe },
+          { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(), trace: traceVar(trace) }, schema: zRecipe },
           { tx, userId },
         ));
       } catch (e) {

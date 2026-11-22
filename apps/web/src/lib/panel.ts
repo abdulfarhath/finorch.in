@@ -7,7 +7,7 @@ import { z } from "zod";
 import {
   and, asc, clients, desc, eq, gateEvents, inArray, isNotNull, isNull, runSteps, runs, sql, subagents, tasks, type Tx,
 } from "@orchesh/db";
-import { zGateKind, zRunStatus } from "@orchesh/shared";
+import { zHandoverKind, zRunStatus } from "@orchesh/shared";
 import { listReminders } from "./reminders";
 
 const S = zRunStatus.enum;
@@ -28,7 +28,7 @@ const zRow = z.strictObject({
 
 export const zPanel = z.strictObject({
   /** Open gate kind (null when the run waits without one, e.g. paused). `at` = gate opened, else last status change. */
-  needsYou: z.array(zRow.extend({ gate: zGateKind.nullable() })),
+  needsYou: z.array(zRow.extend({ gate: zHandoverKind.nullable() })),
   reminders: z.array(z.strictObject({
     id: z.uuid(), runId: z.uuid(), label: z.string(), clientName: z.string(), subagentName: z.string(),
     dueText: z.string(), daysLeft: z.number().int(),

@@ -49,7 +49,7 @@ export async function runLegality(c: CaseOf<"legality"> | CaseOf<"injection">, c
   }
 
   if (ctx.live && o.reasons.length === 0) {
-    const a = await ctx.live.run((cc) => call({ purpose: zAiPurpose.enum.legality_proposal, prompt: "legality", vars, schema: zLegality }, cc));
+    const a = await ctx.live.run((cc) => call({ purpose: zAiPurpose.enum.legality, prompt: "legality", vars, schema: zLegality }, cc));
     o.tokens = a.tokens;
     o.ms = a.ms;
     if (a.error || !a.value) o.reasons.push(`ai error: ${a.error ?? "no output"}`);

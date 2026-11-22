@@ -2,14 +2,14 @@ import {
   Ban, BadgeCheck, Building2, CircleDashed, CloudOff, CreditCard, Fingerprint, KeyRound, LogIn, PenLine, Puzzle, Send,
   type LucideIcon,
 } from "lucide-react";
-import type { GateKind } from "@orchesh/shared";
+import type { HandoverKind } from "@orchesh/shared";
 import { Button } from "@/components/ui/button";
 import type { OnAction } from "./actions";
 import { CardShell } from "./CardShell";
 import type { YourTurnCardData } from "./schema";
 
 /** Each human gate (R1): icon, word, and what the user does on the portal tab (U6). */
-const GATE: Record<GateKind, { icon: LucideIcon; word: string; todo: string }> = {
+const GATE: Record<HandoverKind, { icon: LucideIcon; word: string; todo: string }> = {
   LOGIN: { icon: LogIn, word: "Login", todo: "Log in on the portal tab." },
   CAPTCHA: { icon: Puzzle, word: "Captcha", todo: "Enter the captcha on the portal tab." },
   OTP: { icon: KeyRound, word: "OTP", todo: "Enter the OTP on the portal tab." },

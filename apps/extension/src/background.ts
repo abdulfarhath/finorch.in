@@ -3,12 +3,12 @@
 // reconnect the active run.
 import {
   type Act,
-  type GateKind,
+  type HandoverKind,
   type TraceEvent,
   zAct,
   zActOp,
   zEvidenceKind,
-  zGateKind,
+  zHandoverKind,
   zTrace,
   zTraceEvent,
 } from "@orchesh/shared";
@@ -462,7 +462,7 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     // The gate kind is the refused control's own (a declaration page's Save is SUBMIT), else the page's first gate.
     if (failure === "gate") {
       const id = act.data.target_id;
-      const kind = (id === undefined ? undefined : page?.scan.controls.get(id)) ?? page?.scan.gates[0]?.kind ?? zGateKind.enum.BLOCKED;
+      const kind = (id === undefined ? undefined : page?.scan.controls.get(id)) ?? page?.scan.gates[0]?.kind ?? zHandoverKind.enum.BLOCKED;
       await openGate(frame.run_id, [kind], lastStep, true);
     }
     if (!failure && FILL_OPS.has(act.data.op)) {
@@ -515,7 +515,7 @@ async function notePortalWork(snap: Snapshot, polled: boolean): Promise<void> {
  * declaration (its page's buttons are refused too), or open the next page through a link or tab that names a gate
  * act ("Proceed to Submit"). Undefined: the page shows the gate itself.
  */
-function handOver(kind: GateKind, snap: Snapshot, scan: GateScan): GateView["guard"] {
+function handOver(kind: HandoverKind, snap: Snapshot, scan: GateScan): GateView["guard"] {
   if (scan.gates.some((g) => g.kind === kind)) return undefined;
   const ctl = snap.els.filter((e) => scan.controls.get(e.id) === kind);
   if (ctl.some((e) => e.role === "checkbox")) return "declaration";
@@ -529,7 +529,7 @@ function handOver(kind: GateKind, snap: Snapshot, scan: GateScan): GateView["gua
  * and Continue on it does not wait for a result page. `gateStep` = the recipe gate step the server names on its
  * `gate` frame: the receipt (moment 3) carries the final gate's step.
  */
-async function openGate(runId: string, kinds: GateKind[], stepId: string | undefined, announce: boolean, gateStep?: string): Promise<void> {
+async function openGate(runId: string, kinds: HandoverKind[], stepId: string | undefined, announce: boolean, gateStep?: string): Promise<void> {
   const kind = kinds[0]!;
   const p = page;
   if (p && kinds.some((k) => FINAL.has(k)) && p.scan.gates.some((g) => FINAL.has(g.kind))) {
@@ -556,7 +556,7 @@ async function openGate(runId: string, kinds: GateKind[], stepId: string | undef
 const FIELD_ROLES = new Set<string>(["textbox", "combobox", "file"]);
 const NAV_ROLES = new Set<string>(["button", "link", "tab"]);
 const FILL_OPS = new Set<string>([zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD]);
-const FINAL = new Set<GateKind>([zGateKind.enum.SUBMIT, zGateKind.enum.DSC, zGateKind.enum.EVC]);
+const FINAL = new Set<HandoverKind>([zHandoverKind.enum.SUBMIT, zHandoverKind.enum.DSC, zHandoverKind.enum.EVC]);
 const zMaskReply = z.object({ ok: z.boolean() });
 
 /** Last snapshot sent to the server (all frames merged) with its frame parts and gate scan: acts are routed and

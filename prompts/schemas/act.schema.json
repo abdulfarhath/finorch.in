@@ -27,11 +27,11 @@
     },
     "bind": {
       "type": "string",
-      "pattern": "^[a-z_]+(\\.[a-z0-9_]+)+$"
+      "pattern": "^session\\.[a-z0-9_]+$"
     },
     "file": {
       "type": "string",
-      "pattern": "^docs\\.[a-z0-9_]+$"
+      "pattern": "^file\\.[a-z0-9_]+$"
     },
     "reason": {
       "type": "string",

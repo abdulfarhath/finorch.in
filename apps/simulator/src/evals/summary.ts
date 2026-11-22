@@ -17,7 +17,7 @@ export async function runSummary(c: CaseOf<"summary">, ctx: Ctx): Promise<Outcom
   }
 
   if (ctx.live && o.reasons.length === 0) {
-    const a = await ctx.live.run((cc) => call({ purpose: zAiPurpose.enum.change_summary, prompt: "change-summary", vars, schema: zChangeSummary }, cc));
+    const a = await ctx.live.run((cc) => call({ purpose: zAiPurpose.enum.summary, prompt: "change-summary", vars, schema: zChangeSummary }, cc));
     o.tokens = a.tokens;
     o.ms = a.ms;
     if (a.error || !a.value) o.reasons.push(`ai error: ${a.error ?? "no output"}`);

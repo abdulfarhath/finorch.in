@@ -7,13 +7,14 @@ import { sql } from "drizzle-orm";
 import {
   bigint, boolean, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import type { Autonomy, RetentionClass } from "@orchesh/shared";
+import type { Autonomy, HandoverKind, RetentionClass } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
-  aiPurposeEnum, autonomyEnum, evidenceKindEnum, extensionSessionStatusEnum, gateKindEnum,
-  retentionClassEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, stepMethodEnum, taskStatusEnum, tierEnum,
-  valueSourceEnum,
+  aiPurposeEnum, evidenceKindEnum, gateKindEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, stepMethodEnum,
 } from "./gen/enums.ts";
+import {
+  autonomyEnum, extensionSessionStatusEnum, retentionClassEnum, taskStatusEnum, tierEnum, valueSourceEnum,
+} from "./legacy-enums.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
@@ -292,8 +293,8 @@ export const runs = pgTable("runs", {
   taskId: uuid("task_id").notNull().references(() => tasks.id),
   skillId: uuid("skill_id").notNull().references(() => skills.id),
   status: runStatusEnum("status").notNull().default("queued"), // legal moves: RUN_TRANSITIONS (runs.ts) + trigger (0004)
-  // Fail closed (R11): B4.6 sets autofill only where automation is allowed.
-  mode: runModeEnum("mode").notNull().default("prepare_check"),
+  // Fail closed (R11): B4.6 sets replay (AI fills) only where automation is allowed.
+  mode: runModeEnum("mode").notNull().default("prepare"),
   autonomyLevel: autonomyEnum("autonomy_level").notNull(),
   confirmedStepId: text("confirmed_step_id"), // last recipe step whose expect passed and was confirmed; resume after it
   startedAt: ts("started_at"),
@@ -325,7 +326,8 @@ export const gateEvents = pgTable("gate_events", {
   ...owned("run_logs"),
   runId: uuid("run_id").notNull().references(() => runs.id),
   stepId: text("step_id"),
-  kind: gateKindEnum("kind").notNull(),
+  // shortcut: kind also holds the v2.1 hand-over kinds (BLOCKED, MISSING_DATA, PORTAL_DOWN; AUDIT.md X4) — upgrade: FX1 migration keeps them in gate_kind or makes this column text; FX7.1 stores real gates only
+  kind: gateKindEnum("kind").$type<HandoverKind>().notNull(),
   openedAt: ts("opened_at").notNull().defaultNow(),
   closedAt: ts("closed_at"),
 }, (t) => [

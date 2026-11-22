@@ -3,7 +3,8 @@
  * additionalProperties:false -> z.strictObject. Enums come from gen/enums.zod.ts.
  */
 import { z } from "zod";
-import { zActOp, zCard, zFieldState, zGateKind, zRuleVerdict } from "./gen/enums.zod.ts";
+import { zActOp, zFieldState, zGateKind, zRuleVerdict } from "./gen/enums.zod.ts";
+import { zCard, zHandoverKind } from "./legacy-enums.ts";
 import { parseWhen } from "./skill-files.ts";
 
 const level = z.enum(["low", "medium", "high"]);
@@ -48,7 +49,7 @@ export const zOrchestratorCard = z.discriminatedUnion("card", [
 export type OrchestratorCard = z.infer<typeof zOrchestratorCard>;
 
 // recipe.schema.json
-const zStepGate = zGateKind.exclude([zGateKind.enum.BLOCKED, zGateKind.enum.MISSING_DATA, zGateKind.enum.PORTAL_DOWN]);
+const zStepGate = zGateKind;
 
 export const zRecipeStep = z
   .strictObject({
@@ -130,7 +131,7 @@ export const zExtMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("snapshot"), run_id: z.string(), seq: z.int(), snapshot: obj }),
   z.object({ t: z.literal("do"), run_id: z.string(), seq: z.int(), act: obj, value_ttl_ms: z.int().max(30000).optional() }),
   z.object({ t: z.literal("result"), run_id: z.string(), seq: z.int(), ok: z.boolean(), failure: z.string().optional() }),
-  z.object({ t: z.literal("gate"), run_id: z.string(), gate: zGateKind }),
+  z.object({ t: z.literal("gate"), run_id: z.string(), gate: zHandoverKind }),
   z.object({ t: z.literal("continue"), run_id: z.string() }),
 ]);
 export type ExtMessage = z.infer<typeof zExtMessage>;

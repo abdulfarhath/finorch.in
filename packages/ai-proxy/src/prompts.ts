@@ -8,13 +8,16 @@ import { dirname, join } from "node:path";
 import type { TextBlockParam, Tool } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
 
-export type PromptName = "resolver" | "recipe-writer" | "legality" | "orchestrator" | "change-summary";
+// orchestrator.md (v2.1) stays until commander.md is wired in FX4.4 (AUDIT.md X6).
+export type PromptName =
+  | "resolver" | "recipe-writer" | "legality" | "orchestrator" | "change-summary"
+  | "explorer" | "recipe-tidy" | "commander";
 
 export interface Prompt {
   id: PromptName;
   version: string;
   modelClass: "small" | "large";
-  /** Front matter `extended_thinking: true`: call() uses tool_choice auto (thinking on). */
+  /** Front matter `extended_thinking: true`. call() uses tool_choice auto for these and for every large-model prompt (A-87). */
   thinking: boolean;
   /** Text before the first section that holds a variable. No variables. */
   stable: string;

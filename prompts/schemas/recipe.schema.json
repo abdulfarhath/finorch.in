@@ -123,9 +123,6 @@
             "WAIT"
           ]
         },
-        "bind": {
-          "type": "string"
-        },
         "file": {
           "type": "string"
         },
@@ -168,6 +165,20 @@
         },
         "idempotent": {
           "type": "boolean"
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^(session\\.[a-z0-9_]+|UNBOUND)$"
+        },
+        "by": {
+          "enum": [
+            "ai",
+            "you",
+            "gate"
+          ]
+        },
+        "option": {
+          "type": "string"
         }
       },
       "oneOf": [

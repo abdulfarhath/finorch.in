@@ -2,8 +2,8 @@
 // and the server share it. Code owns the loop (R4): tiers T1 cache -> T2 rule -> T3 AI -> H (R6).
 // T0 (official API) is v2. Every action, from any tier, is checked by code with `expect` (R5).
 import {
-  zAct, zActOp, zFieldState, zGateKind, zStepMethod, zTier,
-  type Act, type GateKind, type RecipeStep, type StepMethod, type Tier,
+  zAct, zActOp, zFieldState, zHandoverKind, zStepMethod, zTier,
+  type Act, type HandoverKind, type RecipeStep, type StepMethod, type Tier,
 } from "@orchesh/shared";
 import { scanGates, toTable, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 
@@ -28,19 +28,19 @@ export const FAILURES = [
 export type Failure = (typeof FAILURES)[number];
 
 /** Gate the human sees for each failure. The extension gate detector may name a sharper one. */
-export const FAILURE_GATE: Record<Failure, GateKind> = {
-  no_match: zGateKind.enum.BLOCKED,
-  ambiguous: zGateKind.enum.BLOCKED,
-  expect_failed: zGateKind.enum.BLOCKED,
-  field_error: zGateKind.enum.MISSING_DATA,
-  page_left: zGateKind.enum.BLOCKED,
-  stale_target: zGateKind.enum.BLOCKED,
-  bad_bind: zGateKind.enum.BLOCKED,
-  invalid_act: zGateKind.enum.BLOCKED,
-  gate: zGateKind.enum.BLOCKED,
-  blocked: zGateKind.enum.BLOCKED,
-  ai_error: zGateKind.enum.BLOCKED,
-  portal_down: zGateKind.enum.PORTAL_DOWN,
+export const FAILURE_GATE: Record<Failure, HandoverKind> = {
+  no_match: zHandoverKind.enum.BLOCKED,
+  ambiguous: zHandoverKind.enum.BLOCKED,
+  expect_failed: zHandoverKind.enum.BLOCKED,
+  field_error: zHandoverKind.enum.MISSING_DATA,
+  page_left: zHandoverKind.enum.BLOCKED,
+  stale_target: zHandoverKind.enum.BLOCKED,
+  bad_bind: zHandoverKind.enum.BLOCKED,
+  invalid_act: zHandoverKind.enum.BLOCKED,
+  gate: zHandoverKind.enum.BLOCKED,
+  blocked: zHandoverKind.enum.BLOCKED,
+  ai_error: zHandoverKind.enum.BLOCKED,
+  portal_down: zHandoverKind.enum.PORTAL_DOWN,
 };
 
 /** These go straight to the human: another tier must not act again on this page. */
@@ -141,7 +141,7 @@ export function ruleMatch(step: RecipeStep, s: Snapshot): RuleMatch {
 // ── expect checker (R5: code checks, the model never grades itself) ────────
 
 /** `gate`: the gate kind the human sees, when the failure names a sharper one than FAILURE_GATE. */
-export type Check = { ok: true } | { ok: false; failure: Failure; detail: string; gate?: GateKind };
+export type Check = { ok: true } | { ok: false; failure: Failure; detail: string; gate?: HandoverKind };
 
 /**
  * Checks the step's expect on a snapshot. `fp` names the element the state checks apply to
@@ -223,7 +223,7 @@ export interface StepFail extends Base {
   tier: Tier;
   method: StepMethod;
   failure: Failure;
-  gate: GateKind;
+  gate: HandoverKind;
   detail: string;
 }
 export type StepResult = StepOk | StepFail;

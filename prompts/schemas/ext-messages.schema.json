@@ -124,6 +124,72 @@
           "type": "string"
         }
       }
+    },
+    {
+      "type": "object",
+      "required": [
+        "t",
+        "run_id",
+        "seq",
+        "step"
+      ],
+      "properties": {
+        "t": {
+          "const": "manual_step"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "step": {
+          "type": "object",
+          "description": "One recorded user action: op, target (role+label), value name match or null. Never the typed value."
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "t",
+        "run_id"
+      ],
+      "properties": {
+        "t": {
+          "const": "focus_tab"
+        },
+        "run_id": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "t",
+        "run_id",
+        "mode"
+      ],
+      "properties": {
+        "t": {
+          "const": "start"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "training",
+            "replay",
+            "demo",
+            "prepare"
+          ]
+        },
+        "start_url": {
+          "type": "string"
+        }
+      }
     }
   ]
 }

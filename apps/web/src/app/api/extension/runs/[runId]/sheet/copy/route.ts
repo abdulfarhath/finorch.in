@@ -29,7 +29,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
     const value = await withUser(appDb(), device.userId, async (tx) => {
       const sheet = await loadRunSheet(tx, device.userId, id.data);
       if (!sheet) return null;
-      if (sheet.mode !== zRunMode.enum.prepare_check || isTerminal(sheet.status)) {
+      if (sheet.mode !== zRunMode.enum.prepare || isTerminal(sheet.status)) {
         throw new Refused("not_prepare_check");
       }
       if (!sheet.fields.some((f) => f.bind === bind && f.valid)) throw new Refused("not_a_valid_row");

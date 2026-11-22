@@ -18,6 +18,8 @@ export const RUN_TOKEN_CAP = 30_000;
 /** docs/06 §4. change-summary is not listed there; a short JSON answer. */
 const MAX_TOKENS: Record<PromptName, number> = {
   resolver: 300, orchestrator: 800, "recipe-writer": 8_000, legality: 2_000, "change-summary": 800,
+  // shortcut: max_tokens for the v3 prompts are guesses from TRAINING_LOOP §6 (200–600 tokens per step) — upgrade: set from measured ai_usage after the first training runs
+  explorer: 1_000, "recipe-tidy": 2_000, commander: 800,
 };
 /** L10: backoff on 429/5xx, max 2 retries. */
 const HTTP_RETRIES = 2;
@@ -158,9 +160,11 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
   const { system, user } = render(p, req.vars);
   const model = await pickModel(ctx.tx, req.purpose, p.modelClass);
   const messages: MessageParam[] = [{ role: "user", content: user }];
-  // Prompts with extended thinking (recipe-writer, legality) use tool_choice auto: the large models (Sonnet 5.5+)
-  // reject a forced tool, and thinking needs auto. An answer without the tool call is retried once below (A-87).
-  const tool_choice = p.thinking
+  // Large-model prompts (explorer, recipe-writer, legality) and prompts with extended thinking use tool_choice auto:
+  // the large models (Sonnet 5.5+) reject a forced tool (HTTP 400), and thinking needs auto. The switch is the
+  // model class, not only `extended_thinking`, because explorer.md is large without thinking. An answer without
+  // the tool call is retried once below (A-87). Small-model prompts keep the forced tool.
+  const tool_choice = p.thinking || p.modelClass === "large"
     ? { type: "auto", disable_parallel_tool_use: true } as const
     : { type: "tool", name: p.tool.name, disable_parallel_tool_use: true } as const;
   let client: Anthropic | undefined;

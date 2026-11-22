@@ -187,7 +187,7 @@ export async function proposeChange(userId: string, subagentId: string, after: S
     if (hash === live.skill.contentHash) return { ...base, noChange: true, summary: null };
     try {
       const { output } = await call(
-        { purpose: zAiPurpose.enum.change_summary, prompt: "change-summary", vars: { diff: diffText(live.files, after) }, schema: zChangeSummary },
+        { purpose: zAiPurpose.enum.summary, prompt: "change-summary", vars: { diff: diffText(live.files, after) }, schema: zChangeSummary },
         { tx, userId },
       );
       return { ...base, noChange: false, summary: output };

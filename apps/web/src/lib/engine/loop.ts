@@ -21,8 +21,8 @@ import {
 } from "@orchesh/resolver";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
-  zAct, zActOp, zAutonomy, zGateKind, zRunMode, zRunStatus, zStepMethod, zTier,
-  type Act, type Fieldmap, type GateKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
+  zAct, zActOp, zAutonomy, zHandoverKind, zRunMode, zRunStatus, zStepMethod, zTier,
+  type Act, type Fieldmap, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
 } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
@@ -36,7 +36,7 @@ import { SwapInError, buildDo, clientValueHashes, inactiveSteps, waitDo } from "
 const S = zRunStatus.enum;
 const M = zRunMode.enum;
 const A = zAutonomy.enum;
-const G = zGateKind.enum;
+const G = zHandoverKind.enum;
 
 /** One `do` reply (result + snapshot) must arrive within this, else the act counts as lost (never re-typed). */
 const REPLY_MS = 45_000;
@@ -71,7 +71,7 @@ interface RunState {
   recipe: Recipe;
   fieldmap: Fieldmap;
   /** gates.json: gate kind by step id (R1). */
-  gateAt: Map<string, GateKind>;
+  gateAt: Map<string, HandoverKind>;
   /** recipe.branches: branch number by step id. A branch applies when its `when` is true for the client (see `off`). */
   branchOf: Map<string, number>;
   /** Branch steps whose `when` is false for this run's client: never asked, never acted on, no row. */
@@ -99,7 +99,7 @@ interface RunState {
   execFailure?: string;
   aiError?: AiError;
   /** Last gate kind the extension reported. */
-  extGate?: GateKind;
+  extGate?: HandoverKind;
   /** Autofill: polls spent waiting for this step's page (OFF_PAGE_POLLS). */
   offPage?: { stepId: string; polls: number };
   noted: Set<string>;
@@ -144,14 +144,14 @@ const rec = (t: Tx, st: RunState, stepId: string, row: StepRecord) =>
 const logErr = (what: string, runId: string, e: unknown) =>
   console.error(`engine: ${what} failed for run ${runId}:`, e instanceof Error ? e.name : "error");
 /** prepare_check wins over autofill (R11, fail closed). */
-const stricter = (a: RunMode, b: RunMode): RunMode => (a === M.autofill && b === M.autofill ? M.autofill : M.prepare_check);
+const stricter = (a: RunMode, b: RunMode): RunMode => (a === M.replay && b === M.replay ? M.replay : M.prepare);
 const isAction = (s: RecipeStep) => !s.gate && s.op !== undefined && s.target !== undefined;
-const gateOf = (st: RunState, s: RecipeStep): GateKind | undefined => s.gate ?? st.gateAt.get(s.id);
+const gateOf = (st: RunState, s: RecipeStep): HandoverKind | undefined => s.gate ?? st.gateAt.get(s.id);
 const leavesPage = (s: RecipeStep) => s.expect?.next_page !== undefined && s.expect.next_page !== s.page;
 const isFailure = (f: string): f is Failure => (FAILURES as readonly string[]).includes(f);
 
 /** Gate the human sees when a step is handed over for `failure`. */
-function gateFor(failure: string | null | undefined): GateKind {
+function gateFor(failure: string | null | undefined): HandoverKind {
   if (!failure) return G.BLOCKED;
   if (LOST.has(failure)) return G.PORTAL_DOWN;
   if (failure === "missing_data" || failure === "file_unavailable") return G.MISSING_DATA;
@@ -274,7 +274,7 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
  * asked), and one gate adds at most EXT_GATE_ROWS_MAX rows to a run; past that the extension still holds its own
  * gate state and refuses every act until Continue (R1), the run just gets no new row.
  */
-async function handToHuman(st: RunState, kind: GateKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean } = {}) {
+async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean } = {}) {
   const status = await tx(st, async (t) => {
     if (opts.row && stepId) {
       await rec(t, st, stepId, opts.row);
@@ -371,12 +371,12 @@ async function steps(st: RunState): Promise<void> {
     // Mode: R11 first, then suggest = no acts (the side panel sheet + Copy is the Prepare + check sheet).
     st.mode = stricter(st.mode, rp.mode);
     const level = effectiveAutonomy({ autonomyLevel: rp.autonomyLevel }, { autonomyLevel: v.skillLevel });
-    if (st.mode === M.autofill && level === A.suggest) {
+    if (st.mode === M.replay && level === A.suggest) {
       await tx(st, async (t) => {
-        await setRunMode(t, st.runId, M.prepare_check);
+        await setRunMode(t, st.runId, M.prepare);
         await audit(t, { userId: st.userId, actor: "system", action: "run.mode", target: st.runId, detail: "suggest: prepare_check" });
       });
-      st.mode = M.prepare_check;
+      st.mode = M.prepare;
     }
 
     // The page is a later step's page: the human moved on (under a gate, or typing in Prepare + check). The steps
@@ -401,7 +401,7 @@ async function steps(st: RunState): Promise<void> {
       if (g0?.stepId === step.id && g0.closedAt) { await confirmHuman(st, [step], snap.page_sig); continue; }
       // The gate's page is not up yet (the human is still on an earlier page): ask there, not here.
       if (behind) return poll(st, WATCH_POLL_MS);
-      if (gk === G.SUBMIT && st.mode === M.autofill && level === A.fill_all_review && !st.reviewed.has(step.id)) {
+      if (gk === G.SUBMIT && st.mode === M.replay && level === A.fill_all_review && !st.reviewed.has(step.id)) {
         // fill_all_review: stop once before final submit for field_review (docs/06 §6). Resume → the SUBMIT gate.
         st.reviewed.add(step.id);
         const run = await tx(st, async (t) => {
@@ -422,7 +422,7 @@ async function steps(st: RunState): Promise<void> {
       return handToHuman(st, want, step.id);
     }
 
-    if (st.mode === M.prepare_check) {
+    if (st.mode === M.prepare) {
       // Prepare + check and suggest: no acts. Steps tick when code sees their expect on the page.
       if (await retakeWithSet(st, snap)) return;
       if (!behind && humanDone(step, snap)) { await confirmHuman(st, [step], snap.page_sig); continue; }
@@ -603,7 +603,7 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
       // ai_usage rows are written in this tx; an AiError is caught inside so they commit (R14, A-20).
       const out = await tx(st, async (t) => {
         try {
-          const o = await call({ purpose: "resolve", prompt: "resolver", vars, schema: zAct }, { tx: t, userId: st.userId, runId: st.runId, stepTurns: st.stepTurns });
+          const o = await call({ purpose: "repair", prompt: "resolver", vars, schema: zAct }, { tx: t, userId: st.userId, runId: st.runId, stepTurns: st.stepTurns });
           st.stepTurns += o.turns;
           await saveState(t, st); // with the ai_usage rows: a restart cannot hand the step fresh turns
           return o;
@@ -736,11 +736,11 @@ async function onOpen(runId: string) {
 async function govCheck(st: RunState) {
   // The snapshot frame carries no host (CONTRACT.md: page_sig, url_path, els, text_hashes); the host comes from the
   // verified recipe's domains, the only hosts the run may be on (the extension acts only on allowlisted hosts).
-  if (st.mode !== M.autofill || runModeFor(st.recipe.domains) === M.autofill) return;
-  st.mode = M.prepare_check; // in memory first: no act leaves after this snapshot
+  if (st.mode !== M.replay || runModeFor(st.recipe.domains) === M.replay) return;
+  st.mode = M.prepare; // in memory first: no act leaves after this snapshot
   const [run] = await tx(st, (t) => t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)));
   if (!run || isTerminal(run.status)) return;
-  await pauseRun(st, "government portal with automation off: Prepare + check", async (t) => setRunMode(t, st.runId, M.prepare_check));
+  await pauseRun(st, "government portal with automation off: Prepare + check", async (t) => setRunMode(t, st.runId, M.prepare));
 }
 
 async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
@@ -780,7 +780,7 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
     await saveState(t, st);
     await autoDown(t, { skillId: st.skillId, reason: "new_page_signature", runId: st.runId });
   };
-  if (st.mode === M.autofill) await pauseRun(st, "portal page changed (new page signature): check it, then resume", down);
+  if (st.mode === M.replay) await pauseRun(st, "portal page changed (new page signature): check it, then resume", down);
   else await tx(st, down);
 }
 
@@ -793,7 +793,7 @@ function onResult(st: RunState, msg: Extract<InFrame, { t: "result" }>) {
 }
 
 /** The extension saw a gate on the page (CONTRACT.md "Gates") and now refuses every act until Continue. */
-async function onGate(st: RunState, kind: GateKind) {
+async function onGate(st: RunState, kind: HandoverKind) {
   st.extGate = kind;
   await st.loop; // the loop's own decision on this snapshot (confirm, recipe gate) is written first
   if (states.get(st.runId) !== st) return;

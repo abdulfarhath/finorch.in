@@ -17,7 +17,6 @@ const EVIDENCE_WORD: Record<ResultCardData["evidence"][number]["kind"], string> 
   screenshot: "Screenshot",
   receipt: "Receipt",
   download: "Download",
-  field_sheet: "Field sheet",
 };
 
 /** End of run: state, ARN, evidence. */

@@ -119,7 +119,7 @@ export async function route(tx: Tx, userId: string, message: string): Promise<Ch
   }
   try {
     const { output } = await call(
-      { purpose: zAiPurpose.enum.orchestrator, prompt: "orchestrator", vars: { agents: agentsVar(cat), message }, schema: zOrchestratorCard },
+      { purpose: zAiPurpose.enum.route, prompt: "orchestrator", vars: { agents: agentsVar(cat), message }, schema: zOrchestratorCard },
       { tx, userId },
     );
     if (output.card === C.text) return zChatCard.parse(output);

@@ -1,0 +1,197 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "explore act",
+  "description": "One action in a training run. Code validates target_id against the current snapshot, value/file names against the session, and url against allowed sites.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "op",
+    "reason"
+  ],
+  "properties": {
+    "op": {
+      "enum": [
+        "CLICK",
+        "TYPE",
+        "SELECT",
+        "UPLOAD",
+        "SCROLL",
+        "WAIT",
+        "OPEN",
+        "ASK",
+        "GATE",
+        "DONE",
+        "STUCK"
+      ]
+    },
+    "target_id": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "value": {
+      "type": "string",
+      "pattern": "^session\\.[a-z0-9_]+$"
+    },
+    "option": {
+      "type": "string",
+      "maxLength": 120
+    },
+    "file": {
+      "type": "string",
+      "pattern": "^file\\.[a-z0-9_]+$"
+    },
+    "url": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "ask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "label"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^(session|file)\\.[a-z0-9_]+$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        }
+      }
+    },
+    "gate": {
+      "enum": [
+        "LOGIN",
+        "CAPTCHA",
+        "OTP",
+        "AADHAAR",
+        "GSK",
+        "DSC",
+        "EVC",
+        "PAYMENT",
+        "SUBMIT"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 120
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "op": {
+            "enum": [
+              "CLICK",
+              "TYPE",
+              "SELECT",
+              "UPLOAD"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "target_id"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "op": {
+            "const": "TYPE"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "value"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "op": {
+            "const": "SELECT"
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "value"
+            ]
+          },
+          {
+            "required": [
+              "option"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "op": {
+            "const": "UPLOAD"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "file"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "op": {
+            "const": "OPEN"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "url"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "op": {
+            "const": "ASK"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "ask"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "op": {
+            "const": "GATE"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "gate"
+        ]
+      }
+    }
+  ]
+}

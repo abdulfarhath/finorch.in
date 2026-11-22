@@ -19,7 +19,7 @@ export async function loadRunSheet(tx: Tx, userId: string, runId: string): Promi
     .from(runs).innerJoin(tasks, eq(tasks.id, runs.taskId)).where(eq(runs.id, runId));
   if (!run || run.userId !== userId) return null;
   const base = { mode: run.mode, clientId: run.clientId, status: run.status };
-  if (run.mode === zRunMode.enum.autofill) return { ...base, fields: [] };
+  if (run.mode === zRunMode.enum.replay) return { ...base, fields: [] };
 
   const { recipe, fieldmap } = await loadVerifiedSkill(tx, run.skillId);
   // Only fields this client's run types: a bind used only by steps of a branch that is off (`when`) gets no row.

@@ -4,7 +4,7 @@
  * Every function runs inside the caller's transaction.
  */
 import { and, asc, eq, gte, inArray, isNull, lt, lte, or } from "drizzle-orm";
-import { zGateKind, type GateKind } from "@orchesh/shared";
+import { zGateKind, type HandoverKind } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
 import { RunError } from "./runs.ts";
 import { deadlines, runs } from "./schema.ts";
@@ -36,7 +36,7 @@ export async function addDeadline(tx: Tx, d: { runId: string; kind: DeadlineKind
  * The outer loop (B4.3) calls this whenever a gate opens. A GSK gate means the applicant chose the biometric visit
  * after submit (docs/04 §6), so the 15-day clock starts at the gate's opened_at. Any other gate → null.
  */
-export function gskDeadlineFor(tx: Tx, run: { id: string }, gate: { kind: GateKind; openedAt: Date }) {
+export function gskDeadlineFor(tx: Tx, run: { id: string }, gate: { kind: HandoverKind; openedAt: Date }) {
   if (gate.kind !== zGateKind.enum.GSK) return Promise.resolve(null);
   return addDeadline(tx, { runId: run.id, kind: "gsk_15d", dueAt: new Date(gate.openedAt.getTime() + GSK_DAYS * DAY_MS) });
 }

@@ -120,10 +120,11 @@ export async function outsideRuns(tx: Tx) {
 }
 
 export const PURPOSE_LABEL: Record<AiPurpose, string> = {
-  resolve: "Resolve a step",
-  recipe_write: "Teach: write recipe",
-  legality_proposal: "Site legality",
-  orchestrator: "Chat",
-  change_summary: "Change summary",
-  eval: "Eval",
+  route: "Route an order",
+  explore: "Training step",
+  repair: "Repair a step",
+  tidy: "Tidy saved steps",
+  legality: "Site rule",
+  summary: "Change summary",
+  chat: "Chat",
 };

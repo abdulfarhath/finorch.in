@@ -5,7 +5,7 @@
  * Every function runs inside the caller's transaction (withUser → RLS), so a failed step rolls back whole.
  */
 import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
-import { zRunStatus, zTaskStatus, type GateKind, type RunStatus, type TaskStatus } from "@orchesh/shared";
+import { zRunStatus, zTaskStatus, type HandoverKind, type RunStatus, type TaskStatus } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
 import { clients, gateEvents, runSteps, runs, skills, subagents, tasks } from "./schema.ts";
 
@@ -174,7 +174,7 @@ async function closeOpenGates(tx: Tx, runId: string, now: Date): Promise<boolean
  * Opens a human gate and moves the run to waiting_human (a paused run stays paused).
  * Idempotent: the same kind already open → that row. A different open kind is closed first (one open gate per run).
  */
-export async function openGate(tx: Tx, runId: string, g: { kind: GateKind; stepId?: string | null }) {
+export async function openGate(tx: Tx, runId: string, g: { kind: HandoverKind; stepId?: string | null }) {
   const run = await lockRun(tx, runId);
   if (isTerminal(run.status)) throw new RunError("conflict", `The run is ${run.status}.`);
   const [open] = await tx.select().from(gateEvents)

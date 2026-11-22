@@ -5,7 +5,7 @@ Read the files named on the item before you change code. Kit paths are relative 
 
 ## FX0 — Audit and setup
 - [x] FX0.1 Read `CLAUDE.md`, `DECISIONS.md`, `WHAT_WENT_WRONG.md`, `plan/*`, `design/DESIGN.md`. Then read the repo. Write `AUDIT.md` at the repo root: one table per area (data model, pages, extension, run engine, AI proxy, prompts, jobs) with columns: thing · file(s) · keep / change / delete · FX item. Commit.
-- [ ] FX0.2 Copy `fix-kit/design/` to the repo as `design/`, `prompts/` over the repo's `prompts/`, and `packages/shared/src/enums.ts` + `terms.ts` over the repo's files. Run `pnpm gen:enums`. Fix type errors that follow by the FX items below (stub with `// shortcut:` only if a later item replaces it).
+- [x] FX0.2 Copy `fix-kit/design/` to the repo as `design/`, `prompts/` over the repo's `prompts/`, and `packages/shared/src/enums.ts` + `terms.ts` over the repo's files. Run `pnpm gen:enums`. Fix type errors that follow by the FX items below (stub with `// shortcut:` only if a later item replaces it).
 
 ## FX1 — Data model (plan/DATA_MODEL.md)
 - [ ] FX1.1 Migration: drop `clients`, `client_fields`, `consents`, `tasks`, `deadlines`, `incidents`, retention-class columns, `skills.autonomy_level`, `skills.clean_run_count`, `audit_log.prev_hash/hash`, `runs.task_id`.

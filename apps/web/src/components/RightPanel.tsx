@@ -5,14 +5,14 @@ import {
   Activity, Ban, BadgeCheck, Building2, CalendarClock, CircleDashed, Clock, CloudOff, CreditCard, Fingerprint, KeyRound,
   LogIn, PenLine, Puzzle, Send, UserRound, type LucideIcon,
 } from "lucide-react";
-import { zRunStatus, type GateKind } from "@orchesh/shared";
+import { zRunStatus, type HandoverKind } from "@orchesh/shared";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Status } from "@/app/(app)/settings/Status";
 import { GATE_WORD, RUN_STATUS } from "@/app/(app)/queue/status";
 import { needsYouCount, usePanel } from "./usePanel";
 
 // shortcut: gate icons copied from GATE in components/cards/YourTurnCard.tsx (not exported) — upgrade: export one gate map (icon + word) and reuse it here, in the queue and in the card.
-const GATE_ICON: Record<GateKind, LucideIcon> = {
+const GATE_ICON: Record<HandoverKind, LucideIcon> = {
   LOGIN: LogIn, CAPTCHA: Puzzle, OTP: KeyRound, AADHAAR: Fingerprint, GSK: Building2, DSC: PenLine, EVC: BadgeCheck,
   PAYMENT: CreditCard, SUBMIT: Send, BLOCKED: Ban, MISSING_DATA: CircleDashed, PORTAL_DOWN: CloudOff,
 };

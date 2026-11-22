@@ -1,12 +1,12 @@
 // B5.5 "Your turn" state, shared by the service worker (writes) and the side panel (reads).
 // One chrome.storage.session key holds the open gate: kind and times only, never a field value.
-import { type GateKind, zGateKind } from "@orchesh/shared";
+import { type HandoverKind, zHandoverKind } from "@orchesh/shared";
 import { z } from "zod";
 
 export const GATE_KEY = "gate";
 
 export const zGateView = z.strictObject({
-  kind: zGateKind,
+  kind: zHandoverKind,
   /** ms since epoch when the gate opened. */
   at: z.int().min(0),
   /** The user pressed Pause; Continue still resumes. */
@@ -20,7 +20,7 @@ export const zGateView = z.strictObject({
 export type GateView = z.infer<typeof zGateView>;
 
 /** Worker: a gate is open (detected on the page or sent by the server). Same kind again keeps its time and pause. */
-export async function onGate(kind: GateKind, guard?: GateView["guard"]): Promise<void> {
+export async function onGate(kind: HandoverKind, guard?: GateView["guard"]): Promise<void> {
   const open = await getGate();
   if (open?.kind === kind && open.guard === guard) return;
   const view: GateView = { kind, at: open?.kind === kind ? open.at : Date.now(), paused: open?.kind === kind ? open.paused : false };
