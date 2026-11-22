@@ -1679,3 +1679,5 @@
 20:53:28  PASS  Scenario auto-c3 finished: 29 checks passed, 0 failed
 20:55:12  PASS  Round 3 final: Prepare + check clients 1-3 30/30 each; autofill clients 1-3, review stop 29/29, drift 20/20; restart 25/25
 20:55:12  PASS  typecheck, lint, build, evals, page signatures pass; 91 shortcuts = 91 rows; merged into master
+21:03:18  INFO  Real-site test (Myntra, owner's account, no AI calls): found + fixed terms fetch refusing every IPv4 site
+21:03:18  INFO  Myntra rule proposed as 'You do it' (Prepare + check only). Waiting for the owner: confirm rule, record the form

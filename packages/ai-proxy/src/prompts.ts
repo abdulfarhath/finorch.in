@@ -14,6 +14,8 @@ export interface Prompt {
   id: PromptName;
   version: string;
   modelClass: "small" | "large";
+  /** Front matter `extended_thinking: true`: call() uses tool_choice auto (thinking on). */
+  thinking: boolean;
   /** Text before the first section that holds a variable. No variables. */
   stable: string;
   /** Variable part, split at cache breakpoints. All but the last get a cache breakpoint. */
@@ -26,6 +28,7 @@ const zMeta = z.object({
   version: z.string(),
   model_class: z.enum(["small", "large"]),
   schema: z.string(),
+  extended_thinking: z.enum(["true", "false"]).optional(),
 });
 
 interface JsonSchema {
@@ -93,6 +96,7 @@ export const loadPrompt = (name: PromptName): Prompt => {
     id: name,
     version: meta.version,
     modelClass: meta.model_class,
+    thinking: meta.extended_thinking === "true",
     stable: sections.slice(0, first).join("").trim(),
     dynamic: sections.slice(first).join("").split(BREAKPOINT).map((s) => s.trim()),
     tool: toTool(schema),

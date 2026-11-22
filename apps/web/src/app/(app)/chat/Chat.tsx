@@ -18,6 +18,8 @@ export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensi
   const [text, setText] = useState("");
   const [status, setStatus] = useState("");
   const [pending, start] = useTransition();
+  /** Hosts whose automatic terms check is running (POST /api/site-check); the input stays usable meanwhile. */
+  const [checking, setChecking] = useState<string[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
   // Braces: scrollIntoView returns a Promise in new Chrome, and an effect may only return a clean-up function.
@@ -34,7 +36,26 @@ export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensi
       const r = await sendMessage(t);
       if (r.error) setStatus(r.error);
       else setText("");
+      if (r.checking) void checkSites(r.checking);
     });
+  }
+
+  async function checkSites(hosts: string[]) {
+    setChecking((c) => [...c, ...hosts]);
+    try {
+      const res = await fetch("/api/site-check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ hosts }),
+        redirect: "error",
+      });
+      if (!res.ok) setStatus("The site check did not run. Try again, or use Settings → Check site terms.");
+    } catch {
+      setStatus("The site check did not run. Try again, or use Settings → Check site terms.");
+    } finally {
+      setChecking((c) => c.filter((h) => !hosts.includes(h)));
+      router.refresh(); // the rule card (or the "not found" card) is in the thread now
+    }
   }
 
   const onAction: OnAction = (a) => {
@@ -47,6 +68,8 @@ export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensi
         return router.push(`/runs/${a.runId}`);
       case "open_client":
         return router.push(a.clientId ? `/clients/${a.clientId}` : "/clients");
+      case "check_site":
+        return router.push(`/settings/rules?domain=${encodeURIComponent(a.domain)}`);
       case "open_evidence":
         window.open(`/api/evidence/${a.evidenceId}`, "_blank", "noopener");
         return;
@@ -116,6 +139,11 @@ export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensi
               <>
                 <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
                 Working…
+              </>
+            ) : checking.length > 0 ? (
+              <>
+                <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
+                Reading the terms of {checking.join(", ")} (up to a minute). You can keep chatting.
               </>
             ) : (
               status

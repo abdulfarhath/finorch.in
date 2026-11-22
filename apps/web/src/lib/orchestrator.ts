@@ -96,6 +96,7 @@ export function aiErrorCard(code: AiError["code"]): ErrorCardData {
     cap_turns: "The AI turn limit is reached.",
     invalid_output: "The Orchestrator could not place this request. Try other words, or teach a new sub-agent.",
     api: "The AI service did not answer. Try again in a moment.",
+    api_rejected: "The AI service rejected the request. Try again later.",
   };
   return {
     card: C.error,

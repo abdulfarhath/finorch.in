@@ -31,8 +31,16 @@ export const zAppMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("teach"), session_id: z.uuid() }),
   z.strictObject({ t: z.literal("teach_stop"), session_id: z.uuid() }),
 ]);
-/** Service worker -> app page. `busy` = a run and a Teach session cannot overlap; `no_page` = no allowlisted tab. */
-export type AppReply = { ok: true } | { ok: false; error: "not_paired" | "busy" | "no_page" | "failed" };
+/**
+ * Service worker -> app page. `busy` = a run and a Teach session cannot overlap. Teach start only: `no_hosts` = the
+ * allowlist could not be read; `no_tab` = no open tab on an allowed host (`detail` = the hosts the worker sees);
+ * `no_recorder` = the tab was found but the recorder did not start (`detail` = why, Chrome's message when there is
+ * one); `binds_failed` = the binds route failed (`detail` = HTTP status). `detail` holds no page content or value.
+ */
+export type AppReply =
+  | { ok: true }
+  | { ok: false; error: "not_paired" | "busy" | "failed" }
+  | { ok: false; error: "no_hosts" | "no_tab" | "no_recorder" | "binds_failed"; detail?: string };
 
 /** `GET /api/extension/teach/:sessionId/binds`: per-session salt + bind hashes (hash = fnv64(salt + normalised value)). */
 export const zSalt = z.string().regex(/^[0-9a-f]{16,64}$/);

@@ -11,11 +11,14 @@ import { createServer } from "node:http";
 import next from "next";
 import { WebSocketServer } from "ws";
 import { startGateway } from "./src/lib/ws/gateway.ts";
+import { devAuthBypass } from "./src/lib/dev-auth.ts";
 import "./src/lib/engine/loop.ts"; // B4.3: registers the run handler on the gateway at boot
 import "./src/lib/jobs/index.ts"; // B9.1: retention, terms-watch and reminder timers (advisory-locked)
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.PORT ?? 3000);
+// Throws (refuses to start) when ORCHESH_DEV_AUTH_BYPASS=1 is set in production.
+if (devAuthBypass()) console.warn("WARNING: ORCHESH_DEV_AUTH_BYPASS=1, login is OFF: every request is the demo user (dev only, A-86)");
 
 const nextUpgrades = createServer();
 const app = next({ dev, hostname: "localhost", port, httpServer: nextUpgrades });

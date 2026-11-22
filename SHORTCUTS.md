@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100).
 
 | Severity | Meaning |
 |---|---|
@@ -23,7 +23,6 @@ data-loss handling, accessibility.
 |---|---|---|---|---|---|
 | 1 | B2.3 | packages/ai-proxy/src/call.ts | Per-run token cap is one constant (docs/06 L2 default) | Add a run token cap column to skills, pass it in CallCtx | low |
 | 2 | B2.3 | packages/ai-proxy/src/call.ts | Caps are summed in JS over ai_usage rows | Add drizzle-orm to ai-proxy, use one SQL sum() | low |
-| 3 | B2.3 | packages/ai-proxy/src/call.ts | Extended thinking off for recipe-writer and legality (API forbids it with a forced tool) | Thinking + tool_choice auto, reject answers without the tool call | medium |
 | 4 | B2.3 | packages/ai-proxy/src/prompts.ts | Tool input_schema is a flattened copy of the JSON schema (top-level allOf/oneOf removed); zod still checks the exact shape | Send the exact schema once the API accepts top-level combinators | low |
 | 5 | B2.3 | packages/ai-proxy/src/call.ts | ai_usage rows are written in the caller's tx; a rollback on AiError loses them (R14, caps) | Write usage on its own connection | medium |
 | 8 | B3.1 | apps/web/src/components/RightPanel.tsx | Right panel hidden below lg width, no mobile menu | Collapsible nav/panel (Radix Dialog sheet) for narrow screens | low |
@@ -112,3 +111,5 @@ data-loss handling, accessibility.
 | 122 | B8.3 | packages/db/seed/reg01/README.md | Goods only (`client.goods.hsn`); SAC codes for services are left to the human | `client.goods.sac` with a `when` | low |
 | 123 | B8.3 | packages/db/seed/reg01/README.md | Optional fields are not bound (middle name, citizen, also signatory, primary signatory, premises, floor, landmark, office phone, constitution proof); the human fills them | Add profile fields + binds (the comment names no upgrade) | low |
 | 124 | B8.1 | packages/db/seed/reg01/README.md | The simulator always asks Aadhaar authentication and then a GSK appointment (the portal asks GSK only when biometric verification is needed) | A profile flag and a `when` on `gsk.book` | low |
+| 125 | dev | apps/web/src/lib/dev-auth.ts | Dev-only login bypass: `ORCHESH_DEV_AUTH_BYPASS=1` (not in production) makes every request the seeded demo user (owner request 2026-11-23, for local testing) | Unset the variable and delete `dev-auth.ts` and its callers in `session.ts`, `proxy.ts`, `server.ts` before any deployment | high |
+| 126 | B7.7 | apps/web/src/lib/site-check.ts | Bare site names in a chat message are told apart from file names (`report.pdf`) by a short list of file endings, not the public suffix list; a word like `notes.final` can still start a (harmless, guarded) terms lookup | Check the last label against the IANA TLD list | low |

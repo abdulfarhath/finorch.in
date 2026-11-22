@@ -84,10 +84,13 @@ export const zRuleConfirmCard = z.strictObject({
   domain: z.string().max(253),
   action: z.string().max(80),
   proposed: zRuleVerdict,
-  confidence: zLegality.shape.confidence,
+  // Absent on a card shown again from the stored rule (the rules table keeps no AI summary or confidence).
+  confidence: zLegality.shape.confidence.optional(),
   api_call_allowed: z.boolean(),
-  summary: zLegality.shape.summary,
+  summary: zLegality.shape.summary.optional(),
   excerpts: z.array(z.strictObject({ text: z.string().max(200), location: z.string().max(120).optional() })).max(2),
+  /** The terms page that was read (absent on cards from before 2026-11-23). */
+  terms_url: z.url({ protocol: /^https$/ }).max(2000).optional(),
 });
 
 export const zChatCard = z.discriminatedUnion("card", [

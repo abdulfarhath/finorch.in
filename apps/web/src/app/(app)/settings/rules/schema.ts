@@ -11,7 +11,7 @@ export const RULE_ACTIONS = {
 } as const;
 export type RuleAction = keyof typeof RULE_ACTIONS;
 
-const HOST_RE = /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+export const HOST_RE = /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 export const zCheckSiteForm = z.object({
   domain: z

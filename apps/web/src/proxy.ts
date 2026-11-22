@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuth } from "@/lib/auth";
+import { devAuthBypass } from "@/lib/dev-auth";
 
 const PUBLIC_PATHS = new Set(["/login", "/sign-up", "/forgot-password", "/reset-password"]);
 
@@ -8,6 +9,9 @@ const PUBLIC_PATHS = new Set(["/login", "/sign-up", "/forgot-password", "/reset-
  * and signed-in users away from the login pages. API routes check the session themselves.
  */
 export async function proxy(request: NextRequest) {
+  // Dev-only login bypass (src/lib/dev-auth.ts): everyone counts as signed in; login pages go to Home.
+  if (devAuthBypass())
+    return PUBLIC_PATHS.has(request.nextUrl.pathname) ? NextResponse.redirect(new URL("/", request.url)) : NextResponse.next();
   // Through the auth router (not auth.api) so the refresh is not skipped for RSC requests,
   // and the refreshed session cookie can be copied onto our response.
   const res = await getAuth().handler(

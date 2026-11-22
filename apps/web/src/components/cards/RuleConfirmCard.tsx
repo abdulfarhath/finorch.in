@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { ArrowRight, UserRound } from "lucide-react";
+import { ArrowRight, ExternalLink, UserRound } from "lucide-react";
 import { zLegality, zRuleVerdict, type RuleVerdict } from "@orchesh/shared";
 import { Status, VERDICT } from "@/app/(app)/settings/Status";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import type { OnAction } from "./actions";
 import { CardShell } from "./CardShell";
 import type { RuleConfirmCardData } from "./schema";
 
-const CONFIDENCE_WORD: Record<RuleConfirmCardData["confidence"], string> = {
+const CONFIDENCE_WORD: Record<NonNullable<RuleConfirmCardData["confidence"]>, string> = {
   [zLegality.shape.confidence.enum.low]: "Low",
   [zLegality.shape.confidence.enum.medium]: "Medium",
   [zLegality.shape.confidence.enum.high]: "High",
@@ -18,6 +18,7 @@ const CONFIDENCE_WORD: Record<RuleConfirmCardData["confidence"], string> = {
 /**
  * Confirm the AI's legality proposal once (R9). Excerpts are quoted with their location.
  * Unsure (low confidence or no cited text) pre-selects `human`; the user can pick any verdict.
+ * A card shown again from the stored rule has no summary or confidence; its stored verdict is pre-selected.
  */
 export function RuleConfirmCard({ card, onAction }: { card: RuleConfirmCardData; onAction: OnAction }) {
   const unsure = card.confidence === zLegality.shape.confidence.enum.low || card.excerpts.length === 0;
@@ -36,12 +37,33 @@ export function RuleConfirmCard({ card, onAction }: { card: RuleConfirmCardData;
       <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-sm">
         <dt className="text-text-dim">AI proposal</dt>
         <dd><Status {...VERDICT[card.proposed]} /></dd>
-        <dt className="text-text-dim">Confidence</dt>
-        <dd>{CONFIDENCE_WORD[card.confidence]}</dd>
+        {card.confidence && (
+          <>
+            <dt className="text-text-dim">Confidence</dt>
+            <dd>{CONFIDENCE_WORD[card.confidence]}</dd>
+          </>
+        )}
         <dt className="text-text-dim">API calls</dt>
         <dd>{card.api_call_allowed ? "Allowed" : "Not allowed"}</dd>
       </dl>
-      <p className="text-sm text-text-dim">{card.summary}</p>
+      <p className="text-sm text-text-dim">
+        {card.summary ?? "Proposed earlier and not confirmed yet."}
+      </p>
+      {card.terms_url && (
+        <p className="text-sm">
+          <span className="text-text-dim">Terms page read: </span>
+          <a
+            href={card.terms_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 break-all text-purple-light underline underline-offset-2"
+          >
+            {card.terms_url}
+            <ExternalLink aria-hidden className="size-3.5 shrink-0" />
+            <span className="sr-only">(opens in a new tab)</span>
+          </a>
+        </p>
+      )}
       {card.excerpts.length > 0 ? (
         card.excerpts.map((e, i) => (
           <figure key={i} className="flex flex-col gap-1 border-l-2 border-border-strong pl-3 text-sm">

@@ -146,6 +146,7 @@ const AI_MESSAGE: Record<AiError["code"], string> = {
   pii_blocked: "No AI summary: the diff looked like it held personal data, so it was not sent.",
   invalid_output: "No AI summary: the AI returned an invalid summary twice.",
   api: "No AI summary: the AI request failed.",
+  api_rejected: "No AI summary: the AI service rejected the request.",
 };
 
 export interface Preview {

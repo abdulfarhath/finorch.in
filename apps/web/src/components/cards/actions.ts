@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { zRuleVerdict } from "@orchesh/shared";
+import { HOST_RE } from "@/app/(app)/settings/rules/schema";
 
 const zId = z.uuid();
 
@@ -16,6 +17,7 @@ export const zChatAction = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("open_client"), clientId: zId.nullable() }), // null = clients list
   z.strictObject({ type: z.literal("open_evidence"), evidenceId: zId }),
   z.strictObject({ type: z.literal("confirm_rule"), ruleId: zId, verdict: zRuleVerdict }),
+  z.strictObject({ type: z.literal("check_site"), domain: z.string().regex(HOST_RE) }), // opens the Settings form
 ]);
 export type ChatAction = z.infer<typeof zChatAction>;
 export type OnAction = (action: ChatAction) => void;

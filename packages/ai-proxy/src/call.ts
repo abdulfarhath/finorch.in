@@ -24,7 +24,8 @@ const HTTP_RETRIES = 2;
 /** One retry when the tool input fails its schema. */
 const VALIDATION_TRIES = 2;
 
-export type AiErrorCode = "pii_blocked" | "cap_turns" | "cap_run" | "cap_month" | "no_key" | "invalid_output" | "api";
+/** `api` = no answer (network, timeout, 429, 5xx); `api_rejected` = the API refused the request (other 4xx). */
+export type AiErrorCode = "pii_blocked" | "cap_turns" | "cap_run" | "cap_month" | "no_key" | "invalid_output" | "api" | "api_rejected";
 
 export class AiError extends Error {
   constructor(readonly code: AiErrorCode, message: string, options?: ErrorOptions) {
@@ -112,6 +113,17 @@ const logUsage = (ctx: CallCtx, purpose: AiPurpose, model: string, ms: number, u
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** One server log line per failed request: structure only, never the key, headers or request body (R2/R3). */
+const logFailure = (purpose: AiPurpose, model: string, e: unknown) => {
+  const api = e instanceof APIError ? e : undefined;
+  const body = api?.error as { error?: { type?: string; message?: string } } | undefined;
+  console.error(`ai-proxy: ${purpose} failed`, JSON.stringify({
+    model, status: api?.status ?? null, name: e instanceof Error ? e.name : typeof e,
+    type: body?.error?.type ?? null, message: (body?.error?.message ?? (e instanceof Error ? e.message : "")).slice(0, 300),
+    requestId: api?.requestID ?? null,
+  }));
+};
+
 /** One model request with a small bounded retry on 429 / 5xx (L10). */
 const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, ctx: CallCtx, purpose: AiPurpose): Promise<Message> => {
   for (let i = 0; ; i++) {
@@ -122,7 +134,11 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
     } catch (e) {
       await logUsage(ctx, purpose, params.model, Date.now() - t0, null);
       const retry = e instanceof APIError && (e.status === 429 || (e.status ?? 0) >= 500);
-      if (!retry || i >= HTTP_RETRIES) throw new AiError("api", e instanceof Error ? e.message : "AI request failed", { cause: e });
+      if (!retry || i >= HTTP_RETRIES) {
+        logFailure(purpose, params.model, e);
+        const rejected = e instanceof APIError && e.status !== undefined && e.status < 500 && e.status !== 429;
+        throw new AiError(rejected ? "api_rejected" : "api", e instanceof Error ? e.message : "AI request failed", { cause: e });
+      }
       const after = Number(e.headers?.get("retry-after")) * 1000;
       await sleep(Math.min(after > 0 ? after : 1000 * 2 ** i, 10_000));
       continue;
@@ -142,8 +158,11 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
   const { system, user } = render(p, req.vars);
   const model = await pickModel(ctx.tx, req.purpose, p.modelClass);
   const messages: MessageParam[] = [{ role: "user", content: user }];
-  // shortcut: extended thinking (recipe-writer, legality) is off because the API does not allow it with a forced tool — upgrade: thinking + tool_choice auto, reject answers without the tool call
-  const tool_choice = { type: "tool", name: p.tool.name, disable_parallel_tool_use: true } as const;
+  // Prompts with extended thinking (recipe-writer, legality) use tool_choice auto: the large models (Sonnet 5.5+)
+  // reject a forced tool, and thinking needs auto. An answer without the tool call is retried once below (A-87).
+  const tool_choice = p.thinking
+    ? { type: "auto", disable_parallel_tool_use: true } as const
+    : { type: "tool", name: p.tool.name, disable_parallel_tool_use: true } as const;
   let client: Anthropic | undefined;
   let issues = "";
 
@@ -166,13 +185,12 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     const parsed = block ? req.schema.safeParse(block.input) : undefined;
     if (parsed?.success) return { output: parsed.data, turns: turn };
     issues = parsed ? z.prettifyError(parsed.error) : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`;
-    if (block) {
-      messages.push(
-        { role: "assistant", content: [{ type: "tool_use", id: block.id, name: block.name, input: block.input }] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: block.id, is_error: true,
-          content: `Invalid tool input:\n${issues.slice(0, 1000)}\nCall ${p.tool.name} again with input that matches the schema.` }] },
-      );
-    }
+    // The whole answer goes back unchanged (thinking blocks included), then the fix request.
+    if (res.content.length) messages.push({ role: "assistant", content: res.content });
+    messages.push(block
+      ? { role: "user", content: [{ type: "tool_result", tool_use_id: block.id, is_error: true,
+          content: `Invalid tool input:\n${issues.slice(0, 1000)}\nCall ${p.tool.name} again with input that matches the schema.` }] }
+      : { role: "user", content: `Call the ${p.tool.name} tool now with your answer as its input.` });
   }
   throw new AiError("invalid_output", `${req.prompt}: tool output failed its schema: ${issues.slice(0, 300)}`);
 }

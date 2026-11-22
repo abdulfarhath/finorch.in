@@ -80,11 +80,12 @@ const zFrameProbe = z.tuple([z.string().max(8192), z.string().max(300)]);
  * run must not read or type on a host outside them. content.ts guards against a second run in the same frame. The caller checked the tab URL.
  */
 // shortcut: cross-origin child frames are not snapshotted, even on an allowlisted host — upgrade: send the run's recipe domains with the run and accept frames on those hosts
-async function inject(tabId: number): Promise<number[]> {
+async function inject(tabId: number, onError?: (message: string) => void): Promise<number[]> {
+  const fail = (e: unknown) => onError?.(e instanceof Error ? e.message : String(e));
   // A one-line probe in every frame the extension can reach (host permission = allowlisted, granted sites only).
   const probe = await chrome.scripting
     .executeScript({ target: { tabId, allFrames: true }, func: () => [location.href, location.origin] })
-    .catch(() => []);
+    .catch((e: unknown) => (fail(e), []));
   const seen = probe.map((r) => ({ frameId: r.frameId, at: zFrameProbe.safeParse(r.result).data }));
   const top = seen.find((f) => f.frameId === 0)?.at;
   if (!top) return [];
@@ -92,7 +93,7 @@ async function inject(tabId: number): Promise<number[]> {
     .filter((f) => f.at && (f.frameId === 0 || (top[1] !== "null" && f.at[1] === top[1])))
     .map((f) => f.frameId)
     .sort((a, b) => a - b);
-  await chrome.scripting.executeScript({ target: { tabId, frameIds: ok }, files: ["content.js"] }).catch(() => undefined);
+  await chrome.scripting.executeScript({ target: { tabId, frameIds: ok }, files: ["content.js"] }).catch(fail);
   return ok;
 }
 
@@ -232,6 +233,7 @@ chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: A
     if (m.t === "teach_stop") return stopTeach(m.session_id);
     if (teach) return { ok: false, error: "busy" };
     resetEvidence();
+    allowlist = null; // the tick alarm keeps the worker alive for hours: read the sites confirmed since
     await startRun(m.run_id);
     void loadRunSheet(m.run_id);
     void syncEvidence(); // run start: the side panel asks for the capture grant when it is missing
@@ -251,6 +253,7 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 
 // The user granted a host from the side panel: inject into its open tabs.
 chrome.permissions.onAdded.addListener(() => {
+  allowlist = null; // the user usually grants a site just after confirming it in the app: the cached list predates it
   void loadAllowlist().then(injectOpenTabs);
 });
 
@@ -774,29 +777,35 @@ const zRecordOk = z.object({ ok: z.literal(true) });
 const zRecordStop = z.object({ ok: z.literal(true), events: z.array(zTraceEvent).max(TRACE_MAX) });
 const zRecordEvents = z.object({ type: z.literal("record_events"), events: z.array(zTraceEvent).max(TRACE_MAX) });
 
-/** (Re)start the page recorder on the Teach tab. False when the tab is gone, not allowlisted or does not answer. */
-async function recordStart(t: Teach): Promise<boolean> {
+/** (Re)start the page recorder on the Teach tab. undefined when it runs, else why not (Chrome's message when there is one). */
+async function recordStart(t: Teach): Promise<string | undefined> {
   const tab = await chrome.tabs.get(t.tabId).catch(() => null);
   const hosts = await loadAllowlist();
-  if (!isAllowedUrl(tab?.url, hosts)) return false;
-  await inject(t.tabId);
+  if (!isAllowedUrl(tab?.url, hosts)) return "the tab closed or left the allowed site";
+  let injectError: string | undefined;
+  await inject(t.tabId, (e) => (injectError ??= e));
   // shortcut: record_start sends an empty static set (the worker has none outside a run), so traces keep labels but no free text or shown options — upgrade: the binds route also returns static sets per page_sig
   const msg = { type: "record_start", salt: t.binds.salt, binds: t.binds.binds, staticSet: [] };
   try {
-    return zRecordOk.safeParse(await chrome.tabs.sendMessage(t.tabId, msg, { frameId: 0 })).success;
-  } catch {
-    return false;
+    const ok = zRecordOk.safeParse(await chrome.tabs.sendMessage(t.tabId, msg, { frameId: 0 })).success;
+    return ok ? undefined : "the page recorder refused to start";
+  } catch (e) {
+    return injectError ?? (e instanceof Error ? e.message : String(e));
   }
 }
 
 async function startTeach(sessionId: string): Promise<AppReply> {
   if (teach) return teach.sessionId === sessionId && !teach.stopping ? { ok: true } : { ok: false, error: "busy" };
   if ((await getSession()).runId) return { ok: false, error: "busy" };
+  allowlist = null; // the tick alarm keeps the worker alive for hours: read the sites confirmed since
+  const hosts = await loadAllowlist();
+  if (hosts.length === 0) return { ok: false, error: "no_hosts" };
   const tabId = await pickTab(undefined);
-  if (tabId === undefined) return { ok: false, error: "no_page" };
+  if (tabId === undefined) return { ok: false, error: "no_tab", detail: hosts.join(", ").slice(0, 300) };
   const res = await authFetch(`/api/extension/teach/${encodeURIComponent(sessionId)}/binds`);
-  const binds = res?.ok ? zTeachBinds.safeParse(await res.json().catch(() => null)) : null;
-  if (!binds?.success) return { ok: false, error: "failed" };
+  if (!res?.ok) return { ok: false, error: "binds_failed", detail: res ? `HTTP ${res.status}` : "no answer" };
+  const binds = zTeachBinds.safeParse(await res.json().catch(() => null));
+  if (!binds.success) return { ok: false, error: "binds_failed", detail: "unexpected answer" };
   if (teach || (await getSession()).runId) return { ok: false, error: "busy" }; // a run or session began meanwhile
   const t: Teach = {
     sessionId,
@@ -807,12 +816,13 @@ async function startTeach(sessionId: string): Promise<AppReply> {
     keepAlive: setInterval(() => void chrome.runtime.getPlatformInfo(), KEEPALIVE_MS),
   };
   teach = t;
-  if (await recordStart(t)) {
+  const why = await recordStart(t);
+  if (why === undefined) {
     await showTeach(t);
     return { ok: true };
   }
   endTeach(t);
-  return { ok: false, error: "no_page" };
+  return { ok: false, error: "no_recorder", detail: why.slice(0, 300) };
 }
 
 /** Side panel "Teach" section: recording state and event count only (storage.session, no event content). */

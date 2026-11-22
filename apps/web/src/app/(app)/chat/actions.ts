@@ -16,25 +16,40 @@ import { appendCard } from "@/lib/orchestrator-chat";
 import { RuleError, confirmRule } from "@/lib/rules";
 import { runStatusChanged } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
+import { extractHosts, MAX_HOSTS, siteCards, suggestedSkillHosts } from "@/lib/site-check";
 
-export type ChatResult = { error?: string; runId?: string };
+/** `checking`: hosts whose terms check the page now starts with POST /api/site-check (A-88). */
+export type ChatResult = { error?: string; runId?: string; checking?: string[] };
 
 const C = zCard.enum;
 const zMessage = z.string().trim().min(1, "Type a message.").max(400, "Keep the message under 400 characters.");
 const who = (user: { id: string }) => ({ userId: user.id, actor: "user" });
 
-/** Stores the user's message and the reply card. A message that looks like PII is not stored and not routed. */
+/**
+ * Stores the user's message and the reply card. A message that looks like PII is not stored and not routed.
+ * Then the site rule cards for hosts linked in the message or used by the suggested skill (lib/site-check.ts);
+ * hosts with no rule yet are returned in `checking`.
+ */
 export async function sendMessage(input: string): Promise<ChatResult> {
   const p = zMessage.safeParse(input);
   if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid message." };
   const message = p.data;
-  await withRequestUser(async (tx, user) => {
+  const checking = await withRequestUser(async (tx, user) => {
     const pii = scanPii([message]).length > 0;
     await appendCard(tx, user.id, "user", { card: C.text, text: pii ? "(Message not kept: it looked like personal data.)" : message });
-    await appendCard(tx, user.id, "assistant", pii ? aiErrorCard("pii_blocked") : await route(tx, user.id, message));
+    if (pii) {
+      await appendCard(tx, user.id, "assistant", aiErrorCard("pii_blocked"));
+      return [];
+    }
+    const reply = await route(tx, user.id, message);
+    await appendCard(tx, user.id, "assistant", reply);
+    const linked = extractHosts(message);
+    const fromSkill = (await suggestedSkillHosts(tx, reply)).filter((h) => !linked.includes(h));
+    const hosts = [...linked.map((host) => ({ host, linked: true })), ...fromSkill.map((host) => ({ host, linked: false }))];
+    return siteCards(tx, user.id, hosts.slice(0, MAX_HOSTS));
   });
   revalidatePath("/");
-  return {};
+  return checking.length ? { checking } : {};
 }
 
 /** Expected refusal → an error card in the chat + the message for the live region. Anything else is rethrown. */

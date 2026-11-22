@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { AiError, call, scanPii } from "@orchesh/ai-proxy";
-import { rules, sql, type Tx } from "@orchesh/db";
+import { isNull, rules, sql, type Tx } from "@orchesh/db";
 import { zCard, zLegality, zRuleVerdict, type Legality, type RuleVerdict } from "@orchesh/shared";
 import type { CheckSiteForm } from "../app/(app)/settings/rules/schema";
 import { auditAs } from "./audit";
@@ -97,15 +97,48 @@ const codePoint = (n: number) => (n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0
 const decodeEntities = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) =>
   e[0] === "#" ? codePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : (ENTITIES[e.toLowerCase()] ?? m));
 
+/**
+ * The page regexes below, made linear on a hostile 1 MB page with the same output. A lazy `[\s\S]*?` or `[^>]*`
+ * regex rescans the rest of the page from every opening that has no closing after it (quadratic). Past the last
+ * possible closing no match can start, so only the part up to it is searched (`upTo`); script-like blocks stop
+ * looking for a tag name once it has no closing tag left (`dropBlocks`). Same output keeps terms hashes stable.
+ */
+const upTo = (s: string, closing: string, re: RegExp, to: string) => {
+  const end = s.lastIndexOf(closing) + closing.length;
+  return end < closing.length ? s : s.slice(0, end).replace(re, to) + s.slice(end);
+};
+
+/** = s.replace(/<(script|style|…)\b[\s\S]*?<\/\1\s*>/gi, " ") */
+function dropBlocks(s: string): string {
+  const open = /<(script|style|noscript|template|svg|head|iframe|object)\b/gi;
+  const noClose = new Set<string>();
+  let out = "";
+  let pos = 0;
+  for (let m; (m = open.exec(s)); ) {
+    const name = m[1]!.toLowerCase();
+    if (noClose.has(name)) continue;
+    const close = new RegExp(`<\\/${name}\\s*>`, "gi");
+    close.lastIndex = m.index + m[0].length;
+    const c = close.exec(s);
+    if (!c) {
+      noClose.add(name);
+      continue;
+    }
+    out += `${s.slice(pos, m.index)} `;
+    pos = open.lastIndex = c.index + c[0].length;
+  }
+  return out + s.slice(pos);
+}
+
 /** HTML → plain text lines: scripts, styles and tags removed, whitespace collapsed, no empty lines. */
 export function pageText(body: string, html: boolean): string {
   let t = body;
   if (html) {
-    t = t
-      .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<(script|style|noscript|template|svg|head|iframe|object)\b[\s\S]*?<\/\1\s*>/gi, " ")
-      .replace(/<\/?(p|div|br|li|ul|ol|h[1-6]|tr|td|th|section|article|header|footer|nav|main|table|blockquote|pre|dd|dt|hr)\b[^>]*>/gi, "\n")
-      .replace(/<[^>]*>/g, " ");
+    t = upTo(t, "-->", /<!--[\s\S]*?-->/g, " ");
+    t = dropBlocks(t);
+    t = upTo(t, ">",
+      /<\/?(p|div|br|li|ul|ol|h[1-6]|tr|td|th|section|article|header|footer|nav|main|table|blockquote|pre|dd|dt|hr)\b[^>]*>/gi, "\n");
+    t = upTo(t, ">", /<[^>]*>/g, " ");
     t = decodeEntities(t);
   }
   // No angle brackets survive, so the text cannot close the prompt's <terms> wrapper (P6).
@@ -114,19 +147,16 @@ export function pageText(body: string, html: boolean): string {
 
 export type TermsFetch = { text: string; hash: string };
 
+type Page = { body: string; html: boolean; url: URL };
+
 /**
- * GET the terms page and return its text and sha256 (of the full text, before contact lines are removed).
- * Redirects are followed by hand so every hop gets the same checks.
+ * GET one page on `domain` (html or plain text). Redirects are followed by hand so every hop gets the same
+ * checks (checkTarget). `budget`, when given, counts every request (each hop) and refuses when it is used up.
  */
-// shortcut: only the one terms page is fetched, not robots.txt or an API policy (legality.md Inputs 2) — upgrade: also fetch https://<domain>/robots.txt and append it to {{terms}}
-export async function fetchTerms(termsUrl: string, domain: string): Promise<TermsFetch> {
-  let url: URL;
-  try {
-    url = new URL(termsUrl);
-  } catch {
-    throw new LegalityError("This is not a valid link.");
-  }
+async function fetchPage(start: URL, domain: string, budget?: { left: number }): Promise<Page> {
+  let url = start;
   for (let hop = 0; ; hop++) {
+    if (budget && budget.left-- <= 0) throw new LegalityError("Too many requests to this site.");
     await checkTarget(url, domain);
     let res: Response;
     try {
@@ -156,9 +186,105 @@ export async function fetchTerms(termsUrl: string, domain: string): Promise<Term
       await res.body?.cancel();
       throw new LegalityError("The terms link is not a web page or text file.");
     }
-    const text = pageText(await readCapped(res), html);
-    return { text, hash: createHash("sha256").update(text).digest("hex") };
+    return { body: await readCapped(res), html, url };
   }
+}
+
+/** GET the terms page and return its text and sha256 (of the full text, before contact lines are removed). */
+// shortcut: only the one terms page is fetched, not robots.txt or an API policy (legality.md Inputs 2) — upgrade: also fetch https://<domain>/robots.txt and append it to {{terms}}
+export async function fetchTerms(termsUrl: string, domain: string): Promise<TermsFetch> {
+  let url: URL;
+  try {
+    url = new URL(termsUrl);
+  } catch {
+    throw new LegalityError("This is not a valid link.");
+  }
+  const page = await fetchPage(url, domain);
+  const text = pageText(page.body, page.html);
+  return { text, hash: createHash("sha256").update(text).digest("hex") };
+}
+
+// ── Terms page discovery (automatic check from chat) ─────────────────────────
+
+/** Every request of one discovery counts, redirect hops included. */
+const DISCOVERY_REQUESTS = 8;
+const MAX_CANDIDATES = 3;
+/** Anchors looked at on the home page; tag and link text are read within fixed windows (no unbounded regex). */
+const MAX_ANCHORS = 3000;
+const TERMS_PATHS = ["/terms", "/termsofuse", "/terms-of-use", "/terms-and-conditions", "/legal/terms", "/tos"];
+const TERMS_TEXT = /terms|conditions of use|\btos\b/i;
+const TERMS_HREF = /terms|conditions|\btos\b/i;
+const LEGAL = /\blegal\b/i;
+const NOT_TERMS = /privacy|cookie/i;
+
+/** Same-site https links on the page whose text or path looks like the terms, best first (at most MAX_CANDIDATES). */
+export function termsLinks(body: string, base: URL, domain: string): URL[] {
+  const found = new Map<string, { url: URL; score: number }>();
+  const start = /<a\b/gi;
+  for (let m, n = 0; (m = start.exec(body)) && n < MAX_ANCHORS; n++) {
+    const close = body.slice(m.index, m.index + 2000).indexOf(">");
+    if (close < 0) continue;
+    const tag = body.slice(m.index, m.index + close);
+    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
+    const raw = decodeEntities((href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim());
+    if (!raw || raw.startsWith("#")) continue;
+    const after = body.slice(m.index + close + 1, m.index + close + 301);
+    const end = after.search(/<\/a\s*>/i);
+    const text = end < 0 ? "" : decodeEntities(after.slice(0, end).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+    let url: URL;
+    try {
+      url = new URL(raw, base);
+    } catch {
+      continue;
+    }
+    url.hash = "";
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    if (url.protocol !== "https:" || !sameSite(host, domain)) continue;
+    const path = url.pathname + url.search;
+    const score = (TERMS_TEXT.test(text) ? 4 : 0) + (TERMS_HREF.test(path) ? 2 : 0) + (LEGAL.test(text) || LEGAL.test(path) ? 1 : 0)
+      + (host === domain ? 0.5 : 0);
+    if (score < 1 || (score < 4 && (NOT_TERMS.test(text) || NOT_TERMS.test(path)))) continue;
+    const had = found.get(url.href);
+    if (!had || had.score < score) found.set(url.href, { url, score });
+  }
+  return [...found.values()].sort((a, b) => b.score - a.score).slice(0, MAX_CANDIDATES).map((c) => c.url);
+}
+
+/**
+ * Finds the terms page of `host`: its home page's terms links first, then a few common paths. Same fetch and
+ * checks as fetchTerms on every request (checkTarget: https, public address, same site, never a government
+ * portal), at most DISCOVERY_REQUESTS requests. Returns the page's final URL, or null when none was found.
+ */
+export async function discoverTermsUrl(host: string): Promise<string | null> {
+  if (isGovHost(host)) return null;
+  const budget = { left: DISCOVERY_REQUESTS };
+  const tried = new Set<string>();
+  const termsPage = async (url: URL): Promise<string | null> => {
+    if (tried.has(url.href)) return null;
+    tried.add(url.href);
+    try {
+      const p = await fetchPage(url, host, budget);
+      return p.html && pageText(p.body, true).length >= MIN_CHARS ? p.url.href : null;
+    } catch (e) {
+      if (e instanceof LegalityError) return null;
+      throw e;
+    }
+  };
+  let home: Page;
+  try {
+    home = await fetchPage(new URL(`https://${host}/`), host, budget);
+  } catch (e) {
+    if (e instanceof LegalityError) return null; // unreachable or refused: no guessing on other paths
+    throw e;
+  }
+  tried.add(home.url.href);
+  const links = home.html ? termsLinks(home.body, home.url, host) : [];
+  for (const url of [...links, ...TERMS_PATHS.map((p) => new URL(p, home.url))]) {
+    if (budget.left <= 0) break;
+    const found = await termsPage(url);
+    if (found) return found;
+  }
+  return null;
 }
 
 /**
@@ -212,6 +338,7 @@ const AI_ERROR: Record<AiError["code"], string> = {
   cap_turns: "The AI turn limit is reached.",
   invalid_output: "The AI answer did not match the rule format. No rule was proposed. Try again.",
   api: "The AI service did not answer. Try again in a moment.",
+  api_rejected: "The AI service rejected the request. No rule was proposed. Try again later or check the model in Settings.",
 };
 
 export type CheckSiteResult = { ok: true; ruleId: string; proposed: RuleVerdict } | { ok: false; error: string };
@@ -219,9 +346,12 @@ export type CheckSiteResult = { ok: true; ruleId: string; proposed: RuleVerdict 
 /**
  * B7.7: fetch → strip → hash → legality prompt → unconfirmed rule (upsert per domain × action) → rule_confirm card.
  * Runs in the caller's withUser tx. AI errors are caught and returned, so the tx and its ai_usage rows commit (R14).
- * Re-checking a confirmed rule clears its approval until the user confirms again.
+ * Re-checking a confirmed rule clears its approval until the user confirms again, except with `keepConfirmed`
+ * (the automatic check from chat): then a rule confirmed in the meantime is left as it is.
  */
-export async function checkSite(tx: Tx, user: { id: string }, input: CheckSiteForm): Promise<CheckSiteResult> {
+export async function checkSite(
+  tx: Tx, user: { id: string }, input: CheckSiteForm, opts: { keepConfirmed?: boolean } = {},
+): Promise<CheckSiteResult> {
   const { domain, action, termsUrl } = input;
   if (isGovHost(domain)) return { ok: false, error: "Government portals are never fetched. Their rule stays “You do it” (R11)." };
 
@@ -255,23 +385,29 @@ export async function checkSite(tx: Tx, user: { id: string }, input: CheckSiteFo
   const proposed: RuleVerdict = unsure ? H : aiVerdict;
   const apiCallAllowed = !unsure && proposal.api_call_allowed;
 
+  const termsHref = new URL(termsUrl).href;
   const values = {
     verdict: proposed,
     apiCallAllowed,
     excerpts: excerpts.map((e) => (e.location ? `${e.text} — ${e.location}` : e.text)),
-    termsHash: packTermsHash(fetched.hash, new URL(termsUrl).href),
+    termsHash: packTermsHash(fetched.hash, termsHref),
     // A fresh proposal: not approved (so off the allowlist) and no longer waiting for review.
     approvedBy: null,
     approvedAt: null,
     reviewNeeded: false,
   };
   const [row] = await tx.insert(rules).values({ userId: user.id, domain, action, ...values })
-    .onConflictDoUpdate({ target: [rules.userId, rules.domain, rules.action], set: { ...values, updatedAt: sql`now()` } })
+    .onConflictDoUpdate({
+      target: [rules.userId, rules.domain, rules.action],
+      set: { ...values, updatedAt: sql`now()` },
+      ...(opts.keepConfirmed ? { setWhere: isNull(rules.approvedAt) } : {}),
+    })
     .returning({ id: rules.id });
+  if (!row) return { ok: false, error: `${domain} already has a confirmed rule. It was left as it is.` };
 
   await appendCard(tx, user.id, "assistant", {
     card: zCard.enum.rule_confirm,
-    rule_id: row!.id,
+    rule_id: row.id,
     domain,
     action,
     proposed,
@@ -279,7 +415,8 @@ export async function checkSite(tx: Tx, user: { id: string }, input: CheckSiteFo
     api_call_allowed: apiCallAllowed,
     summary: proposal.summary,
     excerpts,
+    terms_url: termsHref,
   });
-  await auditAs(tx, { userId: user.id, actor: "user" }, "rule.propose", row!.id, `${domain} · ${action} · ${proposed}`);
-  return { ok: true, ruleId: row!.id, proposed };
+  await auditAs(tx, { userId: user.id, actor: "user" }, "rule.propose", row.id, `${domain} · ${action} · ${proposed}`);
+  return { ok: true, ruleId: row.id, proposed };
 }

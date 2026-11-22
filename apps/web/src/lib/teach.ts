@@ -59,6 +59,7 @@ const AI_MESSAGE: Record<AiError["code"], string> = {
   pii_blocked: "The trace looked like it held personal data, so it was not sent to the AI.",
   invalid_output: "The recipe writer returned an invalid recipe twice. Write it again or record again.",
   api: "The AI request failed. Try again.",
+  api_rejected: "The AI service rejected the recipe request. Try again later.",
 };
 
 /** A `drafting` row older than this is taken as a crashed call and may be retried. */

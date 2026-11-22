@@ -1,0 +1,149 @@
+/**
+ * Automatic site check from chat (B7.7 follow-up, A-88). A host is known from a link in the user's message or
+ * from the recipe domains of the skill the request routes to. Code decides what happens (R4):
+ * government portal → a text card, no fetch (R11); confirmed rule → nothing; open proposal → the stored proposal
+ * as a rule_confirm card again (no AI call); no rule → find the terms page, then the same `checkSite` as the
+ * Settings form. The user still confirms once on the card (R9); nothing here confirms a rule.
+ *
+ * `siteCards` runs inside sendMessage (fast: DB only). `autoCheckSite` does the slow part (fetches + one AI call)
+ * from POST /api/site-check, so the chat input is free while it runs.
+ */
+import { isIP } from "node:net";
+import { and, eq, loadVerifiedSkill, rules, skills, sql, type Tx } from "@orchesh/db";
+import { zCard } from "@orchesh/shared";
+import { HOST_RE } from "@/app/(app)/settings/rules/schema";
+import type { ChatCardData, RuleConfirmCardData } from "@/components/cards/schema";
+import { isGovHost } from "./gov";
+import { checkSite, discoverTermsUrl, unpackTermsHash } from "./legality";
+import { appendCard } from "./orchestrator-chat";
+
+const C = zCard.enum;
+export const MAX_HOSTS = 3;
+
+const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
+/** Bare names like example.com or www.shop.example.co.in; not part of an email (no @ before) or a longer word. */
+const BARE_RE = /(?<![@\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?![\w-]|\.[a-z0-9])/gi;
+// shortcut: bare names are told apart from file names by a short list of file endings, not the public suffix list — upgrade: check the last label against the IANA TLD list
+const FILE_ENDINGS = new Set(["pdf", "doc", "docx", "xls", "xlsx", "csv", "txt", "png", "jpg", "jpeg", "gif", "zip", "json", "xml", "html", "htm", "js", "ts", "md"]);
+
+const appHost = () => {
+  try {
+    return new URL(process.env.APP_URL ?? process.env.BETTER_AUTH_URL ?? "").hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+};
+
+/** A clean public hostname, or null (localhost, IP literals, the app itself and anything HOST_RE refuses). */
+export function cleanHost(h: string): string | null {
+  const host = h.trim().toLowerCase().replace(/\.$/, "");
+  if (!HOST_RE.test(host) || isIP(host) || host.endsWith(".localhost") || host === appHost()) return null;
+  return host;
+}
+
+/** Hosts named in a chat message: http(s) links first, then bare names. Lowercase, deduped, at most MAX_HOSTS. */
+export function extractHosts(message: string): string[] {
+  const out = new Set<string>();
+  const add = (h: string | null) => {
+    if (h && out.size < MAX_HOSTS) out.add(h);
+  };
+  for (const m of message.match(URL_RE) ?? []) {
+    const u = URL.canParse(m) ? new URL(m) : null;
+    add(u ? cleanHost(u.hostname) : null);
+  }
+  for (const m of message.replace(URL_RE, " ").match(BARE_RE) ?? []) {
+    if (!FILE_ENDINGS.has(m.slice(m.lastIndexOf(".") + 1).toLowerCase())) add(cleanHost(m));
+  }
+  return [...out];
+}
+
+/** Recipe domains of the skill version on an agent_suggest card (same verified read as applyRunMode). */
+export async function suggestedSkillHosts(tx: Tx, card: ChatCardData): Promise<string[]> {
+  if (card.card !== C.agent_suggest || !card.facts?.subagent) return [];
+  const { id, version } = card.facts.subagent;
+  try {
+    return await tx.transaction(async (sp) => {
+      const [s] = await sp.select({ id: skills.id }).from(skills)
+        .where(and(eq(skills.subagentId, id), eq(skills.version, version))).limit(1);
+      if (!s) return [];
+      const { recipe } = await loadVerifiedSkill(sp, s.id);
+      return recipe.domains.map(cleanHost).filter((h): h is string => h !== null);
+    });
+  } catch {
+    return []; // a skill that does not verify gets no site check; the run refuses it anyway
+  }
+}
+
+const govText = (host: string) =>
+  `${host} is a government portal. Government portals are never fetched. Their rule stays “You do it” (R11): you do those steps yourself.`;
+
+/** The stored proposal as a card again. Only what the row holds: no AI summary or confidence (not stored). */
+function storedProposalCard(r: typeof rules.$inferSelect): RuleConfirmCardData {
+  const excerpts = r.excerpts.slice(0, 2).map((e) => {
+    const i = e.lastIndexOf(" — ");
+    return i > 0 ? { text: e.slice(0, i).slice(0, 200), location: e.slice(i + 3).slice(0, 120) } : { text: e.slice(0, 200) };
+  });
+  const url = unpackTermsHash(r.termsHash)?.url;
+  return {
+    card: C.rule_confirm, rule_id: r.id, domain: r.domain, action: r.action, proposed: r.verdict,
+    api_call_allowed: r.apiCallAllowed, excerpts, ...(url && URL.canParse(url) ? { terms_url: url } : {}),
+  };
+}
+
+type Lookup = { kind: "confirmed" } | { kind: "proposal"; row: typeof rules.$inferSelect } | { kind: "none" };
+
+/** The user's rules for `host` (any action, RLS: own rows). Any confirmed one wins: it is never re-checked. */
+async function lookup(tx: Tx, host: string): Promise<Lookup> {
+  const rows = await tx.select().from(rules).where(eq(rules.domain, host));
+  if (rows.some((r) => r.approvedAt !== null)) return { kind: "confirmed" };
+  const open = rows.find((r) => r.action === "*") ?? rows[0];
+  return open ? { kind: "proposal", row: open } : { kind: "none" };
+}
+
+/**
+ * Fast part, inside sendMessage's tx: appends the cards that need no network and returns the hosts that need a
+ * terms check. `linked` hosts came from the message (a government one gets the text card); skill hosts that are
+ * government portals are skipped quietly (the run is Prepare + check there anyway).
+ */
+export async function siteCards(tx: Tx, userId: string, hosts: { host: string; linked: boolean }[]): Promise<string[]> {
+  const toCheck: string[] = [];
+  for (const { host, linked } of hosts) {
+    if (isGovHost(host)) {
+      if (linked) await appendCard(tx, userId, "assistant", { card: C.text, text: govText(host) });
+      continue;
+    }
+    const found = await lookup(tx, host);
+    if (found.kind === "proposal") await appendCard(tx, userId, "assistant", storedProposalCard(found.row));
+    if (found.kind === "none") toCheck.push(host);
+  }
+  return toCheck;
+}
+
+const formCard = (host: string, message: string, label: string): ChatCardData => ({
+  card: C.error,
+  message: message.slice(0, 300),
+  next: { label, action: { type: "check_site", domain: host } },
+});
+
+/**
+ * Slow part, one host, in its own withUser tx: discover the terms page, then checkSite (one AI call, its own
+ * audit + ai_usage rows, the rule_confirm card). Idempotent: a transaction-scoped advisory lock per
+ * (user, host) lets one check run at a time, and the rule lookup is repeated under it, so a second message
+ * naming the same host never makes a second AI call. `keepConfirmed` keeps a rule confirmed meanwhile untouched.
+ */
+export async function autoCheckSite(tx: Tx, user: { id: string }, host: string): Promise<void> {
+  if (isGovHost(host)) return; // no fetch of any kind (R11); sendMessage already showed the text card
+  const { rows: [lock] } = await tx.execute<{ ok: boolean }>(
+    sql`select pg_try_advisory_xact_lock(hashtext('orchesh.site_check'), hashtext(${`${user.id} ${host}`})) as ok`,
+  );
+  if (!lock?.ok) return; // the same check is already running; it appends the card
+  if ((await lookup(tx, host)).kind !== "none") return;
+  const termsUrl = await discoverTermsUrl(host);
+  if (!termsUrl) {
+    const msg = `Orchesh could not find the terms page of ${host}. Paste the link to its terms page in Settings → Check site terms.`;
+    return appendCard(tx, user.id, "assistant", formCard(host, msg, "Paste terms link"));
+  }
+  const res = await checkSite(tx, user, { domain: host, action: "*", termsUrl }, { keepConfirmed: true });
+  // Same words as the Settings form; the tx still commits, so checkSite's ai_usage row stays (R14).
+  if (!res.ok) await appendCard(tx, user.id, "assistant", formCard(host, `Site check of ${host}: ${res.error}`, "Check site terms"));
+}

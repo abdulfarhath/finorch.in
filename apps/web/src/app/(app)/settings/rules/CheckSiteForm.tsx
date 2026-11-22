@@ -9,7 +9,7 @@ import { checkSiteTerms } from "./actions";
 import { RULE_ACTIONS, zCheckSiteForm } from "./schema";
 
 /** Domain + action + terms link → AI proposal → rule_confirm card in chat (B7.7). */
-export function CheckSiteForm() {
+export function CheckSiteForm({ domain }: { domain?: string }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [done, setDone] = useState(false);
@@ -49,6 +49,7 @@ export function CheckSiteForm() {
       <Field
         id="domain"
         label="Site"
+        defaultValue={domain}
         placeholder="example.com"
         autoComplete="off"
         spellCheck={false}
