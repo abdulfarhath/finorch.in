@@ -1,0 +1,16 @@
+/* App shell (FX3.3): fits the Hallmark .app grid into the viewport. Hallmark variables only. */
+.shell-scroll { flex: 1; min-width: 0; height: 100dvh; overflow-y: auto; }
+.app.shell { min-height: 100dvh; }
+.shell .side { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
+.shell .shell-aside { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
+.shell-brand { color: var(--color-ink); text-decoration: none; text-transform: lowercase; }
+.hm .shell-navgroup { font-family: var(--font-body); font-size: var(--text-sm); letter-spacing: 0; line-height: 1.55; }
+.shell-user-text { flex: 1; min-width: 0; }
+.shell-user-text p { overflow-wrap: anywhere; }
+.shell-rowlink { color: var(--color-ink); text-decoration: none; }
+.shell-rowlink:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mark.sand { background: oklch(76% 0.08 80); }
+.mark.cyan { background: oklch(76% 0.08 215); }
+.officers .officer .btn { text-decoration: none; }
+@media (max-width: 80rem) { .shell .shell-aside { position: static; height: auto; } }
+@media (max-width: 60rem) { .shell .side { position: static; height: auto; } }
