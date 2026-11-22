@@ -214,3 +214,77 @@ Migrations `0008_fix_drop_v21.sql` (drops) and `0009_fix_work_sessions.sql` (add
 - `packages/shared/src/legacy-enums.ts` still holds `card` / `HandoverKind` / `FieldState` for the old cards (FX4).
 - `client-fields.ts` / `CANARY_CLIENTS` stay as canary data for the seed and the simulator.
 - The simulator e2e scripts still query dropped columns and the old names. They only typecheck, which B3 allows.
+
+## 10. Interfaces after the extension + shell merge (commits e365196, 463501f)
+
+### v3 frame validator
+
+- Lives in `packages/shared/src/ext-protocol.ts`, exported from `@orchesh/shared` (moved from `apps/extension/src/protocol.ts`, D-35). The extension imports it from there. The server does not use it yet.
+- Exported names:
+  - Frames: `zServerFrame` / `ServerFrame` (server → extension), `zClientFrame` / `ClientFrame` (extension → server), and `OutFrame` (a client frame without `run_id` / `seq`).
+  - Acts: `zRunAct` / `RunAct` (the executable `do.act`), `zDoExtra` / `DoExtra` (the top-level `do` extras: epoch, value, wait_ms, static_set, page_sig, step_id).
+  - Frame parts: `zCheck` / `Check` (`result.check`), `zManualStep` / `ManualStep`, `zControlAction` / `ControlAction`, `zProgressStep`.
+  - Names: `zValueName`, `zFileName`, `zStepGate` (9 gate kinds). `zRunMode` is the generated enum from `gen/enums.zod.ts`.
+- `prompts/schemas/ext-messages.schema.json` is the documented contract. It holds the kit schema plus X1–X11 (`apps/extension/CONTRACT.md` §11), generated from these zod schemas with `z.toJSONSchema`. Refinements the JSON Schema cannot express are written in the `description` fields.
+- The v2.1 `zExtMessage` / `ExtMessage` (`packages/shared/src/schemas.ts`) stays because `apps/web/src/lib/ws/gateway.ts` still validates with it. The server stream must move the gateway and `lib/engine/frames.ts` to `zClientFrame` / `zServerFrame` and then delete `zExtMessage`.
+
+### HTTP routes the extension calls (new in v3)
+
+| Route | Expects | Exists on the server today? |
+|---|---|---|
+| `GET /api/extension/runs/:runId/binds` | 200 `{ salt: 16–64 lowercase hex, binds: [{ bind: "session.x", hash: 16-hex }] }` (≤ 1000), `no-store`. Bearer device token. Only the device's active run. Fresh salt per run. | **No.** Only `GET /api/extension/teach/:sessionId/binds` exists. `sessionBindHashes(tx, sessionId)` in `@orchesh/db` gives the data. |
+| `POST /api/extension/runs/:runId/trace` | body `{ events }` = `zTrace`. 2xx. demo mode only, sent once at stop. | **No.** Only `POST /api/extension/teach/:sessionId/trace` exists. |
+
+`/runs/:runId/{token,files,evidence,sheet,stop}` exist. `/runs/:runId/pause` exists but the extension no longer calls it.
+
+### Engine-stream checklist: frames the server must send / handle (from CONTRACT.md §4–§8)
+
+Today the gateway sends only `do` and `gate`, and it handles `snapshot`, `result`, `gate` and `continue` in the v2.1 shapes.
+
+- [ ] Validate every inbound frame with `zClientFrame`. Keep the `seq` checks (X1 adds `seq` to `gate`, `continue` and `focus_tab` too).
+- [ ] Send `start {mode, start_url?, who?, title?}` as the first frame after every (re)connect (X2).
+- [ ] `do`: send `act` as an explore-act (training: `value`, `option`, `url`, `file.x`, op `OPEN`) or an act (replay: `bind`). Send the extras at the top level, and `epoch` from the last `snapshot.epoch` (X3–X5).
+- [ ] Handle `result.check` (`before_epoch`, `page_changed`, `url_changed`, `target_after`, `state_*`, `errors_*`, `new_error`) in `expectCheck` (X6).
+- [ ] Handle the new failure codes: `open_bad_url`, `open_not_allowed` (→ `rule_confirm`), `open_not_granted`, `human_step`, `paused`, `taken_over` (X6).
+- [ ] Optionally send `gate.step_id` (X7). `gate` still carries the 12 hand-over kinds (X10).
+- [ ] Send `stuck {intent, step_id?, tries?}` after 3 failed tries or explorer `STUCK`, then stop sending `do` (X8).
+- [ ] Send `progress {saved, total?, tokens?, steps[≤12]}` after every saved / done step and after each reconnect (X8).
+- [ ] Handle `manual_step {step}`: save it `by: "you"`. On `unmatched: true`, show `missing_data` / ask the user to name the value. A fresh `snapshot` follows (X9).
+- [ ] Handle `control {pause | resume | take_over | skip | stop}`. Each is idempotent and may arrive late from the outbox. Hold `do` while paused or taken over. `skip` skips the stuck step. `stop` = the same as `POST /stop` (X8).
+- [ ] On reconnect: send `start`, then `progress`, then `stuck` again if a human step is open, nothing while a gate is open, else `do WAIT {wait_ms: 0}`.
+- [ ] Add the routes `GET /runs/:id/binds` and `POST /runs/:id/trace` (X11).
+
+### Shell data (`apps/web/src/lib/shell-data.ts`)
+
+- Exported functions:
+  - `loadShell()`: everything below in one RLS transaction. `GET /api/shell` returns it.
+  - `loadOfficers(tx)`, `loadYourTurn(tx, officers)`, `loadPendingRules(tx)`, `loadOnMission(tx, officers)`.
+  - `loadTokensThisMonth(tx)`, `loadKeyLimit(tx, userId, used)`.
+  - `loadWelcome()`: the 3 steps (mfa, key, extension) plus the officers.
+  - `initialsOf(name)`.
+- Exported types: `ShellData`, `ShellOfficer`, `YourTurnItem`, `OnMissionItem`, `PendingRule`, `KeyLimit`, `WelcomeStep`.
+- `YourTurnItem` and `OnMissionItem` now carry `mode` (`runs.mode`) and `sessionTitle` (the work session title). Training runs (no skill) are listed with the soldier name "training".
+- `OnMissionItem.stepsTotal` = `runs.loop_state.stepsTotal`. The replay loop writes it when it loads the skill, so it is undefined for training runs and before the first load (D-29).
+- Shell actions are in `components/shell/actions.ts`. Deny on a pending rule confirms the rule with verdict `stop` (D-26).
+
+### States components (`apps/web/src/components/states.tsx`)
+
+| Component | Props |
+|---|---|
+| `ListLoading` | `{ columns: string[]; rows?: number (3); label?: string }` |
+| `ListEmpty` | `{ text: string; action?: StateAction; who?: AvatarWho ("hr") }` |
+| `ListError` | `{ what: string; text?: string; action?: StateAction; onRetry?: () => void; who?: AvatarWho ("gst") }` |
+| `ListOffline` | `{ text?: string; action?: StateAction; onRetry?: () => void; who?: AvatarWho ("gst") }` |
+| `ListNoKey` | `{ href?: string ("/settings"); text?: string }` |
+
+`StateAction = { label: string; href: string }`.
+
+### Auth form components (`apps/web/src/app/(auth)/ui.tsx`)
+
+- `Button`: `React.ComponentProps<"button"> & { variant?: "primary" | "secondary" | "ghost" ("secondary"); size?: "sm" | "md" ("md") }`.
+- `Field`: `React.ComponentProps<"input"> & { id: string; label: string; hint?: string; error?: string }`.
+- Re-exported from `@/components/ui/field`: `FormMessage({ error? })` and `fieldErrors(issues)`, which returns a `Record<path, message>`.
+
+### Deleted in the integration
+
+`lib/panel.ts`, `app/api/panel`, `components/usePanel.tsx`, the old `components/SideNav.tsx`, `TopBar.tsx`, `RightPanel.tsx`, `ThemeToggle.tsx`, `SignOutButton.tsx`, `lib/nav.ts` and `apps/extension/src/kit.ts`. The app is dark only (D-25).
