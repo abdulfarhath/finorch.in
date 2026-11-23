@@ -11,15 +11,18 @@ Rules that hold everywhere:
   `do` frame (`value` extra, §4), once, at typing time. The extension never logs, stores or echoes it.
 - All routes are on `APP_ORIGIN`. Check `Origin == EXTENSION_ORIGIN` on every route and on the WebSocket upgrade.
   The extension sends no cookies. Every Bearer route takes the optional header `x-ext-version` and may answer 426.
-- The extension acts only on hosts that are on the allow-list **and** granted by the user (side panel **allow**),
-  only in the top frame and same-origin child frames. No `<all_urls>`. Manifest permissions: `sidePanel`,
-  `scripting`, `storage`, `alarms`, `activeTab`; optional hosts `https://*/*`, `http://localhost/*`. Unchanged in v3.
+- The extension acts only on hosts that are on the **fresh server allow-list** (read at every start), only in the
+  run tab (or the demo tab), only in the top frame and same-origin child frames. No `<all_urls>`. Manifest
+  permissions: `sidePanel`, `scripting`, `storage`, `alarms`, `activeTab`. Hosts `https://*/*`, `http://localhost/*`
+  by build option `ORCHESH_EXT_SITE_ACCESS` (D-96): `ask` = optional, the user grants each host in the side panel
+  (**allow**) and the extension also checks that grant; `all` (default for a localhost `APP_URL`) = granted at
+  install, no Allow click, and the allow-list is the only limit.
 
 ## 1. Channels
 
 | Channel | Direction | Used for |
 |---|---|---|
-| `chrome.runtime.sendMessage(extId, msg)` from an app page (`externally_connectable`) | app page → extension, with a reply | start a run (`start`), v2.1 `run`, Teach `teach` / `teach_stop` (§3) |
+| `chrome.runtime.sendMessage(extId, msg)` from an app page (`externally_connectable`) | app page → extension, with a reply | pairing `status` / `pair`, start a run (`start`), v2.1 `run`, Teach `teach` / `teach_stop` (§3) |
 | HTTP, `Authorization: Bearer <deviceToken>` | extension → server | pairing, allow-list, run token, files, binds, evidence, sheet, trace, stop (§2) |
 | WebSocket `/ws?token=<jwt>` (one per run) | both | every run frame (§4–§8) |
 
@@ -50,6 +53,14 @@ WebSocket (`control`, §4). Keep the route if the app uses it.
 | `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: officer palette, title?: string ≤ 80 }` | `{ ok: true }` or `{ ok: false, error, detail? }` |
 | `{ t: "run", run_id }` (v2.1) | as above; mode then comes from the sheet route (unknown mode → only `WAIT` runs) |
 | `{ t: "teach", session_id }` / `{ t: "teach_stop", session_id }` (v2.1) | as above |
+| **D-96** `{ t: "status" }` | `{ paired: boolean, version: string, device?: string }` (device = its label; never the token). Idle-expired counts as not paired (and logs out) |
+| **D-96** `{ t: "pair", code: /^[A-Z0-9]{8}$/ }` | `{ ok: true, paired: true }` or `{ ok: false, error: "bad_code" \| "not_allowed" \| "too_old" \| "rate_limited" \| "network" }`. Same exchange as a code typed in the side panel (`POST /api/extension/pair`, token in `storage.session`, device label = the browser name). Already paired: the code is not used, reply `ok` |
+
+Automatic pairing (D-96): the app shell sends `status` on page load and before every `start`; when the extension
+answers `paired: false`, the app makes a one-time code for the signed-in user (server action `autoPairCode`: same
+rules as the Settings code, ≤ 5 per user per 10 min) and sends `pair`. A `start` answered `not_paired` gets one more
+automatic pair and ONE retry. Only `APP_ORIGIN` can send these (manifest `externally_connectable` + `sender.origin`
+check), and both are zod-checked on both sides. The manual code in Settings stays as the fallback.
 
 `who` = the officer palette for the soldier avatar (`gst`, `shopping`, `reports`, `hr`, `sand`, `cyan`); `title` =
 the soldier / task name shown in the panel. Neither may hold a value.
@@ -66,7 +77,7 @@ allowed tab used last) → store run id, mode, tab → open the WebSocket.
 | `no_tab` | No open tab on an allowed, granted site and no `start_url` (`detail` = the hosts the extension sees). Not returned for `training`: there the explorer's first act may be `OPEN` |
 | `bad_url` | `start_url` is not https (http only on localhost), not a URL, or carries a user name / password |
 | `not_allowed_url` | `start_url`'s host has no confirmed site rule (`detail` = host). Show `rule_confirm` first |
-| `not_granted` | The host has a rule but the user has not pressed **allow** for it in the side panel (`detail` = host) |
+| `not_granted` | `ask` build only: the host has a rule but the user has not pressed **allow** for it in the side panel (`detail` = host) |
 | `open_failed` | The browser refused to open the tab |
 | `no_recorder` | demo: tab found, recorder did not start (`detail` = why) |
 | `binds_failed` | demo: the binds route failed (`detail` = HTTP status) |
@@ -139,7 +150,7 @@ Extras are top-level keys of the `do` frame, never inside `act` (so `act` is val
 | `step_id` | every act | Step id; sent back as `x-step-id` on evidence |
 
 **OPEN** (training; also accepted in replay): the extension checks, in order: http(s) URL (http only on localhost),
-no credentials, not the app origin, host on the **fresh** allow-list, host **granted**. Then it navigates the run
+no credentials, not the app origin, host on the **fresh** allow-list, host **granted** (`ask` build only). Then it navigates the run
 tab if that tab is on an allowed site, else opens a new active tab, waits for the load (≤ 15 s), injects, and
 sends `result` + `snapshot`. A refusal sends only `result` (no snapshot: the page was not touched).
 
@@ -182,7 +193,7 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 | `snapshot_failed` | The page did not settle in 15 s, left the allow-list, or the snapshot failed (the act may have run: do not retype blindly) |
 | `open_bad_url` | OPEN url is not http(s), http off localhost, or has credentials |
 | `open_not_allowed` | OPEN host has no confirmed site rule → `rule_confirm` |
-| `open_not_granted` | OPEN host has a rule but the user has not pressed **allow** in the side panel → tell the user |
+| `open_not_granted` | `ask` build only: OPEN host has a rule but the user has not pressed **allow** in the side panel → tell the user |
 | `human_step` | The user is doing the stuck step: no act runs, no snapshot |
 | `paused` | The user pressed pause: no act runs, no snapshot |
 | `taken_over` | The user took over: no act runs, no snapshot |

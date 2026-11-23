@@ -81,15 +81,15 @@ Use your own `APP_URL` (same as `.env`). The output is `apps/extension/dist`.
 | 1 | Open `chrome://extensions` (Brave: `brave://extensions`, Edge: `edge://extensions`). Turn on Developer mode. |
 | 2 | Load unpacked, pick `apps/extension/dist`. Do not move that folder: the extension ID depends on its path. |
 | 3 | Copy the ID. In `.env` set `EXTENSION_ORIGIN=chrome-extension://<ID>`. Restart `pnpm dev`. |
-| 4 | Click the Orchesh toolbar icon. In the side panel choose Open pairing page, then type the 8-character code and a device name, click Pair. |
-| 5 | In the side panel, under Allowed sites, click Allow for the site you will test. |
+| 4 | Open the app (signed in, or with the dev login bypass) in the same browser and reload the tab. The app pairs the extension by itself (a quiet line at the bottom of the page says "Extension connected"). Fallback: in the side panel choose Open pairing page and type the code. |
+| 5 | Nothing to allow per site in a developer build: a localhost `APP_URL` builds with site access `all` (D-96), so the browser grants https sites at install and the side panel only lists the sites from your site rules. A non-localhost build defaults to `ask` (click Allow per site in the side panel); set `ORCHESH_EXT_SITE_ACCESS=all` or `ask` to choose. |
 
-After every rebuild, reload the extension on its card and pair it again. More (permissions, many PCs, revoke): `apps/extension/INSTALL.md`.
+After every rebuild, reload the extension on its card, then reload the app tab: it pairs again by itself (also after a browser restart or the 30-minute idle logout). Orchesh still acts only on sites with a confirmed site rule, in the run's own tab. More (permissions, many PCs, revoke): `apps/extension/INSTALL.md`.
 
 ## First training test (normal site)
 
 1. In the command deck (chat) type an order for a site you allowed, for example `order on myntra a pant`.
-2. No soldier exists, so a teach card appears. Click **start training**. The start page comes from the card, from a URL in the order, or from a confirmed site the order names (`myntra` -> `https://www.myntra.com/`); the extension opens it in a new tab. (A new site first shows a rule card: confirm it, then press **start training** again.)
+2. No soldier exists, so a teach card appears. Click **start training**. The start page comes from the card, from a URL in the order, or from a confirmed site the order names (`myntra` -> `https://www.myntra.com/`); the extension opens it in a new tab. (A new site first shows a rule card: confirm it once and training starts by itself, D-97.)
 3. The AI works in your tab. Each step that works shows "done, saved" on the run page (`/runs/<id>`) and in the side panel.
 4. When it needs a value it does not have (for example the search text "pant"), a card in the chat asks you; the value is saved to the session under the name the AI gave, and the run goes on by itself. The AI only ever sees the name.
 5. At a gate (login, OTP, captcha, payment, submit) the AI stops. You act, then Continue. If it is stuck 3 times, do one step yourself; it is saved and the AI goes on.
@@ -143,9 +143,12 @@ Root scripts: `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm db:
 
 | You see | Try |
 |---|---|
-| Extension says "no tab" | The site is not allowed or no tab of it is open. Allow the site in the side panel, open it in a tab, start again. Training and replays with a known start page open the tab themselves. |
-| Extension says "not granted" | Click Allow for the site in the side panel (Allowed sites), then press start (or **try again** on the card) again. |
-| Extension says "not paired" | Pair again (Settings, Extension devices, Pair a device). Always needed after a rebuild or reload. Check `EXTENSION_ORIGIN` matches the ID, then restart `pnpm dev`. |
+| Extension says "no tab" | The site has no confirmed site rule or no tab of it is open. Confirm the rule, open the site in a tab, start again. Training and replays with a known start page open the tab themselves. |
+| Extension says "not granted" | Only in an `ask` build: click Allow for the site in the side panel (Allowed sites), then press start (or **try again** on the card) again. A developer build (`all`) never says this. |
+| Extension says "not paired" | Reload the app tab: it pairs by itself. If the line at the bottom of the page says "could not pair: …", it says why. Manual fallback: Settings, Extension devices, Pair a device. |
+| Line says "the app is set to a different extension id" | An Orchesh extension answers this app, but not the id in `.env`. Copy the id from `brave://extensions` into `EXTENSION_ORIGIN=chrome-extension://<ID>`, restart `pnpm dev`. |
+| Line says "extension not found in this browser" | No extension built for this app address is loaded here. Build it with the same `APP_URL`, load `apps/extension/dist` unpacked, reload the tab. |
+| Line says "the extension is an older build" | Rebuild the extension and reload it at `brave://extensions`. |
 | The AI does nothing, or an error card | Read the server log of `pnpm dev`: one line per failed AI call (purpose, model, status, error type). Check the API key in Settings and `MODEL_SMALL` / `MODEL_LARGE`. |
 | "Token limit" message | The monthly limit is used up. Raise it in Settings (usage) or wait for the new month. |
 | `pnpm build` fails fetching fonts | The build needs network for Google Fonts. Connect and build again. |

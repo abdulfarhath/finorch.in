@@ -19,3 +19,4 @@
 .auth-form .auth-input[aria-invalid="true"] { border-color: var(--color-error); }
 @media (max-width: 80rem) { .shell .shell-aside { position: static; height: auto; } }
 @media (max-width: 60rem) { .shell .side { position: static; height: auto; } }
+.shell-ext-link { margin-top: var(--space-lg, 1.5rem); color: var(--color-muted); }

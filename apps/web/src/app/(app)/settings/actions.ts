@@ -5,7 +5,7 @@
 import { and, eq, extensionPairCodes, isNull } from "@orchesh/db";
 import { auditAs } from "@/lib/audit";
 import { newPairCode, PAIR_CODE_TTL_MS, sha256Hex } from "@/lib/device";
-import { withRequestUser } from "@/lib/session";
+import { requireUser, withRequestUser } from "@/lib/session";
 
 const who = (userId: string) => ({ userId, actor: "user" });
 
@@ -22,4 +22,25 @@ export async function createPairCode(): Promise<{ code: string; expiresAt: strin
     await auditAs(tx, who(user.id), "device.pair_code", row?.id);
     return { code, expiresAt: expiresAt.toISOString() };
   });
+}
+
+// shortcut: per-user counter in server memory (per process, reset on restart) — upgrade: count `device.pair_code` audit rows of the last 10 min
+const AUTO_WINDOW_MS = 10 * 60_000;
+const AUTO_MAX = 5;
+const g = globalThis as unknown as { orcheshAutoPair?: Map<string, { n: number; resetAt: number }> };
+const autoTries = (g.orcheshAutoPair ??= new Map());
+
+/**
+ * D-96 automatic pairing: the app shell makes a code for the signed-in user and hands it to the extension over the
+ * origin-locked externally_connectable channel (never shown, never typed). Same code rules as `createPairCode`
+ * (single use, 10 min, replaces older unused codes), plus at most 5 automatic codes per user per 10 minutes.
+ */
+export async function autoPairCode(): Promise<{ code: string } | { error: string }> {
+  const user = await requireUser();
+  const now = Date.now();
+  const t = autoTries.get(user.id);
+  if (!t || t.resetAt < now) autoTries.set(user.id, { n: 1, resetAt: now + AUTO_WINDOW_MS });
+  else if (++t.n > AUTO_MAX) return { error: "too many pairing tries in a few minutes; wait, or pair in Settings › Devices" };
+  const { code } = await createPairCode();
+  return { code };
 }

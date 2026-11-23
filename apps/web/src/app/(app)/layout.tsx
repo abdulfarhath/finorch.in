@@ -1,5 +1,6 @@
 import { AppFrame } from "@/components/shell/AppFrame";
 import "@/components/shell/shell.css";
+import { extensionId } from "@/lib/extension-id";
 import { loadShell } from "@/lib/shell-data";
 import { requireUser } from "@/lib/session";
 
@@ -10,5 +11,5 @@ import { requireUser } from "@/lib/session";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await requireUser();
   const shell = await loadShell();
-  return <AppFrame initial={shell}>{children}</AppFrame>;
+  return <AppFrame initial={shell} extensionId={extensionId()}>{children}</AppFrame>;
 }

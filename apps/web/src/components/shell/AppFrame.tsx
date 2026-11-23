@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { SHELL_TERMS } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ActivityPanel } from "./ActivityPanel";
+import { ExtensionLink } from "./ExtensionLink";
 import { SideNav } from "./SideNav";
 
 const POLL_MS = 5000;
@@ -15,7 +16,7 @@ const NO_PANEL = ["/settings", "/welcome", "/states", "/skills/templates"];
  * Hallmark shell (FX3.3, Main.html): side nav · main · right panel. Holds the server-rendered shell data and
  * polls GET /api/shell every 5 s while the tab is visible, so "your turn" and "on mission" stay live.
  */
-export function AppFrame({ initial, children }: { initial: ShellData; children: React.ReactNode }) {
+export function AppFrame({ initial, extensionId, children }: { initial: ShellData; extensionId: string | null; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [data, setData] = useState(initial);
@@ -83,6 +84,7 @@ export function AppFrame({ initial, children }: { initial: ShellData; children: 
         <SideNav data={data} />
         <main id="main" tabIndex={-1} className="main">
           {children}
+          <ExtensionLink extensionId={extensionId} />
         </main>
         {panel && <ActivityPanel data={data} />}
       </div>

@@ -46,7 +46,18 @@ export const zAppMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("run"), run_id: z.uuid() }),
   z.strictObject({ t: z.literal("teach"), session_id: z.uuid() }),
   z.strictObject({ t: z.literal("teach_stop"), session_id: z.uuid() }),
+  /**
+   * D-96 automatic pairing: a one-time code made by the signed-in app page for its user, exchanged exactly like a
+   * code typed in the side panel. Only the app origin can send it (externally_connectable + sender.origin check).
+   */
+  z.strictObject({ t: z.literal("pair"), code: z.string().regex(PAIR_CODE) }),
+  /** D-96: is this browser paired? Reply `StatusReply`. */
+  z.strictObject({ t: z.literal("status") }),
 ]);
+/** Reply to the app's `status`: no token, only whether a device is held and its label. */
+export type StatusReply = { paired: boolean; version: string; device?: string };
+/** Reply to the app's `pair`: paired, or the same pairing errors the side panel shows. */
+export type PairReply = { ok: true; paired: true } | { ok: false; error: Exclude<PairError, "not_seen"> };
 /**
  * Service worker -> app page. `busy` = a run and a Teach session cannot overlap. Teach start only: `no_hosts` = the
  * allowlist could not be read; `no_tab` = no open tab on an allowed host (`detail` = the hosts the worker sees);

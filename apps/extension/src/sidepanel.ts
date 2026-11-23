@@ -4,9 +4,9 @@
 // state (B5.6), the Prepare + check field sheet (B5.7) and the demo / Teach recording (B5.8).
 // Reads state from chrome.storage.session (never the token, never a value); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
-import { APP_ORIGIN, PAIR_PAGE } from "./config.ts";
+import { APP_ORIGIN, PAIR_PAGE, RULES_PAGE, SITE_ACCESS_ALL } from "./config.ts";
 import { type AvatarState, type FieldState, type HandoverKind, TERMS, zFieldState, zHandoverKind } from "@orchesh/shared";
-import { type Session, getSession } from "./device.ts";
+import { type Session, browserLabel, getSession } from "./device.ts";
 import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
 import {
@@ -86,6 +86,20 @@ const teachCount = byId<HTMLParagraphElement>("teach-count");
 const teachStop = byId<HTMLButtonElement>("teach-stop");
 const teachLive = byId<HTMLParagraphElement>("teach-live");
 byId<HTMLAnchorElement>("app-link").href = APP_ORIGIN;
+labelInput.value = browserLabel(); // same default as automatic pairing (D-96); the user may change it
+
+// D-96 site access `all`: the browser granted https sites at install, so there is no Allow click. The card is a
+// read-only list of the sites the server allows (from the user's site rules), with a link to change them there.
+if (SITE_ACCESS_ALL) {
+  const note = byId<HTMLParagraphElement>("sites-note");
+  const link = document.createElement("a");
+  link.href = RULES_PAGE;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.className = "link small";
+  link.textContent = "Settings › Site rules";
+  note.replaceChildren("Orchesh works only on these sites, from your site rules. A new site is added when you confirm its rule in the app. Change them in ", link, ".");
+}
 
 type Tone = "ok" | "needs" | "error" | "dim";
 const ICON: Record<Tone, string> = { ok: "✓", needs: "!", error: "✕", dim: "–" };
@@ -114,7 +128,7 @@ async function ask(msg: PanelMessage): Promise<PanelReply> {
 
 async function row(host: string): Promise<HTMLLIElement> {
   const origins = [originPattern(host)];
-  const granted = await chrome.permissions.contains({ origins });
+  const granted = SITE_ACCESS_ALL || (await chrome.permissions.contains({ origins }));
   const li = document.createElement("li");
   const name = document.createElement("span");
   name.className = "host";
@@ -395,7 +409,9 @@ function renderEvidence(v: EvidenceView | undefined, s: Session): void {
     evidenceText.textContent = `Orchesh cannot save masked screenshots of the site tab yet. Bring the site tab to the front, then ${icon}. The browser needs this again each time the tab moves to another site.`;
   } else {
     say("needs", "screenshots off, no site tab", evidenceState);
-    evidenceText.textContent = `Open the site in a tab and allow it under allowed sites. Then ${icon} on that tab.`;
+    evidenceText.textContent = SITE_ACCESS_ALL
+      ? `Open the site in a tab. Then ${icon} on that tab.`
+      : `Open the site in a tab and allow it under allowed sites. Then ${icon} on that tab.`;
   }
   if (view.missed === 0) evidenceMissed.replaceChildren();
   else say("error", `${view.missed} evidence ${view.missed === 1 ? "screenshot was" : "screenshots were"} not saved in this run.`, evidenceMissed);

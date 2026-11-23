@@ -32,6 +32,17 @@ export function idleExpired(s: Session): boolean {
   return s.device !== undefined && (s.lastActivity ?? 0) + IDLE_MS < Date.now();
 }
 
+/**
+ * Default device name: the browser's name (Brave exposes `navigator.brave`; others name themselves in the
+ * user-agent brands). Shown in the app's device list; the side panel lets the user change it.
+ */
+export function browserLabel(): string {
+  const nav = navigator as Navigator & { brave?: unknown; userAgentData?: { brands?: { brand: string }[] } };
+  if (nav.brave) return "Brave browser";
+  const brand = nav.userAgentData?.brands?.map((b) => b.brand).find((b) => !/chromium|not.?a.?brand/i.test(b));
+  return `${(brand ?? "Chrome").replace(/^Google /, "").slice(0, 40)} browser`;
+}
+
 /** POST /api/extension/pair. No auth: the one-time code is the proof. */
 export async function pair(code: string, label: string): Promise<PairError | null> {
   try {

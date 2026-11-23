@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { EXT_START_TERMS } from "@orchesh/shared";
+import { autoPairCode } from "@/app/(app)/settings/actions";
 
 /** Extension reply (apps/extension CONTRACT.md §3). Untrusted: checked with zod. */
 const zExtError = z.enum([
@@ -27,8 +28,102 @@ export type ExtStart = {
 
 type ExtRuntime = { sendMessage?: (id: string, msg: unknown) => Promise<unknown> };
 
+// ── D-96 automatic pairing ─────────────────────────────────────────────────────────────────────────────────
+/** Reply to `{t:"status"}` (CONTRACT.md §3). Untrusted: zod. */
+const zStatusReply = z.object({ paired: z.boolean(), version: z.string().max(40), device: z.string().max(60).optional() });
+/** Reply to `{t:"pair", code}`. */
+const zPairReply = z.union([
+  z.object({ ok: z.literal(true), paired: z.literal(true) }),
+  z.object({ ok: z.literal(false), error: z.enum(["bad_code", "not_allowed", "too_old", "rate_limited", "network"]) }),
+]);
+
+export type ExtStatus =
+  | { kind: "no_id" } // EXTENSION_ORIGIN unset or not a chrome-extension:// origin
+  | { kind: "absent" } // no extension of this app in this browser
+  | { kind: "wrong_id" } // an extension serves this app origin, but not the id the app is set to
+  | { kind: "old" } // the extension did not answer `status` (a build from before D-96)
+  | { kind: "ok"; paired: boolean; device?: string };
+
+/** Plain words for the shell's status line and the start path. */
+export const EXT_LINK_TERMS = {
+  connected: "Extension connected.",
+  paired: "Extension connected: this browser was paired by itself.",
+  no_id: "The app has no extension id set (EXTENSION_ORIGIN in .env), so it cannot reach the extension.",
+  absent: "Extension not found in this browser: install it (see the README), then reload this page.",
+  wrong_id: "The extension did not answer: the app is set to a different extension id. Copy the id from brave://extensions into EXTENSION_ORIGIN and restart the app.",
+  old: "The extension is an older build: rebuild it and reload it at brave://extensions.",
+  pairFailed: (why: string) => `Could not pair the extension: ${why}.`,
+  pairWhy: {
+    bad_code: "the one-time code was refused (expired or used); reload the page to try again",
+    not_allowed: "the server does not accept this extension (EXTENSION_ORIGIN does not match its id)",
+    too_old: "the extension is out of date; update or rebuild it",
+    rate_limited: "too many pairing tries; wait a few minutes",
+    network: "the extension could not reach the app",
+  },
+} as const;
+
+/** The shell's status line listens for this event; the start path fires it after an automatic pairing. */
+export const EXT_LINK_EVENT = "orchesh:ext-link";
+function tellLine(text: string): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(EXT_LINK_EVENT, { detail: text }));
+}
+
+function runtime(): ExtRuntime | undefined {
+  return (globalThis as { chrome?: { runtime?: ExtRuntime } }).chrome?.runtime;
+}
+
+/**
+ * Ask the extension whether this browser is paired. A web page sees `chrome.runtime` only when an installed
+ * extension lists this origin in externally_connectable: so no runtime = not installed; a runtime whose answer
+ * fails = another extension id (or a build without `status`).
+ */
+// shortcut: "different extension id" is inferred (a runtime exists but the configured id fails) — upgrade: the extension answers a public ping with its id
+export async function extStatus(extensionId: string | null): Promise<ExtStatus> {
+  if (!extensionId) return { kind: "no_id" };
+  const rt = runtime();
+  if (!rt?.sendMessage) return { kind: "absent" };
+  try {
+    const r = zStatusReply.safeParse(await rt.sendMessage(extensionId, { t: "status" }));
+    return r.success ? { kind: "ok", paired: r.data.paired, ...(r.data.device ? { device: r.data.device } : {}) } : { kind: "old" };
+  } catch (e) {
+    return /port closed|no response/i.test(e instanceof Error ? e.message : "") ? { kind: "old" } : { kind: "wrong_id" };
+  }
+}
+
+/**
+ * One automatic pairing: a fresh one-time code for the signed-in user (server action, rate-limited), sent to the
+ * extension. Returns the words for the status line. The code never leaves this function (not shown, not logged).
+ */
+export async function autoPair(extensionId: string): Promise<{ ok: boolean; said: string }> {
+  let made: Awaited<ReturnType<typeof autoPairCode>>;
+  try {
+    made = await autoPairCode();
+  } catch {
+    made = { error: "the app could not make a pairing code" };
+  }
+  if ("error" in made) return { ok: false, said: EXT_LINK_TERMS.pairFailed(made.error) };
+  let r: z.infer<typeof zPairReply> | null = null;
+  try {
+    const got = zPairReply.safeParse(await runtime()?.sendMessage?.(extensionId, { t: "pair", code: made.code }));
+    r = got.success ? got.data : null;
+  } catch {
+    r = null;
+  }
+  if (!r) return { ok: false, said: EXT_LINK_TERMS.pairFailed("the extension did not answer") };
+  return r.ok ? { ok: true, said: EXT_LINK_TERMS.paired } : { ok: false, said: EXT_LINK_TERMS.pairFailed(EXT_LINK_TERMS.pairWhy[r.error]) };
+}
+
+/** Status, then pair when the extension answers and is not paired. Words for the status line. */
+export async function ensurePaired(extensionId: string | null): Promise<{ paired: boolean; tried: boolean; said: string }> {
+  const st = await extStatus(extensionId);
+  if (st.kind !== "ok") return { paired: false, tried: false, said: EXT_LINK_TERMS[st.kind] };
+  if (st.paired || !extensionId) return { paired: st.paired, tried: false, said: EXT_LINK_TERMS.connected };
+  const p = await autoPair(extensionId);
+  return { paired: p.ok, tried: true, said: p.said };
+}
+
 async function send(extensionId: string | null, msg: unknown): Promise<z.infer<typeof zAppReply> | "none" | "bad"> {
-  const rt = (globalThis as { chrome?: { runtime?: ExtRuntime } }).chrome?.runtime;
+  const rt = runtime();
   if (!extensionId || !rt?.sendMessage) return "none";
   try {
     const r = zAppReply.safeParse(await rt.sendMessage(extensionId, msg));
@@ -52,7 +147,16 @@ export async function startInExtension(extensionId: string | null, s: ExtStart):
     ...(s.title ? { title: s.title.slice(0, 80) } : {}),
     ...(s.who ? { who: s.who } : {}),
   };
+  // D-96: before the start, pair this browser by itself when the extension answers and is not paired (one try).
+  const pre = await ensurePaired(extensionId);
+  if (pre.tried) tellLine(pre.said);
   let r = await send(extensionId, msg);
+  if (typeof r === "object" && !r.ok && r.error === "not_paired" && !pre.tried && extensionId) {
+    // Paired a moment ago but dropped since (idle logout, 401): pair once more and retry the start ONCE.
+    const p = await autoPair(extensionId);
+    tellLine(p.said);
+    if (p.ok) r = await send(extensionId, msg);
+  }
   if (r === "bad" && s.mode !== "training") r = await send(extensionId, { t: "run", run_id: s.run_id });
   return { ok: typeof r === "object" && r.ok, said: words(r) };
 }

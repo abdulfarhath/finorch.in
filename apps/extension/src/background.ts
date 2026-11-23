@@ -21,18 +21,20 @@ import {
 } from "@orchesh/shared";
 import { z } from "zod";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
-import { APP_ORIGIN } from "./config.ts";
-import { authFetch, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
+import { APP_ORIGIN, SITE_ACCESS_ALL } from "./config.ts";
+import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
 import { EVIDENCE_KEY, addMissed, dropStaleGrant, hasGrant, originOf, setEvidenceState, setGrant } from "./evidence-ui.ts";
 import {
   type AppReply,
   type EvidenceMissing,
+  type PairReply,
   type PanelMessage,
   type PanelReply,
   PREPARE_CHECK,
   type Sheet,
   type SheetState,
   type StartError,
+  type StatusReply,
   type TeachBinds,
   zAppMessage,
   zPanelMessage,
@@ -64,7 +66,7 @@ function loadAllowlist(): Promise<string[]> {
       allowlist = null; // failure or not paired: allow nothing now, try again on the next event
       return [];
     }
-    await dropUnlistedGrants(hosts);
+    if (!SITE_ACCESS_ALL) await dropUnlistedGrants(hosts); // `all`: the install-time grant cannot be removed (D-96)
     await injectOpenTabs(hosts);
     return hosts;
   });
@@ -91,7 +93,9 @@ const zFrameProbe = z.tuple([z.string().max(8192), z.string().max(300)]);
 // shortcut: cross-origin child frames are not snapshotted, even on an allowlisted host — upgrade: send the run's recipe domains with the run and accept frames on those hosts
 async function inject(tabId: number, onError?: (message: string) => void): Promise<number[]> {
   const fail = (e: unknown) => onError?.(e instanceof Error ? e.message : String(e));
-  // A one-line probe in every frame the extension can reach (host permission = allowlisted, granted sites only).
+  // A one-line probe in every frame the extension can reach (site access `ask`: granted sites only; `all`: every
+  // https frame of THIS tab, which the callers checked is the run / demo tab on an allowlisted host). It returns the
+  // frame's URL and origin only; frames not of the top frame's origin are dropped below and get no script.
   const probe = await chrome.scripting
     .executeScript({ target: { tabId, allFrames: true }, func: () => [location.href, location.origin] })
     .catch((e: unknown) => (fail(e), []));
@@ -106,11 +110,24 @@ async function inject(tabId: number, onError?: (message: string) => void): Promi
   return ok;
 }
 
-// Tab URLs are visible only where a host permission is granted, so this finds granted, allowlisted tabs.
+/**
+ * Tabs the extension works in now: the run tab and the demo / Teach tab. D-96: the content script goes into these
+ * only (and only while they are on an allowlisted host), never into every open allowlisted tab: with site access
+ * `all` the browser would let the worker script any https tab, so the run tab is the limit, not the grant.
+ */
+async function workTabs(): Promise<Set<number>> {
+  const v = await getRunView();
+  const s = await getSession();
+  const ids = [runTabId, v && v.runId === s.runId ? v.tabId : undefined, teach?.tabId];
+  return new Set(ids.filter((id): id is number => id !== undefined));
+}
+
 async function injectOpenTabs(hosts: string[]): Promise<void> {
   if (hosts.length === 0) return;
+  const work = await workTabs();
+  if (work.size === 0) return;
   const tabs = await chrome.tabs.query({ url: hosts.map(originPattern) });
-  await Promise.all(tabs.map((t) => (t.id !== undefined && isAllowedUrl(t.url, hosts) ? inject(t.id) : undefined)));
+  await Promise.all(tabs.map((t) => (t.id !== undefined && work.has(t.id) && isAllowedUrl(t.url, hosts) ? inject(t.id) : undefined)));
 }
 
 // The tick alarm wakes a sleeping worker while paired: idle check + reconnect. Cleared when unpaired.
@@ -137,15 +154,18 @@ async function endRunLocal(): Promise<void> {
   await clearGate();
 }
 
+/** Exchange a one-time code for a device token: the side panel's typed code and the app's automatic `pair` (D-96). */
+async function pairDevice(code: string, label: string): Promise<PanelReply> {
+  const error = await pair(code, label);
+  if (error) return { ok: false, error };
+  allowlist = null;
+  void loadAllowlist();
+  await wake();
+  return { ok: true };
+}
+
 async function onPanel(msg: PanelMessage): Promise<PanelReply> {
-  if (msg.t === "pair") {
-    const error = await pair(msg.code, msg.label);
-    if (error) return { ok: false, error };
-    allowlist = null;
-    void loadAllowlist();
-    await wake();
-    return { ok: true };
-  }
+  if (msg.t === "pair") return pairDevice(msg.code, msg.label);
   if (msg.t === "unpair") {
     await logout("unpair");
     return { ok: true };
@@ -285,13 +305,36 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
   return true;
 });
 
-// The app page starts a run (`start`, or the v2.1 `run`), or starts / stops a Teach session (externally_connectable,
-// app origin only). Not user activity. A run and a recording never overlap.
-chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: AppReply) => void) => {
+/**
+ * D-96 `status` and `pair` from the app page. The app made the code for its signed-in user, and only the app origin
+ * can reach this listener, so the code proves what a typed code proves: the person at this browser is that user.
+ * Already paired (and not idle): the code is not used and the device is kept.
+ */
+async function onAppPair(m: { t: "status" } | { t: "pair"; code: string }): Promise<StatusReply | PairReply> {
+  const s = await getSession();
+  const live = s.device !== undefined && !idleExpired(s);
+  if (s.device && !live) await logout("idle");
+  if (m.t === "status") {
+    const version = chrome.runtime.getManifest().version;
+    return live && s.device ? { paired: true, version, device: s.device.label } : { paired: false, version };
+  }
+  if (live) return { ok: true, paired: true };
+  const r = await pairDevice(m.code, browserLabel());
+  return r.ok ? { ok: true, paired: true } : { ok: false, error: r.error === "not_seen" ? "network" : r.error };
+}
+
+// The app page starts a run (`start`, or the v2.1 `run`), starts / stops a Teach session, asks the pairing `status`
+// or pairs this browser (`pair`). externally_connectable, app origin only. Not user activity. A run and a recording
+// never overlap.
+chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: AppReply | StatusReply | PairReply) => void) => {
   if (sender.origin !== APP_ORIGIN) return false;
   const msg = zAppMessage.safeParse(raw);
   if (!msg.success) return false;
   const m = msg.data;
+  if (m.t === "status" || m.t === "pair") {
+    void onAppPair(m).then(reply);
+    return true;
+  }
   void (async (): Promise<AppReply> => {
     const s = await getSession();
     if (!s.device || idleExpired(s)) {
@@ -334,8 +377,9 @@ type UrlCheck = { ok: true; url: string } | { ok: false; failure: "open_bad_url"
 
 /**
  * OPEN / start_url guard: http(s) URL (http only for localhost), no credentials in it, not the app, host on the
- * fresh allow-list (confirmed site rule) AND granted by the user in the side panel. The browser would refuse to
- * inject on a host without a grant; this check makes the refusal explicit and distinct.
+ * fresh allow-list (confirmed site rule) AND, in site access `ask`, granted by the user in the side panel (the
+ * browser would refuse to inject on a host without a grant; this check makes the refusal explicit and distinct).
+ * In `all` (D-96) the install-time grant covers every https host, so the allow-list check above is the only limit.
  */
 async function checkUrl(raw: string): Promise<UrlCheck> {
   if (!URL.canParse(raw)) return { ok: false, failure: "open_bad_url" };
@@ -345,7 +389,7 @@ async function checkUrl(raw: string): Promise<UrlCheck> {
     return { ok: false, failure: "open_bad_url" };
   const hosts = await loadAllowlist();
   if (!isAllowedUrl(u.href, hosts)) return { ok: false, failure: "open_not_allowed", host: u.hostname };
-  if (!(await chrome.permissions.contains({ origins: [originPattern(u.hostname)] })))
+  if (!SITE_ACCESS_ALL && !(await chrome.permissions.contains({ origins: [originPattern(u.hostname)] })))
     return { ok: false, failure: "open_not_granted", host: u.hostname };
   return { ok: true, url: u.href };
 }
@@ -431,7 +475,8 @@ async function onStartFrame(f: Extract<ServerFrame, { t: "start" }>): Promise<vo
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status !== "complete") return;
   void loadAllowlist().then(async (hosts) => {
-    if (!isAllowedUrl(tab.url, hosts)) return;
+    // Only the run tab and the demo / Teach tab, and only on an allowlisted host (D-96).
+    if (!isAllowedUrl(tab.url, hosts) || !(await workTabs()).has(tabId)) return;
     await inject(tabId);
     if (teach?.tabId === tabId && !teach.stopping) await recordStart(teach); // a full load ended the old recorder
     const v = await getRunView();

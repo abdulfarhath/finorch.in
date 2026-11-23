@@ -18,6 +18,11 @@ if (app.protocol !== "https:" && app.hostname !== "localhost") {
   throw new Error(`APP_URL must be https outside localhost, got ${app.origin}`);
 }
 const wsOrigin = app.origin.replace(/^http/, "ws");
+// Site access (FIX_DECISIONS_TAKEN D-96): `all` = the browser grants https sites at install (no per-site Allow click
+// in the side panel); `ask` = optional host permissions + an Allow click per site. Either way the extension's code
+// acts only on hosts on the server allow-list. Default: `all` for a localhost (developer) build, `ask` otherwise.
+const siteAccess = process.env.ORCHESH_EXT_SITE_ACCESS?.trim() || (app.hostname === "localhost" ? "all" : "ask");
+if (siteAccess !== "all" && siteAccess !== "ask") throw new Error(`ORCHESH_EXT_SITE_ACCESS must be all or ask, got ${siteAccess}`);
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
@@ -30,7 +35,7 @@ await build({
   format: "iife",
   platform: "browser",
   target: "chrome116",
-  define: { __APP_URL__: JSON.stringify(app.origin) },
+  define: { __APP_URL__: JSON.stringify(app.origin), __SITE_ACCESS__: JSON.stringify(siteAccess) },
   legalComments: "none",
   logLevel: "warning",
 });
@@ -38,7 +43,14 @@ await build({
 const manifest = readFileSync(join(root, "static/manifest.json"), "utf8")
   .replaceAll("__APP_WS_ORIGIN__", wsOrigin)
   .replaceAll("__APP_ORIGIN__", app.origin);
-writeFileSync(join(out, "manifest.json"), JSON.stringify(JSON.parse(manifest), null, 2));
+const m = JSON.parse(manifest);
+if (siteAccess === "all") {
+  // Never `<all_urls>` (docs/11 T8): https sites and the localhost simulator only, granted at install.
+  m.host_permissions = [...new Set([...m.host_permissions, ...m.optional_host_permissions])];
+  delete m.optional_host_permissions;
+}
+writeFileSync(join(out, "manifest.json"), JSON.stringify(m, null, 2));
+process.stdout.write(`extension built for ${app.origin}, site access: ${siteAccess}\n`);
 // Hallmark look (F-07): stylesheets and soldier avatars copied from fix-kit/design into static/ (extension pages
 // cannot load from the app origin; the CSP stays 'self' only).
 for (const file of ["sidepanel.html", "sidepanel.css", "hallmark.css", "screens.css", "avatars"])

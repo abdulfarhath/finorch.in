@@ -111,7 +111,7 @@
           <div class="section-head"><h2 id="device-h" tabindex="-1">this browser</h2></div>
           <div class="well card">
             <div id="unpaired" hidden>
-              <p class="note">Pair this browser with your Orchesh account. Open the pairing page, then type the code it shows.</p>
+              <p class="note">Open the Orchesh app in this browser while signed in: it pairs this browser by itself. If it does not (another browser profile, or the app is set to another extension id), open the pairing page and type the code it shows.</p>
               <p><button type="button" id="open-pair" class="btn btn--secondary btn--sm">open pairing page</button></p>
               <form id="pair-form" novalidate>
                 <label for="pair-label">device name</label>
@@ -125,7 +125,7 @@
             </div>
             <div id="paired" hidden>
               <p id="paired-as"></p>
-              <p class="note">You are signed out here after 30 minutes without use.</p>
+              <p class="note">You are signed out here after 30 minutes without use. Opening the Orchesh app pairs this browser again.</p>
               <div class="btns"><button type="button" id="unpair" class="btn btn--secondary btn--sm">unpair</button><a id="app-link" class="link small" target="_blank" rel="noopener noreferrer">open app</a></div>
             </div>
             <p id="device-status" role="status"></p>
@@ -135,7 +135,7 @@
         <section class="panel" aria-labelledby="sites-h">
           <div class="section-head"><h2 id="sites-h" tabindex="-1">allowed sites</h2></div>
           <div class="well card">
-            <p class="note">Orchesh works only on these sites, and only after you allow each one.</p>
+            <p id="sites-note" class="note">Orchesh works only on these sites, and only after you allow each one.</p>
             <p id="status" role="status"></p>
             <ul id="hosts" class="rows sites"></ul>
           </div>

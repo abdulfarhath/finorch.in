@@ -191,6 +191,32 @@ type TrainInput = {
 };
 
 /**
+ * D-97 (replaces D-56 / D-90): a training start held for a new site's rule confirm, keyed by user + host. The
+ * `rule_save` / `confirm_rule` handler of the same chat continues it by itself once the rule is confirmed (not
+ * `stop`): the confirm stays the user's decision, only the second "start training" press is gone.
+ */
+// shortcut: the held start lives in server memory for 30 min (lost on a server restart: the user presses start training again) — upgrade: a pending_start jsonb on chats, written here and cleared on resume
+const PENDING_MS = 30 * 60_000;
+const gp = globalThis as unknown as { orcheshPendingStart?: Map<string, { chatId: string; input: TrainInput; at: number }> };
+const pendingStarts = (gp.orcheshPendingStart ??= new Map());
+const pendingKey = (userId: string, host: string) => `${userId}|${host.toLowerCase()}`;
+
+function holdStart(userId: string, host: string, chatId: string, input: TrainInput): void {
+  const now = Date.now();
+  for (const [k, v] of pendingStarts) if (v.at + PENDING_MS < now) pendingStarts.delete(k);
+  pendingStarts.set(pendingKey(userId, host), { chatId, input, at: now });
+}
+
+/** After a confirmed rule for `host`: run the start held for it in this chat, once. null = nothing held. */
+async function resumeHeldStart(tx: Tx, user: { id: string }, chatId: string, host: string): Promise<ChatResult | null> {
+  const key = pendingKey(user.id, host);
+  const held = pendingStarts.get(key);
+  if (!held || held.chatId !== chatId || held.at + PENDING_MS < Date.now()) return null;
+  pendingStarts.delete(key); // once: a second confirm does not start a second run
+  return startTraining(tx, user, chatId, held.input);
+}
+
+/**
  * `teach_start` (F-02, TRAINING_LOOP §2): site check first (new site → rule_confirm, A-88), then startTrainingRun
  * (or startDemoRun for "i will show you"), a run_progress card, and the extension `start` message for the client.
  * Start page: the card's, else a URL in the order, else the confirmed site the order names ("order on myntra ...").
@@ -215,11 +241,13 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
         return { error: `The site rule for ${host} is stop.` };
       }
       if (rule.kind === "proposal") {
+        holdStart(user.id, host, chatId, t);
         await appendCard(tx, user.id, "assistant", ruleConfirmCard(rule.row), { chatId });
-        return { status: `Confirm the rule for ${host}, then press start training again.` };
+        return { status: `Confirm the rule for ${host}. ${demo ? "The recording" : "Training"} then starts by itself.` };
       }
       if (rule.kind === "none") {
-        await appendCard(tx, user.id, "assistant", textCard(`${host} is a new site. I read its terms first; confirm the rule, then press start training again.`), { chatId });
+        holdStart(user.id, host, chatId, t);
+        await appendCard(tx, user.id, "assistant", textCard(`${host} is a new site. I read its terms first; confirm the rule and I start by myself.`), { chatId });
         return { status: `Reading the terms of ${host}.`, checking: [host] };
       }
     }
@@ -402,21 +430,29 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
         return paths({ start, redirect: `/runs/${start.run_id}` });
       }
 
-      case "confirm_rule":
-        await inChat((tx, user) => confirmRule(tx, user, a.ruleId, a.verdict));
-        return paths({ status: "Rule saved." });
+      case "confirm_rule": {
+        const resumed = await inChat(async (tx, user, c) => {
+          await confirmRule(tx, user, a.ruleId, a.verdict);
+          if (a.verdict === "stop") return null;
+          const [row] = await tx.select({ domain: rules.domain }).from(rules).where(eq(rules.id, a.ruleId)).limit(1);
+          return row ? resumeHeldStart(tx, user, c, row.domain) : null;
+        });
+        return paths(resumed ? { ...resumed, status: resumed.status ?? "Rule saved. Training starts." } : { status: "Rule saved." });
+      }
 
       case "rule_save": {
-        const stopped = await inChat(async (tx, user) => {
+        const done = await inChat(async (tx, user, c) => {
           const domain = a.domain.toLowerCase();
           const [row] = await tx.select({ id: rules.id }).from(rules)
             .where(and(eq(rules.domain, domain), eq(rules.action, a.action))).limit(1);
           if (!row) throw new RuleError(`No proposal for ${domain} to confirm. Check the site in Settings → Site rules.`);
           await confirmRule(tx, user, row.id, a.verdict);
-          return a.verdict === "stop" && a.runId ? controlRun(tx, who(user), a.runId, "stop") : null;
+          if (a.verdict === "stop") return { stopped: a.runId ? await controlRun(tx, who(user), a.runId, "stop") : null, resumed: null };
+          // D-97: the training start held for this site goes on by itself (the confirm above was the user's decision).
+          return { stopped: null, resumed: await resumeHeldStart(tx, user, c, domain) };
         });
-        if (stopped) runStatusChanged(stopped.id, stopped.status);
-        return paths({ status: "Rule saved." });
+        if (done.stopped) runStatusChanged(done.stopped.id, done.stopped.status);
+        return paths(done.resumed ? { ...done.resumed, status: done.resumed.status ?? "Rule saved. Training starts." } : { status: "Rule saved." });
       }
 
       case "field_edit": {
