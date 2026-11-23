@@ -6,7 +6,8 @@
  */
 import { forwardRef, useId, useImperativeHandle, useRef, useState, useTransition } from "react";
 import { DECK_TERMS as T, TERMS } from "@orchesh/shared";
-import { giveOrder, type ChatResult } from "@/app/(app)/chat/actions";
+import { giveOrder, uploadSession, type ChatResult } from "@/app/(app)/chat/actions";
+import { fileNameOf, uploadToSession } from "./upload-client";
 
 export type OrderOfficer = { id: string; name: string };
 export type OrderBoxHandle = { fill: (text: string, agentId?: string) => void };
@@ -45,17 +46,17 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
 
   const file = useRef<HTMLInputElement>(null);
 
-  /** Posts one file to the sessions upload route (multipart `file`, optional `sessionId`). */
+  /** Posts one file to the sessions upload route (into the open session, or the current chat's session). */
   async function attach(route: string, f: File) {
-    const body = new FormData();
-    body.set("file", f);
-    if (sessionId) body.set("sessionId", sessionId);
-    try {
-      const res = await fetch(route, { method: "POST", body, redirect: "error" });
-      setStatus(res.ok ? `${f.name}: ${T.attached}` : T.attachFailed);
-    } catch {
-      setStatus(T.attachFailed);
+    setStatus(T.working);
+    const s = await uploadSession(sessionId ? { sessionId } : {});
+    if (!s.sessionId) {
+      setStatus(s.error ?? T.attachFailed);
+      return;
     }
+    const name = fileNameOf(f);
+    const err = await uploadToSession(route, s.sessionId, name, f);
+    setStatus(err ? `${f.name}: ${err}` : `${f.name} (${name}): ${T.attached}`);
   }
 
   function submit(e?: React.FormEvent) {
@@ -131,7 +132,6 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
           </>
         ) : (
           <>
-            {/* shortcut: attach file waits for the sessions upload route (sessions-api.ts SESSION_UPLOAD_ROUTE) — upgrade: post the file there */}
             <button type="button" className="btn btn--secondary btn--sm" disabled aria-describedby={attachNote}>
               {T.attachFile}
             </button>

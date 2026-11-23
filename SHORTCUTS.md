@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated; 60 went with the old usage query in FX8.3).
 
 | Severity | Meaning |
 |---|---|
@@ -54,10 +54,9 @@ data-loss handling, accessibility.
 | 56 | B4.3 | apps/web/src/lib/engine/loop.ts | A lost reply re-syncs by closing the socket with 4001 so the extension reconnects | Echo a do id in result frames | low |
 | 57 | B4.3 | apps/web/src/lib/engine/loop.ts | No few-shots in the resolver prompt (`fewshots` is "None.") | Add `CacheStore.recent(pageSig, 3)`; pass recent cache hits per page_sig as few-shots (docs/06 §5) | low |
 | 59 | B4.3 | apps/web/src/lib/engine/pages.ts | Static set updated by read-merge-write of the jsonb column | Atomic jsonb update in SQL | low |
-| 60 | B7.6 | apps/web/src/lib/usage.ts | First run vs replay = row_number() over all the user's runs on every page load | Store a first_run flag in createRun, or index runs (skill_id, started_at) | low |
 | 61 | B7.1 | apps/web/src/lib/orchestrator-keywords.ts | Routing scores and thresholds (EXACT_STEP, CONFIDENT, MARGIN) set by hand | Tune on evals/route | medium |
 | 62 | B7.1 | apps/web/src/lib/orchestrator.ts | Whole catalog (agents, sub-agents, versions) read for every message | Cache per user | low |
-| 63 | B7.1 | apps/web/src/lib/orchestrator-chat.ts | One chat per user (latest), no chat list | Chat list + chatId in the URL | low |
+| 63 | B7.1 / FX4.4 | apps/web/src/lib/orchestrator-chat.ts | One running chat per user (the latest) unless a session names its chat | Chat list in the side nav | low |
 | 67 | B8.1 | apps/simulator/src/server.ts | Sessions in memory, no TTL or cap | TTL + cap | low |
 | 68 | B8.1 | apps/simulator/src/server.ts | A TRN works only in the session that created it | Global TRN → application map | low |
 | 69 | B9.2 | infra/src/stack.ts | RDS single-AZ on t4g.small | `multiAz: true` + bigger class before real clients | medium |
@@ -117,3 +116,26 @@ data-loss handling, accessibility.
 | 145 | FX5.8 | apps/extension/static/sidepanel.css | Extension side panel uses system serif / sans fonts: the extension CSP allows no font origin | Bundle the font files in the extension and add `font-src 'self'` | low |
 | 146 | FX5.5 | apps/extension/src/background.ts | If the binds route fails during a human step, every typed value is reported `unmatched` (the server asks the user to name it) | Retry the binds route with backoff | medium |
 | 147 | FX5.5 | apps/extension/src/page/recorder.ts | The human step keeps the first action seen; "record again" redoes it | Keep the last action before "i did it, continue" | low |
+| 148 | FX8.2 | apps/web/src/app/(app)/skills/save/[draftSkillId]/actions.ts | Discard of a draft = skills.status "retired" (no "discarded" status) | A discarded status, or delete with the run link cleared | low |
+| 149 | FX4.4 | apps/web/src/components/deck/upload-client.ts | Order box "attach file" names the file `file.<base name>` instead of asking the user | Ask for the name (Session.html "name it") | low |
+| 150 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Replay token range is the plan's fixed estimate | Average of the officer's replay runs (ai_usage) | low |
+| 151 | FX4.2 | apps/web/src/lib/cards/enrich.ts | No "closest officer" score in agent_create facts | Score officers with the keyword router on taskText | low |
+| 152 | FX4.2 | apps/web/src/lib/cards/enrich.ts | save_subagent enricher does not read the draft's saved steps | List the draft steps (no, title, by) once FX5.4 stores them | medium |
+| 153 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Step titles are step ids; tokens per step not split out | Join the saved step intent and per-step ai_usage | low |
+| 154 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Named server queries for `table.source` not built; rows are what the producer sent | Whitelist of named queries filling rows | low |
+| 155 | FX4.2 | apps/web/src/lib/cards/enrich.ts | result, field_review and chart are not enriched here | Add their enrichers next to the others | medium |
+| 156 | FX4.4 | apps/web/src/lib/engine/api.ts | startTrainingRun throws EngineNotBuiltError | Engine stream: training loop (FX5.2) creates the run and starts the explorer | high |
+| 157 | FX4.4 | apps/web/src/lib/engine/api.ts | takeOverRun throws EngineNotBuiltError | Send control take_over on the run socket and mark the run | high |
+| 158 | FX4.4 | apps/web/src/lib/engine/api.ts | saveGateInput throws EngineNotBuiltError | Store the input on the run (loop_state) and audit it | high |
+| 159 | FX4.4 | apps/web/src/lib/engine/api.ts | retryRun throws EngineNotBuiltError | New run of the same soldier/goal resuming at fromStep | high |
+| 160 | FX4.4 | apps/web/src/lib/engine/api.ts | focusRunTab throws EngineNotBuiltError | Send focus_tab on the run socket | medium |
+| 161 | FX4.4 | apps/web/src/lib/engine/api.ts | valuesProvided throws EngineNotBuiltError (chat saves the values and shows a text card) | Resume the ASK step of the training / replay loop | high |
+| 162 | FX8.5 | apps/web/src/lib/files-list.ts | Files page: newest 200 of each source, merged in JS, no paging | One union query with keyset paging | low |
+| 163 | FX8.5 | apps/web/src/lib/files-list.ts | Evidence size is not stored, shown as — | Add a size column when evidence is written (FX7.4) | low |
+| 164 | FX4.4 | apps/web/src/lib/guide-text.ts | Guide upload: naive PDF text extraction (no font encodings, ToUnicode maps, object streams) | A PDF text library, or reuse lib/pdf-text.ts | low |
+| 165 | FX4.5 | apps/web/src/lib/pdf-text.ts | Session PDF values: small reader of page content streams (raw or FlateDecode), no font maps | A PDF text library if real files need it | medium |
+| 166 | FX4.5 | apps/web/src/lib/pdf-text.ts | TJ spacing: a kerning number below -200 reads as a word space | Use glyph widths from the font | low |
+| 167 | FX8.1 | apps/web/src/lib/runs-list.ts | Runs page: newest 200 runs, no paging | Keyset paging on (created_at, id) with a "more" link | low |
+| 168 | FX8.2 | apps/web/src/lib/save-soldier.ts | Placement percent is a heuristic over the teach-flow score parts | Tune on real placements | low |
+| 169 | FX4.4 | apps/web/src/lib/sessions-api.ts | Guide blob replaced: old blob deleted at once, not through blob_deletes | Queue it in blob_deletes after commit | low |
+| 170 | FX4.5 | apps/web/src/lib/sessions.ts | Asked-but-empty value = encrypted "" with text_hash "asked" (no empty column) | An `empty` column on session_values | medium |

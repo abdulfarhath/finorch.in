@@ -16,7 +16,8 @@ import { TemplateCard } from "@/components/templates/TemplateCard";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
 import type { ThreadMessage } from "@/lib/orchestrator-chat";
 import { startInExtension } from "@/lib/tell-extension";
-import { runAction, uploadGuide, type ChatResult } from "./actions";
+import { uploadToSession } from "@/components/deck/upload-client";
+import { runAction, uploadGuide, uploadSession, type ChatResult } from "./actions";
 
 type Guide = { taskText: string; agentId?: string };
 
@@ -29,7 +30,7 @@ function hrefOf(a: TemplateAction): string | null {
     case "edit_steps": return `/runs/${a.runId}`;
     case "open_review": return `/runs/${a.runId}/review`;
     case "open_officer": return `/agents/${a.agentId}`;
-    case "open_settings": return `/settings/${a.page}`;
+    case "open_settings": return a.page === "keys" ? "/settings" : `/settings/${a.page}`;
     case "check_site": return `/settings/rules?domain=${encodeURIComponent(a.domain)}`;
     case "teach": return a.agentId ? `/teach?agent=${a.agentId}` : "/teach";
     case "file_open":
@@ -80,7 +81,7 @@ export function Chat({
     }
   }
 
-  const onAction = (id: string): OnTemplateAction => (a) => {
+  const onAction = (id: string): OnTemplateAction => (a, extra) => {
     if (a.type === "dismiss") {
       setHidden((h) => new Set(h).add(id));
       return;
@@ -100,7 +101,19 @@ export function Chat({
     }
     if (pending) return;
     setStatus("");
-    start(async () => after(await runAction(a, where)));
+    start(async () => {
+      // missing_data files: upload each into the run's session under its key first, then save the card.
+      const files = a.type === "missing_data_submit" ? Object.entries(extra?.files ?? {}) : [];
+      if (files.length && a.type === "missing_data_submit" && uploadRoute) {
+        const s = await uploadSession({ ...(sessionId ? { sessionId } : {}), ...(a.runId ? { runId: a.runId } : {}) });
+        if (!s.sessionId) return setStatus(s.error ?? "The file was not attached.");
+        for (const [key, f] of files) {
+          const err = await uploadToSession(uploadRoute, s.sessionId, key, f);
+          if (err) return setStatus(`${f.name}: ${err}`);
+        }
+      }
+      await after(await runAction(a, where));
+    });
   };
 
   const visible = thread.filter((m) => !hidden.has(m.id));

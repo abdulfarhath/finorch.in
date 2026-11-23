@@ -288,3 +288,83 @@ Today the gateway sends only `do` and `gate`, and it handles `snapshot`, `result
 ### Deleted in the integration
 
 `lib/panel.ts`, `app/api/panel`, `components/usePanel.tsx`, the old `components/SideNav.tsx`, `TopBar.tsx`, `RightPanel.tsx`, `ThemeToggle.tsx`, `SignOutButton.tsx`, `lib/nav.ts` and `apps/extension/src/kit.ts`. The app is dark only (D-25).
+
+## 11. Interfaces after the commander / sessions / pages merge
+
+Branches merged into `fix-kit-v3`: settings + usage (FX8.3, FX8.4, FX7.3), sessions (FX4.5), commander (FX4.2, FX4.3, FX4.4), runs + officers + files pages (FX8.1, FX8.2, FX8.5).
+
+### Engine interface (`apps/web/src/lib/engine/api.ts`, stubs that throw `EngineNotBuiltError(what)`; the engine stream fills the bodies, signatures fixed)
+
+```ts
+export class EngineNotBuiltError extends Error {}
+export type EngineUser = { id: string };
+export type StartTrainingInput = { sessionId: string; goal: string; agentId?: string; startUrl?: string; guideText?: string };
+startTrainingRun(tx: Tx, user: EngineUser, input: StartTrainingInput): Promise<{ runId: string }>
+takeOverRun(tx: Tx, user: EngineUser, runId: string): Promise<void>
+saveGateInput(tx: Tx, user: EngineUser, input: { runId: string; stepNo: number; value: string }): Promise<void>
+retryRun(tx: Tx, user: EngineUser, input: { runId: string; fromStep?: number }): Promise<{ runId: string }>
+focusRunTab(tx: Tx, user: EngineUser, runId: string): Promise<void>
+valuesProvided(tx: Tx, user: EngineUser, input: { runId: string; names: string[] }): Promise<void>
+```
+
+`startTrainingRun` must create the run with `createRun(tx, {mode: "training", goal, sessionId})`; the chat then sends the extension `start` (below). The chat catches `EngineNotBuiltError` and shows the error / a text card.
+
+### Sessions functions the engine uses (`apps/web/src/lib/sessions.ts`)
+
+| Function | Use |
+|---|---|
+| `sessionValueNames(tx, sessionId) -> {name, label, filled}[]` | What the AI may see of the session (names only). A value stored as "" with `text_hash = ASKED_HASH ("asked")` is `filled: false`: the engine treats "" as missing. |
+| `addAskedValue(tx, user, {sessionId, name, label?}) -> {name, created}` | Explorer `ASK`: register a new `session.x` name before the `missing_data` card. |
+| `saveMissingData(tx, user, {sessionId, runId?, values, fileKeys}) -> {filled, errors}` | The `missing_data` card (chat via `lib/sessions-api.ts` `submitMissingData`, Session page via the `missingDataSubmit` action). Values checked per name validator, encrypted, source `you`; file keys must be attached already. |
+| `filesOfSession(tx, sessionId)`, `runsOfSession`, `readSession`, `sessionValueRows` | Session page reads (no values). |
+| `readValueForTyping(tx, sessionId, name)` (`@orchesh/db`) | Still THE one decrypt (typing time, and the audited per-value "show" on the Session page). |
+
+Uploads: `POST /api/sessions/:id/files` (multipart `name` = `file.x`, `file`; ≤ 10 MB; pdf / png / jpg; text-PDF values extracted with regex + validators, no AI). View: `GET /api/sessions/:id/files/:fileId` (owner + audit, inline). `lib/sessions-api.ts`: `SESSION_UPLOAD_ROUTE = "/api/sessions/:id/files"`, `submitMissingData` (= `saveMissingData`), `putSessionText` (guide stored as `file.guide`). The chat gets the target session with the server action `uploadSession({sessionId?, runId?})` and posts with `components/deck/upload-client.ts` `uploadToSession`.
+
+### Starting the extension from the client (`apps/web/src/lib/tell-extension.ts`)
+
+`startInExtension(extensionId, s: ExtStart): Promise<string>` sends `chrome.runtime.sendMessage(extensionId, {t: "start", run_id, mode, start_url?, title?, who?})` with `ExtStart = {run_id, mode: "training"|"replay"|"demo"|"prepare", start_url? (≤ 500), title? (≤ 80, soldier / task name, never a value), who? (officer palette)}` and returns the words to show (`EXT_START_TERMS`). An extension that does not answer `start` gets the v2.1 `{t: "run", run_id}` for non-training runs. Server actions return `ChatResult.start: ExtStart`; `Chat.tsx` `after()` calls it.
+
+### Save new soldier (`/skills/save/[draftSkillId]`, `lib/save-soldier.ts` `loadDraft`)
+
+- The path segment is the **`skills.id` of the draft**: a `skills` row with `status = 'draft'` (no `approved_at`, no signature), written with `writeSkillVersion` under a `subagents` row the training engine created. Its saved steps are the stored `recipe.json` (v3 `zRecipeStep`), read back with `versionFiles` (byte + hash checks). A row whose status is not `draft` shows "not a draft".
+- The training run is found by `runs.skill_id = <draft id>` (newest): the engine must set `runs.skill_id` to the draft when it creates it.
+- It is a new version (placement fixed) when the same sub-agent has another `approved` or `retired` version; else placement is ranked by `rankPlacement(recipe)` (keywords + site overlap) with a "new officer" option.
+- The chat's `subagent_save` redirects to `/skills/save/<id>?name=…&agent=…|newAgent=…`; the page ignores the query today (the form defaults to the soldier name and the best placement).
+- Discard = `skills.status = "retired"` (shortcut 148).
+
+### Card storage
+
+`messages.card` jsonb = `{t, v, data, by: "code"|"ai", tok, enriched_at}`. `appendCard(tx, userId, role, {t, v, data}, {by?, tok?, chatId?})` checks the card with `parseTemplate` and, for assistant cards, fills `data.facts` with `enrichCard` (lib/cards/enrich.ts). The AI produces cards only through the `show_card` tool (`lib/cards/show-card.ts`; `{t, v, data}`, one retry with the zod error, else `text`). `site-check.ts` / `legality.ts` write `rule_confirm` cards in this format. Old v2.1 cards render through the `text` fallback. Components: `components/templates` (`TemplateCard`, `parseTemplate`, `zTemplateAction`); `components/cards/*` is gone.
+
+### Chat actions → functions (`app/(app)/chat/actions.ts` `runAction`)
+
+| Action | Calls |
+|---|---|
+| `teach_start {mode: "training"}` | `startTraining` → site check (government host refused while `govMode() = off`; new site → `rule_confirm`) → `startTrainingRun` → `run_progress` card + `start` |
+| `teach_start {mode: "demo"}` (i will show you), `teach` | redirect `/teach?agent=` (the B5.8 recorder) |
+| `teach_upload_guide` | client opens the guide form |
+| guide form | `uploadGuide` → `putSessionText(file.guide)` → `startTraining` with `guideText` |
+| `start_run` / `run_start` / `run_again` | `startSoldierRun` → `createRun` + `applyRunMode` → `start` |
+| `continue` | `closeGate` |
+| `run_pause` / `run_stop` | `controlRun` |
+| `field_review_confirm` | `loadReview` + `controlRun(resume)` |
+| `take_over`, `gate_input_save`, `focus_tab`, `run_retry` | `takeOverRun`, `saveGateInput`, `focusRunTab`, `retryRun` (engine) |
+| `confirm_rule`, `rule_save` | `confirmRule` (verdict `stop` also stops the run) |
+| `field_edit` | a `missing_data` card for that name |
+| `missing_data_submit` | files uploaded first (client) → `submitMissingData` → `valuesProvided` when a run waits (`EngineNotBuiltError` → text card) |
+| `agent_create` | insert officer → teach card |
+| `pick_another` | `pickAnother` |
+| `subagent_save`, `open_draft`, `draft_discard` | redirect `/skills/save/<draftSkillId>` |
+| `vault_reveal` | refused in chat (use the Session page "show") |
+| `open_officer` | `/agents/<id>` → redirects to `/skills?officer=<slug>` |
+| `open_settings` | `keys` → `/settings`, `rules` → `/settings/rules` |
+| `file_open` / `file_download` | `/files?file=<id>` |
+
+### Government switch
+
+`lib/gov.ts` `govMode(): "off" | "fill"` is the only reader of `ORCHESH_GOV_AUTOMATION` (`on` = `fill`); `govAutomationOn()` = fill. The rules page (`settings/rules/gov-flag.ts`) and the chat use it. The run-time half (what `fill` lets the loop do) is the engine stream's.
+
+### Deleted in this integration
+
+`components/Placeholder.tsx`, `components/AgentAvatar.tsx`, `components/ui/tabs.tsx`, `components/ui/kbd.tsx` (no importers). The old v2.1 `/agents` and `/agents/[id]` pages are now redirects to the Officers page. The upload branch of `/api/files/:source/:id` (session files open through the sessions route; the route serves `evidence` only).

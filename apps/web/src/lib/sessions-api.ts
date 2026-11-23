@@ -1,41 +1,31 @@
 /**
- * Session data calls the commander chat makes (FX4.4), behind one small interface so the sessions stream (FX4.5:
- * uploads, Session page, missing_data) can replace the bodies without touching the chat. Values go straight to
- * the session vault (putSessionValue encrypts); the AI never receives them (R2/R3).
+ * Session data calls the commander chat makes (FX4.4), wired to the sessions stream (FX4.5, lib/sessions.ts).
+ * Values go straight to the session vault (putSessionValue encrypts); the AI never receives them (R2/R3).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { putSessionFile, putSessionValue, sessionFileKey, SessionError, type Tx } from "@orchesh/db";
-import { isSessionValueName } from "@orchesh/shared";
+import { putSessionFile, sessionFileKey, type Tx } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
+import { saveMissingData, type MissingDataResult } from "./sessions";
 
 export type SessionsUser = { id: string };
 
 /**
- * Upload route the order box "attach file" posts to (multipart `file` + `sessionId`). null = not built yet: the
- * button is shown disabled with a note.
+ * Upload route the order box "attach file" and the `missing_data` file inputs post to
+ * (`POST /api/sessions/:id/files`, multipart `name` = `file.x` + `file`). `:id` is replaced with the session id.
  */
-// shortcut: no session upload route in this stream — upgrade: the sessions stream (FX4.5) sets its route here
-export const SESSION_UPLOAD_ROUTE: string | null = null;
+export const SESSION_UPLOAD_ROUTE = "/api/sessions/:id/files";
+export const sessionUploadUrl = (sessionId: string) => SESSION_UPLOAD_ROUTE.replace(":id", encodeURIComponent(sessionId));
 
 /**
- * `missing_data` card → session. Typed values only (source "you"); each `key` must be a `session.x` name.
- * Returns the names saved (never values).
+ * `missing_data` card → session: typed values checked and saved (source "you"); file keys must already be attached
+ * through the upload route (the chat uploads them first). Returns the names saved and the ones refused (never values).
  */
-// shortcut: minimal body (typed values, no files) until the sessions stream owns it — upgrade: FX4.5 missing_data save with file uploads + validators per type
 export async function submitMissingData(
   tx: Tx,
   user: SessionsUser,
-  input: { sessionId: string; values: { key: string; value: string }[]; fileKeys: string[] },
-): Promise<{ names: string[] }> {
-  if (input.fileKeys.length) throw new SessionError("bad_value", "Files cannot be added here yet. Add them on the session page.");
-  const names: string[] = [];
-  for (const v of input.values) {
-    if (!isSessionValueName(v.key)) throw new SessionError("bad_name", "This card asks for an unknown value name.");
-    if (!v.value.trim()) continue;
-    await putSessionValue(tx, { userId: user.id, sessionId: input.sessionId, name: v.key, value: v.value.trim(), source: "you" });
-    names.push(v.key);
-  }
-  return { names };
+  input: { sessionId: string; runId?: string; values: { key: string; value: string }[]; fileKeys: string[] },
+): Promise<MissingDataResult> {
+  return saveMissingData(tx, user, input);
 }
 
 /**

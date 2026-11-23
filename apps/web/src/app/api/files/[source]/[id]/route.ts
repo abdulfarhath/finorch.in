@@ -1,17 +1,18 @@
 /**
  * GET /api/files/:source/:id[?download=1] — one file of the signed-in user (FX8.5 Files page).
- * source = upload (session_files) | evidence (run receipts, downloads, masked screenshots).
+ * source = evidence (run receipts, downloads, masked screenshots). Session files open through the sessions route
+ * GET /api/sessions/:id/files/:fileId (FX4.5), not here.
  * Ownership: the row is read under RLS for the request user (dev bypass included) and its user_id is checked again.
  * The stored bytes must match the recorded sha256. Never cached. Files only: no session value is read here (R2, R3).
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { and, eq, evidence, sessionFiles } from "@orchesh/db";
+import { and, eq, evidence } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "@/lib/audit";
 import { withRequestUser } from "@/lib/session";
 
-const zParams = z.strictObject({ source: z.enum(["upload", "evidence"]), id: z.uuid() });
+const zParams = z.strictObject({ source: z.literal("evidence"), id: z.uuid() });
 const zQuery = z.strictObject({ download: z.literal("1").optional() });
 const NO_STORE = { "cache-control": "no-store" };
 /** Types the browser may show inline; anything else is a download. */
@@ -39,16 +40,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ source: 
   const { source, id } = p.data;
 
   const row = await withRequestUser(async (tx, user) => {
-    let found: { s3Key: string; sha256: string; name: string; mime: string | null } | undefined;
-    if (source === "upload") {
-      const [r] = await tx.select({ s3Key: sessionFiles.s3Key, sha256: sessionFiles.sha256, name: sessionFiles.fileName, mime: sessionFiles.mime })
-        .from(sessionFiles).where(and(eq(sessionFiles.id, id), eq(sessionFiles.userId, user.id))).limit(1);
-      found = r;
-    } else {
-      const [r] = await tx.select({ s3Key: evidence.s3Key, sha256: evidence.sha256, kind: evidence.kind })
-        .from(evidence).where(and(eq(evidence.id, id), eq(evidence.userId, user.id))).limit(1);
-      found = r && { s3Key: r.s3Key, sha256: r.sha256, name: `${r.kind}-${id.slice(-4)}`, mime: null };
-    }
+    const [r] = await tx.select({ s3Key: evidence.s3Key, sha256: evidence.sha256, kind: evidence.kind })
+      .from(evidence).where(and(eq(evidence.id, id), eq(evidence.userId, user.id))).limit(1);
+    const found: { s3Key: string; sha256: string; name: string; mime: string | null } | undefined =
+      r && { s3Key: r.s3Key, sha256: r.sha256, name: `${r.kind}-${id.slice(-4)}`, mime: null };
     if (found) await auditAs(tx, { userId: user.id, actor: "user" }, "file.open", id, source);
     return found;
   });

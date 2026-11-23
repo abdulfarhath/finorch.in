@@ -9,7 +9,7 @@ export const FILE_FILTERS = ["all", "uploads", "receipts", "evidence"] as const;
 export type FileFilter = (typeof FILE_FILTERS)[number];
 
 export type FileKind = "upload" | "receipt" | "download" | "screenshot";
-/** Route segment of /api/files/<source>/<id>. */
+/** upload = session_files (opened through GET /api/sessions/:id/files/:fileId); evidence = /api/files/evidence/:id. */
 export type FileSource = "upload" | "evidence";
 
 export type FileRow = {
@@ -18,6 +18,7 @@ export type FileRow = {
   kind: FileKind;
   /** File name the user gave (uploads) or null (evidence: named by kind + run). */
   fileName: string | null;
+  sessionId: string;
   sessionTitle: string;
   runId: string | null;
   size: number | null;
@@ -32,7 +33,7 @@ export async function loadFiles(tx: Tx, filter: FileFilter): Promise<FileRow[]> 
   if (filter === "all" || filter === "uploads") {
     const rows = await tx.select({
       id: sessionFiles.id, fileName: sessionFiles.fileName, size: sessionFiles.size, at: sessionFiles.createdAt,
-      sessionTitle: workSessions.title,
+      sessionId: workSessions.id, sessionTitle: workSessions.title,
     }).from(sessionFiles).innerJoin(workSessions, eq(workSessions.id, sessionFiles.sessionId))
       .orderBy(desc(sessionFiles.createdAt)).limit(FILES_LIMIT);
     for (const r of rows) out.push({ ...r, source: "upload", kind: "upload", runId: null });
@@ -41,7 +42,7 @@ export async function loadFiles(tx: Tx, filter: FileFilter): Promise<FileRow[]> 
     const kinds = filter === "receipts" ? (["receipt", "download"] as const)
       : filter === "evidence" ? (["screenshot"] as const) : (["receipt", "download", "screenshot"] as const);
     const rows = await tx.select({
-      id: evidence.id, kind: evidence.kind, at: evidence.createdAt, runId: evidence.runId, sessionTitle: workSessions.title,
+      id: evidence.id, kind: evidence.kind, at: evidence.createdAt, runId: evidence.runId, sessionId: workSessions.id, sessionTitle: workSessions.title,
     }).from(evidence).innerJoin(runs, eq(runs.id, evidence.runId)).innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
       .where(inArray(evidence.kind, [...kinds])).orderBy(desc(evidence.createdAt)).limit(FILES_LIMIT);
     // shortcut: evidence size is not stored (only the blob has it) — upgrade: add a size column when evidence is written (FX7.4)

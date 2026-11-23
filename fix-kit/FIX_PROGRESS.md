@@ -25,10 +25,10 @@ Read the files named on the item before you change code. Kit paths are relative 
 
 ## FX4 — Commander, templates, sessions
 - [x] FX4.1 Template registry: 17 zod schemas (`plan/TEMPLATES.md`) + 17 renderers in the Hallmark style.
-- [ ] FX4.2 AI proxy tool `show_card(t, v, data)`; validate; one retry with the error; else `text`; enricher fills facts from the DB; cards stored as `{t, v, data}`.
-- [ ] FX4.3 Command deck page (`Main.html`): commander greeting + counts, order box, route of last order, officer cards; right panel live.
-- [ ] FX4.4 Commander chat (`Commander.html`): router (keywords + saved examples, 0 tokens) → `prompts/system/commander.md` only if unsure → `agent_suggest` / `subagent_pick` / `teach`.
-- [ ] FX4.5 Sessions: "new session"; attach files (S3); text-PDF value extraction (regex + validators, no AI); `missing_data` card saves to the session; Session page (`Session.html`).
+- [x] FX4.2 AI proxy tool `show_card(t, v, data)`; validate; one retry with the error; else `text`; enricher fills facts from the DB; cards stored as `{t, v, data}`.
+- [x] FX4.3 Command deck page (`Main.html`): commander greeting + counts, order box, route of last order, officer cards; right panel live.
+- [x] FX4.4 Commander chat (`Commander.html`): router (keywords + saved examples, 0 tokens) → `prompts/system/commander.md` only if unsure → `agent_suggest` / `subagent_pick` / `teach`.
+- [x] FX4.5 Sessions: "new session"; attach files (S3); text-PDF value extraction (regex + validators, no AI); `missing_data` card saves to the session; Session page (`Session.html`).
 
 ## FX5 — Training: the AI does the new task and saves steps (plan/TRAINING_LOOP.md) — CORE
 - [ ] FX5.1 Explorer call: `prompts/system/explorer.md`, tool schema `prompts/schemas/explore-act.schema.json`, purpose `explore`, prompt-cache order as in the prompt header.
@@ -38,6 +38,7 @@ Read the files named on the item before you change code. Kit paths are relative 
 - [x] FX5.5 Human step: side panel "I am stuck" (`ExtStuck.html`); record ONE user action; `manual_step` message; saved with `by: "you"`; AI goes on.
 - [ ] FX5.6 Finish: `recipe-tidy` call → `save_subagent` card (placement by keyword + site overlap, best match first, new officer option) → save and sign → soldier v1 under the chosen officer.
 - [ ] FX5.7 `teach` card buttons: start training (primary) · upload a guide (text passed to the explorer as hints) · i will show you (existing recorder = `demo` mode, fallback).
+  - chat half done (teach card: start training / upload a guide / i will show you); engine half open
 - [ ] FX5.8 Screens: training run page (`RunTraining.html`), extension training panel (`ExtTraining.html`), train offer in chat (`Train.html`).
   - extension part done (commit 9a5cfee); server/page part open
 
@@ -50,15 +51,16 @@ Read the files named on the item before you change code. Kit paths are relative 
 - [ ] FX7.1 Gate flow (TRAINING_LOOP §4) in training and replay: AI off, no snapshot or screenshot, `your_turn` in chat + right panel + side panel, "i entered it, continue", page check.
   - extension part done (commit 72592a2); server/page part open
 - [ ] FX7.2 `ORCHESH_GOV_AUTOMATION` = `off` (prepare mode: copy buttons only) | `fill` (AI fills; user does every gate and submit). Default `off`. Add to `.env.example` with a comment.
-- [ ] FX7.3 Site rules: `rule_confirm` card + Settings › site rules (`SettingsRules.html`).
+  - config half done; run-time half open
+- [x] FX7.3 Site rules: `rule_confirm` card + Settings › site rules (`SettingsRules.html`).
 - [ ] FX7.4 Evidence: masked screenshot before submit + receipt only.
 
 ## FX8 — Other pages
-- [ ] FX8.1 Runs page (`Runs.html`).
-- [ ] FX8.2 Officers page + Soldier page, no slider (`Officers.html`, `Soldier.html`); save new soldier page (`SaveSoldier.html`).
-- [ ] FX8.3 Usage: tokens per session / run / soldier (`Usage.html`).
-- [ ] FX8.4 Settings › API keys: add, test, remove, spare key, one monthly limit + warn % (`SettingsKeys.html`).
-- [ ] FX8.5 Files (`Files.html`), Templates gallery under skills (`Templates.html`).
+- [x] FX8.1 Runs page (`Runs.html`).
+- [x] FX8.2 Officers page + Soldier page, no slider (`Officers.html`, `Soldier.html`); save new soldier page (`SaveSoldier.html`).
+- [x] FX8.3 Usage: tokens per session / run / soldier (`Usage.html`).
+- [x] FX8.4 Settings › API keys: add, test, remove, spare key, one monthly limit + warn % (`SettingsKeys.html`).
+- [x] FX8.5 Files (`Files.html`), Templates gallery under skills (`Templates.html`).
 - [x] FX8.6 Sign in (`SignIn.html`), Welcome with 3 steps (`Welcome.html`), list states (`States.html`).
 
 ## FX9 — Finish

@@ -12,15 +12,21 @@ export const metadata: Metadata = { title: T.pageTitle };
 const zFilter = z.enum(FILE_FILTERS).catch("all");
 
 const nameOf = (f: FileRow) => f.fileName ?? T.evidenceName(T.kind[f.kind], f.runId ? runNo(f.runId) : "—");
-const href = (f: FileRow, download = false) => `/api/files/${f.source}/${f.id}${download ? "?download=1" : ""}`;
+/** Uploads open through the sessions view route (owner check + audit, FX4.5); evidence through /api/files/evidence. */
+const href = (f: FileRow, download = false) => f.source === "upload"
+  ? `/api/sessions/${f.sessionId}/files/${f.id}`
+  : `/api/files/evidence/${f.id}${download ? "?download=1" : ""}`;
 
 /**
  * Files (FX8.5, Files.html): files of every session (uploads) and of runs (receipts, masked screenshots).
- * Open and download go through /api/files/<source>/<id>, which checks ownership (RLS) and the stored sha256.
+ * Uploads open through /api/sessions/<session>/files/<id> (FX4.5); evidence through /api/files/evidence/<id>, which
+ * checks ownership (RLS) and the stored sha256.
  * Session values are never listed here (R2, R3).
  */
-export default async function FilesPage({ searchParams }: { searchParams: Promise<{ kind?: string | string[] }> }) {
-  const filter: FileFilter = zFilter.parse((await searchParams).kind);
+export default async function FilesPage({ searchParams }: { searchParams: Promise<{ kind?: string | string[]; file?: string | string[] }> }) {
+  const sp = await searchParams;
+  const filter: FileFilter = zFilter.parse(sp.kind);
+  const picked = typeof sp.file === "string" ? sp.file : null;
   const rows = await withRequestUser((tx) => loadFiles(tx, filter));
 
   return (
@@ -56,7 +62,7 @@ export default async function FilesPage({ searchParams }: { searchParams: Promis
               {rows.map((f) => {
                 const name = nameOf(f);
                 return (
-                  <tr key={`${f.source}-${f.id}`}>
+                  <tr key={`${f.source}-${f.id}`} aria-current={f.id === picked ? "true" : undefined} className={f.id === picked ? "is-current" : undefined}>
                     <th scope="row">
                       <a className="link" href={href(f)} target="_blank" rel="noopener noreferrer" aria-label={T.openAria(name)}>{name}</a>
                     </th>

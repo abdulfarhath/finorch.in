@@ -189,6 +189,27 @@ async function confirmFieldReview(tx: Tx, user: { id: string }, runId: string) {
 
 const slugOf = (name: string) => name.toLowerCase().normalize("NFKC").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "officer";
 
+// ── uploads ────────────────────────────────────────────────────────────────
+
+/**
+ * The session a chat upload goes into ("attach file" in the order box, files of a `missing_data` card): the run's
+ * session, the open session, or the current chat's session (made if there is none). The client then posts the file
+ * to POST /api/sessions/:id/files.
+ */
+export async function uploadSession(input: unknown): Promise<{ sessionId?: string; error?: string }> {
+  const p = z.strictObject({ sessionId: zId.optional(), runId: zId.optional() }).safeParse(input ?? {});
+  if (!p.success) return { error: "Invalid upload." };
+  return withRequestUser(async (tx, user) => {
+    if (p.data.runId) {
+      const [run] = await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, p.data.runId)).limit(1);
+      if (run) return { sessionId: run.sessionId };
+    }
+    if (p.data.sessionId) return { sessionId: p.data.sessionId };
+    const c = await chatOf(tx, user.id, undefined);
+    return { sessionId: (await currentSession(tx, user.id, c, "Session")).id };
+  });
+}
+
 // ── template buttons ───────────────────────────────────────────────────────
 
 /** Server side of every card button. `where.sessionId`: the session whose chat is open. */
@@ -215,7 +236,7 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       case "open_review": return { redirect: `/runs/${a.runId}/review` };
       case "open_evidence": return { redirect: `/api/evidence/${a.evidenceId}` };
       case "open_officer": return { redirect: `/agents/${a.agentId}` };
-      case "open_settings": return { redirect: `/settings/${a.page}` };
+      case "open_settings": return { redirect: a.page === "keys" ? "/settings" : `/settings/${a.page}` };
       case "check_site": return { redirect: `/settings/rules?domain=${encodeURIComponent(a.domain)}` };
       case "teach": return { redirect: a.agentId ? `/teach?agent=${a.agentId}` : "/teach" };
       case "edit_steps": return { redirect: `/runs/${a.runId}` };
@@ -317,17 +338,25 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
         const r = await inChat(async (tx, user, c) => {
           const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
           const sid = run?.sessionId ?? sessionId ?? (await currentSession(tx, user.id, c, "Session")).id;
-          const saved = await submitMissingData(tx, user, { sessionId: sid, values: a.values, fileKeys: a.fileKeys });
-          return { saved, runId: run ? a.runId : undefined };
+          const runId = run ? a.runId : undefined;
+          const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values: a.values, fileKeys: a.fileKeys });
+          return { saved, runId, chat: c };
         });
-        if (r.runId && r.saved.names.length) {
+        const n = r.saved.filled.length;
+        const refused = r.saved.errors.map((e) => `${e.key}: ${e.error}`).join(" ");
+        if (r.runId && n) {
           try {
-            await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: r.runId!, names: r.saved.names }));
+            await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: r.runId!, names: r.saved.filled }));
           } catch (e) {
-            if (!(e instanceof EngineNotBuiltError)) throw e; // values are saved; the run goes on when the engine is built
+            if (!(e instanceof EngineNotBuiltError)) throw e;
+            // The values are saved; the run goes on once the engine stream lands.
+            await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant",
+              textCard("The values are saved to the session. The run cannot go on by itself yet: start it again from the runs page."),
+              { chatId: r.chat }));
           }
         }
-        return paths({ status: `Saved ${r.saved.names.length} ${r.saved.names.length === 1 ? "value" : "values"} to the session.` });
+        if (!n && refused) return { error: refused };
+        return paths({ status: `Saved ${n} ${n === 1 ? "item" : "items"} to the session.${refused ? ` Not saved: ${refused}` : ""}` });
       }
 
       case "pick_another":

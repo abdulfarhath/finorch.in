@@ -25,7 +25,7 @@ export function LoginForm({ next }: { next: string }) {
   const [pending, setPending] = useState(false);
 
   function done() {
-    router.replace(next);
+    router.replace(next === "/" ? "/after-login" : next);
     router.refresh();
   }
 

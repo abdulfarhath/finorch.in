@@ -1,5 +1,7 @@
 /**
- * Government-portal switch (R11, A-01). With ORCHESH_GOV_AUTOMATION not exactly `on`, a run whose skill
+ * Government-portal switch (R11, A-01, FX7.2). ORCHESH_GOV_AUTOMATION is read ONLY here (`govMode`): `off` (default,
+ * copy buttons only) or `fill` (the AI fills; the user does every gate and the submit); the old value `on` = `fill`.
+ * With the switch off, a run whose skill
  * touches a `*.gov.in` / `*.nic.in` host runs in Prepare + check: no automation, the human types (docs/01 §5).
  * Hosts come from the verified skill's recipe.json `domains` (zRecipe). Every doubt resolves to prepare_check.
  */
@@ -21,8 +23,16 @@ export const isGovHost = (host: string): boolean => {
   return GOV_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`));
 };
 
-/** Automation on government portals only when the env is exactly `on` (default off, A-01). */
-export const govAutomationOn = () => process.env.ORCHESH_GOV_AUTOMATION === "on";
+export type GovMode = "off" | "fill";
+
+/** The one read of ORCHESH_GOV_AUTOMATION: `fill` (or the old `on`) = fill, anything else (unset included) = off. */
+export function govMode(): GovMode {
+  const v = process.env.ORCHESH_GOV_AUTOMATION?.trim().toLowerCase();
+  return v === "fill" || v === "on" ? "fill" : "off";
+}
+
+/** Automation on government portals only in `fill` mode (default off, A-01). */
+export const govAutomationOn = () => govMode() === "fill";
 
 /** prepare_check when any host is a government host (or not a clean hostname, or there are none) and automation is off. */
 export function runModeFor(recipeHosts: string[]): RunMode {
