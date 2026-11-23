@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { zActOp, zFieldState, zGateKind, zRuleVerdict, zStepBy } from "./gen/enums.zod.ts";
-import { zCard, zHandoverKind } from "./legacy-enums.ts";
+import { zCard } from "./legacy-enums.ts";
 import { parseWhen } from "./skill-files.ts";
 
 const level = z.enum(["low", "medium", "high"]);
@@ -128,16 +128,7 @@ export const zChangeSummary = z.strictObject({
 });
 export type ChangeSummary = z.infer<typeof zChangeSummary>;
 
-// ext-messages.schema.json (no additionalProperties:false there, so unknown keys are stripped, not rejected)
-const obj = z.record(z.string(), z.unknown());
-export const zExtMessage = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("snapshot"), run_id: z.string(), seq: z.int(), snapshot: obj }),
-  z.object({ t: z.literal("do"), run_id: z.string(), seq: z.int(), act: obj, value_ttl_ms: z.int().max(30000).optional() }),
-  z.object({ t: z.literal("result"), run_id: z.string(), seq: z.int(), ok: z.boolean(), failure: z.string().optional() }),
-  z.object({ t: z.literal("gate"), run_id: z.string(), gate: zHandoverKind }),
-  z.object({ t: z.literal("continue"), run_id: z.string() }),
-]);
-export type ExtMessage = z.infer<typeof zExtMessage>;
+// ext-messages.schema.json: the v3 frame validator is ext-protocol.ts (zClientFrame / zServerFrame).
 
 // Teach trace (B5.8): extension recorder -> `POST /api/extension/teach/:sessionId/trace` (B6.2 validates with
 // the same schemas). No JSON schema file: these are the source. Value-blind: element ids, bind names, roles,

@@ -1,5 +1,5 @@
 // zod schemas for every message that crosses a boundary into the extension (docs/11 T3).
-// Server frames use zExtMessage from @orchesh/shared; these are the extension's own messages and HTTP bodies.
+// Server frames use zServerFrame / zClientFrame from @orchesh/shared (ext-protocol.ts); these are the extension's own messages and HTTP bodies.
 import { zBinds, zEvidenceKind, zFieldState, zOfficerPalette, zRunMode } from "@orchesh/shared";
 import { z } from "zod";
 

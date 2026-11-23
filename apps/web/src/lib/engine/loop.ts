@@ -20,7 +20,7 @@
  */
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
-  and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNull, isTerminal,
+  and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules,
   loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
@@ -36,6 +36,7 @@ import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "../gov";
 import { onRunStatus, runStatusChanged } from "../runs";
+import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
 import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
 import { notePage, staticSetIfGrown } from "./pages";
@@ -139,6 +140,10 @@ interface RunState {
   announced: boolean;
   repairs: RepairNote[];
   drafted?: string;
+  /** X12: host of the run tab's top frame from the last snapshot. */
+  host?: string;
+  /** Hosts outside the recipe's domains already checked this run (each is asked once). */
+  sitesSeen: Set<string>;
 }
 
 // The socket-bound part of a run (reply queue, last snapshot, caches) lives in the process that holds the run's
@@ -156,7 +161,7 @@ const saveState = (t: Tx, st: RunState) => {
     stepsTotal: stepsTotal(st.recipe, st.off),
     announced: st.announced, repairs: st.repairs.length ? st.repairs : undefined, drafted: st.drafted,
     // Run page keys (run-view.ts): host from the verified recipe, value names of the steps that apply, the repair draft.
-    site: st.recipe.domains[0],
+    site: st.host ?? st.recipe.domains[0],
     valuesUsed: valuesUsed(st.recipe, st.off),
     draftSkillId: st.drafted && st.drafted !== "none" ? st.drafted : undefined,
   };
@@ -875,7 +880,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     inFlight: ls.inFlight, turnsOf: ls.turns?.stepId,
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
-    announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted,
+    announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
   };
 }
 
@@ -904,11 +909,36 @@ async function onOpen(runId: string) {
   poll(st, 0); // CONTRACT: `do` WAIT 0 at start and after every reconnect
 }
 
+const onDomain = (host: string, domains: readonly string[]) =>
+  domains.some((d) => host === d || host.endsWith(`.${d}`) || d.endsWith(`.${host}`));
+
+/**
+ * X12 new-site check (FX6.1, D-62): the tab is on a host outside the soldier's domains. With a confirmed allow rule
+ * it is only noted (the draft version adds it to `domains`); without one the run pauses and the app checks the
+ * site's terms (A-88) and shows rule_confirm. Each host is asked once per run. True = the run paused.
+ */
+async function newSite(st: RunState, host: string): Promise<boolean> {
+  if (host === "localhost" || onDomain(host, st.recipe.domains) || st.sitesSeen.has(host)) return false;
+  st.sitesSeen.add(host);
+  const allowed = await tx(st, async (t) => (await t.select({ id: rules.id }).from(rules)
+    .where(and(eq(rules.domain, host), eq(rules.verdict, "allow"), isNotNull(rules.approvedAt), eq(rules.reviewNeeded, false))).limit(1)).length > 0);
+  const n: RepairNote = { kind: "site", host };
+  if (allowed) {
+    if (addNote(st.repairs, n)) await tx(st, (t) => saveState(t, st));
+    return false;
+  }
+  addNote(st.repairs, n);
+  if (st.mode !== M.replay) { await tx(st, (t) => saveState(t, st)); return false; }
+  await pauseRun(st, `the tab is on ${host}, a site this soldier does not use and that has no confirmed rule. Confirm the site rule, then resume`, (t) => saveState(t, st), "RULE_STOP");
+  void tx(st, (t) => autoCheckSite(t, { id: st.userId }, host)).catch((e: unknown) => logErr("site check", st.runId, e));
+  return true;
+}
+
 /** A-41 gap: an autofill run on a government host with automation off goes to Prepare + check and pauses. */
 async function govCheck(st: RunState) {
-  // The snapshot frame carries no host (CONTRACT.md: page_sig, url_path, els, text_hashes); the host comes from the
-  // verified recipe's domains, the only hosts the run may be on (the extension acts only on allowlisted hosts).
-  if (st.mode !== M.replay || runModeFor(st.recipe.domains) === M.replay) return;
+  // Hosts: the verified recipe's domains plus the tab's own host from the snapshot (X12), so a government page the
+  // recipe does not name is caught too.
+  if (st.mode !== M.replay || runModeFor([...st.recipe.domains, ...(st.host ? [st.host] : [])]) === M.replay) return;
   st.mode = M.prepare; // in memory first: no act leaves after this snapshot
   const [run] = await tx(st, (t) => t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)));
   if (!run || isTerminal(run.status)) return;
@@ -922,10 +952,15 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
     if (head?.result) settle(st, head, { ok: false, failure: "snapshot_failed" });
     return;
   }
-  const { snapshot, epoch } = parsed.data;
+  const { snapshot, epoch, host } = parsed.data;
   st.snap = snapshot;
   st.epoch = epoch;
   st.stale = false;
+  if (host) st.host = host;
+  if (host && (await newSite(st, host))) {
+    if (head?.result) settle(st, head, head.result, snapshot);
+    return;
+  }
   const govPending = govCheck(st); // sync part flips st.mode before any next act is built
   if (head?.result) settle(st, head, head.result, snapshot);
   else if (!head) kick(st);

@@ -31,20 +31,20 @@ import {
 } from "@orchesh/shared";
 import { scanGates, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
-import { govAutomationOn, isGovHost } from "../gov";
+import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
-import { appendRunCard, errorCard } from "./card-port";
+import { appendRunCard, runErrorCard as errorCard } from "./replay-cards";
 import { allowedHosts, explore, tidy } from "./explorer";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
-import { addAskedValue, sessionFileNames, sessionValueNames, valueToType } from "./session-port";
+import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
 import {
   actionStep, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
 } from "./step-saver";
-import { VALUE_TTL_MS } from "./swapin";
+import { VALUE_TTL_MS, valueToType } from "./swapin";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2. */
@@ -69,6 +69,8 @@ interface Live {
   /** `do` frames sent on this socket and not answered yet, in order: results come back in the same order. */
   sent: ("wait" | "act")[];
   chain: Promise<void>;
+  /** The extension has no tab for the run yet (WAIT answered no_page): the explorer starts with OPEN, no snapshot. */
+  noPage?: boolean;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -84,7 +86,8 @@ function enqueue(l: Live, what: string, fn: () => Promise<void>) {
   return l.chain;
 }
 
-const govFillOn = () => govAutomationOn() || process.env.ORCHESH_GOV_AUTOMATION === "fill";
+/** R11 (one reader, lib/gov.ts): may training act on this host? A government portal only with the switch on `fill`. */
+const trainingMay = (host: string) => modeForHosts([host], "training") === "training";
 
 /** Bare host of an http(s) URL the extension may open (CONTRACT §5.1 OPEN checks), else null. */
 export function openHost(url: string): string | null {
@@ -190,13 +193,13 @@ async function advance(l: Live): Promise<void> {
     if (tr.phase !== "explore" || tr.held || tr.inFlight || cur.openGate) return;
     if (status === S.paused || status === S.ready_to_submit) return;
     const snap = l.snap;
-    if (!snap) return askSnapshot(l);
+    if (!snap && !l.noPage) return askSnapshot(l);
 
     if (tr.acts >= MAX_ACTS) return finish(l, `Training stopped at the ${MAX_ACTS} step limit before the goal was reached.`);
 
     // Gate detector on every fresh snapshot (R4). A captcha-only page with ordinary fields is filled first.
-    const scan = scanGates(snap);
-    if (scan.gates.length && !scan.fillFirst) return openTrainingGate(l, scan.gates[0]!.kind, { announce: true });
+    const scan = snap ? scanGates(snap) : undefined;
+    if (scan?.gates.length && !scan.fillFirst) return openTrainingGate(l, scan.gates[0]!.kind, { announce: true });
 
     if (tr.tries >= MAX_TRIES) return humanStep(l, tr.lastError ? lastIntent(tr) : "the next step");
 
@@ -205,7 +208,7 @@ async function advance(l: Live): Promise<void> {
       try {
         return await explore(t, {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: tr.guide,
-          done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap,
+          done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null,
           note: tr.domains.length ? undefined : "The site of the current tab is not known: start with OPEN on an allowed site.",
         });
       } catch (e) {
@@ -242,10 +245,15 @@ async function failTry(l: Live, why: string) {
  * value name known in the session (else ASK), OPEN only to a site with a confirmed allow rule (new site -> rule flow).
  * "again" = a failed try was counted; the caller asks the explorer once more.
  */
-async function decide(l: Live, snap: Snapshot, act: ExploreAct): Promise<"again" | "done"> {
+async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Promise<"again" | "done"> {
   const intent = act.reason.trim() || act.op.toLowerCase();
+  if (!snap && act.op !== "OPEN" && act.op !== "ASK" && act.op !== "STUCK") {
+    await failTry(l, `"${intent}": no page is open yet. Use OPEN on an allowed site first.`);
+    return "again";
+  }
   switch (act.op) {
     case "DONE": {
+      if (!snap) return "again";
       const cur = await current(l);
       const errors = snap.els.filter((e) => e.role === "error").length;
       if (!cur?.tr.steps.length) { await failTry(l, `"${intent}": DONE refused, no step was done yet.`); return "again"; }
@@ -274,6 +282,7 @@ async function decide(l: Live, snap: Snapshot, act: ExploreAct): Promise<"again"
   }
 
   // CLICK / TYPE / SELECT / UPLOAD / SCROLL / WAIT
+  if (!snap) return "again";
   const cur = await current(l);
   if (!cur) return "done";
   if (!cur.tr.domains.length) { await failTry(l, `"${intent}": the site of this tab is not known. Start with OPEN on an allowed site.`); return "again"; }
@@ -302,7 +311,7 @@ async function decide(l: Live, snap: Snapshot, act: ExploreAct): Promise<"again"
 async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"again" | "done"> {
   const host = openHost(act.url ?? "");
   if (!host) { await failTry(l, `"${intent}": ${String(act.url).slice(0, 80)} is not an https address Orchesh may open.`); return "again"; }
-  if (isGovHost(host) && !govFillOn()) {
+  if (!trainingMay(host)) {
     await pauseWith(l, `Step ${plain(intent)}: ${host} is a government portal and automation is off. Use prepare mode for this task.`, "RULE_STOP");
     return "done";
   }
@@ -394,7 +403,15 @@ async function clearInFlight(l: Live, why: string | undefined, countTry: boolean
 // ── Results and the step saver (FX5.4) ─────────────────────────────────────
 
 async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>) {
-  if (l.sent.shift() === "wait") return; // the reply to a snapshot WAIT (its snapshot is a plain fresh one)
+  if (l.sent.shift() === "wait") {
+    // The reply to a snapshot WAIT (its snapshot is a plain fresh one). `no_page`: the run has no tab yet (training
+    // started without a start page): the explorer goes first with an OPEN on an allowed site.
+    if (!msg.ok && msg.failure === "no_page" && !l.snap && !l.noPage) {
+      l.noPage = true;
+      await advance(l);
+    }
+    return;
+  }
   const cur = await current(l);
   const inf = cur?.tr.inFlight;
   if (!cur || !inf) return; // the reply to a snapshot WAIT
@@ -861,8 +878,10 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   if (!p.success) return;
   l.snap = p.data.snapshot;
   l.epoch = p.data.epoch;
+  l.noPage = false;
   const cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;
+  if (p.data.host) await siteOf(l, cur.ls, cur.tr, p.data.host);
   if (cur.tr.inFlight) {
     if (l.result) await settleAct(l, p.data.snapshot);
     else return; // a snapshot without the act's result: wait for it (or the timeout)
@@ -871,6 +890,24 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   const now = await current(l);
   if (now) sendProgress(l, now.tr);
   await advance(l);
+}
+
+/**
+ * X12: the tab's host. A host with a confirmed allow rule that the run is not on yet (a tab the user had open, a
+ * link to another allowed site) becomes one of the recipe's domains; the run page shows the current site.
+ * A host without a rule never gets here: the extension acts and snapshots only on allow-listed hosts.
+ */
+async function siteOf(l: Live, ls: RunLoopState, tr: TrainingLoopState, host: string) {
+  if (host === "localhost") return;
+  if (tr.domains.includes(host)) {
+    if (ls.site !== host) await db(l, (t) => updateTraining(t, l.runId, (_x, s) => { s.site = host; }));
+    return;
+  }
+  if (!(await db(l, (t) => allowedHosts(t))).includes(host) || !trainingMay(host)) return;
+  await db(l, (t) => updateTraining(t, l.runId, (x, s) => {
+    if (!x.domains.includes(host)) x.domains.push(host);
+    s.site = host;
+  }));
 }
 
 function onFrame(runId: string, msg: TrainingInFrame, raw: Record<string, unknown>) {
@@ -894,12 +931,18 @@ setTrainingHandler({
   },
 });
 
-onRunStatus((runId, status) => {
-  const l = lives.get(runId);
-  if (!l) return;
-  if (isTerminal(status)) { clearTimeout(l.timer); lives.delete(runId); return; }
-  if (status === S.running) void enqueue(l, "resume", () => onRunning(l));
-});
+// One status listener per process: server.ts and the Next bundle (server actions import api.ts -> this file) each
+// load a copy of this module; the run state (`lives`) is shared on globalThis, so one listener is enough.
+const hooked = globalThis as unknown as { orcheshTrainingHooked?: boolean };
+if (!hooked.orcheshTrainingHooked) {
+  hooked.orcheshTrainingHooked = true;
+  onRunStatus((runId, status) => {
+    const l = lives.get(runId);
+    if (!l) return;
+    if (isTerminal(status)) { clearTimeout(l.timer); lives.delete(runId); return; }
+    if (status === S.running) void enqueue(l, "resume", () => onRunning(l));
+  });
+}
 
 /**
  * Tells a live training run to look again after a change made in another transaction (values saved, rule confirmed).

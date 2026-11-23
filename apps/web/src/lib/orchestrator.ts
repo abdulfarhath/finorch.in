@@ -130,6 +130,10 @@ export async function route(
   r: { message: string; sessionId: string; agentId?: string | null },
 ): Promise<Routed> {
   const cat = await loadCatalog(tx, r.agentId);
+  // A signed soldier that matches wins over an unsigned one (a draft, a seeded soldier with no steps yet): the same
+  // order after save and sign replays (A7) instead of offering training again.
+  const ready = keywordRoute({ agents: cat.agents, subagents: cat.subagents.filter((s) => runnable(cat, s.id)) }, r.message);
+  if (ready) return { card: suggestCard(cat, ready.s.id, r.message, Math.min(1, ready.score / 2)), by: "router", tok: 0 };
   const hit = keywordRoute(cat, r.message);
   if (hit) {
     const c = runnable(cat, hit.s.id) ? suggestCard(cat, hit.s.id, r.message, Math.min(1, hit.score / 2)) : teachCard(r.message, hit.s.agentId);

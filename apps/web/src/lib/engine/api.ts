@@ -5,29 +5,25 @@
  * (kickTraining re-reads a few times).
  */
 import {
-  and, closeGate, createRun, eq, gateEvents, isNull, isTerminal, newTrainingState, putSessionValue, rules, isNotNull, runs, skills,
+  and, createRun, eq, isTerminal, newTrainingState, putSessionValue, rules, isNotNull, RunError, runs, skills,
   transition, updateTraining, type Tx,
 } from "@orchesh/db";
+import { zRunMode } from "@orchesh/shared";
 import { auditAs } from "../audit";
-import { applyRunMode, govAutomationOn, isGovHost } from "../gov";
-import { runStatusChanged } from "../runs";
+import { applyRunMode, modeForHosts } from "../gov";
+import { controlRun, runStatusChanged } from "../runs";
+import { sessionFileNames, sessionValueNames } from "../sessions";
 import { hasSocket, sendToRun } from "../ws/gateway";
-import { appendRunCard } from "./card-port";
-import { sessionFileNames, sessionValueNames } from "./session-port";
+import { appendRunCard } from "./replay-cards";
 import { kickTraining, openHost } from "./training";
 
-export class EngineNotBuiltError extends Error {
-  constructor(what: string) {
-    super(`${what} is not built yet.`);
-    this.name = "EngineNotBuiltError";
-  }
-}
-
-/** A refusal with a plain message for the chat (shown like EngineNotBuiltError, as an error card). */
-export class TrainingRefusedError extends EngineNotBuiltError {
+/**
+ * A refusal with a plain message for the user. A RunError, so the chat, the run page and the run controls show it
+ * like every other run refusal (an error card / the page's error line).
+ */
+export class TrainingRefusedError extends RunError {
   constructor(message: string) {
-    super("Training");
-    this.message = message;
+    super("conflict", message);
     this.name = "TrainingRefusedError";
   }
 }
@@ -47,15 +43,13 @@ export type StartTrainingInput = {
   guideText?: string;
 };
 
-// shortcut: gov switch read here as `on` (lib/gov.ts) or `fill` (F-16) — upgrade: govMode() from lib/gov.ts after merge
-const govFill = () => govAutomationOn() || process.env.ORCHESH_GOV_AUTOMATION === "fill";
-
 /** Checks the start page: https (http on localhost), a confirmed allow rule, not a government portal with automation off. */
-async function checkStart(tx: Tx, startUrl: string | undefined): Promise<string | undefined> {
+async function checkStart(tx: Tx, startUrl: string | undefined, demo = false): Promise<string | undefined> {
   if (!startUrl) return undefined;
   const host = openHost(startUrl);
   if (!host) throw new TrainingRefusedError("The start page must be an https address.");
-  if (isGovHost(host) && !govFill()) {
+  // R11: no AI typing on a government portal while the switch is off; a demo (the user types) may record there.
+  if (!demo && modeForHosts([host], zRunMode.enum.training) !== zRunMode.enum.training) {
     throw new TrainingRefusedError(`${host} is a government portal and automation is off, so Orchesh cannot train on it. Use prepare mode: Orchesh shows the values with copy buttons and you type them.`);
   }
   const [rule] = await tx.select({ id: rules.id }).from(rules)
@@ -83,17 +77,17 @@ export async function startTrainingRun(tx: Tx, user: EngineUser, input: StartTra
     },
   });
   await auditAs(tx, { userId: user.id, actor: "user" }, "run.training.start", run.id, host ?? "no start page");
-  await appendRunCard(tx, user.id, input.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
+  // The caller (chat startTraining) writes the run_progress card and sends the extension `start`.
   return { runId: run.id };
 }
 
 /**
  * `demo` ("i will show you", F-03 b): a run with no skill whose recording the extension uploads to
- * POST /api/extension/runs/:id/trace. Not in the chat's interface yet (integrator: wire the teach card's demo button).
+ * POST /api/extension/runs/:id/trace. The chat's teach card "i will show you" calls it, then sends `start` mode demo.
  */
 export async function startDemoRun(tx: Tx, user: EngineUser, input: Omit<StartTrainingInput, "guideText">): Promise<{ runId: string }> {
   const goal = input.goal.replace(/\s+/g, " ").trim().slice(0, 500) || "Demonstration";
-  const host = await checkStart(tx, input.startUrl);
+  const host = await checkStart(tx, input.startUrl, true);
   const run = await createRun(tx, {
     userId: user.id, sessionId: input.sessionId, mode: "demo", goal,
     loopState: { training: newTrainingState({ startUrl: input.startUrl, agentId: input.agentId, domains: host ? [host] : [] }), ...(host ? { site: host } : {}) },
@@ -134,16 +128,22 @@ export async function saveGateInput(tx: Tx, user: EngineUser, input: { runId: st
 }
 
 /**
- * `run_retry`: a new run in the same session. Training: same order, start page and guide, fresh state (the steps of
+ * `run_retry` ("try again" on an error card): a PAUSED run (token cap, site rule, grant, draft failure) is resumed
+ * in place; a finished run gets a new run in the same session. Training: same order, start page and guide, fresh state (the steps of
  * the old run are not reused). Replay: the soldier's latest signed version.
  */
 // shortcut: `fromStep` is ignored (a retry starts from the beginning of the task) — upgrade: replay resumes at fromStep via confirmed_step_id
 export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string; fromStep?: number }): Promise<{ runId: string }> {
   const r = await runOf(tx, input.runId);
+  if (r.status === "paused") {
+    const run = await controlRun(tx, { userId: user.id, actor: "user" }, input.runId, "resume");
+    setTimeout(() => runStatusChanged(run.id, run.status), 300); // after commit: the loop looks at the page again
+    return { runId: run.id };
+  }
   if (!isTerminal(r.status)) throw new TrainingRefusedError("This run is still in progress. Stop it first, then retry.");
   if (r.mode === "training" || r.mode === "demo") {
     const old = r.loopState.training;
-    const host = await checkStart(tx, old?.startUrl);
+    const host = await checkStart(tx, old?.startUrl, r.mode === "demo");
     const run = await createRun(tx, {
       userId: user.id, sessionId: r.sessionId, mode: r.mode, goal: r.goal,
       loopState: {
@@ -173,7 +173,8 @@ export async function focusRunTab(tx: Tx, _user: EngineUser, runId: string): Pro
 /**
  * `missing_data_submit` for a run that waits on an ASK: the named values are now in the session, go on.
  * Training: when every asked name has a value (or file), the run goes back to running and the loop looks at the page
- * again. Replay: the MISSING_DATA hand-over is closed and the loop polls.
+ * again. Any other mode: nothing here (the replay MISSING_DATA hold is closed by loop.ts `missingDataSaved`, which
+ * the same handlers call first).
  */
 export async function valuesProvided(tx: Tx, user: EngineUser, input: { runId: string; names: string[] }): Promise<void> {
   const r = await runOf(tx, input.runId);
@@ -195,12 +196,5 @@ export async function valuesProvided(tx: Tx, user: EngineUser, input: { runId: s
     await auditAs(tx, { userId: user.id, actor: "user" }, "run.values", input.runId, input.names.slice(0, 20).join(" ").slice(0, 300));
     if (go) kickTraining(input.runId);
     return;
-  }
-  // shortcut: call missingDataSaved(userId, runId) from loop.ts after merge (replay branch worktree-agent-a2517f4766a5d3b02) — upgrade: that function resumes the replay step
-  const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
-    .where(and(eq(gateEvents.runId, input.runId), isNull(gateEvents.closedAt))).limit(1);
-  if (open?.kind === "MISSING_DATA") {
-    const run = await closeGate(tx, input.runId);
-    setTimeout(() => runStatusChanged(input.runId, run.status), 300);
   }
 }

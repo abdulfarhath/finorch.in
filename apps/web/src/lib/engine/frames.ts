@@ -38,7 +38,12 @@ export const zSnapshot: z.ZodType<Snapshot> = z.strictObject({
 });
 
 /** Raw snapshot frame: the snapshot plus the extra top-level `epoch` (freshness token for the next `do`). */
-export const zSnapshotFrame = z.object({ snapshot: zSnapshot, epoch: z.int().min(0) });
+export const zSnapshotFrame = z.object({
+  snapshot: zSnapshot,
+  epoch: z.int().min(0),
+  /** X12: host of the run tab's top frame, port dropped (new-site checks, run page site). */
+  host: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).transform((h) => h.replace(/:\d+$/, "")).optional(),
+});
 
 /** `result.failure` values from the extension executor. */
 export const zExecFailure = z.enum([

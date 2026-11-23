@@ -1,12 +1,10 @@
 /**
  * Run controls the run page needs that the engine stream owns (pause / resume / take over / retry / field review
  * confirm of a training run). ONE adapter, so the page never imports the engine directly.
- * Pause / resume / stop stay on `controlRun`. Take over and retry call engine/api.ts first;
- * shortcut: while engine/api.ts throws EngineNotBuiltError, take over = pause + audit row and retry = a new run in the
- * same session — upgrade: drop the fallbacks when the training branch fills engine/api.ts.
+ * Pause / resume / stop stay on `controlRun`. Take over and retry go to engine/api.ts.
  * Every function takes the tx from `withRequestUser` (RLS) and throws RunError on a refusal.
  */
-import { createRun, eq, RunError, runs, skills, type Tx } from "@orchesh/db";
+import { eq, RunError, runs, type Tx } from "@orchesh/db";
 import { zRunStatus } from "@orchesh/shared";
 import { auditAs } from "./audit";
 import * as engine from "./engine/api";
@@ -25,35 +23,17 @@ export const resumeRun = (tx: Tx, who: Who, runId: string): Promise<ControlledRu
 
 /** The user takes the tab: the AI stops acting until resume (same hold as pause, audited as a take over). */
 export async function takeOverRun(tx: Tx, who: Who, runId: string): Promise<ControlledRun> {
-  try {
-    await engine.takeOverRun(tx, { id: who.userId }, runId);
-    const [r] = await tx.select({ id: runs.id, status: runs.status }).from(runs).where(eq(runs.id, runId));
-    if (!r) throw new RunError("not_found", "Run not found.");
-    return r;
-  } catch (e) {
-    if (!(e instanceof engine.EngineNotBuiltError)) throw e;
-  }
-  const run = await controlRun(tx, who, runId, "pause");
-  await auditAs(tx, who, "run.take_over", runId, run.status);
-  return run;
+  await engine.takeOverRun(tx, { id: who.userId }, runId);
+  const [r] = await tx.select({ id: runs.id, status: runs.status }).from(runs).where(eq(runs.id, runId));
+  if (!r) throw new RunError("not_found", "Run not found.");
+  return r;
 }
 
 /** Run the same order again in the same session: a new run of the same soldier (or the same training goal). */
 export async function retryRun(tx: Tx, who: Who, runId: string): Promise<{ runId: string }> {
-  try {
-    return await engine.retryRun(tx, { id: who.userId }, { runId });
-  } catch (e) {
-    if (!(e instanceof engine.EngineNotBuiltError)) throw e;
-  }
-  const [old] = await tx.select({
-    sessionId: runs.sessionId, mode: runs.mode, goal: runs.goal, subagentId: skills.subagentId,
-  }).from(runs).leftJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, runId));
-  if (!old) throw new RunError("not_found", "Run not found.");
-  const run = await createRun(tx, {
-    userId: who.userId, sessionId: old.sessionId, mode: old.mode, subagentId: old.subagentId, goal: old.goal,
-  });
-  await auditAs(tx, who, "run.retry", run.id, runId);
-  return { runId: run.id };
+  const out = await engine.retryRun(tx, { id: who.userId }, { runId });
+  await auditAs(tx, who, "run.retry", out.runId, runId);
+  return out;
 }
 
 /**

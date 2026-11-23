@@ -9,11 +9,11 @@
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
  */
 import { call } from "@orchesh/ai-proxy";
-import { and, eq, isNotNull, rules, users, type Tx } from "@orchesh/db";
+import { and, eq, isNotNull, rules, sessionValueHashes, users, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
-import { toTable, type Snapshot } from "@orchesh/snapshot";
+import { textHash, toTable, type Snapshot } from "@orchesh/snapshot";
 import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
-import { sessionFileNames, sessionValueNames } from "./session-port";
+import { sessionFileNames, sessionValueNames } from "../sessions";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
 export const TRAINING_TOKEN_CAP = 120_000;
@@ -50,6 +50,26 @@ export interface ExplorerInput {
 
 const list = (rows: string[]) => (rows.length ? rows.join("\n") : "(none)");
 
+/**
+ * R2 backstop: page text that equals a value of this session (the search box's text echoed as "results for <x>", a
+ * chosen option) is dropped before the table goes to the AI. Exact match on the normalised text hash, no decrypt.
+ */
+// shortcut: exact text matches only; a session value inside a longer label ("Results for pant") still shows — upgrade: token n-gram hashes of session values matched against label n-grams
+export function withoutSessionText(snap: Snapshot, hashes: Set<string>): Snapshot {
+  if (!hashes.size) return snap;
+  const hit = (t: string | undefined) => t !== undefined && hashes.has(textHash(t));
+  return {
+    ...snap,
+    els: snap.els.map((e) => {
+      const el = { ...e };
+      if (hit(el.label)) delete el.label;
+      if (hit(el.selected)) delete el.selected;
+      if (el.options) el.options = el.options.filter((o) => !hit(o));
+      return el;
+    }),
+  };
+}
+
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: ExploreAct; turns: number }> {
   const values = await sessionValueNames(tx, input.sessionId);
@@ -64,7 +84,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
     allowed_sites: list(sites),
     done_steps: list(input.done.map((d, i) => `${i + 1}. ${d}`)),
     last_error: [input.lastError, input.note].filter(Boolean).join("\n").slice(0, 500),
-    snapshot: input.snap ? toTable(input.snap) : "(no page is open yet: use OPEN on an allowed site)",
+    snapshot: input.snap ? toTable(withoutSessionText(input.snap, await sessionValueHashes(tx, input.sessionId))) : "(no page is open yet: use OPEN on an allowed site)",
   };
   const out = await call(
     { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreAct },

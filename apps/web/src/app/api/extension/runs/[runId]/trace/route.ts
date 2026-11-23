@@ -12,7 +12,7 @@ import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "@/lib/audit";
 import { appDb } from "@/lib/db";
 import { jsonNoStore, requireDevice } from "@/lib/device";
-import { appendRunCard, errorCard } from "@/lib/engine/card-port";
+import { appendRunCard, runErrorCard as errorCard } from "@/lib/engine/replay-cards";
 import { demoToDraft } from "@/lib/engine/demo";
 
 const zId = z.uuid();

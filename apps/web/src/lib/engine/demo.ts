@@ -13,9 +13,9 @@ import { eq, runs, sessionNames, withUser, type Tx } from "@orchesh/db";
 import { isSessionFileName, isSessionValueName, labelOfName, zAiPurpose, zRecipe, type Recipe, type RecipeStep, type Trace } from "@orchesh/shared";
 import { appDb } from "../db";
 import { fieldmapVar, traceVar } from "../teach-check";
-import { appendRunCard, errorCard } from "./card-port";
+import { appendRunCard, runErrorCard as errorCard } from "./replay-cards";
 import { writeDraft } from "./finish";
-import { addAskedValue, sessionValueNames } from "./session-port";
+import { addAskedValue, sessionValueNames } from "../sessions";
 import { actionStep, gateStep, labelsOf, nameFrom, stepIdOf } from "./step-saver";
 
 /** Code-only steps from the trace (the fallback when the recipe writer fails). */

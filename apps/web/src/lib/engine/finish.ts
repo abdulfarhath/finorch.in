@@ -12,7 +12,7 @@ import { agents, eq, runs, subagents, transition, writeSkillVersion, type Tx } f
 import { ENUMS, type Recipe, type RecipeStep } from "@orchesh/shared";
 import { keywordTokens } from "../teach-check";
 import { suggestPlacement } from "../teach";
-import { appendRunCard } from "./card-port";
+import { appendRunCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
 
 const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "soldier";
@@ -70,7 +70,8 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const taken = (await tx.select({ slug: subagents.slug }).from(subagents).where(eq(subagents.agentId, agentId))).map((x) => x.slug);
   const keywords = [...new Set([...(d.keywords ?? []), ...keywordTokens([name])])].map((k) => k.toLowerCase().slice(0, 40)).slice(0, 10);
   const [sub] = await tx.insert(subagents).values({
-    userId: d.userId, agentId, name, slug: freeSlug(name, taken), keywords, examples: [],
+    // The order itself is the first example, so the same order routes to this soldier (keyword router, 0 tokens).
+    userId: d.userId, agentId, name, slug: freeSlug(name, taken), keywords, examples: [d.goal.replace(/\s+/g, " ").trim().slice(0, 200)].filter(Boolean),
   }).returning({ id: subagents.id });
 
   const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": gates } });

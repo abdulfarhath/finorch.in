@@ -48,6 +48,19 @@ export async function writeReplayCard(tx: Tx, userId: string, sessionId: string 
   await appendCard(tx, userId, "assistant", r.card, { by: "code", chatId });
 }
 
+/**
+ * Strict form for the training loop and the demo path: an invalid card is a server bug and throws (the caller's tx
+ * rolls back). Same storage as writeReplayCard: the shared `appendCard` (with the enricher) in the session's chat.
+ */
+export async function appendRunCard(tx: Tx, userId: string, sessionId: string, card: TemplateCardValue): Promise<void> {
+  const chatId = await chatOf(tx, userId, sessionId);
+  await appendCard(tx, userId, "assistant", card, { by: "code", chatId });
+}
+
+/** Plain error card for a training / demo run: which step failed, in plain words (CARRY_OVER §3). */
+export const runErrorCard = (runId: string, message: string, code: T.ErrorData["code"] = "UNKNOWN", canRetry = false): TemplateCardValue =>
+  errorCard(runId, code, message, canRetry);
+
 // ── Cards with ids only (the shared enricher adds facts) ───────────────────
 
 export const progressCard = (runId: string): TemplateCardValue => ({ t: "run_progress", v: 1, data: { runId } });

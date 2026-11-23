@@ -27,7 +27,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { RawData, WebSocket, WebSocketServer } from "ws";
 import {
-  agents, and, desc, eq, inArray, isTerminal, runs, skills, subagents, withUser, type Db, type RunLoopState,
+  agents, eq, isTerminal, runs, skills, subagents, withUser, type Db,
 } from "@orchesh/db";
 import {
   ENUMS, zClientFrame, zServerFrame, type ClientFrame, type ControlAction, type RunMode, type ServerFrame,
@@ -35,6 +35,7 @@ import {
 import { appDb, dbFor } from "../db";
 import { isDeviceActive, onDeviceRevoked } from "../device";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
+import { soldierStartUrl, trainingStartUrl } from "../start-url";
 import { type RunClaims, verifyRunJwt } from "./jwt";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
@@ -190,11 +191,6 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
 const PALETTES: readonly string[] = ENUMS.officerPalette;
 type Palette = (typeof ENUMS.officerPalette)[number];
 
-const trainingStartUrl = (ls: RunLoopState | undefined): string | undefined => {
-  const u = (ls as { training?: { startUrl?: unknown } } | undefined)?.training?.startUrl;
-  return typeof u === "string" && u.length <= 500 ? u : undefined;
-};
-
 /**
  * The `start` frame for this run (X2): mode, a title without values, the officer palette, and a start page (the
  * training run's own; for a replay, the page its soldier's training run started on), so a restarted worker learns the
@@ -208,14 +204,7 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
     const [sk] = await tx.select({ name: subagents.name, colour: agents.colour, subagentId: subagents.id }).from(skills)
       .innerJoin(subagents, eq(subagents.id, skills.subagentId)).innerJoin(agents, eq(agents.id, subagents.agentId))
       .where(eq(skills.id, run.skillId)).limit(1);
-    let startUrl = own;
-    if (!startUrl && sk) {
-      // shortcut: a soldier's start page is read from the training run of any of its versions (zRecipe has no start_url) — upgrade: a `start_url` field in recipe.json
-      const ids = (await tx.select({ id: skills.id }).from(skills).where(eq(skills.subagentId, sk.subagentId))).map((x) => x.id);
-      const [tr] = ids.length ? await tx.select({ loopState: runs.loopState }).from(runs)
-        .where(and(eq(runs.mode, "training"), inArray(runs.skillId, ids))).orderBy(desc(runs.createdAt)).limit(1) : [];
-      startUrl = trainingStartUrl(tr?.loopState);
-    }
+    const startUrl = own ?? (sk ? await soldierStartUrl(tx, sk.subagentId) : undefined);
     return {
       t: "start", mode, title: (sk?.name ?? "Run").slice(0, 80),
       ...(sk && PALETTES.includes(sk.colour) ? { who: sk.colour as Palette } : {}),

@@ -126,7 +126,9 @@ export interface TrainingLoopState {
 /** One real change replay met (FX6.1, F-12): code-made, labels and gate kinds only, never a value. */
 export type RepairNote =
   | { kind: "gate"; before: string; page: string; gate: string }
-  | { kind: "field"; before: string; page: string; role: string; label: string };
+  | { kind: "field"; before: string; page: string; role: string; label: string }
+  /** A site outside the soldier's domains (snapshot host, X12) the user confirmed during the run: added to `domains`. */
+  | { kind: "site"; host: string };
 
 export interface UserSettings {
   monthlyTokenLimit: number;

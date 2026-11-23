@@ -734,7 +734,10 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
 
 /** Send the snapshot, remember it, run the gate detector on it, and fire the receipt moment. */
 async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExtra | null, polled: boolean, sheet: Sheet | null): Promise<void> {
-  send({ t: "snapshot", snapshot: { ...snap.snapshot }, epoch: snap.epoch });
+  // X12: the top frame's host (the tab URL), so the server can spot a new site. A host only, never a path or query.
+  const url = (await chrome.tabs.get(tabId).catch(() => null))?.url;
+  const host = url && URL.canParse(url) ? new URL(url).host.toLowerCase() : undefined;
+  send({ t: "snapshot", snapshot: { ...snap.snapshot }, epoch: snap.epoch, ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}) });
   const shown = snap.snapshot;
   // Gate rules over the merged snapshot (all frames): an OTP box in an iframe is a gate of the page.
   const scan = scanGates(shown);

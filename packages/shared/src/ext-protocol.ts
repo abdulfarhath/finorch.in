@@ -1,7 +1,7 @@
 // zod validator of the v3 extension <-> server WebSocket frames: fix-kit/prompts/schemas/ext-messages.schema.json
-// plus the extension's documented additions to it (marked EXTENSION; X1–X11 in apps/extension/CONTRACT.md §11).
+// plus the extension's documented additions to it (marked EXTENSION; X1–X12 in apps/extension/CONTRACT.md §11).
 // The repo's prompts/schemas/ext-messages.schema.json documents the same shapes; this file is the runtime validator
-// for both sides (the extension today; the server when it moves off the v2.1 `zExtMessage`). The kit schema has no
+// for both sides (the extension and the server gateway). The kit schema has no
 // additionalProperties:false, so z.object (unknown keys stripped, read from the raw frame where needed, like `seq`)
 // mirrors it.
 import { ENUMS } from "./enums.ts";
@@ -162,7 +162,11 @@ export const zControlAction = z.enum(["pause", "resume", "take_over", "skip", "s
 export type ControlAction = z.infer<typeof zControlAction>;
 
 export const zClientFrame = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("snapshot"), run_id: z.string(), seq: zSeq, snapshot: obj, epoch: z.int().min(0) }),
+  z.object({
+    t: z.literal("snapshot"), run_id: z.string(), seq: zSeq, snapshot: obj, epoch: z.int().min(0),
+    /** EXTENSION X12: `location.host` of the run tab's top frame (lowercase, no port for 443), for new-site checks. */
+    host: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).optional(),
+  }),
   z.object({
     t: z.literal("result"),
     run_id: z.string(),

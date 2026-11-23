@@ -109,6 +109,13 @@ export async function sessionValueNames(tx: Tx, sessionId: string): Promise<{ na
   return (await sessionValueRows(tx, sessionId)).map((r) => ({ name: r.name, label: r.label, filled: r.filled && r.valid }));
 }
 
+/** For the engine (explorer prompt, UPLOAD checks): the session's file names, labelled with the user's file name. */
+export async function sessionFileNames(tx: Tx, sessionId: string): Promise<{ name: string; label: string }[]> {
+  const rows = await tx.select({ name: sessionFiles.name, fileName: sessionFiles.fileName }).from(sessionFiles)
+    .where(eq(sessionFiles.sessionId, sessionId)).orderBy(asc(sessionFiles.name));
+  return rows.map((r) => ({ name: r.name, label: r.fileName.slice(0, 80) }));
+}
+
 export interface SessionFileRow { id: string; name: string; fileName: string; size: number; mime: string; createdAt: Date; updatedAt: Date }
 
 /** Files of a session (metadata only; the bytes stay in the BlobStore). For the session page and the /files page. */

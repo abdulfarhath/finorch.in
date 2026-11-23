@@ -11,6 +11,17 @@ import { FIELD_VALIDATORS, evalWhen, whenBinds, zActOp, type Act, type Fieldmap,
 import type { OutFrame } from "../ws/gateway";
 
 export const VALUE_TTL_MS = 30_000;
+
+/**
+ * Training (explorer acts name a value directly, no fieldmap yet): the value to type for `name`, or null when there is
+ * none (an asked-but-empty value is "" / invalid: missing too). PRIVACY: the caller puts it in one `do` frame and
+ * drops it; never logged or stored.
+ */
+export async function valueToType(tx: Tx, sessionId: string, name: string): Promise<string | null> {
+  const v = await readValueForTyping(tx, sessionId, name).catch(() => null);
+  if (!v || !v.valid || v.value === "" || v.value.length > 4096) return null;
+  return v.value;
+}
 const VALUE_MAX = 4096;
 const STEP_ID = /^[a-zA-Z0-9_.-]{1,64}$/;
 

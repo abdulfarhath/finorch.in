@@ -51,7 +51,7 @@ export function fieldNote(step: RecipeStep, snap: Snapshot, recipe: Recipe): Rep
 
 /** Adds a note unless the same change is already noted. True = added. */
 export function addNote(list: RepairNote[], n: RepairNote): boolean {
-  const key = (x: RepairNote) => (x.kind === "gate" ? `g|${x.before}|${x.gate}` : `f|${x.page}|${norm(x.label)}`);
+  const key = (x: RepairNote) => (x.kind === "gate" ? `g|${x.before}|${x.gate}` : x.kind === "site" ? `s|${x.host}` : `f|${x.page}|${norm(x.label)}`);
   if (list.some((x) => key(x) === key(n))) return false;
   list.push(n);
   return true;
@@ -79,6 +79,10 @@ export function applyNotes(before: SkillContent, notes: RepairNote[]): SkillCont
     recipe.steps.splice(i < 0 ? recipe.steps.length : i, 0, s);
   };
   for (const n of notes) {
+    if (n.kind === "site") {
+      if (!recipe.domains.includes(n.host)) recipe.domains.push(n.host);
+      continue;
+    }
     if (n.kind === "gate") {
       const id = freshId(n.before);
       const gate = n.gate as (typeof ENUMS.gateKind)[number];

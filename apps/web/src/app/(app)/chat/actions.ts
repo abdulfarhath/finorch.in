@@ -19,9 +19,9 @@ import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
 import { nextOfficerPalette, officerPalette } from "@/lib/cards/enrich";
-import { EngineNotBuiltError, focusRunTab, retryRun, saveGateInput, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
+import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
-import { applyRunMode, govAutomationOn, isGovHost } from "@/lib/gov";
+import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { GUIDE_MAX_BYTES, GUIDE_MAX_CHARS, guideFileText } from "@/lib/guide-text";
 import { errorCard, pickAnother, route, teachCard } from "@/lib/orchestrator";
 import { appendCard, chatOf, currentSession, freeSession, textCard } from "@/lib/orchestrator-chat";
@@ -31,6 +31,7 @@ import { controlRun, runStatusChanged } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleConfirmCard, siteCards, suggestedSkillHosts } from "@/lib/site-check";
+import { guessStartUrl, soldierStartUrl, trainingStartUrl } from "@/lib/start-url";
 import type { ExtStart } from "@/lib/tell-extension";
 
 /**
@@ -96,7 +97,7 @@ async function placeOrder(text: string, agentId: string | undefined, sessionId: 
 
 // ── refusals ───────────────────────────────────────────────────────────────
 
-const EXPECTED = [RunError, RuleError, SessionError, ReviewError, EngineNotBuiltError] as const;
+const EXPECTED = [RunError, RuleError, SessionError, ReviewError] as const; // TrainingRefusedError is a RunError
 
 /** Expected refusal → an error card in the chat + the message for the live region. Anything else is rethrown. */
 async function refuse(e: unknown, chatId: string | undefined, runId?: string): Promise<ChatResult> {
@@ -117,7 +118,9 @@ async function startSoldierRun(tx: Tx, user: { id: string }, chatId: string, sub
   const mode = await applyRunMode(tx, created);
   await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });
-  return { run_id: created.id, mode, title: clip(s.name, 80), who: await officerPalette(tx, s.agentId) };
+  // The page the soldier's training started on: the extension opens it when no tab of the site is open.
+  const startUrl = await soldierStartUrl(tx, subagentId);
+  return { run_id: created.id, mode, title: clip(s.name, 80), who: await officerPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}) };
 }
 
 /** The rule state of a host for a training start (R9, F-15): confirmed rows win and are never re-checked. */
@@ -129,18 +132,26 @@ async function hostRule(tx: Tx, host: string) {
   return open ? { kind: "proposal" as const, row: open } : { kind: "none" as const };
 }
 
-type TrainInput = { taskText: string; agentId?: string; startUrl?: string; guide?: { text: string; fileName: string } };
+type TrainInput = {
+  taskText: string; agentId?: string; startUrl?: string; guide?: { text: string; fileName: string };
+  /** "demo" = "i will show you" (F-03 b): the user does the task, the extension records it. Default training. */
+  mode?: "training" | "demo";
+};
 
 /**
- * `teach_start` mode training (F-02, TRAINING_LOOP §2): site check first (new site → rule_confirm, A-88), then
- * startTrainingRun (engine), a run_progress card, and the extension `start` message for the client.
+ * `teach_start` (F-02, TRAINING_LOOP §2): site check first (new site → rule_confirm, A-88), then startTrainingRun
+ * (or startDemoRun for "i will show you"), a run_progress card, and the extension `start` message for the client.
+ * Start page: the card's, else a URL in the order, else the confirmed site the order names ("order on myntra ...").
  */
 async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: TrainInput): Promise<ChatResult> {
-  const startHost = t.startUrl ? cleanHost(new URL(t.startUrl).hostname) : null;
-  const host = startHost ?? extractHosts(t.taskText)[0] ?? null;
+  const demo = t.mode === "demo";
+  const named = extractHosts(t.taskText)[0] ?? null;
+  const startUrl = t.startUrl ?? (named ? `https://${named}/` : await guessStartUrl(tx, t.taskText));
+  const host = startUrl ? cleanHost(new URL(startUrl).hostname) : null;
   if (host) {
     if (isGovHost(host)) {
-      if (!govAutomationOn()) {
+      // R11: no AI typing on a government portal while the switch is off. "i will show you" (the user types) is fine.
+      if (!demo && modeForHosts([host], zRunMode.enum.training) !== zRunMode.enum.training) {
         const msg = `${host} is a government portal and government automation is off (R11): training cannot type there. Use “i will show you” instead.`;
         await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
         return { error: msg };
@@ -162,16 +173,15 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
     }
   }
   const session = await freeSession(tx, user.id, chatId, t.taskText);
-  const { runId } = await startTrainingRun(tx, user, {
-    sessionId: session.id, goal: t.taskText, agentId: t.agentId, startUrl: t.startUrl, guideText: t.guide?.text,
-  });
+  const input = { sessionId: session.id, goal: t.taskText, agentId: t.agentId, startUrl: host ? startUrl : undefined };
+  const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText: t.guide?.text });
   if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
-  await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · training${t.guide ? " · guide" : ""}`);
+  await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · ${demo ? "demo" : "training"}${t.guide ? " · guide" : ""}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId } }, { chatId });
   return {
     start: {
-      run_id: runId, mode: "training", title: clip(t.taskText, 80),
-      ...(t.startUrl ? { start_url: t.startUrl } : {}),
+      run_id: runId, mode: demo ? "demo" : "training", title: clip(t.taskText, 80),
+      ...(host && startUrl ? { start_url: startUrl } : {}),
       ...(t.agentId ? { who: await officerPalette(tx, t.agentId) } : {}),
     },
   };
@@ -305,8 +315,15 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
         await inChat((tx, user) => focusRunTab(tx, user, a.runId));
         return {};
       case "run_retry": {
-        const { runId } = await inChat((tx, user) => retryRun(tx, user, { runId: a.runId, fromStep: a.fromStep }));
-        return paths({ redirect: `/runs/${runId}` });
+        const start = await inChat(async (tx, user): Promise<ExtStart> => {
+          const { runId } = await retryRun(tx, user, { runId: a.runId, fromStep: a.fromStep });
+          const [n] = await tx.select({ mode: runs.mode, ls: runs.loopState, skillId: runs.skillId, subagentId: skills.subagentId }).from(runs)
+            .leftJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, runId)).limit(1);
+          const url = trainingStartUrl(n?.ls) ?? (n?.subagentId ? await soldierStartUrl(tx, n.subagentId) : undefined);
+          return { run_id: runId, mode: n?.mode ?? zRunMode.enum.prepare, ...(url ? { start_url: url } : {}) };
+        });
+        // The extension (re)connects the run (same run id after a resume: no second tab), then the run page.
+        return paths({ start, redirect: `/runs/${start.run_id}` });
       }
 
       case "confirm_rule":
@@ -341,23 +358,16 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
           const sid = run?.sessionId ?? sessionId ?? (await currentSession(tx, user.id, c, "Session")).id;
           const runId = run ? a.runId : undefined;
           const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values: a.values, fileKeys: a.fileKeys });
-          return { saved, runId, chat: c, userId: user.id, replay: run?.mode === "replay" };
+          return { saved, runId, userId: user.id };
         });
         const n = r.saved.filled.length;
         const refused = r.saved.errors.map((e) => `${e.key}: ${e.error}`).join(" ");
         if (r.runId && n) {
           // Replay run waiting on a MISSING_DATA hold: close it so the step runs again (no-op without a hold).
           await missingDataSaved(r.userId, r.runId);
-          try {
-            await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: r.runId!, names: r.saved.filled }));
-          } catch (e) {
-            if (!(e instanceof EngineNotBuiltError)) throw e;
-            if (r.replay) return paths({ status: `Saved ${n} ${n === 1 ? "item" : "items"} to the session. The run goes on.` });
-            // The values are saved; the run goes on once the engine stream lands.
-            await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant",
-              textCard("The values are saved to the session. The run cannot go on by itself yet: start it again from the runs page."),
-              { chatId: r.chat }));
-          }
+          // Training run waiting on an ASK: goes on once every asked name has a value (no-op for other modes).
+          await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: r.runId!, names: r.saved.filled }));
+          if (!refused) return paths({ status: `Saved ${n} ${n === 1 ? "item" : "items"} to the session. The run goes on.` });
         }
         if (!n && refused) return { error: refused };
         return paths({ status: `Saved ${n} ${n === 1 ? "item" : "items"} to the session.${refused ? ` Not saved: ${refused}` : ""}` });
@@ -382,11 +392,8 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       }
 
       case "teach_start": {
-        if (a.mode === "demo") {
-          // "i will show you" (F-03 b): the existing recorder page (demo mode).
-          return { redirect: a.agentId ? `/teach?agent=${a.agentId}` : "/teach" };
-        }
-        const r = await inChat((tx, user, c) => startTraining(tx, user, c, { taskText: a.taskText, agentId: a.agentId, startUrl: a.startUrl }));
+        // "i will show you" (F-03 b) = a demo run keyed by run id: the extension records, the trace becomes a draft.
+        const r = await inChat((tx, user, c) => startTraining(tx, user, c, { taskText: a.taskText, agentId: a.agentId, startUrl: a.startUrl, mode: a.mode }));
         return paths(r);
       }
     }
