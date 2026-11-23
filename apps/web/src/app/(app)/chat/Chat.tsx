@@ -107,7 +107,7 @@ export function Chat({
       const s = await startInExtension(extensionId, r.start);
       setStatus(s.said);
       // The extension did not take the run: it can never connect, so it ends now (no run left "live" forever).
-      if (!s.ok) await endUnstartedRun({ runId: r.start.run_id, why: s.said.replace(/^Started(, but|\.)\s*/i, "").slice(0, 200) || s.said.slice(0, 200) });
+      if (!s.ok) await endUnstartedRun({ runId: r.start.run_id, why: s.said.replace(/^(Not started:|Started(, but|\.))\s*/i, "").slice(0, 200) || s.said.slice(0, 200) });
     }
     else setStatus(r.status ?? T.done);
     if (r.redirect) {

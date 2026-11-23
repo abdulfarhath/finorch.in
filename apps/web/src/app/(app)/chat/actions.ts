@@ -438,7 +438,7 @@ export async function endUnstartedRun(input: unknown): Promise<ChatResult> {
     const run = await transition(tx, p.data.runId, zRunStatus.enum.failed);
     await auditAs(tx, who(user), "run.fail", run.id, "the extension did not take the run");
     const chatId = await chatOf(tx, user.id, r.sessionId);
-    await appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", `The run did not start and is ended: ${p.data.why}`.slice(0, 200), { runId: run.id }), { chatId });
+    await appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", `The run did not start and is ended: ${p.data.why.charAt(0).toLowerCase()}${p.data.why.slice(1)}`.slice(0, 200), { runId: run.id }), { chatId });
     return run;
   });
   if (ended) runStatusChanged(ended.id, ended.status);

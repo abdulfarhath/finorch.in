@@ -309,19 +309,20 @@ export const SESSION_TERMS = {
 /** Extension start replies (FX4.4, apps/extension CONTRACT.md §3): what the chat says after a run starts. */
 export const EXT_START_TERMS = {
   ok: "Started. The extension picked it up; watch it in your browser tab.",
-  none: "Started. Open the Orchesh extension side panel to follow it.",
-  not_paired: "Started, but this browser is not paired. Pair the extension in Settings.",
-  busy: "Started, but the extension is busy with another recording. Stop that first.",
-  no_hosts: "Started, but no site is allowed yet. Confirm a site rule first.",
-  no_tab: "Started. Open the site in a tab the extension may use, then start it from the side panel.",
-  bad_url: "Started, but the start page is not a safe https link.",
-  not_allowed_url: "Started, but the start site has no confirmed site rule. Confirm it first.",
-  not_granted: "Started. Press allow for the site in the extension side panel.",
-  open_failed: "Started, but the browser did not open the tab.",
-  no_page: "Started. Open the site in a tab the extension may use.",
-  no_recorder: "Started, but the recorder did not start in the tab.",
-  binds_failed: "Started, but the extension could not read the session names.",
-  failed: "Started, but the extension did not pick it up. Open the side panel.",
+  // Every other reply: the extension did not take the run, so the chat ends it (Chat.tsx endUnstartedRun).
+  none: "Not started: the Orchesh extension did not answer in this browser. Install it or turn it on, then give the order again.",
+  not_paired: "Not started: this browser is not paired. Pair the extension in Settings, then give the order again.",
+  busy: "Not started: the extension is busy with another recording. Stop that first.",
+  no_hosts: "Not started: no site is allowed yet. Confirm a site rule first.",
+  no_tab: "Not started: open the site in a tab the extension may use, then give the order again.",
+  bad_url: "Not started: the start page is not a safe https link.",
+  not_allowed_url: "Not started: the start site has no confirmed site rule. Confirm it first.",
+  not_granted: "Not started: press allow for the site in the extension side panel, then give the order again.",
+  open_failed: "Not started: the browser did not open the tab.",
+  no_page: "Not started: open the site in a tab the extension may use.",
+  no_recorder: "Not started: the recorder did not start in the tab.",
+  binds_failed: "Not started: the extension could not read the session names.",
+  failed: "Not started: the extension did not pick it up. Open the side panel and try again.",
 } as const;
 
 /** Command deck (Main.html) and commander chat (Commander.html, Train.html) words (FX4.3, FX4.4). */
