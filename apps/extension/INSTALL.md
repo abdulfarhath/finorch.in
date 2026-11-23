@@ -2,7 +2,7 @@
 
 This guide is for the person who manages browsers at a CA firm. It covers what the extension does, the permissions it asks for, how to install it on many PCs, how to revoke it and how to remove it.
 
-Status (v1): the build makes an **unpacked folder only** (A-10). Nothing is packed, signed or published. Options 2 and 3 below need steps that the Orchesh owner does first. Each one is marked **Owner step**.
+Status (v3): the build makes an **unpacked folder only** (A-10). Nothing is packed, signed or published. Options 2 and 3 below need steps that the Orchesh owner does first. Each one is marked **Owner step**.
 
 ## 1. What the extension does and does not do
 
@@ -12,7 +12,7 @@ Status (v1): the build makes an **unpacked folder only** (A-10). Nothing is pack
 | Reads the structure of a portal page (roles, labels, states) and sends it to the Orchesh server | Send field values to the AI. Values come from the server one at a time, at typing time, and are dropped after use |
 | Fills fields and clicks controls, one server-checked act at a time | Do any gate. Login, captcha, OTP, Aadhaar, DSC, EVC, payment and final submit are always done by a person. The extension refuses to click gate-looking controls or type into password fields |
 | Takes masked screenshots as evidence (value fields covered before capture) | Run on any site the Orchesh server has not allowlisted, or that the user has not allowed in the side panel |
-| Records a demonstration in Teach mode (field values are hashed and dropped in the page; only the matching field name leaves the page) | Automate `*.gov.in` / `*.nic.in` while the server keeps `ORCHESH_GOV_AUTOMATION=off`. There it only shows a field sheet with Copy buttons |
+| Records your own steps when training is stuck or you teach by hand (field values are hashed and dropped in the page; only the matching field name leaves the page) | Automate `*.gov.in` / `*.nic.in` while the server keeps `ORCHESH_GOV_AUTOMATION=off` (values: `off`, `fill`). There it only shows a field sheet with Copy buttons |
 
 The extension talks only to one Orchesh server (`APP_URL`, fixed at build time) over HTTPS and WSS. Every request carries the device token. The server checks that the request `Origin` equals its `EXTENSION_ORIGIN`.
 
@@ -30,7 +30,7 @@ From `apps/extension/static/manifest.json` (Manifest V3, Chrome/Edge 116 or newe
 | `commands`: `_execute_action` (manifest key, not a permission) | A keyboard shortcut for the toolbar icon (suggested `Alt+Shift+O`; change it at `chrome://extensions/shortcuts`). No install warning |
 | `host_permissions`: `<APP_URL>/*` | The Orchesh server itself. This is the only host granted at install |
 | `optional_host_permissions`: `https://*/*`, `http://localhost/*` | Not granted at install. This is only the range the extension may ask from; the user grants one portal host at a time in the side panel, and the extension never asks for a host the server has not listed. `http://localhost` is for the local simulator only |
-| `externally_connectable`: `<APP_URL>/*` | Lets Orchesh web pages tell the extension to start a run or a Teach session. Only that origin can |
+| `externally_connectable`: `<APP_URL>/*` | Lets Orchesh web pages tell the extension to start a run or a training session. Only that origin can |
 
 Not asked for, at install or later: `<all_urls>` or any all-sites grant, `tabs`, `debugger`, `tabCapture`, `desktopCapture`, `cookies`, `webRequest`, `downloads`, `clipboardRead`.
 
@@ -63,6 +63,8 @@ Chrome and Edge let an extension screenshot a tab only in two cases: the extensi
 ## 4. Install options
 
 ### Option 1: unpacked, for pilots (one PC at a time)
+
+For a laptop test, build with the port from `.env`: `APP_URL=http://localhost:3100 pnpm --filter @orchesh/extension build`, then load `apps/extension/dist` unpacked. Brave works like Chrome (`brave://extensions`). After every rebuild, reload the extension on its card and pair it again. Set `EXTENSION_ORIGIN` in `.env` to `chrome-extension://<ID>` and restart `pnpm dev`. Do not move the `dist` folder (the ID depends on its path).
 
 1. Get the built folder from the Orchesh owner. It is built against the firm's server URL:
    `APP_URL=https://<orchesh server> pnpm --filter @orchesh/extension build` writes `apps/extension/dist/`. `APP_URL` must be `https` unless it is `localhost`.
@@ -137,11 +139,11 @@ Notes:
 
 ### Option 3: Chrome Web Store / Edge Add-ons (not done)
 
-v1 is not published. If the owner publishes it later, the policy value becomes `<store ID>` with the store update URL, and the server's `EXTENSION_ORIGIN` must use the store ID.
+v3 is not published. If the owner publishes it later, the policy value becomes `<store ID>` with the store update URL, and the server's `EXTENSION_ORIGIN` must use the store ID.
 
 ### Version pinning
 
-`docs/11` asks for a version pin per firm. In v1 the server records each device's extension version (shown in Settings → Extension devices) but does not reject old versions. Control versions through `update.xml`.
+`docs/11` asks for a version pin per firm. In v3 the server records each device's extension version (shown in Settings → Extension devices) but does not reject old versions. Control versions through `update.xml`.
 
 ## 5. Pair a browser
 
