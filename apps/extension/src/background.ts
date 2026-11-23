@@ -1084,6 +1084,17 @@ setFrameHandler((msg, raw) => {
     });
     return;
   }
+  if (msg.t === "gate_closed") {
+    // The user pressed "continue" in the app, not in the panel: the server's gate is closed, so is ours.
+    void queued(async () => {
+      if (!gateOpen && (await getGate()) === undefined) return;
+      if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep };
+      finalOpen = false;
+      gateOpen = false;
+      await clearGate();
+    });
+    return;
+  }
   if (msg.t === "focus_tab") {
     void findRunTab().then(async (tabId) => {
       if (tabId === undefined) return;

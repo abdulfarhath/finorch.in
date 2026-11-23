@@ -59,10 +59,10 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   let agentId = d.agentId && (await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, d.agentId)))[0]?.id;
   agentId ??= best.agentId ?? undefined;
   if (!agentId) {
-    // shortcut: with no officer at all the soldier goes under a new officer named after the task (the save page can move it) — upgrade: a draft placement with no officer row until [save and sign]
+    // shortcut: with no officer at all the soldier goes under a new officer named after the task (no " officer" suffix: the UI adds the word) (the save page can move it) — upgrade: a draft placement with no officer row until [save and sign]
     const all = await tx.select({ slug: agents.slug }).from(agents);
     const [a] = await tx.insert(agents).values({
-      userId: d.userId, name: `${name} officer`.slice(0, 40), slug: freeSlug(name, all.map((x) => x.slug)),
+      userId: d.userId, name, slug: freeSlug(name, all.map((x) => x.slug)),
       colour: ENUMS.officerPalette[all.length % ENUMS.officerPalette.length]!, icon: "bot", keywords: [...keywordTokens([name])].slice(0, 10),
     }).returning({ id: agents.id });
     agentId = a!.id;
@@ -87,7 +87,7 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const description = [`${d.steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
   const placement = [
     ...(agentId ? [{ agentId, score: Math.min(1, Math.max(0.05, best.agentId === agentId ? best.score / 8 : 0.5)) }] : []),
-    { newAgentName: `${name} officer`.slice(0, 40), score: 0 },
+    { newAgentName: name, score: 0 },
   ].slice(0, 3);
   await appendRunCard(tx, d.userId, d.sessionId, {
     t: "save_subagent", v: 1, data: { draftSkillId: skill.id, name: name.length >= 2 ? name : `${name} soldier`, description, placement },

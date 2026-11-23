@@ -106,6 +106,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `do` | `act` (object, §5), `value_ttl_ms?` (≤ 30000), extras: `epoch?`, `value?`, `wait_ms?`, `static_set?`, `page_sig?`, `step_id?` | One act. Wait for its `result` (+ `snapshot`) before the next |
 | `gate` | `gate` (12 kinds), **EXT** `step_id?` | The server (explorer `GATE` op, or a recipe gate step) hands a gate to the user (§6) |
 | `focus_tab` | — | Bring the run tab to the front (e.g. with a `gate`) |
+| `gate_closed` | — | The gate was closed in the app (chat or run page "continue"): the panel drops its gate; the run goes on |
 | **EXT** `stuck` | `intent` (1–120 chars, plain words), `step_id?`, `tries?` | 3 failed tries or explorer `STUCK`: the user does one step (§7) |
 | **EXT** `progress` | `saved` (int), `total?`, `tokens?`, `steps: [{ intent, state, method?, turns? }]` (≤ 12, newest last) | After every saved / done step and after each reconnect. `state`: `working` \| `saved` \| `done` \| `failed` \| `next_gate` \| `you`; `method`: `replay` \| `cache` \| `rule` \| `ai` \| `repair` \| `human`. Shown in the side panel only; intents must not hold values |
 

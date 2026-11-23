@@ -272,6 +272,9 @@ export function startGateway(wss: WebSocketServer): (req: IncomingMessage, socke
   });
   onRunStatus((runId, status) => {
     if (isTerminal(status)) closeRun(runId, CLOSE.done);
+    // Running = no gate open on the server (closeGate, resume). A gate closed in the app must close in the side panel
+    // too, else the extension refuses every act with "gate" and the run stalls (e2e B18).
+    else if (status === "running") sendToRun(runId, { t: "gate_closed" });
   });
   // A DB error or a dropped socket during the checks ends the attempt; the extension retries with a new JWT.
   return (req, socket, head) => void upgrade(wss, req, socket, head).catch(() => socket.destroy());

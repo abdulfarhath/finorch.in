@@ -89,6 +89,8 @@ export const zServerFrame = z.discriminatedUnion("t", [
   z.object({ t: z.literal("do"), run_id: z.string(), seq: zSeq, act: obj, value_ttl_ms: z.int().min(0).max(30000).optional() }),
   z.object({ t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind, step_id: zStepId.optional() }),
   z.object({ t: z.literal("focus_tab"), run_id: z.string(), seq: zSeq }),
+  /** EXTENSION: the gate was closed in the app (chat or run page "continue"): drop the panel's gate, the run goes on. */
+  z.object({ t: z.literal("gate_closed"), run_id: z.string(), seq: zSeq }),
   /** EXTENSION: the AI is stuck (3 failed tries or STUCK): the user does ONE step, the extension records it. */
   z.object({
     t: z.literal("stuck"),
