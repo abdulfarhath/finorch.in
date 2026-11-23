@@ -9,15 +9,14 @@
  * from POST /api/site-check, so the chat input is free while it runs.
  */
 import { isIP } from "node:net";
-import { and, eq, loadVerifiedSkill, rules, skills, sql, type Tx } from "@orchesh/db";
-import { zCard } from "@orchesh/shared";
+import { and, desc, eq, isNotNull, loadVerifiedSkill, rules, skills, sql, type Tx } from "@orchesh/db";
 import { HOST_RE } from "@/app/(app)/settings/rules/schema";
-import type { ChatCardData, RuleConfirmCardData } from "@/components/cards/schema";
+import type { TemplateCardValue } from "@/components/templates/parse";
+import type { RuleConfirmData } from "@/components/templates/schemas";
 import { isGovHost } from "./gov";
 import { checkSite, discoverTermsUrl, unpackTermsHash } from "./legality";
-import { appendCard } from "./orchestrator-chat";
-
-const C = zCard.enum;
+import { appendCard, textCard } from "./orchestrator-chat";
+import { errorCard } from "./orchestrator";
 export const MAX_HOSTS = 3;
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
@@ -57,14 +56,15 @@ export function extractHosts(message: string): string[] {
   return [...out];
 }
 
-/** Recipe domains of the skill version on an agent_suggest card (same verified read as applyRunMode). */
-export async function suggestedSkillHosts(tx: Tx, card: ChatCardData): Promise<string[]> {
-  if (card.card !== C.agent_suggest || !card.facts?.subagent) return [];
-  const { id, version } = card.facts.subagent;
+/** Recipe domains of the soldier's latest signed skill on an agent_suggest card (same verified read as applyRunMode). */
+export async function suggestedSkillHosts(tx: Tx, card: TemplateCardValue): Promise<string[]> {
+  if (card.t !== "agent_suggest") return [];
+  const { subagentId } = card.data as { subagentId: string };
   try {
     return await tx.transaction(async (sp) => {
       const [s] = await sp.select({ id: skills.id }).from(skills)
-        .where(and(eq(skills.subagentId, id), eq(skills.version, version))).limit(1);
+        .where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)))
+        .orderBy(desc(skills.version)).limit(1);
       if (!s) return [];
       const { recipe } = await loadVerifiedSkill(sp, s.id);
       return recipe.domains.map(cleanHost).filter((h): h is string => h !== null);
@@ -77,17 +77,21 @@ export async function suggestedSkillHosts(tx: Tx, card: ChatCardData): Promise<s
 const govText = (host: string) =>
   `${host} is a government portal. Government portals are never fetched. Their rule stays “You do it” (R11): you do those steps yourself.`;
 
-/** The stored proposal as a card again. Only what the row holds: no AI summary or confidence (not stored). */
-function storedProposalCard(r: typeof rules.$inferSelect): RuleConfirmCardData {
-  const excerpts = r.excerpts.slice(0, 2).map((e) => {
-    const i = e.lastIndexOf(" — ");
-    return i > 0 ? { text: e.slice(0, i).slice(0, 200), location: e.slice(i + 3).slice(0, 120) } : { text: e.slice(0, 200) };
-  });
+/** A rule row as a `rule_confirm` card (template 3.8). Only what the row holds: the first cited excerpt is the reason. */
+export function ruleConfirmCard(r: typeof rules.$inferSelect, runId?: string): TemplateCardValue {
+  const first = r.excerpts[0];
+  const cut = first ? first.lastIndexOf(" — ") : -1;
+  const reason = first ? (cut > 0 ? first.slice(0, cut) : first) : "No clear text in the terms. You decide.";
   const url = unpackTermsHash(r.termsHash)?.url;
-  return {
-    card: C.rule_confirm, rule_id: r.id, domain: r.domain, action: r.action, proposed: r.verdict,
-    api_call_allowed: r.apiCallAllowed, excerpts, ...(url && URL.canParse(url) ? { terms_url: url } : {}),
+  const data: RuleConfirmData = {
+    domain: r.domain,
+    action: r.action.slice(0, 60),
+    proposal: r.verdict,
+    reason: reason.slice(0, 200),
+    sources: url && URL.canParse(url) && /^https?:/.test(url) ? [{ title: "terms of use", url: url.slice(0, 2000) }] : [],
+    ...(runId ? { runId } : {}),
   };
+  return { t: "rule_confirm", v: 1, data };
 }
 
 type Lookup = { kind: "confirmed" } | { kind: "proposal"; row: typeof rules.$inferSelect } | { kind: "none" };
@@ -105,25 +109,24 @@ async function lookup(tx: Tx, host: string): Promise<Lookup> {
  * terms check. `linked` hosts came from the message (a government one gets the text card); skill hosts that are
  * government portals are skipped quietly (the run is Prepare + check there anyway).
  */
-export async function siteCards(tx: Tx, userId: string, hosts: { host: string; linked: boolean }[]): Promise<string[]> {
+export async function siteCards(
+  tx: Tx, userId: string, hosts: { host: string; linked: boolean }[], chatId?: string,
+): Promise<string[]> {
   const toCheck: string[] = [];
   for (const { host, linked } of hosts) {
     if (isGovHost(host)) {
-      if (linked) await appendCard(tx, userId, "assistant", { card: C.text, text: govText(host) });
+      if (linked) await appendCard(tx, userId, "assistant", textCard(govText(host)), { chatId });
       continue;
     }
     const found = await lookup(tx, host);
-    if (found.kind === "proposal") await appendCard(tx, userId, "assistant", storedProposalCard(found.row));
+    if (found.kind === "proposal") await appendCard(tx, userId, "assistant", ruleConfirmCard(found.row), { chatId });
     if (found.kind === "none") toCheck.push(host);
   }
   return toCheck;
 }
 
-const formCard = (host: string, message: string, label: string): ChatCardData => ({
-  card: C.error,
-  message: message.slice(0, 300),
-  next: { label, action: { type: "check_site", domain: host } },
-});
+/** A failed site check: RULE_STOP gives the error card its "open site rules" button (Settings → Site rules). */
+const formCard = (_host: string, message: string, _label: string): TemplateCardValue => errorCard("RULE_STOP", message);
 
 /**
  * Slow part, one host, in its own withUser tx: discover the terms page, then checkSite (one AI call, its own

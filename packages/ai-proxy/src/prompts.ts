@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import type { TextBlockParam, Tool } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
 
-// orchestrator.md (v2.1) stays until commander.md is wired in FX4.4 (AUDIT.md X6).
+// orchestrator.md (v2.1) + card.schema.json stay only for the evals runner (apps/simulator evals/route.ts); the app uses commander.md (FX4.4).
 export type PromptName =
   | "resolver" | "recipe-writer" | "legality" | "orchestrator" | "change-summary"
   | "explorer" | "recipe-tidy" | "commander";
@@ -77,11 +77,28 @@ const toTool = (s: JsonSchema): Tool => {
   return { name, description: desc, input_schema: { type: "object", additionalProperties: false, properties, required } };
 };
 
-const cache = new Map<PromptName, Prompt>();
+/**
+ * A tool schema built by code (FX4.2 `show_card`): for prompts whose front matter `schema:` is not a file
+ * (commander.md: "union of the 17 template schemas", AUDIT X6). The prompt text is never edited.
+ */
+export interface CodeTool {
+  name: string;
+  description: string;
+  input_schema: Tool["input_schema"];
+}
 
-export const loadPrompt = (name: PromptName): Prompt => {
+/** Front matter `schema:` names a file in the repo (else code must supply the tool). */
+const isSchemaFile = (s: string) => /^[\w./-]+\.json$/.test(s);
+
+const cache = new Map<PromptName, Prompt | Omit<Prompt, "tool">>();
+
+/**
+ * Loads a prompt. `codeTool` is required when the front matter names no schema file (commander) and replaces
+ * the file tool otherwise; the cached prompt text is shared either way.
+ */
+export const loadPrompt = (name: PromptName, codeTool?: CodeTool): Prompt => {
   const hit = cache.get(name);
-  if (hit) return hit;
+  if (hit) return withTool(name, hit, codeTool);
   const dir = repoRoot();
   const raw = readFileSync(join(dir, "prompts", "system", `${name}.md`), "utf8").replace(/\r\n/g, "\n");
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw);
@@ -94,19 +111,27 @@ export const loadPrompt = (name: PromptName): Prompt => {
   const sections = m[2]!.split(/^(?=# )/m);
   const first = sections.findIndex((s) => s.includes("{{"));
   if (first < 1) throw new Error(`prompt ${name}: needs stable text before its variables`);
-  const schema = JSON.parse(readFileSync(join(dir, meta.schema), "utf8")) as JsonSchema;
-  const p: Prompt = {
+  const fileTool = isSchemaFile(meta.schema)
+    ? { tool: toTool(JSON.parse(readFileSync(join(dir, meta.schema), "utf8")) as JsonSchema) }
+    : {};
+  const p: Prompt | Omit<Prompt, "tool"> = {
     id: name,
     version: meta.version,
     modelClass: meta.model_class,
     thinking: meta.extended_thinking === "true",
     stable: sections.slice(0, first).join("").trim(),
     dynamic: sections.slice(first).join("").split(BREAKPOINT).map((s) => s.trim()),
-    tool: toTool(schema),
+    ...fileTool,
   };
   cache.set(name, p);
-  return p;
+  return withTool(name, p, codeTool);
 };
+
+function withTool(name: PromptName, p: Prompt | Omit<Prompt, "tool">, codeTool?: CodeTool): Prompt {
+  if (codeTool) return { ...p, tool: { ...codeTool, input_schema: { ...codeTool.input_schema, type: "object" } } };
+  if ("tool" in p) return p;
+  throw new Error(`prompt ${name}: front matter names no schema file; the caller must pass the tool schema`);
+}
 
 /** Fills `{{name}}` slots. Every slot needs a variable and every variable needs a slot. */
 export const render = (p: Prompt, vars: Record<string, string>) => {
