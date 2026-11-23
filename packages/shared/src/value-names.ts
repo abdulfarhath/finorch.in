@@ -19,9 +19,17 @@ export function labelOfName(name: string): string {
   return k.charAt(0).toUpperCase() + k.slice(1);
 }
 
-/** The validator a value name implies by its last word (`session.pan`, `session.promoter_pan` -> pan). */
+/** Last words that mean the same validator (FX4.5: the missing_data types `pincode`, `phone`). */
+const VALIDATOR_ALIAS: Record<string, FieldValidator> = { dob: "date", pincode: "pin", phone: "mobile" };
+
+/**
+ * The validator a value name implies by its last word (`session.pan`, `session.promoter_pan` -> pan).
+ * A numeric suffix is skipped (`session.pan_2` -> pan: a second PAN found in a file).
+ */
 export function validatorOfName(name: string): FieldValidator | undefined {
-  const last = name.replace(/^session\./, "").split("_").pop() ?? "";
-  if (last === "dob") return "date";
+  const words = name.replace(/^session\./, "").split("_");
+  while (words.length > 1 && /^[0-9]+$/.test(words.at(-1)!)) words.pop();
+  const last = words.at(-1) ?? "";
+  if (Object.hasOwn(VALIDATOR_ALIAS, last)) return VALIDATOR_ALIAS[last];
   return Object.hasOwn(FIELD_VALIDATORS, last) ? (last as FieldValidator) : undefined;
 }

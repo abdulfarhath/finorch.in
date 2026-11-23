@@ -22,3 +22,9 @@ export const zIfsc = z.string().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "invalid IFSC");
 export const zPin = z.string().regex(/^[1-9][0-9]{5}$/, "invalid PIN");
 export const zMobile = z.string().regex(/^[6-9][0-9]{9}$/, "invalid mobile");
 export const zEmail = z.email("invalid email");
+/** TAN: 4 letters, 5 digits, 1 letter (FX4.5). */
+export const zTan = z.string().regex(/^[A-Z]{4}[0-9]{5}[A-Z]$/, "invalid TAN");
+/** CIN: listed/unlisted, industry code, state, year, company type, number (21 chars). */
+export const zCin = z.string().regex(/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/, "invalid CIN");
+/** DIN: 8 digits. */
+export const zDin = z.string().regex(/^[0-9]{8}$/, "invalid DIN");
