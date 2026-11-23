@@ -136,8 +136,11 @@ const isKeyFailure = (e: unknown) => {
 
 /** R14: one row per API request, failed ones too (0 tokens when the API returned no usage). */
 // shortcut: ai_usage rows are written in the caller's tx, so a caller that rolls back on AiError loses them — upgrade: write usage on its own connection (jobs role or a separate withUser tx)
-const logUsage = (ctx: CallCtx, purpose: AiPurpose, model: string, ms: number, u: Usage | null) =>
-  ctx.tx.insert(aiUsage).values({
+const logUsage = async (ctx: CallCtx, purpose: AiPurpose, model: string, ms: number, u: Usage | null) => {
+  const n = (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
+  // runs.tokens_total feeds the run card, run page, on-mission list and soldier averages; nothing else writes it.
+  if (ctx.runId && n > 0) await ctx.tx.execute(sql`update runs set tokens_total = tokens_total + ${n} where id = ${ctx.runId}`);
+  await ctx.tx.insert(aiUsage).values({
     userId: ctx.userId,
     runId: ctx.runId ?? null,
     sessionId: ctx.sessionId ?? (ctx.runId ? sql`(select session_id from runs where id = ${ctx.runId})` : null),
@@ -149,6 +152,7 @@ const logUsage = (ctx: CallCtx, purpose: AiPurpose, model: string, ms: number, u
     cacheWriteT: u?.cache_creation_input_tokens ?? 0,
     ms,
   });
+};
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

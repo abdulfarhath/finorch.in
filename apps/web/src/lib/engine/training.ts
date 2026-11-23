@@ -780,7 +780,8 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
       const m = tr.manual;
       if (!m) return;
       const step = actionStep({
-        id: stepIdOf(tr.nextNo), intent: tr.stuck?.intent ?? `${m.op.toLowerCase()} ${m.label[0] ?? ""}`, page: m.pageSig, role: m.role,
+        id: stepIdOf(tr.nextNo), // What the user did ("click New Registration"), not the AI's stuck reason, which often describes a failure.
+        intent: m.label[0] ? `${m.op.toLowerCase()} ${m.label[0]}`.slice(0, 120) : (tr.stuck?.intent ?? m.op.toLowerCase()), page: m.pageSig, role: m.role,
         labels: m.label.length ? m.label : [`${m.role} 1`], op: m.op, value: m.value, option: m.option, file: m.file,
         // No `after` (the tab left the allowed sites right after the step): saved without an expect.
         expect: !after ? {} : m.op === "CLICK" ? (after.page_sig !== m.pageSig ? { next_page: after.page_sig } : {}) : expectOf(m.op, m.pageSig, after, undefined),

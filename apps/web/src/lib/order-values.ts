@@ -31,7 +31,9 @@ const DENY = new Set([
   "account", "acct", "iban", "bank", "login", "username", "userid", "secret", "token", "payment", "pay",
 ]);
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-export const deniedName = (name: string, label: string) => [...words(name), ...words(label)].some((w) => DENY.has(w));
+// A label's bracketed note is a hint, not the value's kind: "Legal Name of the Business (As mentioned in PAN)" is a name.
+export const deniedName = (name: string, label: string) =>
+  [...words(name), ...words(label.replace(/\([^)]*\)/g, " "))].some((w) => DENY.has(w));
 
 const tool: CodeTool = {
   name: "order_values",

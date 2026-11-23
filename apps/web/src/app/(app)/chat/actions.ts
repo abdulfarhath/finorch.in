@@ -202,6 +202,17 @@ type TrainInput = {
  * `stop`): the confirm stays the user's decision, only the second "start training" press is gone.
  */
 // shortcut: the held start lives in server memory for 30 min (lost on a server restart: the user presses start training again) — upgrade: a pending_start jsonb on chats, written here and cleared on resume
+/** A start page on http(s)://localhost (not the app itself) outside production: the dev simulator. */
+function localStart(url: string): boolean {
+  if (process.env.NODE_ENV === "production") return false;
+  try {
+    const u = new URL(url);
+    return u.hostname === "localhost" && (u.protocol === "http:" || u.protocol === "https:") && u.host !== new URL(process.env.APP_URL ?? "http://x").host;
+  } catch {
+    return false;
+  }
+}
+
 const PENDING_MS = 30 * 60_000;
 const gp = globalThis as unknown as { orcheshPendingStart?: Map<string, { chatId: string; input: TrainInput; at: number }> };
 const pendingStarts = (gp.orcheshPendingStart ??= new Map());
@@ -267,8 +278,11 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
     startUrl = site.url;
     t = { ...t, startUrl: site.url };
   }
-  const host = startUrl ? cleanHost(new URL(startUrl).hostname) : null;
-  if (host) {
+  // The simulator on localhost is always on the allow-list outside production (allowlist route, engine `checkStart`);
+  // `cleanHost` refuses localhost, which dropped the start page, so the run began with no tab.
+  const local = !!startUrl && localStart(startUrl);
+  const host = local ? "localhost" : startUrl ? cleanHost(new URL(startUrl).hostname) : null;
+  if (host && !local) {
     if (isGovHost(host)) {
       // R11: no AI typing on a government portal while the switch is off. "i will show you" (the user types) is fine.
       if (!demo && modeForHosts([host], zRunMode.enum.training) !== zRunMode.enum.training) {
