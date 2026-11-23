@@ -1,5 +1,6 @@
 /**
- * Retention job (B9.1, F-17: no retention classes, no legal hold, no hash chain). Deletes rows whose `delete_after`
+ * Retention job (B9.1, F-17: no retention classes, no legal hold, no hash chain). First deletes work sessions past
+ * `delete_after` whole (`deleteSessionCascade`), then deletes rows whose `delete_after`
  * has passed in every table that has that column (run_jwt_uses, page_text_hashes; work sessions in FX1.2). Tables
  * and foreign keys are read from the catalog, so a new table is covered without a code change:
  *   - children before parents (topological order over the foreign keys);
@@ -11,7 +12,7 @@
  *   - last, blobs older than a day that no row points to (blob written, row insert rolled back) are deleted.
  * Runs on the jobs pool (BYPASSRLS, A-16).
  */
-import { asc, audit, blobDeletes, gt, inArray, sql, type Db } from "@orchesh/db";
+import { SessionError, asc, audit, blobDeletes, deleteSessionCascade, gt, inArray, sql, workSessions, type Db } from "@orchesh/db";
 import { blobStoreFromEnv, type BlobStore } from "@orchesh/vault";
 
 const BATCH = 1000;
@@ -125,10 +126,39 @@ async function sweepOrphans(db: Db, blobs: BlobStore) {
   return swept;
 }
 
+/**
+ * Work sessions past `delete_after` (`session_retention_days` after the last change, default 90): each one is deleted
+ * whole by `deleteSessionCascade` in its own transaction; its blob keys go to `blob_deletes` in that transaction.
+ * A session with a live run is skipped (retried next run). Returns how many were deleted.
+ */
+async function deleteExpiredSessions(db: Db): Promise<number> {
+  let n = 0;
+  const due = await db.select({ id: workSessions.id, userId: workSessions.userId }).from(workSessions)
+    .where(sql`${workSessions.deleteAfter} < now()`).orderBy(asc(workSessions.deleteAfter)).limit(BATCH);
+  for (const s of due) {
+    try {
+      await db.transaction(async (tx) => {
+        const { keys } = await deleteSessionCascade(tx, { id: s.userId }, s.id);
+        if (keys.length) await tx.insert(blobDeletes).values(keys.map((key) => ({ key }))).onConflictDoNothing();
+      });
+      n++;
+    } catch (e) {
+      if (e instanceof SessionError) continue; // live run: next time; not found: someone deleted it first
+      console.error(`jobs: retention session delete stopped: ${e instanceof Error ? e.name : "error"}`);
+    }
+  }
+  return n;
+}
+
 export async function retentionJob(db: Db): Promise<string> {
   const { tables, fks } = await catalog(db);
   const blobs = blobStoreFromEnv();
   const totals: string[] = [];
+  const sessionsDeleted = await deleteExpiredSessions(db).catch((e: unknown) => {
+    console.error(`jobs: retention sessions stopped: ${e instanceof Error ? e.name : "error"}`);
+    return 0;
+  });
+  if (sessionsDeleted) totals.push(`work_sessions ${sessionsDeleted}`);
   for (const name of order(tables.map((t) => t.name), fks)) {
     const t = tables.find((x) => x.name === name)!;
     const stmt = deleteSql(t, fks);

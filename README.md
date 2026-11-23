@@ -1,189 +1,157 @@
-# Orchesh
+# Orchesh (v3 run guide)
 
-Orchesh helps CA firm staff fill government and other portal forms for many clients, in their own browser.
-The AI only sees page structure and labels; code types the real values, and a human does every gate (login, captcha, OTP, DSC, EVC, payment, submit).
+Orchesh helps CA firm staff fill forms on portals, in their own browser. You give an order in plain words. The AI works in your browser tab. Code types the real values. You do every gate (login, captcha, OTP, Aadhaar, DSC, EVC, payment, final submit).
 
-This guide runs it on one laptop with synthetic data. Nothing here talks to a real portal.
+**Honest status:** the v3 fix was built with `pnpm typecheck` and `pnpm build` only. No tests, no evals, no app run. Treat the first run on your laptop as the first real test (checklist below).
 
-## Prerequisites
+## What it is
 
-| Tool | Version | Where it is set |
+| Word | Meaning |
+|---|---|
+| Commander | The chat. You give an order ("order on myntra a pant"). It finds the right officer and soldier, or offers training. |
+| Officer | A group of soldiers for one area (for example one site or one kind of work). |
+| Soldier | One saved task: a list of checked steps for a site. A saved soldier replays at once (no autonomy levels). |
+| Session | One piece of work: its values (encrypted), files and runs. Deleted after `session_retention_days` (default 90). |
+| Training | The first time you give a task nobody knows. The AI does the steps in your tab and each working step is saved at once. |
+| Replay | The same order again. The saved steps run with no AI calls while the pages are unchanged. |
+| Gate | A step only you may do. The AI stops and shows "your turn". |
+
+The AI never sees a real value. It names `session.pan`; code types it.
+
+## Requirements
+
+| Need | Version / note |
+|---|---|
+| Node.js | 22 or newer |
+| pnpm | 10.34.5 (`corepack enable`) |
+| Docker + Docker Compose | runs Postgres 17 (`docker-compose.yml`) |
+| openssl | to make dev secrets |
+| Chrome, Edge or Brave | 116 or newer. Brave works like Chrome. |
+| Anthropic API key | yours; added in the app, never put in `.env` |
+| Network at build time | the web build fetches Google Fonts |
+
+## First run
+
+| # | Do | Notes |
 |---|---|---|
-| Node.js | 22 or newer | root `package.json` `engines` |
-| pnpm | 10.34.5 (`corepack enable` picks it up) | root `package.json` `packageManager` |
-| Docker + Docker Compose | any recent | runs Postgres 17 (`docker-compose.yml`) |
-| openssl | any | to make dev secrets |
-| Chrome or Edge | 116 or newer | extension `minimum_chrome_version` |
+| 1 | `cp .env.example .env` | then make secrets, below |
+| 2 | `docker compose up -d` | Postgres on `localhost:5432`, user `orchesh` |
+| 3 | `pnpm install` | |
+| 4 | `pnpm db:migrate` | prints `migrations applied` |
+| 5 | `pnpm db:seed` | makes the demo user and demo data |
+| 6 | `pnpm dev` | open `APP_URL` from `.env` (the port is `PORT`) |
 
-Ports used: `5432` (Postgres), `3000` (app + WebSocket), `4000` (simulator).
-
-## Setup, in order
-
-### 1. Environment file
+Make the secrets (macOS: `sed -i ''`):
 
 ```bash
-cp .env.example .env
 sed -i "s|^LOCAL_MASTER_KEY=.*|LOCAL_MASTER_KEY=$(openssl rand -base64 32)|" .env
 sed -i "s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -base64 32)|" .env
 sed -i "s|^RUN_JWT_SECRET=.*|RUN_JWT_SECRET=$(openssl rand -base64 48)|" .env
 ```
 
-- On macOS use `sed -i ''` instead of `sed -i`.
-- `LOCAL_MASTER_KEY` must decode to exactly 32 bytes (`packages/vault/src/keys.ts`). It encrypts the vault. If you lose it, the seeded data cannot be decrypted; drop the database and seed again.
-- Every script (`pnpm dev`, `db:migrate`, `db:seed`, `sim`, the extension build) reads this one root `.env`.
-- Leave `ORCHESH_GOV_AUTOMATION=off`, `KEY_PROVIDER=local` and `BLOB_STORE=local`.
-- `EXTENSION_ORIGIN` is filled in at step 7.
+`LOCAL_MASTER_KEY` must decode to 32 bytes. If you lose it, stored values cannot be read: drop the database and seed again. Set `PORT`, `APP_URL` and `BETTER_AUTH_URL` to the same port (for example 3100).
 
-### 2. Database
+### Dev login bypass
 
-```bash
-docker compose up -d
-```
-
-Postgres listens on `localhost:5432` with user `orchesh` / `orchesh_dev`, database `orchesh` (matches `DATABASE_URL`).
-
-### 3. Install
-
-```bash
-pnpm install
-```
-
-### 4. Migrate
-
-```bash
-pnpm db:migrate
-```
-
-This applies `packages/db/migrations` as the owner role. It also turns on login for the `orchesh_app` and `orchesh_jobs` roles, with the passwords taken from `APP_DATABASE_URL` and `JOBS_DATABASE_URL`. It prints `migrations applied`.
-
-### 5. Seed demo data
-
-```bash
-pnpm db:seed
-```
-
-It creates 1 demo user, 4 agents with sub-agents, 5 synthetic "canary" clients (client 5 has no consent, so runs for it are blocked) and a `gst.gov.in` site rule set to `human`. It prints the login:
-
-| Email | Password |
+| Item | Detail |
 |---|---|
-| `demo@example.invalid` | `orchesh-demo-dev` |
+| Flag | `ORCHESH_DEV_AUTH_BYPASS=1` in `.env` |
+| Effect | Every request is the seeded demo user (`demo@example.invalid`). No sign-in page. Needs `pnpm db:seed`. |
+| Real sign-in again | Remove the line (or comment it), restart `pnpm dev`. Sign in with `demo@example.invalid` / `orchesh-demo-dev` (dev only), or sign up. |
+| Safety | The server refuses to start with the flag in production. Delete `apps/web/src/lib/dev-auth.ts` and its callers before any deployment. |
 
-Dev only. The demo user has no MFA; turn it on at Settings → Security if you want to try it. Running the seed again does nothing once the demo user exists. It also seeds the skill GST › Registration (REG-01), written against the simulator, at autonomy `suggest`, signed on the demo user's behalf (dev only).
+### Add the API key
 
-### 6. Start the app
+Open Settings, then Anthropic API key. It is tested before it is saved, then stored encrypted. Models come from `MODEL_SMALL` / `MODEL_LARGE` in `.env`; restart after a change. A monthly token limit applies (Settings, usage).
 
-```bash
-pnpm dev
-```
+### Session retention
 
-This runs the custom server `apps/web/server.ts` (Next.js plus the extension WebSocket at `/ws`, on one port). Open `http://localhost:3000` and sign in.
-Sign-up also works; the email verification link is printed in this terminal (no mail sender in dev).
+`session_retention_days` lives in `users.settings` (JSON, key `sessionRetentionDays`, default 90). There is no field for it in the app yet. One job (`retention`, every `JOB_RETENTION_MINUTES`, default 1440) deletes a session, with its values, files, runs and evidence, this many days after its last change. A session with a live run is skipped. The delete button on a session page does the same full delete.
 
-### 7. Build and load the extension
-
-```bash
-pnpm --filter @orchesh/extension build
-```
-
-The build reads `APP_URL` from `.env` (default `http://localhost:3000`) and writes `apps/extension/dist/`.
-
-1. Open `chrome://extensions` (Edge: `edge://extensions`).
-2. Turn on **Developer mode**.
-3. Click **Load unpacked** and pick `apps/extension/dist`.
-4. Copy the extension ID (32 letters a–p) from the card.
-5. In `.env` set `EXTENSION_ORIGIN=chrome-extension://<that ID>`.
-6. Stop `pnpm dev` (Ctrl+C) and start it again.
-
-The server rejects every extension request and WebSocket from any other origin. The unpacked manifest has no `key`, so the ID depends on the folder path. Keep loading the same `dist` folder; after a rebuild, press the reload button on the extension card.
-
-### 8. Pair the extension
-
-1. Click the Orchesh toolbar icon. The side panel opens.
-2. Click **Open pairing page** (or go to Settings → Extension devices → Pair a device). The page shows an 8-character code, valid for 10 minutes and once only.
-3. In the side panel, type a device name and the code, then click **Pair**.
-
-The device now shows in Settings → Extension devices. **Revoke** there drops it at once.
-
-### 9. Add your Anthropic API key
-
-Settings → Anthropic API key. The key is tested before it is saved, then stored encrypted. It is never put in `.env`. Pick the models with `MODEL_SMALL` / `MODEL_LARGE` in `.env` and restart `pnpm dev` after a change.
-
-### 10. Start the portal simulator
+## Build and load the extension
 
 ```bash
-pnpm sim
+APP_URL=http://localhost:3100 pnpm --filter @orchesh/extension build
 ```
 
-Open **`http://localhost:4000`**, not `127.0.0.1`. The extension allows only the host name `localhost` over plain http. In the side panel, under **Allowed sites**, click **Allow** for `localhost`. The simulator is a synthetic GST REG-01-like flow (A-02, A-47).
+Use your own `APP_URL` (same as `.env`). The output is `apps/extension/dist`.
 
-| Simulator input | Value |
+| # | Do |
 |---|---|
-| Username / password | `sim_user` / `Sim@12345` |
-| Captcha | `7XK2QF` |
-| OTP / EVC | `123456` |
-| Reset all sessions | `http://localhost:4000/sim/reset` |
-| Pre-fill a canary client | `http://localhost:4000/sim/prefill?client=canary1` (`canary1` to `canary20`; the app seed has clients 1 to 5) |
-| Page drift | `?drift=<names>` on any page, or `SIM_DRIFT=<names>` in `.env` (names in `apps/simulator/src/drift.ts`) |
+| 1 | Open `chrome://extensions` (Brave: `brave://extensions`, Edge: `edge://extensions`). Turn on Developer mode. |
+| 2 | Load unpacked, pick `apps/extension/dist`. Do not move that folder: the extension ID depends on its path. |
+| 3 | Copy the ID. In `.env` set `EXTENSION_ORIGIN=chrome-extension://<ID>`. Restart `pnpm dev`. |
+| 4 | Click the Orchesh toolbar icon. In the side panel choose Open pairing page, then type the 8-character code and a device name, click Pair. |
+| 5 | In the side panel, under Allowed sites, click Allow for the site you will test. |
 
-The simulator listens on `SIM_PORT` from `.env` (default 4000).
+After every rebuild, reload the extension on its card and pair it again. More (permissions, many PCs, revoke): `apps/extension/INSTALL.md`.
 
-### 11. Evals
+## First training test (normal site)
 
-`pnpm evals` runs the eval runner (`apps/simulator/src/evals/`) over `evals/cases`. By default it is a dry run: it builds each AI request and scans it, with no API call. `EVALS_LIVE=1` calls Claude with the key of the user named in `EVAL_USER_EMAIL` and spends tokens. Flags: `--set <name>`, `--case <id>`, `--dry` (`apps/simulator/src/evals.ts`). It exits non-zero when a set is below its docs/08 gate.
+1. In the command deck (chat) type an order for a site you allowed, for example `order on myntra a pant`.
+2. No soldier exists, so a teach card appears. Click **start training**. (A new site first shows a rule card: confirm it.)
+3. The AI works in your tab. Each step that works shows "done, saved".
+4. When it needs a value it does not have, a card asks you; the value is saved to the session.
+5. At a gate (login, OTP, captcha, payment, submit) the AI stops. You act, then Continue. If it is stuck 3 times, do one step yourself; it is saved and the AI goes on.
+6. At the end a save card shows the placement. Click **save and sign**. The soldier is listed under its officer.
+7. Give the same order again. It replays the saved steps.
 
-### 12. Real-browser test
+## Government portals: `ORCHESH_GOV_AUTOMATION`
 
-`pnpm --filter @orchesh/simulator e2e -- <scenario> [client 1-3]` drives the whole product in Playwright's Chromium with the built extension loaded: sign in, pair in the real side panel, a REG-01 run on the simulator with a scripted human at every gate. Code: `apps/simulator/src/e2e/`.
-
-- Once: `pnpm --filter @orchesh/simulator exec playwright install chromium` (the browser is not downloaded by `pnpm install`, and typecheck / lint / build do not need it).
-- Needs `pnpm dev`, `pnpm sim`, a built extension whose ID is `EXTENSION_ORIGIN`, and a test user that owns canary clients and the REG-01 skill: `E2E_EMAIL`, `E2E_PASSWORD`, `E2E_CLIENT` (display name; default `U2 canary client <n>`). Never the demo user.
-- Scenarios: `pair`, `suggest`, `suggest-evidence` (toolbar click first, so masked screenshots are saved), `auto` (skill above Suggest), `teach`, `robust`, `raise`, `docs`.
-- Output (screenshots, socket frames, summaries) goes to `.data/e2e/` or `E2E_OUT`; one line per step is appended to `docs/e2e-log.txt`. `E2E_HEADLESS=1` hides the browser; `E2E_SERVER_LOG=<file>` adds the server log to the leak scan.
-- A full Prepare + check run (`suggest`) takes about 15 minutes: the scripted human does every field and every gate. Use `E2E_HEADLESS=1` when you are working on the desktop, so no browser window opens or takes the keyboard.
-
-### 13. Seed skill tools
-
-| Command | What it does |
+| Value | Meaning |
 |---|---|
-| `pnpm --filter @orchesh/simulator run sigs` | Checks the seed skill's page signatures and step targets against the simulator pages. Needs `pnpm sim`. |
-| `pnpm --filter @orchesh/simulator run autofill [canary1 ...]` | Walks the seed skill on the simulator for each canary client, with no browser and no AI. Reaching the acknowledgement page proves code filled every required non-gate field. Needs `pnpm sim`. |
-| `pnpm --filter @orchesh/db run reseed-skill -- <user email>` | Dev tool. Writes the current seed files (`packages/db/seed/reg01`) as a new **draft** version of that user's REG-01 skill and adds missing synthetic profile fields to their canary clients. The user approves the draft in the app (R8). `--sign-dev` approves it for `e2e-…@example.invalid` test users only. |
+| `off` (default) | `*.gov.in` and `*.nic.in` get Prepare + check only: a field sheet with Copy buttons, no automated typing. |
+| `fill` | The AI may fill on those sites. Gates and final submit stay yours. Turn on only after a positive written legal opinion. The old value `on` is read as `fill`. |
 
-## Repo map
+Non-government sites work in training with either value.
+
+## Owner's test list (A1 to A8)
+
+Tick when you have seen it work.
+
+- [ ] A1. An order for an unknown task shows the teach card with **start training** first.
+- [ ] A2. After start, the AI opens the site in your tab and acts without you doing the steps.
+- [ ] A3. Each successful step shows in the run as "done, saved" at once.
+- [ ] A4. Login, OTP or submit stops the AI and shows "your turn".
+- [ ] A5. AI stuck 3 times, you do one step, it is saved, the AI goes on.
+- [ ] A6. At the end the save card shows the placement; save and sign lists the soldier under the officer.
+- [ ] A7. The same order again replays with 0 AI calls on unchanged pages.
+- [ ] A8. No real value appears in any AI request (canary check).
+
+## Where things live
 
 | Path | What it is |
 |---|---|
-| `apps/web` | Next.js app + API routes + WebSocket gateway (`server.ts`), run engine, Settings, Teach, Review |
-| `apps/extension` | Chrome/Edge MV3 extension: side panel, value-blind snapshot, executor, gate detector, recorder. IT install guide: `apps/extension/INSTALL.md` |
-| `apps/simulator` | Synthetic REG-01-like portal on `localhost:4000` with drift switches |
-| `packages/shared` | `enums.ts`, zod schemas, extension ↔ server message contracts, canary data |
-| `packages/db` | Drizzle schema, SQL migrations, RLS, run state machine, skills, seed |
-| `packages/vault` | `KeyProvider` (local AES-GCM / AWS KMS) and `BlobStore` (local folder / S3) |
-| `packages/ai-proxy` | The only path to Claude: key decrypt, caps, PII/canary scan, `ai_usage` rows |
-| `packages/resolver` | Step → element resolver: cache, rules, AI |
-| `packages/snapshot` | Value-blind page snapshot used by the extension |
-| `prompts/` | Runtime system prompts and JSON schemas |
-| `evals/` | Eval case files |
-| `infra/` | AWS CDK app for ap-south-1 (written, not deployed). Needs `certificateArn`, `appUrl`, `extensionOrigin` in `infra/cdk.json` context |
-| `Dockerfile` | App image used by the CDK stack |
-| `scripts/gen-enums.ts` | `pnpm gen:enums`: generates enum code from `packages/shared/src/enums.ts` |
+| `apps/web` | Next.js app, API routes, WebSocket server (`server.ts`), run engine (`src/lib/engine`), jobs (`src/lib/jobs`) |
+| `apps/extension` | MV3 extension: side panel, value-blind snapshot, executor, gate detector. Guide: `INSTALL.md` |
+| `apps/simulator` | Synthetic test portal and eval runner (dev tools) |
+| `packages/shared` | Enums, zod schemas, message contracts, UI words |
+| `packages/db` | Drizzle schema, SQL migrations, RLS, sessions (`work-sessions.ts`), seed |
+| `packages/vault` | Key provider and blob store |
+| `packages/ai-proxy` | The only path to Claude: key, caps, scan, `ai_usage` rows |
+| `packages/resolver`, `packages/snapshot` | Step to element resolver; page snapshot |
+| `prompts/` | Runtime prompts and schemas |
+| `fix-kit/` | The v3 fix kit: decisions, plan, training loop, progress |
+| `AUDIT.md`, `FIX_DECISIONS_TAKEN.md`, `SHORTCUTS.md` | Audit, choices made during the fix, known shortcuts |
+| `infra/`, `Dockerfile` | AWS CDK app (written, not deployed) |
 
-Other root scripts: `pnpm typecheck`, `pnpm build`, `pnpm lint`.
+Root scripts: `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm sim`, `pnpm evals`.
 
-## Read next
+## Troubleshooting
 
-| File | Why |
+| You see | Try |
 |---|---|
-| `BUILD_REPORT.md` | What was built, what was not, the risks to test first (written at the end of the build) |
-| `DECISIONS_TAKEN.md` | Every major choice made during the build, and how to undo it |
-| `SHORTCUTS.md` | Every `// shortcut:` left in the code, with its upgrade path |
-| `OWNER_TODO.md` | What only the owner can do (legal, AWS, testing) |
-| `apps/extension/CONTRACT.md` | Extension ↔ server contract |
-| `docs/` | The plan: product, architecture, privacy, resolver, UI, data model, security |
+| Extension says "no tab" | The site is not allowed or no tab of it is open. Allow the site in the side panel, open it in a tab, start again. |
+| Extension says "not paired" | Pair again (Settings, Extension devices, Pair a device). Always needed after a rebuild or reload. Check `EXTENSION_ORIGIN` matches the ID, then restart `pnpm dev`. |
+| The AI does nothing, or an error card | Read the server log of `pnpm dev`: one line per failed AI call (purpose, model, status, error type). Check the API key in Settings and `MODEL_SMALL` / `MODEL_LARGE`. |
+| "Token limit" message | The monthly limit is used up. Raise it in Settings (usage) or wait for the new month. |
+| `pnpm build` fails fetching fonts | The build needs network for Google Fonts. Connect and build again. |
+| Cannot sign in | With the bypass flag on there is no sign-in. Without it, use the demo login above after `pnpm db:seed`. |
+| Seed or migrate errors | Is `docker compose up -d` running and `.env` copied? |
 
-## Safety notes
+## Safety
 
-- **No real data.** Use only the seeded canary clients and the simulator. No real PAN, Aadhaar or GSTIN, anywhere.
-- **`ORCHESH_GOV_AUTOMATION` stays `off`** (A-01, rule R11). With it off, `*.gov.in` and `*.nic.in` sites get only Prepare + check: a field sheet with Copy buttons, no automated typing. Turn it on only after a positive written legal opinion.
-- **Do not deploy** (`cdk deploy`) or hand the extension to a firm until the items in `OWNER_TODO.md` are done: legal opinion, AWS account, pen test, DPDP / CERT-In checklist.
-- The dev secrets and the demo password are for this laptop only.
+- Use no real client data. Use only the seeded demo data and sites you may test on.
+- `ORCHESH_GOV_AUTOMATION` stays `off` until a written legal opinion.
+- Do not deploy or hand the extension to a firm before the owner items are done.
+- Dev secrets and the demo password are for this laptop only.

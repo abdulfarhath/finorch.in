@@ -61,18 +61,18 @@ export async function renameSessionAction(input: unknown): Promise<Result> {
   });
 }
 
-/** Deletes the session's values and files (and the session when no run points at it). Asked to confirm in the page. */
-export async function deleteSessionAction(input: unknown): Promise<Result<{ kept: boolean }>> {
+/** Deletes the session with its values, files, runs and evidence (a live run blocks it). Asked to confirm in the page. */
+export async function deleteSessionAction(input: unknown): Promise<Result> {
   const p = z.strictObject({ sessionId: zId }).safeParse(input);
   if (!p.success) return { ok: false, error: "Session not found." };
   const r = await guard(async () => {
     const out = await withRequestUser((tx, user) => deleteSession(tx, user, p.data.sessionId));
     await deleteBlobs(out.keys);
-    return { ok: true, kept: out.kept } as const;
+    return { ok: true } as const;
   });
   revalidatePath("/sessions");
   revalidatePath(`/sessions/${p.data.sessionId}`);
-  if (r.ok && !r.kept) redirect("/sessions");
+  if (r.ok) redirect("/sessions");
   return r;
 }
 
