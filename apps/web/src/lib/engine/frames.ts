@@ -1,6 +1,6 @@
 /**
- * Trust boundary for inbound frame payloads the loop uses beyond zExtMessage (CONTRACT.md "Executor").
- * zExtMessage keeps `snapshot` as an open record and `failure` as any string; these narrow both.
+ * Trust boundary for inbound frame payloads the loops use beyond zClientFrame (CONTRACT.md §5).
+ * zClientFrame keeps `snapshot` as an open record and `failure` as any short string; these narrow both.
  */
 import { z } from "zod";
 import { zFieldState, zTraceRole } from "@orchesh/shared";
@@ -44,5 +44,14 @@ export const zSnapshotFrame = z.object({ snapshot: zSnapshot, epoch: z.int().min
 export const zExecFailure = z.enum([
   "invalid_act", "stale_target", "occluded", "gate", "no_match", "value_expired",
   "file_unavailable", "exec_error", "no_page", "snapshot_failed",
+  // v3 (CONTRACT.md §5.3, X6)
+  "open_bad_url", "open_not_allowed", "open_not_granted", "human_step", "paused", "taken_over",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
+
+/** v3: failures after which the extension sends NO snapshot (CONTRACT.md §5.3, §8 b). */
+export const NO_SNAPSHOT: ReadonlySet<string> = new Set<ExecFailure>([
+  "no_page", "snapshot_failed", "gate", "open_bad_url", "open_not_allowed", "open_not_granted", "human_step", "paused", "taken_over",
+]);
+/** v3: the extension holds the run (pause, take over, human step): the act did not run. The loop stops quietly. */
+export const HELD: ReadonlySet<string> = new Set<ExecFailure>(["human_step", "paused", "taken_over"]);

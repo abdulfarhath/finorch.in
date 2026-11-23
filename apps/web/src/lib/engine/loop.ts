@@ -29,7 +29,7 @@ import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "../gov";
 import { onRunStatus, runStatusChanged } from "../runs";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
-import { zExecFailure, zSnapshotFrame } from "./frames";
+import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
 import { notePage, staticSetIfGrown } from "./pages";
 import { SwapInError, buildDo, sessionValueHashes, inactiveSteps, waitDo } from "./swapin";
 
@@ -703,7 +703,8 @@ async function onOpen(runId: string) {
     else await handToHuman(st, gateFor("no_page"), lost, { announce: false, row: { ...HUMAN_OK(undefined), ok: false, failureClass: "no_page" } });
   }
   const { rp } = await view(st);
-  if (rp.openGate) sendToRun(runId, { t: "gate", gate: rp.openGate.kind }); // R1: the extension shows the open gate again
+  // R1: the extension shows the open gate again; v3 (CONTRACT §8 h): nothing else while a gate is open, Continue polls.
+  if (rp.openGate) { sendToRun(runId, { t: "gate", gate: rp.openGate.kind }); return; }
   poll(st, 0); // CONTRACT: `do` WAIT 0 at start and after every reconnect
 }
 
@@ -759,9 +760,11 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
 function onResult(st: RunState, msg: Extract<InFrame, { t: "result" }>) {
   const head = st.queue[0];
   if (!head || head.result) return;
-  const failure = msg.ok ? undefined : (zExecFailure.safeParse(msg.failure).data ?? "exec_error");
+  const parsed = msg.ok ? undefined : (zExecFailure.safeParse(msg.failure).data ?? "exec_error");
+  // v3: a held extension (pause / take over) refused the act; it did not run. Stop quietly; resume polls again.
+  const failure = parsed && HELD.has(parsed) ? "halt" : parsed;
   head.result = { ok: msg.ok, failure };
-  if (failure === "no_page" || failure === "snapshot_failed") settle(st, head, head.result); // no snapshot follows
+  if (parsed && NO_SNAPSHOT.has(parsed)) settle(st, head, head.result); // v3: no snapshot follows
 }
 
 /** The extension saw a gate on the page (CONTRACT.md "Gates") and now refuses every act until Continue. */
