@@ -1,233 +1,152 @@
 import type { Metadata } from "next";
-import { Ban, CircleCheck, CircleX, Clock, Hand, Loader, Pause, TriangleAlert } from "lucide-react";
-import type { RunStatus } from "@orchesh/shared";
-import { Status } from "@/app/(app)/settings/Status";
+import Link from "next/link";
+import { z } from "zod";
+import { USAGE_TERMS as T } from "@orchesh/shared";
+import { ListEmpty } from "@/components/states";
+import { RUN_STATUS } from "@/lib/run-words";
 import { withRequestUser } from "@/lib/session";
-import { latestRuns, monthSummary, outsideRuns, perSubagent, PURPOSE_LABEL } from "@/lib/usage";
-import { cn } from "@/lib/utils";
+import { monthSummary, perRun, perSession, perSoldier, type Split } from "@/lib/usage";
 
-export const metadata: Metadata = { title: "Usage" };
+export const metadata: Metadata = { title: T.pageTitle };
+
+const zBy = z.enum(["session", "run", "soldier"]).catch("session");
+const TONE_CLASS = { green: "readout live", amber: "readout wait", red: "readout err", dim: "readout" } as const;
 
 const n = (v: number) => v.toLocaleString("en-IN");
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-const fmt = (d: Date | null) =>
-  d ? d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }) : "—";
+const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }).toLowerCase();
 
-const th = "h-8 px-3 text-left text-xs font-medium text-text-dim";
-const thNum = `${th} text-right`;
-const td = "h-9 px-3";
-const tdNum = `${td} text-right font-mono`;
-
-/** State = icon + word + colour (docs/09 U3). Amber only where the user is needed. */
-const RUN_STATUS = {
-  queued: { icon: Clock, word: "Queued", tone: "dim" },
-  running: { icon: Loader, word: "Running", tone: "green" },
-  waiting_human: { icon: Hand, word: "Needs you", tone: "amber" },
-  paused: { icon: Pause, word: "Paused", tone: "dim" },
-  ready_to_submit: { icon: Hand, word: "Ready for you to submit", tone: "amber" },
-  done: { icon: CircleCheck, word: "Done", tone: "green" },
-  failed: { icon: CircleX, word: "Failed", tone: "red" },
-  stopped: { icon: Ban, word: "Stopped", tone: "red" },
-} satisfies Record<RunStatus, React.ComponentProps<typeof Status>>;
-
-function Section({ id, title, note, children }: { id: string; title: string; note?: string; children: React.ReactNode }) {
+function Head({ first }: { first: string }) {
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-3 rounded-xl border bg-surface p-4">
-      <div className="flex flex-col gap-1">
-        <h2 id={id} className="font-medium">
-          {title}
-        </h2>
-        {note && <p className="text-sm text-text-dim">{note}</p>}
-      </div>
-      {children}
-    </section>
+    <tr>
+      <th scope="col">{first}</th>
+      <th scope="col" className="num">{T.cols.input}</th>
+      <th scope="col" className="num">{T.cols.output}</th>
+      <th scope="col" className="num">{T.cols.cacheRead}</th>
+      <th scope="col" className="num">{T.cols.cacheWrite}</th>
+      <th scope="col" className="num">{T.cols.total}</th>
+    </tr>
   );
 }
 
-function Empty({ text }: { text: string }) {
-  return <p className="text-sm text-text-dim">{text}</p>;
+function Nums({ s }: { s: Split }) {
+  return (
+    <>
+      <td className="num readout">{n(s.input)}</td>
+      <td className="num readout">{n(s.output)}</td>
+      <td className="num readout">{n(s.cacheRead)}</td>
+      <td className="num readout">{n(s.cacheWrite)}</td>
+      <td className="num readout">{n(s.total)}</td>
+    </>
+  );
 }
 
-export default async function UsagePage() {
-  // All reads under RLS as the signed-in user. Nothing here writes.
-  const { month, subagents, runs, outside } = await withRequestUser(async (tx, user) => ({
+/** Usage (FX8.3, Usage.html): raw tokens per session, run and soldier, and this month against the limit. No billing. */
+export default async function UsagePage({ searchParams }: { searchParams: Promise<{ by?: string | string[] }> }) {
+  const by = zBy.parse((await searchParams).by);
+  const data = await withRequestUser(async (tx, user) => ({
     month: await monthSummary(tx, user.id),
-    subagents: await perSubagent(tx),
-    runs: await latestRuns(tx),
-    outside: await outsideRuns(tx),
+    sessions: by === "session" ? await perSession(tx) : [],
+    runs: by === "run" ? await perRun(tx) : [],
+    soldiers: by === "soldier" ? await perSoldier(tx) : [],
   }));
-
-  const share = month.limit > 0 ? month.used / month.limit : 0;
-  const overAlert = share * 100 >= month.alertPct;
-  const overLimit = month.used >= month.limit;
-  const split = [
-    { label: "Input", v: month.input },
-    { label: "Output", v: month.output },
-    { label: "Cache read", v: month.cacheRead },
-    { label: "Cache write", v: month.cacheWrite },
-  ];
+  const { month } = data;
+  const share = month.limit > 0 ? month.total / month.limit : 0;
+  const pct = Math.round(share * 100);
+  const over = month.total >= month.limit;
+  const warn = pct >= month.warnPct;
+  const rowsCount = by === "session" ? data.sessions.length : by === "run" ? data.runs.length : data.soldiers.length;
 
   return (
-    <div className="flex max-w-5xl flex-col gap-4 p-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold">Usage</h1>
-        <p className="text-sm text-text-dim">
-          Tokens recorded for every AI call, from your own API key. Orchesh does not bill you.
-        </p>
-      </div>
+    <>
+      <div className="section-head"><h1>{T.pageTitle}</h1></div>
 
-      <Section
-        id="month-heading"
-        title="This month"
-        note="From the 1st, 00:00 UTC: the same window your monthly limit uses. Cache tokens count toward the limit."
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-sm">
-            <span className="font-mono text-lg">{n(month.used)}</span>
-            <span className="text-text-dim">
-              {" "}
-              of <span className="font-mono">{n(month.limit)}</span> tokens · <span className="font-mono">{pct(share)}</span> ·{" "}
-              <span className="font-mono">{n(month.calls)}</span> AI calls
-            </span>
-          </p>
-          {overLimit ? (
-            <Status icon={TriangleAlert} word="Needs you: limit reached, AI calls stop until next month" tone="amber" />
-          ) : overAlert ? (
-            <Status icon={TriangleAlert} word={`Needs you: past your ${month.alertPct}% alert`} tone="amber" />
-          ) : (
-            <Status icon={CircleCheck} word={`Under your ${month.alertPct}% alert`} tone="dim" />
-          )}
+      <section className="well card" aria-labelledby="month-h">
+        <div className="section-head">
+          <h2 id="month-h">{T.monthLabel}</h2>
+          <span className={over ? "readout err" : warn ? "readout wait" : "readout"}>
+            {over ? T.overLimit : warn ? T.overWarn(month.warnPct) : T.underWarn(month.warnPct)}
+          </span>
         </div>
+        <p className="readout">{T.monthLine(n(month.total), n(month.limit), pct)}</p>
         <div
-          role="meter"
-          aria-label="Tokens used this month"
+          className="track"
+          role="progressbar"
+          aria-label={T.meterLabel}
+          aria-valuenow={Math.min(100, pct)}
           aria-valuemin={0}
-          aria-valuemax={month.limit}
-          aria-valuenow={Math.min(month.used, month.limit)}
-          aria-valuetext={`${n(month.used)} of ${n(month.limit)} tokens, ${pct(share)}`}
-          className="relative h-2 overflow-hidden rounded-full bg-surface-2"
+          aria-valuemax={100}
+          aria-valuetext={T.monthLine(n(month.total), n(month.limit), pct)}
         >
-          <div
-            className={cn("h-full rounded-full", overAlert ? "bg-amber" : "bg-text-dim")}
-            style={{ width: `${Math.min(100, share * 100)}%` }}
-          />
-          <div
-            aria-hidden
-            title={`Alert at ${month.alertPct}%`}
-            className="absolute inset-y-0 w-px bg-text"
-            style={{ left: `${Math.min(100, month.alertPct)}%` }}
-          />
+          <div className={warn || over ? "fill wait" : "fill"} style={{ width: `${Math.min(100, share * 100)}%` }} />
         </div>
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {split.map((s) => (
-            <div key={s.label} className="flex flex-col gap-0.5">
-              <dt className="text-xs text-text-dim">{s.label}</dt>
-              <dd className="font-mono">{n(s.v)}</dd>
-            </div>
-          ))}
-        </dl>
-      </Section>
+        <p className="small"><Link className="link" href="/settings">{T.limitLink}</Link></p>
+      </section>
 
-      <Section id="runs-heading" title="Runs" note="Latest 50. A replay is any later run of the same skill version. Cache share: steps resolved from the resolver cache.">
-        {runs.length === 0 ? (
-          <Empty text="No runs yet." />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b">
-                <tr>
-                  <th scope="col" className={th}>Run</th>
-                  <th scope="col" className={th}>Sub-agent</th>
-                  <th scope="col" className={th}>Status</th>
-                  <th scope="col" className={th}>Kind</th>
-                  <th scope="col" className={thNum}>Tokens</th>
-                  <th scope="col" className={thNum}>AI calls</th>
-                  <th scope="col" className={thNum}>Cache share</th>
-                  <th scope="col" className={th}>Started</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((r) => (
-                  <tr key={r.id} className="border-b last:border-0">
-                    <th scope="row" className={`${td} text-left font-mono font-normal`}>
-                      <abbr title={r.id} className="no-underline">{r.id.slice(-8)}</abbr>
-                    </th>
-                    <td className={td}>
-                      {r.subagent} <span className="font-mono text-text-dim">v{r.version}</span>
-                    </td>
-                    <td className={td}><Status {...RUN_STATUS[r.status]} /></td>
-                    <td className={cn(td, r.firstRun ? "" : "text-text-dim")}>{r.firstRun ? "First run" : "Replay"}</td>
-                    <td className={tdNum}>{n(r.tokens)}</td>
-                    <td className={tdNum}>{n(r.calls)}</td>
-                    <td className={tdNum}>{r.t1Share === null ? "—" : pct(r.t1Share)}</td>
-                    <td className={`${td} font-mono whitespace-nowrap`}>{fmt(r.startedAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Section>
+      <nav className="tabs" aria-label={T.filterLabel}>
+        {(["session", "run", "soldier"] as const).map((k) => (
+          <Link key={k} className="tab" href={`/usage?by=${k}`} aria-current={by === k ? "page" : undefined}>
+            {T.tabs[k]}
+          </Link>
+        ))}
+      </nav>
 
-      <Section id="subagents-heading" title="Per sub-agent" note="All runs so far.">
-        {subagents.length === 0 ? (
-          <Empty text="No runs yet." />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b">
-                <tr>
-                  <th scope="col" className={th}>Sub-agent</th>
-                  <th scope="col" className={thNum}>Tokens</th>
-                  <th scope="col" className={thNum}>Runs</th>
-                  <th scope="col" className={thNum}>Avg tokens per run</th>
-                </tr>
-              </thead>
-              <tbody>
-                {subagents.map((s) => (
-                  <tr key={s.id} className="border-b last:border-0">
-                    <th scope="row" className={`${td} text-left font-normal`}>
-                      <span className="text-text-dim">{s.agent} · </span>
-                      {s.subagent}
-                    </th>
-                    <td className={tdNum}>{n(s.tokens)}</td>
-                    <td className={tdNum}>{n(s.runs)}</td>
-                    <td className={tdNum}>{s.runs > 0 ? n(Math.round(s.tokens / s.runs)) : "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Section>
-
-      <Section id="outside-heading" title="Calls outside runs" note="Chat, site legality and teach. All time.">
-        {outside.length === 0 ? (
-          <Empty text="No AI calls outside runs yet." />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b">
-                <tr>
-                  <th scope="col" className={th}>Purpose</th>
-                  <th scope="col" className={thNum}>AI calls</th>
-                  <th scope="col" className={thNum}>Tokens</th>
-                </tr>
-              </thead>
-              <tbody>
-                {outside.map((o) => (
-                  <tr key={o.purpose} className="border-b last:border-0">
-                    <th scope="row" className={`${td} text-left font-normal`}>{PURPOSE_LABEL[o.purpose]}</th>
-                    <td className={tdNum}>{n(o.calls)}</td>
-                    <td className={tdNum}>{n(o.tokens)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Section>
-
-    </div>
+      {rowsCount === 0 ? (
+        <ListEmpty text={T.empty} />
+      ) : (
+        <div className="well tablebox">
+          <table>
+            {by === "session" && (
+              <>
+                <thead><Head first={T.cols.session} /></thead>
+                <tbody>
+                  {data.sessions.map((r) => (
+                    <tr key={r.id ?? "none"}>
+                      <th scope="row">{r.title ?? T.noSession}{r.id ? <span className="readout"> · {r.runs} {T.cols.runs}</span> : null}</th>
+                      <Nums s={r} />
+                    </tr>
+                  ))}
+                </tbody>
+              </>
+            )}
+            {by === "run" && (
+              <>
+                <thead><Head first={T.cols.run} /></thead>
+                <tbody>
+                  {data.runs.map((r) => {
+                    const st = RUN_STATUS[r.status];
+                    return (
+                      <tr key={r.id}>
+                        <th scope="row">
+                          <Link className="link" href={`/runs/${r.id}`}>{r.soldier ?? r.goal ?? T.runLabel(day(r.when))}</Link>
+                          <span className={TONE_CLASS[st.tone]}> · {st.word.toLowerCase()}, {day(r.when)}</span>
+                        </th>
+                        <Nums s={r} />
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </>
+            )}
+            {by === "soldier" && (
+              <>
+                <thead><Head first={T.cols.soldier} /></thead>
+                <tbody>
+                  {data.soldiers.map((r) => (
+                    <tr key={r.id ?? "none"}>
+                      <th scope="row">
+                        {r.soldier ?? T.noSoldier}
+                        <span className="readout"> · {r.officer ? `${r.officer.toLowerCase()}, ` : ""}{r.runs} {T.cols.runs}</span>
+                      </th>
+                      <Nums s={r} />
+                    </tr>
+                  ))}
+                </tbody>
+              </>
+            )}
+          </table>
+        </div>
+      )}
+      <p className="note">{T.note}</p>
+    </>
   );
 }

@@ -90,14 +90,27 @@ const pickModel = async (tx: Tx, purpose: AiPurpose, modelClass: "small" | "larg
   return model;
 };
 
-const userClient = async ({ tx, userId }: CallCtx) => {
-  const row = await tx.query.apiKeys.findFirst({
+const keyClient = async (ctx: CallCtx, status: "active" | "spare") => {
+  const row = await ctx.tx.query.apiKeys.findFirst({
     columns: { id: true, keyCiphertext: true },
-    where: (t, { and, eq }) => and(eq(t.userId, userId), eq(t.provider, "anthropic"), eq(t.status, "active")),
+    where: (t, { and, eq }) => and(eq(t.userId, ctx.userId), eq(t.provider, "anthropic"), eq(t.status, status)),
     orderBy: (t, { desc }) => [desc(t.createdAt)],
   });
-  if (!row) throw new AiError("no_key", "no active Anthropic API key in Settings");
-  return new Anthropic({ apiKey: await openApiKey(row), maxRetries: 0, timeout: 120_000 });
+  return row ? new Anthropic({ apiKey: await openApiKey(row), maxRetries: 0, timeout: 120_000 }) : undefined;
+};
+
+/** The main key (status active); when it is not usable (rejected on a test), the spare key (status spare). */
+const userClient = async (ctx: CallCtx) => {
+  const client = (await keyClient(ctx, "active")) ?? (await keyClient(ctx, "spare"));
+  if (!client) throw new AiError("no_key", "no active Anthropic API key in Settings");
+  return client;
+};
+
+/** The main key failed for a key reason: bad key, no permission, or no credit (spare key fallback, F-14). */
+const isKeyFailure = (e: unknown) => {
+  const c = e instanceof AiError && e.code === "api_rejected" ? e.cause : undefined;
+  if (!(c instanceof APIError)) return false;
+  return c.status === 401 || c.status === 402 || c.status === 403 || (c.status === 400 && /credit balance|billing/i.test(c.message));
 };
 
 /** R14: one row per API request, failed ones too (0 tokens when the API returned no usage). */
@@ -171,6 +184,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     ? { type: "auto", disable_parallel_tool_use: true } as const
     : { type: "tool", name: p.tool.name, disable_parallel_tool_use: true } as const;
   let client: Anthropic | undefined;
+  let spareTried = false; // the spare key was already tried in this call
   let issues = "";
 
   for (let turn = 1; turn <= VALIDATION_TRIES; turn++) {
@@ -184,7 +198,17 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     if (hits.length) throw new AiError("pii_blocked", `AI request blocked: looks like ${hits.join(", ")}`);
 
     client ??= await userClient(ctx);
-    const res = await send(client, params, ctx, req.purpose);
+    let res: Message;
+    try {
+      res = await send(client, params, ctx, req.purpose);
+    } catch (e) {
+      // Spare key: once per call, only on an auth / credit failure. A spare that fails too ends the call as before.
+      const spare = !spareTried && isKeyFailure(e) ? await keyClient(ctx, "spare") : undefined;
+      if (!spare) throw e;
+      spareTried = true;
+      client = spare;
+      res = await send(client, params, ctx, req.purpose);
+    }
     const text = res.content.filter((b) => b.type === "text").length;
     if (text) console.warn(`ai-proxy: ignored ${text} text block(s) outside the tool call (${req.prompt})`); // L9
 

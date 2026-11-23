@@ -1,17 +1,29 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { SETTINGS_TERMS as T } from "@orchesh/shared";
 import { requireUser } from "@/lib/session";
+import { SettingsTabs } from "../SettingsTabs";
 import { DeleteAccount } from "./DeleteAccount";
 import { TotpSetup } from "./TotpSetup";
 
 export const metadata: Metadata = { title: "Security" };
 
-// Minimal MFA page for B3.2; B3.3 builds Settings proper.
+// Settings › account tab: extension pairing link, MFA and delete account. Logic is unchanged; only the frame is Hallmark.
 export default async function SecurityPage() {
   const user = await requireUser();
   return (
-    <div className="flex max-w-xl flex-col gap-4 p-6">
-      <h1 className="text-xl font-semibold">Security</h1>
+    <>
+      <SettingsTabs current="account" />
+      <section className="panel" aria-labelledby="ext-heading">
+        <div className="section-head"><h2 id="ext-heading">{T.extensionHeading}</h2></div>
+        <div className="well card">
+          <p className="note">{T.extensionHelp}</p>
+          <div className="btns">
+            <Link className="btn btn--secondary btn--sm" href="/settings/devices/pair">{T.pairLink}</Link>
+          </div>
+        </div>
+      </section>
       <section aria-labelledby="mfa-heading" className="flex flex-col gap-3 rounded-xl border bg-surface p-4">
         <div className="flex items-center justify-between gap-3">
           <h2 id="mfa-heading" className="font-medium">
@@ -37,6 +49,6 @@ export default async function SecurityPage() {
         <h2 id="delete-heading" className="font-medium">Delete my account</h2>
         <DeleteAccount />
       </section>
-    </div>
+    </>
   );
 }

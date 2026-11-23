@@ -1,20 +1,30 @@
-/** Usage page reads (docs/09 Usage). Every number is a SQL aggregate over ai_usage under RLS (R13, R14). Read only. */
-import { aiUsage, eq, isNull, sql, users, type Tx } from "@orchesh/db";
-import { zStepMethod, type AiPurpose, type RunStatus } from "@orchesh/shared";
+/** Usage page reads (FX8.3). Every number is a SQL aggregate over ai_usage under RLS. Read only; tokens, never money. */
+import { aiUsage, eq, sql, users, type Tx } from "@orchesh/db";
+import type { RunStatus } from "@orchesh/shared";
 
-/** Tokens of one ai_usage row. Cache tokens count too, as in the ai-proxy caps. */
-const tokensOf = sql`${aiUsage.inputT} + ${aiUsage.outputT} + ${aiUsage.cacheReadT} + ${aiUsage.cacheWriteT}`;
-const ROW_TOKENS = sql.raw("u.input_t + u.output_t + u.cache_read_t + u.cache_write_t");
-const sumOf = (col: (typeof aiUsage)["inputT" | "outputT" | "cacheReadT" | "cacheWriteT"]) => sql<number>`coalesce(sum(${col}), 0)::bigint`.mapWith(Number);
+const sumOf = (col: (typeof aiUsage)["inputT" | "outputT" | "cacheReadT" | "cacheWriteT"]) =>
+  sql<number>`coalesce(sum(${col}), 0)::bigint`.mapWith(Number);
 
 /** Same window as the monthly cap in packages/ai-proxy (1st of the month, 00:00 UTC). */
 const MONTH_START = sql`date_trunc('month', now(), 'UTC')`;
+
+export type Split = { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+
+const ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+const withTotal = (s: Omit<Split, "total">): Split => ({ ...s, total: s.input + s.output + s.cacheRead + s.cacheWrite });
+
+type Raw = { input: string; output: string; cache_read: string; cache_write: string };
+const fromRaw = (r: Raw): Split =>
+  withTotal({ input: Number(r.input), output: Number(r.output), cacheRead: Number(r.cache_read), cacheWrite: Number(r.cache_write) });
+
+const SUMS = sql.raw(`
+  coalesce(sum(u.input_t), 0)::bigint as input, coalesce(sum(u.output_t), 0)::bigint as output,
+  coalesce(sum(u.cache_read_t), 0)::bigint as cache_read, coalesce(sum(u.cache_write_t), 0)::bigint as cache_write`);
 
 export async function monthSummary(tx: Tx, userId: string) {
   const [u] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, userId)).limit(1);
   const [s] = await tx
     .select({
-      calls: sql<number>`count(*)::int`,
       input: sumOf(aiUsage.inputT),
       output: sumOf(aiUsage.outputT),
       cacheRead: sumOf(aiUsage.cacheReadT),
@@ -22,93 +32,59 @@ export async function monthSummary(tx: Tx, userId: string) {
     })
     .from(aiUsage)
     .where(sql`${aiUsage.createdAt} >= ${MONTH_START}`);
-  const split = s ?? { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  return {
-    ...split,
-    used: split.input + split.output + split.cacheRead + split.cacheWrite,
-    limit: u?.settings.monthlyTokenLimit ?? 2_000_000,
-    alertPct: u?.settings.alertPct ?? 80,
-  };
+  const split = withTotal(s ?? ZERO);
+  return { ...split, limit: u?.settings.monthlyTokenLimit ?? 2_000_000, warnPct: u?.settings.alertPct ?? 80 };
 }
 
-/** All time, per sub-agent: runs and the tokens of the AI calls in those runs. */
-export async function perSubagent(tx: Tx) {
-  const { rows } = await tx.execute<{ id: string; agent: string; subagent: string; runs: number; tokens: string }>(sql`
-    select s.id, a.name as agent, s.name as subagent, count(distinct r.id)::int as runs,
-      coalesce(sum(${ROW_TOKENS}), 0)::bigint as tokens
-    from runs r
-    join skills k on k.id = r.skill_id
-    join subagents s on s.id = k.subagent_id
-    join agents a on a.id = s.agent_id
-    left join ai_usage u on u.run_id = r.id
-    group by s.id, a.name, s.name
-    order by tokens desc, s.name`);
-  return rows.map((r) => ({ ...r, tokens: Number(r.tokens) }));
+/** All time, per work session (title, run count, tokens). Calls with no session come last as one row with a null id. */
+export async function perSession(tx: Tx) {
+  const { rows } = await tx.execute<Raw & { id: string | null; title: string | null; runs: number }>(sql`
+    select w.id, w.title, (select count(*)::int from runs r where r.session_id = w.id) as runs, ${SUMS}
+    from ai_usage u left join work_sessions w on w.id = u.session_id
+    group by w.id, w.title
+    order by (w.id is null), max(u.created_at) desc
+    limit 200`);
+  const idle = await tx.execute<{ id: string; title: string; runs: number }>(sql`
+    select w.id, w.title, (select count(*)::int from runs r where r.session_id = w.id) as runs
+    from work_sessions w where not exists (select 1 from ai_usage u where u.session_id = w.id)
+    order by w.created_at desc limit 50`);
+  return [
+    ...rows.map((r) => ({ id: r.id, title: r.title, runs: r.runs ?? 0, ...fromRaw(r) })),
+    ...idle.rows.map((r) => ({ id: r.id as string | null, title: r.title as string | null, runs: r.runs, ...withTotal(ZERO) })),
+  ];
 }
 
-/**
- * Latest 50 runs. A run is a replay when it is not the first run of its skill version (by started_at,
- * then created_at) for this user; RLS limits the window to this user's runs.
- */
-// shortcut: first run vs replay is a row_number() over all of the user's runs on every page load — upgrade: store a first_run flag on runs in createRun, or index runs (skill_id, started_at)
-export async function latestRuns(tx: Tx) {
-  const { rows } = await tx.execute<{
-    id: string; status: RunStatus; started_at: string | null; first_run: boolean; version: number;
-    subagent: string; calls: number; tokens: string; t1: number; tiered: number;
+/** Latest 100 runs with the tokens of their AI calls. A training run has no soldier yet: it shows its order. */
+export async function perRun(tx: Tx) {
+  const { rows } = await tx.execute<Raw & {
+    id: string; status: RunStatus; mode: string; started_at: string | null; created_at: string;
+    goal: string | null; soldier: string | null; session: string;
   }>(sql`
-    with ranked as (
-      select r.id, r.skill_id, r.status, r.started_at, r.created_at,
-        row_number() over (partition by r.skill_id order by r.started_at asc nulls last, r.created_at asc, r.id) as n
-      from runs r
-    )
-    select x.id, x.status, x.started_at, x.n = 1 as first_run, k.version, s.name as subagent,
-      coalesce(us.calls, 0)::int as calls, coalesce(us.tokens, 0)::bigint as tokens,
-      coalesce(st.t1, 0)::int as t1, coalesce(st.tiered, 0)::int as tiered
-    from ranked x
-    join skills k on k.id = x.skill_id
-    join subagents s on s.id = k.subagent_id
-    left join lateral (
-      select count(*) as calls, sum(${ROW_TOKENS}) as tokens from ai_usage u where u.run_id = x.id
-    ) us on true
-    left join lateral (
-      select count(*) filter (where rs.method = ${zStepMethod.enum.cache}) as t1, count(rs.method) as tiered
-      from run_steps rs where rs.run_id = x.id
-    ) st on true
-    order by x.created_at desc
-    limit 50`);
+    select r.id, r.status, r.mode, r.started_at, r.created_at, r.goal, s.name as soldier, w.title as session, ${SUMS}
+    from runs r
+    join work_sessions w on w.id = r.session_id
+    left join skills k on k.id = r.skill_id
+    left join subagents s on s.id = k.subagent_id
+    left join ai_usage u on u.run_id = r.id
+    group by r.id, s.name, w.title
+    order by r.created_at desc
+    limit 100`);
   return rows.map((r) => ({
-    id: r.id,
-    status: r.status,
-    startedAt: r.started_at ? new Date(r.started_at) : null,
-    firstRun: r.first_run,
-    version: r.version,
-    subagent: r.subagent,
-    calls: r.calls,
-    tokens: Number(r.tokens),
-    t1Share: r.tiered > 0 ? r.t1 / r.tiered : null,
+    id: r.id, status: r.status, mode: r.mode, goal: r.goal, soldier: r.soldier, session: r.session,
+    when: new Date(r.started_at ?? r.created_at), ...fromRaw(r),
   }));
 }
 
-/** AI calls with no run (chat, site legality, teach), all time, per purpose. */
-export async function outsideRuns(tx: Tx) {
-  return tx
-    .select({
-      purpose: aiUsage.purpose,
-      calls: sql<number>`count(*)::int`,
-      tokens: sql<number>`coalesce(sum(${tokensOf}), 0)::bigint`.mapWith(Number),
-    })
-    .from(aiUsage)
-    .where(isNull(aiUsage.runId))
-    .groupBy(aiUsage.purpose)
-    .orderBy(sql`3 desc`);
+/** All time, per soldier (subagent). Training runs that have no soldier yet are one row with a null id. */
+export async function perSoldier(tx: Tx) {
+  const { rows } = await tx.execute<Raw & { id: string | null; soldier: string | null; officer: string | null; runs: number }>(sql`
+    select s.id, s.name as soldier, a.name as officer, count(distinct r.id)::int as runs, ${SUMS}
+    from runs r
+    left join skills k on k.id = r.skill_id
+    left join subagents s on s.id = k.subagent_id
+    left join agents a on a.id = s.agent_id
+    left join ai_usage u on u.run_id = r.id
+    group by s.id, s.name, a.name
+    order by (s.id is null), sum(u.input_t + u.output_t + u.cache_read_t + u.cache_write_t) desc nulls last, s.name`);
+  return rows.map((r) => ({ id: r.id, soldier: r.soldier, officer: r.officer, runs: r.runs, ...fromRaw(r) }));
 }
-
-export const PURPOSE_LABEL: Record<AiPurpose, string> = {
-  route: "Route an order",
-  explore: "Training step",
-  repair: "Repair a step",
-  tidy: "Tidy saved steps",
-  legality: "Site rule",
-  summary: "Change summary",
-  chat: "Chat",
-};
