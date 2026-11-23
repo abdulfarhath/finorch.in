@@ -1,33 +1,70 @@
 "use server";
 
-/** Run page controls (B7.3): Pause / Resume / Stop reuse controlRun; Continue is the chat `continue` action. */
+/**
+ * Run page actions (FX5.8, FX6.2). One zod-checked entry point. Stop and continue reuse the existing run functions
+ * (controlRun, closeGate); field review confirm reuses approveReview for a soldier's run; pause, resume, take over,
+ * retry and the training confirm go through the adapter lib/run-controls.ts.
+ */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { closeGate, RunError } from "@orchesh/db";
+import { closeGate, RunError, SkillIntegrityError } from "@orchesh/db";
 import { auditAs } from "@/lib/audit";
-import { controlRun, runStatusChanged, zRunControl } from "@/lib/runs";
+import { confirmTrainingReview, type ControlledRun, pauseRun, resumeRun, retryRun, takeOverRun } from "@/lib/run-controls";
+import { loadRunView } from "@/lib/run-view";
+import { controlRun, runStatusChanged } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
+import { approveReview } from "./review/actions";
 
-const zInput = z.strictObject({ runId: z.uuid(), action: z.union([zRunControl, z.literal("continue")]) });
+const zAction = z.enum(["pause", "resume", "take_over", "stop", "continue", "confirm", "retry"]);
+export type RunPageAction = z.infer<typeof zAction>;
+const zInput = z.strictObject({ runId: z.uuid(), action: zAction });
 
-export async function runControl(input: unknown): Promise<{ error?: string }> {
+export type RunActionResult = { error?: string; runId?: string };
+
+export async function runPageAction(input: unknown): Promise<RunActionResult> {
   const p = zInput.safeParse(input);
-  if (!p.success) return { error: "Invalid action." };
+  if (!p.success) return { error: "That action is not valid." };
   const { runId, action } = p.data;
   try {
-    const run = await withRequestUser(async (tx, user) => {
+    if (action === "confirm") {
+      const skillRun = await withRequestUser(async (tx) => {
+        const view = await loadRunView(tx, runId);
+        return !!view.soldier;
+      });
+      if (skillRun) {
+        const r = await approveReview({ runId });
+        if (r.error) return r;
+        revalidatePath(`/runs/${runId}`);
+        return {};
+      }
+    }
+    const out = await withRequestUser<{ run?: ControlledRun; next?: string }>(async (tx, user) => {
       const who = { userId: user.id, actor: "user" };
-      if (action !== "continue") return controlRun(tx, who, runId, action);
-      // R1: the human finished the gate. Close it; the run loop hears the status change and takes a fresh snapshot.
-      const r = await closeGate(tx, runId);
-      await auditAs(tx, who, "run.continue", r.id, r.status);
-      return r;
+      switch (action) {
+        case "pause": return { run: await pauseRun(tx, who, runId) };
+        case "resume": return { run: await resumeRun(tx, who, runId) };
+        case "take_over": return { run: await takeOverRun(tx, who, runId) };
+        case "stop": return { run: await controlRun(tx, who, runId, "stop") };
+        case "retry": return { next: (await retryRun(tx, who, runId)).runId };
+        case "continue": {
+          // R4: the user finished the gate in the tab. Close it; the loop takes a fresh snapshot.
+          const run = await closeGate(tx, runId);
+          await auditAs(tx, who, "run.continue", run.id, run.status);
+          return { run };
+        }
+        case "confirm": {
+          const view = await loadRunView(tx, runId);
+          if (!view.review || view.review.blocking > 0) throw new RunError("conflict", "Fix the missing or failing values in the session first.");
+          return { run: await confirmTrainingReview(tx, who, runId) };
+        }
+      }
     });
-    runStatusChanged(run.id, run.status);
+    if (out.run) runStatusChanged(out.run.id, out.run.status); // after commit
+    revalidatePath(`/runs/${runId}`);
+    return out.next ? { runId: out.next } : {};
   } catch (e) {
     if (e instanceof RunError) return { error: e.message };
+    if (e instanceof SkillIntegrityError) return { error: "This soldier version failed its integrity check." };
     throw e;
   }
-  revalidatePath(`/runs/${runId}`);
-  return {};
 }

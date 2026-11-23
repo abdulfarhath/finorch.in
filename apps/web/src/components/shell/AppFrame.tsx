@@ -75,7 +75,8 @@ export function AppFrame({ initial, children }: { initial: ShellData; children: 
     return () => window.removeEventListener("keydown", onKey);
   }, [router]);
 
-  const panel = !NO_PANEL.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  // /runs/<id> draws its own right column (this run, control, your turn: RunTraining.html).
+  const panel = !NO_PANEL.some((p) => pathname === p || pathname.startsWith(`${p}/`)) && !/^\/runs\/[^/]+$/.test(pathname);
   return (
     <div className="shell-scroll">
       <div className={`hm app shell${panel ? "" : " two"}`}>
