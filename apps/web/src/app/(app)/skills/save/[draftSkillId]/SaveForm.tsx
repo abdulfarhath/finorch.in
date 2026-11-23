@@ -11,8 +11,11 @@ import { discardDraft, saveSoldier, type SaveState } from "./actions";
  * then the other officers, then "new officer" with a name field. Hidden when the draft is a new version.
  */
 export function SaveForm({
-  draftSkillId, defaultName, placement, nextWho, newVersion, currentAgentId, children,
+  draftSkillId, defaultName, placement, nextWho, newVersion, currentAgentId, initialPlace, initialNewOfficer, children,
 }: {
+  /** From the chat's save_subagent card (`?agent=` / `?newAgent=`, zod-checked by the page): "agent:<id>" or "new". */
+  initialPlace?: string;
+  initialNewOfficer?: string;
   /** Shown between the placement and the buttons (the saved steps). */
   children?: React.ReactNode;
   draftSkillId: string;
@@ -26,7 +29,7 @@ export function SaveForm({
   const [dState, discard, discarding] = useActionState<SaveState, FormData>(discardDraft, {});
   const best = placement[0];
   const [place, setPlace] = useState(
-    newVersion ? `agent:${currentAgentId}` : best && best.pct > 0 ? `agent:${best.agentId}` : "new",
+    newVersion ? `agent:${currentAgentId}` : initialPlace ?? (best && best.pct > 0 ? `agent:${best.agentId}` : "new"),
   );
   const error = state.error ?? dState.error;
 
@@ -68,7 +71,7 @@ export function SaveForm({
                   <label className="row-title" htmlFor="place-new">{T.newOfficer}</label>
                   {place === "new" ? (
                     <input name="newOfficer" className="input" aria-label={T.newOfficerName} required minLength={2} maxLength={40}
-                      placeholder={T.nameIt} />
+                      placeholder={T.nameIt} defaultValue={initialNewOfficer} />
                   ) : <span className="readout">{T.nameIt}</span>}
                 </div>
                 <input id="place-new" type="radio" name="place" value="new" checked={place === "new"} onChange={() => setPlace("new")} />

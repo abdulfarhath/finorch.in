@@ -13,13 +13,13 @@
  * Runs inside the caller's withUser tx (RLS).
  */
 import {
-  agents, aiUsage, and, asc, eq, evidence, getWorkSession, messages, runSteps, runs, sessionValueMeta, skills, sql, subagents,
-  workSessions, chats, type Tx,
+  agents, aiUsage, and, asc, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type HandoverKind, type Recipe, type StepMethod } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
 import type * as T from "@/components/templates/schemas";
 import { KIND_LABEL } from "../evidence";
+import { appendCard, chatOf } from "../orchestrator-chat";
 
 type Palette = (typeof ENUMS.officerPalette)[number];
 type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
@@ -34,37 +34,18 @@ const REPLAY_TOKENS = { min: 0, max: 2000 };
 // ── Writer ─────────────────────────────────────────────────────────────────
 
 /**
- * Validates and stores one assistant card in the chat of the run's work session (linked on first use).
- * Stored as `{t, v, data, by: "code", tok: 0, enriched_at}`, the shape of the shared chat writer.
+ * Validates, enriches and stores one assistant card in the chat of the run's work session (linked on first use),
+ * through the shared chat writer (`appendCard` / `chatOf`, lib/orchestrator-chat.ts): `{t, v, data, by: "code"}`.
  * Never throws on a bad card: a card is a view, the run must go on; the bug is logged by template name only.
  */
-// shortcut: inserts into `messages` directly in the shared writer's format — upgrade (integrator): call the shared `appendCard(tx, userId, "assistant", card, {by: "code", chatId: await chatOf(tx, userId, sessionId)})` from lib/orchestrator-chat.ts here
 export async function writeReplayCard(tx: Tx, userId: string, sessionId: string | null, card: TemplateCardValue): Promise<void> {
   const r = parseTemplate(card);
   if (!r.ok) {
     console.error(`replay-cards: invalid ${card.t} card`);
     return;
   }
-  const chatId = await chatOfSession(tx, userId, sessionId);
-  await tx.insert(messages).values({
-    userId, chatId, role: "assistant", createdAt: sql`clock_timestamp()`,
-    card: { ...r.card, by: "code", tok: 0, enriched_at: new Date().toISOString() },
-  });
-}
-
-/** The chat of a work session (linked on first use), else the latest chat, else a new one. */
-async function chatOfSession(tx: Tx, userId: string, sessionId: string | null): Promise<string> {
-  if (sessionId) {
-    const s = await getWorkSession(tx, sessionId);
-    if (s.chatId) return s.chatId;
-    const [c] = await tx.insert(chats).values({ userId, title: s.title }).returning({ id: chats.id });
-    await tx.update(workSessions).set({ chatId: c!.id }).where(eq(workSessions.id, s.id));
-    return c!.id;
-  }
-  const [c] = await tx.select({ id: chats.id }).from(chats).orderBy(sql`${chats.createdAt} desc`).limit(1);
-  if (c) return c.id;
-  const [n] = await tx.insert(chats).values({ userId }).returning({ id: chats.id });
-  return n!.id;
+  const chatId = await chatOf(tx, userId, sessionId);
+  await appendCard(tx, userId, "assistant", r.card, { by: "code", chatId });
 }
 
 // ── Cards with ids only (the shared enricher adds facts) ───────────────────

@@ -12,6 +12,9 @@ import { SaveForm } from "./SaveForm";
 
 export const metadata: Metadata = { title: T.pageTitle };
 
+const zQueryText = z.string().trim().min(2).max(40).optional().catch(undefined);
+const zSaveQuery = z.object({ name: zQueryText, agent: z.uuid().optional().catch(undefined), newAgent: zQueryText });
+
 const isGateStep = (s: RecipeStep) => s.gate != null || s.by === "gate";
 
 /**
@@ -19,12 +22,20 @@ const isGateStep = (s: RecipeStep) => s.gate != null || s.by === "gate";
  * run wrote: name, saved steps, your-turn steps, value names, placement "put it under: <officer> NN %", then
  * [save and sign]. Linked by the training engine as /skills/save/<draftSkillId>.
  */
-export default async function SaveSoldierPage({ params }: { params: Promise<{ draftSkillId: string }> }) {
+export default async function SaveSoldierPage({ params, searchParams }: {
+  params: Promise<{ draftSkillId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const id = z.uuid().safeParse((await params).draftSkillId);
   if (!id.success) notFound();
   const draft = await withRequestUser((tx) => loadDraft(tx, id.data));
   if (!draft) notFound();
   const { skill, subagent, files, runId, newVersion, placement, nextWho } = draft;
+  // Initial form values from the chat's save_subagent card (?name=&agent=|newAgent=); anything off is ignored.
+  const q = zSaveQuery.safeParse(await searchParams);
+  const init = q.success ? q.data : {};
+  const initialPlace = init.agent && placement.some((p) => p.agentId === init.agent) ? `agent:${init.agent}`
+    : init.newAgent ? "new" : undefined;
   const best = placement[0];
   const who = newVersion ? (placement.find((p) => p.agentId === subagent.agentId)?.who ?? nextWho)
     : best && best.pct > 0 ? best.who : nextWho;
@@ -63,8 +74,9 @@ export default async function SaveSoldierPage({ params }: { params: Promise<{ dr
       ) : !files ? (
         <ListError what={T.savedSteps} text={T.checkFailed} action={{ label: TERMS.giveOrder, href: "/" }} />
       ) : (
-        <SaveForm draftSkillId={skill.id} defaultName={subagent.name} placement={placement} nextWho={nextWho}
-          newVersion={newVersion} currentAgentId={subagent.agentId}>
+        <SaveForm draftSkillId={skill.id} defaultName={(!newVersion && init.name) || subagent.name} placement={placement} nextWho={nextWho}
+          newVersion={newVersion} currentAgentId={subagent.agentId} initialPlace={initialPlace}
+          initialNewOfficer={initialPlace === "new" ? init.newAgent : undefined}>
           <section className="panel" aria-labelledby="save-steps">
             <div className="section-head">
               <h2 id="save-steps">{T.savedSteps}</h2>

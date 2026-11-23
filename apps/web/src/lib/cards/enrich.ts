@@ -15,6 +15,15 @@ import { ENUMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
 import type * as S from "@/components/templates/schemas";
 import { isGovHost } from "../gov";
+import { fieldReviewFacts, resultFacts, saveSubagentFacts } from "../engine/replay-cards";
+import { loadDraft } from "../save-soldier";
+
+/** The replay run whose repair notes made this draft (runs.loop_state.drafted), when no run has it as skill_id. */
+async function draftRun(tx: Tx, draftSkillId: string): Promise<string | null> {
+  const [r] = await tx.select({ id: runs.id }).from(runs)
+    .where(sql`${runs.loopState}->>'drafted' = ${draftSkillId}`).orderBy(desc(runs.createdAt)).limit(1);
+  return r?.id ?? null;
+}
 
 type Palette = (typeof ENUMS.officerPalette)[number];
 type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
@@ -169,13 +178,27 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
 
   save_subagent: async (tx, d: S.SaveSubagentData): Promise<Facts<S.SaveSubagentData>> => {
     const list = await agentList(tx);
+    // The draft's saved steps (replay-cards.ts saveSubagentFacts) when the draft and its run resolve.
+    const draft = isUuid(d.draftSkillId) ? await loadDraft(tx, d.draftSkillId) : null;
+    if (draft?.files) {
+      const runId = draft.runId ?? (await draftRun(tx, d.draftSkillId));
+      const agentId = d.placement.find((p) => p.agentId)?.agentId ?? draft.subagent.agentId;
+      if (runId) return saveSubagentFacts(tx, runId, agentId, draft.files.recipe);
+    }
     const map: Facts<S.SaveSubagentData>["agents"] = {};
     for (const p of d.placement) {
       const a = p.agentId ? agentFacts(list, p.agentId) : null;
       if (a && p.agentId) map[p.agentId] = a;
     }
-    // shortcut: the draft's saved steps are not read here (FX5.4 step saver owns the draft) — upgrade: list the draft's steps (no, title, by) from the step store
     return { runLabel: TRAINING_LABEL, agents: map, nextPalette: paletteAt([], list.length), steps: [], replayTokens: REPLAY_TOKENS };
+  },
+
+  result: async (tx, d: S.ResultData): Promise<Facts<S.ResultData> | null> => (isUuid(d.runId) ? resultFacts(tx, d.runId) : null),
+
+  field_review: async (tx, d: S.FieldReviewData): Promise<Facts<S.FieldReviewData> | null> => {
+    if (!isUuid(d.runId)) return null;
+    const [r] = await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, d.runId)).limit(1);
+    return r ? fieldReviewFacts(tx, d.runId, r.sessionId, d.fields) : null;
   },
 
   missing_data: async (tx, d: S.MissingDataData): Promise<Facts<S.MissingDataData>> => {
@@ -255,7 +278,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
   table: async (_tx, d: S.TableData): Promise<Facts<S.TableData>> => ({ total: d.rows.length }),
   compare: async (): Promise<Facts<S.CompareData>> => ({}),
   text: async (): Promise<Facts<S.TextData>> => ({}),
-  // shortcut: result, field_review and chart are not enriched here (engine / usage streams produce them) — upgrade: add their enrichers next to these
+  // shortcut: chart is not enriched here (usage stream produces it) — upgrade: add its enricher next to these
 };
 
 const TRAINING_LABEL = "training run";

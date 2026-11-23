@@ -49,6 +49,6 @@ export async function approveReview(input: z.input<typeof zApprove>): Promise<{ 
   );
   if ("error" in r) return r;
   runStatusChanged(r.id, r.status); // after commit: the loop resumes and opens the SUBMIT gate
-  revalidatePath(`/runs/${runId}/review`);
+  revalidatePath(`/runs/${runId}`);
   return {};
 }

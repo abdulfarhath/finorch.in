@@ -63,6 +63,19 @@ export interface RunLoopState {
   repairs?: RepairNote[];
   /** Replay (FX6.1): id of the draft skill version made from `repairs` ("none" when no draft could be made). */
   drafted?: string;
+  // Keys the run page reads (apps/web/src/lib/run-view.ts checks them with zod on read; all optional).
+  /** Draft skill the run's steps went into (training: runs.skill_id; replay: `drafted` when a repair draft exists). */
+  draftSkillId?: string;
+  /** Training: the explorer's guess of how many steps the task needs ("n of about m saved"). */
+  stepsExpected?: number;
+  /** Host the run is on ("services.gst.gov.in"). Replay: the recipe's first domain. */
+  site?: string;
+  /** Receipt or reference number the result page shows (ARN, order id). Never a session value. */
+  receiptRef?: string;
+  /** Value names (`session.x`) the run types; field review lists these. Missing = every session value. */
+  valuesUsed?: string[];
+  /** Per step (run_steps.step_id): the explorer's intent text, the tokens it used and who did it. */
+  stepInfo?: Record<string, { intent?: string; tokens?: number; by?: "ai" | "you" | "gate" }>;
 }
 
 /** One real change replay met (FX6.1, F-12): code-made, labels and gate kinds only, never a value. */

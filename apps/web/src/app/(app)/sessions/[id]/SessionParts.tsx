@@ -3,7 +3,7 @@
  * Interactive parts of the session page (Session.html): rename, values with a per-value reveal, files (add, view,
  * remove), delete. Values arrive as names and flags only; a value is fetched only when the user asks to see that one.
  */
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { SESSION_TERMS as T } from "@orchesh/shared";
 import { ListEmpty } from "@/components/states";
@@ -100,7 +100,10 @@ function ValueCell({ sessionId, row }: { sessionId: string; row: ValueView }) {
   );
 }
 
-export function ValuesTable({ sessionId, rows }: { sessionId: string; rows: ValueView[] }) {
+/** `highlight`: a value name from `?value=session.x` (run page field review "edit"): that row is scrolled to and marked. */
+export function ValuesTable({ sessionId, rows, highlight }: { sessionId: string; rows: ValueView[]; highlight?: string }) {
+  const hl = useRef<HTMLTableRowElement>(null);
+  useEffect(() => { hl.current?.scrollIntoView({ block: "center" }); }, [highlight]);
   return (
     <section className="panel" aria-labelledby="session-values">
       <div className="section-head"><h2 id="session-values">{T.valuesTitle}</h2></div>
@@ -118,7 +121,12 @@ export function ValuesTable({ sessionId, rows }: { sessionId: string; rows: Valu
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.name}>
+                  <tr
+                    key={r.name}
+                    ref={r.name === highlight ? hl : undefined}
+                    aria-current={r.name === highlight ? "true" : undefined}
+                    style={r.name === highlight ? { outline: "2px solid currentColor", outlineOffset: -2 } : undefined}
+                  >
                     <th scope="row">
                       {r.short}
                       <span className="small muted"> · {r.label}</span>

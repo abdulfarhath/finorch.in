@@ -155,9 +155,16 @@ const saveState = (t: Tx, st: RunState) => {
     inFlight: st.inFlight, turns: st.turnsOf ? { stepId: st.turnsOf, n: st.stepTurns } : undefined,
     stepsTotal: stepsTotal(st.recipe, st.off),
     announced: st.announced, repairs: st.repairs.length ? st.repairs : undefined, drafted: st.drafted,
+    // Run page keys (run-view.ts): host from the verified recipe, value names of the steps that apply, the repair draft.
+    site: st.recipe.domains[0],
+    valuesUsed: valuesUsed(st.recipe, st.off),
+    draftSkillId: st.drafted && st.drafted !== "none" ? st.drafted : undefined,
   };
   return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
 };
+/** `session.x` names the steps that apply to this session type (names only, never a value). */
+const valuesUsed = (recipe: Recipe, off: Set<string>) =>
+  [...new Set(recipe.steps.filter((s) => !off.has(s.id)).map(stepName).filter((n): n is string => !!n && /^session\.[a-z0-9_]+$/.test(n)))];
 /** Saved steps that apply to this session (the shell shows "steps done of stepsTotal"). */
 const stepsTotal = (recipe: Recipe, off: Set<string>) => recipe.steps.filter((s) => !off.has(s.id)).length;
 /** recordStep with the step's recipe position (run page order). */

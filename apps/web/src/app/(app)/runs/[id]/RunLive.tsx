@@ -315,7 +315,6 @@ function FieldReviewScreen({ v, act, pending, headingRef }: {
                   <td className="readout">{f.source ? T.source[f.source] : T.emptyCell}</td>
                   <td><Mark {...FIELD_MARK[f.state]} word={T.fieldState[f.state]} /></td>
                   <td className="act">
-                    {/* shortcut: the session page route is built by another stream — upgrade: match its real path and value anchor at merge */}
                     <Link
                       className="btn btn--secondary btn--sm"
                       href={`/sessions/${v.session.id}?value=${encodeURIComponent(f.name)}`}

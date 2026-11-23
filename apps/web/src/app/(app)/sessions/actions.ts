@@ -17,6 +17,8 @@ import {
   type MissingDataResult,
 } from "@/lib/sessions";
 import { withRequestUser } from "@/lib/session";
+import { EngineNotBuiltError, valuesProvided } from "@/lib/engine/api";
+import { missingDataSaved } from "@/lib/engine/loop";
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -126,8 +128,16 @@ export async function missingDataSubmit(input: unknown): Promise<Result<MissingD
         if (!r) throw new SessionActionError("Run not found.");
         sid = r.sessionId;
       }
-      return { sid, ...(await saveMissingData(tx, user, { sessionId: sid, runId, values, fileKeys })) };
+      return { sid, userId: user.id, ...(await saveMissingData(tx, user, { sessionId: sid, runId, values, fileKeys })) };
     });
+    if (runId && out.filled.length) {
+      await missingDataSaved(out.userId, runId); // replay run waiting on a MISSING_DATA hold resumes (no-op otherwise)
+      try {
+        await withRequestUser((tx, user) => valuesProvided(tx, user, { runId, names: out.filled }));
+      } catch (e) {
+        if (!(e instanceof EngineNotBuiltError)) throw e; // training resume comes with the engine stream
+      }
+    }
     revalidatePath(`/sessions/${out.sid}`);
     return { ok: true, filled: out.filled, errors: out.errors };
   });

@@ -20,6 +20,7 @@ import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
 import { nextOfficerPalette, officerPalette } from "@/lib/cards/enrich";
 import { EngineNotBuiltError, focusRunTab, retryRun, saveGateInput, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
+import { missingDataSaved } from "@/lib/engine/loop";
 import { applyRunMode, govAutomationOn, isGovHost } from "@/lib/gov";
 import { GUIDE_MAX_BYTES, GUIDE_MAX_CHARS, guideFileText } from "@/lib/guide-text";
 import { errorCard, pickAnother, route, teachCard } from "@/lib/orchestrator";
@@ -233,7 +234,7 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
     switch (a.type) {
       // navigation (the page usually does these itself; answered here too so every action has one server meaning)
       case "open_run": return { redirect: `/runs/${a.runId}` };
-      case "open_review": return { redirect: `/runs/${a.runId}/review` };
+      case "open_review": return { redirect: `/runs/${a.runId}` };
       case "open_evidence": return { redirect: `/api/evidence/${a.evidenceId}` };
       case "open_officer": return { redirect: `/agents/${a.agentId}` };
       case "open_settings": return { redirect: a.page === "keys" ? "/settings" : `/settings/${a.page}` };
@@ -336,19 +337,22 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
 
       case "missing_data_submit": {
         const r = await inChat(async (tx, user, c) => {
-          const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
+          const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
           const sid = run?.sessionId ?? sessionId ?? (await currentSession(tx, user.id, c, "Session")).id;
           const runId = run ? a.runId : undefined;
           const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values: a.values, fileKeys: a.fileKeys });
-          return { saved, runId, chat: c };
+          return { saved, runId, chat: c, userId: user.id, replay: run?.mode === "replay" };
         });
         const n = r.saved.filled.length;
         const refused = r.saved.errors.map((e) => `${e.key}: ${e.error}`).join(" ");
         if (r.runId && n) {
+          // Replay run waiting on a MISSING_DATA hold: close it so the step runs again (no-op without a hold).
+          await missingDataSaved(r.userId, r.runId);
           try {
             await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: r.runId!, names: r.saved.filled }));
           } catch (e) {
             if (!(e instanceof EngineNotBuiltError)) throw e;
+            if (r.replay) return paths({ status: `Saved ${n} ${n === 1 ? "item" : "items"} to the session. The run goes on.` });
             // The values are saved; the run goes on once the engine stream lands.
             await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant",
               textCard("The values are saved to the session. The run cannot go on by itself yet: start it again from the runs page."),

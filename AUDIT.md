@@ -368,3 +368,45 @@ Uploads: `POST /api/sessions/:id/files` (multipart `name` = `file.x`, `file`; โ
 ### Deleted in this integration
 
 `components/Placeholder.tsx`, `components/AgentAvatar.tsx`, `components/ui/tabs.tsx`, `components/ui/kbd.tsx` (no importers). The old v2.1 `/agents` and `/agents/[id]` pages are now redirects to the Officers page. The upload branch of `/api/files/:source/:id` (session files open through the sessions route; the route serves `evidence` only).
+
+## ยง12 After the run screens + replay merge (2026-11-23)
+
+Merged: run screens (`/runs/[id]`, `lib/run-view.ts`, `lib/run-controls.ts`, `GET /api/runs/:id/view`) and the replay
+stream (FX6.1 replay of v3 saved steps, missing_data hold, repair drafts, template cards; FX7.2 run-time half; FX7.4).
+
+### Wired at this integration
+
+- `engine/replay-cards.ts` `writeReplayCard` writes through the shared `appendCard` / `chatOf` (lib/orchestrator-chat.ts).
+- `lib/cards/enrich.ts`: `result` -> `resultFacts`, `field_review` -> `fieldReviewFacts` (session of the run),
+  `save_subagent` -> `saveSubagentFacts` with the draft's recipe (`loadDraft`; the run = `runs.skill_id` = draft, else
+  the run whose `loop_state.drafted` = draft id). Stub kept when the draft does not resolve.
+- `missing_data_submit` (chat) and `missingDataSubmit` (sessions page): after saving, `missingDataSaved(userId, runId)`
+  (closes a replay MISSING_DATA hold; no-op otherwise), then `valuesProvided` (stub; `EngineNotBuiltError` caught).
+- `run-controls.ts`: `takeOverRun` / `retryRun` call engine/api.ts first; on `EngineNotBuiltError` fall back to pause +
+  audit row / new run in the same session. Pause / resume / stop stay on `controlRun`.
+- `RunLoopState` (packages/db schema.ts) now types `draftSkillId`, `stepsExpected`, `site`, `receiptRef`, `valuesUsed`,
+  `stepInfo`; run-view.ts zod-checks them and has a compile-time check that its keys match. Replay `saveState` fills
+  `site`, `valuesUsed`, `draftSkillId`.
+- `POST /api/extension/runs/:runId/evidence`: run row locked, `evidenceSlotFree(tx, runId, kind)`, 409 `evidence_taken`.
+- `lib/gov.ts`: one reader `govMode()`; `modeForHosts(hosts, wanted)` decides replay and training.
+- Links: chat `open_review` and the activity panel go to `/runs/[id]`; `/skills/save/[id]` reads `?name=&agent=|newAgent=`
+  as initial form values (zod); `/sessions/[id]?value=session.x` scrolls to and marks that value row.
+
+### The training branch must still connect at ITS merge
+
+1. `engine/api.ts`: real bodies replace the stubs (`startTrainingRun`, `takeOverRun`, `saveGateInput`, `retryRun`,
+   `focusRunTab`, `valuesProvided`); keep the signatures.
+2. `run-controls.ts`: remove the `EngineNotBuiltError` fallbacks in `takeOverRun` / `retryRun` (shortcut 184).
+3. `valuesProvided` (training ASK resume) vs `missingDataSaved` (replay MISSING_DATA hold): both are called after a
+   save; `valuesProvided` must be a no-op (not a throw) for a replay run, `missingDataSaved` already is for training.
+   Then drop the chat's "cannot go on by itself" text card.
+4. Loop-state keys: the training loop writes `draftSkillId`, `stepsExpected`, `site`, `valuesUsed`, `stepInfo`,
+   `receiptRef` into `runs.loop_state` with the `RunLoopState` type (do not drop the replay keys in its own saveState).
+5. Evidence route rule: one screenshot + one receipt per run (`evidenceSlotFree`, 409); the extension's worker-memory
+   flags (shortcut 177) stay; do not re-open the route to more uploads.
+6. Snapshot `host`: add the host to the snapshot frame so replay can detect a new site (D-62 "new-site detection is
+   not built") and `site` can come from the page, not the recipe's first domain.
+7. Side panel "waiting for data" state for a run on a MISSING_DATA hold (the hold is not sent to the extension today).
+8. Cards: every engine card goes through `appendCard` (or `writeReplayCard`), format `{t, v, data, by: "code"}`.
+9. Drafts: training writes `skills.status = 'draft'` and sets `runs.skill_id` = the draft skill id (save-soldier
+   `loadDraft` and the save_subagent enricher read that link).

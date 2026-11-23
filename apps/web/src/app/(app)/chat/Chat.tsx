@@ -28,7 +28,7 @@ function hrefOf(a: TemplateAction): string | null {
   switch (a.type) {
     case "open_run": return `/runs/${a.runId}`;
     case "edit_steps": return `/runs/${a.runId}`;
-    case "open_review": return `/runs/${a.runId}/review`;
+    case "open_review": return `/runs/${a.runId}`;
     case "open_officer": return `/agents/${a.agentId}`;
     case "open_settings": return a.page === "keys" ? "/settings" : `/settings/${a.page}`;
     case "check_site": return `/settings/rules?domain=${encodeURIComponent(a.domain)}`;

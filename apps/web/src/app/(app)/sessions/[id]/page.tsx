@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { SessionError } from "@orchesh/db";
-import { SESSION_TERMS as T, TERMS } from "@orchesh/shared";
+import { SESSION_TERMS as T, TERMS, zSessionValueName } from "@orchesh/shared";
 import { Avatar } from "@/components/Avatar";
 import { ListEmpty } from "@/components/states";
 import { MODE_WORD, RUN_STATUS } from "@/lib/run-words";
@@ -17,8 +17,12 @@ export const metadata: Metadata = { title: T.pageTitle };
 const TONE = { green: "readout live", amber: "readout wait", red: "errline", dim: "readout" } as const;
 
 /** Session page (FX4.5 b, Session.html): values (never shown unless revealed one by one), files, runs, rename, delete. */
-export default async function SessionPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function SessionPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ value?: string | string[] }>;
+}) {
   const id = z.uuid().safeParse((await params).id);
+  const hl = zSessionValueName.safeParse((await searchParams).value);
   if (!id.success) notFound();
   const data = await withRequestUser((tx) => readSession(tx, id.data)).catch((e) => {
     if (e instanceof SessionError && e.code === "not_found") return null;
@@ -61,7 +65,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
         </div>
       </section>
 
-      <ValuesTable sessionId={session.id} rows={valueRows} />
+      <ValuesTable sessionId={session.id} rows={valueRows} highlight={hl.success ? hl.data : undefined} />
 
       <FilesPanel sessionId={session.id} rows={fileRows} />
 

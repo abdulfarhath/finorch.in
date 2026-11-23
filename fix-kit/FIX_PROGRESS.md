@@ -39,21 +39,21 @@ Read the files named on the item before you change code. Kit paths are relative 
 - [ ] FX5.6 Finish: `recipe-tidy` call → `save_subagent` card (placement by keyword + site overlap, best match first, new officer option) → save and sign → soldier v1 under the chosen officer.
 - [ ] FX5.7 `teach` card buttons: start training (primary) · upload a guide (text passed to the explorer as hints) · i will show you (existing recorder = `demo` mode, fallback).
   - chat half done (teach card: start training / upload a guide / i will show you); engine half open
-- [ ] FX5.8 Screens: training run page (`RunTraining.html`), extension training panel (`ExtTraining.html`), train offer in chat (`Train.html`).
+- [x] FX5.8 Screens: training run page (`RunTraining.html`), extension training panel (`ExtTraining.html`), train offer in chat (`Train.html`).
   - extension part done (commit 9a5cfee); server/page part open
 
 ## FX6 — Replay and repair
-- [ ] FX6.1 Replay reads v3 saved steps (`value: "session.x"`); resolver cache → label rules → AI repair (`resolver.md`, max 3); small fix → cache; new field / gate / site → draft version → `save_subagent` with change summary.
-- [ ] FX6.2 Screens: your turn (`RunYourTurn.html`), field review with session sources (`FieldReview.html`), result with tokens + evidence (`RunResult.html`), extension replay panel (`ExtReplay.html`), extension your turn (`ExtYourTurn.html`).
+- [x] FX6.1 Replay reads v3 saved steps (`value: "session.x"`); resolver cache → label rules → AI repair (`resolver.md`, max 3); small fix → cache; new field / gate / site → draft version → `save_subagent` with change summary.
+- [x] FX6.2 Screens: your turn (`RunYourTurn.html`), field review with session sources (`FieldReview.html`), result with tokens + evidence (`RunResult.html`), extension replay panel (`ExtReplay.html`), extension your turn (`ExtYourTurn.html`).
   - extension part done (commit 9a5cfee); server/page part open
 
 ## FX7 — Gates, rules, government flag, evidence
 - [ ] FX7.1 Gate flow (TRAINING_LOOP §4) in training and replay: AI off, no snapshot or screenshot, `your_turn` in chat + right panel + side panel, "i entered it, continue", page check.
   - extension part done (commit 72592a2); server/page part open
-- [ ] FX7.2 `ORCHESH_GOV_AUTOMATION` = `off` (prepare mode: copy buttons only) | `fill` (AI fills; user does every gate and submit). Default `off`. Add to `.env.example` with a comment.
+- [x] FX7.2 `ORCHESH_GOV_AUTOMATION` = `off` (prepare mode: copy buttons only) | `fill` (AI fills; user does every gate and submit). Default `off`. Add to `.env.example` with a comment.
   - config half done; run-time half open
 - [x] FX7.3 Site rules: `rule_confirm` card + Settings › site rules (`SettingsRules.html`).
-- [ ] FX7.4 Evidence: masked screenshot before submit + receipt only.
+- [x] FX7.4 Evidence: masked screenshot before submit + receipt only.
 
 ## FX8 — Other pages
 - [x] FX8.1 Runs page (`Runs.html`).

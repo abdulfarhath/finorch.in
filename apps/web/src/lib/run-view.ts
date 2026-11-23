@@ -8,7 +8,7 @@
 import { z } from "zod";
 import {
   agents, aiUsage, and, auditLog, desc, eq, extensionSessions, isTerminal, loadVerifiedSkill, RUN_TRANSITIONS, runDetail,
-  sessionValueMeta, skills, sql, subagents, workSessions, type SessionValueSource, type Tx,
+  sessionValueMeta, skills, sql, subagents, workSessions, type RunLoopState, type SessionValueSource, type Tx,
 } from "@orchesh/db";
 import { zRunStatus, type AiPurpose, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import type { AvatarWho } from "@/components/Avatar";
@@ -19,8 +19,8 @@ import { loadOfficers, loadYourTurn, type YourTurnItem } from "./shell-data";
 const S = zRunStatus.enum;
 
 /**
- * Keys the engine stream writes into `runs.loop_state` for this page. All optional: the page works without them.
- * shortcut: engine stream writes these keys — upgrade: when the engine lands, move them into RunLoopState (schema.ts).
+ * Keys the engine writes into `runs.loop_state` for this page (typed in `RunLoopState`, packages/db schema.ts; checked
+ * here with zod because the column is jsonb). All optional: the page works without them.
  */
 const zEngineKeys = z.object({
   /** Training: the draft skill the run's saved steps went into; the result links to /skills/save/<id>. */
@@ -45,6 +45,10 @@ const zEngineKeys = z.object({
   current: z.string().optional().catch(undefined),
 });
 export type EngineLoopKeys = z.infer<typeof zEngineKeys>;
+/** Compile-time check: every key read here is a `RunLoopState` key of the same type (one type for engine and page). */
+type _SameKeys = Pick<RunLoopState, Exclude<keyof EngineLoopKeys, "current">> extends Omit<EngineLoopKeys, "current"> ? true : never;
+const _sameKeys: _SameKeys = true;
+void _sameKeys;
 
 export type RunScreen = "progress" | "your_turn" | "field_review" | "result";
 export type StepMethodWord = "ai" | "you" | "gate" | "replay" | "rule" | "repair";
@@ -284,7 +288,7 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
     gate: open ? { kind: open.kind, stepId: open.stepId, openedAt: open.openedAt.toISOString() } : null,
     review,
     result,
-    draftSkillId: run.mode === "training" && run.status === S.done ? keys.draftSkillId ?? null : null,
+    draftSkillId: run.status === S.done ? keys.draftSkillId ?? null : null,
     controls: {
       pause: live && run.status !== S.paused && can(S.paused),
       resume: run.status === S.paused,

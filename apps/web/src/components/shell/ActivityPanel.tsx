@@ -30,7 +30,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
       </div>
       <Link
         className="btn btn--secondary btn--sm"
-        href={review ? `/runs/${item.runId}/review` : `/runs/${item.runId}`}
+        href={`/runs/${item.runId}`}
         aria-label={`${review ? T.review : T.openRun}: ${title}, ${T.runReadout(item.runNo, item.soldierName)}`}
       >
         {review ? T.review : T.openRun}

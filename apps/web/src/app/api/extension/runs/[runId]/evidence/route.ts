@@ -1,7 +1,8 @@
 /**
  * POST /api/extension/runs/:runId/evidence — one masked PNG from the extension (CONTRACT.md "Evidence (B5.6)").
  * Body = PNG bytes; headers x-evidence-kind (screenshot | receipt), optional x-step-id. 201 { id }.
- * 401 bad device, 403 wrong origin, 404 no such run for this device's user, 410 run finished, 400 empty body or bad header, 411/413 size, 415 not a PNG.
+ * 401 bad device, 403 wrong origin, 404 no such run for this device's user, 409 this kind's slot is taken (FX7.4: one
+ * screenshot + one receipt per run), 410 run finished, 400 empty body or bad header, 411/413 size, 415 not a PNG.
  * The image is already masked in the extension (docs/03 §5); the server never unmasks or reads it.
  */
 import { createHash } from "node:crypto";
@@ -12,7 +13,7 @@ import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "@/lib/audit";
 import { appDb } from "@/lib/db";
 import { jsonNoStore, requireDevice } from "@/lib/device";
-import { EVIDENCE_MAX_BYTES, evidenceBlobKey, isPng, zStepId, zUploadKind } from "@/lib/evidence";
+import { EVIDENCE_MAX_BYTES, evidenceBlobKey, evidenceSlotFree, isPng, zStepId, zUploadKind } from "@/lib/evidence";
 
 const zRunId = z.uuid();
 const zHeaders = z.object({
@@ -52,10 +53,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
   const userId = device.userId;
   const result = await withUser(appDb(), userId, async (tx) => {
     const [run] = await tx.select({ status: runs.status, endedAt: runs.endedAt }).from(runs)
-      .where(and(eq(runs.id, id.data), eq(runs.userId, userId))).limit(1);
+      .where(and(eq(runs.id, id.data), eq(runs.userId, userId))).limit(1).for("update"); // serialises the slot check
     if (!run) return 404 as const;
     const lateReceipt = run.status === zRunStatus.enum.done && !!run.endedAt && Date.now() - run.endedAt.getTime() < DONE_GRACE_MS;
     if (isTerminal(run.status) && !lateReceipt) return 410 as const;
+    if (!(await evidenceSlotFree(tx, id.data, h.data.kind))) return 409 as const;
 
     const s3Key = evidenceBlobKey(userId, id.data);
     const store = blobStoreFromEnv();
@@ -74,6 +76,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
     }
   }).finally(() => body.fill(0));
   if (result === 404) return jsonNoStore({ error: "not_found" }, 404);
+  if (result === 409) return jsonNoStore({ error: "evidence_taken" }, 409);
   if (result === 410) return jsonNoStore({ error: "run_finished" }, 410);
   return jsonNoStore({ id: result }, 201);
 }
