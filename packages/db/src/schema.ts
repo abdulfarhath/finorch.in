@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint, boolean, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import type { HandoverKind } from "@orchesh/shared";
+import type { HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, evidenceKindEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
@@ -76,6 +76,51 @@ export interface RunLoopState {
   valuesUsed?: string[];
   /** Per step (run_steps.step_id): the explorer's intent text, the tokens it used and who did it. */
   stepInfo?: Record<string, { intent?: string; tokens?: number; by?: "ai" | "you" | "gate" }>;
+  /** The training loop's own durable state (engine/training.ts). */
+  training?: TrainingLoopState;
+}
+
+/** Durable state of a training run (FX5.2): survives a server restart and a service-worker restart. Never a value. */
+export interface TrainingLoopState {
+  /** Saved steps (v3 recipe step format, TRAINING_LOOP §3), appended at once after each working act. */
+  steps: RecipeStep[];
+  /** Hosts the run opened (start URL, OPEN acts): the recipe's domains. */
+  domains: string[];
+  startUrl?: string;
+  /** Guide text (hints for the explorer, PII-scanned before it got here). */
+  guide?: string;
+  phase: "explore" | "ask" | "stuck" | "gate" | "rule" | "review" | "finishing" | "done";
+  /** Failed tries on the current step (R7: max 3). */
+  tries: number;
+  lastError?: string;
+  /** Acts sent so far (max 60). */
+  acts: number;
+  /** Next saved step number (s01, s02, ...). */
+  nextNo: number;
+  /** Act sent, no result + snapshot yet. Names only. */
+  inFlight?: {
+    id: string; op: string; reason: string; targetId?: number; value?: string; option?: string; file?: string; url?: string;
+    beforeSig?: string; epoch?: number;
+  };
+  /** ASK: value / file names the run waits for. */
+  ask?: string[];
+  /** Human step open (stuck frame sent). */
+  stuck?: { intent: string; stepId: string; tries: number };
+  /** A manual step received; saved when the snapshot after it arrives. */
+  manual?: {
+    op: "CLICK" | "TYPE" | "SELECT" | "UPLOAD"; role: string; label: string[]; value?: string; option?: string; file?: string;
+    pageSig: string; targetLeft?: boolean;
+  };
+  /** Gate open: kind, page it opened on, the saved step id it becomes. */
+  gate?: { kind: string; sig: string; stepId: string };
+  /** pause / take_over from the side panel. */
+  held?: "pause" | "take_over";
+  /** phase "rule": the host that needs a confirmed site rule before OPEN. */
+  rule?: string;
+  /** phase "finishing": a note for the save_subagent card (step limit, tidy failed). */
+  note?: string;
+  /** Officer hint from the chat (placement). */
+  agentId?: string;
 }
 
 /** One real change replay met (FX6.1, F-12): code-made, labels and gate kinds only, never a value. */

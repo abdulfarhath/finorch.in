@@ -7,7 +7,7 @@
 import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { zRunStatus, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
-import { gateEvents, runSteps, runs, skills, subagents, workSessions } from "./schema.ts";
+import { gateEvents, runSteps, runs, skills, subagents, workSessions, type RunLoopState, type TrainingLoopState } from "./schema.ts";
 
 const S = zRunStatus.enum;
 
@@ -65,10 +65,11 @@ export async function latestSignedSkill(tx: Tx, subagentId: string) {
  */
 export async function createRun(
   tx: Tx,
-  r: { userId: string; sessionId: string; mode: RunMode; subagentId?: string | null; goal?: string | null },
+  r: { userId: string; sessionId: string; mode: RunMode; subagentId?: string | null; goal?: string | null; loopState?: RunLoopState },
 ) {
   const skill = r.subagentId ? await latestSignedSkill(tx, r.subagentId) : null;
-  if (!skill && r.mode !== "training") throw new RunError("conflict", "Only a training run starts without a saved soldier.");
+  // demo ("i will show you", F-03 b) records a new task too: no skill yet, like training.
+  if (!skill && r.mode !== "training" && r.mode !== "demo") throw new RunError("conflict", "Only a training or demo run starts without a saved soldier.");
   // Lock the session row, so two starts cannot both pass the check below.
   const [s] = await tx.select({ id: workSessions.id }).from(workSessions).where(eq(workSessions.id, r.sessionId)).for("update");
   if (!s) throw new RunError("not_found", "Session not found.");
@@ -77,6 +78,7 @@ export async function createRun(
   if (active) throw new RunError("conflict", "This session already has a run in progress. Finish or stop it first.");
   const [run] = await tx.insert(runs).values({
     userId: r.userId, sessionId: r.sessionId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
+    ...(r.loopState ? { loopState: r.loopState } : {}),
   }).returning();
   return run!;
 }
@@ -187,4 +189,42 @@ export async function runDetail(tx: Tx, runId: string) {
     .orderBy(sql`${runSteps.position} asc nulls last`, asc(runSteps.createdAt));
   const gates = await tx.select().from(gateEvents).where(eq(gateEvents.runId, runId)).orderBy(asc(gateEvents.openedAt));
   return { run, steps, gates };
+}
+
+// ── Training loop state (FX5.2, TRAINING_LOOP §2): lives in runs.loop_state, survives restarts ──────────────
+
+/** A fresh training state for a new run. */
+export const newTrainingState = (t: { startUrl?: string; guide?: string; agentId?: string; domains?: string[] }): TrainingLoopState => ({
+  steps: [], domains: t.domains ?? [], startUrl: t.startUrl, guide: t.guide, agentId: t.agentId,
+  phase: "explore", tries: 0, acts: 0, nextNo: 1,
+});
+
+/** The run row (locked FOR UPDATE) and its training state. RunError when the run is not a training run. */
+export async function lockTraining(tx: Tx, runId: string) {
+  const run = await lockRun(tx, runId);
+  const tr = run.loopState.training;
+  if (run.mode !== "training" || !tr) throw new RunError("conflict", "This is not a training run.");
+  return { run, ls: run.loopState, tr };
+}
+
+/**
+ * Read-modify-write of a training run's loop state under the run row lock: `fn` changes `tr` (and may set run page
+ * keys on `ls`) in place. Call inside the tx that writes the step row, so a step and its state commit together.
+ */
+export async function updateTraining<T>(
+  tx: Tx, runId: string,
+  fn: (tr: TrainingLoopState, ls: RunLoopState, run: typeof runs.$inferSelect) => T | Promise<T>,
+): Promise<T> {
+  const { run, ls, tr } = await lockTraining(tx, runId);
+  const out = await fn(tr, ls, run);
+  await tx.update(runs).set({ loopState: { ...ls, training: tr } }).where(eq(runs.id, runId));
+  return out;
+}
+
+/** recordStep plus the saved skill step it became (run_steps.saved_step_id). Idempotent on (run_id, step_id). */
+export async function recordSavedStep(tx: Tx, runId: string, stepId: string, s: StepRecord & { savedStepId: string | null }) {
+  const { savedStepId, ...row } = s;
+  const out = await recordStep(tx, runId, stepId, row);
+  await tx.update(runSteps).set({ savedStepId }).where(and(eq(runSteps.runId, runId), eq(runSteps.stepId, stepId)));
+  return out;
 }

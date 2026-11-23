@@ -1,0 +1,921 @@
+/**
+ * FX5.2 Training loop (plan/TRAINING_LOOP.md §2, F-02): the AI DOES the task in the user's tab, one act at a time,
+ * and every act that works is saved at once as a skill step. Code owns the loop (R7):
+ *
+ *   snapshot -> gate detector -> explorer (one act) -> validate -> do -> result + snapshot -> expect check
+ *     ok   -> save step (FX5.4) -> progress -> next
+ *     fail -> retry with last_error (max 3) -> human step (FX5.5)
+ *     ASK  -> missing_data card, run waits, valuesProvided() resumes
+ *     GATE -> your_turn, run waiting_human, AI off until continue (FX7.1), gate step saved
+ *     DONE -> verify the page -> tidy -> draft skill -> save_subagent card (FX5.6)
+ *
+ * State: everything a restart must not lose is in `runs.loop_state.training` (TrainingLoopState), written in the same
+ * transaction as the step row it goes with. The socket-bound part (last snapshot, reply timer) lives here in memory;
+ * after a server or service-worker restart the extension reconnects, onOpen re-reads the state and goes on from the
+ * last saved step (an act that was in flight is never assumed done: the AI is told and looks at the page again).
+ *
+ * Frames arrive through the gateway (zClientFrame checked) and are handled one at a time per run (a promise chain).
+ * Every DB access runs under RLS as the run's owner (withUser). PRIVACY (R2, R3): the AI gets names, labels and
+ * value-blind snapshots; the one value of a TYPE / SELECT is read at send time (readValueForTyping), put in the `do`
+ * frame's `value` extra once, and dropped; it is never logged, stored in a step or sent to the AI. Gates are never
+ * automated (R4): a gate control or a gate page always goes to the user.
+ */
+import { AiError } from "@orchesh/ai-proxy";
+import {
+  and, closeGate, eq, gateEvents, isNull, isTerminal, openGate, recordSavedStep, runs, transition, updateTraining, withUser,
+  type RunLoopState, type TrainingLoopState, type Tx,
+} from "@orchesh/db";
+import {
+  labelOfName, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
+  type RecipeStep,
+} from "@orchesh/shared";
+import { scanGates, type Snapshot } from "@orchesh/snapshot";
+import { appDb, dbFor } from "../db";
+import { govAutomationOn, isGovHost } from "../gov";
+import { controlRun, onRunStatus, runStatusChanged } from "../runs";
+import { autoCheckSite } from "../site-check";
+import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
+import { appendRunCard, errorCard } from "./card-port";
+import { allowedHosts, explore, tidy } from "./explorer";
+import type { ExploreAct } from "./explore-schema";
+import { writeDraft } from "./finish";
+import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
+import { addAskedValue, sessionFileNames, sessionValueNames, valueToType } from "./session-port";
+import {
+  actionStep, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
+} from "./step-saver";
+import { VALUE_TTL_MS } from "./swapin";
+
+const S = zRunStatus.enum;
+/** TRAINING_LOOP §2. */
+export const MAX_ACTS = 60;
+const MAX_TRIES = 3;
+/** One `do` reply (result + snapshot) must arrive within this, else the act counts as lost. */
+const REPLY_MS = 45_000;
+const NO_PAGE_RETRY_MS = 3_000;
+
+interface Live {
+  runId: string;
+  userId: string;
+  sessionId: string;
+  goal: string;
+  snap?: Snapshot;
+  epoch?: number;
+  /** Snapshot the in-flight act was resolved on (the expect check's `before`). */
+  before?: Snapshot;
+  /** Result of the in-flight act, waiting for its snapshot. */
+  result?: { ok: boolean; failure?: string; check?: Check };
+  timer?: ReturnType<typeof setTimeout>;
+  /** `do` frames sent on this socket and not answered yet, in order: results come back in the same order. */
+  sent: ("wait" | "act")[];
+  chain: Promise<void>;
+}
+
+const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
+const lives = (g.orcheshTraining ??= new Map());
+
+const db = <T>(l: { userId: string }, fn: (t: Tx) => Promise<T>) => withUser(appDb(), l.userId, fn);
+const logErr = (what: string, runId: string, e: unknown) =>
+  console.error(`training: ${what} failed for run ${runId}:`, e instanceof Error ? e.name : "error"); // never a value or frame
+
+/** Runs `fn` after everything queued for the run (frames are handled one at a time, in order). */
+function enqueue(l: Live, what: string, fn: () => Promise<void>) {
+  l.chain = l.chain.then(fn).catch((e: unknown) => logErr(what, l.runId, e));
+  return l.chain;
+}
+
+const govFillOn = () => govAutomationOn() || process.env.ORCHESH_GOV_AUTOMATION === "fill";
+
+/** Bare host of an http(s) URL the extension may open (CONTRACT §5.1 OPEN checks), else null. */
+export function openHost(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.username || u.password) return null;
+    const host = u.hostname.toLowerCase();
+    if (u.protocol === "https:" || (u.protocol === "http:" && host === "localhost")) return host;
+  } catch { /* not a URL */ }
+  return null;
+}
+
+// ── Reading the run ────────────────────────────────────────────────────────
+
+async function load(runId: string): Promise<Live | null> {
+  // The gateway authenticated the socket for this run; its owner is looked up once on the jobs pool (A-36 pattern),
+  // everything after runs under RLS as that owner.
+  const [owner] = await dbFor("JOBS_DATABASE_URL").select({ userId: runs.userId }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (!owner) return null;
+  const run = await withUser(appDb(), owner.userId, async (t) =>
+    (await t.select({ status: runs.status, mode: runs.mode, goal: runs.goal, sessionId: runs.sessionId, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)))[0]);
+  if (!run || run.mode !== "training" || isTerminal(run.status) || !run.ls.training) return null;
+  return { runId, userId: owner.userId, sessionId: run.sessionId, goal: run.goal ?? "", sent: [], chain: Promise.resolve() };
+}
+
+async function current(l: Live) {
+  return db(l, async (t) => {
+    const [r] = await t.select({ status: runs.status, ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId));
+    const [open] = await t.select({ kind: gateEvents.kind }).from(gateEvents)
+      .where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
+    return r?.ls.training ? { status: r.status, ls: r.ls, tr: r.ls.training, openGate: open?.kind ?? null } : null;
+  });
+}
+
+/** Moves the run to `to` when it is not there yet and the move is legal; tells the listeners after commit. */
+async function moveTo(l: Live, t: Tx, to: (typeof S)[keyof typeof S]) {
+  const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId));
+  if (!r || r.status === to || isTerminal(r.status)) return;
+  if (r.status === S.queued && to !== S.running) await transition(t, l.runId, S.running);
+  await transition(t, l.runId, to);
+}
+
+const notify = (l: Live) => db(l, async (t) => (await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)))[0]?.status)
+  .then((s) => { if (s && s !== S.running) runStatusChanged(l.runId, s); });
+
+// ── Frames to the extension ────────────────────────────────────────────────
+
+type ProgressStep = { intent: string; state: "working" | "saved" | "done" | "failed" | "next_gate" | "you"; method?: "ai" | "human" };
+
+/** Side panel text for a run that waits for values in the chat (no gate frame: the tab is not the user's turn). */
+export const WAITING_FOR_DATA = "waiting for data in the chat";
+
+/** `progress` (CONTRACT §4.1, X8): saved count and the last steps; `waiting` = a last row for the current hold. */
+export function progressFrame(saved: RecipeStep[], current?: ProgressStep) {
+  const steps: ProgressStep[] = saved.slice(-11).map((s) => ({
+    intent: (s.intent || "step").slice(0, 120),
+    state: s.by === "you" ? "you" : "saved",
+    method: s.by === "ai" ? "ai" : "human",
+  }));
+  if (current) steps.push({ ...current, intent: current.intent.slice(0, 120) || "working" });
+  return { t: "progress" as const, saved: Math.min(1000, saved.length), steps: steps.slice(-12) };
+}
+
+function sendProgress(l: Live, tr: TrainingLoopState) {
+  const current: ProgressStep | undefined = tr.inFlight ? { intent: tr.inFlight.reason, state: "working", method: "ai" }
+    : tr.phase === "ask" ? { intent: WAITING_FOR_DATA, state: "next_gate" }
+    : undefined;
+  sendToRun(l.runId, progressFrame(tr.steps, current));
+}
+
+/** `do` WAIT 0: the extension answers with result + a fresh snapshot (no act runs). */
+function askSnapshot(l: Live, waitMs = 0) {
+  if (sendToRun(l.runId, { t: "do", act: { op: "WAIT", reason: "snapshot" }, value_ttl_ms: VALUE_TTL_MS }, { wait_ms: waitMs })) l.sent.push("wait");
+}
+
+// ── Cards ──────────────────────────────────────────────────────────────────
+
+const CHECKPOINT: Record<string, string> = { AADHAAR: "AADHAAR_OTP", GSK: "GSK_VISIT" };
+const checkpointOf = (k: string) =>
+  (["LOGIN", "CAPTCHA", "OTP", "DSC", "EVC", "PAYMENT", "SUBMIT"].includes(k) ? k : CHECKPOINT[k] ?? "OTHER");
+
+const yourTurnCard = (runId: string, stepNo: number, kind: string, instructions: string[]) =>
+  ({ t: "your_turn" as const, v: 1, data: { runId, stepNo, kind: checkpointOf(kind), instructions: instructions.map((i) => i.slice(0, 120)).slice(0, 6) } });
+
+/** missing_data item type from a name (`file.x` -> file; validator word -> its type; else text). */
+function missingType(name: string): string {
+  if (name.startsWith("file.")) return "file";
+  const last = name.split(/[._]/).pop() ?? "";
+  const map: Record<string, string> = { pan: "pan", gstin: "gstin", ifsc: "ifsc", tan: "tan", cin: "cin", din: "din", pin: "pincode", pincode: "pincode", email: "email", mobile: "phone", phone: "phone", date: "date", dob: "date" };
+  return map[last] ?? "text";
+}
+
+const plain = (intent: string) => `"${intent.slice(0, 80)}"`;
+
+// ── The explore turn ───────────────────────────────────────────────────────
+
+/** The next thing to do for the run, after a fresh snapshot (or after a state change that may let it go on). */
+async function advance(l: Live): Promise<void> {
+  for (let guard = 0; guard < MAX_TRIES + 2; guard++) {
+    const cur = await current(l);
+    if (!cur || isTerminal(cur.status)) return;
+    const { tr, status } = cur;
+    if (tr.phase !== "explore" || tr.held || tr.inFlight || cur.openGate) return;
+    if (status === S.paused || status === S.ready_to_submit) return;
+    const snap = l.snap;
+    if (!snap) return askSnapshot(l);
+
+    if (tr.acts >= MAX_ACTS) return finish(l, `Training stopped at the ${MAX_ACTS} step limit before the goal was reached.`);
+
+    // Gate detector on every fresh snapshot (R4). A captcha-only page with ordinary fields is filled first.
+    const scan = scanGates(snap);
+    if (scan.gates.length && !scan.fillFirst) return openTrainingGate(l, scan.gates[0]!.kind, { announce: true });
+
+    if (tr.tries >= MAX_TRIES) return humanStep(l, tr.lastError ? lastIntent(tr) : "the next step");
+
+    // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
+    const res = await db(l, async (t) => {
+      try {
+        return await explore(t, {
+          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: tr.guide,
+          done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap,
+          note: tr.domains.length ? undefined : "The site of the current tab is not known: start with OPEN on an allowed site.",
+        });
+      } catch (e) {
+        if (e instanceof AiError) return e;
+        throw e;
+      }
+    });
+    if (res instanceof AiError) {
+      if (res.code === "cap_run" || res.code === "cap_month") {
+        return pauseWith(l, res.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED");
+      }
+      if (res.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then resume the training run.", "KEY_FAILED");
+      if (res.code === "pii_blocked") return humanStep(l, "the next step (the page looked like it held personal data, so the AI did not see it)");
+      await failTry(l, `The AI answer could not be used (${res.code}).`);
+      continue;
+    }
+    const decided = await decide(l, snap, res.act);
+    if (decided === "again") continue;
+    return;
+  }
+}
+
+const lastIntent = (tr: TrainingLoopState) => (tr.lastError?.match(/^"([^"]+)"/)?.[1] ?? "the next step");
+
+async function failTry(l: Live, why: string) {
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+    tr.tries += 1;
+    tr.lastError = why.slice(0, 300);
+  }));
+}
+
+/**
+ * Validates one explorer act and acts on it (TRAINING_LOOP §2 validate): op known (zod), target id in the snapshot,
+ * value name known in the session (else ASK), OPEN only to a site with a confirmed allow rule (new site -> rule flow).
+ * "again" = a failed try was counted; the caller asks the explorer once more.
+ */
+async function decide(l: Live, snap: Snapshot, act: ExploreAct): Promise<"again" | "done"> {
+  const intent = act.reason.trim() || act.op.toLowerCase();
+  switch (act.op) {
+    case "DONE": {
+      const cur = await current(l);
+      const errors = snap.els.filter((e) => e.role === "error").length;
+      if (!cur?.tr.steps.length) { await failTry(l, `"${intent}": DONE refused, no step was done yet.`); return "again"; }
+      if (errors) { await failTry(l, `"${intent}": DONE refused, the page shows ${errors} error(s).`); return "again"; }
+      const ref = snap.els.find((e) => (e.role === "text" || e.role === "heading") && e.label && /\b(arn|reference|acknowledg|order (id|no|number)|receipt)\b/i.test(e.label));
+      if (ref?.label) await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { ls.receiptRef = ref.label!.slice(0, 120); }));
+      await finish(l);
+      return "done";
+    }
+    case "STUCK":
+      await humanStep(l, intent);
+      return "done";
+    case "GATE":
+      await openTrainingGate(l, act.gate!, { announce: true, intent });
+      return "done";
+    case "ASK": {
+      const a = act.ask!;
+      const name = a.name.startsWith("file.") ? nameFrom("file", a.name) : nameFrom("session", a.name);
+      await askFor(l, [{ name, label: a.label || labelOfName(name) }], intent);
+      return "done";
+    }
+    case "OPEN":
+      return openStep(l, act, intent);
+    default:
+      break;
+  }
+
+  // CLICK / TYPE / SELECT / UPLOAD / SCROLL / WAIT
+  const cur = await current(l);
+  if (!cur) return "done";
+  if (!cur.tr.domains.length) { await failTry(l, `"${intent}": the site of this tab is not known. Start with OPEN on an allowed site.`); return "again"; }
+  const el = act.target_id !== undefined ? snap.els.find((e) => e.id === act.target_id) : undefined;
+  if (act.target_id !== undefined && !el) { await failTry(l, `"${intent}": element ${act.target_id} is not on this page.`); return "again"; }
+  if (el) {
+    const kind = scanGates(snap).controls.get(el.id) ?? (el.secret ? "LOGIN" : undefined);
+    if (kind) { await openTrainingGate(l, kind, { announce: true, intent }); return "done"; } // R4: never act on a gate control
+  }
+  let file: string | undefined;
+  if (act.op === "TYPE" || (act.op === "SELECT" && act.value)) {
+    const name = nameFrom("session", act.value!);
+    const known = (await db(l, (t) => sessionValueNames(t, l.sessionId))).find((v) => v.name === name);
+    // A value the session does not have is an ASK, never a block (CARRY_OVER §3).
+    if (!known?.filled) { await askFor(l, [{ name, label: known?.label ?? el?.label ?? labelOfName(name) }], intent); return "done"; }
+    act = { ...act, value: name };
+  }
+  if (act.op === "UPLOAD") {
+    file = nameFrom("file", act.file!);
+    const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
+    if (!files.some((f) => f.name === file)) { await askFor(l, [{ name: file, label: el?.label ?? labelOfName(file) }], intent); return "done"; }
+  }
+  return send(l, snap, { ...act, ...(file ? { file } : {}) }, intent);
+}
+
+async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"again" | "done"> {
+  const host = openHost(act.url ?? "");
+  if (!host) { await failTry(l, `"${intent}": ${String(act.url).slice(0, 80)} is not an https address Orchesh may open.`); return "again"; }
+  if (isGovHost(host) && !govFillOn()) {
+    await pauseWith(l, `Step ${plain(intent)}: ${host} is a government portal and automation is off. Use prepare mode for this task.`, "RULE_STOP");
+    return "done";
+  }
+  const allowed = await db(l, (t) => allowedHosts(t));
+  if (!allowed.includes(host)) { await ruleFlow(l, host, intent); return "done"; }
+  return send(l, l.snap, act, intent);
+}
+
+/**
+ * Sends one act. The act is written as in flight (durable) in the same tx that checks the run is running with no gate
+ * open (R4); the value (TYPE / SELECT by name) is read there too and leaves once in the `do` frame's `value` extra.
+ */
+async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string): Promise<"again" | "done"> {
+  const clean = zRunAct.safeParse({
+    op: act.op, reason: intent.slice(0, 120),
+    ...(act.target_id !== undefined ? { target_id: act.target_id } : {}),
+    ...(act.value !== undefined ? { value: act.value } : {}),
+    ...(act.option !== undefined && act.value === undefined ? { option: act.option } : {}),
+    ...(act.file !== undefined ? { file: act.file } : {}),
+    ...(act.url !== undefined ? { url: act.url } : {}),
+  });
+  if (!clean.success) { await failTry(l, `"${intent}": the action was not complete (${clean.error.issues[0]?.message ?? "invalid"}).`); return "again"; }
+  const a = clean.data;
+  const extra: Record<string, unknown> = {};
+  const sent = await db(l, async (t) => {
+    const [run] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)).for("update");
+    const [open] = await t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
+    if (!run || open || !(run.status === S.running || run.status === S.queued)) return false;
+    if (run.status === S.queued) await transition(t, l.runId, S.running);
+    if (a.op === "TYPE" || (a.op === "SELECT" && a.value)) {
+      const v = await valueToType(t, l.sessionId, a.value!);
+      if (v === null) return "missing" as const;
+      extra.value = v; // PRIVACY: in memory until the frame leaves, then dropped
+    }
+    return updateTraining(t, l.runId, (tr, ls) => {
+      const id = `a${tr.acts + 1}`;
+      tr.acts += 1;
+      tr.inFlight = {
+        id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch,
+        ...(a.target_id !== undefined ? { targetId: a.target_id } : {}), ...(a.value ? { value: a.value } : {}),
+        ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
+      };
+      if (a.value) ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), a.value])].slice(0, 200);
+      ls.stepsExpected = Math.max(ls.stepsExpected ?? 0, tr.steps.length + 3);
+      extra.step_id = stepIdOf(tr.nextNo);
+      return true;
+    });
+  });
+  if (sent === "missing") { await askFor(l, [{ name: a.value!, label: labelOfName(a.value!) }], intent); return "done"; }
+  if (!sent) return "done";
+  if (a.target_id !== undefined && l.epoch !== undefined) extra.epoch = l.epoch;
+  if (a.op === "WAIT") extra.wait_ms = 1000;
+  l.before = snap;
+  l.result = undefined;
+  const ok = sendToRun(l.runId, { t: "do", act: a, value_ttl_ms: VALUE_TTL_MS }, extra);
+  extra.value = undefined; // B4.4: the value leaves once
+  if (ok) l.sent.push("act");
+  if (!ok) {
+    // No socket: nothing left this process. The reconnect (onOpen) clears the in-flight act and looks again.
+    return "done";
+  }
+  const cur = await current(l);
+  if (cur) sendProgress(l, cur.tr);
+  const id = cur?.tr.inFlight?.id;
+  clearTimeout(l.timer);
+  l.timer = setTimeout(() => void enqueue(l, "reply timeout", () => lostReply(l, id)), REPLY_MS);
+  return "done";
+}
+
+/** No reply in REPLY_MS: the act may have run. Never assumed done; the socket is re-synced (4001 -> reconnect). */
+async function lostReply(l: Live, id: string | undefined) {
+  const cur = await current(l);
+  if (!cur?.tr.inFlight || cur.tr.inFlight.id !== id) return;
+  await clearInFlight(l, `"${cur.tr.inFlight.reason}": no answer from the page. It may have run: look at the page before acting again.`, true);
+  l.sent = [];
+  closeRun(l.runId, CLOSE.badJwt); // shortcut: a lost reply re-syncs by closing the socket (the extension reconnects) — upgrade: echo a do id in result frames
+}
+
+async function clearInFlight(l: Live, why: string | undefined, countTry: boolean) {
+  clearTimeout(l.timer);
+  l.result = undefined;
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+    tr.inFlight = undefined;
+    if (why) tr.lastError = why.slice(0, 300);
+    if (countTry) tr.tries += 1;
+  }));
+}
+
+// ── Results and the step saver (FX5.4) ─────────────────────────────────────
+
+async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>) {
+  if (l.sent.shift() === "wait") return; // the reply to a snapshot WAIT (its snapshot is a plain fresh one)
+  const cur = await current(l);
+  const inf = cur?.tr.inFlight;
+  if (!cur || !inf) return; // the reply to a snapshot WAIT
+  const failure = msg.ok ? undefined : (zExecFailure.safeParse(msg.failure).data ?? "exec_error");
+  const check = msg.check ? zCheck.safeParse(msg.check).data : undefined;
+  l.result = { ok: msg.ok, failure, check };
+  if (!failure || !NO_SNAPSHOT.has(failure)) return; // the snapshot follows
+  // No snapshot follows (CONTRACT §5.3): decide now.
+  if (failure === "gate") return clearInFlight(l, undefined, false); // the act did not run; the `gate` frame opens the gate
+  if (failure === "paused" || failure === "taken_over" || failure === "human_step") return clearInFlight(l, undefined, false);
+  if (failure === "open_not_allowed") {
+    await clearInFlight(l, undefined, false);
+    const host = openHost(inf.url ?? "");
+    return host ? ruleFlow(l, host, inf.reason) : undefined;
+  }
+  if (failure === "open_not_granted") {
+    await clearInFlight(l, undefined, false);
+    return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the Orchesh side panel, then resume.`, "RULE_STOP");
+  }
+  await clearInFlight(l, `"${inf.reason}" did not work: ${failure.replace(/_/g, " ")}.`, true);
+  setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
+}
+
+/** The snapshot after the in-flight act: expect check, then save the step or count a failed try. */
+async function settleAct(l: Live, after: Snapshot) {
+  clearTimeout(l.timer);
+  const r = l.result;
+  l.result = undefined;
+  const before = l.before;
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, async (tr, ls) => {
+      const inf = tr.inFlight;
+      if (!inf) return;
+      tr.inFlight = undefined;
+      const verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure) : { pass: false, why: "no result came back" };
+      if (!verdict.pass) {
+        tr.tries += 1;
+        tr.lastError = `"${inf.reason}" did not work: ${verdict.why}.`.slice(0, 300);
+        return;
+      }
+      tr.tries = 0;
+      tr.lastError = undefined;
+      if (inf.op === "OPEN") {
+        const host = openHost(inf.url ?? "");
+        if (host && !tr.domains.includes(host)) tr.domains.push(host);
+        tr.startUrl ??= inf.url;
+        ls.site ??= host ?? undefined;
+        return;
+      }
+      if (inf.op !== "CLICK" && inf.op !== "TYPE" && inf.op !== "SELECT" && inf.op !== "UPLOAD") return; // SCROLL / WAIT: not saved
+      const el = before?.els.find((e) => e.id === inf.targetId);
+      const id = stepIdOf(tr.nextNo);
+      const step = actionStep({
+        id, intent: inf.reason, page: inf.beforeSig ?? before?.page_sig ?? after.page_sig, role: el?.role ?? "button",
+        labels: labelsOf(before, el ?? (inf.targetId !== undefined ? { id: inf.targetId, role: "button" } : undefined)),
+        op: inf.op, value: inf.value, option: inf.option, file: inf.file,
+        expect: expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
+      });
+      await saveStep(t, l, tr, ls, step, "ai");
+    });
+  });
+}
+
+/**
+ * Appends one saved step AT ONCE (idempotent: the step id is taken from `nextNo` under the run row lock, and the
+ * run_steps row is an upsert on (run_id, step_id), so a retried frame never saves a step twice).
+ */
+async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState, step: RecipeStep, by: "ai" | "you" | "gate") {
+  if (tr.steps.some((s) => s.id === step.id)) return;
+  tr.steps.push(step);
+  tr.nextNo += 1;
+  ls.stepInfo = { ...(ls.stepInfo ?? {}), [step.id]: { intent: step.intent, by } };
+  ls.stepsExpected = Math.max(ls.stepsExpected ?? 0, tr.steps.length + 2);
+  if (step.value) ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), step.value])].slice(0, 200);
+  await recordSavedStep(t, l.runId, step.id, {
+    pageSig: step.page, method: by === "ai" ? "ai" : "human", ok: true, failureClass: null, ms: 0, aiTurns: 0,
+    position: tr.steps.length - 1, savedStepId: step.id,
+  });
+}
+
+// ── ASK (missing_data) ─────────────────────────────────────────────────────
+
+async function askFor(l: Live, items: { name: string; label: string }[], intent: string) {
+  await db(l, async (t) => {
+    for (const it of items) if (it.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: it.name, label: it.label });
+    await updateTraining(t, l.runId, (tr, ls) => {
+      tr.phase = "ask";
+      tr.ask = items.map((i) => i.name);
+      tr.lastError = undefined;
+      ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), ...items.filter((i) => i.name.startsWith("session.")).map((i) => i.name)])].slice(0, 200);
+    });
+    await moveTo(l, t, S.waiting_human);
+    await appendRunCard(t, l.userId, l.sessionId, {
+      t: "missing_data", v: 1,
+      data: { runId: l.runId, items: items.map((i) => ({ key: i.name, label: `${i.label} (for ${intent})`.slice(0, 120), type: missingType(i.name) })) },
+    });
+  });
+  await notify(l);
+  const cur = await current(l);
+  if (cur) sendProgress(l, cur.tr); // side panel: "waiting for data in the chat" (no frame of its own, CONTRACT §8 c)
+}
+
+// ── Gates (FX7.1, TRAINING_LOOP §4) ────────────────────────────────────────
+
+/**
+ * Opens a gate: the run waits for the user (waiting_human), the AI is off (advance() returns while a gate row is open),
+ * a your_turn card goes to the chat. A SUBMIT gate is preceded by field review (ready_to_submit, F-09) when the run
+ * typed values. `announce`: the server found it (explorer GATE, a gate control, the detector) and tells the extension.
+ */
+async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: boolean; intent?: string; reviewed?: boolean }) {
+  await clearInFlight(l, undefined, false);
+  if (!isStepGate(kind)) return humanStep(l, o.intent ?? "the next step"); // BLOCKED / MISSING_DATA / PORTAL_DOWN: not a gate
+  const snap = l.snap;
+  let review = false;
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, (tr, ls) => {
+      tr.stuck = undefined;
+      tr.manual = undefined;
+      tr.gate = { kind, sig: snap?.page_sig ?? tr.gate?.sig ?? "", stepId: stepIdOf(tr.nextNo) };
+      review = kind === "SUBMIT" && !o.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0;
+      tr.phase = review ? "review" : "gate";
+    });
+    const cur = (await t.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)))[0]!.ls;
+    const stepNo = (cur.training?.steps.length ?? 0) + 1;
+    if (review) {
+      await moveTo(l, t, S.ready_to_submit);
+      const names = (cur.valuesUsed ?? []).slice(0, 60);
+      const labels = new Map((await sessionValueNames(t, l.sessionId)).map((v) => [v.name, v.label]));
+      await appendRunCard(t, l.userId, l.sessionId, {
+        t: "field_review", v: 1,
+        data: { runId: l.runId, section: "Before you submit", fields: names.map((n) => ({ key: n, label: (labels.get(n) ?? labelOfName(n)).slice(0, 120) })) },
+      });
+      return;
+    }
+    await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null });
+    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, stepNo, kind, [
+      `Your turn in the site tab: ${kind.toLowerCase().replace(/_/g, " ")}.`,
+      "Orchesh does not see or type this step.",
+      'Then press "i entered it, continue" in the side panel.',
+    ]));
+  });
+  await notify(l);
+  if (!review && o.announce) {
+    sendToRun(l.runId, { t: "gate", gate: kind });
+    sendToRun(l.runId, { t: "focus_tab" });
+  }
+}
+
+/** Field review confirmed (the run page resumes the run): open the SUBMIT gate that waited for it. */
+async function afterReview(l: Live) {
+  const cur = await current(l);
+  if (!cur || cur.tr.phase !== "review" || !cur.tr.gate) return;
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.phase = "gate"; }));
+  await openTrainingGate(l, cur.tr.gate.kind as GateKind, { announce: true, reviewed: true });
+}
+
+async function onGateFrame(l: Live, kind: HandoverKind) {
+  const cur = await current(l);
+  if (!cur || isTerminal(cur.status)) return;
+  if (cur.openGate === kind && cur.tr.phase === "gate") return; // re-sent after a reconnect
+  if (cur.tr.phase === "review") return; // field review first; resume opens the gate
+  await openTrainingGate(l, kind, { announce: false });
+}
+
+async function onContinue(l: Live) {
+  const cur = await current(l);
+  if (!cur || cur.tr.phase !== "gate") return;
+  await db(l, (t) => closeGate(t, l.runId));
+  // The extension sends a fresh snapshot next: gateChecked() checks the page and saves the gate step.
+}
+
+/** The snapshot after continue: still a gate (or a new one) -> gate again; else save the gate step and go on. */
+async function gateChecked(l: Live, snap: Snapshot) {
+  const cur = await current(l);
+  if (!cur?.tr.gate || cur.openGate) return;
+  const g0 = cur.tr.gate;
+  const scan = scanGates(snap);
+  const still = scan.gates.length && !scan.fillFirst ? scan.gates[0]!.kind : undefined;
+  if (still && snap.page_sig === g0.sig) return openTrainingGate(l, still, { announce: false });
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, async (tr, ls) => {
+      if (isStepGate(g0.kind)) await saveStep(t, l, tr, ls, gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), "gate");
+      tr.gate = undefined;
+      tr.phase = "explore";
+      tr.tries = 0;
+      tr.lastError = undefined;
+    });
+    await moveTo(l, t, S.running);
+  });
+  const now = await current(l);
+  if (now) sendProgress(l, now.tr);
+  if (still) return openTrainingGate(l, still, { announce: false }); // OTP after login: a new gate on a new page
+  return advance(l);
+}
+
+// ── Human step (FX5.5, TRAINING_LOOP §5) ───────────────────────────────────
+
+async function humanStep(l: Live, intent: string) {
+  await clearInFlight(l, undefined, false);
+  const text = intent.slice(0, 120) || "the next step";
+  let tries = 0;
+  let stepId = "";
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, (tr) => {
+      tries = tr.tries;
+      stepId = stepIdOf(tr.nextNo);
+      tr.phase = "stuck";
+      tr.stuck = { intent: text, stepId, tries };
+    });
+    await moveTo(l, t, S.waiting_human);
+    const cur = (await t.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)))[0]!.ls;
+    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, (cur.training?.steps.length ?? 0) + 1, "OTHER", [
+      `I could not do: ${text}.`,
+      "Do this one step yourself in the site tab. I will save it.",
+      'Then press "i did it, continue" in the side panel.',
+    ]));
+  });
+  await notify(l);
+  sendToRun(l.runId, { t: "stuck", intent: text, step_id: stepId, tries: Math.min(10, tries) });
+}
+
+/** `manual_step`: the user's one recorded action. Saved `by: "you"` when the snapshot after it arrives. */
+async function onManualStep(l: Live, step: ManualStep) {
+  const cur = await current(l);
+  if (!cur || cur.tr.phase !== "stuck") return; // a late outbox copy: already saved
+  const recorded = zSnapshot.safeParse(step.snapshot);
+  const on = recorded.success ? recorded.data : undefined;
+  const el = on?.els.find((e) => e.id === step.target_id) ?? { id: step.target_id, role: "button" as const };
+  const labels = labelsOf(on, el, step.target.label);
+  let value: string | undefined;
+  let file: string | undefined;
+  const ask: { name: string; label: string }[] = [];
+  if (step.op === "TYPE" || (step.op === "SELECT" && step.option === undefined)) {
+    if (step.value) value = nameFrom("session", step.value);
+    else {
+      // unmatched: the typed value is in no session value. Name it after the field and ask the user for it
+      // (missing_data); the step is saved with that name. It never blocks the run (CARRY_OVER §3).
+      value = nameFrom("session", labels[0] ?? "value");
+      ask.push({ name: value, label: labels[0] ?? labelOfName(value) });
+    }
+  }
+  if (step.op === "UPLOAD") {
+    const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
+    file = files.length === 1 ? files[0]!.name : nameFrom("file", labels[0] ?? "upload");
+    if (!files.some((f) => f.name === file)) ask.push({ name: file, label: labels[0] ?? "File" });
+  }
+  await db(l, async (t) => {
+    for (const a of ask) if (a.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: a.name, label: a.label });
+    await updateTraining(t, l.runId, (tr) => {
+      tr.manual = {
+        op: step.op, role: step.target.role || el.role, label: labels, pageSig: step.page_sig,
+        ...(value ? { value } : {}), ...(step.option !== undefined ? { option: step.option } : {}), ...(file ? { file } : {}),
+      };
+    });
+    if (ask.length) {
+      await appendRunCard(t, l.userId, l.sessionId, {
+        t: "missing_data", v: 1,
+        data: { runId: l.runId, items: ask.map((a) => ({ key: a.name, label: `${a.label}: what you entered, so I can type it next time`.slice(0, 120), type: missingType(a.name) })) },
+      });
+    }
+  });
+}
+
+/** The snapshot after a manual step: save it `by: "you"`, the AI goes on from this page. */
+async function manualChecked(l: Live, after: Snapshot) {
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, async (tr, ls) => {
+      const m = tr.manual;
+      if (!m) return;
+      const step = actionStep({
+        id: stepIdOf(tr.nextNo), intent: tr.stuck?.intent ?? `${m.op.toLowerCase()} ${m.label[0] ?? ""}`, page: m.pageSig, role: m.role,
+        labels: m.label.length ? m.label : [`${m.role} 1`], op: m.op, value: m.value, option: m.option, file: m.file,
+        expect: m.op === "CLICK" ? (after.page_sig !== m.pageSig ? { next_page: after.page_sig } : {}) : expectOf(m.op, m.pageSig, after, undefined),
+        by: "you",
+      });
+      await saveStep(t, l, tr, ls, step, "you");
+      tr.manual = undefined;
+      tr.stuck = undefined;
+      tr.phase = "explore";
+      tr.tries = 0;
+      tr.lastError = undefined;
+    });
+    await moveTo(l, t, S.running);
+  });
+  const cur = await current(l);
+  if (cur) sendProgress(l, cur.tr);
+}
+
+// ── Site rule (F-15) and pauses ────────────────────────────────────────────
+
+/** A new site: the run pauses; the app checks the site's terms itself (A-88) and shows rule_confirm. */
+async function ruleFlow(l: Live, host: string, intent: string) {
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, (tr) => { tr.phase = "rule"; tr.rule = host; });
+    await moveTo(l, t, S.paused);
+    await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId,
+      `Step ${plain(intent)}: ${host} has no confirmed site rule yet. Confirm the rule, then resume the run.`, "RULE_STOP"));
+  });
+  await notify(l);
+  // Own transaction: it may fetch the terms page and make one AI call; its rule_confirm card lands in the chat.
+  void db(l, (t) => autoCheckSite(t, { id: l.userId }, host)).catch((e: unknown) => logErr("site check", l.runId, e));
+}
+
+async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "UNKNOWN") {
+  await db(l, async (t) => {
+    await moveTo(l, t, S.paused);
+    await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, message, code, true));
+  });
+  await notify(l);
+}
+
+// ── Finish (FX5.6) ─────────────────────────────────────────────────────────
+
+async function finish(l: Live, note?: string) {
+  await clearInFlight(l, undefined, false);
+  const cur = await current(l);
+  if (!cur || isTerminal(cur.status)) return;
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.phase = "finishing"; if (note) tr.note = note; }));
+  const tr = cur.tr;
+  if (!tr.steps.length) {
+    await db(l, async (t) => {
+      await moveTo(l, t, S.running);
+      await transition(t, l.runId, S.failed);
+      await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, "Training ended before any step was saved, so there is no soldier to save.", "UNKNOWN", true));
+    });
+    return void runStatusChanged(l.runId, S.failed);
+  }
+  // Tidy (small model, forced tool). A failure keeps the untidied steps and says so on the card.
+  const tidied = await db(l, async (t) => {
+    try {
+      return await tidy(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, tr.steps.map((s) => ({
+        id: s.id, intent: s.intent, op: s.op, target: s.target, value: s.value, gate: s.gate ?? null, by: s.by,
+      })));
+    } catch (e) {
+      if (e instanceof AiError) return null;
+      throw e;
+    }
+  });
+  let steps = tr.steps;
+  const notes = [tr.note ?? note];
+  if (tidied) {
+    const by = new Map(tidied.steps.map((s) => [s.id, s]));
+    // Merge only focus / scroll noise: never a gate step, a step you did, or a step that types or uploads.
+    const drop = new Set(tidied.merge.filter((id) => {
+      const s = tr.steps.find((x) => x.id === id);
+      return s && !s.gate && s.by === "ai" && s.op === "CLICK";
+    }));
+    steps = tr.steps.filter((s) => !drop.has(s.id)).map((s) => {
+      const t = by.get(s.id);
+      if (!t) return s;
+      return { ...s, intent: (t.intent.trim() || s.intent).slice(0, 80), ...(s.gate ? {} : { idempotent: t.idempotent }) };
+    });
+    if (!steps.length) steps = tr.steps;
+  } else notes.push("The step names were not tidied (the tidy call failed).");
+  if (!tr.domains.length) {
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
+    return pauseWith(l, "Orchesh does not know which site this training ran on (no start page and no OPEN step). Stop it and train again with a start page.", "UNKNOWN");
+  }
+  try {
+    await db(l, async (t) => {
+      const labels = new Map((await sessionValueNames(t, l.sessionId)).map((v) => [v.name, v.label]));
+      await writeDraft(t, {
+        userId: l.userId, runId: l.runId, sessionId: l.sessionId, goal: l.goal, steps, domains: tr.domains,
+        agentId: tr.agentId, name: tidied?.name, keywords: tidied?.keywords, labels, note: notes.filter(Boolean).join(" "),
+      });
+    });
+  } catch (e) {
+    logErr("draft", l.runId, e);
+    await pauseWith(l, "The saved steps could not be turned into a soldier draft. Stop the run, or resume to try again.", "UNKNOWN");
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
+    return;
+  }
+  lives.delete(l.runId);
+  runStatusChanged(l.runId, S.done); // gateway closes the socket with 1000
+}
+
+// ── Controls (CONTRACT §8) ─────────────────────────────────────────────────
+
+async function onControl(l: Live, action: ControlAction) {
+  const who = { userId: l.userId, actor: "extension" };
+  if (action === "skip") {
+    const cur = await current(l);
+    if (!cur || cur.tr.phase !== "stuck") return;
+    const intent = cur.tr.stuck?.intent ?? "the step";
+    await db(l, async (t) => {
+      await updateTraining(t, l.runId, (tr) => {
+        tr.phase = "explore";
+        tr.stuck = undefined;
+        tr.manual = undefined;
+        tr.tries = 0;
+        tr.lastError = `The user skipped "${intent}". Do not try it again; go on with the next step.`;
+      });
+      await moveTo(l, t, S.running);
+    });
+    return; // the extension sends a snapshot after skip
+  }
+  try {
+    const run = await db(l, async (t) => {
+      if (action === "pause" || action === "take_over") {
+        await updateTraining(t, l.runId, (tr) => { tr.held = action === "pause" ? "pause" : "take_over"; });
+        return controlRun(t, who, l.runId, "pause");
+      }
+      if (action === "stop") return controlRun(t, who, l.runId, "stop");
+      // resume
+      const tr = await updateTraining(t, l.runId, (x) => { x.held = undefined; return x; });
+      const r = await controlRun(t, who, l.runId, "resume");
+      if ((tr.phase === "stuck" || tr.phase === "ask") && r.status === S.running) return transition(t, l.runId, S.waiting_human);
+      return r;
+    });
+    runStatusChanged(run.id, run.status);
+  } catch {
+    // late outbox frame on a finished run: nothing to do
+  }
+}
+
+/** The run became running again (resume from the app, values given, rule confirmed): go on. */
+async function onRunning(l: Live) {
+  const cur = await current(l);
+  if (!cur || isTerminal(cur.status)) return;
+  const tr = cur.tr;
+  if (tr.phase === "review") return afterReview(l);
+  if (tr.phase === "finishing") return finish(l);
+  if (tr.phase === "rule") {
+    const ok = tr.rule ? (await db(l, (t) => allowedHosts(t))).includes(tr.rule) : true;
+    await db(l, (t) => updateTraining(t, l.runId, (x) => {
+      x.phase = "explore";
+      x.rule = undefined;
+      if (!ok) x.lastError = `${tr.rule} still has no confirmed allow rule: do not OPEN it.`;
+    }));
+  }
+  if (tr.held) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.held = undefined; }));
+  l.snap = undefined; // look at the page again
+  askSnapshot(l);
+}
+
+// ── Gateway handler ────────────────────────────────────────────────────────
+
+async function onOpen(runId: string) {
+  const old = lives.get(runId);
+  if (old) { clearTimeout(old.timer); await old.chain; }
+  const l = await load(runId);
+  if (!l) return;
+  lives.set(runId, l);
+  await enqueue(l, "open", async () => {
+    const cur = await current(l);
+    if (!cur) return;
+    // An act sent before the socket dropped (or before a restart) may have run: never assumed done (CONTRACT §8 h).
+    if (cur.tr.inFlight) await clearInFlight(l, `"${cur.tr.inFlight.reason}": the connection dropped while it ran. Look at the page before acting again.`, false);
+    const now = (await current(l))!;
+    sendProgress(l, now.tr);
+    if (now.tr.phase === "stuck" && now.tr.stuck) {
+      sendToRun(runId, { t: "stuck", intent: now.tr.stuck.intent, step_id: now.tr.stuck.stepId, tries: Math.min(10, now.tr.stuck.tries) });
+      return;
+    }
+    if (now.openGate || now.tr.phase === "gate") return; // nothing while a gate is open; the extension re-sends it
+    if (now.tr.phase === "finishing") return finish(l);
+    if (now.tr.phase !== "explore" || now.tr.held || now.status === S.paused) return;
+    askSnapshot(l);
+  });
+}
+
+async function onSnapshot(l: Live, raw: Record<string, unknown>) {
+  const p = zSnapshotFrame.safeParse(raw);
+  if (!p.success) return;
+  l.snap = p.data.snapshot;
+  l.epoch = p.data.epoch;
+  const cur = await current(l);
+  if (!cur || isTerminal(cur.status)) return;
+  if (cur.tr.inFlight) {
+    if (l.result) await settleAct(l, p.data.snapshot);
+    else return; // a snapshot without the act's result: wait for it (or the timeout)
+  } else if (cur.tr.manual) await manualChecked(l, p.data.snapshot);
+  else if (cur.tr.phase === "gate") return gateChecked(l, p.data.snapshot);
+  const now = await current(l);
+  if (now) sendProgress(l, now.tr);
+  await advance(l);
+}
+
+function onFrame(runId: string, msg: TrainingInFrame, raw: Record<string, unknown>) {
+  const l = lives.get(runId);
+  if (!l) return;
+  switch (msg.t) {
+    case "result": return enqueue(l, "result", () => onResult(l, msg));
+    case "snapshot": return enqueue(l, "snapshot", () => onSnapshot(l, raw));
+    case "gate": return enqueue(l, "gate", () => onGateFrame(l, msg.gate));
+    case "continue": return enqueue(l, "continue", () => onContinue(l));
+    case "manual_step": return enqueue(l, "manual step", () => onManualStep(l, msg.step));
+  }
+}
+
+setTrainingHandler({
+  onOpen,
+  onFrame,
+  onControl: (runId, action) => {
+    const l = lives.get(runId);
+    return l ? enqueue(l, "control", () => onControl(l, action)) : undefined;
+  },
+});
+
+onRunStatus((runId, status) => {
+  const l = lives.get(runId);
+  if (!l) return;
+  if (isTerminal(status)) { clearTimeout(l.timer); lives.delete(runId); return; }
+  if (status === S.running) void enqueue(l, "resume", () => onRunning(l));
+});
+
+/**
+ * Tells a live training run to look again after a change made in another transaction (values saved, rule confirmed).
+ * The caller's tx may not have committed yet, so the run re-reads the state a few times.
+ */
+export function kickTraining(runId: string, status: (typeof S)[keyof typeof S] = S.running) {
+  let n = 0;
+  const tick = () => {
+    const l = lives.get(runId);
+    if (!l || n++ > 5) return;
+    void enqueue(l, "kick", async () => {
+      const cur = await current(l);
+      if (!cur) return;
+      if (cur.status !== status) { setTimeout(tick, 1000); return; }
+      await onRunning(l);
+    });
+  };
+  setTimeout(tick, 300);
+}

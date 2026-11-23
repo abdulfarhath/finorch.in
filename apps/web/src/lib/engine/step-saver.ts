@@ -1,0 +1,116 @@
+/**
+ * FX5.4 Step saver (TRAINING_LOOP §3): builds the saved step of one working act, by code.
+ *
+ * | field  | from |
+ * | id     | s01, s02 ... (TrainingLoopState.nextNo) |
+ * | intent | the explorer's `reason` (tidied at the end) |
+ * | page   | page signature of the snapshot the act ran on (the extension's hash of URL pattern + static labels) |
+ * | target | role + label variants of the snapshot element the AI chose; no CSS, no XPath |
+ * | value  | the value NAME (`session.x`), never a value; `option` for a SELECT by visible option text |
+ * | expect | from the before / after snapshots and the extension's `result.check` |
+ * | by     | ai / you / gate |
+ *
+ * Pure: no DB, no network. Never reads or holds a value (R2).
+ */
+import type { Check, Fieldmap, Gates, GateKind, RecipeStep } from "@orchesh/shared";
+import { ENUMS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName } from "@orchesh/shared";
+import type { SnapEl, Snapshot } from "@orchesh/snapshot";
+
+export const stepIdOf = (n: number) => `s${String(n).padStart(2, "0")}`;
+
+const clean = (t: string) => t.replace(/\s+/g, " ").trim();
+const strip = (t: string) => clean(t.replace(/[*:]+\s*$/, ""));
+
+/**
+ * Label variants of an element (1–3): its own label (and the label without a trailing `*` / `:`), else the nearest
+ * heading or static text before it (a field without its own label), else role + position.
+ */
+export function labelsOf(snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "role" | "label"> | undefined, given: string[] = []): string[] {
+  const out: string[] = [];
+  const add = (t: string | undefined) => {
+    const c = t ? clean(t).slice(0, 200) : "";
+    if (c && !out.includes(c) && out.length < 3) out.push(c);
+  };
+  for (const g of given) { add(g); add(strip(g)); }
+  if (el?.label) { add(el.label); add(strip(el.label)); }
+  if (!out.length && snap && el) {
+    const i = snap.els.findIndex((e) => e.id === el.id);
+    for (let j = i - 1; j >= 0 && j >= i - 4; j--) {
+      const e = snap.els[j]!;
+      if ((e.role === "text" || e.role === "heading") && e.label) { add(e.label); break; }
+    }
+  }
+  if (!out.length && el) {
+    const n = snap ? snap.els.filter((e) => e.role === el.role && e.id <= el.id).length : 1;
+    out.push(`${el.role} ${n}`); // shortcut: positional label for an unlabeled element — upgrade: keep a stable neighbour fingerprint
+  }
+  return out;
+}
+
+/** Does the act's result pass (CONTRACT §5.2 suggested rule)? `why` = a plain reason when it does not. */
+export function expectPasses(op: string, ok: boolean, check: Check | undefined, failure?: string): { pass: boolean; why?: string } {
+  if (!ok) return { pass: false, why: failure ? failure.replace(/_/g, " ") : "the action failed" };
+  if (!check) return { pass: true };
+  if (op === "TYPE" || op === "SELECT") {
+    if (check.new_error) return { pass: false, why: "the page showed an error after it" };
+    if (check.state_after !== undefined && check.state_after !== "filled") return { pass: false, why: `the field is ${check.state_after} after it` };
+    return { pass: true };
+  }
+  if (op === "UPLOAD") return check.new_error ? { pass: false, why: "the page showed an error after the upload" } : { pass: true };
+  if (op === "CLICK") return check.page_changed || !check.new_error ? { pass: true } : { pass: false, why: "the page showed an error and did not move on" };
+  return { pass: true };
+}
+
+/** `expect` of a saved step, from the before page and the after snapshot. */
+export function expectOf(op: string, beforeSig: string, after: Snapshot, check: Check | undefined): NonNullable<RecipeStep["expect"]> {
+  if (op === "TYPE" || op === "SELECT" || op === "UPLOAD") return { state: "filled", no_field_error: true };
+  const changed = check ? check.page_changed : after.page_sig !== beforeSig;
+  if (changed) return { next_page: after.page_sig };
+  return check && check.target_after !== null ? { no_field_error: true } : {};
+}
+
+/** One saved action step (by ai or you). */
+export function actionStep(s: {
+  id: string; intent: string; page: string; role: string; labels: string[]; op: "CLICK" | "TYPE" | "SELECT" | "UPLOAD";
+  value?: string; option?: string; file?: string; expect: NonNullable<RecipeStep["expect"]>; by: "ai" | "you";
+}): RecipeStep {
+  const step: RecipeStep = {
+    id: s.id, intent: (clean(s.intent) || `${s.op.toLowerCase()} ${s.labels[0] ?? ""}`).slice(0, 80), page: s.page,
+    target: { role: s.role.slice(0, 40), label: s.labels.slice(0, 3) }, op: s.op, expect: s.expect, gate: null, by: s.by,
+  };
+  if (s.value && (s.op === "TYPE" || s.op === "SELECT")) step.value = s.value;
+  if (s.option !== undefined && s.op === "SELECT" && !s.value) step.option = s.option.slice(0, 120);
+  if (s.file && s.op === "UPLOAD") step.file = s.file;
+  return step;
+}
+
+export const isStepGate = (k: string): k is GateKind => (ENUMS.gateKind as readonly string[]).includes(k);
+
+/** One saved gate step: the user does it (R4); on replay it is a your-turn stop. */
+export const gateStep = (id: string, kind: GateKind, page: string): RecipeStep =>
+  ({ id, intent: `you: ${kind.toLowerCase()}`, page, gate: kind, by: "gate" });
+
+/** fieldmap.json + gates.json for the saved steps (the same cross-file rules writeSkillVersion checks). */
+export function skillFilesOf(steps: RecipeStep[], labels: Map<string, string>): { fieldmap: Fieldmap; gates: Gates } {
+  const fieldmap: Fieldmap = {};
+  const gates: Gates = [];
+  for (const s of steps) {
+    if (s.gate) { gates.push({ kind: s.gate, where: { step_id: s.id, page: s.page } }); continue; }
+    if ((s.op === "TYPE" || s.op === "SELECT") && s.value && isSessionValueName(s.value)) {
+      const validator = validatorOfName(s.value);
+      fieldmap[s.value] = {
+        label: (labels.get(s.value) ?? labelOfName(s.value)).slice(0, 120), role: (s.target?.role ?? "textbox").slice(0, 40), required: true,
+        ...(validator ? { validator } : {}),
+      };
+    }
+  }
+  return { fieldmap, gates };
+}
+
+/** `session.<snake>` / `file.<snake>` from free words (an AI or manual-step name that is not a valid name yet). */
+export function nameFrom(prefix: "session" | "file", words: string): string {
+  let k = words.toLowerCase().replace(/^(session|file)\./, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 50);
+  if (!/^[a-z]/.test(k)) k = `v_${k}`.replace(/_+$/, "");
+  const name = `${prefix}.${k || "value"}`;
+  return (prefix === "session" ? isSessionValueName(name) : isSessionFileName(name)) ? name : `${prefix}.value`;
+}

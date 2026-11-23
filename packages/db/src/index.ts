@@ -6,6 +6,7 @@ export { audit, type AuditEntry } from "./audit.ts";
 export {
   PAUSE_REPAIR, RUN_TRANSITIONS, TERMINAL_RUN_STATUSES, RunError, isTerminal, createRun, latestSignedSkill, transition,
   recordStep, confirmStep, resumePoint, openGate, closeGate, runDetail, type StepRecord,
+  newTrainingState, lockTraining, updateTraining, recordSavedStep,
 } from "./runs.ts";
 // Query operators from this package's drizzle-orm copy: apps/web resolves a second copy (better-auth peers)
 // whose SQL types do not match these tables (A-25). Import operators from "@orchesh/db", not "drizzle-orm".

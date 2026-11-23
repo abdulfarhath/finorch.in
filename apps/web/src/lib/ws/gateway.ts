@@ -1,17 +1,23 @@
 /**
- * Extension WebSocket gateway (B4.2, docs/11 T3, apps/extension/CONTRACT.md "WebSocket").
+ * Extension WebSocket gateway (B4.2, docs/11 T3, apps/extension/CONTRACT.md §4, v3 frames).
  *
  * Upgrade on `/ws?token=<jwt>`: Origin must equal EXTENSION_ORIGIN (else HTTP 403, no socket). Then the socket
  * opens and is closed at once with 4001 (JWT bad, expired or used), 4003 (device not active) or 4004 (run
- * missing or finished). Every frame passes JSON.parse + zExtMessage, must carry this run's `run_id`, and a `seq`
- * strictly above the last one on this connection (else close 4400). One live socket per run: a new one closes
- * the old with 1000, so a second device forgets the run instead of fighting over it.
+ * missing, finished, or a `demo` run, which records without a socket). Every inbound frame passes JSON.parse +
+ * zClientFrame, must carry this run's `run_id`, and a `seq` strictly above the last one on this connection (else
+ * close 4400); every outbound frame passes zServerFrame. The first frame after every (re)connect is
+ * `start {mode, title?, who?, start_url?}` (X2), then the run's handler takes over (progress, stuck, WAIT ...).
+ * One live socket per run: a new one closes the old with 1000, so a second device forgets the run.
  *
- * One process only: the run loop (engine/loop.ts) runs in the process that holds the run's socket, and run status
- * changes reach it through in-process listeners (lib/runs.ts). A second app process is NOT supported. It fails safe:
- * a process takes a Postgres session advisory lock per run before it accepts that run's socket, so a socket for a run
- * that another live process holds is closed with 4001 (the extension retries with a new JWT). The lock goes with the
- * process (its DB session ends), so a restarted app takes the run back at once.
+ * Two handlers: `training` runs go to engine/training.ts, every other mode to the replay loop (engine/loop.ts).
+ * `control` frames (pause / resume / take_over / skip / stop; idempotent, may arrive late from the outbox) go to the
+ * handler's onControl when it has one, else they are applied here as run status moves (take_over = pause).
+ *
+ * One process only: the run loop runs in the process that holds the run's socket, and run status changes reach it
+ * through in-process listeners (lib/runs.ts). A second app process is NOT supported. It fails safe: a process takes a
+ * Postgres session advisory lock per run before it accepts that run's socket, so a socket for a run that another live
+ * process holds is closed with 4001 (the extension retries with a new JWT). The lock goes with the process (its DB
+ * session ends), so a restarted app takes the run back at once.
  *
  * Frames are never logged: `do` carries the real value (B4.4).
  * State lives on globalThis: server.ts loads this file through tsx, while route code bundled by Next may
@@ -20,35 +26,43 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { RawData, WebSocket, WebSocketServer } from "ws";
-import { z } from "zod";
-import { eq, isTerminal, runs, withUser, type Db } from "@orchesh/db";
-import { type ExtMessage, zExtMessage } from "@orchesh/shared";
+import {
+  agents, and, desc, eq, inArray, isTerminal, runs, skills, subagents, withUser, type Db, type RunLoopState,
+} from "@orchesh/db";
+import {
+  ENUMS, zClientFrame, zServerFrame, type ClientFrame, type ControlAction, type RunMode, type ServerFrame,
+} from "@orchesh/shared";
 import { appDb, dbFor } from "../db";
 import { isDeviceActive, onDeviceRevoked } from "../device";
-import { onRunStatus } from "../runs";
+import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { type RunClaims, verifyRunJwt } from "./jwt";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-/** Extension -> server frames handed to the run handler. */
-export type InFrame = Extract<ExtMessage, { t: "snapshot" | "result" | "gate" | "continue" }>;
+/** Extension -> server frames the replay loop handles. */
+export type InFrame = Extract<ClientFrame, { t: "snapshot" | "result" | "gate" | "continue" }>;
+/** Extension -> server frames the training loop handles (control goes to onControl). */
+export type TrainingInFrame = Exclude<ClientFrame, { t: "control" }>;
 /** Server -> extension frames; the gateway adds `run_id` and `seq`. */
-export type OutFrame = DistributiveOmit<Extract<ExtMessage, { t: "do" | "gate" }>, "run_id" | "seq">;
+export type OutFrame = DistributiveOmit<ServerFrame, "run_id" | "seq">;
 
-/** Registered by the outer loop (B4.3). `raw` = the parsed frame before zod stripped extra keys (e.g. `epoch`). */
-export interface RunHandler {
-  /** A socket for the run opened (start or reconnect): send `do` WAIT wait_ms 0 to get a snapshot. */
+/** Registered by a run loop. `raw` = the parsed frame before zod stripped extra keys. */
+export interface RunHandler<F = InFrame> {
+  /** A socket for the run opened (start or reconnect), after the gateway sent `start`. */
   onOpen(runId: string): void | Promise<void>;
-  onFrame(runId: string, msg: InFrame, raw: Record<string, unknown>): void | Promise<void>;
+  onFrame(runId: string, msg: F, raw: Record<string, unknown>): void | Promise<void>;
+  /** Side panel controls. Without it the gateway applies them as run status moves. */
+  onControl?(runId: string, action: ControlAction): void | Promise<void>;
 }
 
-type Conn = { ws: WebSocket; runId: string; deviceId: string; inSeq: number; outSeq: number };
+type Conn = { ws: WebSocket; runId: string; userId: string; deviceId: string; training: boolean; inSeq: number; outSeq: number };
 
 // shortcut: connections live in this process only (one app process in v1; a second one is refused per run by the advisory lock below) — upgrade: sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket.
 type GatewayState = {
   conns: Map<string, Conn>;
   handler?: RunHandler;
+  training?: RunHandler<TrainingInFrame>;
   /** Runs whose advisory lock this process holds, on `lockConn`. */
   held: Set<string>;
   lockConn?: Promise<PoolClient>;
@@ -93,16 +107,28 @@ function unlockRun(runId: string): void {
     .catch(() => undefined); // session gone: the lock went with it
 }
 
+/** The replay loop's handler (every mode but training). */
 export function setRunHandler(handler: RunHandler): void {
   state.handler = handler;
 }
+
+/** The training loop's handler (FX5.2). */
+export function setTrainingHandler(handler: RunHandler<TrainingInFrame>): void {
+  state.training = handler;
+}
+
+/** True when the run has an open socket in this process. */
+export const hasSocket = (runId: string) => {
+  const c = state.conns.get(runId);
+  return !!c && c.ws.readyState === c.ws.OPEN;
+};
 
 /** Sends one frame on the run's socket with the next outgoing seq. False when no socket is open or the frame is invalid. */
 export function sendToRun(runId: string, frame: OutFrame, extra: Record<string, unknown> = {}): boolean {
   const c = state.conns.get(runId);
   if (!c || c.ws.readyState !== c.ws.OPEN) return false;
   const seq = c.outSeq + 1;
-  const msg = zExtMessage.safeParse({ ...frame, run_id: runId, seq });
+  const msg = zServerFrame.safeParse({ ...frame, run_id: runId, seq });
   if (!msg.success) return false;
   c.outSeq = seq;
   // Extras (epoch, value, wait_ms, step_id, ...) go first so they cannot override schema keys or seq.
@@ -122,9 +148,19 @@ function call(runId: string, fn: () => void | Promise<void>): void {
     .catch((e: unknown) => console.error(`ws: run handler failed for run ${runId}:`, e instanceof Error ? e.name : "error"));
 }
 
-const zSeq = z.object({ seq: z.int().min(1) });
+/** A control the run's handler does not take: applied as a run status move (idempotent: same status = no-op). */
+async function defaultControl(c: Conn, action: ControlAction): Promise<void> {
+  if (action === "skip") return; // only a training run has a stuck step to skip
+  const to = action === "take_over" ? "pause" : action;
+  try {
+    const run = await withUser(appDb(), c.userId, (tx) => controlRun(tx, { userId: c.userId, actor: "extension" }, c.runId, to));
+    runStatusChanged(run.id, run.status);
+  } catch {
+    // An illegal move (already stopped, ...) is a late outbox frame: nothing to do.
+  }
+}
 
-// Trust boundary: invalid JSON, schema failures, other runs and server-only frame types are dropped.
+// Trust boundary: invalid JSON, schema failures and other runs are dropped.
 function receive(c: Conn, data: RawData, isBinary: boolean): void {
   if (isBinary) return;
   let raw: unknown;
@@ -133,19 +169,65 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
   } catch {
     return;
   }
-  const msg = zExtMessage.safeParse(raw);
-  const seq = zSeq.safeParse(raw);
-  if (!msg.success || !seq.success || msg.data.run_id !== c.runId) return;
-  if (seq.data.seq <= c.inSeq) return c.ws.close(CLOSE.protocol, "seq");
-  c.inSeq = seq.data.seq;
+  const msg = zClientFrame.safeParse(raw);
+  if (!msg.success || msg.data.run_id !== c.runId) return;
   const m = msg.data;
-  if (m.t === "do") return;
-  const handler = state.handler;
-  if (handler) call(c.runId, () => handler.onFrame(c.runId, m, raw as Record<string, unknown>));
+  if (m.seq <= c.inSeq) return c.ws.close(CLOSE.protocol, "seq");
+  c.inSeq = m.seq;
+  const r = raw as Record<string, unknown>;
+  if (c.training) {
+    const h = state.training;
+    if (!h) return;
+    if (m.t === "control") return call(c.runId, () => (h.onControl ? h.onControl(c.runId, m.action) : defaultControl(c, m.action)));
+    return call(c.runId, () => h.onFrame(c.runId, m, r));
+  }
+  const h = state.handler;
+  if (m.t === "control") return call(c.runId, () => (h?.onControl ? h.onControl(c.runId, m.action) : defaultControl(c, m.action)));
+  if (m.t === "manual_step") return; // replay sends no `stuck`, so there is no human step to save
+  if (h) call(c.runId, () => h.onFrame(c.runId, m, r));
 }
 
-function attach(ws: WebSocket, claims: RunClaims): void {
-  const c: Conn = { ws, runId: claims.run_id, deviceId: claims.ext_session_id, inSeq: 0, outSeq: 0 };
+const PALETTES: readonly string[] = ENUMS.officerPalette;
+type Palette = (typeof ENUMS.officerPalette)[number];
+
+const trainingStartUrl = (ls: RunLoopState | undefined): string | undefined => {
+  const u = (ls as { training?: { startUrl?: unknown } } | undefined)?.training?.startUrl;
+  return typeof u === "string" && u.length <= 500 ? u : undefined;
+};
+
+/**
+ * The `start` frame for this run (X2): mode, a title without values, the officer palette, and a start page (the
+ * training run's own; for a replay, the page its soldier's training run started on), so a restarted worker learns the
+ * mode and a run without a tab opens its page.
+ */
+async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
+  return withUser(appDb(), c.userId, async (tx): Promise<OutFrame> => {
+    const [run] = await tx.select({ skillId: runs.skillId, loopState: runs.loopState }).from(runs).where(eq(runs.id, c.runId));
+    const own = trainingStartUrl(run?.loopState);
+    if (mode === "training" || !run?.skillId) return { t: "start", mode, title: "Training", ...(own ? { start_url: own } : {}) };
+    const [sk] = await tx.select({ name: subagents.name, colour: agents.colour, subagentId: subagents.id }).from(skills)
+      .innerJoin(subagents, eq(subagents.id, skills.subagentId)).innerJoin(agents, eq(agents.id, subagents.agentId))
+      .where(eq(skills.id, run.skillId)).limit(1);
+    let startUrl = own;
+    if (!startUrl && sk) {
+      // shortcut: a soldier's start page is read from the training run of any of its versions (zRecipe has no start_url) — upgrade: a `start_url` field in recipe.json
+      const ids = (await tx.select({ id: skills.id }).from(skills).where(eq(skills.subagentId, sk.subagentId))).map((x) => x.id);
+      const [tr] = ids.length ? await tx.select({ loopState: runs.loopState }).from(runs)
+        .where(and(eq(runs.mode, "training"), inArray(runs.skillId, ids))).orderBy(desc(runs.createdAt)).limit(1) : [];
+      startUrl = trainingStartUrl(tr?.loopState);
+    }
+    return {
+      t: "start", mode, title: (sk?.name ?? "Run").slice(0, 80),
+      ...(sk && PALETTES.includes(sk.colour) ? { who: sk.colour as Palette } : {}),
+      ...(startUrl ? { start_url: startUrl } : {}),
+    };
+  }).catch((): OutFrame => ({ t: "start", mode }));
+}
+
+function attach(ws: WebSocket, claims: RunClaims, mode: RunMode): void {
+  const c: Conn = {
+    ws, runId: claims.run_id, userId: claims.user_id, deviceId: claims.ext_session_id, training: mode === "training", inSeq: 0, outSeq: 0,
+  };
   state.conns.get(c.runId)?.ws.close(CLOSE.done, "replaced");
   state.conns.set(c.runId, c);
   ws.on("message", (data, isBinary) => receive(c, data, isBinary));
@@ -156,20 +238,24 @@ function attach(ws: WebSocket, claims: RunClaims): void {
     unlockRun(c.runId);
   });
   // shortcut: no server ping; a dead TCP socket stays in the map until the extension reconnects and replaces it — upgrade: ws.ping() every 30 s and terminate on a missed pong.
-  const handler = state.handler;
-  if (handler) call(c.runId, () => handler.onOpen(c.runId));
+  call(c.runId, async () => {
+    // CONTRACT X2: `start` is the first frame after every (re)connect, then the handler's frames.
+    sendToRun(c.runId, await startFrame(c, mode));
+    const handler = c.training ? state.training : state.handler;
+    if (handler && state.conns.get(c.runId) === c) await handler.onOpen(c.runId);
+  });
 }
 
-/** Claims, or the close code to send. Each token is consumed here even when a later check fails. */
-async function admit(token: string): Promise<RunClaims | number> {
+/** Claims + run mode, or the close code to send. Each token is consumed here even when a later check fails. */
+async function admit(token: string): Promise<{ claims: RunClaims; mode: RunMode } | number> {
   const claims = token && token.length <= 4096 ? await verifyRunJwt(token) : null;
   if (!claims) return CLOSE.badJwt;
   if (!(await isDeviceActive(claims.ext_session_id))) return CLOSE.revoked;
   const [run] = await withUser(appDb(), claims.user_id, (tx) =>
-    tx.select({ status: runs.status }).from(runs).where(eq(runs.id, claims.run_id)).limit(1),
+    tx.select({ status: runs.status, mode: runs.mode }).from(runs).where(eq(runs.id, claims.run_id)).limit(1),
   );
-  if (!run || isTerminal(run.status)) return CLOSE.notActive;
-  return (await lockRun(claims.run_id)) ? claims : CLOSE.badJwt; // another process holds this run (see header)
+  if (!run || isTerminal(run.status) || run.mode === "demo") return CLOSE.notActive; // demo records without a socket (§9)
+  return (await lockRun(claims.run_id)) ? { claims, mode: run.mode } : CLOSE.badJwt; // another process holds this run (see header)
 }
 
 async function upgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
@@ -183,7 +269,7 @@ async function upgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duple
   const result = await admit(token);
   wss.handleUpgrade(req, socket, head, (ws) => {
     if (typeof result === "number") ws.close(result);
-    else attach(ws, result);
+    else attach(ws, result.claims, result.mode);
   });
 }
 

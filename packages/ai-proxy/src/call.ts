@@ -45,6 +45,8 @@ export interface CallCtx {
   sessionId?: string | null;
   /** AI turns already used for the current step. Set for step resolves; enforces R4. */
   stepTurns?: number;
+  /** Token cap for this run (training: from the user's settings); default RUN_TOKEN_CAP. */
+  runTokenCap?: number;
 }
 
 export interface CallReq<S extends z.ZodType> {
@@ -68,11 +70,12 @@ const sumColumns = { inputT: true, outputT: true, cacheReadT: true, cacheWriteT:
 
 /** Run cap and monthly cap (users.settings.monthlyTokenLimit), counted from ai_usage. Cache tokens count too. */
 // shortcut: caps are summed in JS over ai_usage rows (no drizzle-orm import in this package) — upgrade: add drizzle-orm to ai-proxy and use one SQL sum()
-const checkCaps = async ({ tx, userId, runId }: CallCtx) => {
+const checkCaps = async ({ tx, userId, runId, runTokenCap }: CallCtx) => {
   if (runId) {
+    const cap = runTokenCap ?? RUN_TOKEN_CAP;
     const rows = await tx.query.aiUsage.findMany({ columns: sumColumns, where: (t, { eq }) => eq(t.runId, runId) });
     const used = rows.reduce((n, r) => n + tokens(r), 0);
-    if (used >= RUN_TOKEN_CAP) throw new AiError("cap_run", `run token cap reached (${used}/${RUN_TOKEN_CAP})`);
+    if (used >= cap) throw new AiError("cap_run", `run token cap reached (${used}/${cap})`);
   }
   const user = await tx.query.users.findFirst({ columns: { settings: true }, where: (t, { eq }) => eq(t.id, userId) });
   if (!user) throw new AiError("no_key", "user not found");
