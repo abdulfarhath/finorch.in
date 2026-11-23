@@ -1,9 +1,12 @@
 /**
- * Government-portal switch (R11, A-01, FX7.2). ORCHESH_GOV_AUTOMATION is read ONLY here (`govMode`): `off` (default,
- * copy buttons only) or `fill` (the AI fills; the user does every gate and the submit); the old value `on` = `fill`.
- * With the switch off, a run whose skill
- * touches a `*.gov.in` / `*.nic.in` host runs in Prepare + check: no automation, the human types (docs/01 §5).
- * Hosts come from the verified skill's recipe.json `domains` (zRecipe). Every doubt resolves to prepare_check.
+ * Government-portal switch (R12, DECISIONS F-16, FX7.2). Read ONLY here (`govMode`): nothing else
+ * looks at `ORCHESH_GOV_AUTOMATION`.
+ *   off  (default, also any unknown value): a run on a `*.gov.in` / `*.nic.in` host is `prepare` mode: copy buttons
+ *        only, no automated act; the user types every field.
+ *   fill (the old value `on` means the same): the AI / replay fills fields there; the user still does every gate and
+ *        the final submit (gates are never automated, R4).
+ * Non-government sites are never affected by the flag. Hosts come from the verified skill's recipe.json `domains`
+ * (or the training start URL). Every doubt resolves to prepare (fail closed).
  */
 import { eq, loadVerifiedSkill, runs, type Tx } from "@orchesh/db";
 import { zActOp, zRunMode, type Act, type RunMode } from "@orchesh/shared";
@@ -34,18 +37,26 @@ export function govMode(): GovMode {
 /** Automation on government portals only in `fill` mode (default off, A-01). */
 export const govAutomationOn = () => govMode() === "fill";
 
-/** prepare_check when any host is a government host (or not a clean hostname, or there are none) and automation is off. */
-export function runModeFor(recipeHosts: string[]): RunMode {
-  if (govAutomationOn()) return M.replay;
-  if (recipeHosts.length === 0) return M.prepare;
-  const gov = recipeHosts.some((d) => {
-    const h = bareHost(d);
-    return h === null || isGovHost(h);
-  });
-  return gov ? M.prepare : M.replay;
+/** True when any host is a government host, or is not a clean hostname (fail closed). */
+const anyGov = (hosts: readonly string[]) => hosts.some((d) => {
+  const h = bareHost(d);
+  return h === null || isGovHost(h);
+});
+
+/**
+ * The mode a run on these hosts may use: `wanted` (replay or training) unless a host is a government portal and the
+ * switch is off, then prepare. No hosts at all: prepare (nothing to check against).
+ */
+export function modeForHosts(hosts: readonly string[], wanted: RunMode = M.replay): RunMode {
+  if (hosts.length === 0) return M.prepare;
+  if (!anyGov(hosts)) return wanted; // never affected by the flag
+  return govAutomationOn() ? wanted : M.prepare;
 }
 
-/** Sets the run's mode (runs.mode defaults to prepare_check). Call inside the run's transaction. */
+/** Replay run: replay, or prepare on a government portal with the switch off. */
+export const runModeFor = (recipeHosts: string[]): RunMode => modeForHosts(recipeHosts, M.replay);
+
+/** Sets the run's mode (runs.mode defaults to prepare). Call inside the run's transaction. */
 export async function setRunMode(tx: Tx, runId: string, mode: RunMode) {
   await tx.update(runs).set({ mode }).where(eq(runs.id, runId));
 }
@@ -72,9 +83,12 @@ export async function applyRunMode(tx: Tx, run: { id: string; skillId: string | 
 
 export class ActNotAllowedError extends Error {}
 
-/** Server-side R11 check for the run loop (B4.3), before any `do` is sent: in prepare_check only WAIT is allowed. */
+/**
+ * Server-side R12 check for the run loop, before any `do` is sent: in prepare (and demo, where the user acts) only
+ * WAIT is allowed. Replay and training may act; gates are refused elsewhere (resolver / extension, R4).
+ */
 export function assertActAllowed(run: { mode: RunMode }, act: Pick<Act, "op">) {
-  if (run.mode !== M.replay && act.op !== zActOp.enum.WAIT) {
-    throw new ActNotAllowedError("Prepare + check run: only WAIT is allowed (R11).");
+  if (run.mode !== M.replay && run.mode !== M.training && act.op !== zActOp.enum.WAIT) {
+    throw new ActNotAllowedError("Prepare run: only WAIT is allowed (R12).");
   }
 }

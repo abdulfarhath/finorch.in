@@ -1,6 +1,7 @@
 /**
- * Evidence (docs/03 §5, CONTRACT.md "Evidence (B5.6)"): masked PNG screenshots and receipts, captured and masked in
- * the extension. Stored in the BlobStore (retention class evidence_tax); the app only lists and streams them.
+ * Evidence (FX7.4, DECISIONS F-18, CONTRACT.md §10): exactly two things per run, captured and masked in the
+ * extension: ONE masked screenshot before final submit and ONE receipt (result page). Nothing during a gate.
+ * Stored in the BlobStore; the app only lists and streams them.
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -12,6 +13,15 @@ export const EVIDENCE_MAX_BYTES = 16 * 1024 * 1024;
 
 /** The extension sends only these two kinds. */
 export const zUploadKind = zEvidenceKind.extract(["screenshot", "receipt"]);
+/** FX7.4: at most this many rows of each kind per run. */
+export const EVIDENCE_PER_RUN: Record<z.infer<typeof zUploadKind>, number> = { screenshot: 1, receipt: 1 };
+
+/** False when the run already holds its one screenshot / one receipt (FX7.4). The upload route should answer 409 then. */
+export async function evidenceSlotFree(tx: Tx, runId: string, kind: z.infer<typeof zUploadKind>): Promise<boolean> {
+  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(evidence).where(and(eq(evidence.runId, runId), eq(evidence.kind, kind)));
+  return (r?.n ?? 0) < EVIDENCE_PER_RUN[kind];
+}
+
 /** Recipe step id (CONTRACT.md). */
 export const zStepId = z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/);
 

@@ -194,7 +194,7 @@ captcha + ordinary fields), (b) an act hits a gate control (`result.failure = ga
 (c) the user's manual step hits one, or (d) the server sends `gate`.
 
 While a gate is open: every `do` gets `result {ok:false, failure:"gate"}` **with no snapshot**; no snapshot, no
-screenshot is taken or sent (evidence moment 2 is captured just **before** it opens); key presses are never read
+screenshot is taken or sent (the pre-submit evidence screenshot is captured just **before** it opens); key presses are never read
 (the content script has no key listener; the recorder is off). The side panel shows **your turn** with
 **i entered it, continue**, **pause**, **stop**.
 
@@ -274,9 +274,10 @@ with `GET /runs/:runId/binds`; no WebSocket. Stop from the side panel (**stop re
 (`{t:"teach_stop", session_id: run_id}`) → `POST /runs/:runId/trace {events}` once. Event shapes = `zTraceEvent`.
 A recording and a run never overlap (`busy`). v2.1 `{t:"teach", session_id}` keeps the `/teach/:sessionId/…` routes.
 
-## 10. Evidence, prepare, idle logout (unchanged)
+## 10. Evidence, prepare, idle logout
 
-Evidence (B5.6): masked screenshots before leaving a filled page, before final submit, and of the result page;
+Evidence (FX7.4, F-18): exactly two captures per run: ONE masked screenshot just before the first final-submit gate
+(SUBMIT / DSC / EVC) opens, and ONE receipt (the result page after Continue on that gate); nothing else, and
 never during a gate; needs the toolbar-click `activeTab` grant; failures go to `/evidence/missing`.
 Prepare (`mode = prepare` or sheet `prepare_check`): the extension refuses every act except `WAIT`
 (`invalid_act`) and ticks the sheet rows from snapshots. Idle logout after 30 min without user activity (panel

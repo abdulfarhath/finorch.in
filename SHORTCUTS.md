@@ -139,3 +139,11 @@ data-loss handling, accessibility.
 | 168 | FX8.2 | apps/web/src/lib/save-soldier.ts | Placement percent is a heuristic over the teach-flow score parts | Tune on real placements | low |
 | 169 | FX4.4 | apps/web/src/lib/sessions-api.ts | Guide blob replaced: old blob deleted at once, not through blob_deletes | Queue it in blob_deletes after commit | low |
 | 170 | FX4.5 | apps/web/src/lib/sessions.ts | Asked-but-empty value = encrypted "" with text_hash "asked" (no empty column) | An `empty` column on session_values | medium |
+| 171 | FX6.1 | apps/web/src/lib/engine/replay-cards.ts | Replay cards are inserted into `messages` directly in the shared writer's `{t, v, data, by, tok, enriched_at}` format | Call the shared `appendCard` / `chatOf` from lib/orchestrator-chat.ts (integration) | medium |
+| 172 | FX6.1 | apps/web/src/lib/engine/replay-cards.ts | save_subagent replay token range is the fixed 0–2k estimate | Average of the soldier's replay runs (ai_usage) | low |
+| 173 | FX6.1 | apps/web/src/lib/engine/replay-cards.ts | Officer palette rule copied from enrich.ts / shell-data | One shared palette helper | low |
+| 174 | FX6.1 | apps/web/src/lib/engine/replay-cards.ts | result `refValue` is null (no ARN read from the receipt page) | Code-read static reference label on the receipt page | medium |
+| 175 | FX7.4 | apps/web/src/lib/engine/replay-cards.ts | result evidence `sizeBytes` is 0 (the evidence table has no size column) | Store the PNG byte count at upload | low |
+| 176 | FX6.1 | apps/web/src/lib/engine/replay-repair.ts | LOGIN / CAPTCHA met at a non-gate step never propose a new version | Propose them when the same gate shows on two runs in a row | low |
+| 177 | FX7.4 | apps/extension/src/background.ts | Evidence flags (screenshot taken, receipt pending/taken) are worker memory; a worker restart can take a second screenshot; the upload route does not yet refuse a second one | Keep the flags in storage.session; call `evidenceSlotFree` (lib/evidence.ts) in the upload route and answer 409 | medium |
+| 178 | FX6.1 | packages/resolver/src/index.ts | A SELECT saved with a static `option` (no value name) cannot be repaired by the AI (act.schema needs `bind` for SELECT) | Add `option` to act.schema / zAct for repair | low |

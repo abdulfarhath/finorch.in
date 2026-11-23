@@ -1,0 +1,214 @@
+/**
+ * Replay cards (FX6.1 item 4): the ONE place the replay loop writes chat cards, in the template format `{t, v, data}`
+ * (components/templates/catalog.ts, React-free). Cards: run_progress, your_turn, missing_data, field_review, result,
+ * error, save_subagent. Each is checked with `parseTemplate` (stored schema) before it is written.
+ *
+ * Facts (R10: from the DB, never from a producer): result, field_review and save_subagent get their facts here
+ * (`resultFacts`, `fieldReviewFacts`, `saveSubagentFacts`, exported so the shared enricher can call them); the other
+ * cards carry only ids and the shared enricher fills their facts.
+ *
+ * PRIVACY (R2, R3): no card holds a session value. field_review shows each value NAME with its source and check,
+ * never the value (`valueMasked` is a fixed mask, not derived from the value).
+ *
+ * Runs inside the caller's withUser tx (RLS).
+ */
+import {
+  agents, aiUsage, and, asc, eq, evidence, getWorkSession, messages, runSteps, runs, sessionValueMeta, skills, sql, subagents,
+  workSessions, chats, type Tx,
+} from "@orchesh/db";
+import { ENUMS, type HandoverKind, type Recipe, type StepMethod } from "@orchesh/shared";
+import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
+import type * as T from "@/components/templates/schemas";
+import { KIND_LABEL } from "../evidence";
+
+type Palette = (typeof ENUMS.officerPalette)[number];
+type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const runLabel = (id: string) => `run ${id.replace(/-/g, "").slice(-4)}`;
+/** Fixed mask shown for a value the session holds (never derived from the value). */
+const MASK = "••••";
+// shortcut: same fixed estimate as lib/cards/enrich.ts REPLAY_TOKENS (other branch) — upgrade: average of the soldier's replay runs
+const REPLAY_TOKENS = { min: 0, max: 2000 };
+
+// ── Writer ─────────────────────────────────────────────────────────────────
+
+/**
+ * Validates and stores one assistant card in the chat of the run's work session (linked on first use).
+ * Stored as `{t, v, data, by: "code", tok: 0, enriched_at}`, the shape of the shared chat writer.
+ * Never throws on a bad card: a card is a view, the run must go on; the bug is logged by template name only.
+ */
+// shortcut: inserts into `messages` directly in the shared writer's format — upgrade (integrator): call the shared `appendCard(tx, userId, "assistant", card, {by: "code", chatId: await chatOf(tx, userId, sessionId)})` from lib/orchestrator-chat.ts here
+export async function writeReplayCard(tx: Tx, userId: string, sessionId: string | null, card: TemplateCardValue): Promise<void> {
+  const r = parseTemplate(card);
+  if (!r.ok) {
+    console.error(`replay-cards: invalid ${card.t} card`);
+    return;
+  }
+  const chatId = await chatOfSession(tx, userId, sessionId);
+  await tx.insert(messages).values({
+    userId, chatId, role: "assistant", createdAt: sql`clock_timestamp()`,
+    card: { ...r.card, by: "code", tok: 0, enriched_at: new Date().toISOString() },
+  });
+}
+
+/** The chat of a work session (linked on first use), else the latest chat, else a new one. */
+async function chatOfSession(tx: Tx, userId: string, sessionId: string | null): Promise<string> {
+  if (sessionId) {
+    const s = await getWorkSession(tx, sessionId);
+    if (s.chatId) return s.chatId;
+    const [c] = await tx.insert(chats).values({ userId, title: s.title }).returning({ id: chats.id });
+    await tx.update(workSessions).set({ chatId: c!.id }).where(eq(workSessions.id, s.id));
+    return c!.id;
+  }
+  const [c] = await tx.select({ id: chats.id }).from(chats).orderBy(sql`${chats.createdAt} desc`).limit(1);
+  if (c) return c.id;
+  const [n] = await tx.insert(chats).values({ userId }).returning({ id: chats.id });
+  return n!.id;
+}
+
+// ── Cards with ids only (the shared enricher adds facts) ───────────────────
+
+export const progressCard = (runId: string): TemplateCardValue => ({ t: "run_progress", v: 1, data: { runId } });
+
+const CHECKPOINT: Partial<Record<HandoverKind, T.YourTurnData["kind"]>> = {
+  LOGIN: "LOGIN", CAPTCHA: "CAPTCHA", OTP: "OTP", AADHAAR: "AADHAAR_OTP", GSK: "GSK_VISIT",
+  DSC: "DSC", EVC: "EVC", PAYMENT: "PAYMENT", SUBMIT: "SUBMIT",
+};
+const SAY: Partial<Record<HandoverKind, string>> = {
+  LOGIN: "Log in on the portal tab.", CAPTCHA: "Type the captcha on the portal tab.", OTP: "Enter the OTP on the portal tab.",
+  AADHAAR: "Enter the Aadhaar OTP on the portal tab.", GSK: "Finish the GSK visit step on the portal.", DSC: "Sign with your DSC on the portal tab.",
+  EVC: "Verify with EVC on the portal tab.", PAYMENT: "Make the payment on the portal tab.", SUBMIT: "Press the final submit on the portal tab.",
+};
+
+/** your_turn for a gate, or for a step handed to you (`intent` = the step that could not be done; plain words). */
+export function yourTurnCard(runId: string, stepNo: number, kind: HandoverKind, intent?: string, why?: string): TemplateCardValue {
+  const gate = CHECKPOINT[kind];
+  const lines = gate
+    ? [SAY[kind]!]
+    : [clip(`I could not do step ${stepNo}${intent ? ` (${intent})` : ""}. Do this one step yourself on the portal tab.`, 120)];
+  if (why) lines.push(clip(why, 120));
+  lines.push("Then press “i entered it, continue”.");
+  return { t: "your_turn", v: 1, data: { runId, stepNo: Math.max(0, stepNo), kind: gate ?? "OTHER", instructions: lines } };
+}
+
+export type MissingItem = { key: string; label: string; type: T.MissingDataData["items"][number]["type"] };
+const MISSING_TYPES = new Set<string>(["pan", "gstin", "ifsc", "tan", "cin", "din", "pincode", "email", "phone", "date"]);
+const VALIDATOR_TYPE: Record<string, MissingItem["type"]> = { pin: "pincode", mobile: "phone" };
+/** Missing-data item type from the fieldmap validator (names only). */
+export const missingType = (validator: string | undefined, file: boolean): MissingItem["type"] =>
+  file ? "file" : !validator ? "text" : VALIDATOR_TYPE[validator] ?? (MISSING_TYPES.has(validator) ? (validator as MissingItem["type"]) : "text");
+
+export const missingDataCard = (runId: string, items: MissingItem[]): TemplateCardValue =>
+  ({ t: "missing_data", v: 1, data: { runId, items: items.slice(0, 10).map((i) => ({ ...i, key: clip(i.key, 120), label: clip(i.label, 120) })) } });
+
+export const errorCard = (runId: string, code: T.ErrorData["code"], message: string, canRetry: boolean): TemplateCardValue =>
+  ({ t: "error", v: 1, data: { code, message: clip(message, 200), runId, canRetry } });
+
+// ── field_review (facts here: no value, only names, sources and checks) ────
+
+export type ReviewField = { key: string; label: string };
+
+const SOURCE_NOTE: Record<(typeof ENUMS.sessionValueSource)[number], string> = { upload: "session file", you: "you", ai_ask: "you (asked in chat)" };
+
+export async function fieldReviewFacts(tx: Tx, runId: string, sessionId: string | null, fields: ReviewField[]): Promise<Facts<T.FieldReviewData>> {
+  const meta = await sessionValueMeta(tx, sessionId);
+  const values: Facts<T.FieldReviewData>["values"] = {};
+  for (const f of fields) {
+    const v = meta.get(f.key);
+    values[f.key] = v
+      ? { valueMasked: MASK, source: v.source, sourceNote: SOURCE_NOTE[v.source], check: { ok: v.valid, word: v.valid ? "ok" : "check failed" } }
+      : { valueMasked: null, source: "you", sourceNote: "not given", check: { ok: false, word: "missing" } };
+  }
+  return { runLabel: runLabel(runId), values };
+}
+
+export async function fieldReviewCard(tx: Tx, runId: string, sessionId: string | null, section: string, fields: ReviewField[]): Promise<TemplateCardValue | null> {
+  const list = fields.slice(0, 60).map((f) => ({ key: clip(f.key, 120), label: clip(f.label || f.key, 120) }));
+  if (list.length === 0) return null;
+  return { t: "field_review", v: 1, data: { runId, section: clip(section, 60), fields: list, facts: await fieldReviewFacts(tx, runId, sessionId, list) } };
+}
+
+// ── result (facts: tokens from ai_usage, steps by method, evidence ids) ────
+
+async function paletteOf(tx: Tx, agentId: string | null | undefined): Promise<Palette> {
+  const list = await tx.select({ id: agents.id, slug: agents.slug }).from(agents).orderBy(asc(agents.createdAt));
+  const i = list.findIndex((a) => a.id === agentId);
+  const p = ENUMS.officerPalette;
+  const slug = list[i]?.slug ?? "";
+  // shortcut: same palette rule as enrich.ts paletteAt / shell-data whoOf, copied — upgrade: one shared helper
+  return (p as readonly string[]).includes(slug) ? (slug as Palette) : p[Math.max(0, i) % p.length]!;
+}
+
+/** Tokens of one run: every ai_usage row of the run (input + output + cache read + cache write, R11). */
+export async function runTokens(tx: Tx, runId: string): Promise<number> {
+  const [u] = await tx.select({
+    n: sql<number>`coalesce(sum(${aiUsage.inputT} + ${aiUsage.outputT} + ${aiUsage.cacheReadT} + ${aiUsage.cacheWriteT}), 0)::int`,
+  }).from(aiUsage).where(eq(aiUsage.runId, runId));
+  return u?.n ?? 0;
+}
+
+export async function resultFacts(tx: Tx, runId: string): Promise<Facts<T.ResultData> | null> {
+  const [r] = await tx.select({
+    status: runs.status, createdAt: runs.createdAt, startedAt: runs.startedAt, endedAt: runs.endedAt,
+    soldier: subagents.name, agentId: subagents.agentId,
+  }).from(runs).leftJoin(skills, eq(skills.id, runs.skillId)).leftJoin(subagents, eq(subagents.id, skills.subagentId))
+    .where(eq(runs.id, runId)).limit(1);
+  if (!r) return null;
+  const rows = await tx.select({ method: runSteps.method, n: sql<number>`count(*)::int` }).from(runSteps)
+    .where(and(eq(runSteps.runId, runId), eq(runSteps.ok, true))).groupBy(runSteps.method);
+  const stepsByMethod: Partial<Record<StepMethod, number>> = {};
+  for (const x of rows) if (x.method) stepsByMethod[x.method] = x.n;
+  const ev = await tx.select({ id: evidence.id, kind: evidence.kind }).from(evidence)
+    .where(eq(evidence.runId, runId)).orderBy(asc(evidence.createdAt)).limit(50);
+  const start = (r.startedAt ?? r.createdAt).getTime();
+  const end = (r.endedAt ?? new Date()).getTime();
+  return {
+    runLabel: runLabel(runId),
+    title: clip(r.soldier ?? "training", 120),
+    who: await paletteOf(tx, r.agentId),
+    status: r.status,
+    durationSec: Math.max(0, Math.round((end - start) / 1000)),
+    refValue: null, // shortcut: no ARN / reference read from the result page — upgrade: a code-read static reference label on the receipt page
+    stepsByMethod,
+    tokens: await runTokens(tx, runId),
+    // shortcut: evidence sizeBytes is 0 (the evidence table stores no size) — upgrade: store the PNG byte count at upload
+    evidence: ev.map((e) => ({ id: e.id, kind: e.kind, label: KIND_LABEL[e.kind] ?? e.kind, sizeBytes: 0 })),
+  };
+}
+
+export async function resultCard(tx: Tx, runId: string, summary: string): Promise<TemplateCardValue> {
+  const facts = await resultFacts(tx, runId);
+  return { t: "result", v: 1, data: { runId, summary: clip(summary, 200), ...(facts ? { facts } : {}) } };
+}
+
+// ── save_subagent for a draft new version (FX6.1 repair) ───────────────────
+
+export async function saveSubagentFacts(tx: Tx, runId: string, agentId: string, recipe: Recipe): Promise<Facts<T.SaveSubagentData>> {
+  const [a] = await tx.select({ name: agents.name }).from(agents).where(eq(agents.id, agentId)).limit(1);
+  const n = await tx.select({ n: sql<number>`count(*)::int` }).from(agents);
+  const p = ENUMS.officerPalette;
+  return {
+    runLabel: runLabel(runId),
+    agents: a ? { [agentId]: { name: clip(a.name, 120), palette: await paletteOf(tx, agentId) } } : {},
+    nextPalette: p[(n[0]?.n ?? 0) % p.length]!,
+    steps: recipe.steps.slice(0, 200).map((s, i) => ({
+      no: i + 1, title: clip(s.intent || s.id, 120), by: s.by ?? (s.gate ? "gate" : "ai"),
+    })),
+    replayTokens: REPLAY_TOKENS,
+  };
+}
+
+/** save_subagent card of a draft new version: same soldier, same officer (placement score 1); the description is the change summary. */
+export async function saveSubagentCard(
+  tx: Tx, runId: string, d: { draftSkillId: string; name: string; summary: string; agentId: string; recipe: Recipe },
+): Promise<TemplateCardValue> {
+  const name = d.name.trim().length >= 2 ? clip(d.name.trim(), 40) : "Soldier";
+  return {
+    t: "save_subagent", v: 1,
+    data: {
+      draftSkillId: d.draftSkillId, name, description: clip(d.summary, 160), placement: [{ agentId: d.agentId, score: 1 }],
+      facts: await saveSubagentFacts(tx, runId, d.agentId, d.recipe),
+    },
+  };
+}
