@@ -1,34 +1,32 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Hand, PenLine } from "lucide-react";
 import { z } from "zod";
-import { agents, desc, eq, skills, subagents } from "@orchesh/db";
-import { Status } from "@/app/(app)/settings/Status";
-import { AgentAvatar } from "@/components/AgentAvatar";
+import { agents, and, desc, eq, inArray, isNotNull, rules, runs, skills, sql, subagents } from "@orchesh/db";
+import { SOLDIER_TERMS as T, TERMS, type RecipeStep } from "@orchesh/shared";
+import { Avatar } from "@/components/Avatar";
+import { RunsTable } from "@/components/lists/RunsTable";
 import { SkillDiff } from "@/components/SkillDiff";
-import { Button } from "@/components/ui/button";
+import { ListEmpty } from "@/components/states";
+import { fmtDay, fmtTok } from "@/lib/list-format";
+import { loadRuns } from "@/lib/runs-list";
 import { withRequestUser } from "@/lib/session";
-import {
-  VERSION_STATUS, agentLook, expectText, fmtDate, liveFiles, shortHash, versionFiles,
-} from "@/lib/skill-pages";
+import { loadOfficers } from "@/lib/shell-data";
+import { liveFiles, versionFiles } from "@/lib/skill-pages";
+import { RunSoldierButton } from "./RunSoldierButton";
 
-export const metadata: Metadata = { title: "Skill" };
+export const metadata: Metadata = { title: TERMS.subagent };
 
-const TH = "px-3 font-medium";
-const TD = "px-3 py-2 align-top";
+const isGateStep = (s: RecipeStep) => s.gate != null || s.by === "gate";
+/** The value NAME a step types (session.x) or the file name it uploads; never the value. */
+const valueFrom = (s: RecipeStep) => (s.file ? T.sessionFile(s.file) : (s.value ?? "—"));
 
-function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
-  return (
-    <section aria-labelledby={id} className="flex flex-col gap-3 rounded-xl border bg-surface p-4">
-      <h2 id={id} className="font-medium">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-/** Sub-agent / Skill page (docs/09 §1): live recipe, binds, gates, version history with diffs. */
-export default async function SkillPage({
+/**
+ * Soldier page (FX8.2, Soldier.html): signed version + signature state, saved steps (v3: intent, page, target label,
+ * value name, who), your-turn steps, value names, last runs, versions with diff, sites and controls.
+ * Value names only, never a value (R2, R3). No autonomy slider and no unlock counts (F-09).
+ */
+export default async function SoldierPage({
   params,
   searchParams,
 }: {
@@ -39,188 +37,227 @@ export default async function SkillPage({
   if (!id.success) notFound();
   const wantDiff = z.coerce.number().int().positive().safeParse((await searchParams).diff);
 
-  const data = await withRequestUser(async (tx, user) => {
+  const data = await withRequestUser(async (tx) => {
     const [row] = await tx.select({ sub: subagents, agent: agents }).from(subagents)
       .innerJoin(agents, eq(agents.id, subagents.agentId)).where(eq(subagents.id, id.data));
     if (!row) return null;
+    const officers = await loadOfficers(tx);
     const versions = await tx.select().from(skills).where(eq(skills.subagentId, row.sub.id)).orderBy(desc(skills.version));
     const hasLive = versions.some((v) => v.status === "approved");
+    // Verified like a run would (status, signature, bytes, hash): null = check failed.
     const live = hasLive ? await liveFiles(tx, row.sub.id) : null;
+    const [stats] = await tx.select({
+      n: sql<number>`count(*)::int`,
+      avg: sql<number | null>`(avg(${runs.tokensTotal}) filter (where ${runs.status} = 'done'))::int`,
+    }).from(runs).innerJoin(skills, eq(skills.id, runs.skillId)).where(eq(skills.subagentId, row.sub.id));
+    const lastRuns = await loadRuns(tx, "all", { subagentId: row.sub.id, limit: 5 });
+    const domains = live?.files.recipe.domains ?? [];
+    const siteRules = domains.length
+      ? await tx.select({ domain: rules.domain, action: rules.action, verdict: rules.verdict }).from(rules)
+        .where(and(inArray(rules.domain, domains), isNotNull(rules.approvedAt)))
+      : [];
     let diff = null;
     const pick = wantDiff.success ? versions.find((v) => v.version === wantDiff.data) : undefined;
     if (pick) {
-      const prev = versions.find((v) => v.version < pick.version) ?? null; // versions are newest first
-      diff = {
-        pick, prev,
-        after: await versionFiles(tx, pick),
-        before: prev ? await versionFiles(tx, prev) : null,
-      };
+      const prev = versions.find((v) => v.version < pick.version) ?? null; // newest first
+      diff = { pick, prev, after: await versionFiles(tx, pick), before: prev ? await versionFiles(tx, prev) : null };
     }
-    return { ...row, versions, hasLive, live, diff, userId: user.id };
+    const who = officers.find((o) => o.id === row.agent.id)?.who ?? "gst";
+    return { ...row, who, versions, hasLive, live, stats, lastRuns, domains, siteRules, diff };
   });
   if (!data) notFound();
-  const { sub, agent, versions, hasLive, live, diff, userId } = data;
-  const look = agentLook(agent);
-  const skill = live?.skill;
+  const { sub, agent, who, versions, hasLive, live, stats, lastRuns, domains, siteRules, diff } = data;
   const files = live?.files;
+  const liveRow = versions.find((v) => v.status === "approved");
+  const draft = versions.find((v) => v.status === "draft");
+  const steps = files?.recipe.steps ?? [];
+  const yours = steps.filter(isGateStep).length;
+  const fileNames = [...new Set(steps.flatMap((s) => (s.file ? [s.file] : [])))];
+  const state = hasLive && !live ? "blocked" : "idle";
 
   return (
-    <div className="flex max-w-6xl flex-col gap-6 p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <AgentAvatar {...look} />
-          <div>
-            <Link href={`/agents/${agent.id}`} className="text-sm text-text-dim hover:underline">{agent.name}</Link>
-            <h1 className="text-xl font-semibold">{sub.name}</h1>
-            {skill && (
-              <p className="text-sm text-text-dim">
-                Live <span className="font-mono">v{skill.version}</span> · approved {fmtDate(skill.approvedAt)} ·{" "}
-                hash <span className="font-mono">{shortHash(skill.contentHash)}</span>
-              </p>
-            )}
+    <>
+      <nav className="crumb" aria-label={T.crumb}>
+        <Link className="link readout" href="/skills">{TERMS.agents}</Link>
+        <span className="muted" aria-hidden="true">/</span>
+        <Link className="link readout" href={`/skills?officer=${encodeURIComponent(agent.slug)}`}>{agent.name.toLowerCase()}</Link>
+        <span className="muted" aria-hidden="true">/</span>
+        <span className="readout" aria-current="page">{sub.name.toLowerCase()}</span>
+      </nav>
+
+      <section className="hero" aria-labelledby="soldier-title">
+        <Avatar role="soldier" who={who} state={state} size={96} decorative />
+        <div className="hero-text">
+          <h1 id="soldier-title">{T.title(sub.name)}</h1>
+          <div className="meta">
+            <span className="readout">{T.officerOf(agent.name)}</span>
+            {liveRow ? (
+              live
+                ? <span className="readout live">{T.signed(liveRow.version, liveRow.approvedAt ? fmtDay(liveRow.approvedAt) : "")}</span>
+                : <span className="readout err">{T.signatureFailed(liveRow.version)}</span>
+            ) : <span className="readout">{T.noLive}</span>}
+            <span className="readout">{T.runsAvg(stats?.n ?? 0, stats?.avg != null ? fmtTok(stats.avg) : null)}</span>
           </div>
         </div>
-        {skill && (
-          <Button asChild variant="primary">
-            <Link href={`/skills/${sub.id}/change`}><PenLine aria-hidden />Propose a change</Link>
-          </Button>
-        )}
-      </div>
+      </section>
 
-      {!hasLive && <p className="text-sm text-text-dim">No live version yet. <Link href={`/teach?agent=${agent.id}`} className="text-purple-light underline underline-offset-2">Teach it</Link></p>}
-      {hasLive && !live && (
-        <p className="text-sm text-red">The live version failed its integrity check (signature, hash or files). Runs of it are refused.</p>
+      {hasLive && !live && <p className="errline" role="alert">{T.verifyFailed}</p>}
+      {draft && (
+        <p className="note">
+          <Link className="link" href={`/skills/save/${draft.id}`}>{`${T.review}: ${T.versionWord(draft.version)}, ${T.versionState.draft}`}</Link>
+        </p>
       )}
 
-      {skill && files && (
-        <>
-          <Section id="steps" title={`Recipe steps · ${files.recipe.name}`}>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="text-left text-xs text-text-dim">
-                  <tr className="h-8 border-b">
-                    <th scope="col" className={TH}>#</th>
-                    <th scope="col" className={TH}>Intent</th>
-                    <th scope="col" className={TH}>Action</th>
-                    <th scope="col" className={TH}>Role</th>
-                    <th scope="col" className={TH}>Label</th>
-                    <th scope="col" className={TH}>Bind</th>
-                    <th scope="col" className={TH}>Expect</th>
-                    <th scope="col" className={TH}>Gate</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {files.recipe.steps.map((s, i) => (
-                    <tr key={s.id} className="border-b last:border-b-0">
-                      <td className={`${TD} font-mono text-text-dim`}>{i + 1}</td>
-                      <td className={TD}>
-                        <p>{s.intent}</p>
-                        <p className="font-mono text-xs text-text-dim">{s.id} · page {s.page}</p>
-                      </td>
-                      <td className={`${TD} font-mono`}>{s.op ?? "—"}</td>
-                      <td className={TD}>{s.target?.role ?? "—"}</td>
-                      <td className={TD}>{s.target ? s.target.label.join(" / ") : "—"}</td>
-                      <td className={`${TD} font-mono`}>{s.value ?? s.file ?? "—"}</td>
-                      <td className={TD}>{expectText(s)}</td>
-                      <td className={TD}>{s.gate != null ? <Status icon={Hand} word={`You do it: ${s.gate}`} tone="amber" /> : "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="text-sm text-text-dim">Domains: <span className="font-mono">{files.recipe.domains.join(", ")}</span></p>
-          </Section>
-
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Section id="binds" title="Binds (fieldmap)">
-              {Object.keys(files.fieldmap).length === 0 ? <p className="text-sm text-text-dim">No fields.</p> : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="text-left text-xs text-text-dim">
-                      <tr className="h-8 border-b">
-                        <th scope="col" className={TH}>Bind</th>
-                        <th scope="col" className={TH}>Label</th>
-                        <th scope="col" className={TH}>Role</th>
-                        <th scope="col" className={TH}>Required</th>
-                        <th scope="col" className={TH}>Check</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {Object.entries(files.fieldmap).map(([bind, f]) => (
-                        <tr key={bind} className="border-b last:border-b-0">
-                          <td className={`${TD} font-mono`}>{bind}</td>
-                          <td className={TD}>{f.label}</td>
-                          <td className={TD}>{f.role}</td>
-                          <td className={TD}>{f.required ? "Yes" : "No"}</td>
-                          <td className={`${TD} font-mono`}>{f.validator ?? "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </Section>
-
-            <Section id="gates" title="Gates (you do these at every level)">
-              {files.gates.length === 0 ? <p className="text-sm text-text-dim">No gates.</p> : (
-                <ul className="flex flex-col divide-y rounded-lg border">
-                  {files.gates.map((g) => (
-                    <li key={`${g.kind}@${g.where.step_id}`} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
-                      <Status icon={Hand} word={g.kind} tone="amber" />
-                      <span className="font-mono text-xs text-text-dim">step {g.where.step_id} · page {g.where.page}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Section>
-          </div>
-
-        </>
-      )}
-
-      <Section id="history" title="Version history">
-        {versions.length === 0 ? <p className="text-sm text-text-dim">No versions yet.</p> : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs text-text-dim">
-                <tr className="h-8 border-b">
-                  <th scope="col" className={TH}>Version</th>
-                  <th scope="col" className={TH}>Status</th>
-                  <th scope="col" className={TH}>Approved at</th>
-                  <th scope="col" className={TH}>By</th>
-                  <th scope="col" className={TH}>Content hash</th>
-                  <th scope="col" className={TH}><span className="sr-only">Diff</span></th>
+      <section className="panel" aria-labelledby="soldier-steps">
+        <div className="section-head">
+          <h2 id="soldier-steps">{T.savedSteps}</h2>
+          {files && <span className="readout">{T.stepsCount(steps.length, yours)}</span>}
+        </div>
+        {steps.length === 0 ? <ListEmpty text={T.noSteps} who={who} /> : (
+          <div className="well tablebox">
+            <table>
+              <caption className="sr-only">{T.stepsCaption}</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className="num">{T.cols.no}</th>
+                  <th scope="col">{T.cols.step}</th>
+                  <th scope="col">{T.cols.page}</th>
+                  <th scope="col">{T.cols.target}</th>
+                  <th scope="col">{T.cols.valueFrom}</th>
+                  <th scope="col">{T.cols.who}</th>
                 </tr>
               </thead>
               <tbody>
-                {versions.map((v) => (
-                  <tr key={v.id} aria-current={diff?.pick.id === v.id ? "true" : undefined} className="h-9 border-b last:border-b-0 aria-[current=true]:bg-surface-2">
-                    <td className="px-3 font-mono">v{v.version}</td>
-                    <td className="px-3"><Status {...(VERSION_STATUS[v.status] ?? VERSION_STATUS.draft!)} /></td>
-                    <td className="px-3 font-mono">{fmtDate(v.approvedAt)}</td>
-                    <td className="px-3">{v.approvedBy ? (v.approvedBy === userId ? "You" : v.approvedBy.slice(0, 8)) : "—"}</td>
-                    <td className="px-3 font-mono">{shortHash(v.contentHash)}</td>
-                    <td className="px-3">
-                      <Link href={`/skills/${sub.id}?diff=${v.version}#diff`} className="text-purple-light underline underline-offset-2"
-                        aria-label={`Show diff of v${v.version} against the version before it`}>
-                        Diff
-                      </Link>
-                    </td>
+                {steps.map((s, i) => (
+                  <tr key={s.id}>
+                    <th scope="row" className="num">{i + 1}</th>
+                    <td>{s.intent}</td>
+                    <td className="readout">{s.page}</td>
+                    <td className="readout">{s.target?.label[0] ? T.label(s.target.label[0]) : "—"}</td>
+                    <td className="readout">{valueFrom(s)}</td>
+                    <td className={isGateStep(s) ? "readout wait" : "readout"}>{isGateStep(s) ? T.who.you : T.who.replay}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </Section>
+      </section>
+
+      {files && (
+        <div className="split">
+          <section className="panel" aria-labelledby="soldier-gates">
+            <div className="section-head"><h2 id="soldier-gates">{T.gates}</h2></div>
+            <p className="note">{T.gatesNote}</p>
+            {files.gates.length === 0 ? <p className="muted small">{T.noGates}</p> : (
+              <ul className="well rows">
+                {files.gates.map((g) => (
+                  <li key={`${g.kind}@${g.where.step_id}`}>
+                    <div className="row-text">
+                      <span className="row-title">{g.kind.toLowerCase()}</span>
+                      <span className="readout wait">{T.gateAt(TERMS.gate, g.where.step_id)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="panel" aria-labelledby="soldier-values">
+            <div className="section-head"><h2 id="soldier-values">{T.values}</h2></div>
+            <p className="note">{T.valuesNote}</p>
+            {Object.keys(files.fieldmap).length + fileNames.length === 0 ? <p className="muted small">{T.noValues}</p> : (
+              <ul className="well rows">
+                {Object.entries(files.fieldmap).map(([name, f]) => (
+                  <li key={name}>
+                    <div className="row-text">
+                      <span className="row-title">{f.label}</span>
+                      <span className="readout">{name}</span>
+                    </div>
+                  </li>
+                ))}
+                {fileNames.map((name) => (
+                  <li key={name}>
+                    <div className="row-text">
+                      <span className="row-title">{T.sessionFile(name)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
+
+      <section className="panel" aria-labelledby="soldier-runs">
+        <div className="section-head"><h2 id="soldier-runs">{T.lastRuns}</h2></div>
+        {lastRuns.length === 0 ? <p className="muted small">{T.noRuns}</p> : <RunsTable rows={lastRuns} caption={T.lastRuns} hideSoldier />}
+      </section>
+
+      <div className="split">
+        <section className="panel" aria-labelledby="soldier-versions">
+          <div className="section-head"><h2 id="soldier-versions">{T.versions}</h2></div>
+          <ul className="well rows">
+            {versions.map((v) => (
+              <li key={v.id} aria-current={diff?.pick.id === v.id ? "true" : undefined}>
+                <div className="row-text">
+                  <span className="row-title">{v.status === "approved" ? T.current(v.version) : T.versionWord(v.version)}</span>
+                  <span className={v.status === "approved" ? "readout live" : v.status === "draft" ? "readout wait" : "readout"}>
+                    {[fmtDay(v.approvedAt ?? v.createdAt), T.versionState[v.status] ?? v.status].join(", ")}
+                  </span>
+                </div>
+                {v.status === "draft" ? (
+                  <Link className="btn btn--secondary btn--sm" href={`/skills/save/${v.id}`}>{T.review}</Link>
+                ) : (
+                  <Link className="btn btn--secondary btn--sm" href={`/skills/${sub.id}?diff=${v.version}#diff`} aria-label={T.diffAria(v.version)}>
+                    {T.diff}
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <div className="panel">
+          <section className="panel" aria-labelledby="soldier-sites">
+            <div className="section-head"><h2 id="soldier-sites">{T.sites}</h2></div>
+            {domains.length === 0 ? <p className="muted small">—</p> : (
+              <ul className="well rows">
+                {domains.map((d) => {
+                  const mine = siteRules.filter((r) => r.domain === d);
+                  return (
+                    <li key={d}>
+                      <div className="row-text">
+                        <span className="row-title">{d}</span>
+                        <span className={mine.some((r) => r.verdict !== "allow") ? "readout wait" : "readout"}>
+                          {mine.length ? mine.map((r) => `${r.action === "*" ? "all" : r.action.replace(/_/g, " ")}: ${r.verdict}`).join(", ") : T.noRule}
+                        </span>
+                      </div>
+                      <Link className="btn btn--secondary btn--sm" href="/settings/rules">{T.rules}</Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+          <section className="panel" aria-labelledby="soldier-control">
+            <div className="section-head"><h2 id="soldier-control">{T.control}</h2></div>
+            <div className="btns">
+              {live && <RunSoldierButton subagentId={sub.id} />}
+              {live && <Link className="btn btn--secondary btn--sm" href={`/skills/${sub.id}/change`}>{T.changeSteps}</Link>}
+            </div>
+          </section>
+        </div>
+      </div>
 
       {diff && (
-        <Section id="diff" title={`Diff: v${diff.pick.version} against ${diff.prev ? `v${diff.prev.version}` : "nothing (first version)"}`}>
+        <section className="panel" id="diff" aria-labelledby="soldier-diff">
+          <div className="section-head"><h2 id="soldier-diff">{T.diffTitle(diff.pick.version, diff.prev?.version ?? null)}</h2></div>
           {!diff.after || (diff.prev && !diff.before)
-            ? <p className="text-sm text-red">The stored files of this version failed their integrity check, so no diff is shown.</p>
-            : <SkillDiff before={diff.before} after={diff.after} />}
-        </Section>
+            ? <p className="errline" role="alert">{T.diffFailed}</p>
+            : <div className="well pad"><SkillDiff before={diff.before} after={diff.after} /></div>}
+        </section>
       )}
-    </div>
+    </>
   );
 }
