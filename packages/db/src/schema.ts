@@ -57,7 +57,18 @@ export interface RunLoopState {
   turns?: { stepId: string; n: number };
   /** Saved steps of the run's skill that apply to this session (branch steps that are off excluded); the shell's "n of m". */
   stepsTotal?: number;
+  /** Replay (FX6.1): the run_progress card was written. */
+  announced?: boolean;
+  /** Replay (FX6.1): real changes found while repairing (new gate / new field); they become one draft version at the end. */
+  repairs?: RepairNote[];
+  /** Replay (FX6.1): id of the draft skill version made from `repairs` ("none" when no draft could be made). */
+  drafted?: string;
 }
+
+/** One real change replay met (FX6.1, F-12): code-made, labels and gate kinds only, never a value. */
+export type RepairNote =
+  | { kind: "gate"; before: string; page: string; gate: string }
+  | { kind: "field"; before: string; page: string; role: string; label: string };
 
 export interface UserSettings {
   monthlyTokenLimit: number;

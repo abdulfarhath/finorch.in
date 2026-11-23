@@ -9,12 +9,20 @@
  * the human, and after Continue it is confirmed as a human step.
  *
  * Frames and values are never logged (B4.4). Errors are logged by name only.
+ *
+ * FX6.1 (replay of v3 saved steps): order per step (R6) = resolver cache -> label rules -> AI repair (resolver.md,
+ * small model, max 3 turns, labels only) -> you. The AI is called ONLY after cache and rules failed on the step, so
+ * a replay on unchanged pages makes no AI call (A7). A value missing or empty in the session raises `missing_data`
+ * (card in chat, run waits on a MISSING_DATA hold, resumes through `missingDataSaved`). A real change met while
+ * repairing (new gate / new field) is noted; at the end of the run it becomes a draft new version (replay-repair.ts).
+ * No autonomy levels (F-09): every non-gate step is acted on; before final submit the run stops at field_review.
+ * Cards go through ONE adapter (replay-cards.ts) in the template format {t, v, data}.
  */
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNull, isTerminal,
-  loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs,
-  SkillIntegrityError, sql, transition, withUser, type RunLoopState, type StepRecord, type Tx,
+  loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
+  SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
   FAILURE_GATE, FAILURES, checkExpect, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
@@ -22,7 +30,7 @@ import {
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
-  type Act, type Fieldmap, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
+  type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
 } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
@@ -31,6 +39,11 @@ import { onRunStatus, runStatusChanged } from "../runs";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
 import { zExecFailure, zSnapshotFrame } from "./frames";
 import { notePage, staticSetIfGrown } from "./pages";
+import {
+  errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, writeReplayCard, yourTurnCard,
+  type MissingItem, type ReviewField,
+} from "./replay-cards";
+import { addNote, draftFromNotes, fieldNote, gateNote } from "./replay-repair";
 import { SwapInError, buildDo, sessionValueHashes, inactiveSteps, waitDo } from "./swapin";
 
 const S = zRunStatus.enum;
@@ -72,6 +85,8 @@ interface RunState {
   fieldmap: Fieldmap;
   /** gates.json: gate kind by step id (R1). */
   gateAt: Map<string, HandoverKind>;
+  /** gates.json as verified (the base of a draft new version, FX6.1). */
+  gates: Gates;
   /** recipe.branches: branch number by step id. A branch applies when its `when` is true for the session (see `off`). */
   branchOf: Map<string, number>;
   /** Branch steps whose `when` is false for this run's session: never asked, never acted on, no row. */
@@ -120,6 +135,10 @@ interface RunState {
   changed: Map<string, boolean>;
   /** Recipe page signature -> URL paths it was seen on (page_signatures). Read once per run. */
   pathOf: Map<string, string[]>;
+  /** Durable (FX6.1): run_progress card written; real changes noted for a draft version; the draft made from them. */
+  announced: boolean;
+  repairs: RepairNote[];
+  drafted?: string;
 }
 
 // The socket-bound part of a run (reply queue, last snapshot, caches) lives in the process that holds the run's
@@ -135,6 +154,7 @@ const saveState = (t: Tx, st: RunState) => {
     reviewed: [...st.reviewed], watched: [...st.watched], current: st.current?.id, offPage: st.offPage,
     inFlight: st.inFlight, turns: st.turnsOf ? { stepId: st.turnsOf, n: st.stepTurns } : undefined,
     stepsTotal: stepsTotal(st.recipe, st.off),
+    announced: st.announced, repairs: st.repairs.length ? st.repairs : undefined, drafted: st.drafted,
   };
   return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
 };
@@ -258,12 +278,24 @@ function notify(runId: string, status: RunStatus) {
   if (status !== S.running) runStatusChanged(runId, status); // the loop's own moves to running need no kick
 }
 
-/** Pauses the run with a reason in the audit log (shown on the run page). Values never appear in `reason`. */
-async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>) {
+/** Step number (1-based recipe position) and intent, for plain-words cards ("step 4 (choose district)"). */
+const stepNoOf = (st: RunState, stepId: string | null | undefined) => st.recipe.steps.findIndex((s) => s.id === stepId) + 1;
+const stepWords = (st: RunState, stepId: string | null | undefined) => {
+  const no = stepNoOf(st, stepId);
+  const s = st.recipe.steps[no - 1];
+  return no > 0 && s ? `step ${no} (${s.intent})` : "the run";
+};
+
+/**
+ * Pauses the run with a reason in the audit log (shown on the run page) and an `error` card in the chat.
+ * Values never appear in `reason`.
+ */
+async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>, code: "PAGE_CHANGED" | "LIMIT_REACHED" | "RULE_STOP" | "UNKNOWN" = "UNKNOWN") {
   const run = await tx(st, async (t) => {
     if (extra) await extra(t);
     const r = await transition(t, st.runId, S.paused);
     await audit(t, { userId: st.userId, actor: "system", action: "run.pause", target: st.runId, detail: reason });
+    await writeReplayCard(t, st.userId, st.sessionId, errorCard(st.runId, code, `Paused at ${stepWords(st, st.current?.id)}: ${reason}`, true));
     return r;
   });
   notify(st.runId, run.status);
@@ -275,7 +307,7 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
  * asked), and one gate adds at most EXT_GATE_ROWS_MAX rows to a run; past that the extension still holds its own
  * gate state and refuses every act until Continue (R1), the run just gets no new row.
  */
-async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean } = {}) {
+async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean; why?: string } = {}) {
   const status = await tx(st, async (t) => {
     if (opts.row && stepId) {
       await rec(t, st, stepId, opts.row);
@@ -290,7 +322,14 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
         .where(and(eq(gateEvents.runId, st.runId), eq(gateEvents.kind, kind), stepId ? eq(gateEvents.stepId, stepId) : isNull(gateEvents.stepId)));
       if ((same?.n ?? 0) >= EXT_GATE_ROWS_MAX) return null;
     }
+    const [prev] = await t.select({ kind: gateEvents.kind }).from(gateEvents)
+      .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
     await openGate(t, st.runId, { kind, stepId });
+    // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
+    if (prev?.kind !== kind) {
+      const intent = st.recipe.steps.find((s) => s.id === stepId)?.intent;
+      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, stepNoOf(st, stepId), kind, intent, opts.why));
+    }
     const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
     return r!.status;
   });
@@ -354,17 +393,20 @@ async function steps(st: RunState): Promise<void> {
     if (signed) { await confirmHuman(st, [signed], snap.page_sig); continue; }
 
     if (!step) {
-      // Last step confirmed: done.
+      // Last step confirmed. Real changes met on the way become one draft new version first (FX6.1), then done + result.
+      if (st.repairs.length && !st.drafted) await draftVersion(st);
       const run = await tx(st, async (t) => {
         if (rp.status !== S.running) await transition(t, st.runId, S.running);
-        return transition(t, st.runId, S.done);
+        const r = await transition(t, st.runId, S.done);
+        await writeReplayCard(t, st.userId, st.sessionId, await resultCard(t, st.runId, `${st.recipe.name}: all saved steps done.`));
+        return r;
       });
       return notify(st.runId, run.status);
     }
     st.current = step;
     if (rp.status !== S.running) await tx(st, (t) => transition(t, st.runId, S.running));
 
-    // Mode: R11 (the government switch). No autonomy levels (F-09): a replay run acts on every non-gate step.
+    // Mode: R12 (the government switch). No autonomy levels (F-09): a replay run acts on every non-gate step.
     st.mode = stricter(st.mode, rp.mode);
 
     // The page is a later step's page: the human moved on (under a gate, or typing in Prepare + check). The steps
@@ -389,15 +431,8 @@ async function steps(st: RunState): Promise<void> {
       if (g0?.stepId === step.id && g0.closedAt) { await confirmHuman(st, [step], snap.page_sig); continue; }
       // The gate's page is not up yet (the human is still on an earlier page): ask there, not here.
       if (behind) return poll(st, WATCH_POLL_MS);
-      if (gk === G.SUBMIT && st.mode === M.replay && !st.reviewed.has(step.id)) {
-        // F-09: the user checks the fields (field_review) once before final submit. Resume → the SUBMIT gate.
-        st.reviewed.add(step.id);
-        const run = await tx(st, async (t) => {
-          await saveState(t, st);
-          return transition(t, st.runId, S.ready_to_submit);
-        });
-        return notify(st.runId, run.status);
-      }
+      // F-09: the user checks the fields (field_review) once before final submit. Resume → the SUBMIT gate.
+      if (gk === G.SUBMIT && (await reviewStop(st, step.id))) return;
       if (st.stale) return poll(st, 0); // Continue came in meanwhile: look at the page again first
       return handToHuman(st, gk, step.id);
     }
@@ -419,7 +454,7 @@ async function steps(st: RunState): Promise<void> {
       if (await changedPage(st, snap)) {
         // One odd snapshot (page still loading, a dialog open) is not a portal release: pause when the next poll agrees.
         if (st.changedSeen !== snap.page_sig) { st.changedSeen = snap.page_sig; return poll(st, WATCH_POLL_MS); }
-        return pauseRun(st, `${PAUSE_REPAIR}: the portal changed this page and the skill no longer matches it.`);
+        return pauseRun(st, `${PAUSE_REPAIR}: the portal changed this page and the skill no longer matches it.`, undefined, "PAGE_CHANGED");
       }
       return poll(st, WATCH_POLL_MS);
     }
@@ -511,10 +546,14 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   if (st.turnsOf !== step.id) { st.turnsOf = step.id; st.stepTurns = 0; } // same step again (pause, reconnect, restart): the count goes on (R4)
   st.execFailure = undefined;
   st.aiError = undefined;
+  // FX6.1: a value or file the step needs is not in the session: ask first (no act, no AI turn, no cache write).
+  if (await askMissing(st, step, false)) return true;
   const t0 = Date.now();
   const r = await resolve(step, snap, deps(st, step));
   const ms = Date.now() - t0;
-  const base = { pageSig: snap.page_sig, method: r.method, ms, aiTurns: st.stepTurns };
+  // In replay the AI tier is the repair (R6: cache -> label rules -> AI repair -> you).
+  const method = r.method === zStepMethod.enum.ai ? zStepMethod.enum.repair : r.method;
+  const base = { pageSig: snap.page_sig, method, ms, aiTurns: st.stepTurns };
 
   if (r.ok) {
     await tx(st, async (t) => {
@@ -526,8 +565,15 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   }
   const exec = st.execFailure;
   if (exec === "halt") return true; // paused, gate open or socket gone before anything was sent
+  // The value was empty at typing time ("" or invalid), or the extension could not fetch the file: the act did not
+  // type anything. Ask in the chat and wait; the step runs again after the value is saved.
+  if (exec === "missing_data" || exec === "file_unavailable") {
+    await askMissing(st, step, true);
+    return true;
+  }
   if (exec === "gate") {
     // The extension refused the act: a gate is open on the page (R1). The act did not run.
+    await noteChange(st, gateNote(step, snap.page_sig, st.extGate));
     await handToHuman(st, st.extGate ?? G.BLOCKED, step.id, { announce: false, ext: true });
     return true;
   }
@@ -535,15 +581,151 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   if (cap === "cap_run" || cap === "cap_month") {
     // Not a hand-off (method ai): after the user resumes, the step is resolved again.
     await pauseRun(st, cap === "cap_run" ? "AI token cap for this run reached" : "monthly AI token limit reached", (t) =>
-      rec(t, st, step.id, { ...base, method: zStepMethod.enum.ai, ok: false, failureClass: "ai_error" }));
+      rec(t, st, step.id, { ...base, method: zStepMethod.enum.repair, ok: false, failureClass: "ai_error" }), "LIMIT_REACHED");
     return true;
   }
   const failure = exec ?? r.failure;
+  // A real change (F-12): a gate the saved steps do not have here, or a field with an error no saved step fills.
+  // The user does this one step now; the change becomes a draft new version at the end of the run.
+  if (exec === undefined && r.failure === "gate") await noteChange(st, gateNote(step, snap.page_sig, r.gate));
+  else if (exec === undefined && (r.failure === "field_error" || r.failure === "expect_failed")) await noteChange(st, fieldNote(step, r.snapshot, st.recipe));
   // The resolver names the gate kind when it refused a gate control (A-67): show that, not BLOCKED.
   await handToHuman(st, exec === undefined && r.failure === "gate" ? r.gate : gateFor(failure), step.id, {
     row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: failure },
     repair: exec === undefined && REPAIR.has(r.failure),
+    why: r.detail,
   });
+  return true;
+}
+
+/** Notes a real change once (durable in loop_state, so a restart keeps it). */
+async function noteChange(st: RunState, n: RepairNote | undefined) {
+  if (n && addNote(st.repairs, n)) await tx(st, (t) => saveState(t, st));
+}
+
+/** The draft new version from the run's notes (FX6.1). A failure here never fails the run. */
+async function draftVersion(st: RunState) {
+  const before: SkillContent = { recipe: st.recipe, fieldmap: st.fieldmap, gates: st.gates };
+  try {
+    await tx(st, async (t) => {
+      const id = await draftFromNotes(t, { userId: st.userId, runId: st.runId, sessionId: st.sessionId, skillId: st.skillId, before, notes: st.repairs });
+      st.drafted = id ?? "none";
+      await saveState(t, st);
+    });
+  } catch (e) {
+    logErr("draft version", st.runId, e);
+    st.drafted = "none";
+    await tx(st, (t) => saveState(t, st)).catch(() => undefined);
+  }
+}
+
+// ── Missing data (FX6.1): the run waits on a MISSING_DATA hold; the chat card asks; missingDataSaved resumes ──
+
+/**
+ * Value / file names of the steps from `from` on (branch steps that are off excluded) that the session lacks or holds
+ * an invalid value for. Names and validity only: nothing is decrypted here (FX1.3).
+ */
+async function missingFrom(t: Tx, st: RunState, from: RecipeStep): Promise<MissingItem[]> {
+  const meta = await sessionValueMeta(t, st.sessionId);
+  const { files } = await sessionNames(t, st.sessionId);
+  const out: MissingItem[] = [];
+  const seen = new Set<string>();
+  const list = st.recipe.steps;
+  for (const s of list.slice(Math.max(0, list.indexOf(from)))) {
+    if (st.off.has(s.id) || gateOf(st, s)) continue;
+    const name = stepName(s);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const file = name.startsWith("file.");
+    const lacks = file ? !files.includes(name) : !meta.get(name)?.valid;
+    if (lacks) out.push(missingItem(st, s, name));
+  }
+  return out;
+}
+
+/** The value or file name a step types, chooses or uploads (UNBOUND = none). */
+const stepName = (s: RecipeStep) =>
+  s.op === zActOp.enum.UPLOAD ? s.file
+    : (s.op === zActOp.enum.TYPE || s.op === zActOp.enum.SELECT) && s.value !== "UNBOUND" ? s.value : undefined;
+
+const missingItem = (st: RunState, s: RecipeStep, name: string): MissingItem => {
+  const f = st.fieldmap[name];
+  return { key: name, label: f?.label || s.target?.label[0] || name, type: missingType(f?.validator, name.startsWith("file.")) };
+};
+
+/**
+ * Asks for the step's missing value (with the other missing names further on, up to 10) and holds the run.
+ * `known`: typing time already found the value empty or the file unavailable. Returns false when nothing is missing.
+ */
+async function askMissing(st: RunState, step: RecipeStep, known: boolean): Promise<boolean> {
+  const own = stepName(step);
+  if (!own) return false;
+  const status = await tx(st, async (t) => {
+    const items = await missingFrom(t, st, step);
+    if (!items.some((i) => i.key === own)) {
+      if (!known) return null;
+      items.unshift(missingItem(st, step, own));
+    } else items.sort((a, b) => (a.key === own ? -1 : b.key === own ? 1 : 0));
+    if (st.inFlight === step.id) st.inFlight = undefined; // nothing was typed (swap-in refused, or the file never came)
+    await saveState(t, st);
+    const [prev] = await t.select({ kind: gateEvents.kind }).from(gateEvents)
+      .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
+    await openGate(t, st.runId, { kind: G.MISSING_DATA, stepId: step.id });
+    if (prev?.kind !== G.MISSING_DATA) await writeReplayCard(t, st.userId, st.sessionId, missingDataCard(st.runId, items));
+    const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
+    return r!.status;
+  });
+  if (!status) return false;
+  notify(st.runId, status);
+  return true;
+}
+
+/**
+ * Call after the user saved values / files for a run's missing_data card (chat `missing_data_submit`, after
+ * putSessionValue / putSessionFile). Closes the MISSING_DATA hold; the loop then runs the step again (and asks again
+ * if a value is still missing). No-op when no such hold is open.
+ */
+export async function missingDataSaved(userId: string, runId: string): Promise<void> {
+  const run = await withUser(appDb(), userId, async (t) => {
+    const [open] = await t.select({ kind: gateEvents.kind }).from(gateEvents)
+      .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+    if (open?.kind !== G.MISSING_DATA) return null;
+    return closeGate(t, runId);
+  });
+  if (run) runStatusChanged(runId, run.status);
+}
+
+// ── Field review (F-09): before final submit, every value NAME with its source; the user submits ─────────
+
+/** Value and file names the active steps fill, in recipe order (names and labels only). */
+function reviewFields(st: RunState): ReviewField[] {
+  const out = new Map<string, string>();
+  for (const s of st.recipe.steps) {
+    if (st.off.has(s.id) || gateOf(st, s)) continue;
+    const name = stepName(s);
+    if (name && !out.has(name)) out.set(name, missingItem(st, s, name).label);
+  }
+  return [...out].map(([key, label]) => ({ key, label }));
+}
+
+/**
+ * Takes the field_review stop once per `key` (a SUBMIT step id, or the page of an extension-seen SUBMIT gate): the
+ * run goes to ready_to_submit and a field_review card goes to the chat. True = stopped. Replay only. A run that
+ * fills no value has nothing to review and goes straight to the SUBMIT gate (still the user's, R4).
+ */
+async function reviewStop(st: RunState, key: string): Promise<boolean> {
+  if (st.mode !== M.replay || st.reviewed.has(key)) return false;
+  const fields = reviewFields(st);
+  if (fields.length === 0) return false;
+  st.reviewed.add(key);
+  const run = await tx(st, async (t) => {
+    await saveState(t, st);
+    const r = await transition(t, st.runId, S.ready_to_submit);
+    const card = await fieldReviewCard(t, st.runId, st.sessionId, "before final submit", fields);
+    if (card) await writeReplayCard(t, st.userId, st.sessionId, card);
+    return r;
+  });
+  notify(st.runId, run.status);
   return true;
 }
 
@@ -653,15 +835,20 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
       const valueHashes = old?.valueHashes ?? (await sessionValueHashes(t, sessionId));
       const off = await inactiveSteps(t, sessionId, skill.recipe);
       const total = stepsTotal(skill.recipe, off);
-      if (run.loopState.stepsTotal !== total) {
-        await t.update(runs).set({ loopState: { ...run.loopState, stepsTotal: total } }).where(eq(runs.id, runId));
+      // The run_progress card is written once per run (FX6.1), with the loop state that says so.
+      const announce = !run.loopState.announced;
+      if (run.loopState.stepsTotal !== total || announce) {
+        await t.update(runs).set({ loopState: { ...run.loopState, stepsTotal: total, announced: true } }).where(eq(runs.id, runId));
       }
-      return { rp, skillId, sessionId, skill, valueHashes, off, ls: run.loopState };
+      if (announce) await writeReplayCard(t, userId, sessionId, progressCard(runId));
+      return { rp, skillId, sessionId, skill, valueHashes, off, ls: { ...run.loopState, announced: true } };
     } catch (e) {
       if (!(e instanceof SkillIntegrityError)) throw e;
       // R8 / docs/11 T4: a skill that does not verify never runs.
       const r = await transition(t, runId, S.failed);
       await audit(t, { userId, actor: "system", action: "run.fail", target: runId, detail: "skill failed verification" });
+      await writeReplayCard(t, userId, sessionId, errorCard(runId, "SIGNATURE_INVALID",
+        "This soldier's saved steps failed their signature check, so the run did not start. Save and sign the soldier again.", false));
       return { failed: r.status };
     }
   });
@@ -670,7 +857,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
   const { rp, skillId, sessionId, skill, valueHashes, off, ls } = res;
   return {
     runId, userId, sessionId, skillId,
-    recipe: skill.recipe, fieldmap: skill.fieldmap,
+    recipe: skill.recipe, fieldmap: skill.fieldmap, gates: skill.gates,
     gateAt: new Map(skill.gates.map((x) => [x.where.step_id, x.kind])),
     branchOf: new Map((skill.recipe.branches ?? []).flatMap((b, n) => b.steps.map((id) => [id, n] as const))),
     off,
@@ -681,6 +868,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     inFlight: ls.inFlight, turnsOf: ls.turns?.stepId,
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
+    announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted,
   };
 }
 
@@ -703,7 +891,8 @@ async function onOpen(runId: string) {
     else await handToHuman(st, gateFor("no_page"), lost, { announce: false, row: { ...HUMAN_OK(undefined), ok: false, failureClass: "no_page" } });
   }
   const { rp } = await view(st);
-  if (rp.openGate) sendToRun(runId, { t: "gate", gate: rp.openGate.kind }); // R1: the extension shows the open gate again
+  // R1: the extension shows the open gate again. A MISSING_DATA hold is answered in the chat, not in the tab.
+  if (rp.openGate && rp.openGate.kind !== G.MISSING_DATA) sendToRun(runId, { t: "gate", gate: rp.openGate.kind });
   poll(st, 0); // CONTRACT: `do` WAIT 0 at start and after every reconnect
 }
 
@@ -715,7 +904,7 @@ async function govCheck(st: RunState) {
   st.mode = M.prepare; // in memory first: no act leaves after this snapshot
   const [run] = await tx(st, (t) => t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)));
   if (!run || isTerminal(run.status)) return;
-  await pauseRun(st, "government portal with automation off: Prepare + check", async (t) => setRunMode(t, st.runId, M.prepare));
+  await pauseRun(st, "government portal with ORCHESH_GOV_AUTOMATION off: prepare mode (copy buttons, you type)", async (t) => setRunMode(t, st.runId, M.prepare), "RULE_STOP");
 }
 
 async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
@@ -752,7 +941,7 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   // Portal release (docs/04 §3): new signature on a known path → watch mode: pause on this page.
   st.watched.add(snapshot.page_sig);
   const down = (t: Tx) => saveState(t, st);
-  if (st.mode === M.replay) await pauseRun(st, "portal page changed (new page signature): check it, then resume", down);
+  if (st.mode === M.replay) await pauseRun(st, "portal page changed (new page signature): check it, then resume", down, "PAGE_CHANGED");
   else await tx(st, down);
 }
 
@@ -771,12 +960,17 @@ async function onGate(st: RunState, kind: HandoverKind) {
   if (states.get(st.runId) !== st) return;
   const v = await view(st);
   if (isTerminal(v.rp.status)) return;
-  // fill_all_review: the review stop was just taken on this page. A gate the extension sees there (the submit page
+  // field_review: the review stop was just taken on this page. A gate the extension sees there (the submit page
   // always shows one) must not replace it; Resume opens the SUBMIT gate (steps()).
   if (v.rp.status === S.ready_to_submit) return;
   const step = v.step;
   const own = step && gateOf(st, step);
-  if (!own) return handToHuman(st, kind, step?.id ?? null, { announce: false, ext: true });
+  if (!own) {
+    // A final-submit gate the saved steps do not mark: the field_review stop comes first (F-09).
+    if (kind === G.SUBMIT && (await reviewStop(st, `page:${st.snap?.page_sig ?? "submit"}`))) return;
+    if (step && st.snap) await noteChange(st, gateNote(step, st.snap.page_sig, kind));
+    return handToHuman(st, kind, step?.id ?? null, { announce: false, ext: true });
+  }
   // At a recipe gate step the recipe names the gate: the detector's first hit can be another kind (CAPTCHA on the
   // LOGIN page, EVC on the SUBMIT page). On another page it is not this step's gate (no step id), so Continue on it
   // does not confirm the step.

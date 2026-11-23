@@ -83,7 +83,10 @@ export async function buildDo(tx: Tx, run: DoContext, act: Act, fieldmap: Fieldm
   if (act.file !== undefined) clean.file = act.file;
 
   const extra: DoExtra = {};
-  if (act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) extra.value = await swapIn(tx, run.sessionId, run.step, act, fieldmap);
+  // v3 saved step (FX6.1): a SELECT of a static option label (`option`, page text recorded in training, never a
+  // session value) has no value name: nothing is decrypted, the label goes in `act.option`.
+  const option = act.op === zActOp.enum.SELECT && act.bind === undefined && run.step?.value === undefined ? run.step?.option : undefined;
+  if (act.op === zActOp.enum.TYPE || (act.op === zActOp.enum.SELECT && option === undefined)) extra.value = await swapIn(tx, run.sessionId, run.step, act, fieldmap);
   if (act.op === zActOp.enum.UPLOAD && (!run.step || act.file !== run.step.file)) throw new SwapInError("bad_bind");
   if (act.target_id !== undefined && run.epoch !== undefined) extra.epoch = run.epoch;
   let set: string[] | undefined;
@@ -91,7 +94,8 @@ export async function buildDo(tx: Tx, run: DoContext, act: Act, fieldmap: Fieldm
     const [p] = await tx.select({ set: pageSignatures.staticTextSet }).from(pageSignatures).where(eq(pageSignatures.sig, run.pageSig));
     set = p?.set ?? [];
   }
-  return { frame: { t: "do", act: clean, value_ttl_ms: VALUE_TTL_MS }, extra: withPage(extra, run.step, run.pageSig, set) };
+  const frameAct = option === undefined ? clean : { ...clean, option: option.slice(0, 120) };
+  return { frame: { t: "do", act: frameAct, value_ttl_ms: VALUE_TTL_MS }, extra: withPage(extra, run.step, run.pageSig, set) };
 }
 
 function withPage(extra: DoExtra, step: RecipeStep | undefined, pageSig: string | undefined, set: readonly string[] | undefined): DoExtra {

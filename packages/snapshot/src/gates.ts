@@ -1,7 +1,7 @@
 // Gate rules (R1): the one rule set for "this control is part of a gate". Used by the extension gate detector
 // (background.ts), the executor click/type guard (page/execute.ts), the Teach recorder and the resolver's act
 // vetting (packages/resolver), so the three places cannot drift. Pure TS over the value-blind snapshot
-// (roles, labels, states, secret flag): no DOM, no chrome.*. Every gate is done by the human, at every autonomy level.
+// (roles, labels, states, secret flag): no DOM, no chrome.*. Every gate is done by the human, always (R4).
 import { type GateKind, zGateKind } from "@orchesh/shared";
 import type { Role, SnapEl, Snapshot } from "./core.ts";
 
