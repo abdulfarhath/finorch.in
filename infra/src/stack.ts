@@ -236,7 +236,7 @@ export class OrcheshStack extends cdk.Stack {
           S3_BUCKET: bucket.bucketName,
           MODEL_SMALL: "claude-haiku-5-5",
           MODEL_LARGE: "claude-sonnet-5-5",
-          ORCHESH_GOV_AUTOMATION: "off", // R11
+          ORCHESH_GOV_AUTOMATION: "off", // R12: off | fill (lib/gov.ts)
         },
         // Injected by the execution role at start; the task role gets no secrets access.
         // The owner DATABASE_URL is not given to the service: only the migrate task gets it.
