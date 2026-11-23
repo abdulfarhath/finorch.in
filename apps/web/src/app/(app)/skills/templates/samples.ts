@@ -8,7 +8,7 @@ import type { Template } from "@orchesh/shared";
 
 const AT = "2026-01-01T10:00:00+05:30";
 const LATER = "2026-01-01T10:05:00+05:30";
-const OFFICER = { name: "sample officer", palette: "gst" } as const;
+const OFFICER = { name: "sample", palette: "gst" } as const;
 const SOLDIER = { name: "Sample task", version: 1, signed: true, status: "ready", lastRunAt: AT, avgTokens: 1100 } as const;
 
 export const SAMPLES: Record<Template, { t: Template; v: number; data: unknown }> = {
