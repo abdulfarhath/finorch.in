@@ -1,0 +1,206 @@
+/**
+ * The run engine's interface for the commander chat (FX4.4) and the run page. Every function runs inside the
+ * caller's `withRequestUser` tx (RLS: the user's own rows). Socket work (frames to the extension) happens through the
+ * gateway in this process; DB state is what the loops read, so a change made here is picked up after commit
+ * (kickTraining re-reads a few times).
+ */
+import {
+  and, closeGate, createRun, eq, gateEvents, isNull, isTerminal, newTrainingState, putSessionValue, rules, isNotNull, runs, skills,
+  transition, updateTraining, type Tx,
+} from "@orchesh/db";
+import { auditAs } from "../audit";
+import { applyRunMode, govAutomationOn, isGovHost } from "../gov";
+import { runStatusChanged } from "../runs";
+import { hasSocket, sendToRun } from "../ws/gateway";
+import { appendRunCard } from "./card-port";
+import { sessionFileNames, sessionValueNames } from "./session-port";
+import { kickTraining, openHost } from "./training";
+
+export class EngineNotBuiltError extends Error {
+  constructor(what: string) {
+    super(`${what} is not built yet.`);
+    this.name = "EngineNotBuiltError";
+  }
+}
+
+/** A refusal with a plain message for the chat (shown like EngineNotBuiltError, as an error card). */
+export class TrainingRefusedError extends EngineNotBuiltError {
+  constructor(message: string) {
+    super("Training");
+    this.message = message;
+    this.name = "TrainingRefusedError";
+  }
+}
+
+export type EngineUser = { id: string };
+
+export type StartTrainingInput = {
+  /** Work session of the chat (every run belongs to one; one active run per session). */
+  sessionId: string;
+  /** The user's order, as typed (TRAINING_LOOP §2). Free-text items ("a pant") stay here; never a saved value. */
+  goal: string;
+  /** Officer the new soldier will likely go under (placement hint only). */
+  agentId?: string;
+  /** Start page on a site whose rule is already confirmed (the chat ran the site check first). */
+  startUrl?: string;
+  /** Text of an uploaded guide, given to the explorer as hints (F-03 c). PII-scanned before it gets here. */
+  guideText?: string;
+};
+
+// shortcut: gov switch read here as `on` (lib/gov.ts) or `fill` (F-16) — upgrade: govMode() from lib/gov.ts after merge
+const govFill = () => govAutomationOn() || process.env.ORCHESH_GOV_AUTOMATION === "fill";
+
+/** Checks the start page: https (http on localhost), a confirmed allow rule, not a government portal with automation off. */
+async function checkStart(tx: Tx, startUrl: string | undefined): Promise<string | undefined> {
+  if (!startUrl) return undefined;
+  const host = openHost(startUrl);
+  if (!host) throw new TrainingRefusedError("The start page must be an https address.");
+  if (isGovHost(host) && !govFill()) {
+    throw new TrainingRefusedError(`${host} is a government portal and automation is off, so Orchesh cannot train on it. Use prepare mode: Orchesh shows the values with copy buttons and you type them.`);
+  }
+  const [rule] = await tx.select({ id: rules.id }).from(rules)
+    .where(and(eq(rules.domain, host), eq(rules.verdict, "allow"), isNotNull(rules.approvedAt), eq(rules.reviewNeeded, false))).limit(1);
+  if (!rule && host !== "localhost") throw new TrainingRefusedError(`${host} has no confirmed site rule yet. Confirm the site rule first.`);
+  return host;
+}
+
+/**
+ * Creates a `training` run (createRun mode "training", goal = the order) with a fresh training loop state. The client
+ * then sends the extension `{t:"start", mode:"training", run_id, start_url?, title, who?}`; the extension opens the
+ * WebSocket and the training loop (engine/training.ts) drives the run.
+ */
+export async function startTrainingRun(tx: Tx, user: EngineUser, input: StartTrainingInput): Promise<{ runId: string }> {
+  const goal = input.goal.replace(/\s+/g, " ").trim().slice(0, 500);
+  if (!goal) throw new TrainingRefusedError("Say what the task is, then start training.");
+  const host = await checkStart(tx, input.startUrl);
+  const run = await createRun(tx, {
+    userId: user.id, sessionId: input.sessionId, mode: "training", goal,
+    loopState: {
+      training: newTrainingState({
+        startUrl: input.startUrl, guide: input.guideText?.slice(0, 4000), agentId: input.agentId, domains: host ? [host] : [],
+      }),
+      ...(host ? { site: host } : {}), stepsExpected: 10, valuesUsed: [], stepInfo: {},
+    },
+  });
+  await auditAs(tx, { userId: user.id, actor: "user" }, "run.training.start", run.id, host ?? "no start page");
+  await appendRunCard(tx, user.id, input.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
+  return { runId: run.id };
+}
+
+/**
+ * `demo` ("i will show you", F-03 b): a run with no skill whose recording the extension uploads to
+ * POST /api/extension/runs/:id/trace. Not in the chat's interface yet (integrator: wire the teach card's demo button).
+ */
+export async function startDemoRun(tx: Tx, user: EngineUser, input: Omit<StartTrainingInput, "guideText">): Promise<{ runId: string }> {
+  const goal = input.goal.replace(/\s+/g, " ").trim().slice(0, 500) || "Demonstration";
+  const host = await checkStart(tx, input.startUrl);
+  const run = await createRun(tx, {
+    userId: user.id, sessionId: input.sessionId, mode: "demo", goal,
+    loopState: { training: newTrainingState({ startUrl: input.startUrl, agentId: input.agentId, domains: host ? [host] : [] }), ...(host ? { site: host } : {}) },
+  });
+  await auditAs(tx, { userId: user.id, actor: "user" }, "run.demo.start", run.id, host ?? "no start page");
+  return { runId: run.id };
+}
+
+const runOf = async (tx: Tx, runId: string) => {
+  const [r] = await tx.select().from(runs).where(eq(runs.id, runId)).limit(1);
+  if (!r) throw new TrainingRefusedError("Run not found.");
+  return r;
+};
+
+/**
+ * `take_over`: the user finishes the run by hand; the engine stops acting. The server has no take-over frame
+ * (CONTRACT §8: take over is a side panel control), so the run is paused and, for training, held as taken over.
+ */
+// shortcut: take over from the app = pause + held (the side panel keeps its own take-over state) — upgrade: a server -> extension `control` frame
+export async function takeOverRun(tx: Tx, user: EngineUser, runId: string): Promise<void> {
+  const r = await runOf(tx, runId);
+  if (isTerminal(r.status)) return;
+  if (r.mode === "training" && r.loopState.training) await updateTraining(tx, runId, (tr) => { tr.held = "take_over"; });
+  const run = await transition(tx, runId, "paused");
+  await auditAs(tx, { userId: user.id, actor: "user" }, "run.take_over", runId);
+  setTimeout(() => runStatusChanged(runId, run.status), 300);
+}
+
+/**
+ * `gate_input_save` (your_turn needsInput, e.g. a challan number): stored encrypted in the run's session as
+ * `session.gate_input_<stepNo>` (source "you"), never in loop state, a log or the AI context.
+ */
+export async function saveGateInput(tx: Tx, user: EngineUser, input: { runId: string; stepNo: number; value: string }): Promise<void> {
+  const r = await runOf(tx, input.runId);
+  const n = Math.max(1, Math.min(999, Math.trunc(input.stepNo)));
+  await putSessionValue(tx, { userId: user.id, sessionId: r.sessionId, name: `session.gate_input_${n}`, value: input.value, source: "you", label: `Input at step ${n}` });
+  await auditAs(tx, { userId: user.id, actor: "user" }, "run.gate_input", input.runId, `step ${n}`);
+}
+
+/**
+ * `run_retry`: a new run in the same session. Training: same order, start page and guide, fresh state (the steps of
+ * the old run are not reused). Replay: the soldier's latest signed version.
+ */
+// shortcut: `fromStep` is ignored (a retry starts from the beginning of the task) — upgrade: replay resumes at fromStep via confirmed_step_id
+export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string; fromStep?: number }): Promise<{ runId: string }> {
+  const r = await runOf(tx, input.runId);
+  if (!isTerminal(r.status)) throw new TrainingRefusedError("This run is still in progress. Stop it first, then retry.");
+  if (r.mode === "training" || r.mode === "demo") {
+    const old = r.loopState.training;
+    const host = await checkStart(tx, old?.startUrl);
+    const run = await createRun(tx, {
+      userId: user.id, sessionId: r.sessionId, mode: r.mode, goal: r.goal,
+      loopState: {
+        training: newTrainingState({ startUrl: old?.startUrl, guide: old?.guide, agentId: old?.agentId, domains: host ? [host] : old?.domains ?? [] }),
+        ...(host ? { site: host } : {}),
+      },
+    });
+    if (r.mode === "training") await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
+    return { runId: run.id };
+  }
+  if (!r.skillId) throw new TrainingRefusedError("This run has no soldier to retry.");
+  const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId));
+  const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, mode: "prepare", subagentId: sk!.subagentId });
+  await applyRunMode(tx, { id: run.id, skillId: run.skillId });
+  await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
+  return { runId: run.id };
+}
+
+/** `focus_tab`: bring the run's tab to the front (WS `focus_tab`). No socket: the extension is not connected. */
+export async function focusRunTab(tx: Tx, _user: EngineUser, runId: string): Promise<void> {
+  await runOf(tx, runId); // RLS: only the user's own run
+  if (!hasSocket(runId) || !sendToRun(runId, { t: "focus_tab" })) {
+    throw new TrainingRefusedError("The extension is not connected to this run. Open the Orchesh side panel.");
+  }
+}
+
+/**
+ * `missing_data_submit` for a run that waits on an ASK: the named values are now in the session, go on.
+ * Training: when every asked name has a value (or file), the run goes back to running and the loop looks at the page
+ * again. Replay: the MISSING_DATA hand-over is closed and the loop polls.
+ */
+export async function valuesProvided(tx: Tx, user: EngineUser, input: { runId: string; names: string[] }): Promise<void> {
+  const r = await runOf(tx, input.runId);
+  if (isTerminal(r.status)) return;
+  if (r.mode === "training" && r.loopState.training) {
+    const values = new Map((await sessionValueNames(tx, r.sessionId)).map((v) => [v.name, v.filled]));
+    const files = new Set((await sessionFileNames(tx, r.sessionId)).map((f) => f.name));
+    const go = await updateTraining(tx, input.runId, (tr) => {
+      if (tr.phase !== "ask") return false;
+      const left = (tr.ask ?? []).filter((n) => !(n.startsWith("file.") ? files.has(n) : values.get(n)));
+      if (left.length) { tr.ask = left; return false; }
+      tr.ask = undefined;
+      tr.phase = "explore";
+      tr.tries = 0;
+      tr.lastError = undefined;
+      return true;
+    });
+    if (go && r.status === "waiting_human") await transition(tx, input.runId, "running");
+    await auditAs(tx, { userId: user.id, actor: "user" }, "run.values", input.runId, input.names.slice(0, 20).join(" ").slice(0, 300));
+    if (go) kickTraining(input.runId);
+    return;
+  }
+  // shortcut: call missingDataSaved(userId, runId) from loop.ts after merge (replay branch worktree-agent-a2517f4766a5d3b02) — upgrade: that function resumes the replay step
+  const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
+    .where(and(eq(gateEvents.runId, input.runId), isNull(gateEvents.closedAt))).limit(1);
+  if (open?.kind === "MISSING_DATA") {
+    const run = await closeGate(tx, input.runId);
+    setTimeout(() => runStatusChanged(input.runId, run.status), 300);
+  }
+}
