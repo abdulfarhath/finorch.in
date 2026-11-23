@@ -83,7 +83,11 @@ export async function buildDo(tx: Tx, run: DoContext, act: Act, fieldmap: Fieldm
   if (act.file !== undefined) clean.file = act.file;
 
   const extra: DoExtra = {};
-  if (act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) extra.value = await swapIn(tx, run.sessionId, run.step, act, fieldmap);
+  // v3 (CONTRACT §5.1): a saved SELECT by visible option text carries `option` in the act and needs no value.
+  const byOption = act.op === zActOp.enum.SELECT && !act.bind && run.step?.option !== undefined && run.step.value === undefined;
+  const out: Act & { option?: string } = clean;
+  if (byOption) out.option = run.step!.option!.slice(0, 120);
+  else if (act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) extra.value = await swapIn(tx, run.sessionId, run.step, act, fieldmap);
   if (act.op === zActOp.enum.UPLOAD && (!run.step || act.file !== run.step.file)) throw new SwapInError("bad_bind");
   if (act.target_id !== undefined && run.epoch !== undefined) extra.epoch = run.epoch;
   let set: string[] | undefined;
@@ -91,7 +95,7 @@ export async function buildDo(tx: Tx, run: DoContext, act: Act, fieldmap: Fieldm
     const [p] = await tx.select({ set: pageSignatures.staticTextSet }).from(pageSignatures).where(eq(pageSignatures.sig, run.pageSig));
     set = p?.set ?? [];
   }
-  return { frame: { t: "do", act: clean, value_ttl_ms: VALUE_TTL_MS }, extra: withPage(extra, run.step, run.pageSig, set) };
+  return { frame: { t: "do", act: out, value_ttl_ms: VALUE_TTL_MS }, extra: withPage(extra, run.step, run.pageSig, set) };
 }
 
 function withPage(extra: DoExtra, step: RecipeStep | undefined, pageSig: string | undefined, set: readonly string[] | undefined): DoExtra {

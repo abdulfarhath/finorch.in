@@ -1,7 +1,8 @@
 /**
  * POST /api/extension/runs/:runId/evidence — one masked PNG from the extension (CONTRACT.md "Evidence (B5.6)").
  * Body = PNG bytes; headers x-evidence-kind (screenshot | receipt), optional x-step-id. 201 { id }.
- * 401 bad device, 403 wrong origin, 404 no such run for this device's user, 410 run finished, 400 empty body or bad header, 411/413 size, 415 not a PNG.
+ * 401 bad device, 403 wrong origin, 404 no such run for this device's user, 410 run finished, 400 empty body or bad header, 411/413 size, 415 not a PNG,
+ * 409 the run already has its one screenshot / receipt (F-18).
  * The image is already masked in the extension (docs/03 §5); the server never unmasks or reads it.
  */
 import { createHash } from "node:crypto";
@@ -56,6 +57,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
     if (!run) return 404 as const;
     const lateReceipt = run.status === zRunStatus.enum.done && !!run.endedAt && Date.now() - run.endedAt.getTime() < DONE_GRACE_MS;
     if (isTerminal(run.status) && !lateReceipt) return 410 as const;
+    // F-18: one masked screenshot before submit + one receipt per run. Lock the run row so two uploads cannot both pass.
+    // shortcut: use evidenceSlotFree(tx, runId, kind) from lib/evidence.ts after merge (replay branch) — same rule
+    await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, id.data)).for("update");
+    const [taken] = await tx.select({ id: evidence.id }).from(evidence)
+      .where(and(eq(evidence.runId, id.data), eq(evidence.kind, h.data.kind))).limit(1);
+    if (taken) return 409 as const;
 
     const s3Key = evidenceBlobKey(userId, id.data);
     const store = blobStoreFromEnv();
@@ -75,5 +82,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
   }).finally(() => body.fill(0));
   if (result === 404) return jsonNoStore({ error: "not_found" }, 404);
   if (result === 410) return jsonNoStore({ error: "run_finished" }, 410);
+  if (result === 409) return jsonNoStore({ error: "evidence_taken" }, 409);
   return jsonNoStore({ id: result }, 201);
 }

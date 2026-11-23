@@ -14,6 +14,7 @@ import { startGateway } from "./src/lib/ws/gateway.ts";
 import { devAuthBypass } from "./src/lib/dev-auth.ts";
 import "./src/lib/engine/loop.ts"; // B4.3: registers the run handler on the gateway at boot
 import "./src/lib/engine/training.ts"; // FX5.2: registers the training handler on the gateway at boot
+import "./src/lib/engine/replay-cards.ts"; // FX7.1: your_turn card when a replay run opens a gate
 import "./src/lib/jobs/index.ts"; // B9.1: retention timer (advisory-locked)
 
 const dev = process.env.NODE_ENV !== "production";
