@@ -1,0 +1,88 @@
+/**
+ * FX5.1 Explorer call (TRAINING_LOOP §6): one AI action toward the goal, from a value-blind snapshot.
+ *
+ * Prompt `explorer` (large model, tool `act`, tool_choice auto per A-87 in call.ts), purpose `explore`, one ai_usage
+ * row per request (run id + session id, written in the caller's tx). Cache order is the prompt's own: rules (system),
+ * then goal + guide + value names + files + allowed sites (cached block), then done steps, last error, snapshot last.
+ *
+ * PRIVACY (R2, R3): inputs are names, labels, intents and `toTable(snapshot)` (no text_hashes, no values). The guide
+ * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
+ */
+import { call } from "@orchesh/ai-proxy";
+import { and, eq, isNotNull, rules, users, type Tx } from "@orchesh/db";
+import { zAiPurpose } from "@orchesh/shared";
+import { toTable, type Snapshot } from "@orchesh/snapshot";
+import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
+import { sessionFileNames, sessionValueNames } from "./session-port";
+
+/** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
+export const TRAINING_TOKEN_CAP = 120_000;
+
+/** Hosts with a confirmed `allow` rule (the only sites OPEN may go to; F-15). */
+export async function allowedHosts(tx: Tx): Promise<string[]> {
+  const rows = await tx.selectDistinct({ domain: rules.domain }).from(rules)
+    .where(and(eq(rules.verdict, "allow"), isNotNull(rules.approvedAt), eq(rules.reviewNeeded, false)));
+  return rows.map((r) => r.domain.trim().toLowerCase()).sort();
+}
+
+/** Token cap for a training run: users.settings.runTokenCap when set, else TRAINING_TOKEN_CAP. */
+// shortcut: `runTokenCap` is read loosely from users.settings (UserSettings has no such key yet) — upgrade: add it to UserSettings and the Settings page
+export async function runTokenCap(tx: Tx, userId: string): Promise<number> {
+  const [u] = await tx.select({ s: users.settings }).from(users).where(eq(users.id, userId)).limit(1);
+  const cap = (u?.s as { runTokenCap?: unknown } | undefined)?.runTokenCap;
+  return typeof cap === "number" && Number.isInteger(cap) && cap > 0 ? cap : TRAINING_TOKEN_CAP;
+}
+
+export interface ExplorerInput {
+  runId: string;
+  userId: string;
+  sessionId: string;
+  goal: string;
+  guide?: string;
+  /** Intents of the steps saved so far, in order. */
+  done: string[];
+  lastError?: string;
+  /** null: no page yet (the first act must be OPEN). */
+  snap: Snapshot | null;
+  /** Extra line for the explorer (e.g. "the site of the current tab is not known"). */
+  note?: string;
+}
+
+const list = (rows: string[]) => (rows.length ? rows.join("\n") : "(none)");
+
+/** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
+export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: ExploreAct; turns: number }> {
+  const values = await sessionValueNames(tx, input.sessionId);
+  const files = await sessionFileNames(tx, input.sessionId);
+  const sites = await allowedHosts(tx);
+  const vars = {
+    goal: input.goal.slice(0, 500),
+    guide: (input.guide ?? "").slice(0, 4000),
+    // Names + labels + whether the session has the value yet; never the value (R2).
+    value_names: list(values.map((v) => `${v.name}: ${v.label}${v.filled ? "" : " (empty: use ASK)"}`)),
+    file_names: list(files.map((f) => `${f.name}: ${f.label}`)),
+    allowed_sites: list(sites),
+    done_steps: list(input.done.map((d, i) => `${i + 1}. ${d}`)),
+    last_error: [input.lastError, input.note].filter(Boolean).join("\n").slice(0, 500),
+    snapshot: input.snap ? toTable(input.snap) : "(no page is open yet: use OPEN on an allowed site)",
+  };
+  const out = await call(
+    { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreAct },
+    { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },
+  );
+  return { act: out.output, turns: out.turns };
+}
+
+/** FX5.6 tidy call (small model, forced tool): step names, focus/scroll noise to merge, idempotent flags, keywords. */
+export async function tidy(
+  tx: Tx,
+  ctx: { userId: string; runId: string; sessionId: string },
+  steps: { id: string; intent: string; op?: string; target?: { role: string; label: string[] }; value?: string; gate?: string | null; by?: string }[],
+): Promise<Tidy> {
+  const out = await call(
+    { purpose: zAiPurpose.enum.tidy, prompt: "recipe-tidy", vars: { steps: JSON.stringify(steps) }, schema: zTidy },
+    // The tidy call runs after the run's last step: it is not held to the run's token cap.
+    { tx, userId: ctx.userId, runId: ctx.runId, sessionId: ctx.sessionId, runTokenCap: Number.MAX_SAFE_INTEGER },
+  );
+  return out.output;
+}
