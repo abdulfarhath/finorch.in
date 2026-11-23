@@ -3,17 +3,19 @@
  * first takes a Postgres session advisory lock on the jobs pool (JOBS_DATABASE_URL, BYPASSRLS, A-16); if another
  * process holds it, this tick is skipped. Started by one import in server.ts; `next build` never loads this file.
  *
- * Env (minutes, 0 = job off): JOB_RETENTION_MINUTES (1440).
+ * Env (minutes, 0 = job off): JOB_RETENTION_MINUTES (1440), JOB_STALE_RUNS_MINUTES (60; D-103, also once at start).
  */
 import { z } from "zod";
 import type { Db } from "@orchesh/db";
 import { dbFor } from "../db";
 import { retentionJob } from "./retention";
+import { staleRunsJob } from "./stale-runs";
 
 /** setTimeout/setInterval hold at most 2^31-1 ms (about 24.8 days). */
 const zMinutes = (d: number) => z.coerce.number().int().min(0).max(35_000).default(d);
 const zJobsEnv = z.object({
   JOB_RETENTION_MINUTES: zMinutes(1440),
+  JOB_STALE_RUNS_MINUTES: zMinutes(60),
 });
 
 /** First run this long after boot, so startup and migrations settle first. */
@@ -59,6 +61,8 @@ function startJobs() {
   const env = zJobsEnv.parse(process.env);
   const jobs: Job[] = [
     { name: "retention", minutes: env.JOB_RETENTION_MINUTES, run: retentionJob },
+    // First tick FIRST_RUN_MS after boot: the extensions reconnect their live runs before it looks.
+    { name: "stale-runs", minutes: env.JOB_STALE_RUNS_MINUTES, run: staleRunsJob },
   ];
   for (const job of jobs) {
     if (job.minutes === 0) continue;

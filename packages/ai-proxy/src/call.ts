@@ -19,8 +19,15 @@ export const RUN_TOKEN_CAP = 30_000;
 const MAX_TOKENS: Record<PromptName, number> = {
   resolver: 300, orchestrator: 800, "recipe-writer": 8_000, legality: 2_000, "change-summary": 800,
   // shortcut: max_tokens for the v3 prompts are guesses from TRAINING_LOOP §6 (200–600 tokens per step) — upgrade: set from measured ai_usage after the first training runs
-  explorer: 1_000, "recipe-tidy": 2_000, commander: 800, "order-values": 400, "order-site": 200,
+  // explorer: one small `act` tool call (reason ≤ 120 chars); measured 97–369 output tokens per call (D-102).
+  explorer: 600, "recipe-tidy": 2_000, commander: 800, "order-values": 400, "order-site": 200,
 };
+/**
+ * `output_config.effort` (SDK 1.8 OutputConfig) per prompt: the explorer picks one small act per turn, so low effort
+ * (D-102). An API that rejects the option (HTTP 400 naming it) gets the request again without it, once per process.
+ */
+const EFFORT: Partial<Record<PromptName, "low" | "medium">> = { explorer: "low" };
+let effortRejected = false;
 /** L10: backoff on 429/5xx, max 2 retries. */
 const HTTP_RETRIES = 2;
 /** One retry when the tool input fails its schema. */
@@ -114,6 +121,12 @@ const userClient = async (ctx: CallCtx) => {
   return client;
 };
 
+/** HTTP 400 that names the effort option (a model without it). */
+const rejectsEffort = (e: unknown) => {
+  const c = e instanceof AiError && e.code === "api_rejected" ? e.cause : undefined;
+  return c instanceof APIError && c.status === 400 && /effort|output_config/i.test(c.message);
+};
+
 /** The main key failed for a key reason: bad key, no permission, or no credit (spare key fallback, F-14). */
 const isKeyFailure = (e: unknown) => {
   const c = e instanceof AiError && e.code === "api_rejected" ? e.cause : undefined;
@@ -179,7 +192,10 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
  * `turns` = model requests made (1 or 2); callers add it to the step's AI turn count.
  * Note: ai_usage rows live in ctx.tx. A caller that rolls back on AiError also drops those rows.
  */
-export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number }> {
+/** Tokens of one call(), summed over its requests (for the caller's one-line log; ai_usage has the rows). */
+export type CallUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };
+
+export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage }> {
   const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
   const model = await pickModel(ctx.tx, req.purpose, p.modelClass);
@@ -194,13 +210,16 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
   let client: Anthropic | undefined;
   let spareTried = false; // the spare key was already tried in this call
   let issues = "";
+  const usage: CallUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
   for (let turn = 1; turn <= VALIDATION_TRIES; turn++) {
     if (ctx.stepTurns !== undefined && ctx.stepTurns + turn > MAX_TURNS_PER_STEP)
       throw new AiError("cap_turns", `step used ${MAX_TURNS_PER_STEP} AI turns`);
     await checkCaps(ctx);
+    const effort = effortRejected ? undefined : EFFORT[req.prompt];
     const params: MessageCreateParamsNonStreaming = {
       model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages,
+      ...(effort ? { output_config: { effort } } : {}),
     };
     const hits = scanPii(strings(params));
     if (hits.length) throw new AiError("pii_blocked", `AI request blocked: looks like ${hits.join(", ")}`);
@@ -210,19 +229,29 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     try {
       res = await send(client, params, ctx, req.purpose);
     } catch (e) {
-      // Spare key: once per call, only on an auth / credit failure. A spare that fails too ends the call as before.
-      const spare = !spareTried && isKeyFailure(e) ? await keyClient(ctx, "spare") : undefined;
-      if (!spare) throw e;
-      spareTried = true;
-      client = spare;
-      res = await send(client, params, ctx, req.purpose);
+      if (effort && rejectsEffort(e)) {
+        effortRejected = true; // this model / API does not take the option: send the same request without it
+        delete params.output_config;
+        res = await send(client, params, ctx, req.purpose);
+      } else {
+        // Spare key: once per call, only on an auth / credit failure. A spare that fails too ends the call as before.
+        const spare = !spareTried && isKeyFailure(e) ? await keyClient(ctx, "spare") : undefined;
+        if (!spare) throw e;
+        spareTried = true;
+        client = spare;
+        res = await send(client, params, ctx, req.purpose);
+      }
     }
+    usage.input += res.usage.input_tokens ?? 0;
+    usage.output += res.usage.output_tokens ?? 0;
+    usage.cacheRead += res.usage.cache_read_input_tokens ?? 0;
+    usage.cacheWrite += res.usage.cache_creation_input_tokens ?? 0;
     const text = res.content.filter((b) => b.type === "text").length;
     if (text) console.warn(`ai-proxy: ignored ${text} text block(s) outside the tool call (${req.prompt})`); // L9
 
     const block = res.content.find((b): b is ToolUseBlock => b.type === "tool_use" && b.name === p.tool.name);
     const parsed = block ? req.schema.safeParse(block.input) : undefined;
-    if (parsed?.success) return { output: parsed.data, turns: turn };
+    if (parsed?.success) return { output: parsed.data, turns: turn, usage };
     issues = parsed ? z.prettifyError(parsed.error) : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`;
     // The whole answer goes back unchanged (thinking blocks included), then the fix request.
     if (res.content.length) messages.push({ role: "assistant", content: res.content });

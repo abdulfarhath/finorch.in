@@ -5,13 +5,16 @@
  * row per request (run id + session id, written in the caller's tx). Cache order is the prompt's own: rules (system),
  * then goal + guide + value names + files + allowed sites (cached block), then done steps, last error, snapshot last.
  *
- * PRIVACY (R2, R3): inputs are names, labels, intents and `toTable(snapshot)` (no text_hashes, no values). The guide
+ * Size (D-102): the page goes as `toBudgetTable` (actionable elements, repeated runs cut, labels capped, hard ~7k-char
+ * budget; same ids as the full snapshot the server validates with); done steps as the last DONE_KEEP intents + a count.
+ *
+ * PRIVACY (R2, R3): inputs are names, labels, intents and the snapshot table (no text_hashes, no values). The guide
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
  */
 import { call } from "@orchesh/ai-proxy";
 import { and, eq, isNotNull, rules, sessionValueHashes, users, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
-import { textHash, toTable, type Snapshot } from "@orchesh/snapshot";
+import { textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
 import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { sessionFileNames, sessionValueNames } from "../sessions";
 
@@ -49,6 +52,13 @@ export interface ExplorerInput {
 }
 
 const list = (rows: string[]) => (rows.length ? rows.join("\n") : "(none)");
+/** Done steps sent to the explorer: the last ones, numbered as saved, after a count of the earlier ones. */
+const DONE_KEEP = 15;
+const doneList = (done: string[]) => {
+  const from = Math.max(0, done.length - DONE_KEEP);
+  const rows = done.slice(from).map((d, i) => `${from + i + 1}. ${d}`);
+  return from ? `(${from} earlier steps done)\n${rows.join("\n")}` : list(rows);
+};
 
 /** Code-built context after the allowed sites (stable for the run, so it stays in the cached prefix). */
 const NEW_SITE_NOTE = "A site that is not in this list may still be the target: use OPEN with its https address as a request. "
@@ -79,6 +89,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   const values = await sessionValueNames(tx, input.sessionId);
   const files = await sessionFileNames(tx, input.sessionId);
   const sites = await allowedHosts(tx);
+  const table = input.snap ? toBudgetTable(withoutSessionText(input.snap, await sessionValueHashes(tx, input.sessionId))) : undefined;
   const vars = {
     goal: input.goal.slice(0, 500),
     guide: (input.guide ?? "").slice(0, 4000),
@@ -87,14 +98,17 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
     file_names: list(files.map((f) => `${f.name}: ${f.label}`)),
     // D-101: the kit prompt says "OPEN: only a URL on an allowed site"; code adds how a new site works (prompt text unchanged).
     allowed_sites: `${list(sites)}\n${NEW_SITE_NOTE}`,
-    done_steps: list(input.done.map((d, i) => `${i + 1}. ${d}`)),
+    done_steps: doneList(input.done),
     last_error: [input.lastError, input.note].filter(Boolean).join("\n").slice(0, 500),
-    snapshot: input.snap ? toTable(withoutSessionText(input.snap, await sessionValueHashes(tx, input.sessionId))) : "(no page is open yet: use OPEN with the https address of the site for this task)",
+    snapshot: table?.text ?? "(no page is open yet: use OPEN with the https address of the site for this task)",
   };
   const out = await call(
     { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreAct },
     { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },
   );
+  // One line per explorer call (D-102): counts only, never page content or a value.
+  const u = out.usage;
+  console.log(`explore: run ${input.runId} step ${input.done.length + 1} in ${u.input} cache_read ${u.cacheRead} cache_write ${u.cacheWrite} out ${u.output} els ${table ? `${table.sent}/${table.total}` : "no page"}`);
   return { act: out.output, turns: out.turns };
 }
 

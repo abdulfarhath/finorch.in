@@ -268,6 +268,75 @@ export function toTable(s: Snapshot): string {
   return lines.join("\n");
 }
 
+/** Hard budget of the explorer's page table (~1.8–2k tokens at ~3.5–4 chars per token). */
+export const EXPLORER_TABLE_CHARS = 7_000;
+/** Elements kept from a run of links / texts in a row (a product grid, a menu): then "+K more like these". */
+const RUN_KEEP = 12;
+const LABEL_MAX: Partial<Record<Role, number>> = { link: 60, text: 80, heading: 100, button: 60, tab: 60 };
+
+/**
+ * The `{{snapshot}}` table for the explorer (training), cut to what it can act on and to a hard size budget. Same
+ * line format and the SAME element ids as toTable() (validation and the step saver use the full snapshot on the
+ * server). Deterministic trim order:
+ *   1. drop shape-only text (`<para len=…>`: nothing the AI can read or act on);
+ *   2. labels capped per role (links 60, text 80 chars);
+ *   3. the same (role, label) again as link / text / button / tab: dropped after the first;
+ *   4. a run of more than RUN_KEEP links / texts in a row (no field, button or heading between): the first RUN_KEEP
+ *      + one "+K more like these" line;
+ *   5. still over `maxChars`: texts from the end, then links from the end, then everything else from the end.
+ * Fields, buttons, tabs, errors and headings are kept before anything else. Never text_hashes, never values.
+ */
+export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS): { text: string; sent: number; total: number } {
+  const total = s.els.length;
+  const cap = (el: SnapEl): SnapEl => {
+    const n = LABEL_MAX[el.role];
+    return n && el.label && el.label.length > n ? { ...el, label: `${el.label.slice(0, n - 1)}…` } : el;
+  };
+  const lineOf = (el: SnapEl) => toTable({ ...s, els: [el] }).split("\n")[1]!;
+  const seen = new Set<string>();
+  type Row = { id: number; role: Role; line: string; note?: boolean };
+  const rows: Row[] = [];
+  let runLen = 0;
+  let runHidden: number[] = [];
+  const flush = () => {
+    if (runHidden.length) rows.push({ id: runHidden[0]!, role: "link", note: true,
+      line: `(+${runHidden.length} more links / texts like these, ids ${runHidden[0]}–${runHidden[runHidden.length - 1]}; search or filter to narrow)` });
+    runHidden = [];
+    runLen = 0;
+  };
+  for (const raw of s.els) {
+    if (raw.role === "text" && raw.label === undefined) continue; // (1)
+    const el = cap(raw); // (2)
+    if (el.role === "link" || el.role === "text" || el.role === "button" || el.role === "tab") {
+      const k = `${el.role}\u0000${el.label ?? ""}`;
+      if (el.label !== undefined && seen.has(k)) continue; // (3)
+      seen.add(k);
+    }
+    const repeatable = el.role === "link" || el.role === "text";
+    if (!repeatable) flush();
+    else if (++runLen > RUN_KEEP) { runHidden.push(el.id); continue; } // (4)
+    rows.push({ id: el.id, role: el.role, line: lineOf(el) });
+  }
+  flush();
+  const head = `page_sig: ${s.page_sig}  url_path: ${s.url_path}`;
+  let size = rows.reduce((n, r) => n + r.line.length + 1, head.length + 80);
+  const drop = new Set<number>();
+  let cut = 0;
+  for (const tier of ["text", "link", null] as const) { // (5)
+    for (let i = rows.length - 1; i >= 0 && size > maxChars; i--) {
+      const r = rows[i]!;
+      if (drop.has(i) || (tier !== null && r.role !== tier)) continue;
+      drop.add(i);
+      size -= r.line.length + 1;
+      if (!r.note) cut++;
+    }
+  }
+  const keep = rows.filter((_, i) => !drop.has(i));
+  const lines = [head, ...keep.map((r) => r.line)];
+  if (cut) lines.push(`(+${cut} more elements not shown: page too long; search or filter to narrow)`);
+  return { text: lines.join("\n"), sent: keep.filter((r) => !r.note).length, total };
+}
+
 /**
  * One snapshot of a page and its child frames (same-origin ones; the extension decides which). Ids are
  * frame-scoped: element `i` of part `k` gets id `starts[k] + i`, so the server and the AI see one table. A child
