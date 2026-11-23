@@ -174,6 +174,11 @@ export const zClientFrame = z.discriminatedUnion("t", [
     ok: z.boolean(),
     failure: z.string().regex(/^[a-z_]{1,40}$/).optional(),
     check: zCheck.optional(),
+    /**
+     * EXTENSION X13: with failure `away` only: the host the run tab is on, outside the allow-list (sign-in or an
+     * outside page). Host only, never a path, query or page content; absent when the browser hides it.
+     */
+    host: z.string().max(253).regex(/^[a-z0-9.-]+$/).optional(),
   }),
   z.object({ t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind }),
   z.object({ t: z.literal("continue"), run_id: z.string(), seq: zSeq }),

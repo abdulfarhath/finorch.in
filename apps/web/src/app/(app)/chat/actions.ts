@@ -24,6 +24,8 @@ import { auditAs } from "@/lib/audit";
 import { nextOfficerPalette, officerPalette } from "@/lib/cards/enrich";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
+import { siteRuleDecided } from "@/lib/engine/training";
+import { checkSiteUrl, resolveOrderSite } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { fillFromOrder } from "@/lib/order-values";
 import { GUIDE_MAX_BYTES, GUIDE_MAX_CHARS, guideFileText } from "@/lib/guide-text";
@@ -72,13 +74,14 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
   const p = zOrder.safeParse(input);
   if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid order." };
   const { text: raw, agentId, sessionId } = p.data;
-  let out: { chatId: string; checking: string[]; answer?: { userId: string; runId: string; saved: string[]; status: string } };
+  let out: { chatId: string; checking: string[]; site?: ChatResult; answer?: { userId: string; runId: string; saved: string[]; status: string } };
   try {
     out = await placeOrder(raw, agentId, sessionId);
   } catch (e) {
     if (e instanceof SessionError || e instanceof SessionActionError) return { error: e.message };
     throw e;
   }
+  if (out.site) return paths({ chatId: out.chatId, ...out.site });
   const a = out.answer;
   if (a) {
     // After commit, like the card's "save and continue": close a replay MISSING_DATA hold; a training ASK goes on.
@@ -97,6 +100,9 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
     // A run of this chat waits for a value: the reply is that value (lib/chat-answer.ts), not an order. It is not
     // PII-scanned: it goes to the session vault only, never to an AI call. "/…", "order …", "new order …" = an order.
     if (!looksLikeOrder(raw)) {
+      // D-100: the chat asked "Which website is this for?": a reply with an address answers it.
+      const site = await answerSiteQuestion(tx, user, chatId, raw);
+      if (site) return { chatId, checking: [] as string[], site };
       const w = await waitingAsk(tx, chatId);
       if (w) {
         const r = await answerWaiting(tx, user, chatId, w, raw);
@@ -216,6 +222,28 @@ async function resumeHeldStart(tx: Tx, user: { id: string }, chatId: string, hos
   return startTraining(tx, user, chatId, held.input);
 }
 
+/** D-100: key of a start held for the answer to "Which website is this for?" (no host known yet). */
+const SITE_QUESTION = "?site";
+/** missing_data item key of that question (not a session value: it is never stored, only checked as an address). */
+const SITE_KEY = "site_address";
+
+/**
+ * The reply to "Which website is this for?": an address (link or bare name) in the reply starts the held training
+ * through the same site check (new site -> rule_confirm first). null when nothing is held for this chat or the reply
+ * names no site (then it is handled as usual).
+ */
+async function answerSiteQuestion(tx: Tx, user: { id: string }, chatId: string, reply: string): Promise<ChatResult | null> {
+  const key = pendingKey(user.id, SITE_QUESTION);
+  const held = pendingStarts.get(key);
+  if (!held || held.chatId !== chatId || held.at + PENDING_MS < Date.now()) return null;
+  const host = extractHosts(reply)[0];
+  const site = host ? checkSiteUrl(/^https:\/\//i.test(reply.trim()) && URL.canParse(reply.trim()) ? reply.trim() : `https://${host}/`) : null;
+  if (!site) return null;
+  pendingStarts.delete(key);
+  await appendCard(tx, user.id, "user", textCard(site.host), { chatId });
+  return startTraining(tx, user, chatId, { ...held.input, startUrl: site.url });
+}
+
 /**
  * `teach_start` (F-02, TRAINING_LOOP §2): site check first (new site → rule_confirm, A-88), then startTrainingRun
  * (or startDemoRun for "i will show you"), a run_progress card, and the extension `start` message for the client.
@@ -224,7 +252,21 @@ async function resumeHeldStart(tx: Tx, user: { id: string }, chatId: string, hos
 async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: TrainInput): Promise<ChatResult> {
   const demo = t.mode === "demo";
   const named = extractHosts(t.taskText)[0] ?? null;
-  const startUrl = t.startUrl ?? (named ? `https://${named}/` : await guessStartUrl(tx, t.taskText));
+  let startUrl = t.startUrl ?? (named ? `https://${named}/` : await guessStartUrl(tx, t.taskText));
+  if (!startUrl) {
+    // D-100: the order names a site that has no rule yet ("send email on gmail"): one small-model call proposes its
+    // start page. Only a proposal: the normal site check below runs on it and nothing opens before the user allowed
+    // the site (the held start keeps the URL, so a confirm does not call the AI again).
+    const site = await resolveOrderSite(tx, { userId: user.id }, t.taskText);
+    if (!site) {
+      holdStart(user.id, SITE_QUESTION, chatId, t);
+      const data: MissingDataData = { items: [{ key: SITE_KEY, label: "Which website is this for? Paste the address. I check the site, then training starts.", type: "text" }] };
+      await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data }, { chatId });
+      return { status: "Which website is this for? Paste the address in the card or the chat." };
+    }
+    startUrl = site.url;
+    t = { ...t, startUrl: site.url };
+  }
   const host = startUrl ? cleanHost(new URL(startUrl).hostname) : null;
   if (host) {
     if (isGovHost(host)) {
@@ -242,12 +284,13 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
       }
       if (rule.kind === "proposal") {
         holdStart(user.id, host, chatId, t);
+        await appendCard(tx, user.id, "assistant", textCard(`Orchesh wants to work on ${host} for this order. Choose on the ${host} card below; after you allow it, ${demo ? "the recording" : "training"} opens ${host} and starts by itself.`), { chatId });
         await appendCard(tx, user.id, "assistant", ruleConfirmCard(rule.row), { chatId });
-        return { status: `Confirm the rule for ${host}. ${demo ? "The recording" : "Training"} then starts by itself.` };
+        return { status: `Choose a rule for ${host}. ${demo ? "The recording" : "Training"} then starts by itself.` };
       }
       if (rule.kind === "none") {
         holdStart(user.id, host, chatId, t);
-        await appendCard(tx, user.id, "assistant", textCard(`${host} is a new site. I read its terms first; confirm the rule and I start by myself.`), { chatId });
+        await appendCard(tx, user.id, "assistant", textCard(`Orchesh wants to work on ${host} for this order. I am reading its terms now; then choose allow, you do it, or stop on the ${host} card. After you allow it, ${demo ? "the recording" : "training"} opens ${host} and starts by itself.`), { chatId });
         return { status: `Reading the terms of ${host}.`, checking: [host] };
       }
     }
@@ -431,13 +474,17 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       }
 
       case "confirm_rule": {
-        const resumed = await inChat(async (tx, user, c) => {
+        const { resumed, moved } = await inChat(async (tx, user, c) => {
           await confirmRule(tx, user, a.ruleId, a.verdict);
-          if (a.verdict === "stop") return null;
           const [row] = await tx.select({ domain: rules.domain }).from(rules).where(eq(rules.id, a.ruleId)).limit(1);
-          return row ? resumeHeldStart(tx, user, c, row.domain) : null;
+          // D-101: a training run that waits for this site goes on (or stops) by itself.
+          const moved = row ? await siteRuleDecided(tx, user, row.domain, a.verdict) : [];
+          if (a.verdict === "stop") return { resumed: null, moved };
+          return { resumed: row ? await resumeHeldStart(tx, user, c, row.domain) : null, moved };
         });
-        return paths(resumed ? { ...resumed, status: resumed.status ?? "Rule saved. Training starts." } : { status: "Rule saved." });
+        for (const m of moved) runStatusChanged(m.id, m.status);
+        return paths(resumed ? { ...resumed, status: resumed.status ?? "Rule saved. Training starts." }
+          : { status: moved.length && a.verdict !== "stop" ? "Rule saved. The run goes on." : "Rule saved." });
       }
 
       case "rule_save": {
@@ -447,12 +494,18 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
             .where(and(eq(rules.domain, domain), eq(rules.action, a.action))).limit(1);
           if (!row) throw new RuleError(`No proposal for ${domain} to confirm. Check the site in Settings → Site rules.`);
           await confirmRule(tx, user, row.id, a.verdict);
-          if (a.verdict === "stop") return { stopped: a.runId ? await controlRun(tx, who(user), a.runId, "stop") : null, resumed: null };
+          // D-101: a training run that waits for this site goes on (allow / you do it) or stops (stop) by itself.
+          const moved = await siteRuleDecided(tx, user, domain, a.verdict);
+          if (a.verdict === "stop") {
+            const held = a.runId && !moved.some((m) => m.id === a.runId) ? await controlRun(tx, who(user), a.runId, "stop") : null;
+            return { moved: held ? [...moved, { id: held.id, status: held.status }] : moved, resumed: null };
+          }
           // D-97: the training start held for this site goes on by itself (the confirm above was the user's decision).
-          return { stopped: null, resumed: await resumeHeldStart(tx, user, c, domain) };
+          return { moved, resumed: await resumeHeldStart(tx, user, c, domain) };
         });
-        if (done.stopped) runStatusChanged(done.stopped.id, done.stopped.status);
-        return paths(done.resumed ? { ...done.resumed, status: done.resumed.status ?? "Rule saved. Training starts." } : { status: "Rule saved." });
+        for (const m of done.moved) runStatusChanged(m.id, m.status);
+        return paths(done.resumed ? { ...done.resumed, status: done.resumed.status ?? "Rule saved. Training starts." }
+          : { status: done.moved.length && a.verdict !== "stop" ? "Rule saved. The run goes on." : "Rule saved." });
       }
 
       case "field_edit": {
@@ -465,6 +518,12 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       }
 
       case "missing_data_submit": {
+        const siteAnswer = !a.runId ? a.values.find((v) => v.key === SITE_KEY)?.value : undefined;
+        if (siteAnswer !== undefined) {
+          // D-100: "Which website is this for?" (no run yet): the address goes through the same site check.
+          const r = await inChat((tx, user, c) => answerSiteQuestion(tx, user, c, siteAnswer));
+          return r ? paths(r) : { error: "Paste the website's address, for example https://mail.google.com/." };
+        }
         const r = await inChat(async (tx, user, c) => {
           const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
           const sid = run?.sessionId ?? sessionId ?? (await currentSession(tx, user.id, c, "Session")).id;

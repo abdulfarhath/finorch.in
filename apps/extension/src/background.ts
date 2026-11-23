@@ -464,6 +464,7 @@ async function onStartFrame(f: Extract<ServerFrame, { t: "start" }>): Promise<vo
     ...(f.title ? { title: f.title } : {}),
   }));
   if (!f.start_url || (await findRunTab()) !== undefined) return;
+  if ((await awayHost(await rememberedTab())) !== undefined) return; // X13: the run tab is on a sign-in page: no second tab
   const c = await checkUrl(f.start_url);
   if (!c.ok) return void send({ t: "result", ok: false, failure: c.failure });
   const tabId = await openUrl(c.url, undefined);
@@ -544,10 +545,38 @@ async function pickTab(prefer: number | undefined): Promise<number | undefined> 
 
 /** Run tab: in memory, mirrored in the run view (storage.session) so a worker restart keeps the same tab. */
 let runTabId: number | undefined;
+
+/**
+ * X13 (D-99): the run tab still exists but is on a host outside the allow-list (a sign-in or payment page the site
+ * sent it to). Returns that host ("" when the browser hides the URL), or undefined when the tab is not away (on or
+ * loading toward an allowed host, closed, or no run tab). Host only: never a path, query or page content.
+ */
+async function awayHost(tabId: number | undefined): Promise<string | undefined> {
+  if (tabId === undefined) return undefined;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return undefined;
+  const url = tab.pendingUrl ?? tab.url; // a tab still loading counts by where it goes
+  if (isAllowedUrl(url, await loadAllowlist())) return undefined;
+  if (!url || !URL.canParse(url)) return "";
+  const u = new URL(url);
+  if (u.origin === APP_ORIGIN) return undefined; // the app itself is never the run tab (pickTab drops it)
+  const host = u.hostname.toLowerCase();
+  return /^https?:$/.test(u.protocol) && /^[a-z0-9.-]{1,253}$/.test(host) ? host : "";
+}
+
+/** The run tab the run remembers (memory, else the run view), whether or not it is on an allowed host now. */
+async function rememberedTab(): Promise<number | undefined> {
+  const v = await getRunView();
+  const s = await getSession();
+  return runTabId ?? (v && v.runId === s.runId ? v.tabId : undefined);
+}
+
 async function findRunTab(): Promise<number | undefined> {
   const v = await getRunView();
   const s = await getSession();
   const prefer = runTabId ?? (v && v.runId === s.runId ? v.tabId : undefined);
+  // X13: the run tab left the allowed sites (sign-in, payment): keep it, never switch to another allowed tab.
+  if ((await awayHost(prefer)) !== undefined) return undefined;
   runTabId = await pickTab(prefer);
   if (runTabId !== undefined && s.runId && v?.tabId !== runTabId) await setRunTab(s.runId, runTabId);
   return runTabId;
@@ -750,7 +779,13 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   if (!act.success || !x) failure = "invalid_act";
   else if (prepare && act.data.op !== "WAIT") failure = "invalid_act";
   else if (act.data.op === "OPEN") ({ failure, tabId } = await performOpen(frame.run_id, act.data, tabId));
-  else if (tabId === undefined) failure = "no_page";
+  else if (tabId === undefined) {
+    // X13: the run tab is on an outside page: nothing runs and nothing is snapshotted there; the server waits.
+    const away = await awayHost(await rememberedTab());
+    if (x) x.value = undefined;
+    if (away !== undefined) return void send({ t: "result", ok: false, failure: "away", ...(away ? { host: away } : {}) });
+    failure = "no_page";
+  }
   else {
     lastStep = x.step_id ?? lastStep;
     failure = await perform(tabId, frame.run_id, act.data, x, deadline);
@@ -770,6 +805,9 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   if (failure?.startsWith("open_")) return void send({ t: "result", ok: false, failure });
   const snap = tabId === undefined ? null : await snapshotTab(tabId, x);
   if (!snap || tabId === undefined) {
+    // X13: the act (an OPEN, a click on "sign in") sent the tab to a host outside the allow-list.
+    const away = await awayHost(tabId ?? (await rememberedTab()));
+    if (away !== undefined) return void send({ t: "result", ok: false, failure: "away", ...(away ? { host: away } : {}) });
     send({ t: "result", ok: false, failure: tabId === undefined ? "no_page" : "snapshot_failed" });
     return;
   }
@@ -814,7 +852,11 @@ async function sendFresh(runId: string): Promise<void> {
   if ((await getSession()).runId !== runId || (await heldBy(await getRunView()))) return;
   const tabId = await findRunTab();
   const snap = tabId === undefined ? null : await snapshotTab(tabId, null);
-  if (!snap || tabId === undefined) return void send({ t: "result", ok: false, failure: tabId === undefined ? "no_page" : "snapshot_failed" });
+  if (!snap || tabId === undefined) {
+    const away = await awayHost(tabId ?? (await rememberedTab()));
+    if (away !== undefined) return void send({ t: "result", ok: false, failure: "away", ...(away ? { host: away } : {}) });
+    return void send({ t: "result", ok: false, failure: tabId === undefined ? "no_page" : "snapshot_failed" });
+  }
   await afterSnapshot(runId, tabId, snap, null, false, null);
 }
 

@@ -446,6 +446,12 @@
                 "new_error"
               ],
               "additionalProperties": false
+            },
+            "host": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^[a-z0-9.-]+$",
+              "description": "EXTENSION X13: with failure away only: the host the run tab is on, outside the allow-list. Host only, never a path, query or page content."
             }
           },
           "required": [
@@ -454,7 +460,7 @@
             "seq",
             "ok"
           ],
-          "description": "Extension -> server: answer to each do. EXTENSION X6: check (expect-check data) and failure codes open_bad_url, open_not_allowed, open_not_granted, human_step, paused, taken_over (CONTRACT.md \u00a75.3)."
+          "description": "Extension -> server: answer to each do. EXTENSION X6: check (expect-check data) and failure codes open_bad_url, open_not_allowed, open_not_granted, human_step, paused, taken_over (CONTRACT.md \u00a75.3). X13: failure away + host."
         },
         {
           "type": "object",

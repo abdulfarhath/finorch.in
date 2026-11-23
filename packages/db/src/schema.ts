@@ -89,7 +89,7 @@ export interface TrainingLoopState {
   startUrl?: string;
   /** Guide text (hints for the explorer, PII-scanned before it got here). */
   guide?: string;
-  phase: "explore" | "ask" | "stuck" | "gate" | "rule" | "review" | "finishing" | "done";
+  phase: "explore" | "ask" | "stuck" | "gate" | "rule" | "away" | "review" | "finishing" | "done";
   /** Failed tries on the current step (R7: max 3). */
   tries: number;
   lastError?: string;
@@ -117,6 +117,16 @@ export interface TrainingLoopState {
   held?: "pause" | "take_over";
   /** phase "rule": the host that needs a confirmed site rule before OPEN. */
   rule?: string;
+  /** phase "rule": the OPEN that waits for the rule; it is sent by itself once the rule is confirmed (allow). */
+  ruleUrl?: string;
+  /** The order-site lookup (lib/order-site.ts) ran for this run (once per run, F cost guard). */
+  siteTried?: boolean;
+  /**
+   * phase "away": the run tab left the allowed sites (sign-in, payment page). `host` only (empty when the browser
+   * hides it), the gate kind it is saved as when the tab comes back (none for a generic outside page), the page it
+   * left from.
+   */
+  away?: { host: string; kind?: "LOGIN" | "PAYMENT"; sig: string; stepId: string };
   /** phase "finishing": a note for the save_subagent card (step limit, tidy failed). */
   note?: string;
   /** Officer hint from the chat (placement). */

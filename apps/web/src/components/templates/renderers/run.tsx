@@ -291,6 +291,7 @@ export function RuleConfirm({ data, onAction }: RendererProps<RuleConfirmData>) 
         <StateWord {...p} />
       </div>
       <p className="small">Why: {data.reason}</p>
+      <p className="small">Next: your choice is saved for {data.domain}; after “allow”, a training that waits for {data.domain} opens it and goes on by itself.</p>
       {data.sources.length > 0 && (
         <ul className="tpl-list">
           {data.sources.map((s, i) => (

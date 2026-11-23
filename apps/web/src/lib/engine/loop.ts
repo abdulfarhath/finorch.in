@@ -254,7 +254,8 @@ function poll(st: RunState, waitMs: number, pageSig?: string) {
   const w = enqueue(st, false, (r) => {
     if (r.ok) return kick(st);
     if (r.failure === "halt" || r.failure === "timeout") return; // no socket / resync: onOpen polls again
-    if (LOST.has(r.failure ?? "")) setTimeout(() => poll(st, 0), NO_PAGE_RETRY_MS);
+    // X13 `away`: the tab is on an outside page (sign-in, payment): nothing ran there; look again later.
+    if (LOST.has(r.failure ?? "") || r.failure === "away") setTimeout(() => poll(st, 0), NO_PAGE_RETRY_MS);
     // `gate`: the extension holds a gate and refused the WAIT at once, but sent a snapshot. Look at it after the
     // usual wait, not at once: with no gate open on the server (capped, or not written yet) that would spin.
     else if (r.failure === "gate") setTimeout(() => kick(st), WATCH_POLL_MS);

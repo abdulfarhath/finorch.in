@@ -50,6 +50,10 @@ export interface ExplorerInput {
 
 const list = (rows: string[]) => (rows.length ? rows.join("\n") : "(none)");
 
+/** Code-built context after the allowed sites (stable for the run, so it stays in the cached prefix). */
+const NEW_SITE_NOTE = "A site that is not in this list may still be the target: use OPEN with its https address as a request. "
+  + "Code then asks the user to allow that site once and opens it for you. Do not use STUCK only because a site is not in this list.";
+
 /**
  * R2 backstop: page text that equals a value of this session (the search box's text echoed as "results for <x>", a
  * chosen option) is dropped before the table goes to the AI. Exact match on the normalised text hash, no decrypt.
@@ -81,10 +85,11 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
     // Names + labels + whether the session has the value yet; never the value (R2).
     value_names: list(values.map((v) => `${v.name}: ${v.label}${v.filled ? "" : " (empty: use ASK)"}`)),
     file_names: list(files.map((f) => `${f.name}: ${f.label}`)),
-    allowed_sites: list(sites),
+    // D-101: the kit prompt says "OPEN: only a URL on an allowed site"; code adds how a new site works (prompt text unchanged).
+    allowed_sites: `${list(sites)}\n${NEW_SITE_NOTE}`,
     done_steps: list(input.done.map((d, i) => `${i + 1}. ${d}`)),
     last_error: [input.lastError, input.note].filter(Boolean).join("\n").slice(0, 500),
-    snapshot: input.snap ? toTable(withoutSessionText(input.snap, await sessionValueHashes(tx, input.sessionId))) : "(no page is open yet: use OPEN on an allowed site)",
+    snapshot: input.snap ? toTable(withoutSessionText(input.snap, await sessionValueHashes(tx, input.sessionId))) : "(no page is open yet: use OPEN with the https address of the site for this task)",
   };
   const out = await call(
     { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreAct },

@@ -14,6 +14,7 @@ import { HOST_RE } from "@/app/(app)/settings/rules/schema";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import type { RuleConfirmData } from "@/components/templates/schemas";
 import { isGovHost } from "./gov";
+import { auditAs } from "./audit";
 import { checkSite, discoverTermsUrl, unpackTermsHash } from "./legality";
 import { appendCard, textCard } from "./orchestrator-chat";
 import { errorCard } from "./orchestrator";
@@ -142,11 +143,53 @@ export async function autoCheckSite(tx: Tx, user: { id: string }, host: string):
   if (!lock?.ok) return; // the same check is already running; it appends the card
   if ((await lookup(tx, host)).kind !== "none") return;
   const termsUrl = await discoverTermsUrl(host);
-  if (!termsUrl) {
-    const msg = `Orchesh could not find the terms page of ${host}. Paste the link to its terms page in Settings → Check site terms.`;
-    return appendCard(tx, user.id, "assistant", formCard(host, msg, "Paste terms link"));
-  }
+  if (!termsUrl) return decideYourself(tx, user, host, `Could not read the terms of ${host}.`);
   const res = await checkSite(tx, user, { domain: host, action: "*", termsUrl }, { keepConfirmed: true });
-  // Same words as the Settings form; the tx still commits, so checkSite's ai_usage row stays (R14).
-  if (!res.ok) await appendCard(tx, user.id, "assistant", formCard(host, `Site check of ${host}: ${res.error}`, "Check site terms"));
+  // The tx still commits, so checkSite's ai_usage row stays (R14). The owner can still decide on the card.
+  if (!res.ok) {
+    if ((await lookup(tx, host)).kind === "none") return decideYourself(tx, user, host, `Could not read the terms of ${host} (${res.error.slice(0, 80)}).`);
+    await appendCard(tx, user.id, "assistant", formCard(host, `Site check of ${host}: ${res.error}`, "Check site terms"));
+  }
+}
+
+/** Words on a rule card whose proposal has no terms text behind it (D-98). */
+export const NO_TERMS_TEXT = "decided by the owner without a terms text";
+
+/**
+ * D-98: no terms text could be read. Instead of a dead end, an unconfirmed `human` proposal with no excerpts and no
+ * terms hash, shown as the normal rule_confirm card: the owner pastes the terms link (Settings → Site rules) or
+ * picks allow / you do it / stop right on the card. Nothing is quoted or invented; confirming records
+ * "decided by the owner without a terms text" (lib/rules.ts).
+ */
+async function decideYourself(tx: Tx, user: { id: string }, host: string, why: string): Promise<void> {
+  const [row] = await tx.insert(rules)
+    .values({ userId: user.id, domain: host, action: "*", verdict: "human", excerpts: [], termsHash: null, approvedAt: null, approvedBy: null, reviewNeeded: false })
+    .onConflictDoNothing().returning();
+  if (!row) return; // a rule appeared meanwhile: its own card covers it
+  await auditAs(tx, { userId: user.id, actor: "user" }, "rule.propose", row.id, `${host} · * · human · no terms text`);
+  const card = ruleConfirmCard(row);
+  const data = card.data as RuleConfirmData;
+  data.reason = `${why} Paste the terms link in Settings → Site rules, or decide yourself here: your choice is saved as ${NO_TERMS_TEXT}.`.slice(0, 200);
+  await appendCard(tx, user.id, "assistant", card);
+}
+
+/** Rule state of a host for opening it: confirmed allow / human / stop, an open proposal, or nothing yet. */
+export async function hostState(tx: Tx, host: string): Promise<"allow" | "human" | "stop" | "proposal" | "none"> {
+  const rows = await tx.select().from(rules).where(eq(rules.domain, host));
+  const ok = rows.filter((r) => r.approvedAt && !r.reviewNeeded);
+  if (ok.some((r) => r.verdict === "stop" && r.action === "*")) return "stop";
+  if (ok.some((r) => r.verdict === "allow")) return "allow";
+  if (ok.length) return "human";
+  return rows.length ? "proposal" : "none";
+}
+
+/**
+ * The site check for a host a run wants to open (training loop): an open proposal is shown again as its card (no
+ * AI call); no rule yet runs the automatic check (terms discovery + one AI call, or the decide-yourself card).
+ */
+export async function askForSiteRule(tx: Tx, user: { id: string }, host: string, runId?: string): Promise<void> {
+  if (isGovHost(host)) return;
+  const found = await lookup(tx, host);
+  if (found.kind === "proposal") return appendCard(tx, user.id, "assistant", ruleConfirmCard(found.row, runId));
+  if (found.kind === "none") return autoCheckSite(tx, user, host);
 }

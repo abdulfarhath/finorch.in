@@ -47,9 +47,28 @@ for (const [net, bits] of [
   ["::", 128], ["::1", 128], ["64:ff9b::", 96], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
 ] as const) BLOCKED.addSubnet(net, bits, "ipv6");
 
-/** The terms page must sit on the rule's site, a subdomain of it, or its parent domain. */
-const sameSite = (host: string, domain: string) =>
-  host === domain || host.endsWith(`.${domain}`) || (domain.endsWith(`.${host}`) && host.includes("."));
+/** Two-level public suffixes under which a registrable domain has three labels (shop.co.in, not co.in). */
+// shortcut: a short built-in suffix list, not the Public Suffix List (a.github.io and b.github.io count as one site for a terms page) — upgrade: the PSL (psl package) for registrable domains
+const TWO_LEVEL = new Set([
+  "co.in", "net.in", "org.in", "firm.in", "gen.in", "ind.in", "ac.in", "edu.in", "res.in",
+  "com.au", "net.au", "org.au", "edu.au", "co.uk", "org.uk", "ac.uk", "me.uk", "ltd.uk", "plc.uk",
+  "com.br", "net.br", "org.br", "co.jp", "ne.jp", "or.jp", "ac.jp", "co.nz", "org.nz", "co.za", "org.za",
+  "com.sg", "com.my", "com.mx", "com.cn", "com.hk", "com.tw", "co.kr", "co.id", "com.tr", "com.ar", "com.pk",
+  "com.bd", "com.np", "com.lk", "co.th", "com.ph", "com.vn", "com.sa", "com.eg", "co.il", "com.ng", "co.ke",
+]);
+
+/** The registrable domain of a host: "mail.google.com" -> "google.com", "www.shop.co.in" -> "shop.co.in". */
+export function registrable(host: string): string {
+  const p = host.toLowerCase().replace(/\.$/, "").split(".");
+  if (p.length <= 2) return p.join(".");
+  return TWO_LEVEL.has(p.slice(-2).join(".")) ? p.slice(-3).join(".") : p.slice(-2).join(".");
+}
+
+/**
+ * The terms page must sit on the rule's registrable domain (mail.google.com -> policies.google.com is the same
+ * site; D-98). Every other guard stays: https, no IP, the DNS block list, each redirect hop checked, no government.
+ */
+const sameSite = (host: string, domain: string) => host.includes(".") && registrable(host) === registrable(domain);
 
 /** Throws unless `url` is a public https page on the rule's site (and not a government portal). */
 async function checkTarget(url: URL, domain: string) {
@@ -270,16 +289,25 @@ export async function discoverTermsUrl(host: string): Promise<string | null> {
       throw e;
     }
   };
+  // Big sites keep their terms on a sibling host of the registrable domain (policies.google.com for mail.google.com).
+  const reg = registrable(host);
+  const policyHosts = [`https://policies.${reg}/terms`, ...(reg !== host ? [`https://www.${reg}/terms`] : [])].map((u) => new URL(u));
   let home: Page;
   try {
     home = await fetchPage(new URL(`https://${host}/`), host, budget);
   } catch (e) {
-    if (e instanceof LegalityError) return null; // unreachable or refused: no guessing on other paths
-    throw e;
+    if (!(e instanceof LegalityError)) throw e;
+    // The site's own host refused or did not answer: only the policy hosts of its domain, no other guessing.
+    for (const url of policyHosts) {
+      if (budget.left <= 0) break;
+      const found = await termsPage(url);
+      if (found) return found;
+    }
+    return null;
   }
   tried.add(home.url.href);
   const links = home.html ? termsLinks(home.body, home.url, host) : [];
-  for (const url of [...links, ...TERMS_PATHS.map((p) => new URL(p, home.url))]) {
+  for (const url of [...links, ...policyHosts, ...TERMS_PATHS.map((p) => new URL(p, home.url))]) {
     if (budget.left <= 0) break;
     const found = await termsPage(url);
     if (found) return found;

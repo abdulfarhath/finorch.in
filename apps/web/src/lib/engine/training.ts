@@ -22,18 +22,19 @@
  */
 import { AiError } from "@orchesh/ai-proxy";
 import {
-  and, closeGate, eq, gateEvents, isNull, isTerminal, openGate, recordSavedStep, runs, transition, updateTraining, withUser,
+  and, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition, updateTraining, withUser,
   type RunLoopState, type TrainingLoopState, type Tx,
 } from "@orchesh/db";
 import {
   labelOfName, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
-  type RecipeStep,
+  type RecipeStep, type RuleVerdict, type RunStatus,
 } from "@orchesh/shared";
 import { scanGates, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
-import { autoCheckSite } from "../site-check";
+import { askForSiteRule, hostState } from "../site-check";
+import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
 import { appendRunCard, runErrorCard as errorCard } from "./replay-cards";
 import { fillFromOrder } from "../order-values";
@@ -55,6 +56,9 @@ const MAX_TRIES = 3;
 /** One `do` reply (result + snapshot) must arrive within this, else the act counts as lost. */
 const REPLY_MS = 45_000;
 const NO_PAGE_RETRY_MS = 3_000;
+/** D-99: while the run tab is on an outside page (sign-in, payment), a `do WAIT` this often; no AI call. */
+// shortcut: the server polls with do WAIT every 3 s while the tab is away — upgrade: the extension sends a `back` frame from tabs.onUpdated when the run tab returns to an allowed host
+const AWAY_POLL_MS = 3_000;
 
 interface Live {
   runId: string;
@@ -68,6 +72,8 @@ interface Live {
   /** Result of the in-flight act, waiting for its snapshot. */
   result?: { ok: boolean; failure?: string; check?: Check };
   timer?: ReturnType<typeof setTimeout>;
+  /** D-99: next WAIT while the run tab is away. */
+  awayTimer?: ReturnType<typeof setTimeout>;
   /** `do` frames sent on this socket and not answered yet, in order: results come back in the same order. */
   sent: ("wait" | "act")[];
   chain: Promise<void>;
@@ -159,6 +165,8 @@ export function progressFrame(saved: RecipeStep[], current?: ProgressStep) {
 function sendProgress(l: Live, tr: TrainingLoopState) {
   const current: ProgressStep | undefined = tr.inFlight ? { intent: tr.inFlight.reason, state: "working", method: "ai" }
     : tr.phase === "ask" ? { intent: WAITING_FOR_DATA, state: "next_gate" }
+    : tr.phase === "rule" ? { intent: `waiting for your choice on ${tr.rule ?? "the new site"} in the chat`, state: "next_gate" }
+    : tr.phase === "away" ? { intent: `your turn on ${tr.away?.host || "the outside page"}; I go on when the tab is back`, state: "next_gate" }
     : undefined;
   sendToRun(l.runId, progressFrame(tr.steps, current));
 }
@@ -206,7 +214,9 @@ async function advance(l: Live): Promise<void> {
     const scan = snap ? scanGates(snap) : undefined;
     if (scan?.gates.length && !scan.fillFirst) return openTrainingGate(l, scan.gates[0]!.kind, { announce: true });
 
-    if (tr.tries >= MAX_TRIES) return humanStep(l, tr.lastError ? lastIntent(tr) : "the next step");
+    // No page and no site yet: the site flow (find the site, allow it once, open it), never "do this step yourself" (D-101).
+    // (Here `!snap` means the extension said the run has no tab: advance() asks for a snapshot first otherwise.)
+    if (tr.tries >= MAX_TRIES) return !snap ? noSite(l, lastIntent(tr)) : humanStep(l, tr.lastError ? lastIntent(tr) : "the next step");
 
     // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
     const res = await db(l, async (t) => {
@@ -214,7 +224,8 @@ async function advance(l: Live): Promise<void> {
         return await explore(t, {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: tr.guide,
           done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null,
-          note: tr.domains.length ? undefined : "The site of the current tab is not known: start with OPEN on an allowed site.",
+          note: tr.domains.length ? undefined
+            : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
         });
       } catch (e) {
         if (e instanceof AiError) return e;
@@ -269,7 +280,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       return "done";
     }
     case "STUCK":
-      await humanStep(l, intent);
+      // State, not text: no page and no site yet -> the site flow, not a human step (D-101).
+      if (!snap) await noSite(l, intent);
+      else await humanStep(l, intent);
       return "done";
     case "GATE":
       await openTrainingGate(l, act.gate!, { announce: true, intent });
@@ -321,8 +334,40 @@ async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"agai
     return "done";
   }
   const allowed = await db(l, (t) => allowedHosts(t));
-  if (!allowed.includes(host)) { await ruleFlow(l, host, intent); return "done"; }
+  if (!allowed.includes(host)) {
+    const state = await db(l, (t) => hostState(t, host));
+    if (state === "stop") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is stop, so Orchesh does not open it. Change it in Settings → Site rules, then resume.`, "RULE_STOP");
+    else if (state === "human") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is “you do it”, so Orchesh does not work there. Change it in Settings → Site rules to let training open it, then resume.`, "RULE_STOP");
+    else await ruleFlow(l, host, act.url!, intent);
+    return "done";
+  }
   return send(l, l.snap, act, intent);
+}
+
+/**
+ * D-101: the run has no page (the extension has no tab for it; state, not the explorer's words). The start page, else the site the
+ * order names (one small-model call per run, lib/order-site.ts), goes through openStep: allowed -> OPEN; new site ->
+ * the rule flow (the user allows it once, then the OPEN runs by itself). Bounded: after MAX_TRIES failed opens the
+ * run pauses with plain words.
+ */
+async function noSite(l: Live, intent: string) {
+  const cur = await current(l);
+  if (!cur) return;
+  let url = cur.tr.startUrl;
+  if (!url && !cur.tr.siteTried) {
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { x.siteTried = true; }));
+    const site = await db(l, async (t) => resolveOrderSite(t, { userId: l.userId, sessionId: l.sessionId, runId: l.runId, runTokenCap: await runTokenCap(t, l.userId) }, l.goal));
+    url = site?.url;
+  }
+  if (!url) {
+    return pauseWith(l, "I do not know which website this order is for. Stop this run and give the order again with the site's address (for example https://mail.google.com/).", "UNKNOWN");
+  }
+  const host = openHost(url) ?? url.slice(0, 80);
+  if (cur.tr.tries >= MAX_TRIES) {
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
+    return pauseWith(l, `Orchesh could not open ${host}. Open it in a tab yourself, then press resume: the run goes on from that page.`, "UNKNOWN");
+  }
+  await openStep(l, { op: "OPEN", url, reason: `open ${host}`.slice(0, 120) }, intent === "the next step" ? `open ${host}` : intent);
 }
 
 /**
@@ -408,7 +453,27 @@ async function clearInFlight(l: Live, why: string | undefined, countTry: boolean
 // ── Results and the step saver (FX5.4) ─────────────────────────────────────
 
 async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>) {
+  if (!msg.ok && msg.failure === "away") {
+    // X13: the run tab is on a host outside the allow-list. Nothing ran there; not a failed try (D-99).
+    l.sent.shift();
+    const inf = (await current(l))?.tr.inFlight;
+    if (inf?.op === "OPEN") {
+      // The OPEN did navigate: the site sent the tab on (Gmail -> accounts.google.com to sign in).
+      const host = openHost(inf.url ?? "");
+      await db(l, (t) => updateTraining(t, l.runId, (tr, ls) => {
+        if (host && !tr.domains.includes(host)) tr.domains.push(host);
+        tr.startUrl ??= inf.url;
+        ls.site ??= host ?? undefined;
+      }));
+    }
+    if (inf) await clearInFlight(l, undefined, false);
+    return enterAway(l, msg.host);
+  }
   if (l.sent.shift() === "wait") {
+    if ((await current(l))?.tr.phase === "away") {
+      if (!msg.ok) pollAway(l); // the tab is closed or loading: look again (the snapshot, if any, ends the away)
+      return;
+    }
     // The reply to a snapshot WAIT (its snapshot is a plain fresh one). `no_page`: the run has no tab yet (training
     // started without a start page): the explorer goes first with an OPEN on an allowed site.
     if (!msg.ok && msg.failure === "no_page" && !l.snap && !l.noPage) {
@@ -430,7 +495,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   if (failure === "open_not_allowed") {
     await clearInFlight(l, undefined, false);
     const host = openHost(inf.url ?? "");
-    return host ? ruleFlow(l, host, inf.reason) : undefined;
+    return host ? ruleFlow(l, host, inf.url!, inf.reason) : undefined;
   }
   if (failure === "open_not_granted") {
     await clearInFlight(l, undefined, false);
@@ -709,7 +774,7 @@ async function onManualStep(l: Live, step: ManualStep) {
 }
 
 /** The snapshot after a manual step: save it `by: "you"`, the AI goes on from this page. */
-async function manualChecked(l: Live, after: Snapshot) {
+async function manualChecked(l: Live, after: Snapshot | undefined) {
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       const m = tr.manual;
@@ -717,7 +782,8 @@ async function manualChecked(l: Live, after: Snapshot) {
       const step = actionStep({
         id: stepIdOf(tr.nextNo), intent: tr.stuck?.intent ?? `${m.op.toLowerCase()} ${m.label[0] ?? ""}`, page: m.pageSig, role: m.role,
         labels: m.label.length ? m.label : [`${m.role} 1`], op: m.op, value: m.value, option: m.option, file: m.file,
-        expect: m.op === "CLICK" ? (after.page_sig !== m.pageSig ? { next_page: after.page_sig } : {}) : expectOf(m.op, m.pageSig, after, undefined),
+        // No `after` (the tab left the allowed sites right after the step): saved without an expect.
+        expect: !after ? {} : m.op === "CLICK" ? (after.page_sig !== m.pageSig ? { next_page: after.page_sig } : {}) : expectOf(m.op, m.pageSig, after, undefined),
         by: "you",
       });
       await saveStep(t, l, tr, ls, step, "you");
@@ -735,17 +801,140 @@ async function manualChecked(l: Live, after: Snapshot) {
 
 // ── Site rule (F-15) and pauses ────────────────────────────────────────────
 
-/** A new site: the run pauses; the app checks the site's terms itself (A-88) and shows rule_confirm. */
-async function ruleFlow(l: Live, host: string, intent: string) {
+/**
+ * D-101: a site with no allow rule yet. The run waits (waiting_human, phase "rule", the OPEN held in `ruleUrl`); the
+ * app checks the site's terms itself (A-88) and shows rule_confirm. The user's choice in the chat (siteRuleDecided)
+ * moves the run on: allow -> the held OPEN runs by itself; stop -> the run stops. Not a failed try. Nothing opens
+ * before the rule is confirmed: the OPEN is sent only when allowedHosts() has the host (onRunning).
+ */
+async function ruleFlow(l: Live, host: string, url: string, intent: string) {
+  await clearInFlight(l, undefined, false);
   await db(l, async (t) => {
-    await updateTraining(t, l.runId, (tr) => { tr.phase = "rule"; tr.rule = host; });
-    await moveTo(l, t, S.paused);
-    await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId,
-      `Step ${plain(intent)}: ${host} has no confirmed site rule yet. Confirm the rule, then resume the run.`, "RULE_STOP"));
+    await updateTraining(t, l.runId, (tr) => { tr.phase = "rule"; tr.rule = host; tr.ruleUrl = url.slice(0, 500); tr.lastError = undefined; });
+    await moveTo(l, t, S.waiting_human);
+    await appendRunCard(t, l.userId, l.sessionId, textCard(
+      `Orchesh wants to work on ${host} for this run (step ${plain(intent)}). I am checking its terms; choose on the ${host} card that follows. After you allow it, the run opens ${host} by itself.`.slice(0, 400)));
   });
   await notify(l);
+  const cur = await current(l);
+  if (cur) sendProgress(l, cur.tr);
   // Own transaction: it may fetch the terms page and make one AI call; its rule_confirm card lands in the chat.
-  void db(l, (t) => autoCheckSite(t, { id: l.userId }, host)).catch((e: unknown) => logErr("site check", l.runId, e));
+  void db(l, (t) => askForSiteRule(t, { id: l.userId }, host, l.runId)).catch((e: unknown) => logErr("site check", l.runId, e));
+}
+
+/**
+ * After the user decided a site rule in the chat (rule_save / confirm_rule): the training runs held on that host go
+ * on (allow, you do it) or stop (stop). Runs in the caller's RLS tx; the caller calls runStatusChanged after commit.
+ */
+export async function siteRuleDecided(tx: Tx, user: { id: string }, domain: string, verdict: RuleVerdict): Promise<{ id: string; status: RunStatus }[]> {
+  const rows = await tx.select({ id: runs.id, ls: runs.loopState }).from(runs)
+    .where(and(eq(runs.mode, "training"), inArray(runs.status, [S.waiting_human, S.paused])));
+  const out: { id: string; status: RunStatus }[] = [];
+  for (const r of rows) {
+    if (r.ls.training?.phase !== "rule" || r.ls.training.rule !== domain.toLowerCase()) continue;
+    const run = verdict === "stop"
+      ? await controlRun(tx, { userId: user.id, actor: "user" }, r.id, "stop")
+      : await transition(tx, r.id, S.running);
+    out.push({ id: run.id, status: run.status });
+  }
+  return out;
+}
+
+// ── Leaving the allowed site (D-99, X13) ───────────────────────────────────
+
+// shortcut: sign-in / payment pages are told apart by host name words; any other outside page is not saved as a gate step (gate_kind has no generic kind; no migration here) — upgrade: a generic OUTSIDE gate kind (enum + migration) so replay expects every outside page
+const SIGN_IN_HOST = /(^|[.-])(accounts?|login|signin|sign-in|auth|sso|id|identity|oauth|passport)([.-]|$)/;
+const PAY_HOST = /(^|[.-])(pay|payment|payments|checkout|razorpay|paytm|stripe|billdesk|payu|ccavenue|juspay|cashfree|phonepe|paypal)([.-]|$)/;
+
+/** The gate an outside page is saved as: payment / sign-in host, or a sign-in control on the page it left. */
+function awayKind(host: string, before: Snapshot | undefined): "LOGIN" | "PAYMENT" | undefined {
+  if (PAY_HOST.test(host)) return "PAYMENT";
+  if (SIGN_IN_HOST.test(host)) return "LOGIN";
+  if (before && (before.els.some((e) => e.secret) || scanGates(before).gates.some((g) => g.kind === "LOGIN"))) return "LOGIN";
+  return undefined;
+}
+
+/**
+ * The run tab is on a host outside the allow-list (Gmail sends it to accounts.google.com; a shop to its payment
+ * page). Not an error and not a failed try: the run waits (waiting_human, phase "away"), a your_turn card says what
+ * to do, no AI call and no snapshot while away (the extension refuses there), a `do WAIT` every few seconds. The
+ * first snapshot from an allowed host ends it (backFromAway), as does "i entered it, continue" when the tab is back.
+ */
+async function enterAway(l: Live, rawHost: string | undefined) {
+  const host = (rawHost ?? "").toLowerCase().slice(0, 253);
+  let cur = await current(l);
+  if (!cur || isTerminal(cur.status)) return;
+  if (cur.tr.phase === "away") {
+    if (cur.status === S.running) {
+      await db(l, (t) => moveTo(l, t, S.waiting_human));
+      await notify(l);
+    }
+    return pollAway(l);
+  }
+  // A human step whose one action led off the site: save it now (no page to check it on), then wait.
+  if (cur.tr.phase === "stuck" && cur.tr.manual) {
+    await manualChecked(l, undefined);
+    cur = await current(l);
+    if (!cur) return;
+  }
+  // Only from the plain loop or a gate the user just closed (sign in with Google from a login page).
+  if (!(cur.tr.phase === "explore" || (cur.tr.phase === "gate" && !cur.openGate))) return;
+  const site = cur.ls.site ?? cur.tr.domains[0] ?? "the allowed site";
+  const kind = cur.tr.gate ? undefined : awayKind(host, l.snap);
+  const where = host || "another site";
+  await db(l, async (t) => {
+    let stepNo = 1;
+    await updateTraining(t, l.runId, (tr) => {
+      tr.phase = "away";
+      tr.away = { host, ...(kind ? { kind } : {}), sig: l.snap?.page_sig ?? "", stepId: stepIdOf(tr.nextNo) };
+      tr.lastError = undefined;
+      stepNo = tr.steps.length + 1;
+    });
+    await moveTo(l, t, S.waiting_human);
+    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, stepNo, kind ?? "OTHER", [
+      `The page moved to ${where} (sign-in or an outside page).`,
+      "Do what it asks there. Orchesh does not see or type on that page.",
+      `I continue by myself when the tab is back on ${site}.`,
+    ]));
+  });
+  await notify(l);
+  const now = await current(l);
+  if (now) sendProgress(l, now.tr);
+  l.snap = undefined;
+  pollAway(l);
+}
+
+function pollAway(l: Live) {
+  clearTimeout(l.awayTimer);
+  l.awayTimer = setTimeout(() => void enqueue(l, "away poll", async () => {
+    const cur = await current(l);
+    if (!cur || isTerminal(cur.status) || cur.tr.phase !== "away" || cur.tr.held || cur.status === S.paused) return;
+    askSnapshot(l);
+  }), AWAY_POLL_MS);
+}
+
+/** The first snapshot from an allowed host after an outside page: save the gate step, then go on (or check the gate). */
+async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
+  clearTimeout(l.awayTimer);
+  const cur = await current(l);
+  if (!cur || cur.tr.phase !== "away") return "go";
+  const a = cur.tr.away;
+  const gate = !!cur.tr.gate;
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, async (tr, ls) => {
+      if (a?.kind && !tr.gate) await saveStep(t, l, tr, ls, gateStep(stepIdOf(tr.nextNo), a.kind, a.sig || snap.page_sig), "gate");
+      tr.away = undefined;
+      tr.phase = tr.gate ? "gate" : "explore";
+      tr.tries = 0;
+      tr.lastError = undefined;
+    });
+    if (!gate) await moveTo(l, t, S.running);
+  });
+  if (gate) {
+    await gateChecked(l, snap);
+    return "gate";
+  }
+  return "go";
 }
 
 async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "UNKNOWN") {
@@ -867,15 +1056,25 @@ async function onRunning(l: Live) {
   const tr = cur.tr;
   if (tr.phase === "review") return afterReview(l);
   if (tr.phase === "finishing") return finish(l);
+  let open: string | undefined;
   if (tr.phase === "rule") {
-    const ok = tr.rule ? (await db(l, (t) => allowedHosts(t))).includes(tr.rule) : true;
+    const ok = tr.rule ? (await db(l, (t) => allowedHosts(t))).includes(tr.rule) : false;
+    if (ok) open = tr.ruleUrl;
     await db(l, (t) => updateTraining(t, l.runId, (x) => {
       x.phase = "explore";
       x.rule = undefined;
-      if (!ok) x.lastError = `${tr.rule} still has no confirmed allow rule: do not OPEN it.`;
+      x.ruleUrl = undefined;
+      x.tries = 0;
+      if (!ok) x.lastError = `${tr.rule} has no confirmed allow rule (the user did not allow it): do not OPEN it.`;
     }));
   }
   if (tr.held) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.held = undefined; }));
+  if (open && openHost(open)) {
+    // D-101: the rule was just allowed: the OPEN the run waited for goes now (no explorer call, not a failed try).
+    const host = openHost(open)!;
+    await send(l, l.snap, { op: "OPEN", url: open, reason: `open ${host}`.slice(0, 120) }, `open ${host}`);
+    return;
+  }
   l.snap = undefined; // look at the page again
   askSnapshot(l);
 }
@@ -903,6 +1102,7 @@ async function onOpen(runId: string) {
     if (now.tr.phase === "finishing") return finish(l);
     // A run that waits on an ASK (e.g. from before "answer from the order"): try the order once on (re)connect.
     if (now.tr.phase === "ask" && now.tr.ask?.length && !now.tr.held && now.status === S.waiting_human) return askFromOrderAgain(l, now.tr.ask);
+    if (now.tr.phase === "away" && !now.tr.held && now.status !== S.paused) return askSnapshot(l); // is the tab back?
     if (now.tr.phase !== "explore" || now.tr.held || now.status === S.paused) return;
     askSnapshot(l);
   });
@@ -939,6 +1139,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
     if (l.result) await settleAct(l, p.data.snapshot);
     else return; // a snapshot without the act's result: wait for it (or the timeout)
   } else if (cur.tr.manual) await manualChecked(l, p.data.snapshot);
+  else if (cur.tr.phase === "away") { if ((await backFromAway(l, p.data.snapshot)) === "gate") return; }
   else if (cur.tr.phase === "gate") return gateChecked(l, p.data.snapshot);
   const now = await current(l);
   if (now) sendProgress(l, now.tr);
@@ -992,7 +1193,7 @@ if (!hooked.orcheshTrainingHooked) {
   onRunStatus((runId, status) => {
     const l = lives.get(runId);
     if (!l) return;
-    if (isTerminal(status)) { clearTimeout(l.timer); lives.delete(runId); return; }
+    if (isTerminal(status)) { clearTimeout(l.timer); clearTimeout(l.awayTimer); lives.delete(runId); return; }
     if (status === S.running) void enqueue(l, "resume", () => onRunning(l));
   });
 }

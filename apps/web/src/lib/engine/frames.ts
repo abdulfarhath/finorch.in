@@ -51,12 +51,15 @@ export const zExecFailure = z.enum([
   "file_unavailable", "exec_error", "no_page", "snapshot_failed",
   // v3 (CONTRACT.md §5.3, X6)
   "open_bad_url", "open_not_allowed", "open_not_granted", "human_step", "paused", "taken_over",
+  // X13: the run tab is on a host outside the allow-list (sign-in, payment page); nothing ran, no snapshot.
+  "away",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 
 /** v3: failures after which the extension sends NO snapshot (CONTRACT.md §5.3, §8 b). */
 export const NO_SNAPSHOT: ReadonlySet<string> = new Set<ExecFailure>([
   "no_page", "snapshot_failed", "gate", "open_bad_url", "open_not_allowed", "open_not_granted", "human_step", "paused", "taken_over",
+  "away",
 ]);
 /** v3: the extension holds the run (pause, take over, human step): the act did not run. The loop stops quietly. */
 export const HELD: ReadonlySet<string> = new Set<ExecFailure>(["human_step", "paused", "taken_over"]);

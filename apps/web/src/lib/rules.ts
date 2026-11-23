@@ -15,7 +15,7 @@ export async function confirmRule(tx: Tx, user: { id: string }, ruleId: string, 
   const [row] = await tx.update(rules)
     .set({ verdict, approvedBy: user.id, approvedAt: new Date(), reviewNeeded: false })
     .where(and(eq(rules.id, ruleId), isNull(rules.approvedAt), eq(rules.reviewNeeded, false)))
-    .returning({ id: rules.id, domain: rules.domain, action: rules.action });
+    .returning({ id: rules.id, domain: rules.domain, action: rules.action, termsHash: rules.termsHash });
   if (!row) {
     const [have] = await tx.select({ approvedAt: rules.approvedAt, reviewNeeded: rules.reviewNeeded })
       .from(rules).where(eq(rules.id, ruleId)).limit(1);
@@ -23,6 +23,7 @@ export async function confirmRule(tx: Tx, user: { id: string }, ruleId: string, 
     if (have.reviewNeeded) throw new RuleError("The site's terms changed. Check the site again in Settings → Site rules.");
     throw new RuleError("This rule is already confirmed. To change it, check the site again in Settings → Site rules.");
   }
-  await auditAs(tx, { userId: user.id, actor: "user" }, "rule.confirm", row.id, `${row.domain} · ${row.action} · ${verdict}`);
+  await auditAs(tx, { userId: user.id, actor: "user" }, "rule.confirm", row.id,
+    `${row.domain} · ${row.action} · ${verdict}${row.termsHash ? "" : " · decided by the owner without a terms text"}`);
   return row;
 }

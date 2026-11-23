@@ -114,7 +114,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `t` | Fields | When |
 |---|---|---|
 | `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
-| `result` | `ok`, `failure?` (§5.3), **EXT** `check?` (§5.2) | Answer to each `do` (also when refused) |
+| `result` | `ok`, `failure?` (§5.3), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
 | `gate` | `gate` | The extension's gate detector fired, or an act hit a gate control, or the user's manual step hit one; also re-sent after every reconnect while a gate is open |
 | `continue` | — | User pressed **i entered it, continue** |
 | `manual_step` | `step` (§7) | User pressed **i did it, continue** after doing the stuck step |
@@ -197,6 +197,7 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 | `human_step` | The user is doing the stuck step: no act runs, no snapshot |
 | `paused` | The user pressed pause: no act runs, no snapshot |
 | `taken_over` | The user took over: no act runs, no snapshot |
+| `away` | **X13** The run tab is on a host outside the allow-list (sign-in, payment, any outside page). Nothing ran, no snapshot; `host` = that host (absent when the browser hides it). The run tab is kept (never another allowed tab instead). OPEN still runs. The server shows "your turn" and polls with `do WAIT` until a snapshot comes back from an allowed host |
 
 ## 6. Gate flow (FX7.1, TRAINING_LOOP §4)
 
@@ -309,4 +310,5 @@ use, continue, recording events, two polls showing the user changed the page).
 | X9 | `manual_step.step` shape (§7), incl. `snapshot` and `unmatched` | The kit says only "op, target, value name match or null" |
 | X10 | `gate` keeps 12 kinds (kit schema) though `enums.ts` v3 `gateKind` has 9 | Server `BLOCKED` / `MISSING_DATA` / `PORTAL_DOWN` hand-overs still show in the panel |
 | X11 | New routes `GET /runs/:id/binds`, `POST /runs/:id/trace`; `/pause` route no longer used | §2 |
+| X13 | `result.failure = away` + `result.host` (host only): the run tab left the allowed sites. The extension does not snapshot or act there and does not switch to another allowed tab; training shows a "your turn" (sign-in / outside page) instead of a failed try and goes on when the tab is back (D-99) | §5.3 |
 | X12 | `snapshot.host`: `location.host` of the run tab's top frame. The server uses it for the new-site check in replay (a host outside the soldier's domains with no confirmed allow rule pauses the run with `rule_confirm`) and for the run page site; in training it names the site of a tab the run did not open itself | §4.2 |
