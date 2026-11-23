@@ -32,7 +32,7 @@ export function AgentSuggest({ data, onAction }: RendererProps<AgentSuggestData>
       head={<Avatar role="soldier" who={f?.agent?.palette} state="idle" size={40} />}
       actions={
         <>
-          <Btn primary onClick={() => onAction({ type: "run_start", subagentId: data.subagentId, contextLabel: data.context?.label })}>
+          <Btn primary onClick={() => onAction({ type: "run_start", subagentId: data.subagentId, contextLabel: data.context?.label, taskText: data.taskText })}>
             run here
           </Btn>
           <Btn onClick={() => onAction({ type: "open_officer", agentId: data.agentId })}>open {TERMS.agent}</Btn>
@@ -105,7 +105,7 @@ export function SubagentPick({ data, onAction }: RendererProps<SubagentPickData>
       title={`Which one? “${data.taskText}”`}
       actions={
         <>
-          <Btn primary onClick={() => onAction({ type: "run_start", subagentId: picked })}>run selected</Btn>
+          <Btn primary onClick={() => onAction({ type: "run_start", subagentId: picked, taskText: data.taskText })}>run selected</Btn>
           {data.allowTeachNew && (
             <Btn onClick={() => onAction({ type: "teach_start", mode: "training", taskText: data.taskText })}>
               teach a new one

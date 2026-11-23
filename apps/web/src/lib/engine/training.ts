@@ -36,7 +36,9 @@ import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
 import { appendRunCard, runErrorCard as errorCard } from "./replay-cards";
-import { allowedHosts, explore, tidy } from "./explorer";
+import { fillFromOrder } from "../order-values";
+import { textCard } from "../orchestrator-chat";
+import { allowedHosts, explore, runTokenCap, tidy } from "./explorer";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
@@ -71,6 +73,9 @@ interface Live {
   chain: Promise<void>;
   /** The extension has no tab for the run yet (WAIT answered no_page): the explorer starts with OPEN, no snapshot. */
   noPage?: boolean;
+  // shortcut: the extraction guard is per connection, in memory — upgrade: keep the tried names in loop_state.training
+  /** Value names already looked for in the order on this connection (one extraction call per ASK batch, F cost guard). */
+  orderTried?: Set<string>;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -272,8 +277,8 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     case "ASK": {
       const a = act.ask!;
       const name = a.name.startsWith("file.") ? nameFrom("file", a.name) : nameFrom("session", a.name);
-      await askFor(l, [{ name, label: a.label || labelOfName(name) }], intent);
-      return "done";
+      // Filled from the order: the explorer looks again and now sees the name as filled.
+      return (await askFor(l, [{ name, label: a.label || labelOfName(name) }], intent)) ? "done" : "again";
     }
     case "OPEN":
       return openStep(l, act, intent);
@@ -297,7 +302,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     const name = nameFrom("session", act.value!);
     const known = (await db(l, (t) => sessionValueNames(t, l.sessionId))).find((v) => v.name === name);
     // A value the session does not have is an ASK, never a block (CARRY_OVER §3).
-    if (!known?.filled) { await askFor(l, [{ name, label: known?.label ?? el?.label ?? labelOfName(name) }], intent); return "done"; }
+    if (!known?.filled && (await askFor(l, [{ name, label: known?.label ?? el?.label ?? labelOfName(name) }], intent))) return "done";
     act = { ...act, value: name };
   }
   if (act.op === "UPLOAD") {
@@ -494,7 +499,34 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
 
 // ── ASK (missing_data) ─────────────────────────────────────────────────────
 
-async function askFor(l: Live, items: { name: string; label: string }[], intent: string) {
+/**
+ * Values the order already gives ("order on myntra a pant" -> the search term "pant"): one extraction call for the
+ * names not tried yet on this connection (lib/order-values.ts verifies every quote). Returns the items still missing.
+ */
+async function fromOrder(l: Live, items: { name: string; label: string }[]) {
+  const tried = (l.orderTried ??= new Set());
+  const todo = items.filter((i) => i.name.startsWith("session.") && !tried.has(i.name));
+  if (!todo.length || !l.goal.trim()) return items;
+  for (const i of todo) tried.add(i.name);
+  const got = await db(l, async (t) => {
+    const f = await fillFromOrder(t, { userId: l.userId, sessionId: l.sessionId, runId: l.runId, runTokenCap: await runTokenCap(t, l.userId) }, l.goal, todo);
+    for (const x of f) await appendRunCard(t, l.userId, l.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`));
+    return f;
+  });
+  const done = new Set(got.map((x) => x.name));
+  return items.filter((i) => !done.has(i.name));
+}
+
+/** The card question for an asked value: the explorer's label in plain words, and why (TRAINING_LOOP §2 ASK). */
+const askLabel = (label: string, name: string) => {
+  const l = (label.trim() || labelOfName(name)).slice(0, 60);
+  return `${l.charAt(0).toUpperCase()}${l.slice(1)}. The AI needs this to go on. Saved in this session only.`.slice(0, 120);
+};
+
+/** ASK: values from the order first; the rest on a missing_data card (the run waits). True = the run waits. */
+async function askFor(l: Live, all: { name: string; label: string }[], _intent: string): Promise<boolean> {
+  const items = await fromOrder(l, all);
+  if (!items.length) return false;
   await db(l, async (t) => {
     for (const it of items) if (it.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: it.name, label: it.label });
     await updateTraining(t, l.runId, (tr, ls) => {
@@ -506,12 +538,13 @@ async function askFor(l: Live, items: { name: string; label: string }[], intent:
     await moveTo(l, t, S.waiting_human);
     await appendRunCard(t, l.userId, l.sessionId, {
       t: "missing_data", v: 1,
-      data: { runId: l.runId, items: items.map((i) => ({ key: i.name, label: `${i.label} (for ${intent})`.slice(0, 120), type: missingType(i.name) })) },
+      data: { runId: l.runId, items: items.map((i) => ({ key: i.name, label: askLabel(i.label, i.name), type: missingType(i.name) })) },
     });
   });
   await notify(l);
   const cur = await current(l);
   if (cur) sendProgress(l, cur.tr); // side panel: "waiting for data in the chat" (no frame of its own, CONTRACT §8 c)
+  return true;
 }
 
 // ── Gates (FX7.1, TRAINING_LOOP §4) ────────────────────────────────────────
@@ -868,9 +901,29 @@ async function onOpen(runId: string) {
     }
     if (now.openGate || now.tr.phase === "gate") return; // nothing while a gate is open; the extension re-sends it
     if (now.tr.phase === "finishing") return finish(l);
+    // A run that waits on an ASK (e.g. from before "answer from the order"): try the order once on (re)connect.
+    if (now.tr.phase === "ask" && now.tr.ask?.length && !now.tr.held && now.status === S.waiting_human) return askFromOrderAgain(l, now.tr.ask);
     if (now.tr.phase !== "explore" || now.tr.held || now.status === S.paused) return;
     askSnapshot(l);
   });
+}
+
+/** The waiting ASK's names, looked for in the order; all found -> the run goes on as if the card was answered. */
+async function askFromOrderAgain(l: Live, names: string[]) {
+  const labels = new Map((await db(l, (t) => sessionValueNames(t, l.sessionId))).map((v) => [v.name, v.label]));
+  const left = await fromOrder(l, names.map((n) => ({ name: n, label: labels.get(n) ?? labelOfName(n) })));
+  if (left.length) return;
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, (tr) => {
+      tr.ask = undefined;
+      tr.phase = "explore";
+      tr.tries = 0;
+      tr.lastError = undefined;
+    });
+    await moveTo(l, t, S.running);
+  });
+  l.snap = undefined;
+  askSnapshot(l);
 }
 
 async function onSnapshot(l: Live, raw: Record<string, unknown>) {

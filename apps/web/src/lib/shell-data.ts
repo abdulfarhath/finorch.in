@@ -45,6 +45,9 @@ export type YourTurnItem = {
   mode: RunMode;
   /** Title of the run's work session. */
   sessionTitle: string;
+  /** The run waits for a value answered in the chat (training ASK, replay MISSING_DATA): "Answer a question". */
+  ask: boolean;
+  sessionId: string;
 };
 
 export type PendingRule = { id: string; domain: string; action: string; proposed: string };
@@ -124,6 +127,7 @@ export async function loadYourTurn(tx: Tx, officers: ShellOfficer[]): Promise<Yo
   const rows = await tx.select({
     runId: runs.id, status: runs.status, updatedAt: runs.updatedAt, soldierName: subagents.name, agentId: subagents.agentId,
     kind: gateEvents.kind, openedAt: gateEvents.openedAt, mode: runs.mode, sessionTitle: workSessions.title,
+    sessionId: runs.sessionId, loopState: runs.loopState,
   })
     .from(runs)
     .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
@@ -137,7 +141,8 @@ export async function loadYourTurn(tx: Tx, officers: ShellOfficer[]): Promise<Yo
     runId: r.runId, runNo: runNo(r.runId), soldierName: r.soldierName ?? TERMS.training, who: officerWho(who, r.agentId), status: r.status,
     gate: isGate(r.kind) ? r.kind : null, handover: !!r.kind && !isGate(r.kind),
     since: (r.openedAt ?? r.updatedAt).toISOString(),
-    mode: r.mode, sessionTitle: r.sessionTitle,
+    mode: r.mode, sessionTitle: r.sessionTitle, sessionId: r.sessionId,
+    ask: r.kind === "MISSING_DATA" || (r.mode === "training" && r.loopState.training?.phase === "ask"),
   }));
 }
 

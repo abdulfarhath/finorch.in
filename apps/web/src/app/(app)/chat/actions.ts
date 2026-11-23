@@ -4,7 +4,9 @@
  * Commander chat server actions (FX4.4). Every input is checked with zod; every card is built by server code or
  * checked by the template registry and enriched from the DB (T4–T6). Buttons never run AI text.
  *
- * - `giveOrder`: PII scan first (a message that looks like PII is not stored and not routed), then the router.
+ * - `giveOrder`: a reply while a run of the chat waits for one value saves that value (lib/chat-answer.ts; "/" or
+ *   "order …" / "new order …" escapes). Every other message: PII scan first (a message that looks like PII is not
+ *   stored and not routed), then the router.
  * - `runAction`: the one server side of every template button (zod union = v2.1 zChatAction ∪ zTemplateAction).
  * - `uploadGuide`: "upload a guide" on the teach card: stores the guide with the session, then starts training.
  */
@@ -12,7 +14,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  agents, and, closeGate, createRun, eq, RunError, rules, runs, SessionError, skills, subagents, type Tx,
+  agents, and, closeGate, createRun, eq, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
+  subagents, transition, type Tx,
 } from "@orchesh/db";
 import { labelOfName, isSessionValueName, zRunMode, zRunStatus } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -22,13 +25,16 @@ import { nextOfficerPalette, officerPalette } from "@/lib/cards/enrich";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
+import { fillFromOrder } from "@/lib/order-values";
 import { GUIDE_MAX_BYTES, GUIDE_MAX_CHARS, guideFileText } from "@/lib/guide-text";
 import { errorCard, pickAnother, route, teachCard } from "@/lib/orchestrator";
+import { answerWaiting, looksLikeOrder, orderText, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, currentSession, freeSession, textCard } from "@/lib/orchestrator-chat";
 import { loadReview, ReviewError } from "@/lib/review";
 import { confirmRule, RuleError } from "@/lib/rules";
 import { controlRun, runStatusChanged } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
+import { SessionActionError } from "@/lib/sessions";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleConfirmCard, siteCards, suggestedSkillHosts } from "@/lib/site-check";
 import { guessStartUrl, soldierStartUrl, trainingStartUrl } from "@/lib/start-url";
@@ -65,20 +71,39 @@ const paths = (r: ChatResult) => {
 export async function giveOrder(input: unknown): Promise<ChatResult> {
   const p = zOrder.safeParse(input);
   if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid order." };
-  const { text, agentId, sessionId } = p.data;
-  let out: { chatId: string; checking: string[] };
+  const { text: raw, agentId, sessionId } = p.data;
+  let out: { chatId: string; checking: string[]; answer?: { userId: string; runId: string; saved: string[]; status: string } };
   try {
-    out = await placeOrder(text, agentId, sessionId);
+    out = await placeOrder(raw, agentId, sessionId);
   } catch (e) {
-    if (e instanceof SessionError) return { error: e.message };
+    if (e instanceof SessionError || e instanceof SessionActionError) return { error: e.message };
     throw e;
+  }
+  const a = out.answer;
+  if (a) {
+    // After commit, like the card's "save and continue": close a replay MISSING_DATA hold; a training ASK goes on.
+    if (a.saved.length) {
+      await missingDataSaved(a.userId, a.runId);
+      await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: a.runId, names: a.saved }));
+    }
+    return paths({ chatId: out.chatId, status: a.status });
   }
   return paths({ chatId: out.chatId, ...(out.checking.length ? { checking: out.checking } : {}) });
 }
 
-async function placeOrder(text: string, agentId: string | undefined, sessionId: string | undefined) {
+async function placeOrder(raw: string, agentId: string | undefined, sessionId: string | undefined) {
   return withRequestUser(async (tx, user) => {
     const chatId = await chatOf(tx, user.id, sessionId);
+    // A run of this chat waits for a value: the reply is that value (lib/chat-answer.ts), not an order. It is not
+    // PII-scanned: it goes to the session vault only, never to an AI call. "/…", "order …", "new order …" = an order.
+    if (!looksLikeOrder(raw)) {
+      const w = await waitingAsk(tx, chatId);
+      if (w) {
+        const r = await answerWaiting(tx, user, chatId, w, raw);
+        return { chatId, checking: [] as string[], answer: { userId: user.id, runId: w.runId, ...r } };
+      }
+    }
+    const text = orderText(raw);
     const pii = scanPii([text]).length > 0;
     await appendCard(tx, user.id, "user", textCard(pii ? "(Order not kept: it looked like personal data.)" : text), { chatId });
     if (pii) {
@@ -109,18 +134,45 @@ async function refuse(e: unknown, chatId: string | undefined, runId?: string): P
 
 // ── runs ───────────────────────────────────────────────────────────────────
 
-/** Replay (or prepare, R11) run of a saved soldier in the chat's session, with a run_progress card. */
-async function startSoldierRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string): Promise<ExtStart> {
+/**
+ * Replay (or prepare, R11) run of a saved soldier in the chat's session, with a run_progress card. `order`: the order
+ * text that started it (stored as runs.goal): the soldier's values are first taken from it (a new order wins over a
+ * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
+ */
+async function startSoldierRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string): Promise<ExtStart> {
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
   if (!s) throw new RunError("not_found", "Soldier not found.");
   const session = await freeSession(tx, user.id, chatId, s.name);
-  const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.replay, subagentId });
+  // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
+  const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
+  const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.replay, subagentId, goal });
   const mode = await applyRunMode(tx, created);
   await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });
+  if (goal && created.skillId) {
+    for (const x of await fillFromOrder(tx, { userId: user.id, sessionId: session.id, runId: created.id }, goal, await skillValueItems(tx, created.skillId), { replace: true })) {
+      await appendCard(tx, user.id, "assistant", textCard(`Used “${x.quote}” from your order as ${x.label}.`), { chatId });
+    }
+  }
   // The page the soldier's training started on: the extension opens it when no tab of the site is open.
   const startUrl = await soldierStartUrl(tx, subagentId);
   return { run_id: created.id, mode, title: clip(s.name, 80), who: await officerPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}) };
+}
+
+/** `session.x` names (with labels) the skill's steps type or choose. A skill that does not verify gives none (the loop fails it). */
+async function skillValueItems(tx: Tx, skillId: string): Promise<{ name: string; label: string }[]> {
+  try {
+    const sk = await tx.transaction((sp) => loadVerifiedSkill(sp, skillId)); // savepoint: a failure keeps the tx usable
+    const out = new Map<string, string>();
+    for (const st of sk.recipe.steps) {
+      const v = (st.op === "TYPE" || st.op === "SELECT") ? st.value : undefined;
+      if (v && isSessionValueName(v) && !out.has(v)) out.set(v, sk.fieldmap[v]?.label || st.target?.label[0] || labelOfName(v));
+    }
+    return [...out].map(([name, label]) => ({ name, label }));
+  } catch (e) {
+    if (e instanceof SkillIntegrityError) return [];
+    throw e;
+  }
 }
 
 /** The rule state of a host for a training start (R9, F-15): confirmed rows win and are never re-checked. */
@@ -200,6 +252,29 @@ async function confirmFieldReview(tx: Tx, user: { id: string }, runId: string) {
 
 const slugOf = (name: string) => name.toLowerCase().normalize("NFKC").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "officer";
 
+/**
+ * The extension did not take a run the chat just started (no extension, not paired, refused: `startInExtension`
+ * ok false). Such a run can never connect, so it ends here as failed, with an error card that says why. Only a run
+ * that is still queued with no step is ended (a resumed or connected run is left alone).
+ */
+export async function endUnstartedRun(input: unknown): Promise<ChatResult> {
+  const p = z.strictObject({ runId: zId, why: z.string().trim().min(1).max(200) }).safeParse(input);
+  if (!p.success) return { error: "Invalid run." };
+  const ended = await withRequestUser(async (tx, user) => {
+    const [r] = await tx.select({ status: runs.status, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, p.data.runId)).for("update");
+    if (!r || r.status !== zRunStatus.enum.queued) return null;
+    const [step] = await tx.select({ id: runSteps.id }).from(runSteps).where(eq(runSteps.runId, p.data.runId)).limit(1);
+    if (step) return null;
+    const run = await transition(tx, p.data.runId, zRunStatus.enum.failed);
+    await auditAs(tx, who(user), "run.fail", run.id, "the extension did not take the run");
+    const chatId = await chatOf(tx, user.id, r.sessionId);
+    await appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", `The run did not start and is ended: ${p.data.why}`.slice(0, 200), { runId: run.id }), { chatId });
+    return run;
+  });
+  if (ended) runStatusChanged(ended.id, ended.status);
+  return paths({});
+}
+
 // ── uploads ────────────────────────────────────────────────────────────────
 
 /**
@@ -267,7 +342,8 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
 
       case "start_run":
       case "run_start": {
-        const start = await inChat((tx, user, c) => startSoldierRun(tx, user, c, a.subagentId));
+        const order = a.type === "run_start" ? a.taskText : undefined;
+        const start = await inChat((tx, user, c) => startSoldierRun(tx, user, c, a.subagentId, order));
         return paths({ start });
       }
 

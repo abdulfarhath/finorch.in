@@ -19,6 +19,22 @@ const tokText = (n: number) => {
 };
 
 function YourTurnRow({ item }: { item: YourTurnItem }) {
+  if (item.ask) {
+    // A run waiting for a value is answered in its chat (the card is scrolled into view and focused there).
+    const title = T.askTitle(item.runNo);
+    return (
+      <li>
+        <Avatar role="soldier" who={item.who} state="waiting" size={48} decorative />
+        <div className="row-text">
+          <span className="row-title">{title}</span>
+          <span className="readout">{T.runReadout(item.runNo, item.soldierName)}</span>
+        </div>
+        <Link className="btn btn--secondary btn--sm" href={`/chat?session=${item.sessionId}`} aria-label={`${T.answer}: ${title}`}>
+          {T.answer}
+        </Link>
+      </li>
+    );
+  }
   const review = item.status === "ready_to_submit" || item.gate === "SUBMIT";
   const title = item.gate ? T.gateTitle[item.gate] : T.waitTitle[item.status as keyof typeof T.waitTitle] ?? T.waitTitle.waiting_human;
   return (

@@ -58,6 +58,9 @@ export const SHELL_TERMS = {
   ruleNote: (proposed: string) => `The AI proposes ${proposed}. You confirm once.`,
   noneYourTurn: "Nothing needs you now.",
   noneOnMission: "No run is on a mission.",
+  /** A run that waits for a value answered in the chat. */
+  askTitle: (n: string) => `Answer a question for run ${n}`,
+  answer: "answer",
   /** Polite live region when the panel counts change. */
   announce: (turn: number, live: number) => `${turn} ${TERMS.gate}, ${live} ${TERMS.onMission}.`,
   ruleUnreadable: "This rule could not be read.",
@@ -332,6 +335,11 @@ export const DECK_TERMS = {
   },
   orderPlaceholder: "Renew the LUT for ABC Traders",
   replyPlaceholder: `Reply to the ${TERMS.orchestrator}`,
+  /** Order box while a run waits for one value: the reply is that value (lib/chat-answer.ts). */
+  answerPlaceholder: (label: string) => `Answer: ${label}`,
+  answerCardPlaceholder: (runNo: string) => `Run ${runNo} waits: fill the card above, or start with / for a new order`,
+  answerNeeded: "A run waits for your answer. The card is in view.",
+  yourTurnNow: "Your turn. The card is in view.",
   orderHint: "Enter gives the order. Shift and Enter adds a new line. Do not type PAN, Aadhaar, OTP or passwords.",
   orderEmpty: "Type an order.",
   officerAuto: `${TERMS.agent}: auto`,

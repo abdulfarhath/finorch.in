@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { agents, asc, chats, desc, eq, workSessions } from "@orchesh/db";
+import { waitingAsk } from "@/lib/chat-answer";
 import { extensionId } from "@/lib/extension-id";
 import { loadThread } from "@/lib/orchestrator-chat";
 import { withRequestUser } from "@/lib/session";
@@ -30,7 +31,9 @@ export default async function ChatPage({ searchParams }: { searchParams: Promise
     }
     const thread = chatId ? await loadThread(tx, chatId) : [];
     const officers = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.createdAt));
-    return { thread, officers, session, initials: initialsOf(user.name || user.email) };
+    const w = chatId ? await waitingAsk(tx, chatId) : null;
+    const waiting = w ? { runId: w.runId, runNo: w.runNo, count: w.items.length, label: w.label } : null;
+    return { thread, officers, session, waiting, initials: initialsOf(user.name || user.email) };
   });
   return (
     <Chat
@@ -40,6 +43,7 @@ export default async function ChatPage({ searchParams }: { searchParams: Promise
       extensionId={extensionId()}
       uploadRoute={SESSION_UPLOAD_ROUTE}
       userInitials={data.initials}
+      waiting={data.waiting}
     />
   );
 }

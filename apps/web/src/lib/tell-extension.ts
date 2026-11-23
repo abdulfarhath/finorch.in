@@ -41,17 +41,20 @@ async function send(extensionId: string | null, msg: unknown): Promise<z.infer<t
 const words = (r: z.infer<typeof zAppReply> | "none" | "bad"): string =>
   r === "none" ? EXT_START_TERMS.none : r === "bad" ? EXT_START_TERMS.failed : r.ok ? EXT_START_TERMS.ok : EXT_START_TERMS[r.error];
 
-/** v3 start. An extension that does not answer `start` (older build) gets `{t:"run"}` for non-training runs. */
-export async function startInExtension(extensionId: string | null, s: ExtStart): Promise<string> {
+/**
+ * v3 start. An extension that does not answer `start` (older build) gets `{t:"run"}` for non-training runs.
+ * `ok` false = the extension did not take the run (no extension, not paired, refused): the caller ends the run.
+ */
+export async function startInExtension(extensionId: string | null, s: ExtStart): Promise<{ ok: boolean; said: string }> {
   const msg = {
     t: "start", run_id: s.run_id, mode: s.mode,
     ...(s.start_url ? { start_url: s.start_url.slice(0, 500) } : {}),
     ...(s.title ? { title: s.title.slice(0, 80) } : {}),
     ...(s.who ? { who: s.who } : {}),
   };
-  const r = await send(extensionId, msg);
-  if (r === "bad" && s.mode !== "training") return words(await send(extensionId, { t: "run", run_id: s.run_id }));
-  return words(r);
+  let r = await send(extensionId, msg);
+  if (r === "bad" && s.mode !== "training") r = await send(extensionId, { t: "run", run_id: s.run_id });
+  return { ok: typeof r === "object" && r.ok, said: words(r) };
 }
 
 /** v2.1 run message. No extension or no id → a hint, never an error. */

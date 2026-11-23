@@ -11,7 +11,7 @@ import { z } from "zod";
 // orchestrator.md (v2.1) + card.schema.json stay only for the evals runner (apps/simulator evals/route.ts); the app uses commander.md (FX4.4).
 export type PromptName =
   | "resolver" | "recipe-writer" | "legality" | "orchestrator" | "change-summary"
-  | "explorer" | "recipe-tidy" | "commander";
+  | "explorer" | "recipe-tidy" | "commander" | "order-values";
 
 export interface Prompt {
   id: PromptName;

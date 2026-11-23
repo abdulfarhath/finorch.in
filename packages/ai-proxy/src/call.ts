@@ -19,7 +19,7 @@ export const RUN_TOKEN_CAP = 30_000;
 const MAX_TOKENS: Record<PromptName, number> = {
   resolver: 300, orchestrator: 800, "recipe-writer": 8_000, legality: 2_000, "change-summary": 800,
   // shortcut: max_tokens for the v3 prompts are guesses from TRAINING_LOOP §6 (200–600 tokens per step) — upgrade: set from measured ai_usage after the first training runs
-  explorer: 1_000, "recipe-tidy": 2_000, commander: 800,
+  explorer: 1_000, "recipe-tidy": 2_000, commander: 800, "order-values": 400,
 };
 /** L10: backoff on 429/5xx, max 2 retries. */
 const HTTP_RETRIES = 2;

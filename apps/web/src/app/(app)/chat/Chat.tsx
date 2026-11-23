@@ -15,9 +15,17 @@ import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
 import type { ThreadMessage } from "@/lib/orchestrator-chat";
+import { pollWhileUsed } from "@/lib/poll";
 import { startInExtension } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
-import { runAction, uploadGuide, uploadSession, type ChatResult } from "./actions";
+import { endUnstartedRun, runAction, uploadGuide, uploadSession, type ChatResult } from "./actions";
+
+/** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
+export type ChatWaiting = { runId: string; runNo: string; count: number; label: string } | null;
+
+/** Cards that need the user now: scrolled into view and focused when they arrive. */
+const ATTENTION = new Set(["missing_data", "your_turn"]);
+const END = new Set(["done", "failed", "stopped"]);
 
 type Guide = { taskText: string; agentId?: string };
 
@@ -42,7 +50,7 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, officers, sessionId, extensionId, uploadRoute, userInitials,
+  thread, officers, sessionId, extensionId, uploadRoute, userInitials, waiting,
 }: {
   thread: ThreadMessage[];
   officers: OrderOfficer[];
@@ -50,6 +58,7 @@ export function Chat({
   extensionId: string | null;
   uploadRoute: string | null;
   userInitials: string;
+  waiting: ChatWaiting;
 }) {
   const router = useRouter();
   const [status, setStatus] = useState("");
@@ -59,15 +68,47 @@ export function Chat({
   const endRef = useRef<HTMLDivElement>(null);
   const where = sessionId ? { sessionId } : undefined;
 
+  // While a run of this chat is live, the thread is read again every 5 s, so a new missing_data / your_turn card shows.
+  const live = !!waiting || thread.some((m) => {
+    const st = m.card.t === "run_progress" ? (m.card.data as { facts?: { status?: string } }).facts?.status : undefined;
+    return !!st && !END.has(st);
+  });
+  useEffect(() => {
+    if (!live) return;
+    return pollWhileUsed(() => { if (!document.hidden) router.refresh(); }, 5000);
+  }, [live, router]);
+
+  /** Last attention card already brought into view (undefined = first render). */
+  const seen = useRef<string | null | undefined>(undefined);
+  const logRef = useRef<HTMLDivElement>(null);
+
   // Braces: scrollIntoView returns a Promise in new Chrome, and an effect may only return a clean-up function.
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [thread.length]);
+    // A missing_data / your_turn card that arrived (poll, refresh, an answer): into view, focus its first control.
+    // On the first render only while a run really waits for values (an old card is not re-focused on every visit).
+    const last = [...thread].reverse().find((m) => m.role === "assistant" && ATTENTION.has(m.card.t));
+    const id = last?.id ?? null;
+    const first = seen.current === undefined;
+    if (seen.current === id) return;
+    seen.current = id;
+    if (!last || (first && !(waiting && last.card.t === "missing_data"))) return;
+    const el = logRef.current?.querySelector<HTMLElement>(`[data-msg="${last.id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    el.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea, button.btn--primary, button")?.focus({ preventScroll: true });
+    setStatus(last.card.t === "missing_data" ? T.answerNeeded : T.yourTurnNow);
+  }, [thread, waiting]);
 
   /** Common handling of a server answer: extension start, site check, navigation, words for the live region. */
   async function after(r: ChatResult) {
     if (r.error) setStatus(r.error);
-    else if (r.start) setStatus(await startInExtension(extensionId, r.start));
+    else if (r.start) {
+      const s = await startInExtension(extensionId, r.start);
+      setStatus(s.said);
+      // The extension did not take the run: it can never connect, so it ends now (no run left "live" forever).
+      if (!s.ok) await endUnstartedRun({ runId: r.start.run_id, why: s.said.replace(/^Started(, but|\.)\s*/i, "").slice(0, 200) || s.said.slice(0, 200) });
+    }
     else setStatus(r.status ?? T.done);
     if (r.redirect) {
       if (r.redirect.startsWith("/api/")) window.open(r.redirect, "_blank", "noopener");
@@ -120,7 +161,7 @@ export function Chat({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
       <h1 className="tpl-sr-only">{T.chatTitle}</h1>
-      <div role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
+      <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
         {visible.map((m) =>
           m.role === "user" ? (
             <div key={m.id} className="msg you">
@@ -133,7 +174,7 @@ export function Chat({
               </div>
             </div>
           ) : (
-            <div key={m.id} className="msg">
+            <div key={m.id} className="msg" data-msg={m.id}>
               <Avatar role="commander" size={48} decorative />
               <div className="body">
                 <span className="readout">
@@ -163,7 +204,7 @@ export function Chat({
       <OrderBox
         officers={officers}
         sessionId={sessionId}
-        placeholder={T.replyPlaceholder}
+        placeholder={waiting ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runNo)) : T.replyPlaceholder}
         uploadRoute={uploadRoute}
         onDone={(r) => void after(r)}
       />
