@@ -8,7 +8,7 @@ import { aiUsage, sql, type Tx } from "@orchesh/db";
 import type { AiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { openApiKey } from "./keys.ts";
-import { loadPrompt, render, type PromptName } from "./prompts.ts";
+import { loadPrompt, render, type CodeTool, type PromptName } from "./prompts.ts";
 import { scanPii, strings } from "./scan.ts";
 
 /** R4 / L2. */
@@ -54,6 +54,11 @@ export interface CallReq<S extends z.ZodType> {
   vars: Record<string, string>;
   /** zod mirror of the prompt's tool schema (@orchesh/shared). */
   schema: S;
+  /**
+   * Tool built by code (FX4.2 `show_card`), for a prompt whose front matter names no schema file (commander.md,
+   * AUDIT X6). `schema` still checks every answer; on failure the error goes back once (T2).
+   */
+  tool?: CodeTool;
 }
 
 const tokens = (r: { inputT: number; outputT: number; cacheReadT: number; cacheWriteT: number }) =>
@@ -172,7 +177,7 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
  * Note: ai_usage rows live in ctx.tx. A caller that rolls back on AiError also drops those rows.
  */
 export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number }> {
-  const p = loadPrompt(req.prompt);
+  const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
   const model = await pickModel(ctx.tx, req.purpose, p.modelClass);
   const messages: MessageParam[] = [{ role: "user", content: user }];

@@ -1,32 +1,60 @@
-/** Tells the extension about a new run with `{t:"run", run_id}` (externally_connectable). Browser only. */
+/**
+ * Tells the extension about a run from an app page (externally_connectable, CONTRACT.md §3). Browser only.
+ * v3: `{t:"start", run_id, mode, start_url?, title?, who?}`; the v2.1 `{t:"run", run_id}` stays for old callers
+ * and as the fallback when an older extension does not know `start`.
+ */
 import { z } from "zod";
+import { EXT_START_TERMS } from "@orchesh/shared";
 
-/** Extension reply (apps/extension/src/messages.ts AppReply). Untrusted: checked with zod. */
-const zExtError = z.enum(["not_paired", "busy", "no_page", "failed"]);
-const zAppReply = z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ ok: z.literal(false), error: zExtError })]);
+/** Extension reply (apps/extension CONTRACT.md §3). Untrusted: checked with zod. */
+const zExtError = z.enum([
+  "not_paired", "busy", "no_hosts", "no_tab", "bad_url", "not_allowed_url", "not_granted", "open_failed", "no_page",
+  "no_recorder", "binds_failed", "failed",
+]);
+const zAppReply = z.union([
+  z.object({ ok: z.literal(true) }),
+  z.object({ ok: z.literal(false), error: zExtError, detail: z.unknown().optional() }),
+]);
 
-const REPLY_WORDS: Record<"ok" | "none" | z.infer<typeof zExtError>, string> = {
-  ok: "Run started. The extension picked it up.",
-  not_paired: "Run started, but the extension is not paired. Pair it in Settings, Devices.",
-  busy: "Run started. The extension is busy with another run or a Teach session.",
-  no_page: "Run started. Open the portal in a tab the extension may use, then start it from the side panel.",
-  failed: "Run started, but the extension did not pick it up. Open the side panel.",
-  none: "Run started. Open the Orchesh extension side panel to follow it.",
+/** The v3 start message (no values: title is a soldier / task name, who an officer palette). */
+export type ExtStart = {
+  run_id: string;
+  mode: "training" | "replay" | "demo" | "prepare";
+  start_url?: string;
+  title?: string;
+  who?: "gst" | "shopping" | "reports" | "hr" | "sand" | "cyan";
 };
 
 type ExtRuntime = { sendMessage?: (id: string, msg: unknown) => Promise<unknown> };
 
-/** No extension or no id → a hint, never an error. */
-export async function tellExtension(extensionId: string | null, runId: string): Promise<string> {
+async function send(extensionId: string | null, msg: unknown): Promise<z.infer<typeof zAppReply> | "none" | "bad"> {
   const rt = (globalThis as { chrome?: { runtime?: ExtRuntime } }).chrome?.runtime;
-  if (!extensionId || !rt?.sendMessage) return REPLY_WORDS.none;
-  let raw: unknown = null;
+  if (!extensionId || !rt?.sendMessage) return "none";
   try {
-    raw = await rt.sendMessage(extensionId, { t: "run", run_id: runId });
+    const r = zAppReply.safeParse(await rt.sendMessage(extensionId, msg));
+    return r.success ? r.data : "bad";
   } catch {
-    return REPLY_WORDS.none;
+    return "none";
   }
-  const r = zAppReply.safeParse(raw);
-  if (!r.success) return REPLY_WORDS.failed;
-  return r.data.ok ? REPLY_WORDS.ok : REPLY_WORDS[r.data.error];
+}
+
+const words = (r: z.infer<typeof zAppReply> | "none" | "bad"): string =>
+  r === "none" ? EXT_START_TERMS.none : r === "bad" ? EXT_START_TERMS.failed : r.ok ? EXT_START_TERMS.ok : EXT_START_TERMS[r.error];
+
+/** v3 start. An extension that does not answer `start` (older build) gets `{t:"run"}` for non-training runs. */
+export async function startInExtension(extensionId: string | null, s: ExtStart): Promise<string> {
+  const msg = {
+    t: "start", run_id: s.run_id, mode: s.mode,
+    ...(s.start_url ? { start_url: s.start_url.slice(0, 500) } : {}),
+    ...(s.title ? { title: s.title.slice(0, 80) } : {}),
+    ...(s.who ? { who: s.who } : {}),
+  };
+  const r = await send(extensionId, msg);
+  if (r === "bad" && s.mode !== "training") return words(await send(extensionId, { t: "run", run_id: s.run_id }));
+  return words(r);
+}
+
+/** v2.1 run message. No extension or no id → a hint, never an error. */
+export async function tellExtension(extensionId: string | null, runId: string): Promise<string> {
+  return words(await send(extensionId, { t: "run", run_id: runId }));
 }

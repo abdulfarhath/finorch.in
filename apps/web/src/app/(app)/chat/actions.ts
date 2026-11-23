@@ -1,115 +1,415 @@
 "use server";
 
-/** Home chat server actions (B7.1). Every input is checked with zod; cards are built by server code (R13). */
+/**
+ * Commander chat server actions (FX4.4). Every input is checked with zod; every card is built by server code or
+ * checked by the template registry and enriched from the DB (T4–T6). Buttons never run AI text.
+ *
+ * - `giveOrder`: PII scan first (a message that looks like PII is not stored and not routed), then the router.
+ * - `runAction`: the one server side of every template button (zod union = v2.1 zChatAction ∪ zTemplateAction).
+ * - `uploadGuide`: "upload a guide" on the teach card: stores the guide with the session, then starts training.
+ */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
-import { closeGate, createRun, RunError, SessionError } from "@orchesh/db";
-import { zCard, zRunMode } from "@orchesh/shared";
-import { zChatAction } from "@/components/cards/actions";
-import type { ErrorCardData } from "@/components/cards/schema";
+import {
+  agents, and, closeGate, createRun, eq, RunError, rules, runs, SessionError, skills, subagents, type Tx,
+} from "@orchesh/db";
+import { labelOfName, isSessionValueName, zRunMode, zRunStatus } from "@orchesh/shared";
+import { zTemplateAction } from "@/components/templates/actions";
+import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
-import { applyRunMode } from "@/lib/gov";
-import { aiErrorCard, route } from "@/lib/orchestrator";
-import { appendCard, runSession } from "@/lib/orchestrator-chat";
-import { RuleError, confirmRule } from "@/lib/rules";
-import { runStatusChanged } from "@/lib/runs";
+import { nextOfficerPalette, officerPalette } from "@/lib/cards/enrich";
+import { EngineNotBuiltError, focusRunTab, retryRun, saveGateInput, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
+import { applyRunMode, govAutomationOn, isGovHost } from "@/lib/gov";
+import { GUIDE_MAX_BYTES, GUIDE_MAX_CHARS, guideFileText } from "@/lib/guide-text";
+import { errorCard, pickAnother, route, teachCard } from "@/lib/orchestrator";
+import { appendCard, chatOf, currentSession, freeSession, textCard } from "@/lib/orchestrator-chat";
+import { loadReview, ReviewError } from "@/lib/review";
+import { confirmRule, RuleError } from "@/lib/rules";
+import { controlRun, runStatusChanged } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
-import { extractHosts, MAX_HOSTS, siteCards, suggestedSkillHosts } from "@/lib/site-check";
-
-/** `checking`: hosts whose terms check the page now starts with POST /api/site-check (A-88). */
-export type ChatResult = { error?: string; runId?: string; checking?: string[] };
-
-const C = zCard.enum;
-const zMessage = z.string().trim().min(1, "Type a message.").max(400, "Keep the message under 400 characters.");
-const who = (user: { id: string }) => ({ userId: user.id, actor: "user" });
+import { putSessionText, submitMissingData } from "@/lib/sessions-api";
+import { cleanHost, extractHosts, MAX_HOSTS, ruleConfirmCard, siteCards, suggestedSkillHosts } from "@/lib/site-check";
+import type { ExtStart } from "@/lib/tell-extension";
 
 /**
- * Stores the user's message and the reply card. A message that looks like PII is not stored and not routed.
- * Then the site rule cards for hosts linked in the message or used by the suggested skill (lib/site-check.ts);
- * hosts with no rule yet are returned in `checking`.
+ * `checking`: hosts whose terms check the page now starts with POST /api/site-check (A-88).
+ * `start`: the client sends the extension this v3 `start` message. `redirect`: the page to open.
  */
-export async function sendMessage(input: string): Promise<ChatResult> {
-  const p = zMessage.safeParse(input);
-  if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid message." };
-  const message = p.data;
-  const checking = await withRequestUser(async (tx, user) => {
-    const pii = scanPii([message]).length > 0;
-    await appendCard(tx, user.id, "user", { card: C.text, text: pii ? "(Message not kept: it looked like personal data.)" : message });
-    if (pii) {
-      await appendCard(tx, user.id, "assistant", aiErrorCard("pii_blocked"));
-      return [];
-    }
-    const reply = await route(tx, user.id, message);
-    await appendCard(tx, user.id, "assistant", reply);
-    const linked = extractHosts(message);
-    const fromSkill = (await suggestedSkillHosts(tx, reply)).filter((h) => !linked.includes(h));
-    const hosts = [...linked.map((host) => ({ host, linked: true })), ...fromSkill.map((host) => ({ host, linked: false }))];
-    return siteCards(tx, user.id, hosts.slice(0, MAX_HOSTS));
-  });
+export type ChatResult = { error?: string; status?: string; redirect?: string; start?: ExtStart; checking?: string[]; chatId?: string };
+
+const zId = z.uuid();
+const zWhere = z.strictObject({ sessionId: zId.optional() }).optional();
+const zOrder = z.strictObject({
+  text: z.string().trim().min(1, "Type an order.").max(400, "Keep the order under 400 characters."),
+  agentId: zId.optional(),
+  sessionId: zId.optional(),
+});
+const who = (user: { id: string }) => ({ userId: user.id, actor: "user" });
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const paths = (r: ChatResult) => {
   revalidatePath("/");
-  return checking.length ? { checking } : {};
+  revalidatePath("/chat");
+  return r;
+};
+
+// ── order ──────────────────────────────────────────────────────────────────
+
+/**
+ * Stores the order and the commander's reply card (router first, AI only if unsure). Then the site rule cards for
+ * hosts linked in the order or used by the suggested soldier (lib/site-check.ts); hosts with no rule yet are
+ * returned in `checking`.
+ */
+export async function giveOrder(input: unknown): Promise<ChatResult> {
+  const p = zOrder.safeParse(input);
+  if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid order." };
+  const { text, agentId, sessionId } = p.data;
+  let out: { chatId: string; checking: string[] };
+  try {
+    out = await placeOrder(text, agentId, sessionId);
+  } catch (e) {
+    if (e instanceof SessionError) return { error: e.message };
+    throw e;
+  }
+  return paths({ chatId: out.chatId, ...(out.checking.length ? { checking: out.checking } : {}) });
 }
+
+async function placeOrder(text: string, agentId: string | undefined, sessionId: string | undefined) {
+  return withRequestUser(async (tx, user) => {
+    const chatId = await chatOf(tx, user.id, sessionId);
+    const pii = scanPii([text]).length > 0;
+    await appendCard(tx, user.id, "user", textCard(pii ? "(Order not kept: it looked like personal data.)" : text), { chatId });
+    if (pii) {
+      await appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", "This looks like personal data. Do not type PAN, Aadhaar, OTP, passwords or bank numbers here; they come from your session."), { chatId });
+      return { chatId, checking: [] as string[] };
+    }
+    const session = sessionId ? { id: sessionId } : await currentSession(tx, user.id, chatId, text);
+    const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId });
+    await appendCard(tx, user.id, "assistant", reply.card, { by: reply.by, tok: reply.tok, chatId });
+    const linked = extractHosts(text);
+    const fromSkill = (await suggestedSkillHosts(tx, reply.card)).filter((h) => !linked.includes(h));
+    const hosts = [...linked.map((host) => ({ host, linked: true })), ...fromSkill.map((host) => ({ host, linked: false }))];
+    return { chatId, checking: await siteCards(tx, user.id, hosts.slice(0, MAX_HOSTS), chatId) };
+  });
+}
+
+// ── refusals ───────────────────────────────────────────────────────────────
+
+const EXPECTED = [RunError, RuleError, SessionError, ReviewError, EngineNotBuiltError] as const;
 
 /** Expected refusal → an error card in the chat + the message for the live region. Anything else is rethrown. */
-async function refuse(e: unknown): Promise<ChatResult> {
-  if (!(e instanceof RunError || e instanceof RuleError || e instanceof SessionError)) throw e;
-  const card: ErrorCardData = { card: C.error, message: e.message.slice(0, 300), next: null };
-  await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant", card));
-  revalidatePath("/");
-  return { error: e.message };
+async function refuse(e: unknown, chatId: string | undefined, runId?: string): Promise<ChatResult> {
+  if (!EXPECTED.some((E) => e instanceof E)) throw e;
+  const message = (e as Error).message;
+  await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", message, { runId }), { chatId }));
+  return paths({ error: message });
 }
 
-/** Server side of a card button. Navigation actions (teach, open_*) are done by the page itself. */
-export async function runAction(input: unknown): Promise<ChatResult> {
-  const p = zChatAction.safeParse(input);
-  if (!p.success) return { error: "Invalid action." };
+// ── runs ───────────────────────────────────────────────────────────────────
+
+/** Replay (or prepare, R11) run of a saved soldier in the chat's session, with a run_progress card. */
+async function startSoldierRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string): Promise<ExtStart> {
+  const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
+  if (!s) throw new RunError("not_found", "Soldier not found.");
+  const session = await freeSession(tx, user.id, chatId, s.name);
+  const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.replay, subagentId });
+  const mode = await applyRunMode(tx, created);
+  await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
+  await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });
+  return { run_id: created.id, mode, title: clip(s.name, 80), who: await officerPalette(tx, s.agentId) };
+}
+
+/** The rule state of a host for a training start (R9, F-15): confirmed rows win and are never re-checked. */
+async function hostRule(tx: Tx, host: string) {
+  const rows = await tx.select().from(rules).where(eq(rules.domain, host));
+  const confirmed = rows.filter((r) => r.approvedAt);
+  if (confirmed.length) return { kind: confirmed.some((r) => r.verdict === "stop" && r.action === "*") ? "stop" as const : "ok" as const };
+  const open = rows.find((r) => r.action === "*") ?? rows[0];
+  return open ? { kind: "proposal" as const, row: open } : { kind: "none" as const };
+}
+
+type TrainInput = { taskText: string; agentId?: string; startUrl?: string; guide?: { text: string; fileName: string } };
+
+/**
+ * `teach_start` mode training (F-02, TRAINING_LOOP §2): site check first (new site → rule_confirm, A-88), then
+ * startTrainingRun (engine), a run_progress card, and the extension `start` message for the client.
+ */
+async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: TrainInput): Promise<ChatResult> {
+  const startHost = t.startUrl ? cleanHost(new URL(t.startUrl).hostname) : null;
+  const host = startHost ?? extractHosts(t.taskText)[0] ?? null;
+  if (host) {
+    if (isGovHost(host)) {
+      if (!govAutomationOn()) {
+        const msg = `${host} is a government portal and government automation is off (R11): training cannot type there. Use “i will show you” instead.`;
+        await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
+        return { error: msg };
+      }
+    } else {
+      const rule = await hostRule(tx, host);
+      if (rule.kind === "stop") {
+        await appendCard(tx, user.id, "assistant", errorCard("RULE_STOP", `The site rule for ${host} is stop. Change it in Settings → Site rules.`), { chatId });
+        return { error: `The site rule for ${host} is stop.` };
+      }
+      if (rule.kind === "proposal") {
+        await appendCard(tx, user.id, "assistant", ruleConfirmCard(rule.row), { chatId });
+        return { status: `Confirm the rule for ${host}, then press start training again.` };
+      }
+      if (rule.kind === "none") {
+        await appendCard(tx, user.id, "assistant", textCard(`${host} is a new site. I read its terms first; confirm the rule, then press start training again.`), { chatId });
+        return { status: `Reading the terms of ${host}.`, checking: [host] };
+      }
+    }
+  }
+  const session = await freeSession(tx, user.id, chatId, t.taskText);
+  const { runId } = await startTrainingRun(tx, user, {
+    sessionId: session.id, goal: t.taskText, agentId: t.agentId, startUrl: t.startUrl, guideText: t.guide?.text,
+  });
+  if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
+  await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · training${t.guide ? " · guide" : ""}`);
+  await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId } }, { chatId });
+  return {
+    start: {
+      run_id: runId, mode: "training", title: clip(t.taskText, 80),
+      ...(t.startUrl ? { start_url: t.startUrl } : {}),
+      ...(t.agentId ? { who: await officerPalette(tx, t.agentId) } : {}),
+    },
+  };
+}
+
+/** "Approve and hand over for submit" (field_review): same checks as the run review page (R1: the user submits). */
+async function confirmFieldReview(tx: Tx, user: { id: string }, runId: string) {
+  const [locked] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).for("update");
+  if (!locked) throw new ReviewError("Run not found.");
+  if (locked.status !== zRunStatus.enum.ready_to_submit) throw new ReviewError(`This run is ${locked.status.replaceAll("_", " ")}, not ready to submit.`);
+  const review = await loadReview(tx, runId);
+  if (review.summary.failing > 0) throw new ReviewError("Fix the failing values in the session first.");
+  await auditAs(tx, who(user), "run.review.approve", runId, `${review.summary.filled}/${review.summary.total} filled`);
+  return controlRun(tx, who(user), runId, "resume");
+}
+
+const slugOf = (name: string) => name.toLowerCase().normalize("NFKC").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "officer";
+
+// ── template buttons ───────────────────────────────────────────────────────
+
+/** Server side of every card button. `where.sessionId`: the session whose chat is open. */
+export async function runAction(input: unknown, where?: unknown): Promise<ChatResult> {
+  const p = zTemplateAction.safeParse(input);
+  const w = zWhere.safeParse(where);
+  if (!p.success || !w.success) return { error: "Invalid action." };
   const a = p.data;
+  // Card ids are plain strings in the template schemas; every id this server looks up is a uuid.
+  for (const [k, v] of Object.entries(a)) if (/Id$/.test(k) && typeof v === "string" && !zId.safeParse(v).success) return { error: "Invalid action." };
+  if (a.type === "subagent_save" && a.place.kind === "agent" && !zId.safeParse(a.place.agentId).success) return { error: "Invalid action." };
+  const sessionId = w.data?.sessionId;
+  let chatId: string | undefined;
+  const inChat = <T>(fn: (tx: Tx, user: { id: string }, chatId: string) => Promise<T>) =>
+    withRequestUser(async (tx, user) => {
+      chatId = await chatOf(tx, user.id, sessionId);
+      return fn(tx, user, chatId);
+    });
 
-  if (a.type === "start_run") {
-    // Same path as POST /api/runs: run of the soldier's signed skill, gov run mode (R11), audit.
-    try {
-      const run = await withRequestUser(async (tx, user) => {
-        const session = await runSession(tx, user.id, a);
-        const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.prepare, subagentId: a.subagentId });
-        const r = { ...created, mode: await applyRunMode(tx, created) };
-        await auditAs(tx, who(user), "run.create", r.id, `session ${session.id} · subagent ${a.subagentId} · skill ${r.skillId} · ${r.mode}`);
-        const mode = r.mode === zRunMode.enum.replay ? "Replay" : "Prepare + check";
-        await appendCard(tx, user.id, "assistant", { card: C.text, text: `Run started (${mode} mode). Follow it in the Orchesh side panel.` });
-        return r;
+  try {
+    switch (a.type) {
+      // navigation (the page usually does these itself; answered here too so every action has one server meaning)
+      case "open_run": return { redirect: `/runs/${a.runId}` };
+      case "open_review": return { redirect: `/runs/${a.runId}/review` };
+      case "open_evidence": return { redirect: `/api/evidence/${a.evidenceId}` };
+      case "open_officer": return { redirect: `/agents/${a.agentId}` };
+      case "open_settings": return { redirect: `/settings/${a.page}` };
+      case "check_site": return { redirect: `/settings/rules?domain=${encodeURIComponent(a.domain)}` };
+      case "teach": return { redirect: a.agentId ? `/teach?agent=${a.agentId}` : "/teach" };
+      case "edit_steps": return { redirect: `/runs/${a.runId}` };
+      case "file_open":
+      case "file_download": return { redirect: `/files?file=${encodeURIComponent(a.fileId)}` };
+      case "open_draft":
+      case "draft_discard": return { redirect: `/skills/save/${encodeURIComponent(a.draftSkillId)}` };
+      case "dismiss": return {};
+      case "vault_reveal": return { error: "Values stay hidden here. Check them on the session page." };
+      case "teach_upload_guide": return { error: "Use the guide form to upload a guide." };
+
+      case "subagent_save": {
+        // The save page (skills stream) signs the draft; it re-checks the draft, the name and the officer.
+        const q = new URLSearchParams({ name: a.name, ...(a.place.kind === "agent" ? { agent: a.place.agentId } : { newAgent: a.place.name }) });
+        return { redirect: `/skills/save/${encodeURIComponent(a.draftSkillId)}?${q}` };
+      }
+
+      case "start_run":
+      case "run_start": {
+        const start = await inChat((tx, user, c) => startSoldierRun(tx, user, c, a.subagentId));
+        return paths({ start });
+      }
+
+      case "run_again": {
+        const start = await inChat(async (tx, user, c) => {
+          const [r] = await tx.select({ subagentId: skills.subagentId }).from(runs)
+            .innerJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, a.runId)).limit(1);
+          if (!r) throw new RunError("not_found", "This run has no saved soldier to run again.");
+          return startSoldierRun(tx, user, c, r.subagentId);
+        });
+        return paths({ start });
+      }
+
+      case "continue": {
+        // R1: the human finished the gate. Close it; the run loop hears the status change and takes a fresh snapshot.
+        const run = await inChat(async (tx, user) => {
+          const r = await closeGate(tx, a.runId);
+          await auditAs(tx, who(user), "run.continue", r.id, r.status);
+          return r;
+        });
+        runStatusChanged(run.id, run.status);
+        return paths({ status: "Going on." });
+      }
+
+      case "run_pause":
+      case "run_stop": {
+        const run = await inChat((tx, user) => controlRun(tx, who(user), a.runId, a.type === "run_pause" ? "pause" : "stop"));
+        runStatusChanged(run.id, run.status);
+        return paths({ status: run.status === "paused" ? "Paused." : "Stopped." });
+      }
+
+      case "field_review_confirm": {
+        const run = await inChat((tx, user) => confirmFieldReview(tx, user, a.runId));
+        runStatusChanged(run.id, run.status);
+        return paths({ status: "Your turn: submit on the site." });
+      }
+
+      case "take_over":
+        await inChat((tx, user) => takeOverRun(tx, user, a.runId));
+        return paths({ status: "The run is yours now." });
+      case "gate_input_save":
+        await inChat((tx, user) => saveGateInput(tx, user, { runId: a.runId, stepNo: a.stepNo, value: a.value }));
+        return paths({ status: "Saved." });
+      case "focus_tab":
+        await inChat((tx, user) => focusRunTab(tx, user, a.runId));
+        return {};
+      case "run_retry": {
+        const { runId } = await inChat((tx, user) => retryRun(tx, user, { runId: a.runId, fromStep: a.fromStep }));
+        return paths({ redirect: `/runs/${runId}` });
+      }
+
+      case "confirm_rule":
+        await inChat((tx, user) => confirmRule(tx, user, a.ruleId, a.verdict));
+        return paths({ status: "Rule saved." });
+
+      case "rule_save": {
+        const stopped = await inChat(async (tx, user) => {
+          const domain = a.domain.toLowerCase();
+          const [row] = await tx.select({ id: rules.id }).from(rules)
+            .where(and(eq(rules.domain, domain), eq(rules.action, a.action))).limit(1);
+          if (!row) throw new RuleError(`No proposal for ${domain} to confirm. Check the site in Settings → Site rules.`);
+          await confirmRule(tx, user, row.id, a.verdict);
+          return a.verdict === "stop" && a.runId ? controlRun(tx, who(user), a.runId, "stop") : null;
+        });
+        if (stopped) runStatusChanged(stopped.id, stopped.status);
+        return paths({ status: "Rule saved." });
+      }
+
+      case "field_edit": {
+        if (!isSessionValueName(a.key)) return { error: "Unknown value name." };
+        await inChat(async (tx, user, c) => {
+          const data: MissingDataData = { runId: a.runId, items: [{ key: a.key, label: labelOfName(a.key).slice(0, 120), type: "text" }] };
+          await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data }, { chatId: c });
+        });
+        return paths({});
+      }
+
+      case "missing_data_submit": {
+        const r = await inChat(async (tx, user, c) => {
+          const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
+          const sid = run?.sessionId ?? sessionId ?? (await currentSession(tx, user.id, c, "Session")).id;
+          const saved = await submitMissingData(tx, user, { sessionId: sid, values: a.values, fileKeys: a.fileKeys });
+          return { saved, runId: run ? a.runId : undefined };
+        });
+        if (r.runId && r.saved.names.length) {
+          try {
+            await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: r.runId!, names: r.saved.names }));
+          } catch (e) {
+            if (!(e instanceof EngineNotBuiltError)) throw e; // values are saved; the run goes on when the engine is built
+          }
+        }
+        return paths({ status: `Saved ${r.saved.names.length} ${r.saved.names.length === 1 ? "value" : "values"} to the session.` });
+      }
+
+      case "pick_another":
+        await inChat(async (tx, user, c) => appendCard(tx, user.id, "assistant", await pickAnother(tx, a.taskText), { chatId: c }));
+        return paths({});
+
+      case "agent_create": {
+        await inChat(async (tx, user, c) => {
+          const next = await nextOfficerPalette(tx);
+          let slug = slugOf(a.name);
+          if (next.slugTaken(slug)) slug = `${slug}-${Date.now().toString(36)}`.slice(0, 48);
+          const [row] = await tx.insert(agents).values({
+            userId: user.id, name: a.name.toLowerCase(), slug, colour: next.palette, icon: "users", keywords: [],
+          }).returning({ id: agents.id });
+          await auditAs(tx, who(user), "agent.create", row!.id, slug);
+          await appendCard(tx, user.id, "assistant", teachCard(a.taskText, row!.id), { chatId: c });
+        });
+        return paths({});
+      }
+
+      case "teach_start": {
+        if (a.mode === "demo") {
+          // "i will show you" (F-03 b): the existing recorder page (demo mode).
+          return { redirect: a.agentId ? `/teach?agent=${a.agentId}` : "/teach" };
+        }
+        const r = await inChat((tx, user, c) => startTraining(tx, user, c, { taskText: a.taskText, agentId: a.agentId, startUrl: a.startUrl }));
+        return paths(r);
+      }
+    }
+  } catch (e) {
+    return refuse(e, chatId, "runId" in a ? a.runId : undefined);
+  }
+}
+
+// ── upload a guide ─────────────────────────────────────────────────────────
+
+const zGuide = z.strictObject({
+  taskText: z.string().trim().min(1).max(200),
+  agentId: zId.optional(),
+  startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+  sessionId: zId.optional(),
+  text: z.string().max(GUIDE_MAX_CHARS, `Keep the guide under ${GUIDE_MAX_CHARS} characters.`).optional(),
+});
+
+/**
+ * "upload a guide" (F-03 c): pasted text or a .txt / .md / text .pdf file (≤ 200 KB). The text is PII-scanned
+ * (a guide that looks like personal data is refused), stored with the session as `file.guide` and passed to the
+ * training run as `guideText` (hints for the explorer).
+ */
+export async function uploadGuide(form: FormData): Promise<ChatResult> {
+  const opt = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" && v.trim() ? v : undefined;
+  };
+  const p = zGuide.safeParse({
+    taskText: opt("taskText"), agentId: opt("agentId"), startUrl: opt("startUrl"), sessionId: opt("sessionId"), text: opt("text"),
+  });
+  if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid guide." };
+  let text = p.data.text ?? "";
+  let fileName = "guide.txt";
+  const file = form.get("file");
+  if (file instanceof File && file.size > 0) {
+    if (file.size > GUIDE_MAX_BYTES) return { error: "The guide file is over 200 KB." };
+    const got = guideFileText(file.name, file.type, Buffer.from(await file.arrayBuffer()));
+    if (got === null) return { error: "Use a .txt, .md or text .pdf file." };
+    if (!got.trim()) return { error: "No text found in the file. Paste the steps instead." };
+    text = [text, got].filter(Boolean).join("\n\n");
+    fileName = file.name.replace(/[^\w. -]+/g, "_").slice(0, 120) || fileName;
+  }
+  text = text.trim().slice(0, GUIDE_MAX_CHARS);
+  if (!text) return { error: "Paste the guide or choose a file." };
+  if (scanPii([text]).length) return { error: "The guide looks like it holds personal data. Remove it, then upload again." };
+  let chatId: string | undefined;
+  try {
+    const r = await withRequestUser(async (tx, user) => {
+      chatId = await chatOf(tx, user.id, p.data.sessionId);
+      return startTraining(tx, user, chatId, {
+        taskText: p.data.taskText, agentId: p.data.agentId, startUrl: p.data.startUrl, guide: { text, fileName },
       });
-      revalidatePath("/");
-      return { runId: run.id };
-    } catch (e) {
-      return refuse(e);
-    }
+    });
+    return paths(r);
+  } catch (e) {
+    return refuse(e, chatId);
   }
-
-  if (a.type === "continue") {
-    // R1: the human finished the gate. Close it; the run loop hears the status change and takes a fresh snapshot.
-    try {
-      const run = await withRequestUser(async (tx, user) => {
-        const r = await closeGate(tx, a.runId);
-        await auditAs(tx, who(user), "run.continue", r.id, r.status);
-        return r;
-      });
-      runStatusChanged(run.id, run.status);
-      revalidatePath("/");
-      return {};
-    } catch (e) {
-      return refuse(e);
-    }
-  }
-
-  if (a.type === "confirm_rule") {
-    try {
-      await withRequestUser((tx, user) => confirmRule(tx, user, a.ruleId, a.verdict));
-      revalidatePath("/");
-      return {};
-    } catch (e) {
-      return refuse(e);
-    }
-  }
-
-  return { error: "This action opens a page." };
 }

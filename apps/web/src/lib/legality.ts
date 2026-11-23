@@ -12,7 +12,7 @@ import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { AiError, call, scanPii } from "@orchesh/ai-proxy";
 import { isNull, rules, sql, type Tx } from "@orchesh/db";
-import { zCard, zLegality, zRuleVerdict, type Legality, type RuleVerdict } from "@orchesh/shared";
+import { zLegality, zRuleVerdict, type Legality, type RuleVerdict } from "@orchesh/shared";
 import type { CheckSiteForm } from "../app/(app)/settings/rules/schema";
 import { auditAs } from "./audit";
 import { isGovHost } from "./gov";
@@ -405,17 +405,17 @@ export async function checkSite(
     .returning({ id: rules.id });
   if (!row) return { ok: false, error: `${domain} already has a confirmed rule. It was left as it is.` };
 
+  // Template 3.8 rule_confirm (FX4.2): the AI summary is the reason; the terms page is the source.
   await appendCard(tx, user.id, "assistant", {
-    card: zCard.enum.rule_confirm,
-    rule_id: row.id,
-    domain,
-    action,
-    proposed,
-    confidence: proposal.confidence,
-    api_call_allowed: apiCallAllowed,
-    summary: proposal.summary,
-    excerpts,
-    terms_url: termsHref,
+    t: "rule_confirm",
+    v: 1,
+    data: {
+      domain,
+      action: action.slice(0, 60),
+      proposal: proposed,
+      reason: (proposal.summary || excerpts[0]?.text || "No clear text in the terms. You decide.").slice(0, 200),
+      sources: /^https?:/.test(termsHref) ? [{ title: "terms of use", url: termsHref.slice(0, 2000) }] : [],
+    },
   });
   await auditAs(tx, { userId: user.id, actor: "user" }, "rule.propose", row.id, `${domain} · ${action} · ${proposed}`);
   return { ok: true, ruleId: row.id, proposed };
