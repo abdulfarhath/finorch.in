@@ -159,7 +159,7 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   const runId = s.runId;
   if (msg.t === "continue") {
     if (!runId) return { ok: true };
-    if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep }; // B5.6 moment 3: the next gate-free new page is the result page
+    if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep }; // FX7.4 receipt: the next gate-free new page is the result page
     finalOpen = false;
     gateOpen = false;
     await clearGate();
@@ -707,7 +707,6 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   else if (tabId === undefined) failure = "no_page";
   else {
     lastStep = x.step_id ?? lastStep;
-    if (act.data.op === "CLICK") await beforeLeave(tabId, frame.run_id, act.data, x);
     failure = await perform(tabId, frame.run_id, act.data, x, deadline);
     // The executor refused a gate control and no gate is open (a fill-first page, or a guarded control on a page
     // without a gate): hand over now, before the result, so the server and the panel show the same gate (R1).
@@ -718,10 +717,6 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
       await openGate(frame.run_id, [kind], lastStep, true);
       send({ t: "result", ok: false, failure }); // FX7.1: the gate is open, no snapshot
       return;
-    }
-    if (!failure && FILL_OPS.has(act.data.op)) {
-      dirty = true;
-      fillStep = x.step_id;
     }
   }
   if (x) x.value = undefined;
@@ -754,10 +749,11 @@ async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExt
   // captcha box and the form's buttons, and the gate opens on the server's `gate` frame or on such a refusal.
   const { gates, fillFirst } = scan;
   if (gates[0] && !gateOpen && !fillFirst) await openGate(runId, gates.map((g) => g.kind), x?.step_id ?? lastStep, true);
-  else if (!gates[0] && receipt && shown.page_sig !== receipt.sig) {
+  else if (!gates[0] && receipt && !receiptTaken && shown.page_sig !== receipt.sig) {
     const step = receipt.step;
     receipt = undefined;
-    await capture(runId, zEvidenceKind.enum.receipt, step); // moment 3: result page (ARN / receipt)
+    receiptTaken = true;
+    await capture(runId, zEvidenceKind.enum.receipt, step); // FX7.4: the receipt (result page / acknowledgement)
   }
 }
 
@@ -801,17 +797,18 @@ function handOver(kind: HandoverKind, snap: Snapshot, scan: GateScan): GateView[
 }
 
 /**
- * Open the gate (R1). Moment 2: when the page shows a final-submit gate, capture it first: never during a gate.
- * A SUBMIT hand-over at a guarded control (declaration, "Proceed to Submit" link) is not final submit: no moment 2,
- * and Continue on it does not wait for a result page. `gateStep` = the recipe gate step the server names on its
- * `gate` frame: the receipt (moment 3) carries the final gate's step.
+ * Open the gate (R1). FX7.4: when the page shows a final-submit gate, the one masked screenshot of the run is taken
+ * first: never during a gate. A SUBMIT hand-over at a guarded control (declaration, "Proceed to Submit" link) is not
+ * final submit: no screenshot, and Continue on it does not wait for a result page. `gateStep` = the recipe gate step
+ * the server names on its `gate` frame: the receipt carries the final gate's step.
  */
 async function openGate(runId: string, kinds: HandoverKind[], stepId: string | undefined, announce: boolean, gateStep?: string): Promise<void> {
   const kind = kinds[0]!;
   const p = page;
   if (p && kinds.some((k) => FINAL.has(k)) && p.scan.gates.some((g) => FINAL.has(g.kind))) {
     finalOpen = true;
-    if (p.snapshot.page_sig !== finalSig) {
+    if (finalSig === undefined) {
+      // FX7.4: one screenshot per run (the first final-submit page), not one per page.
       finalSig = p.snapshot.page_sig;
       finalStep = stepId;
       await capture(runId, zEvidenceKind.enum.screenshot, stepId);
@@ -823,16 +820,13 @@ async function openGate(runId: string, kinds: HandoverKind[], stepId: string | u
   await onGate(kind, p ? handOver(kind, p.snapshot, p.scan) : undefined);
 }
 
-// ── B5.6 evidence (docs/03 §5): masked screenshots at 3 moments, uploaded and dropped ───────────────────────
-// 1. After a form page is filled: before a CLICK on a button/link/tab of the page the server acted on, when a
-//    TYPE/SELECT/UPLOAD succeeded since the last such capture.
-// 2. Before final submit: a SUBMIT/DSC/EVC gate opens (detected or sent by the server); captured before it opens, once per page_sig.
-// 3. Result page: after Continue on that gate, the first snapshot without a gate whose page_sig differs (kind `receipt`).
+// ── Evidence (FX7.4, DECISIONS F-18): exactly two captures per run, uploaded and dropped ─────────────────────
+// 1. Before final submit: the first SUBMIT/DSC/EVC gate of the run opens (detected or sent by the server); the
+//    masked screenshot is captured just before it opens (kind `screenshot`).
+// 2. The receipt: after Continue on that gate, the first snapshot without a gate whose page_sig differs (kind `receipt`).
 // Never during a gate. Fail closed: no mask, no screenshot. The PNG lives only in locals until the POST ends.
-// shortcut: evidence trigger state (dirty page, pending receipt) is worker memory, lost on a worker restart — upgrade: keep the flags in storage.session
+// shortcut: evidence trigger state (screenshot taken, pending receipt) is worker memory, lost on a worker restart, so a restart can take a second screenshot — upgrade: keep the flags in storage.session
 const FIELD_ROLES = new Set<string>(["textbox", "combobox", "file"]);
-const NAV_ROLES = new Set<string>(["button", "link", "tab"]);
-const FILL_OPS = new Set<string>(["TYPE", "SELECT", "UPLOAD"]);
 const FINAL = new Set<HandoverKind>([zHandoverKind.enum.SUBMIT, zHandoverKind.enum.DSC, zHandoverKind.enum.EVC]);
 const zMaskReply = z.object({ ok: z.boolean() });
 
@@ -840,17 +834,17 @@ const zMaskReply = z.object({ ok: z.boolean() });
  * guarded by it, the mask covers its fields, checked against the page's epoch. */
 let page: { tabId: number; snapshot: Snapshot; epoch: number; parts: Part[]; scan: GateScan } | undefined;
 let lastStep: string | undefined;
-let dirty = false;
-let fillStep: string | undefined;
 let finalOpen = false;
 let finalSig: string | undefined;
 let finalStep: string | undefined;
 let receipt: { sig: string; step: string | undefined } | undefined;
+/** FX7.4: the receipt is captured once per run. */
+let receiptTaken = false;
 
 function resetEvidence(): void {
   lastFields = undefined;
-  page = receipt = finalSig = finalStep = fillStep = lastStep = undefined;
-  dirty = finalOpen = false;
+  page = receipt = finalSig = finalStep = lastStep = undefined;
+  receiptTaken = finalOpen = false;
 }
 
 /** Side panel "Evidence screenshots": can the run tab be captured now? Called at run start, after every act, and when the grant changes. */
@@ -879,14 +873,6 @@ async function noEvidence(
     body: JSON.stringify(body),
     headers: { "content-type": "application/json" },
   });
-}
-
-/** Moment 1: the act leaves a filled page. */
-async function beforeLeave(tabId: number, runId: string, act: RunAct, x: DoExtra): Promise<void> {
-  const role = act.target_id === undefined ? undefined : page?.snapshot.els[act.target_id]?.role;
-  if (!dirty || page?.tabId !== tabId || page.epoch !== x.epoch || !role || !NAV_ROLES.has(role)) return;
-  dirty = false;
-  await capture(runId, zEvidenceKind.enum.screenshot, fillStep);
 }
 
 async function mask(tabId: number, req: MaskRequest): Promise<boolean> {

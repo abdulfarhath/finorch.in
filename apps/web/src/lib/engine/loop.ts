@@ -798,7 +798,7 @@ async function onContinue(st: RunState) {
     const set = await staticSetIfGrown(next, 0);
     if (set) st.staticSets.set(next, set);
   }
-  poll(st, 0, next); // CONTRACT: at least one `do` after Continue (evidence moment 3), and a fresh snapshot to verify the page
+  poll(st, 0, next); // CONTRACT: at least one `do` after Continue (the receipt capture, FX7.4), and a fresh snapshot to verify the page
 }
 
 function onFrame(runId: string, msg: InFrame, raw: Record<string, unknown>) {
