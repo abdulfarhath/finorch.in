@@ -5,11 +5,12 @@
 import { z } from "zod";
 import { zGateKind } from "./gen/enums.zod.ts";
 import type { Recipe } from "./schemas.ts";
-import { zEmail, zGstin, zIfsc, zMobile, zPan, zPin } from "./validators.ts";
+import { zCin, zDin, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, zTan } from "./validators.ts";
 
 /** Validators a fieldmap entry may name. Code runs them on the value at swap-in time; the AI never sees it. */
 export const FIELD_VALIDATORS = {
   pan: zPan, gstin: zGstin, ifsc: zIfsc, pin: zPin, mobile: zMobile, email: zEmail,
+  tan: zTan, cin: zCin, din: zDin,
   /** ISO date, as a date input takes it (date of birth, commencement). */
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "invalid date"),
 } as const;

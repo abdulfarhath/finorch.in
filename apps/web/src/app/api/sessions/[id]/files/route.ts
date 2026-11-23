@@ -1,0 +1,70 @@
+/**
+ * POST /api/sessions/:id/files — attach one file to a work session (FX4.5 c). Multipart: `name` (`file.x`, the name
+ * the AI sees) and `file`. A route handler, not a server action, for the 10 MB body. Signed-in user only (RLS).
+ *
+ * The bytes go to the BlobStore (local folder in dev, S3 with SSE-KMS in prod) under `u/<user>/s/<session>/<id>`.
+ * A text PDF is read on the server for known values (regex + validators, no AI); they are saved encrypted with
+ * source `upload`. The file content never goes to the AI. Same name again replaces the file.
+ */
+import { revalidatePath } from "next/cache";
+import { SessionError, putSessionFile, sessionFileKey, uuidv7 } from "@orchesh/db";
+import { blobStoreFromEnv } from "@orchesh/vault";
+import { createHash } from "node:crypto";
+import { auditAs } from "@/lib/audit";
+import { extractPdfText } from "@/lib/pdf-text";
+import { saveExtractedValues } from "@/lib/sessions";
+import { FILE_MAX_BYTES, UploadError, cleanFileName, readUpload, zUploadForm, type UploadResult } from "@/lib/session-upload";
+import { findValues } from "@/lib/value-extract";
+import { withRequestUser } from "@/lib/session";
+
+const noStore = { "cache-control": "no-store" };
+const fail = (error: string, status = 400) => Response.json({ ok: false, error }, { status, headers: noStore });
+
+export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const len = Number(req.headers.get("content-length") ?? 0);
+  if (len > FILE_MAX_BYTES + 64 * 1024) return fail("The file is larger than 10 MB.", 413);
+  const form = await req.formData().catch(() => null);
+  const p = zUploadForm.safeParse({ sessionId: (await params).id, name: form?.get("name"), file: form?.get("file") });
+  if (!p.success) return fail(p.error.issues[0]?.message ?? "Invalid upload.");
+  const { sessionId, name, file } = p.data;
+
+  let body: Buffer, mime: Awaited<ReturnType<typeof readUpload>>["mime"];
+  try {
+    ({ body, mime } = await readUpload(file));
+  } catch (e) {
+    if (e instanceof UploadError) return fail(e.message);
+    throw e;
+  }
+  // Text layer only, on this server; image files are not read (no OCR in v1, DATA_MODEL §4).
+  const text = mime === "application/pdf" ? extractPdfText(body) : null;
+  const found = text ? findValues(text) : [];
+  const store = blobStoreFromEnv();
+
+  try {
+    const out = await withRequestUser(async (tx, user) => {
+      const s3Key = sessionFileKey(user.id, sessionId, uuidv7());
+      // Blob before the row: a failed commit leaves an orphan blob, which the retention job sweeps (A-58).
+      await store.put(s3Key, body, mime);
+      try {
+        const { replacedKey } = await putSessionFile(tx, {
+          userId: user.id, sessionId, name, fileName: cleanFileName(file.name), s3Key,
+          sha256: createHash("sha256").update(body).digest("hex"), size: body.length, mime,
+        });
+        await auditAs(tx, { userId: user.id, actor: "user" }, "session.file.add", sessionId, name);
+        const values = await saveExtractedValues(tx, user, { sessionId, file: name, found });
+        return { replacedKey, values };
+      } catch (e) {
+        await store.delete(s3Key).catch(() => {});
+        throw e;
+      }
+    });
+    // After the commit, so the old blob is never gone while its row still exists.
+    if (out.replacedKey) await store.delete(out.replacedKey).catch(() => {});
+    revalidatePath(`/sessions/${sessionId}`);
+    const extract = mime !== "application/pdf" ? "image" : !text ? "no_text" : out.values.length ? "found" : "none";
+    return Response.json({ ok: true, name, extract, values: out.values } satisfies UploadResult, { headers: noStore });
+  } catch (e) {
+    if (e instanceof SessionError) return fail(e.code === "not_found" ? "Session not found." : e.message, e.code === "not_found" ? 404 : 400);
+    throw e;
+  }
+}
