@@ -6,20 +6,24 @@
  * prepare-mode clipboard copy) that types it now. Every other reader gets names, labels, sources, checks and hashes.
  * Nothing here logs a value or puts one in an error.
  */
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { FIELD_VALIDATORS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName, type ENUMS } from "@orchesh/shared";
 
 export type SessionValueSource = (typeof ENUMS.sessionValueSource)[number];
 import { textHash } from "@orchesh/snapshot";
 import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Tx } from "./client.ts";
-import { SESSION_RETENTION_DAYS, piiVault, sessionFiles, sessionValues, users, workSessions } from "./schema.ts";
+import { audit } from "./audit.ts";
+import {
+  SESSION_RETENTION_DAYS, aiUsage, evidence, gateEvents, messages, piiVault, runSteps, runs, sessionFiles, sessionValues,
+  teachSessions, users, workSessions,
+} from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
 const VALUE_MAX = 4096;
 
 export class SessionError extends Error {
-  constructor(readonly code: "not_found" | "bad_name" | "bad_value", message: string) {
+  constructor(readonly code: "not_found" | "bad_name" | "bad_value" | "live_run", message: string) {
     super(message); // never a value
     this.name = "SessionError";
   }
@@ -180,3 +184,56 @@ export async function sessionFile(tx: Tx, sessionId: string | null, name: string
 
 /** Blob key of a session file. Under `u/<user>/` so account deletion and the retention sweep find it. */
 export const sessionFileKey = (userId: string, sessionId: string, fileId: string) => `u/${userId}/s/${sessionId}/${fileId}`;
+
+export interface SessionCascadeResult {
+  /** Blob keys (session files, evidence) to delete AFTER the commit; the retention job's outbox / orphan sweep covers a failure. */
+  keys: string[];
+  counts: { values: number; files: number; runs: number; evidence: number; messages: number };
+}
+
+/**
+ * THE full delete of a work session (FX9.1, F-17), used by the retention job and the session page's delete action.
+ * Runs in the caller's transaction (RLS context of the user, or the jobs role). A session that is already gone throws
+ * SessionError not_found (a caller may treat that as done); a LIVE run blocks it (SessionError live_run).
+ * Order (children first, so no foreign key is hit): chat messages whose card names a run of the session, evidence,
+ * gate events, run steps, `ai_usage` (session and run links set to null: the token rows stay for the monthly limit),
+ * runs, teach sessions (session link set to null), session values, vault rows, files, the session, one audit row
+ * (id and counts only).
+ */
+export async function deleteSessionCascade(tx: Tx, user: { id: string }, sessionId: string): Promise<SessionCascadeResult> {
+  await getWorkSession(tx, sessionId);
+  const [live] = await tx.select({ id: runs.id }).from(runs)
+    .where(and(eq(runs.sessionId, sessionId), sql`${runs.status} not in ('done', 'failed', 'stopped')`)).limit(1);
+  if (live) throw new SessionError("live_run", "A run of this session is still open. Stop it first, then delete the session.");
+
+  const runIds = (await tx.select({ id: runs.id }).from(runs).where(eq(runs.sessionId, sessionId))).map((r) => r.id);
+  const keys: string[] = [];
+  let nMessages = 0;
+  let nEvidence = 0;
+  if (runIds.length) {
+    // Cards name their run by id; messages carry no session link of their own.
+    for (const id of runIds) {
+      nMessages += (await tx.delete(messages).where(sql`${messages.card}::text like ${"%" + id + "%"}`).returning({ id: messages.id })).length;
+    }
+    const ev = await tx.delete(evidence).where(inArray(evidence.runId, runIds)).returning({ key: evidence.s3Key });
+    nEvidence = ev.length;
+    keys.push(...ev.map((e) => e.key));
+    await tx.delete(gateEvents).where(inArray(gateEvents.runId, runIds));
+    await tx.delete(runSteps).where(inArray(runSteps.runId, runIds));
+    await tx.update(aiUsage).set({ runId: null }).where(inArray(aiUsage.runId, runIds));
+  }
+  await tx.update(aiUsage).set({ sessionId: null }).where(eq(aiUsage.sessionId, sessionId));
+  if (runIds.length) await tx.delete(runs).where(inArray(runs.id, runIds));
+  await tx.update(teachSessions).set({ sessionId: null }).where(eq(teachSessions.sessionId, sessionId));
+  const values = await tx.delete(sessionValues).where(eq(sessionValues.sessionId, sessionId)).returning({ id: sessionValues.id });
+  await tx.delete(piiVault).where(eq(piiVault.sessionId, sessionId));
+  const files = await tx.delete(sessionFiles).where(eq(sessionFiles.sessionId, sessionId)).returning({ key: sessionFiles.s3Key });
+  keys.push(...files.map((f) => f.key));
+  await tx.delete(workSessions).where(eq(workSessions.id, sessionId));
+  const counts = { values: values.length, files: files.length, runs: runIds.length, evidence: nEvidence, messages: nMessages };
+  await audit(tx, {
+    userId: user.id, actor: "user", action: "session.delete", target: sessionId,
+    detail: `${counts.values} values, ${counts.files} files, ${counts.runs} runs, ${counts.evidence} evidence, ${counts.messages} messages`,
+  });
+  return { keys, counts };
+}

@@ -291,7 +291,6 @@ export function DeleteSession({ sessionId }: { sessionId: string }) {
   const [confirm, setConfirm] = useState(false);
   const [msg, setMsg] = useState<{ error: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const router = useRouter();
   const id = useId();
 
   const del = async () => {
@@ -300,7 +299,6 @@ export function DeleteSession({ sessionId }: { sessionId: string }) {
     setBusy(false);
     setConfirm(false);
     if (!r.ok) setMsg({ error: true, text: r.error });
-    else if (r.kept) { setMsg({ error: false, text: T.emptied }); router.refresh(); }
   };
 
   return (

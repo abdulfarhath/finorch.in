@@ -7,7 +7,7 @@
  * the one decrypt stays `readValueForTyping`. Audit rows carry ids, value names and counts only.
  */
 import {
-  and, asc, desc, eq, inArray, piiVault, putSessionValue, runs, sessionFiles, sessionValues, skills, sql, subagents,
+  deleteSessionCascade, and, asc, desc, eq, inArray, piiVault, putSessionValue, runs, sessionFiles, sessionValues, skills, sql, subagents,
   workSessions, createWorkSession, getWorkSession, touchWorkSession, uuidv7, bindHash, type SessionValueSource, type Tx,
 } from "@orchesh/db";
 import {
@@ -159,25 +159,13 @@ async function deleteValues(tx: Tx, sessionId: string, names?: string[]) {
 }
 
 /**
- * Deletes the session's values (and vault rows) and files. The session row goes too when nothing else points at it;
- * a session with runs is kept, empty, so its runs stay in the runs list (FX9.1 deletes it with its runs later).
- * Returns the blob keys to delete AFTER the commit (a failed blob delete is swept by the retention job).
+ * Deletes the session with everything under it (FX9.1: `deleteSessionCascade`, the function the retention job uses too).
+ * A live run blocks it (SessionError live_run). Returns the blob keys to delete AFTER the commit
+ * (a failed blob delete is swept by the retention job).
  */
-export async function deleteSession(tx: Tx, user: User, sessionId: string): Promise<{ keys: string[]; kept: boolean }> {
-  await getWorkSession(tx, sessionId);
-  const [live] = await tx.select({ id: runs.id }).from(runs)
-    .where(and(eq(runs.sessionId, sessionId), sql`${runs.status} not in ('done', 'failed', 'stopped')`)).limit(1);
-  if (live) throw new SessionActionError("A run of this session is still open. Stop it first, then delete the session.");
-  const values = await deleteValues(tx, sessionId);
-  const files = await tx.delete(sessionFiles).where(eq(sessionFiles.sessionId, sessionId)).returning({ key: sessionFiles.s3Key });
-  let kept = true;
-  try {
-    // savepoint: a row that still points at the session (a run, a usage row) keeps it, without failing the delete
-    await tx.transaction(async (sp) => { await sp.delete(workSessions).where(eq(workSessions.id, sessionId)); });
-    kept = false;
-  } catch { /* kept, empty */ }
-  await auditAs(tx, who(user), kept ? "session.empty" : "session.delete", sessionId, `${values} values, ${files.length} files`);
-  return { keys: files.map((f) => f.key), kept };
+export async function deleteSession(tx: Tx, user: User, sessionId: string): Promise<{ keys: string[] }> {
+  const { keys } = await deleteSessionCascade(tx, user, sessionId);
+  return { keys };
 }
 
 // ── Files ───────────────────────────────────────────────────────────────────

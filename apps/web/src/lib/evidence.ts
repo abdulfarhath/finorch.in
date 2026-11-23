@@ -1,6 +1,6 @@
 /**
  * Evidence (docs/03 §5, CONTRACT.md "Evidence (B5.6)"): masked PNG screenshots and receipts, captured and masked in
- * the extension. Stored in the BlobStore (retention class evidence_tax); the app only lists and streams them.
+ * the extension. Stored in the BlobStore; the app only lists and streams them.
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
