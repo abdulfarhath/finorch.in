@@ -1,162 +1,214 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+/**
+ * Commander chat (FX4.4, Commander.html / Train.html): the thread of template cards, the guide form for
+ * "upload a guide", and the order box. Every card is drawn by <TemplateCard>; every button goes through
+ * `onAction`: navigation here, everything else to the server action `runAction`. A started run is handed to the
+ * extension with the v3 `start` message (lib/tell-extension.ts).
+ */
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowUp, LoaderCircle, Sparkles } from "lucide-react";
-import { AgentAvatar } from "@/components/AgentAvatar";
-import { ChatCard } from "@/components/cards/Card";
-import type { OnAction } from "@/components/cards/actions";
-import { Button } from "@/components/ui/button";
+import { DECK_TERMS as T, TERMS } from "@orchesh/shared";
+import { Avatar } from "@/components/Avatar";
+import { OrderBox, type OrderOfficer } from "@/components/deck/OrderBox";
+import { checkSites } from "@/components/deck/site-check-client";
+import { TemplateCard } from "@/components/templates/TemplateCard";
+import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
 import type { ThreadMessage } from "@/lib/orchestrator-chat";
-import { cn } from "@/lib/utils";
-import { tellExtension } from "@/lib/tell-extension";
-import { runAction, sendMessage } from "./actions";
+import { startInExtension } from "@/lib/tell-extension";
+import { runAction, uploadGuide, type ChatResult } from "./actions";
 
-/** Home chat: thread from the DB (server-rendered), input `#ask` (the `/` shortcut in TopBar focuses it). */
-export function Chat({ thread, extensionId }: { thread: ThreadMessage[]; extensionId: string | null }) {
+type Guide = { taskText: string; agentId?: string };
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** Pages a button opens without a server round trip. */
+function hrefOf(a: TemplateAction): string | null {
+  switch (a.type) {
+    case "open_run": return `/runs/${a.runId}`;
+    case "edit_steps": return `/runs/${a.runId}`;
+    case "open_review": return `/runs/${a.runId}/review`;
+    case "open_officer": return `/agents/${a.agentId}`;
+    case "open_settings": return `/settings/${a.page}`;
+    case "check_site": return `/settings/rules?domain=${encodeURIComponent(a.domain)}`;
+    case "teach": return a.agentId ? `/teach?agent=${a.agentId}` : "/teach";
+    case "file_open":
+    case "file_download": return `/files?file=${encodeURIComponent(a.fileId)}`;
+    case "open_draft":
+    case "draft_discard": return `/skills/save/${encodeURIComponent(a.draftSkillId)}`;
+    default: return null;
+  }
+}
+
+export function Chat({
+  thread, officers, sessionId, extensionId, uploadRoute, userInitials,
+}: {
+  thread: ThreadMessage[];
+  officers: OrderOfficer[];
+  sessionId?: string;
+  extensionId: string | null;
+  uploadRoute: string | null;
+  userInitials: string;
+}) {
   const router = useRouter();
-  const [text, setText] = useState("");
   const [status, setStatus] = useState("");
   const [pending, start] = useTransition();
-  /** Hosts whose automatic terms check is running (POST /api/site-check); the input stays usable meanwhile. */
-  const [checking, setChecking] = useState<string[]>([]);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [guide, setGuide] = useState<Guide | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const where = sessionId ? { sessionId } : undefined;
 
   // Braces: scrollIntoView returns a Promise in new Chrome, and an effect may only return a clean-up function.
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [thread.length]);
 
-  function send(e?: React.FormEvent) {
-    e?.preventDefault();
-    const t = text.trim();
-    if (!t || pending) return;
+  /** Common handling of a server answer: extension start, site check, navigation, words for the live region. */
+  async function after(r: ChatResult) {
+    if (r.error) setStatus(r.error);
+    else if (r.start) setStatus(await startInExtension(extensionId, r.start));
+    else setStatus(r.status ?? T.done);
+    if (r.redirect) {
+      if (r.redirect.startsWith("/api/")) window.open(r.redirect, "_blank", "noopener");
+      else router.push(r.redirect);
+    }
+    router.refresh();
+    if (r.checking?.length) {
+      const ok = await checkSites(r.checking);
+      if (!ok) setStatus("The site check did not run. Try again, or use Settings → Site rules.");
+      router.refresh();
+    }
+  }
+
+  const onAction = (id: string): OnTemplateAction => (a) => {
+    if (a.type === "dismiss") {
+      setHidden((h) => new Set(h).add(id));
+      return;
+    }
+    if (a.type === "open_evidence") {
+      window.open(`/api/evidence/${a.evidenceId}`, "_blank", "noopener");
+      return;
+    }
+    if (a.type === "teach_upload_guide") {
+      setGuide({ taskText: a.taskText, agentId: a.agentId });
+      return;
+    }
+    const href = hrefOf(a);
+    if (href) {
+      router.push(href);
+      return;
+    }
+    if (pending) return;
     setStatus("");
-    start(async () => {
-      const r = await sendMessage(t);
-      if (r.error) setStatus(r.error);
-      else setText("");
-      if (r.checking) void checkSites(r.checking);
-    });
-  }
-
-  async function checkSites(hosts: string[]) {
-    setChecking((c) => [...c, ...hosts]);
-    try {
-      const res = await fetch("/api/site-check", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ hosts }),
-        redirect: "error",
-      });
-      if (!res.ok) setStatus("The site check did not run. Try again, or use Settings → Check site terms.");
-    } catch {
-      setStatus("The site check did not run. Try again, or use Settings → Check site terms.");
-    } finally {
-      setChecking((c) => c.filter((h) => !hosts.includes(h)));
-      router.refresh(); // the rule card (or the "not found" card) is in the thread now
-    }
-  }
-
-  const onAction: OnAction = (a) => {
-    switch (a.type) {
-      case "teach":
-        return router.push(a.agentId ? `/teach?agent=${a.agentId}` : "/teach");
-      case "open_review":
-        return router.push(`/runs/${a.runId}/review`);
-      case "open_run":
-        return router.push(`/runs/${a.runId}`);
-      case "check_site":
-        return router.push(`/settings/rules?domain=${encodeURIComponent(a.domain)}`);
-      case "open_evidence":
-        window.open(`/api/evidence/${a.evidenceId}`, "_blank", "noopener");
-        return;
-      default:
-        if (pending) return;
-        setStatus("");
-        start(async () => {
-          const r = await runAction(a);
-          if (r.error) setStatus(r.error);
-          else if (r.runId) setStatus(await tellExtension(extensionId, r.runId));
-          else setStatus("Done.");
-        });
-    }
+    start(async () => after(await runAction(a, where)));
   };
 
+  const visible = thread.filter((m) => !hidden.has(m.id));
   return (
-    <div className="mx-auto flex min-h-full max-w-2xl flex-col px-6">
-      {thread.length === 0 ? (
-        <div className="flex flex-col items-center gap-6 pt-24 pb-6 text-center">
-          <AgentAvatar icon={Sparkles} size="lg" label="Orchestrator" />
-          <div>
-            <h1 className="text-3xl font-semibold">What should we get done?</h1>
-            <p className="mt-2 text-text-dim">Ask for a task. I find the right agent, or learn it with you.</p>
-          </div>
-        </div>
-      ) : (
-        <h1 className="sr-only">Orchestrator chat</h1>
-      )}
-
-      <div role="log" aria-label="Conversation" aria-live="polite" className="flex flex-1 flex-col gap-4 pt-6 pb-4">
-        {thread.map((m) => (
-          <div
-            key={m.id}
-            className={cn(
-              m.role === "user" ? "self-end max-w-[85%] rounded-xl bg-surface-2 px-3 py-2" : "self-stretch",
-            )}
-          >
-            <span className="sr-only">{m.role === "user" ? "You:" : "Orchestrator:"}</span>
-            <ChatCard card={m.card} onAction={onAction} />
-          </div>
-        ))}
+    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
+      <h1 className="tpl-sr-only">{T.chatTitle}</h1>
+      <div role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
+        {visible.map((m) =>
+          m.role === "user" ? (
+            <div key={m.id} className="msg you">
+              <span className="initials" aria-hidden="true">{userInitials}</span>
+              <div className="body">
+                <span className="readout">
+                  {T.you}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>
+                </span>
+                <p className="bubble tpl-pre">{(m.card.data as { markdown?: string }).markdown ?? ""}</p>
+              </div>
+            </div>
+          ) : (
+            <div key={m.id} className="msg">
+              <Avatar role="commander" size={48} decorative />
+              <div className="body">
+                <span className="readout">
+                  {TERMS.orchestrator}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>
+                  {", "}
+                  {m.by === "code" ? T.code : T.tok(m.tok)}
+                </span>
+                <TemplateCard card={m.card} onAction={onAction(m.id)} />
+              </div>
+            </div>
+          ),
+        )}
       </div>
 
-      <form
-        onSubmit={send}
-        className="sticky bottom-0 mb-4 w-full rounded-xl border border-border-strong bg-surface p-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-purple-bright"
-      >
-        <label htmlFor="ask" className="sr-only">
-          Message the Orchestrator
-        </label>
-        <textarea
-          id="ask"
-          rows={3}
-          maxLength={400}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
+      {guide && (
+        <GuideForm
+          guide={guide}
+          sessionId={sessionId}
+          onCancel={() => setGuide(null)}
+          onDone={async (r) => {
+            if (!r.error) setGuide(null);
+            await after(r);
           }}
-          aria-describedby="ask-hint"
-          placeholder="Ask anything, for example: do GST registration"
-          className="w-full resize-none bg-transparent text-sm focus-visible:outline-none"
         />
-        <div className="flex items-center justify-end gap-3">
-          <p role="status" className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-text-dim">
-            {pending ? (
-              <>
-                <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
-                Working…
-              </>
-            ) : checking.length > 0 ? (
-              <>
-                <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
-                Reading the terms of {checking.join(", ")} (up to a minute). You can keep chatting.
-              </>
-            ) : (
-              status
-            )}
-          </p>
-          <p id="ask-hint" className="sr-only">
-            Enter sends. Shift and Enter adds a new line. Do not type PAN, Aadhaar, OTP or passwords.
-          </p>
-          <Button type="submit" variant="primary" size="icon" disabled={pending || !text.trim()} aria-label="Send">
-            <ArrowUp aria-hidden />
-          </Button>
-        </div>
-      </form>
-      {/* Scroll target below the sticky composer, so the newest card (and its Start run button) ends above it. */}
+      )}
+
+      <OrderBox
+        officers={officers}
+        sessionId={sessionId}
+        placeholder={T.replyPlaceholder}
+        uploadRoute={uploadRoute}
+        onDone={(r) => void after(r)}
+      />
+      <p role="status" aria-live="polite" className="small muted">
+        {pending ? T.working : status}
+      </p>
       <div ref={endRef} />
     </div>
+  );
+}
+
+/** "upload a guide": paste text or choose a .txt / .md / text .pdf file; then training starts with it as hints. */
+function GuideForm({
+  guide, sessionId, onCancel, onDone,
+}: {
+  guide: Guide;
+  sessionId?: string;
+  onCancel: () => void;
+  onDone: (r: ChatResult) => Promise<void>;
+}) {
+  const [pending, start] = useTransition();
+  const textId = useId();
+  const fileId = useId();
+  const noteId = useId();
+  const titleId = useId();
+  const first = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => first.current?.focus(), []);
+
+  return (
+    <form
+      className="well card"
+      aria-labelledby={titleId}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        fd.set("taskText", guide.taskText);
+        if (guide.agentId) fd.set("agentId", guide.agentId);
+        if (sessionId) fd.set("sessionId", sessionId);
+        start(async () => onDone(await uploadGuide(fd)));
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onCancel();
+      }}
+    >
+      <h2 id={titleId} className="row-title tpl-title">{T.guideTitle}: {guide.taskText}</h2>
+      <div className="field">
+        <label htmlFor={textId}>{T.guideText}</label>
+        <textarea id={textId} ref={first} name="text" rows={6} maxLength={20000} className="input" aria-describedby={noteId} />
+      </div>
+      <div className="field">
+        <label htmlFor={fileId}>{T.guideFile}</label>
+        <input id={fileId} name="file" type="file" accept=".txt,.md,.markdown,.pdf,text/plain,text/markdown,application/pdf" />
+      </div>
+      <p id={noteId} className="note">{T.guideNote}</p>
+      <div className="btns">
+        <button type="submit" className="btn btn--primary" disabled={pending} aria-busy={pending}>{T.guideSend}</button>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={onCancel}>{T.guideCancel}</button>
+      </div>
+    </form>
   );
 }

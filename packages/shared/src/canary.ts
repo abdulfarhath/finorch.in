@@ -3,7 +3,7 @@
  * None of these are real. They pass format checks (PAN shape, GSTIN checksum, Aadhaar Verhoeff)
  * so validators accept them. Any of them appearing in an AI request, log or blob is a leak.
  */
-import { EXTRA_FIELDS, EXTRA_FIELD_KEYS, GENDERS, PROMOTER_SLOTS, type ExtraFieldKey } from "./client-fields.ts";
+import { EXTRA_FIELD_KEYS, GENDERS, PROMOTER_SLOTS, type ExtraFieldKey } from "./client-fields.ts";
 import { gstinCheckChar } from "./validators.ts";
 
 export const CANARY = {

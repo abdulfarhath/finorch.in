@@ -1,7 +1,25 @@
 import { z } from "zod";
-import { zChatAction } from "@/components/cards/actions";
+import { HOST_RE } from "@/app/(app)/settings/rules/schema";
 import { ENUMS } from "./shared-shim";
 import { Id } from "./schemas";
+
+const zUuid = z.uuid();
+
+/**
+ * The v2.1 chat card actions (moved here from the removed components/cards in FX4.4). `start_run`,
+ * `confirm_rule` and `check_site` are still accepted from old pages and stored cards.
+ */
+export const zChatAction = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("start_run"), subagentId: zUuid, sessionId: zUuid.optional() }),
+  z.strictObject({ type: z.literal("teach"), agentId: zUuid.nullable() }),
+  z.strictObject({ type: z.literal("continue"), runId: zUuid }),
+  z.strictObject({ type: z.literal("open_review"), runId: zUuid }),
+  z.strictObject({ type: z.literal("open_run"), runId: zUuid }),
+  z.strictObject({ type: z.literal("open_evidence"), evidenceId: zUuid }),
+  z.strictObject({ type: z.literal("confirm_rule"), ruleId: zUuid, verdict: z.enum(ENUMS.ruleVerdict) }),
+  z.strictObject({ type: z.literal("check_site"), domain: z.string().regex(HOST_RE) }), // opens the Settings form
+]);
+export type ChatAction = z.infer<typeof zChatAction>;
 
 /**
  * What a template button asks the page to do (T6: buttons send actions, never AI text).

@@ -47,6 +47,28 @@ const CHANGES_TASK = /^(no|not|never|without|don|stop|undo|cancel.*|revoke.*|rev
  * and one that belongs only to another agent ("payroll register" → HR, not GST Registration) means not sure.
  */
 export function keywordRoute<S extends KeywordSubagent>(cat: KeywordCatalog<S>, message: string) {
+  const { t, hits, scored } = scoreSubagents(cat, message);
+  const [best, next] = scored;
+  if (!best || best.score < CONFIDENT || (next && best.score - next.score < MARGIN)) return null;
+  const own = new Set(hits.get(best.s.agentId));
+  for (const [id, ks] of hits) if (id !== best.s.agentId && ks.some((k) => !own.has(k))) return null;
+  const said = new Set([best.s.name, ...best.s.keywords, ...best.s.examples].flatMap(tokens));
+  for (const w of t.toks) if (CHANGES_TASK.test(w) && !said.has(w)) return null;
+  return best;
+}
+
+/**
+ * 0-token pick list (FX4.4 `subagent_pick`): the sub-agents that each score as confident, when no single one wins.
+ * Empty when the message has a task-changing word (the AI reads those).
+ */
+export function keywordCandidates<S extends KeywordSubagent>(cat: KeywordCatalog<S>, message: string, max = 5) {
+  const { t, scored } = scoreSubagents(cat, message);
+  for (const w of t.toks) if (CHANGES_TASK.test(w)) return [];
+  return scored.filter((x) => x.score >= CONFIDENT).slice(0, max);
+}
+
+/** Every sub-agent with its best phrase score, best first (shared by keywordRoute and keywordCandidates). */
+function scoreSubagents<S extends KeywordSubagent>(cat: KeywordCatalog<S>, message: string) {
   const t = text(message);
   const hits = new Map(cat.agents.map((a) => [a.id, a.keywords.filter((k) => containsPhrase(t, k)).map(normalise)]));
   const scored = cat.subagents.map((s) => {
@@ -59,13 +81,7 @@ export function keywordRoute<S extends KeywordSubagent>(cat: KeywordCatalog<S>, 
     if (score > 0 && hits.get(s.agentId)?.length) score += EXACT_STEP;
     return { s, score, phrase };
   }).sort((x, y) => y.score - x.score);
-  const [best, next] = scored;
-  if (!best || best.score < CONFIDENT || (next && best.score - next.score < MARGIN)) return null;
-  const own = new Set(hits.get(best.s.agentId));
-  for (const [id, ks] of hits) if (id !== best.s.agentId && ks.some((k) => !own.has(k))) return null;
-  const said = new Set([best.s.name, ...best.s.keywords, ...best.s.examples].flatMap(tokens));
-  for (const w of t.toks) if (CHANGES_TASK.test(w) && !said.has(w)) return null;
-  return best;
+  return { t, hits, scored };
 }
 
 export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
