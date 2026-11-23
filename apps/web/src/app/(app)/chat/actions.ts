@@ -131,10 +131,11 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
 const EXPECTED = [RunError, RuleError, SessionError, ReviewError] as const; // TrainingRefusedError is a RunError
 
 /** Expected refusal → an error card in the chat + the message for the live region. Anything else is rethrown. */
-async function refuse(e: unknown, chatId: string | undefined, runId?: string): Promise<ChatResult> {
+async function refuse(e: unknown, chatId: string | undefined): Promise<ChatResult> {
   if (!EXPECTED.some((E) => e instanceof E)) throw e;
   const message = (e as Error).message;
-  await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", message, { runId }), { chatId }));
+  // A refusal is not a run failure: the error card titled it "run <no> failed, unknown" while the run went on.
+  await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant", textCard(message), { chatId }));
   return paths({ error: message });
 }
 
@@ -213,6 +214,16 @@ function localStart(url: string): boolean {
   }
 }
 
+/**
+ * The first http(s) address written in the order ("… on http://localhost:4000/login: …"), when it is a start page this
+ * app may use (a public host, or the dev simulator). A card without a start page ("teach a new one") lost it before.
+ */
+function urlInOrder(text: string): string | undefined {
+  const raw = /\bhttps?:\/\/[^\s"'<>()]+/i.exec(text)?.[0]?.replace(/[.,:;!?]+$/, "");
+  if (!raw || !URL.canParse(raw)) return undefined;
+  return localStart(raw) || cleanHost(new URL(raw).hostname) ? raw.slice(0, 500) : undefined;
+}
+
 const PENDING_MS = 30 * 60_000;
 const gp = globalThis as unknown as { orcheshPendingStart?: Map<string, { chatId: string; input: TrainInput; at: number }> };
 const pendingStarts = (gp.orcheshPendingStart ??= new Map());
@@ -263,7 +274,7 @@ async function answerSiteQuestion(tx: Tx, user: { id: string }, chatId: string, 
 async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: TrainInput): Promise<ChatResult> {
   const demo = t.mode === "demo";
   const named = extractHosts(t.taskText)[0] ?? null;
-  let startUrl = t.startUrl ?? (named ? `https://${named}/` : await guessStartUrl(tx, t.taskText));
+  let startUrl = t.startUrl ?? urlInOrder(t.taskText) ?? (named ? `https://${named}/` : await guessStartUrl(tx, t.taskText));
   if (!startUrl) {
     // D-100: the order names a site that has no rule yet ("send email on gmail"): one small-model call proposes its
     // start page. Only a proposal: the normal site check below runs on it and nothing opens before the user allowed
@@ -583,7 +594,7 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       }
     }
   } catch (e) {
-    return refuse(e, chatId, "runId" in a ? a.runId : undefined);
+    return refuse(e, chatId);
   }
 }
 
