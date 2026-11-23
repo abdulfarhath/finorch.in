@@ -487,6 +487,7 @@ const zSnapshotReply = z.object({
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** `prefer` when it is still an allowlisted tab, else the allowlisted tab used last (the active one). */
+// shortcut: the run tab is the last-used allowlisted tab, kept in memory and re-picked after a worker restart — upgrade: the app names the tab with the run, or the side panel pins it
 async function pickTab(prefer: number | undefined): Promise<number | undefined> {
   const hosts = await loadAllowlist();
   if (hosts.length === 0) return undefined;

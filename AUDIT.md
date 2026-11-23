@@ -410,3 +410,13 @@ stream (FX6.1 replay of v3 saved steps, missing_data hold, repair drafts, templa
 8. Cards: every engine card goes through `appendCard` (or `writeReplayCard`), format `{t, v, data, by: "code"}`.
 9. Drafts: training writes `skills.status = 'draft'` and sets `runs.skill_id` = the draft skill id (save-soldier
    `loadDraft` and the save_subagent enricher read that link).
+
+## §13 After the training merge (final, 2026-11-23)
+
+The §12 "must still connect" list is done: real `engine/api.ts` bodies (no `EngineNotBuiltError`; refusals are
+`TrainingRefusedError`, a `RunError`); `run-controls.ts` fallbacks gone; `valuesProvided` resumes a training ASK and is a
+no-op otherwise; training writes the run page keys; evidence route keeps `evidenceSlotFree` + 409; snapshot `host`
+(X12) feeds replay new-site detection and `loop_state.site`; replay MISSING_DATA side panel state NOT built (D-91);
+all engine cards go through `appendCard` (`replay-cards.ts` `appendRunCard` / `writeReplayCard`); drafts are
+`skills.status = 'draft'` with `runs.skill_id`. Engine ports deleted (`session-port.ts`, `card-port.ts`); `zExtMessage`
+deleted. Start pages: `lib/start-url.ts`. Decisions D-75…D-91, shortcuts 186–196. Report: `FIX_REPORT.md`.

@@ -16,6 +16,7 @@ import { tellExtension } from "@/lib/tell-extension";
 import type { FieldState, RunView, RunViewStep, StepState } from "@/lib/run-view";
 import { runPageAction, type RunPageAction } from "./actions";
 
+// shortcut: the live run page polls GET /api/runs/:id/view every 2.5 s — upgrade: push status from runStatusChanged (SSE)
 const POLL_MS = 2500;
 
 /** 1400 -> "1.4k". Numbers only; the words come from terms.ts. */

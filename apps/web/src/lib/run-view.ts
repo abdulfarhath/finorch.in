@@ -22,6 +22,7 @@ const S = zRunStatus.enum;
  * Keys the engine writes into `runs.loop_state` for this page (typed in `RunLoopState`, packages/db schema.ts; checked
  * here with zod because the column is jsonb). All optional: the page works without them.
  */
+// shortcut: the engine keys for the run page live in runs.loop_state JSON (typed in RunLoopState, zod-checked here), not in columns — upgrade: columns or a run_meta table if they need querying
 const zEngineKeys = z.object({
   /** Training: the draft skill the run's saved steps went into; the result links to /skills/save/<id>. */
   draftSkillId: z.uuid().optional().catch(undefined),
@@ -119,6 +120,7 @@ export interface RunView {
 /** Same short number as the shell ("run 0f3a"). */
 const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
 /** An extension that called the server in the last 90 s counts as connected. */
+// shortcut: "extension connected" = the user's latest extension session seen in the last 90 s, not this run's socket — upgrade: ask the gateway whether this run's socket is open
 const CONNECTED_MS = 90_000;
 const METHOD: Record<string, StepMethodWord> = { replay: "replay", cache: "replay", rule: "rule", ai: "ai", repair: "repair", human: "you" };
 
@@ -137,6 +139,7 @@ async function pauseReason(tx: Tx, runId: string): Promise<string | null> {
 async function recipeIntents(tx: Tx, skillId: string | null): Promise<Map<string, string>> {
   if (!skillId) return new Map();
   try {
+    // shortcut: each poll of a replay run re-loads and re-verifies the skill only to name the steps — upgrade: cache step names per skill id in process
     const { recipe } = await loadVerifiedSkill(tx, skillId);
     return new Map(recipe.steps.map((s) => [s.id, s.intent]));
   } catch {

@@ -120,6 +120,7 @@ export function ValuesTable({ sessionId, rows, highlight }: { sessionId: string;
                 </tr>
               </thead>
               <tbody>
+                {/* shortcut: `?value=session.x` marks the row with an inline outline (no design token) — upgrade: a highlight token in the design CSS */}
                 {rows.map((r) => (
                   <tr
                     key={r.name}

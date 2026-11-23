@@ -31,27 +31,27 @@ Read the files named on the item before you change code. Kit paths are relative 
 - [x] FX4.5 Sessions: "new session"; attach files (S3); text-PDF value extraction (regex + validators, no AI); `missing_data` card saves to the session; Session page (`Session.html`).
 
 ## FX5 — Training: the AI does the new task and saves steps (plan/TRAINING_LOOP.md) — CORE
-- [ ] FX5.1 Explorer call: `prompts/system/explorer.md`, tool schema `prompts/schemas/explore-act.schema.json`, purpose `explore`, prompt-cache order as in the prompt header.
-- [ ] FX5.2 Run mode `training` in the run state machine: loop of TRAINING_LOOP §2 (60-step cap, token cap, 3 tries per step, OPEN only on allowed sites, ASK, GATE, DONE, STUCK).
+- [x] FX5.1 Explorer call: `prompts/system/explorer.md`, tool schema `prompts/schemas/explore-act.schema.json`, purpose `explore`, prompt-cache order as in the prompt header.
+- [x] FX5.2 Run mode `training` in the run state machine: loop of TRAINING_LOOP §2 (60-step cap, token cap, 3 tries per step, OPEN only on allowed sites, ASK, GATE, DONE, STUCK).
 - [x] FX5.3 Extension: `start` message with mode; executor supports OPEN, SELECT by `option`; before/after snapshot; expect check result back to the server.
-- [ ] FX5.4 Step saver: build each saved step (TRAINING_LOOP §3) from the act + snapshots; append to a draft skill; run step shows "done, saved".
+- [x] FX5.4 Step saver: build each saved step (TRAINING_LOOP §3) from the act + snapshots; append to a draft skill; run step shows "done, saved".
 - [x] FX5.5 Human step: side panel "I am stuck" (`ExtStuck.html`); record ONE user action; `manual_step` message; saved with `by: "you"`; AI goes on.
-- [ ] FX5.6 Finish: `recipe-tidy` call → `save_subagent` card (placement by keyword + site overlap, best match first, new officer option) → save and sign → soldier v1 under the chosen officer.
-- [ ] FX5.7 `teach` card buttons: start training (primary) · upload a guide (text passed to the explorer as hints) · i will show you (existing recorder = `demo` mode, fallback).
-  - chat half done (teach card: start training / upload a guide / i will show you); engine half open
+- [x] FX5.6 Finish: `recipe-tidy` call → `save_subagent` card (placement by keyword + site overlap, best match first, new officer option) → save and sign → soldier v1 under the chosen officer.
+- [x] FX5.7 `teach` card buttons: start training (primary) · upload a guide (text passed to the explorer as hints) · i will show you (existing recorder = `demo` mode, fallback).
+  - chat half + engine half done (demo run keyed by run id, guide text to the explorer)
 - [x] FX5.8 Screens: training run page (`RunTraining.html`), extension training panel (`ExtTraining.html`), train offer in chat (`Train.html`).
-  - extension part done (commit 9a5cfee); server/page part open
+  - extension part (9a5cfee) + server/page part done
 
 ## FX6 — Replay and repair
 - [x] FX6.1 Replay reads v3 saved steps (`value: "session.x"`); resolver cache → label rules → AI repair (`resolver.md`, max 3); small fix → cache; new field / gate / site → draft version → `save_subagent` with change summary.
 - [x] FX6.2 Screens: your turn (`RunYourTurn.html`), field review with session sources (`FieldReview.html`), result with tokens + evidence (`RunResult.html`), extension replay panel (`ExtReplay.html`), extension your turn (`ExtYourTurn.html`).
-  - extension part done (commit 9a5cfee); server/page part open
+  - extension part (9a5cfee) + server/page part done
 
 ## FX7 — Gates, rules, government flag, evidence
-- [ ] FX7.1 Gate flow (TRAINING_LOOP §4) in training and replay: AI off, no snapshot or screenshot, `your_turn` in chat + right panel + side panel, "i entered it, continue", page check.
-  - extension part done (commit 72592a2); server/page part open
+- [x] FX7.1 Gate flow (TRAINING_LOOP §4) in training and replay: AI off, no snapshot or screenshot, `your_turn` in chat + right panel + side panel, "i entered it, continue", page check.
+  - extension part (72592a2) + server half (training.ts, replay loop) done
 - [x] FX7.2 `ORCHESH_GOV_AUTOMATION` = `off` (prepare mode: copy buttons only) | `fill` (AI fills; user does every gate and submit). Default `off`. Add to `.env.example` with a comment.
-  - config half done; run-time half open
+  - config half + run-time half done
 - [x] FX7.3 Site rules: `rule_confirm` card + Settings › site rules (`SettingsRules.html`).
 - [x] FX7.4 Evidence: masked screenshot before submit + receipt only.
 
@@ -64,6 +64,6 @@ Read the files named on the item before you change code. Kit paths are relative 
 - [x] FX8.6 Sign in (`SignIn.html`), Welcome with 3 steps (`Welcome.html`), list states (`States.html`).
 
 ## FX9 — Finish
-- [ ] FX9.1 One retention job (delete session data after `session_retention_days`, default 90); plain audit log.
-- [ ] FX9.2 Update `README.md` run guide; reseed; `pnpm typecheck && pnpm build` on every package.
-- [ ] FX9.3 Write `FIX_REPORT.md` (what changed per FX item, how to run, the owner's test list A1–A8 from `plan/TRAINING_LOOP.md` §8, top 10 risks). Complete `FIX_DECISIONS_TAKEN.md` and `SHORTCUTS.md`. Create `.fix-done`.
+- [x] FX9.1 One retention job (delete session data after `session_retention_days`, default 90); plain audit log.
+- [x] FX9.2 Update `README.md` run guide; reseed; `pnpm typecheck && pnpm build` on every package.
+- [x] FX9.3 Write `FIX_REPORT.md` (what changed per FX item, how to run, the owner's test list A1–A8 from `plan/TRAINING_LOOP.md` §8, top 10 risks). Complete `FIX_DECISIONS_TAKEN.md` and `SHORTCUTS.md`. Create `.fix-done`.

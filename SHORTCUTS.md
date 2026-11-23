@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated; 60 went with the old usage query in FX8.3).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated; 60 went with the old usage query in FX8.3; at the training merge 156–161, 183, 184 went with the engine stubs, 182 was resolved, 28 merged into 177, 22 became 196).
 
 | Severity | Meaning |
 |---|---|
@@ -28,12 +28,10 @@ data-loss handling, accessibility.
 | 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
 | 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
 | 16 | B5.2 | apps/extension/src/socket.ts | No heartbeat frame; in a silent wait the worker may sleep and drop the socket (the 30 s tick reconnects) | Add a `ping` frame to `ext-messages.schema.json`, send every 20 s while a run is open | medium |
-| 22 | B5.4 | apps/extension/src/background.ts | Run tab = last-used allowlisted tab, kept in memory, re-picked after worker restart | App names the tab with the run, or the side panel pins it | medium |
 | 23 | B5.4 | apps/extension/src/background.ts | The WebSocket event's JSON string holds the value until garbage collection | Fetch the value as bytes over a one-shot HTTP route, zero the buffer after typing | low |
 | 24 | B5.5 | packages/snapshot/src/gates.ts | Gate detection is keyword rules on labels only | Per-site gate rules learned from Teach recordings (skill gates file) | medium |
 | 26 | B5.6 | apps/extension/src/page/mask.ts | Value regex copied from packages/snapshot (not exported there) | Export `VALUE_RE`/`looksLikeValue` from @orchesh/snapshot | medium |
 | 27 | B5.6 | apps/extension/src/page/mask.ts | Text inside open shadow roots is not scanned (fields there still covered via snapshot refs) | Walk shadow roots | low |
-| 28 | B5.6 | apps/extension/src/background.ts | Evidence trigger state is worker memory, lost on worker restart | Keep it in storage.session | low |
 | 29 | B5.6 | apps/extension/src/background.ts | Evidence capture needs Chrome's activeTab on the run tab (toolbar click or shortcut, per tab, lost on origin change); a run does not wait for it, so a moment before the click has no screenshot (side panel prompt, missed count, `run.evidence.missing` audit row) | Server holds acts while the extension reports no_grant (new gate kind), or owner accepts chrome.debugger Page.captureScreenshot | medium |
 | 30 | B5.6 | apps/extension/src/background.ts | One evidence upload attempt, no retry | Retry with backoff while the run is active | low |
 | 31 | B5.7 | apps/extension/src/prepare.ts | Clipboard cleared after 60 s without checking it still holds our value (no `clipboardRead`); may wipe something the user copied later | Clear from an offscreen document and compare a hash | medium |
@@ -67,7 +65,7 @@ data-loss handling, accessibility.
 | 74 | B6.2 | apps/web/src/lib/teach-check.ts | An unbound bind blocks the draft (record again); no "Which field is this?" picker | Picker that lets the user assign the bind | medium |
 | 75 | B6.2 | apps/web/src/lib/teach.ts | Checker failures are not sent back to the writer for a retry | One bounded writer retry with the checker problems | low |
 | 79 | B7.3 | apps/web/src/lib/run-words.ts | `RUN_STATUS` copies the map in usage/page.tsx | One shared status module | low |
-| 80 | B7.3 | apps/web/src/app/(app)/runs/[id]/RunControls.tsx | Live run page refreshes from the DB every 5 s | Push status from `runStatusChanged` | medium |
+| 80 | B7.3 | apps/web/src/app/(app)/runs/[id]/RunLive.tsx | The live run page polls GET /api/runs/:id/view every 2.5 s | Push status from `runStatusChanged` (SSE) | medium |
 | 87 | B8.3 | packages/db/src/seed.ts | The dev seed approves and signs the REG-01 skill on the demo user's behalf | Owner approves the seed skill in the UI | low |
 | 90 | B8.2 | apps/simulator/src/evals/leak.ts | Leak page tree built from simulator field lists, not parsed from its HTML | Playwright + the DOM adapter | medium |
 | 91 | B6.3 | apps/web/src/lib/skill-pages.ts | Blob key and byte checks copied from packages/db/src/skills.ts | Export `readSkillVersionFiles` from skills.ts | medium |
@@ -123,13 +121,7 @@ data-loss handling, accessibility.
 | 152 | FX4.2 | apps/web/src/lib/cards/enrich.ts | save_subagent enricher does not read the draft's saved steps | List the draft steps (no, title, by) once FX5.4 stores them | medium (resolved at integration: save_subagent uses `saveSubagentFacts` with the draft steps) |
 | 153 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Step titles are step ids; tokens per step not split out | Join the saved step intent and per-step ai_usage | low |
 | 154 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Named server queries for `table.source` not built; rows are what the producer sent | Whitelist of named queries filling rows | low |
-| 155 | FX4.2 | apps/web/src/lib/cards/enrich.ts | result, field_review and chart are not enriched here | Add their enrichers next to the others | medium (resolved at integration: result and field_review use `resultFacts` / `fieldReviewFacts`; chart still open) |
-| 156 | FX4.4 | apps/web/src/lib/engine/api.ts | startTrainingRun throws EngineNotBuiltError | Engine stream: training loop (FX5.2) creates the run and starts the explorer | high |
-| 157 | FX4.4 | apps/web/src/lib/engine/api.ts | takeOverRun throws EngineNotBuiltError | Send control take_over on the run socket and mark the run | high |
-| 158 | FX4.4 | apps/web/src/lib/engine/api.ts | saveGateInput throws EngineNotBuiltError | Store the input on the run (loop_state) and audit it | high |
-| 159 | FX4.4 | apps/web/src/lib/engine/api.ts | retryRun throws EngineNotBuiltError | New run of the same soldier/goal resuming at fromStep | high |
-| 160 | FX4.4 | apps/web/src/lib/engine/api.ts | focusRunTab throws EngineNotBuiltError | Send focus_tab on the run socket | medium |
-| 161 | FX4.4 | apps/web/src/lib/engine/api.ts | valuesProvided throws EngineNotBuiltError (chat saves the values and shows a text card) | Resume the ASK step of the training / replay loop | high |
+| 155 | FX4.2 | apps/web/src/lib/cards/enrich.ts | result, field_review and chart are not enriched here | Add their enrichers next to the others | low (result and field_review resolved at integration; chart still open) |
 | 162 | FX8.5 | apps/web/src/lib/files-list.ts | Files page: newest 200 of each source, merged in JS, no paging | One union query with keyset paging | low |
 | 163 | FX8.5 | apps/web/src/lib/files-list.ts | Evidence size is not stored, shown as — | Add a size column when evidence is written (FX7.4) | low |
 | 164 | FX4.4 | apps/web/src/lib/guide-text.ts | Guide upload: naive PDF text extraction (no font encodings, ToUnicode maps, object streams) | A PDF text library, or reuse lib/pdf-text.ts | low |
@@ -145,12 +137,20 @@ data-loss handling, accessibility.
 | 174 | FX6.1 | apps/web/src/lib/engine/replay-cards.ts | result `refValue` is null (no ARN read from the receipt page) | Code-read static reference label on the receipt page | medium |
 | 175 | FX7.4 | apps/web/src/lib/engine/replay-cards.ts | result evidence `sizeBytes` is 0 (the evidence table has no size column) | Store the PNG byte count at upload | low |
 | 176 | FX6.1 | apps/web/src/lib/engine/replay-repair.ts | LOGIN / CAPTCHA met at a non-gate step never propose a new version | Propose them when the same gate shows on two runs in a row | low |
-| 177 | FX7.4 | apps/extension/src/background.ts | Evidence flags (screenshot taken, receipt pending/taken) are worker memory; a worker restart can take a second screenshot; the upload route does not yet refuse a second one | Keep the flags in storage.session (the upload route now calls `evidenceSlotFree` and answers 409) | medium |
+| 177 | FX7.4 | apps/extension/src/background.ts | Evidence flags (screenshot taken, receipt pending/taken) are worker memory; a worker restart can take a second screenshot; the upload route does not yet refuse a second one | Keep the flags in storage.session (the upload route now calls `evidenceSlotFree` and answers 409) | medium (the upload route refuses a second one with 409 `evidence_taken`; row 28 merged here) |
 | 178 | FX6.1 | packages/resolver/src/index.ts | A SELECT saved with a static `option` (no value name) cannot be repaired by the AI (act.schema needs `bind` for SELECT) | Add `option` to act.schema / zAct for repair | low |
 | 179 | FX5.8 | apps/web/src/lib/run-view.ts | Engine keys for the run page (draftSkillId, stepsExpected, site, receiptRef, valuesUsed, stepInfo) live in `runs.loop_state` JSON (typed in RunLoopState, zod-checked on read), not in columns | Columns or a run_meta table if they need querying | low |
 | 180 | FX5.8 | apps/web/src/lib/run-view.ts | "extension connected" = the user's latest extension session seen in the last 90 s, not this run's socket | Ask the gateway whether this run's socket is open | medium |
 | 181 | FX6.2 | apps/web/src/lib/run-view.ts | Each poll of a replay run re-loads and re-verifies the skill (signature check) only to name the steps | Cache step names per skill id in process | low |
-| 182 | FX6.2 | apps/web/src/lib/run-view.ts | Training field review lists `valuesUsed` when the engine writes it, else every session value | Engine writes `valuesUsed` for every training run | medium |
-| 183 | FX6.2 | apps/web/src/lib/run-controls.ts | Retry and run again start a new run in the same session (no resume from the failed step) | `retryRun` in engine/api.ts resumes at fromStep | medium |
-| 184 | FX6.2 | apps/web/src/lib/run-controls.ts | While engine/api.ts throws EngineNotBuiltError: take over = pause + audit row, retry = new run in the same session | Remove the fallbacks when the training branch fills engine/api.ts | high |
 | 185 | FX6.1 | apps/web/src/app/(app)/sessions/[id]/SessionParts.tsx | `?value=session.x` marks the row with an inline outline (no design token) | A highlight token in the design CSS | low |
+| 186 | FX5.1 | apps/web/src/lib/engine/explorer.ts | Run token cap read loosely from `users.settings.runTokenCap` (no UserSettings key, no Settings field); default 120,000 | Add it to UserSettings and the Settings page | medium |
+| 187 | FX5.1 | apps/web/src/lib/engine/explore-schema.ts | zod mirrors of explore-act / tidy schemas kept in the engine, not in @orchesh/shared | Move them to packages/shared/src/schemas.ts beside zAct | low |
+| 188 | FX5.4 | apps/web/src/lib/engine/step-saver.ts | An element with no label is saved with a positional label ("button 3") | Keep a stable neighbour fingerprint (nearby static text, form position) | high |
+| 189 | FX5.2 | apps/web/src/lib/engine/training.ts | A lost `do` reply (45 s) re-syncs by closing the socket with 4001; the extension reconnects and the AI looks at the page again | Echo a do id in result frames | medium |
+| 190 | FX5.6 | apps/web/src/lib/engine/finish.ts | With no officer at all, the draft soldier goes under a new placeholder officer named after the task | A draft placement with no officer row until save and sign | low |
+| 191 | FX5.5 / FX5.7 | apps/web/src/app/api/extension/runs/[runId]/binds/route.ts | Binds use the work session's salt, not a fresh salt per run | Per-run salt with hashes taken in the extension from a server-sent HMAC key | medium |
+| 192 | FX7.1 | apps/web/src/lib/engine/api.ts | Take over from the app = pause + `held` on the server; there is no server -> extension take_over frame (the side panel keeps its own state) | A server -> extension `control` frame | medium |
+| 193 | FX6.2 | apps/web/src/lib/engine/api.ts | `retryRun` ignores `fromStep`: a retry of a finished run starts the task from the beginning (a paused run is resumed in place) | Replay resumes at fromStep via confirmed_step_id | medium |
+| 194 | integration | apps/web/src/lib/start-url.ts | A soldier's start page is read from the training run of any of its versions, not from the signed recipe (recipe.schema.json is strict and has no start_url) | A `start_url` field in recipe.json, covered by the content hash and the signature | medium |
+| 195 | integration | apps/web/src/lib/engine/explorer.ts | Page text equal to a session value is dropped before the AI table, by exact text hash only; a value inside a longer label still shows | Token n-gram hashes of session values matched against label n-grams | medium |
+| 196 | B5.4 | apps/extension/src/background.ts | (row 22 re-pointed) The run tab is the last-used allowlisted tab, kept in memory, re-picked after a worker restart | The app names the tab with the run, or the side panel pins it | medium |

@@ -89,12 +89,14 @@ After every rebuild, reload the extension on its card and pair it again. More (p
 ## First training test (normal site)
 
 1. In the command deck (chat) type an order for a site you allowed, for example `order on myntra a pant`.
-2. No soldier exists, so a teach card appears. Click **start training**. (A new site first shows a rule card: confirm it.)
-3. The AI works in your tab. Each step that works shows "done, saved".
-4. When it needs a value it does not have, a card asks you; the value is saved to the session.
+2. No soldier exists, so a teach card appears. Click **start training**. The start page comes from the card, from a URL in the order, or from a confirmed site the order names (`myntra` -> `https://www.myntra.com/`); the extension opens it in a new tab. (A new site first shows a rule card: confirm it, then press **start training** again.)
+3. The AI works in your tab. Each step that works shows "done, saved" on the run page (`/runs/<id>`) and in the side panel.
+4. When it needs a value it does not have (for example the search text "pant"), a card in the chat asks you; the value is saved to the session under the name the AI gave, and the run goes on by itself. The AI only ever sees the name.
 5. At a gate (login, OTP, captcha, payment, submit) the AI stops. You act, then Continue. If it is stuck 3 times, do one step yourself; it is saved and the AI goes on.
 6. At the end a save card shows the placement. Click **save and sign**. The soldier is listed under its officer.
 7. Give the same order again. It replays the saved steps.
+
+Other buttons on the teach card: **upload a guide** (text hints for the AI) and **i will show you** (a `demo` run: you do the task, the extension records it, the recording becomes a draft soldier with the same save card). A training run stops at 60 steps or at its token cap (`users.settings.runTokenCap`, default 120,000; no field in the app yet).
 
 ## Government portals: `ORCHESH_GOV_AUTOMATION`
 
@@ -141,7 +143,8 @@ Root scripts: `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm db:
 
 | You see | Try |
 |---|---|
-| Extension says "no tab" | The site is not allowed or no tab of it is open. Allow the site in the side panel, open it in a tab, start again. |
+| Extension says "no tab" | The site is not allowed or no tab of it is open. Allow the site in the side panel, open it in a tab, start again. Training and replays with a known start page open the tab themselves. |
+| Extension says "not granted" | Click Allow for the site in the side panel (Allowed sites), then press start (or **try again** on the card) again. |
 | Extension says "not paired" | Pair again (Settings, Extension devices, Pair a device). Always needed after a rebuild or reload. Check `EXTENSION_ORIGIN` matches the ID, then restart `pnpm dev`. |
 | The AI does nothing, or an error card | Read the server log of `pnpm dev`: one line per failed AI call (purpose, model, status, error type). Check the API key in Settings and `MODEL_SMALL` / `MODEL_LARGE`. |
 | "Token limit" message | The monthly limit is used up. Raise it in Settings (usage) or wait for the new month. |

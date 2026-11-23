@@ -242,6 +242,7 @@ function vetAct(act: Act, step: RecipeStep, s: Snapshot, binds: ReadonlySet<stri
   if (gate) return { ok: false, failure: "gate", detail: `"${el?.label ?? el?.role}" is a ${gate} gate control`, gate };
   if (isFieldOp(act.op) && el && el.role !== step.target?.role)
     return { ok: false, failure: "no_match", detail: `"${el.label ?? el.role}" is a ${el.role}, the step needs a ${step.target?.role}` };
+  // shortcut: a SELECT saved with a static `option` (no value name) cannot be repaired by the AI (act.schema needs `bind` for SELECT) — upgrade: add `option` to act.schema / zAct for repair
   // v3 saved step: a SELECT of a static option label (`option`, recorded from the page, never a value) has no bind.
   const optionSelect = act.op === zActOp.enum.SELECT && step.value === undefined && step.option !== undefined && act.bind === undefined;
   if ((act.op === zActOp.enum.TYPE || act.op === zActOp.enum.SELECT) && !optionSelect && (act.bind !== step.value || !binds.has(act.bind ?? "")))
