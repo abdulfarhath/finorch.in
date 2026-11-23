@@ -652,6 +652,7 @@ async function renderAll(changes?: Record<string, chrome.storage.StorageChange>)
   if (!changes) return void render();
   if (!changes.device) return;
   if (!s.device && changes.device.oldValue !== undefined) say("dim", "Not paired. Orchesh cannot run in this browser until you pair it again.", deviceStatus);
+  else if (s.device) deviceStatus.replaceChildren(); // paired again (automatic pairing): drop the old "not paired" line
   void render();
 }
 

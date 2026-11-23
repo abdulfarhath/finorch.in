@@ -73,6 +73,21 @@ export function verifyQuote(order: string, quote: string | null): string | null 
   return v;
 }
 
+/**
+ * The quote without the field name in front of it: "Legal Name Fakecorp Testing" for "Legal Name of the Business"
+ * -> "Fakecorp Testing". Only when at least the first two words of the label lead the quote and something follows.
+ */
+export function withoutLabel(quote: string | null, label: string): string | null {
+  if (!quote) return quote;
+  const lw = label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const parts = quote.split(/\s+/);
+  let k = 0;
+  while (k < parts.length - 1 && k < lw.length && parts[k]!.toLowerCase().replace(/[^a-z0-9]/g, "") === lw[k]) k++;
+  if (k < 2) return quote;
+  const rest = parts.slice(k).join(" ").replace(/^[:=\-–]\s*/, "").trim();
+  return rest || quote;
+}
+
 export type OrderFilled = { name: string; label: string; quote: string };
 
 /**
@@ -119,7 +134,7 @@ export async function fillFromOrder(
     const it = want.get(a.name);
     if (!it) continue;
     want.delete(a.name); // one answer per name
-    const quote = verifyQuote(text, a.quote);
+    const quote = withoutLabel(verifyQuote(text, a.quote), it.label);
     if (!quote) continue;
     const c = checkValue(it.name, quote);
     if ("error" in c) continue;

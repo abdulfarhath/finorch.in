@@ -25,6 +25,8 @@ const strip = (t: string) => clean(t.replace(/[*:]+\s*$/, ""));
  * Label variants of an element (1–3): its own label (and the label without a trailing `*` / `:`), else the nearest
  * heading or static text before it (a field without its own label), else role + position.
  */
+const POSITIONAL = new Set(["link", "button", "tab"]);
+
 export function labelsOf(snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "role" | "label"> | undefined, given: string[] = []): string[] {
   const out: string[] = [];
   const add = (t: string | undefined) => {
@@ -33,7 +35,9 @@ export function labelsOf(snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "ro
   };
   for (const g of given) { add(g); add(strip(g)); }
   if (el?.label) { add(el.label); add(strip(el.label)); }
-  if (!out.length && snap && el) {
+  // A link / button / tab with no label of its own: the heading before it is shared by every sibling ("Dashboard" for
+  // each link of a list), so replay found no match or several. Those get the positional label (the resolver's last rule).
+  if (!out.length && snap && el && !POSITIONAL.has(el.role)) {
     const i = snap.els.findIndex((e) => e.id === el.id);
     for (let j = i - 1; j >= 0 && j >= i - 4; j--) {
       const e = snap.els[j]!;

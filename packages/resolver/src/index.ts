@@ -133,9 +133,16 @@ export function ruleMatch(step: RecipeStep, s: Snapshot): RuleMatch {
   if (fuzzy) return { el: fuzzy, match: "fuzzy" };
 
   const near = best(cands, (e) => score(nearText(s, indexOf(s, e))));
-  if (near === "ambiguous") return { failure: "ambiguous" };
-  if (near) return { el: near, match: "near" };
-  return { failure: "no_match" };
+  if (near && near !== "ambiguous") return { el: near, match: "near" };
+  // Positional label ("link 2": an element saved with no label of its own, step-saver labelsOf): the n-th element of
+  // that role on the page, counted the same way (secret ones included).
+  // shortcut: position only — upgrade: a stable neighbour fingerprint (SHORTCUTS 188)
+  for (const l of step.target.label) {
+    const m = new RegExp(`^${step.target.role} (\\d+)$`).exec(l.trim());
+    const el = m ? s.els.filter((e) => e.role === step.target!.role)[Number(m[1]) - 1] : undefined;
+    if (el && !el.secret) return { el, match: "near" };
+  }
+  return near === "ambiguous" ? { failure: "ambiguous" } : { failure: "no_match" };
 }
 
 // ── expect checker (R5: code checks, the model never grades itself) ────────
