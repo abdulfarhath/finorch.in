@@ -58,13 +58,14 @@ export interface SessionRow { id: string; title: string; files: number; values: 
 export async function listSessions(tx: Tx, limit = 200): Promise<SessionRow[]> {
   const rows = await tx.select({
     id: workSessions.id, title: workSessions.title, createdAt: workSessions.createdAt, updatedAt: workSessions.updatedAt,
-    files: sql<number>`(select count(*)::int from ${sessionFiles} where ${sessionFiles.sessionId} = ${workSessions.id})`,
-    values: sql<number>`(select count(*)::int from ${sessionValues} where ${sessionValues.sessionId} = ${workSessions.id} and ${sessionValues.textHash} <> ${ASKED_HASH})`,
-    runs: sql<number>`(select count(*)::int from ${runs} where ${runs.sessionId} = ${workSessions.id})`,
-    lastUsed: sql<Date>`extract(epoch from greatest(${workSessions.updatedAt},
-      coalesce((select max(${sessionValues.updatedAt}) from ${sessionValues} where ${sessionValues.sessionId} = ${workSessions.id}), ${workSessions.createdAt}),
-      coalesce((select max(${sessionFiles.updatedAt}) from ${sessionFiles} where ${sessionFiles.sessionId} = ${workSessions.id}), ${workSessions.createdAt}),
-      coalesce((select max(${runs.updatedAt}) from ${runs} where ${runs.sessionId} = ${workSessions.id}), ${workSessions.createdAt}))) * 1000`
+    // One-table select: drizzle prints its columns unqualified, so each subquery uses an alias and names the outer table.
+    files: sql<number>`(select count(*)::int from ${sessionFiles} f where f.session_id = ${workSessions}.id)`,
+    values: sql<number>`(select count(*)::int from ${sessionValues} v where v.session_id = ${workSessions}.id and v.text_hash <> ${ASKED_HASH})`,
+    runs: sql<number>`(select count(*)::int from ${runs} r where r.session_id = ${workSessions}.id)`,
+    lastUsed: sql<Date>`extract(epoch from greatest(${workSessions}.updated_at,
+      coalesce((select max(v.updated_at) from ${sessionValues} v where v.session_id = ${workSessions}.id), ${workSessions}.created_at),
+      coalesce((select max(f.updated_at) from ${sessionFiles} f where f.session_id = ${workSessions}.id), ${workSessions}.created_at),
+      coalesce((select max(r.updated_at) from ${runs} r where r.session_id = ${workSessions}.id), ${workSessions}.created_at))) * 1000`
       .mapWith((v) => new Date(Number(v))),
   }).from(workSessions).orderBy(desc(workSessions.updatedAt)).limit(limit);
   return rows.map((r) => ({ id: r.id, title: r.title, files: r.files, values: r.values, runs: r.runs, lastUsed: r.lastUsed, createdAt: r.createdAt }))

@@ -62,8 +62,8 @@ export function RunsTable({ rows, caption, hideSoldier = false }: { rows: RunRow
                     <Link className="link" href={`/runs/${r.id}`}>{T.runLabel(n)}</Link>
                   </span>
                 </th>
-                {!hideSoldier && <td>{soldierTitle(r)}</td>}
-                <td className="readout">{r.sessionTitle.toLowerCase()}</td>
+                {!hideSoldier && <td className="clip" title={soldierTitle(r)}>{soldierTitle(r)}</td>}
+                <td className="readout clip" title={r.sessionTitle}>{r.sessionTitle.toLowerCase()}</td>
                 <td className={TONE[state]}>{runStateWord(r)}</td>
                 <td className="readout">{T.mode[r.mode]}</td>
                 <td className="num readout">{r.stepsDone}</td>

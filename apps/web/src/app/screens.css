@@ -1,6 +1,8 @@
 /* Orchesh screens: additions to the Hallmark (Lumen) home stylesheet. Uses its variables only. */
 .app.two{grid-template-columns:var(--side) minmax(0,1fr)}
 .side .btn{align-self:stretch}
+.side .user .btn{align-self:center;flex:none}
+.tablebox .clip{max-width:14rem;overflow:hidden;text-overflow:ellipsis}
 .tablebox{max-width:100%;overflow-x:auto}
 .tablebox table{width:100%;border-collapse:collapse;font-size:var(--text-sm)}
 .tablebox th,.tablebox td{height:40px;padding:0 var(--space-md);text-align:left;white-space:nowrap}

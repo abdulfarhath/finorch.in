@@ -100,7 +100,8 @@ export function initialsOf(name: string): string {
 export async function loadOfficers(tx: Tx): Promise<ShellOfficer[]> {
   const rows = await tx.select({
     id: agents.id, name: agents.name, slug: agents.slug,
-    soldiers: sql<number>`(select count(*)::int from ${subagents} where ${subagents.agentId} = ${agents.id})`,
+    // One-table select: drizzle prints its columns unqualified, so the subquery names its own alias and the outer table.
+    soldiers: sql<number>`(select count(*)::int from ${subagents} s where s.agent_id = ${agents}.id)`,
   }).from(agents).orderBy(asc(agents.createdAt));
 
   const busy = await tx.select({ agentId: subagents.agentId, status: runs.status })
