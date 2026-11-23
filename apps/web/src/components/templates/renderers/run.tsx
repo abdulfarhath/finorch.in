@@ -410,7 +410,7 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
 export function ErrorTemplate({ data, onAction }: RendererProps<ErrorData>) {
   const f = data.facts;
   const where = f?.runLabel
-    ? `${f.runLabel} ${f.stopped ? "stopped" : "failed"}${f.stepNo ? ` at step ${f.stepNo}` : ""}${f.stepTitle ? `, ${f.stepTitle}` : ""}`
+    ? `${f.runLabel} ${f.paused ? "paused" : f.stopped ? "stopped" : "failed"}${f.stepNo ? ` at step ${f.stepNo}` : ""}${f.stepTitle ? `, ${f.stepTitle}` : ""}`
     : "failed";
   const runId = data.runId;
   return (
@@ -422,7 +422,8 @@ export function ErrorTemplate({ data, onAction }: RendererProps<ErrorData>) {
         <>
           {data.code === "KEY_FAILED" && <Btn primary onClick={() => onAction({ type: "open_settings", page: "keys" })}>fix key</Btn>}
           {data.code === "RULE_STOP" && <Btn onClick={() => onAction({ type: "open_settings", page: "rules" })}>open site rules</Btn>}
-          {runId && data.canRetry && (
+          {runId && f?.paused && <Btn primary onClick={() => onAction({ type: "open_run", runId })}>open run to resume</Btn>}
+          {runId && data.canRetry && !f?.paused && (
             <Btn primary={data.code !== "KEY_FAILED"} onClick={() => onAction({ type: "run_retry", runId, fromStep: f?.stepNo ?? undefined })}>
               try again
             </Btn>
@@ -432,7 +433,9 @@ export function ErrorTemplate({ data, onAction }: RendererProps<ErrorData>) {
         </>
       }
     >
-      <StateWord icon={CircleX} word={`${TERMS.stateLabel.blocked}, ${data.code.toLowerCase().replaceAll("_", " ")}`} tone="err" />
+      {f?.paused
+        ? <StateWord icon={CircleX} word={`paused${data.code === "UNKNOWN" ? "" : `, ${data.code.toLowerCase().replaceAll("_", " ")}`}`} tone="wait" />
+        : <StateWord icon={CircleX} word={`${TERMS.stateLabel.blocked}, ${data.code.toLowerCase().replaceAll("_", " ")}`} tone="err" />}
       <p>{data.message}</p>
       {f && (
         <span className="readout">
@@ -476,8 +479,13 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
   const [tried, setTried] = useState(false);
   const base = useId();
 
+  // Site / option buttons: a card whose first item is a choice of at most 4 and whose other items are text ("another
+  // site"). Each button answers at once; the form below answers with the typed text only.
+  const first = data.items[0];
+  const pick = first?.type === "choice" && (first.choices?.length ?? 0) <= 4 && data.items.length <= 2 && data.items.slice(1).every((i) => i.type === "text") ? first : null;
+  const formItems = pick ? data.items.slice(1) : data.items;
   const errors: Record<string, string | null> = {};
-  for (const it of data.items) {
+  for (const it of formItems) {
     errors[it.key] =
       it.type === "file" ? (files[it.key] ? null : "Choose a file.")
       : it.type === "choice" || it.type === "date" ? ((values[it.key] ?? "") ? null : "Choose a value.")
@@ -489,12 +497,12 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
     e.preventDefault();
     setTried(true);
     if (!valid) return;
-    const fileKeys = data.items.filter((i) => i.type === "file").map((i) => i.key);
+    const fileKeys = formItems.filter((i) => i.type === "file").map((i) => i.key);
     onAction(
       {
         type: "missing_data_submit",
         runId: data.runId,
-        values: data.items
+        values: formItems
           .filter((i) => i.type !== "file")
           .map((i) => {
             const v = (values[i.key] ?? "").trim();
@@ -509,11 +517,24 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
   const count = data.items.length;
   return (
     <Shell
-      title={`I need ${count} ${count === 1 ? "value" : "values"} for this ${TERMS.session}${data.facts?.runLabel ? ` (${data.facts.runLabel})` : ""}`}
+      title={pick ? pick.label : `I need ${count} ${count === 1 ? "value" : "values"} for this ${TERMS.session}${data.facts?.runLabel ? ` (${data.facts.runLabel})` : ""}`}
     >
+      {pick && (
+        <fieldset className="tpl-form">
+          <legend className="tpl-sr-only">{pick.label}</legend>
+          <div className="btns">
+            {(pick.choices ?? []).map((c, i) => (
+              <Btn key={c} primary={i === 0} onClick={() => onAction({ type: "missing_data_submit", runId: data.runId, values: [{ key: pick.key, value: c }], fileKeys: [] })}>
+                {c}
+              </Btn>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {formItems.length > 0 && (
       <form noValidate onSubmit={submit} className="tpl-form">
         <div className="formrow">
-          {data.items.map((it, i) => {
+          {formItems.map((it, i) => {
             const id = `${base}-${i}`;
             const errId = `${id}-err`;
             const err = tried ? errors[it.key] : null;
@@ -574,18 +595,19 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
             );
           })}
         </div>
-        <p className="note">Saved in this {TERMS.session} only. The AI sees the field names, never the values.</p>
+        {!pick && <p className="note">Saved in this {TERMS.session} only. The AI sees the field names, never the values.</p>}
         {tried && !valid && (
           <p className="errline" role="alert">
             Some values need a fix.
           </p>
         )}
         <div className="btns">
-          <Btn primary type="submit">
-            save and continue
+          <Btn primary={!pick} type="submit">
+            {pick ? "use this site" : "save and continue"}
           </Btn>
         </div>
       </form>
+      )}
     </Shell>
   );
 }

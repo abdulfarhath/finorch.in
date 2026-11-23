@@ -215,6 +215,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
       at: new Date().toISOString(),
       retryCount: 0,
       stopped: r ? r.status === "stopped" || r.status === "failed" : false,
+      paused: r?.status === "paused",
     };
   },
 

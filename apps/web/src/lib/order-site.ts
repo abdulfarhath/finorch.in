@@ -2,8 +2,9 @@
  * "Which site is this order about?" for a training start whose order has no URL and names no site that already has
  * a confirmed rule ("send email on gmail" -> https://mail.google.com/).
  *
- * ONE small-model call (`prompts/system/order-site.md`, purpose `route`, code-built forced tool, one ai_usage row).
- * Input: the order text only (PII-scanned when it entered the chat). Output: `{url, site_name}` or nulls.
+ * ONE small-model call (`prompts/system/order-site.md` v2, purpose `route`, code-built forced tool, one ai_usage
+ * row). Input: the order text (PII-scanned when it entered the chat) and the user's allowed hosts (host names only).
+ * Output: up to 3 candidates `{name, url, why, confidence}`; code checks each URL and decides (`sureSite`).
  * The URL is only a PROPOSAL: code checks it here (https, a plain public host name: no IP, no port, no user info,
  * not the app, length cap) and the caller then runs the normal site check, so nothing is opened before the user
  * confirmed an allow rule for the host (chat startTraining holds the start; engine/api.ts checkStart re-checks).
@@ -18,18 +19,37 @@ const URL_MAX = 200;
 
 const tool: CodeTool = {
   name: "order_site",
-  description: "The https start page of the website the order is about, or null when the order names none.",
+  description: "Up to 3 websites where the order can be done, best first; an empty list when none fits.",
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["url", "site_name"],
+    required: ["candidates"],
     properties: {
-      url: { type: ["string", "null"], maxLength: 300 },
-      site_name: { type: ["string", "null"], maxLength: 60 },
+      candidates: {
+        type: "array",
+        maxItems: 3,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["name", "url", "why", "confidence"],
+          properties: {
+            name: { type: "string", maxLength: 60 },
+            url: { type: "string", maxLength: 300 },
+            why: { type: "string", maxLength: 80 },
+            confidence: { type: "string", enum: ["high", "medium", "low"] },
+          },
+        },
+      },
     },
   },
 };
-const zOut = z.object({ url: z.string().max(300).nullable(), site_name: z.string().max(60).nullable() });
+const zOut = z.object({
+  candidates: z.array(z.object({
+    name: z.string().max(60), url: z.string().max(300), why: z.string().max(80), confidence: z.enum(["high", "medium", "low"]),
+  })).max(3),
+});
+
+export type SiteCandidate = { name: string; url: string; host: string; why: string; confidence: "high" | "medium" | "low"; allowed: boolean };
 
 /** The checked start page for a proposed URL, or null: https, plain public host, no port / user info, ≤ 200 chars. */
 export function checkSiteUrl(raw: string | null | undefined): { url: string; host: string } | null {
@@ -44,21 +64,54 @@ export function checkSiteUrl(raw: string | null | undefined): { url: string; hos
   return url.length <= URL_MAX ? { url, host } : { url: `https://${host}/`, host };
 }
 
-/** One call. null = the order names no site (or the answer did not pass the checks, or the AI call failed). */
-export async function resolveOrderSite(
-  tx: Tx, ctx: { userId: string; sessionId?: string; runId?: string; runTokenCap?: number }, order: string,
-): Promise<{ url: string; host: string; siteName: string | null } | null> {
+/**
+ * One call: up to 3 checked candidates for `order` (an invalid URL is dropped, one per host), the hosts in `allowed`
+ * (the user's confirmed allow rules) marked and listed first. [] = none fits, the checks dropped all, or the AI failed.
+ */
+export async function siteCandidates(
+  tx: Tx, ctx: { userId: string; sessionId?: string; runId?: string; runTokenCap?: number }, order: string, allowed: readonly string[],
+): Promise<SiteCandidate[]> {
   const text = order.replace(/\s+/g, " ").trim().slice(0, 500);
-  if (!text) return null;
+  if (!text) return [];
+  const ok = new Set(allowed.map((h) => h.toLowerCase()));
   try {
     const { output } = await call(
-      { purpose: zAiPurpose.enum.route, prompt: "order-site", schema: zOut, tool, vars: { order: text } },
+      { purpose: zAiPurpose.enum.route, prompt: "order-site", schema: zOut, tool, vars: { order: text, allowed: [...ok].slice(0, 40).join(", ") || "(none)" } },
       { tx, userId: ctx.userId, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}), ...(ctx.runId ? { runId: ctx.runId } : {}), ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
     );
-    const ok = checkSiteUrl(output.url);
-    return ok ? { ...ok, siteName: output.site_name?.trim().slice(0, 60) || null } : null;
+    const out: SiteCandidate[] = [];
+    for (const c of output.candidates) {
+      const site = checkSiteUrl(c.url);
+      if (!site || out.some((o) => o.host === site.host)) continue;
+      const bare = site.host.replace(/^www\./, "");
+      out.push({
+        name: c.name.trim().slice(0, 60) || site.host, ...site, why: c.why.trim().slice(0, 60), confidence: c.confidence,
+        allowed: ok.has(site.host) || ok.has(bare) || ok.has(`www.${bare}`),
+      });
+    }
+    return [...out.filter((c) => c.allowed), ...out.filter((c) => !c.allowed)];
   } catch (e) {
-    if (e instanceof AiError) return null; // the ai_usage row stays in the caller's tx
+    if (e instanceof AiError) return []; // the ai_usage row stays in the caller's tx
     throw e;
   }
+}
+
+/**
+ * The one site to open without asking, or null: exactly one candidate; or one `high` and the rest `low`; or exactly
+ * one site the user already allowed that is not a `low` guess.
+ */
+export function sureSite(c: readonly SiteCandidate[]): SiteCandidate | null {
+  if (c.length === 1 && c[0]!.confidence !== "low") return c[0]!;
+  const high = c.filter((x) => x.confidence === "high");
+  if (high.length === 1 && c.every((x) => x === high[0] || x.confidence === "low")) return high[0]!;
+  const mine = c.filter((x) => x.allowed && x.confidence !== "low");
+  return mine.length === 1 ? mine[0]! : null;
+}
+
+/** One call, the sure site only (the engine's "no page yet" flow, D-101). */
+export async function resolveOrderSite(
+  tx: Tx, ctx: { userId: string; sessionId?: string; runId?: string; runTokenCap?: number }, order: string, allowed: readonly string[] = [],
+): Promise<{ url: string; host: string; siteName: string | null } | null> {
+  const sure = sureSite(await siteCandidates(tx, ctx, order, allowed));
+  return sure ? { url: sure.url, host: sure.host, siteName: sure.name } : null;
 }

@@ -253,6 +253,7 @@ export const error = withFacts(
     at: IsoDate,
     retryCount: z.number().int().min(0),
     stopped: z.boolean(), // red edge only when the run stopped
+    paused: z.boolean().optional(), // the run waits (paused), it did not fail: "paused", resume on the run page
   }),
 );
 

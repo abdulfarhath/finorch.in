@@ -79,6 +79,8 @@ interface Live {
   chain: Promise<void>;
   /** The extension has no tab for the run yet (WAIT answered no_page): the explorer starts with OPEN, no snapshot. */
   noPage?: boolean;
+  /** Failed snapshot WAITs before the first snapshot (the start page did not load: down, or the site blocks the browser). */
+  snapFails?: number;
   // shortcut: the extraction guard is per connection, in memory — upgrade: keep the tried names in loop_state.training
   /** Value names already looked for in the order on this connection (one extraction call per ASK batch, F cost guard). */
   orderTried?: Set<string>;
@@ -479,6 +481,21 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
     if (!msg.ok && msg.failure === "no_page" && !l.snap && !l.noPage) {
       l.noPage = true;
       await advance(l);
+      return;
+    }
+    if (!msg.ok && !l.snap && msg.failure !== "no_page") {
+      // The tab has no readable page (an error page, a site that refuses the browser): look again a few times, then
+      // tell the user in plain words instead of waiting in "queued" with no message.
+      l.snapFails = (l.snapFails ?? 0) + 1;
+      if (l.snapFails < 4) {
+        clearTimeout(l.timer);
+        l.timer = setTimeout(() => void enqueue(l, "start page retry", async () => { if (!l.snap) askSnapshot(l); }), 3000);
+        return;
+      }
+      l.snapFails = 0;
+      const cur = await current(l);
+      const host = (cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null) ?? "the site";
+      return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press resume.`, "UNKNOWN");
     }
     return;
   }
@@ -880,7 +897,7 @@ async function enterAway(l: Live, rawHost: string | undefined) {
   }
   // Only from the plain loop or a gate the user just closed (sign in with Google from a login page).
   if (!(cur.tr.phase === "explore" || (cur.tr.phase === "gate" && !cur.openGate))) return;
-  const site = cur.ls.site ?? cur.tr.domains[0] ?? "the allowed site";
+  const site = cur.ls.site ?? cur.tr.domains[0] ?? (cur.tr.startUrl ? openHost(cur.tr.startUrl) : undefined) ?? "the allowed site";
   const kind = cur.tr.gate ? undefined : awayKind(host, l.snap);
   const where = host || "another site";
   await db(l, async (t) => {

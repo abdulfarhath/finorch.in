@@ -537,6 +537,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 async function pickTab(prefer: number | undefined): Promise<number | undefined> {
   const hosts = await loadAllowlist();
   if (hosts.length === 0) return undefined;
+  // The run's own tab while it still loads (a new tab's URL is empty until it commits; tabs.query by URL misses it):
+  // keep it. Falling back to "the allowed tab used last" here moved a new run onto another site's tab.
+  const own = prefer === undefined ? null : await chrome.tabs.get(prefer).catch(() => null);
+  if (own && isAllowedUrl(own.pendingUrl ?? own.url, hosts)) return prefer;
   const tabs = (await chrome.tabs.query({ url: hosts.map(originPattern) })).filter(
     (t) => t.id !== undefined && isAllowedUrl(t.url, hosts),
   );

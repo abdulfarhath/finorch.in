@@ -14,7 +14,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  agents, and, closeGate, createRun, eq, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
+  agents, and, closeGate, createRun, eq, isNotNull, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
   subagents, transition, type Tx,
 } from "@orchesh/db";
 import { labelOfName, isSessionValueName, zRunMode, zRunStatus } from "@orchesh/shared";
@@ -25,7 +25,7 @@ import { nextOfficerPalette, officerPalette } from "@/lib/cards/enrich";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
 import { siteRuleDecided } from "@/lib/engine/training";
-import { checkSiteUrl, resolveOrderSite } from "@/lib/order-site";
+import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { fillFromOrder } from "@/lib/order-values";
 import { GUIDE_MAX_BYTES, GUIDE_MAX_CHARS, guideFileText } from "@/lib/guide-text";
@@ -100,8 +100,8 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
     // A run of this chat waits for a value: the reply is that value (lib/chat-answer.ts), not an order. It is not
     // PII-scanned: it goes to the session vault only, never to an AI call. "/…", "order …", "new order …" = an order.
     if (!looksLikeOrder(raw)) {
-      // D-100: the chat asked "Which website is this for?": a reply with an address answers it.
-      const site = await answerSiteQuestion(tx, user, chatId, raw);
+      // A training start waits for its site (the "where should I do this?" card): the reply answers it, never a new order.
+      const site = await answerSite(tx, user, chatId, raw);
       if (site) return { chatId, checking: [] as string[], site };
       const w = await waitingAsk(tx, chatId);
       if (w) {
@@ -109,6 +109,7 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
         return { chatId, checking: [] as string[], answer: { userId: user.id, runId: w.runId, ...r } };
       }
     }
+    siteAsks.delete(askKey(user.id, chatId)); // a new order closes an open site question of this chat
     const text = orderText(raw);
     const pii = scanPii([text]).length > 0;
     await appendCard(tx, user.id, "user", textCard(pii ? "(Order not kept: it looked like personal data.)" : text), { chatId });
@@ -244,26 +245,102 @@ async function resumeHeldStart(tx: Tx, user: { id: string }, chatId: string, hos
   return startTraining(tx, user, chatId, held.input);
 }
 
-/** D-100: key of a start held for the answer to "Which website is this for?" (no host known yet). */
-const SITE_QUESTION = "?site";
-/** missing_data item key of that question (not a session value: it is never stored, only checked as an address). */
+/** missing_data item keys of the site question (not session values: never stored, only checked as a site). */
+const SITE_PICK = "site_pick";
 const SITE_KEY = "site_address";
 
 /**
- * The reply to "Which website is this for?": an address (link or bare name) in the reply starts the held training
- * through the same site check (new site -> rule_confirm first). null when nothing is held for this chat or the reply
- * names no site (then it is handled as usual).
+ * A training start that waits for its site (no host known yet), per user + chat, in server memory with the order text
+ * so far (follow-up replies are added to it), the options shown and how many replies named no site.
  */
-async function answerSiteQuestion(tx: Tx, user: { id: string }, chatId: string, reply: string): Promise<ChatResult | null> {
-  const key = pendingKey(user.id, SITE_QUESTION);
-  const held = pendingStarts.get(key);
-  if (!held || held.chatId !== chatId || held.at + PENDING_MS < Date.now()) return null;
-  const host = extractHosts(reply)[0];
-  const site = host ? checkSiteUrl(/^https:\/\//i.test(reply.trim()) && URL.canParse(reply.trim()) ? reply.trim() : `https://${host}/`) : null;
-  if (!site) return null;
-  pendingStarts.delete(key);
-  await appendCard(tx, user.id, "user", textCard(site.host), { chatId });
-  return startTraining(tx, user, chatId, { ...held.input, startUrl: site.url });
+// shortcut: the site question lives in server memory per user + chat (lost on restart) — upgrade: keep it in the chat thread's state (SHORTCUTS 207)
+type SiteAsk = { input: TrainInput; at: number; options: SiteCandidate[]; misses: number };
+const gs = globalThis as unknown as { orcheshSiteAsks?: Map<string, SiteAsk> };
+const siteAsks = (gs.orcheshSiteAsks ??= new Map());
+const askKey = (userId: string, chatId: string) => `${userId}|${chatId}`;
+const openAsk = (userId: string, chatId: string): SiteAsk | null => {
+  const a = siteAsks.get(askKey(userId, chatId));
+  return a && a.at + PENDING_MS >= Date.now() ? a : null;
+};
+const optionLabel = (c: SiteCandidate) => `${c.name} — ${c.host}${c.allowed ? " (allowed)" : ""}`.slice(0, 80);
+const ORDINAL: Record<string, number> = { "1": 0, first: 0, one: 0, "2": 1, second: 1, two: 1, "3": 2, third: 2, three: 2 };
+
+/** Hosts of the user's confirmed allow rules (context for the site resolver; host names only). */
+async function allowedHosts(tx: Tx): Promise<string[]> {
+  const rows = await tx.selectDistinct({ domain: rules.domain }).from(rules).where(and(eq(rules.verdict, "allow"), isNotNull(rules.approvedAt)));
+  return rows.map((r) => r.domain.toLowerCase()).filter((d) => d !== "localhost" && !isGovHost(d)).slice(0, 40);
+}
+
+/**
+ * Where should this training run? One resolver call (order text so far + the reply, the user's allowed hosts):
+ * one sure site -> "Opening <name> (<host>)" and the normal start (site check, rule card for a new site, held start);
+ * else ONE card with up to 3 site buttons (allowed ones first) and an "another site" field. A follow-up that names no
+ * site is added to the order and the card is not repeated.
+ */
+async function pickSite(tx: Tx, user: { id: string }, chatId: string, t: TrainInput, reply?: string): Promise<ChatResult> {
+  const key = askKey(user.id, chatId);
+  const before = openAsk(user.id, chatId);
+  const input = reply ? { ...t, taskText: `${t.taskText} — ${reply}`.slice(0, 500) } : t;
+  const cands = await siteCandidates(tx, { userId: user.id }, input.taskText, await allowedHosts(tx));
+  const sure = sureSite(cands);
+  if (sure) {
+    siteAsks.delete(key);
+    await appendCard(tx, user.id, "assistant", textCard(`Opening ${sure.name} (${sure.host}) for this order.`), { chatId });
+    return startTraining(tx, user, chatId, { ...input, startUrl: sure.url });
+  }
+  const misses = (before?.misses ?? 0) + (cands.length ? 0 : 1);
+  const same = !!before && cands.length > 0 && cands.length === before.options.length && cands.every((c, i) => c.host === before.options[i]?.host);
+  const options = cands.length ? cands : (before?.options ?? []);
+  siteAsks.set(key, { input, at: Date.now(), options, misses });
+  if (reply && (same || !cands.length)) {
+    const msg = !cands.length && misses >= 2
+      ? "I could not find that site. Paste its web address (for example https://mail.google.com)."
+      : options.length ? "Pick one of the sites on the card above, or type another site's name." : "Type the site's name (for example gmail) or paste its address.";
+    await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
+    return { status: msg };
+  }
+  const items: MissingDataData["items"] = options.length
+    ? [
+      { key: SITE_PICK, label: "Where should I do this?", type: "choice", choices: options.map(optionLabel) },
+      { key: SITE_KEY, label: "Another site: type its name or paste its address", type: "text" },
+    ]
+    : [{ key: SITE_KEY, label: "Which website is this for? Type its name or paste its address.", type: "text" }];
+  await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { items } }, { chatId });
+  return { status: options.length ? "Where should I do this? Pick a site on the card." : "Which website is this for? Type its name or paste its address." };
+}
+
+/**
+ * A reply (order box or the card) while a training start waits for its site. Code first, no AI: an option's name,
+ * host, label or position ("the first one"), or an address in the reply; else the resolver with the order so far.
+ * null when nothing waits in this chat. A reply that looks like personal data is not sent to the AI.
+ */
+async function answerSite(tx: Tx, user: { id: string }, chatId: string, reply: string): Promise<ChatResult | null> {
+  const ask = openAsk(user.id, chatId);
+  if (!ask) return null;
+  const r = reply.trim().slice(0, 300);
+  const low = r.toLowerCase();
+  const word = low.replace(/^(the|use|on|it'?s|its|for|in)\s+/g, "").replace(/\s+(one|site)$/, "").trim();
+  const opt = ask.options.find((o) => optionLabel(o) === r)
+    ?? (ORDINAL[word] !== undefined ? ask.options[ORDINAL[word]!] : undefined)
+    ?? ask.options.find((o) => {
+      const n = o.name.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
+      return low.includes(o.host) || (n.length >= 2 && new RegExp(`\\b${n}\\b`).test(low));
+    });
+  const host = opt ? null : extractHosts(r)[0];
+  const typed = host ? checkSiteUrl(/^https:\/\//i.test(r) && URL.canParse(r) ? r : `https://${host}/`) : null;
+  if (opt || typed) {
+    siteAsks.delete(askKey(user.id, chatId));
+    await appendCard(tx, user.id, "user", textCard(opt ? opt.name : typed!.host), { chatId });
+    return startTraining(tx, user, chatId, { ...ask.input, startUrl: opt ? opt.url : typed!.url });
+  }
+  if (scanPii([r]).length) {
+    await appendCard(tx, user.id, "user", textCard("(Reply not kept: it looked like personal data.)"), { chatId });
+    const msg = "Type the site's name (for example gmail) or paste its address.";
+    await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
+    return { status: msg };
+  }
+  await appendCard(tx, user.id, "user", textCard(r), { chatId });
+  return pickSite(tx, user, chatId, ask.input, r);
 }
 
 /**
@@ -274,20 +351,17 @@ async function answerSiteQuestion(tx: Tx, user: { id: string }, chatId: string, 
 async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: TrainInput): Promise<ChatResult> {
   const demo = t.mode === "demo";
   const named = extractHosts(t.taskText)[0] ?? null;
-  let startUrl = t.startUrl ?? urlInOrder(t.taskText) ?? (named ? `https://${named}/` : await guessStartUrl(tx, t.taskText));
+  const startUrl = t.startUrl ?? urlInOrder(t.taskText) ?? (named ? `https://${named}/` : await guessStartUrl(tx, t.taskText));
   if (!startUrl) {
-    // D-100: the order names a site that has no rule yet ("send email on gmail"): one small-model call proposes its
-    // start page. Only a proposal: the normal site check below runs on it and nothing opens before the user allowed
-    // the site (the held start keeps the URL, so a confirm does not call the AI again).
-    const site = await resolveOrderSite(tx, { userId: user.id }, t.taskText);
-    if (!site) {
-      holdStart(user.id, SITE_QUESTION, chatId, t);
-      const data: MissingDataData = { items: [{ key: SITE_KEY, label: "Which website is this for? Paste the address. I check the site, then training starts.", type: "text" }] };
-      await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data }, { chatId });
-      return { status: "Which website is this for? Paste the address in the card or the chat." };
+    // No address and no allowed site named: rank sites (resolver + the user's allowed sites); open the sure one, else
+    // ONE options card. The same order again while its card is open: no second card.
+    const open = openAsk(user.id, chatId);
+    if (open && open.input.taskText.startsWith(t.taskText)) {
+      const msg = "Pick a site on the card above, or type its name.";
+      await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
+      return { status: msg };
     }
-    startUrl = site.url;
-    t = { ...t, startUrl: site.url };
+    return pickSite(tx, user, chatId, t);
   }
   // The simulator on localhost is always on the allow-list outside production (allowlist route, engine `checkStart`);
   // `cleanHost` refuses localhost, which dropped the start page, so the run began with no tab.
@@ -543,11 +617,11 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       }
 
       case "missing_data_submit": {
-        const siteAnswer = !a.runId ? a.values.find((v) => v.key === SITE_KEY)?.value : undefined;
+        const siteAnswer = !a.runId ? a.values.find((v) => (v.key === SITE_PICK || v.key === SITE_KEY) && v.value.trim())?.value : undefined;
         if (siteAnswer !== undefined) {
-          // D-100: "Which website is this for?" (no run yet): the address goes through the same site check.
-          const r = await inChat((tx, user, c) => answerSiteQuestion(tx, user, c, siteAnswer));
-          return r ? paths(r) : { error: "Paste the website's address, for example https://mail.google.com/." };
+          // The site card (no run yet): a button or a typed name / address, like a reply in the order box.
+          const r = await inChat((tx, user, c) => answerSite(tx, user, c, siteAnswer));
+          return r ? paths(r) : { error: "This question is closed. Give the order again." };
         }
         const r = await inChat(async (tx, user, c) => {
           const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
