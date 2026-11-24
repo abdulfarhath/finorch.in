@@ -81,10 +81,23 @@ export function Chat({
   /** Last attention card already brought into view (undefined = first render). */
   const seen = useRef<string | null | undefined>(undefined);
   const logRef = useRef<HTMLDivElement>(null);
+  /** Count and id of the last message already scrolled to (undefined = first render). */
+  const lastTail = useRef<string | undefined>(undefined);
 
   // Braces: scrollIntoView returns a Promise in new Chrome, and an effect may only return a clean-up function.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    // The 5 s poll gives a new `thread` array each time. Scroll to the end only when a new message arrived,
+    // and only if the reader is already near the end, or the new message is the user's own order.
+    // A reader who scrolled up to read stays where they are.
+    const tail = thread[thread.length - 1];
+    const tailKey = tail ? `${thread.length}:${tail.id}` : "";
+    const firstTail = lastTail.current === undefined;
+    if (lastTail.current !== tailKey) {
+      lastTail.current = tailKey;
+      const end = endRef.current;
+      const nearEnd = !!end && end.getBoundingClientRect().top <= window.innerHeight + 240;
+      if (end && (firstTail || nearEnd || tail?.role === "user")) end.scrollIntoView({ block: "end" });
+    }
     // A missing_data / your_turn card that arrived (poll, refresh, an answer): into view, focus its first control.
     // On the first render only while a run really waits for values (an old card is not re-focused on every visit).
     const last = [...thread].reverse().find((m) => m.role === "assistant" && ATTENTION.has(m.card.t));
