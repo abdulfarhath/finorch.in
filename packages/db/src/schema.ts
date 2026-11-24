@@ -104,15 +104,23 @@ export interface TrainingLoopState {
   };
   /**
    * Loop guard: the last acts that ran (newest last, max 4), as value-blind keys (op, target role + label, value
-   * NAME). `moved` = the act led to another URL path (paging: a repeat is then not a loop).
+   * NAME). `moved` = the act led to another URL path (paging: a repeat is then not a loop); B4: a path that is the
+   * page it came from, or the page before that (a reload, a back-and-forth), is not "moved". `from` = the path it ran on.
    */
-  recent?: { key: string; moved?: boolean }[];
+  recent?: { key: string; moved?: boolean; from?: string }[];
+  /**
+   * B3 progress cap: explorer calls in a row on the same page (`sig`) with the same saved-step count (`saved`). At
+   * MAX_IDLE_CALLS the AI is not called again: a human step with plain words.
+   */
+  idle?: { n: number; sig: string; saved: number };
+  /** B1: the page (sig) on which the full loading wait already ran: the explorer may act on its few controls. */
+  loadedSig?: string;
   /** Loop guard: `acts` count when the explorer was last told "you already did this". */
   repeatWarnedAt?: number;
   /** ASK: value / file names the run waits for. */
   ask?: string[];
   /** Human step open (stuck frame sent). */
-  stuck?: { intent: string; stepId: string; tries: number };
+  stuck?: { intent: string; stepId: string; tries: number; load?: true };
   /** A manual step received; saved when the snapshot after it arrives. */
   manual?: {
     op: "CLICK" | "TYPE" | "SELECT" | "UPLOAD"; role: string; label: string[]; value?: string; option?: string; file?: string;

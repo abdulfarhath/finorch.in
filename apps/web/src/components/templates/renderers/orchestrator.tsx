@@ -173,6 +173,14 @@ export function Teach({ data, onAction }: RendererProps<TeachData>) {
       <dl className="kv">
         <dt>how</dt>
         <dd>I open the site in your browser and do the steps. You do login, OTP, payment and submit. I save every step.</dd>
+        {f?.newSite && (
+          <>
+            <dt>site</dt>
+            <dd>
+              <span className="readout">{f.newSite}</span> new site: you allow it after {TERMS.startTraining}.
+            </dd>
+          </>
+        )}
         {data.startUrl && (
           <>
             <dt>start page</dt>

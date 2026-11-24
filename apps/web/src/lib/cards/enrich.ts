@@ -15,6 +15,7 @@ import { ENUMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
 import type * as S from "@/components/templates/schemas";
 import { isGovHost } from "../gov";
+import { extractHosts } from "../site-check";
 import { fieldReviewFacts, resultFacts, saveSubagentFacts } from "../engine/replay-cards";
 import { loadDraft } from "../save-soldier";
 
@@ -159,12 +160,18 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
     return { agentCount: list.length, closest: null };
   },
 
-  teach: async (tx, d: S.TeachData): Promise<Facts<S.TeachData>> => ({
-    agent: agentFacts(await agentList(tx), d.agentId),
-    siteRule: await siteRule(tx, hostOf(d.startUrl)),
-    replayTokens: REPLAY_TOKENS,
-    uploadTypes: GUIDE_UPLOAD_TYPES,
-  }),
+  teach: async (tx, d: S.TeachData): Promise<Facts<S.TeachData>> => {
+    // A1: the start page's host, else the first site named in the order ("…, web.whatsapp.com").
+    const host = hostOf(d.startUrl) ?? extractHosts(d.taskText)[0] ?? null;
+    const rule = await siteRule(tx, host);
+    return {
+      agent: agentFacts(await agentList(tx), d.agentId),
+      siteRule: rule,
+      newSite: host && !rule ? host : null,
+      replayTokens: REPLAY_TOKENS,
+      uploadTypes: GUIDE_UPLOAD_TYPES,
+    };
+  },
 
   rule_confirm: async (tx, d: S.RuleConfirmData): Promise<Facts<S.RuleConfirmData>> => {
     const rows = await tx.select({ action: rules.action, verdict: rules.verdict, approvedAt: rules.approvedAt, termsHash: rules.termsHash, updatedAt: rules.updatedAt })

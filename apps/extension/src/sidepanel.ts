@@ -312,10 +312,13 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
   }
   if (screen === "stuck" && view?.stuck) {
     const tries = view.stuck.tries ? ` after ${view.stuck.tries} ${view.stuck.tries === 1 ? "try" : "tries"}` : "";
-    stuckTitle.textContent = `I could not do ${view.stuck.intent}${tries}.`;
+    stuckTitle.textContent = view.stuck.load
+      ? "The page did not load. Reload the tab or wait, then press i did it, continue."
+      : `I could not do ${view.stuck.intent}${tries}.`;
     const seen = view.stuck.seen;
     stuckSeen.replaceChildren(
-      seen ? badge("ok", `seen: ${seen.op.toLowerCase()}${seen.label ? `, ${seen.label}` : ""}`) : badge("needs", "waiting for your step"),
+      seen ? badge("ok", `seen: ${seen.op.toLowerCase()}${seen.label ? `, ${seen.label}` : ""}`)
+        : badge("needs", view.stuck.load ? "waiting for the page" : "waiting for your step"),
     );
   }
 
@@ -342,7 +345,8 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
     say("needs", `${TERMS.gate}: ${copy.title}. ${copy.text}`, live);
   } else if (screen === "stuck" && view?.stuck) {
     stuckHeading.focus();
-    say("needs", `I could not do ${view.stuck.intent}. Do this one step yourself. I will save it.`, live);
+    say("needs", view.stuck.load ? "The page did not load. Reload the tab or wait, then press i did it, continue."
+      : `I could not do ${view.stuck.intent}. Do this one step yourself. I will save it.`, live);
   } else if (screen === "taken") {
     takenHeading.focus();
     say("needs", "You have control. The AI is off.", live);

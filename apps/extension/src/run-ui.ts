@@ -21,6 +21,8 @@ export const zRunView = z.strictObject({
       intent: z.string().max(120),
       step_id: z.string().max(64).optional(),
       tries: z.int().min(0).optional(),
+      /** B1: the page did not load; "i did it, continue" needs no recorded step (the AI looks again). */
+      load: z.boolean().optional(),
       /** What the recorder saw: op + the element's label. No value. */
       seen: z.strictObject({ op: z.string().max(10), label: z.string().max(200) }).optional(),
     })

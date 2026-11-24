@@ -41,6 +41,7 @@ import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleConfirmCard, siteCards, suggestedSkillHosts } from "@/lib/site-check";
 import { guessStartUrl, soldierStartUrl, trainingStartUrl } from "@/lib/start-url";
 import type { ExtStart } from "@/lib/tell-extension";
+import { heldStart, holdStart, takeHeldStart } from "@/lib/held-start";
 
 /**
  * `checking`: hosts whose terms check the page now starts with POST /api/site-check (A-88).
@@ -123,7 +124,9 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
     const linked = extractHosts(text);
     const fromSkill = (await suggestedSkillHosts(tx, reply.card)).filter((h) => !linked.includes(h));
     const hosts = [...linked.map((host) => ({ host, linked: true })), ...fromSkill.map((host) => ({ host, linked: false }))];
-    return { chatId, checking: await siteCards(tx, user.id, hosts.slice(0, MAX_HOSTS), chatId) };
+    // A1: a teach card (no soldier yet) shows the new site itself; the ONE rule card comes after "start training".
+    const ask = reply.card.t !== "teach";
+    return { chatId, checking: await siteCards(tx, user.id, hosts.slice(0, MAX_HOSTS), chatId, { ask }) };
   });
 }
 
@@ -199,11 +202,10 @@ type TrainInput = {
 };
 
 /**
- * D-97 (replaces D-56 / D-90): a training start held for a new site's rule confirm, keyed by user + host. The
- * `rule_save` / `confirm_rule` handler of the same chat continues it by itself once the rule is confirmed (not
- * `stop`): the confirm stays the user's decision, only the second "start training" press is gone.
+ * D-97 (replaces D-56 / D-90): a training start held for a new site's rule confirm, keyed by user + host
+ * (lib/held-start.ts). The `rule_save` / `confirm_rule` handler of the same chat continues it by itself once the rule
+ * is confirmed (not `stop`): the confirm stays the user's decision, only the second "start training" press is gone.
  */
-// shortcut: the held start lives in server memory for 30 min (lost on a server restart: the user presses start training again) — upgrade: a pending_start jsonb on chats, written here and cleared on resume
 /** A start page on http(s)://localhost (not the app itself) outside production: the dev simulator. */
 function localStart(url: string): boolean {
   if (process.env.NODE_ENV === "production") return false;
@@ -226,23 +228,11 @@ function urlInOrder(text: string): string | undefined {
 }
 
 const PENDING_MS = 30 * 60_000;
-const gp = globalThis as unknown as { orcheshPendingStart?: Map<string, { chatId: string; input: TrainInput; at: number }> };
-const pendingStarts = (gp.orcheshPendingStart ??= new Map());
-const pendingKey = (userId: string, host: string) => `${userId}|${host.toLowerCase()}`;
-
-function holdStart(userId: string, host: string, chatId: string, input: TrainInput): void {
-  const now = Date.now();
-  for (const [k, v] of pendingStarts) if (v.at + PENDING_MS < now) pendingStarts.delete(k);
-  pendingStarts.set(pendingKey(userId, host), { chatId, input, at: now });
-}
 
 /** After a confirmed rule for `host`: run the start held for it in this chat, once. null = nothing held. */
 async function resumeHeldStart(tx: Tx, user: { id: string }, chatId: string, host: string): Promise<ChatResult | null> {
-  const key = pendingKey(user.id, host);
-  const held = pendingStarts.get(key);
-  if (!held || held.chatId !== chatId || held.at + PENDING_MS < Date.now()) return null;
-  pendingStarts.delete(key); // once: a second confirm does not start a second run
-  return startTraining(tx, user, chatId, held.input);
+  const held = takeHeldStart(user.id, host, chatId); // once: a second confirm does not start a second run
+  return held ? startTraining(tx, user, chatId, held.input as TrainInput) : null;
 }
 
 /** missing_data item keys of the site question (not session values: never stored, only checked as a site). */
@@ -381,15 +371,22 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
         await appendCard(tx, user.id, "assistant", errorCard("RULE_STOP", `The site rule for ${host} is stop. Change it in Settings → Site rules.`), { chatId });
         return { error: `The site rule for ${host} is stop.` };
       }
-      if (rule.kind === "proposal") {
+      if (rule.kind === "proposal" || rule.kind === "none") {
+        // A2: ONE rule card per site and chat. A second "start training" while its card is open posts no new card.
+        const open = heldStart(user.id, host, chatId) !== null;
         holdStart(user.id, host, chatId, t);
-        await appendCard(tx, user.id, "assistant", textCard(`Orchesh wants to work on ${host} for this order. Choose on the ${host} card below; after you allow it, ${demo ? "the recording" : "training"} opens ${host} and starts by itself.`), { chatId });
-        await appendCard(tx, user.id, "assistant", ruleConfirmCard(rule.row), { chatId });
-        return { status: `Choose a rule for ${host}. ${demo ? "The recording" : "Training"} then starts by itself.` };
-      }
-      if (rule.kind === "none") {
-        holdStart(user.id, host, chatId, t);
-        await appendCard(tx, user.id, "assistant", textCard(`Orchesh wants to work on ${host} for this order. I am reading its terms now; then choose allow, you do it, or stop on the ${host} card. After you allow it, ${demo ? "the recording" : "training"} opens ${host} and starts by itself.`), { chatId });
+        if (open) {
+          const msg = `${host} is a new site. Choose on its card above; after allow, ${demo ? "the recording" : "training"} starts.`;
+          await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
+          return { status: msg };
+        }
+        const what = demo ? "the recording" : "training";
+        if (rule.kind === "proposal") {
+          await appendCard(tx, user.id, "assistant", textCard(`${host} is a new site. Choose on the card below; after allow, ${what} opens ${host}.`), { chatId });
+          await appendCard(tx, user.id, "assistant", ruleConfirmCard(rule.row, undefined, true), { chatId });
+          return { status: `Choose a rule for ${host}. ${demo ? "The recording" : "Training"} then starts by itself.` };
+        }
+        await appendCard(tx, user.id, "assistant", textCard(`${host} is a new site. I am reading its terms; then choose on the ${host} card. After allow, ${what} opens ${host}.`), { chatId });
         return { status: `Reading the terms of ${host}.`, checking: [host] };
       }
     }
@@ -419,6 +416,16 @@ async function confirmFieldReview(tx: Tx, user: { id: string }, runId: string) {
   await auditAs(tx, who(user), "run.review.approve", runId, `${review.summary.filled}/${review.summary.total} filled`);
   return controlRun(tx, who(user), runId, "resume");
 }
+
+/** A3: the rule row is confirmed already (an old card clicked again). */
+async function ruleIsConfirmed(tx: Tx, r: { id: string }): Promise<boolean> {
+  const [row] = await tx.select({ at: rules.approvedAt, review: rules.reviewNeeded }).from(rules).where(eq(rules.id, r.id)).limit(1);
+  return !!row?.at && !row.review;
+}
+
+/** A3: words after a rule card with no start held for it: a run that waited goes on; else nothing starts by itself. */
+const ruleSavedWords = (moved: boolean, verdict: string) =>
+  verdict === "stop" ? "Rule saved." : moved ? "Rule saved. The run goes on." : "Rule saved. Press start training.";
 
 const slugOf = (name: string) => name.toLowerCase().normalize("NFKC").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "officer";
 
@@ -573,17 +580,19 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       }
 
       case "confirm_rule": {
-        const { resumed, moved } = await inChat(async (tx, user, c) => {
+        const { resumed, moved, again } = await inChat(async (tx, user, c) => {
+          // A3: a card whose rule is saved already: no error card, the card shows its buttons off (facts).
+          if (await ruleIsConfirmed(tx, { id: a.ruleId })) return { resumed: null, moved: [], again: true };
           await confirmRule(tx, user, a.ruleId, a.verdict);
           const [row] = await tx.select({ domain: rules.domain }).from(rules).where(eq(rules.id, a.ruleId)).limit(1);
           // D-101: a training run that waits for this site goes on (or stops) by itself.
           const moved = row ? await siteRuleDecided(tx, user, row.domain, a.verdict) : [];
-          if (a.verdict === "stop") return { resumed: null, moved };
-          return { resumed: row ? await resumeHeldStart(tx, user, c, row.domain) : null, moved };
+          if (a.verdict === "stop") return { resumed: null, moved, again: false };
+          return { resumed: row ? await resumeHeldStart(tx, user, c, row.domain) : null, moved, again: false };
         });
         for (const m of moved) runStatusChanged(m.id, m.status);
         return paths(resumed ? { ...resumed, status: resumed.status ?? "Rule saved. Training starts." }
-          : { status: moved.length && a.verdict !== "stop" ? "Rule saved. The run goes on." : "Rule saved." });
+          : { status: again ? "This rule is saved already." : ruleSavedWords(moved.length > 0, a.verdict) });
       }
 
       case "rule_save": {
@@ -592,19 +601,20 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
           const [row] = await tx.select({ id: rules.id }).from(rules)
             .where(and(eq(rules.domain, domain), eq(rules.action, a.action))).limit(1);
           if (!row) throw new RuleError(`No proposal for ${domain} to confirm. Check the site in Settings → Site rules.`);
-          await confirmRule(tx, user, row.id, a.verdict);
+          // A3: an old card whose rule is saved already: no error card, the card shows its buttons off (facts).
+          if (await ruleIsConfirmed(tx, row)) return { moved: [] as Awaited<ReturnType<typeof siteRuleDecided>>, resumed: null, again: true };
           // D-101: a training run that waits for this site goes on (allow / you do it) or stops (stop) by itself.
           const moved = await siteRuleDecided(tx, user, domain, a.verdict);
           if (a.verdict === "stop") {
             const held = a.runId && !moved.some((m) => m.id === a.runId) ? await controlRun(tx, who(user), a.runId, "stop") : null;
-            return { moved: held ? [...moved, { id: held.id, status: held.status }] : moved, resumed: null };
+            return { moved: held ? [...moved, { id: held.id, status: held.status }] : moved, resumed: null, again: false };
           }
           // D-97: the training start held for this site goes on by itself (the confirm above was the user's decision).
-          return { moved, resumed: await resumeHeldStart(tx, user, c, domain) };
+          return { moved, resumed: await resumeHeldStart(tx, user, c, domain), again: false };
         });
         for (const m of done.moved) runStatusChanged(m.id, m.status);
         return paths(done.resumed ? { ...done.resumed, status: done.resumed.status ?? "Rule saved. Training starts." }
-          : { status: done.moved.length && a.verdict !== "stop" ? "Rule saved. The run goes on." : "Rule saved." });
+          : { status: done.again ? "This rule is saved already." : ruleSavedWords(done.moved.length > 0, a.verdict) });
       }
 
       case "field_edit": {

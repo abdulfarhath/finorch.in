@@ -273,15 +273,21 @@ export function RuleConfirm({ data, onAction }: RendererProps<RuleConfirmData>) 
   const p = VERDICT[data.proposal];
   const save = (verdict: RuleVerdict) =>
     onAction({ type: "rule_save", domain: data.domain, action: data.action, verdict, runId: data.runId });
+  // A3: the rule of this card is saved already (this card or another): the buttons are off, no error.
+  const saved = data.facts?.existingRules.find((r) => r.action === data.action || r.action === "*");
+  // A5: what "allow" does next depends on what waits for this site.
+  const next = data.runId ? `after “allow”, the run opens ${data.domain} and goes on by itself.`
+    : data.held ? `after “allow”, training opens ${data.domain} and starts.`
+    : `your choice is saved for ${data.domain}.`;
   return (
     <Shell
       title={`New action on ${data.domain}`}
       tone="wait"
       actions={
         <>
-          <Btn primary onClick={() => save("allow")}>yes, allow always</Btn>
-          <Btn onClick={() => save("human")}>you do it each time</Btn>
-          <Btn onClick={() => save("stop")}>stop</Btn>
+          <Btn primary disabled={!!saved} onClick={() => save("allow")}>yes, allow always</Btn>
+          <Btn disabled={!!saved} onClick={() => save("human")}>you do it each time</Btn>
+          <Btn disabled={!!saved} onClick={() => save("stop")}>stop</Btn>
         </>
       }
     >
@@ -291,7 +297,7 @@ export function RuleConfirm({ data, onAction }: RendererProps<RuleConfirmData>) 
         <StateWord {...p} />
       </div>
       <p className="small">Why: {data.reason}</p>
-      <p className="small">Next: your choice is saved for {data.domain}; after “allow”, a training that waits for {data.domain} opens it and goes on by itself.</p>
+      <p className="small">{saved ? `Saved: ${VERDICT[saved.verdict].word} on ${data.domain}.` : `Next: ${next}`}</p>
       {data.sources.length > 0 && (
         <ul className="tpl-list">
           {data.sources.map((s, i) => (

@@ -99,6 +99,8 @@ export const zServerFrame = z.discriminatedUnion("t", [
     intent: z.string().trim().min(1).max(120),
     step_id: zStepId.optional(),
     tries: z.int().min(0).max(10).optional(),
+    /** B1: the page did not load (nothing to record): "i did it, continue" just makes the AI look again. */
+    load: z.boolean().optional(),
   }),
   /** EXTENSION: side panel counters and the last few steps. Sent after each saved/done step and on reconnect. */
   z.object({

@@ -14,6 +14,7 @@ import { AiError, call, scanPii } from "@orchesh/ai-proxy";
 import { isNull, rules, sql, type Tx } from "@orchesh/db";
 import { zLegality, zRuleVerdict, type Legality, type RuleVerdict } from "@orchesh/shared";
 import type { CheckSiteForm } from "../app/(app)/settings/rules/schema";
+import { heldStart } from "./held-start";
 import { auditAs } from "./audit";
 import { isGovHost } from "./gov";
 import { appendCard } from "./orchestrator-chat";
@@ -443,6 +444,8 @@ export async function checkSite(
       proposal: proposed,
       reason: (proposal.summary || excerpts[0]?.text || "No clear text in the terms. You decide.").slice(0, 200),
       sources: /^https?:/.test(termsHref) ? [{ title: "terms of use", url: termsHref.slice(0, 2000) }] : [],
+      // A5: a training start waits for this site: the card says that allow opens it.
+      ...(heldStart(user.id, domain) ? { held: true } : {}),
     },
   });
   await auditAs(tx, { userId: user.id, actor: "user" }, "rule.propose", row.id, `${domain} · ${action} · ${proposed}`);

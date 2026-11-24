@@ -29,7 +29,7 @@ import {
   labelOfName, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
 } from "@orchesh/shared";
-import { diffSnapshots, scanGates, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, scanGates, urlPattern, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -61,6 +61,18 @@ const NO_PAGE_RETRY_MS = 3_000;
 /** D-99: while the run tab is on an outside page (sign-in, payment), a `do WAIT` this often; no AI call. */
 // shortcut: the server polls with do WAIT every 3 s while the tab is away — upgrade: the extension sends a `back` frame from tabs.onUpdated when the run tab returns to an allowed host
 const AWAY_POLL_MS = 3_000;
+/**
+ * B1 loading wait (code only, value-blind): a page with fewer actionable elements than this is taken as still
+ * loading (WhatsApp's "End-to-end encrypted" screen has none). No AI call: a fresh settled snapshot after each wait.
+ */
+const LOAD_MIN_CONTROLS = 2;
+/** B1: the waits between those snapshots (ms, ~38 s in all; each is one `do WAIT`, max 10 s per frame). */
+const LOAD_BACKOFF_MS = [2_000, 4_000, 8_000, 8_000, 8_000, 8_000];
+/** B3: explorer calls in a row on the same page with no saved step; then the human step, no more AI calls. */
+const MAX_IDLE_CALLS = 4;
+const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
+/** Elements the user (or the AI) could act on: the B1 loading test counts these, never page text. */
+export const actionableCount = (s: Snapshot) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) ? 1 : 0), 0);
 
 interface Live {
   runId: string;
@@ -88,6 +100,10 @@ interface Live {
   // shortcut: the extraction guard is per connection, in memory — upgrade: keep the tried names in loop_state.training
   /** Value names already looked for in the order on this connection (one extraction call per ASK batch, F cost guard). */
   orderTried?: Set<string>;
+  /** B1: loading waits done on the current page (in memory: a restart starts the wait again, still with no AI call). */
+  loadWaits?: number;
+  /** Host of the run tab from the last snapshot (B2: an OPEN of the page the tab is already on is not sent). */
+  host?: string;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -241,6 +257,39 @@ async function advance(l: Live): Promise<void> {
     // (Here `!snap` means the extension said the run has no tab: advance() asks for a snapshot first otherwise.)
     if (tr.tries >= MAX_TRIES) return !snap ? noSite(l, lastIntent(tr)) : humanStep(l, tr.lastError ? lastIntent(tr) : "the next step");
 
+    // B1: a page that is still loading (fewer than 2 controls) gets no AI call. Code waits and looks again (back-off);
+    // still nothing after ~40 s -> the user loads it. A page that stays the same with 1 control (a one-button page)
+    // goes to the explorer once the wait is over (loadedSig), so it is never stuck.
+    if (snap) {
+      const controls = actionableCount(snap);
+      if (controls >= LOAD_MIN_CONTROLS) l.loadWaits = undefined;
+      else if (tr.loadedSig !== snap.page_sig) {
+        const n = l.loadWaits ?? 0;
+        if (n < LOAD_BACKOFF_MS.length) {
+          l.loadWaits = n + 1;
+          console.log(`training: run ${l.runId} page loading (${controls} controls), look again in ${LOAD_BACKOFF_MS[n]! / 1000} s`);
+          l.snap = undefined; // a failed look goes to the "page did not load" retries in onResult
+          return askSnapshot(l, LOAD_BACKOFF_MS[n]);
+        }
+        l.loadWaits = undefined;
+        if (!controls) return humanStep(l, "load the page: it did not load", { load: true });
+        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadedSig = snap.page_sig; }));
+      }
+    }
+
+    // B3: progress cap. Explorer calls in a row on the same page with no new saved step (OPEN / WAIT / refused acts
+    // included): at MAX_IDLE_CALLS no more AI calls, the user does the step.
+    // (No page yet: the site flow below is bounded by its own tries.)
+    if (snap) {
+      const sig = snap.page_sig;
+      const idle = tr.idle && tr.idle.sig === sig && tr.idle.saved === tr.steps.length ? tr.idle.n : 0;
+      if (idle >= MAX_IDLE_CALLS) {
+        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.steps = collapseRepeats(x.steps); x.recent = []; x.repeatWarnedAt = undefined; }));
+        return humanStep(l, `the next step (the AI tried ${MAX_IDLE_CALLS} times and the page did not move on)`);
+      }
+      await db(l, (t) => updateTraining(t, l.runId, (x) => { x.idle = { n: idle + 1, sig, saved: x.steps.length }; }));
+    }
+
     // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
     const res = await db(l, async (t) => {
       try {
@@ -317,6 +366,16 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       return (await askFor(l, [{ name, label: a.label || labelOfName(name) }], intent)) ? "done" : "again";
     }
     case "OPEN": {
+      // B2: never an OPEN of the page the tab is already on, or of the start page once the tab is on its host: that
+      // reloads the page (the WhatsApp loop). Treated as a wait: no act sent, a fresh look after 2 s (B1 if loading).
+      if (snap && l.host && openHost(act.url ?? "") === l.host && (await reloads(l, snap, act.url!))) {
+        await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+          tr.lastError = `The tab is already on ${l.host}${snap.url_path}: "${intent.slice(0, 60)}" was NOT done (it reloads the page). Act on the page as it is, or STUCK if nothing fits.`.slice(0, 300);
+        }));
+        l.snap = undefined;
+        askSnapshot(l, 2_000);
+        return "done";
+      }
       const guard = await repeatGuard(l, snap, act, undefined, intent);
       return guard === "go" ? openStep(l, act, intent) : guard;
     }
@@ -390,6 +449,14 @@ async function repeatGuard(l: Live, snap: Snapshot | undefined, act: ExploreAct,
   }));
   await humanStep(l, `the step after "${intent.slice(0, 50)}" (the AI kept repeating it with no progress)`);
   return "done";
+}
+
+/** B2: does an OPEN of `url` only reload what the tab shows (same path, or the run's start page on this host)? */
+async function reloads(l: Live, snap: Snapshot, url: string): Promise<boolean> {
+  const path = (p: string) => p.replace(/\/+$/, "") || "/";
+  if (path(urlPattern(url)) === path(snap.url_path)) return true;
+  const start = (await current(l))?.tr.startUrl;
+  return !!start && openHost(start) === l.host && path(urlPattern(start)) === path(urlPattern(url));
 }
 
 async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"again" | "done"> {
@@ -610,7 +677,11 @@ async function settleAct(l: Live, after: Snapshot) {
         // Loop guard memory: the act that ran, as a value-blind key (the same key decide() builds for the next proposal).
         const on = before?.els.find((e) => e.id === inf.targetId);
         const key = actKey({ op: inf.op, value: inf.value, option: inf.option, file: inf.file, url: inf.url, target_id: inf.targetId }, on);
-        tr.recent = [...(tr.recent ?? []), { key, ...(r?.check?.url_changed && before ? { moved: true } : {}) }].slice(-RECENT_KEEP);
+        // B4: "moved" (paging, not a loop) only when the new path is neither the page it ran on nor the page before
+        // that: a reload of the same page or a back-and-forth between two pages is still a repeat.
+        const back = tr.recent?.at(-1)?.from;
+        const moved = !!r?.check?.url_changed && !!before && after.url_path !== before.url_path && after.url_path !== back;
+        tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
       }
       if (inf.op === "OPEN") {
         const host = openHost(inf.url ?? "");
@@ -799,9 +870,10 @@ async function gateChecked(l: Live, snap: Snapshot) {
 
 // ── Human step (FX5.5, TRAINING_LOOP §5) ───────────────────────────────────
 
-async function humanStep(l: Live, intent: string) {
+async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
   const text = intent.slice(0, 120) || "the next step";
+  l.loadWaits = undefined;
   let tries = 0;
   let stepId = "";
   await db(l, async (t) => {
@@ -809,18 +881,23 @@ async function humanStep(l: Live, intent: string) {
       tries = tr.tries;
       stepId = stepIdOf(tr.nextNo);
       tr.phase = "stuck";
-      tr.stuck = { intent: text, stepId, tries };
+      tr.stuck = { intent: text, stepId, tries, ...(o.load ? { load: true as const } : {}) };
+      tr.idle = undefined;
     });
     await moveTo(l, t, S.waiting_human);
     const cur = (await t.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)))[0]!.ls;
-    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, (cur.training?.steps.length ?? 0) + 1, "OTHER", [
+    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, (cur.training?.steps.length ?? 0) + 1, "OTHER", o.load ? [
+      "The page did not load in the site tab.",
+      "Reload the tab, or wait until the page shows.",
+      'Then press "i did it, continue" in the side panel.',
+    ] : [
       `I could not do: ${text}.`,
       "Do this one step yourself in the site tab. I will save it.",
       'Then press "i did it, continue" in the side panel.',
     ]));
   });
   await notify(l);
-  sendToRun(l.runId, { t: "stuck", intent: text, step_id: stepId, tries: Math.min(10, tries) });
+  sendToRun(l.runId, { t: "stuck", intent: text, step_id: stepId, tries: Math.min(10, tries), ...(o.load ? { load: true } : {}) });
 }
 
 /** `manual_step`: the user's one recorded action. Saved `by: "you"` when the snapshot after it arrives. */
@@ -1118,11 +1195,14 @@ async function onControl(l: Live, action: ControlAction) {
     const intent = cur.tr.stuck?.intent ?? "the step";
     await db(l, async (t) => {
       await updateTraining(t, l.runId, (tr) => {
+        // B1: "i did it, continue" on a page that did not load (nothing to record) comes as skip: just look again.
+        const load = tr.stuck?.load;
         tr.phase = "explore";
         tr.stuck = undefined;
         tr.manual = undefined;
         tr.tries = 0;
-        tr.lastError = `The user skipped "${intent}". Do not try it again; go on with the next step.`;
+        tr.idle = undefined;
+        tr.lastError = load ? undefined : `The user skipped "${intent}". Do not try it again; go on with the next step.`;
       });
       await moveTo(l, t, S.running);
     });
@@ -1193,7 +1273,7 @@ async function onOpen(runId: string) {
     const now = (await current(l))!;
     sendProgress(l, now.tr);
     if (now.tr.phase === "stuck" && now.tr.stuck) {
-      sendToRun(runId, { t: "stuck", intent: now.tr.stuck.intent, step_id: now.tr.stuck.stepId, tries: Math.min(10, now.tr.stuck.tries) });
+      sendToRun(runId, { t: "stuck", intent: now.tr.stuck.intent, step_id: now.tr.stuck.stepId, tries: Math.min(10, now.tr.stuck.tries), ...(now.tr.stuck.load ? { load: true } : {}) });
       return;
     }
     if (now.openGate || now.tr.phase === "gate") return; // nothing while a gate is open; the extension re-sends it
@@ -1230,6 +1310,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   l.snap = p.data.snapshot;
   l.epoch = p.data.epoch;
   l.noPage = false;
+  l.host = p.data.host;
   const cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;
   if (p.data.host) await siteOf(l, cur.ls, cur.tr, p.data.host);

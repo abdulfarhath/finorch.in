@@ -212,6 +212,14 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   if (msg.t === "stuck_done") {
     if (!runId) return { ok: true };
     const step = await getStuckStep(runId);
+    if (!step && (await getRunView())?.stuck?.load) {
+      // B1: the page did not load; nothing to record. The server looks again (skip of a load step adds no note).
+      await stopStuckRecorder();
+      await updateRunView(runId, (v) => ({ ...v, phase: "running", stuck: undefined }));
+      await sendDurable(runId, { t: "control", action: "skip" });
+      void queued(() => sendFresh(runId));
+      return { ok: true };
+    }
     if (!step) return { ok: false, error: "not_seen" };
     await chrome.storage.session.remove(STUCK_STEP_KEY);
     await updateRunView(runId, (v) => ({ ...v, phase: "running", stuck: undefined }));
@@ -436,9 +444,13 @@ async function startV3(m: StartMsg): Promise<AppReply> {
     return { ok: true };
   }
   let tabId: number | undefined;
-  if (m.start_url) {
+  // A4: this run's start page was opened before (a retry of the same run): its tab is used when one is open.
+  const reuse = m.start_url && (await startOpened(m.run_id)) ? await pickTab(undefined) : undefined;
+  if (reuse !== undefined) tabId = reuse;
+  else if (m.start_url) {
     const c = await checkUrl(m.start_url);
     if (!c.ok) return { ok: false, error: START_ERROR[c.failure], ...(c.host ? { detail: c.host } : {}) };
+    await markStartOpened(m.run_id);
     tabId = await openUrl(c.url, undefined);
     if (tabId === undefined) return { ok: false, error: "open_failed" };
   } else {
@@ -455,7 +467,22 @@ async function startV3(m: StartMsg): Promise<AppReply> {
   return { ok: true };
 }
 
-/** WebSocket `start` (on connect and every reconnect): mode and names; opens start_url only when the run has no tab. */
+/**
+ * A4: the runs whose start page this browser already opened (storage.local: kept over a browser restart). The start
+ * page opens once per run: a reconnect never opens it again (a closed tab stays closed; training OPENs by itself).
+ */
+const STARTED_KEY = "startOpened";
+async function startOpened(runId: string): Promise<boolean> {
+  const got = (await chrome.storage.local.get(STARTED_KEY))[STARTED_KEY];
+  return Array.isArray(got) && got.includes(runId);
+}
+async function markStartOpened(runId: string): Promise<void> {
+  const got = (await chrome.storage.local.get(STARTED_KEY))[STARTED_KEY];
+  const list = Array.isArray(got) ? got.filter((x): x is string => typeof x === "string" && x !== runId) : [];
+  await chrome.storage.local.set({ [STARTED_KEY]: [...list, runId].slice(-20) });
+}
+
+/** WebSocket `start` (on connect and every reconnect): mode and names; opens start_url only once per run, when it has no tab. */
 async function onStartFrame(f: Extract<ServerFrame, { t: "start" }>): Promise<void> {
   await updateRunView(f.run_id, (v) => ({
     ...v,
@@ -464,9 +491,11 @@ async function onStartFrame(f: Extract<ServerFrame, { t: "start" }>): Promise<vo
     ...(f.title ? { title: f.title } : {}),
   }));
   if (!f.start_url || (await findRunTab()) !== undefined) return;
+  if (await startOpened(f.run_id)) return; // A4: opened once already (by the app's start or an earlier connect)
   if ((await awayHost(await rememberedTab())) !== undefined) return; // X13: the run tab is on a sign-in page: no second tab
   const c = await checkUrl(f.start_url);
   if (!c.ok) return void send({ t: "result", ok: false, failure: c.failure });
+  await markStartOpened(f.run_id);
   const tabId = await openUrl(c.url, undefined);
   if (tabId === undefined) return void send({ t: "result", ok: false, failure: "no_page" });
   await setRunTab(f.run_id, tabId);
@@ -1066,7 +1095,7 @@ setFrameHandler((msg, raw) => {
     return;
   }
   if (msg.t === "stuck") {
-    const { run_id, intent, step_id, tries } = msg;
+    const { run_id, intent, step_id, tries, load } = msg;
     void queued(async () => {
       // The same stuck step again (reconnect): keep what the recorder already saw.
       const cur = await getRunView();
@@ -1077,7 +1106,7 @@ setFrameHandler((msg, raw) => {
       await updateRunView(run_id, (v) => ({
         ...v,
         phase: "stuck",
-        stuck: { intent, ...(step_id ? { step_id } : {}), ...(tries !== undefined ? { tries } : {}) },
+        stuck: { intent, ...(step_id ? { step_id } : {}), ...(tries !== undefined ? { tries } : {}), ...(load ? { load: true } : {}) },
       }));
       await chrome.storage.session.remove(STUCK_STEP_KEY);
       await startStuckRecorder(run_id);

@@ -18,6 +18,7 @@ import { auditAs } from "./audit";
 import { checkSite, discoverTermsUrl, unpackTermsHash } from "./legality";
 import { appendCard, textCard } from "./orchestrator-chat";
 import { errorCard } from "./orchestrator";
+import { heldStart } from "./held-start";
 export const MAX_HOSTS = 3;
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
@@ -79,7 +80,7 @@ const govText = (host: string) =>
   `${host} is a government portal. Government portals are never fetched. Their rule stays “You do it” (R11): you do those steps yourself.`;
 
 /** A rule row as a `rule_confirm` card (template 3.8). Only what the row holds: the first cited excerpt is the reason. */
-export function ruleConfirmCard(r: typeof rules.$inferSelect, runId?: string): TemplateCardValue {
+export function ruleConfirmCard(r: typeof rules.$inferSelect, runId?: string, held?: boolean): TemplateCardValue {
   const first = r.excerpts[0];
   const cut = first ? first.lastIndexOf(" — ") : -1;
   const reason = first ? (cut > 0 ? first.slice(0, cut) : first) : "No clear text in the terms. You decide.";
@@ -91,6 +92,7 @@ export function ruleConfirmCard(r: typeof rules.$inferSelect, runId?: string): T
     reason: reason.slice(0, 200),
     sources: url && URL.canParse(url) && /^https?:/.test(url) ? [{ title: "terms of use", url: url.slice(0, 2000) }] : [],
     ...(runId ? { runId } : {}),
+    ...((held ?? heldStart(r.userId, r.domain) !== null) ? { held: true } : {}),
   };
   return { t: "rule_confirm", v: 1, data };
 }
@@ -111,7 +113,7 @@ async function lookup(tx: Tx, host: string): Promise<Lookup> {
  * government portals are skipped quietly (the run is Prepare + check there anyway).
  */
 export async function siteCards(
-  tx: Tx, userId: string, hosts: { host: string; linked: boolean }[], chatId?: string,
+  tx: Tx, userId: string, hosts: { host: string; linked: boolean }[], chatId?: string, o: { ask?: boolean } = {},
 ): Promise<string[]> {
   const toCheck: string[] = [];
   for (const { host, linked } of hosts) {
@@ -119,6 +121,8 @@ export async function siteCards(
       if (linked) await appendCard(tx, userId, "assistant", textCard(govText(host)), { chatId });
       continue;
     }
+    // A1: a host named in an order that gets a teach card is asked about after "start training", once.
+    if (linked && o.ask === false) continue;
     const found = await lookup(tx, host);
     if (found.kind === "proposal") await appendCard(tx, userId, "assistant", ruleConfirmCard(found.row), { chatId });
     if (found.kind === "none") toCheck.push(host);

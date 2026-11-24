@@ -92,6 +92,8 @@ export const teach = withFacts(
     agent: AgentFacts.nullable(),
     /** Saved rule for the start site, if any (e.g. "human for submit"). */
     siteRule: z.strictObject({ domain: z.string().max(253), action: Short, verdict: Verdict }).nullable(),
+    /** A1: the order's site has no confirmed rule yet: the card says so (the rule card comes after start training). */
+    newSite: z.string().max(253).nullable().optional(),
     replayTokens: z.strictObject({ min: Tokens, max: Tokens }).nullable(),
     uploadTypes: z.array(z.string().max(40)).max(10),
   }),
@@ -170,6 +172,8 @@ export const ruleConfirm = withFacts(
     reason: z.string().max(200),
     sources: z.array(z.strictObject({ title: z.string().max(120), url: HttpUrl })).max(3),
     runId: Id.optional(),
+    /** A5: a training start waits for this site's rule ("after allow, training opens it"). */
+    held: z.boolean().optional(),
   }),
   z.strictObject({
     existingRules: z.array(z.strictObject({ action: Short, verdict: Verdict })).max(20),

@@ -198,13 +198,16 @@ type Palette = (typeof ENUMS.officerPalette)[number];
  */
 async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
   return withUser(appDb(), c.userId, async (tx): Promise<OutFrame> => {
-    const [run] = await tx.select({ skillId: runs.skillId, loopState: runs.loopState }).from(runs).where(eq(runs.id, c.runId));
-    const own = trainingStartUrl(run?.loopState);
+    const [run] = await tx.select({ skillId: runs.skillId, loopState: runs.loopState, status: runs.status }).from(runs).where(eq(runs.id, c.runId));
+    // A4: a start page only for a run that is queued or running. A paused / waiting run that reconnects (worker
+    // restart, browser start) never opens its site again; the extension also opens it once per run only.
+    const live = run?.status === "queued" || run?.status === "running";
+    const own = live ? trainingStartUrl(run?.loopState) : undefined;
     if (mode === "training" || !run?.skillId) return { t: "start", mode, title: "Training", ...(own ? { start_url: own } : {}) };
     const [sk] = await tx.select({ name: subagents.name, colour: agents.colour, subagentId: subagents.id }).from(skills)
       .innerJoin(subagents, eq(subagents.id, skills.subagentId)).innerJoin(agents, eq(agents.id, subagents.agentId))
       .where(eq(skills.id, run.skillId)).limit(1);
-    const startUrl = own ?? (sk ? await soldierStartUrl(tx, sk.subagentId) : undefined);
+    const startUrl = !live ? undefined : own ?? (sk ? await soldierStartUrl(tx, sk.subagentId) : undefined);
     return {
       t: "start", mode, title: (sk?.name ?? "Run").slice(0, 80),
       ...(sk && PALETTES.includes(sk.colour) ? { who: sk.colour as Palette } : {}),
