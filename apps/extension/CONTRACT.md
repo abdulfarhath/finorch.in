@@ -117,7 +117,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`; an element inside an open dialog has `layer: true`, **X14**), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
 | `result` | `ok`, `failure?` (§5.3), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
 | `gate` | `gate` | The extension's gate detector fired, or an act hit a gate control, or the user's manual step hit one; also re-sent after every reconnect while a gate is open |
-| `continue` | — | User pressed **i entered it, continue** |
+| `continue` | — | User pressed **i did it, continue** |
 | `manual_step` | `step` (§7) | User pressed **i did it, continue** after doing the stuck step |
 | **EXT** `control` | `action`: `pause` \| `resume` \| `take_over` \| `skip` \| `stop` | Side panel buttons (§8) |
 
@@ -209,7 +209,7 @@ captcha + ordinary fields), (b) an act hits a gate control (`result.failure = ga
 While a gate is open: every `do` gets `result {ok:false, failure:"gate"}` **with no snapshot**; no snapshot, no
 screenshot is taken or sent (the pre-submit evidence screenshot is captured just **before** it opens); key presses are never read
 (the content script has no key listener; the recorder is off). The side panel shows **your turn** with
-**i entered it, continue**, **pause**, **stop**.
+**i did it, continue**, **pause**, **stop**.
 
 On continue: the extension sends `continue`, then takes a fresh snapshot of the run tab and sends `snapshot`.
 If that page still shows a gate (or a new one: OTP after login), it sends `gate` again. The server checks the new

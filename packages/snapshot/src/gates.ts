@@ -52,6 +52,8 @@ const USERNAME = /\b(user ?name|user ?id|login id)\b/i;
 // "Send" on a mail / message form is the final submit of that task (R4): code never clicks it. It guards only (no
 // gate opens while the form is still being filled); a click on it by the AI or a recipe becomes the user's turn.
 const SEND = /^\s*send\b/i;
+/** Longer checkbox / radio labels are content rows, not gate controls. */
+const CHOICE_LABEL_MAX = 60;
 const DECLARATION = /\b(hereby|solemnly|declare|declaration|undertake|undertaking)\b/i;
 const CERTIFICATE = /\bcertificate\b/i;
 const FIELDS = new Set<Role>(["textbox", "combobox", "checkbox", "radio", "file"]);
@@ -68,6 +70,9 @@ export function gateOfControl(role: Role, label: string, secret = false): { kind
     if (kind && TEXTBOX_KINDS.has(kind)) return { kind, opens: true };
     return PASSWORD.test(label) ? { kind: K.LOGIN, opens: true } : undefined;
   }
+  // A checkbox / radio with a long label is a row of content (Gmail names each inbox row's checkbox with the mail's
+  // sender and subject: "… Submit your talk …"). A gate word in such a label is content, not a gate.
+  if ((role === "checkbox" || role === "radio") && label.length > CHOICE_LABEL_MAX && !DECLARATION.test(label)) return undefined;
   if (role === "button" || role === "checkbox" || role === "radio") {
     // A "Login" button alone is not a gate: a login gate needs a login field (see scanGates).
     if (kind && kind !== K.LOGIN) return { kind, opens: true };

@@ -736,7 +736,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, stepNo, kind, [
       `Your turn in the site tab: ${kind.toLowerCase().replace(/_/g, " ")}.`,
       "Orchesh does not see or type this step.",
-      'Then press "i entered it, continue" in the side panel.',
+      'Then press "i did it, continue" in the side panel.',
     ]));
   });
   await notify(l);
@@ -953,7 +953,7 @@ function awayKind(host: string, before: Snapshot | undefined): "LOGIN" | "PAYMEN
  * The run tab is on a host outside the allow-list (Gmail sends it to accounts.google.com; a shop to its payment
  * page). Not an error and not a failed try: the run waits (waiting_human, phase "away"), a your_turn card says what
  * to do, no AI call and no snapshot while away (the extension refuses there), a `do WAIT` every few seconds. The
- * first snapshot from an allowed host ends it (backFromAway), as does "i entered it, continue" when the tab is back.
+ * first snapshot from an allowed host ends it (backFromAway), as does "i did it, continue" when the tab is back.
  */
 async function enterAway(l: Live, rawHost: string | undefined) {
   const host = (rawHost ?? "").toLowerCase().slice(0, 253);

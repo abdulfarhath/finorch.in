@@ -82,7 +82,7 @@ export function yourTurnCard(runId: string, stepNo: number, kind: HandoverKind, 
     ? [SAY[kind]!]
     : [clip(`I could not do step ${stepNo}${intent ? ` (${intent})` : ""}. Do this one step yourself on the portal tab.`, 120)];
   if (why) lines.push(clip(why, 120));
-  lines.push("Then press “i entered it, continue”.");
+  lines.push("Then press “i did it, continue”.");
   return { t: "your_turn", v: 1, data: { runId, stepNo: Math.max(0, stepNo), kind: gate ?? "OTHER", instructions: lines } };
 }
 

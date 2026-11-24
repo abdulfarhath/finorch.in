@@ -11,7 +11,7 @@ export const zPanelMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("pair"), code: z.string().regex(PAIR_CODE), label: z.string().trim().min(1).max(60) }),
   z.strictObject({ t: z.literal("unpair") }),
   z.strictObject({ t: z.literal("activity") }), // panel opened or used: counts as user activity, reconnects a run
-  z.strictObject({ t: z.literal("continue") }), // user pressed "i entered it, continue": gate done, the run goes on
+  z.strictObject({ t: z.literal("continue") }), // user pressed "i did it, continue": gate done, the run goes on
   z.strictObject({ t: z.literal("pause") }), // user pressed pause: hold the run after the current step
   z.strictObject({ t: z.literal("resume") }), // user pressed resume (after pause) or "hand back to the ai" (after take over)
   z.strictObject({ t: z.literal("take_over") }), // user takes over: the AI stops acting, the user works by hand

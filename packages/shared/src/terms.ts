@@ -22,7 +22,7 @@ export const TERMS = {
   startTraining: "start training",
   uploadGuide: "upload a guide",
   showYourself: "i will show you",
-  continueAfterGate: "i entered it, continue",
+  continueAfterGate: "i did it, continue",
   saveSoldier: "save and sign",
   onMission: "on mission",
   stateLabel: { idle: "ready", working: "working", waiting: "your turn", blocked: "failed", done: "done" },
