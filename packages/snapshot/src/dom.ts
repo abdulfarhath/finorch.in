@@ -19,13 +19,14 @@ export interface DomLike {
   selectedIndex?: number;
   options?: ArrayLike<{ text: string; value: string }>;
   isContentEditable?: boolean;
+  previousElementSibling?: DomLike | null;
 }
 
 const ELEMENT = 1;
 const TEXT = 3;
 const ATTRS = [
   "role", "type", "class", "id", "name", "for", "href", "hidden", "aria-hidden", "aria-invalid",
-  "aria-disabled", "autocomplete", "contenteditable",
+  "aria-disabled", "autocomplete", "contenteditable", "aria-modal",
 ] as const;
 /** Nodes whose children or text are the field value. */
 const VALUE_TAGS = new Set(["input", "textarea", "select"]);
@@ -87,6 +88,31 @@ function labelOf(el: DomLike, tag: string): string | undefined {
   return fromBy || attr("aria-label") || fromLabels || caption || attr("placeholder") || attr("title") || attr("alt") || undefined;
 }
 
+// Label fallbacks ported from the owner's flowprint extension (content/lib/labels.js: inner name :168, previous
+// sibling :92), on Orchesh's safeText (never innerText: a nested field's value must not leak, R2/R3).
+const NAMED_ROLES = new Set(["button", "link", "tab", "menuitem"]);
+const SIBLING_MAX = 60;
+
+/** Name of an icon-only button / link: the first inner `alt`, `aria-label` or `title` (page markup, not text content). */
+function innerName(n: DomLike, depth = 0): string | undefined {
+  if (depth > 4) return undefined;
+  for (const c of kids(n)) {
+    if (c.nodeType !== ELEMENT) continue;
+    const own = ["alt", "aria-label", "title"].map((a) => c.getAttribute?.(a)?.trim()).find(Boolean);
+    const got = own || innerName(c, depth + 1);
+    if (got) return got;
+  }
+  return undefined;
+}
+
+/** A text field with no label of its own: the short text of the element just before it ("Subject" <input>). */
+function siblingLabel(el: DomLike): string | undefined {
+  const prev = el.previousElementSibling;
+  if (!prev || VALUE_TAGS.has((prev.tagName ?? "").toLowerCase())) return undefined;
+  const t = squash(safeText(prev));
+  return t && t.length < SIBLING_MAX ? t : undefined;
+}
+
 function isFilled(el: DomLike, tag: string): boolean {
   const type = (el.getAttribute?.("type") ?? "").toLowerCase();
   if (type === "checkbox" || type === "radio") return el.checked === true;
@@ -102,9 +128,10 @@ function isFilled(el: DomLike, tag: string): boolean {
 
 /**
  * Converts a DOM-like tree for `snapshot()`. `isHidden` lets the content script pass a
- * computed-style check (e.g. `el => !el.checkVisibility()`); refs point back to the source nodes.
+ * computed-style check: `true` = not rendered (the whole subtree is skipped), `"self"` = this element is not shown
+ * but a child may be (`visibility:hidden` parent of a `visibility:visible` child). Refs point back to the source nodes.
  */
-export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean): SnapNode<DomLike> {
+export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean | "self"): SnapNode<DomLike> {
   const tag = (el.tagName ?? "").toLowerCase();
   const attrs: Record<string, string | undefined> = {};
   for (const a of ATTRS) {
@@ -123,7 +150,18 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean): SnapN
       else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden));
     }
   }
-  const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label: labelOf(el, tag), hidden: isHidden?.(el) };
+  let label = labelOf(el, tag);
+  if (!label) {
+    const type = (attrs.type ?? "text").toLowerCase();
+    const textField = tag === "textarea" || tag === "select" || el.isContentEditable === true || role === "textbox" || role === "searchbox" || role === "combobox"
+      || (tag === "input" && !["hidden", "checkbox", "radio", "file", "submit", "button", "reset", "image"].includes(type));
+    if (textField) label = siblingLabel(el);
+    else if ((tag === "button" || (tag === "a" && attrs.href !== undefined) || NAMED_ROLES.has(role)) && !squash(safeText(el))) label = innerName(el);
+  }
+  const hid = isHidden?.(el);
+  const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
+  if (hid === "self") node.hiddenSelf = true;
+  if (tag === "dialog" && el.getAttribute?.("open") != null) node.layer = true;
   if (valueBearing || tag === "button") node.disabled = el.disabled === true;
   if (valueBearing && !aria) node.filled = isFilled(el, tag);
   if (tag === "select" && el.options) {

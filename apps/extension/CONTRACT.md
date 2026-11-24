@@ -114,7 +114,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 
 | `t` | Fields | When |
 |---|---|---|
-| `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
+| `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`; an element inside an open dialog has `layer: true`, **X14**), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
 | `result` | `ok`, `failure?` (§5.3), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
 | `gate` | `gate` | The extension's gate detector fired, or an act hit a gate control, or the user's manual step hit one; also re-sent after every reconnect while a gate is open |
 | `continue` | — | User pressed **i entered it, continue** |
@@ -313,3 +313,4 @@ use, continue, recording events, two polls showing the user changed the page).
 | X11 | New routes `GET /runs/:id/binds`, `POST /runs/:id/trace`; `/pause` route no longer used | §2 |
 | X13 | `result.failure = away` + `result.host` (host only): the run tab left the allowed sites. The extension does not snapshot or act there and does not switch to another allowed tab; training shows a "your turn" (sign-in / outside page) instead of a failed try and goes on when the tab is back (D-99) | §5.3 |
 | X12 | `snapshot.host`: `location.host` of the run tab's top frame. The server uses it for the new-site check in replay (a host outside the soldier's domains with no confirmed allow rule pauses the run with `rule_confirm`) and for the run page site; in training it names the site of a tab the run did not open itself | §4.2 |
+| X14 | `els[].layer: true` for elements inside `role=dialog` / `alertdialog` / `aria-modal` / `<dialog open>`; every snapshot is taken after a DOM-quiet wait in the page (400 ms without a structural change, 2.5 s ceiling, watched from the act); a `visibility:hidden` wrapper no longer hides its visible children; TYPE also works on `contenteditable` boxes; a button named "Send …" is a guarded SUBMIT control (`failure: gate`) | The explorer must see what a click opened (Gmail compose, B21); final send is the user's (R4) |

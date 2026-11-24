@@ -13,6 +13,13 @@ export interface SnapNode<R = unknown> {
   filled?: boolean;
   disabled?: boolean;
   hidden?: boolean;
+  /**
+   * Not shown itself, but its children may be (`visibility:hidden` with a `visibility:visible` child: Gmail's compose
+   * dock, pass-through overlay wrappers). Its own text and role are skipped; the children are walked one by one.
+   */
+  hiddenSelf?: boolean;
+  /** An open dialog or top layer starts here (adapter: `<dialog open>`, popover). ARIA dialogs are read from attrs. */
+  layer?: boolean;
   /** Combobox option texts (static, V4). */
   options?: readonly string[];
   /** Options come from an ARIA popup (page script, may echo typed text): shown only when static (V4). */
@@ -41,6 +48,8 @@ export interface SnapEl {
   opts?: number;
   options?: string[];
   selected?: string;
+  /** Inside an open dialog / top layer (role=dialog, alertdialog, aria-modal, `<dialog open>`): first in the explorer's table. */
+  layer?: true;
 }
 
 export interface Snapshot {
@@ -134,8 +143,14 @@ const isHidden = (n: SnapNode<unknown>) =>
 
 function deepText(n: SnapNode<unknown>): string {
   if (isHidden(n)) return "";
-  return [n.text, ...n.children.map(deepText)].join(" ");
+  return [n.hiddenSelf ? "" : n.text, ...n.children.map(deepText)].join(" ");
 }
+
+/** An open dialog / top layer starts at this node. */
+const isLayer = (n: SnapNode<unknown>) => {
+  const role = (n.attrs.role ?? "").trim().split(/\s+/)[0];
+  return n.layer === true || role === "dialog" || role === "alertdialog" || n.attrs["aria-modal"] === "true";
+};
 
 const hasControl = (n: SnapNode<unknown>): boolean =>
   n.children.some((c) => !isHidden(c) && (CONTROL_ROLES.has(roleOf(c) as Role) || hasControl(c)));
@@ -158,11 +173,17 @@ interface Raw<R> {
   /** Options come from an ARIA popup (page script, may echo typed text): shown only when static (V4). */
   ariaOptions?: boolean;
   selected?: string;
+  layer: boolean;
   ref?: R;
 }
 
-function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean): void {
+function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false): void {
   if (isHidden(n)) return;
+  const layer = inLayer || isLayer(n);
+  if (n.hiddenSelf) {
+    for (const c of n.children) walk(c, out, quiet, layer);
+    return;
+  }
   const role = roleOf(n);
   if (role) {
     const field = FIELD_ROLES.has(role);
@@ -173,22 +194,22 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean): void {
       SECRET.test([n.attrs.type, n.attrs.autocomplete, n.attrs.name, n.attrs.id, n.label].join(" "));
     const state = secret ? undefined : field ? stateOf(n) : stateOf(n) === "disabled" ? "disabled" : undefined;
     const isLabel = role !== "link" || n.label !== undefined;
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, ref: n.ref });
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
-    if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet);
+    if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet, layer);
     return;
   }
   if (n.tag === "label") {
     // Attached labels become the control's name (adapter). A loose label is kept text (V7).
     if (n.attrs.for === undefined && !hasControl(n)) {
-      out.push({ role: "text", name: deepText(n), isLabel: true, secret: false, ref: n.ref });
+      out.push({ role: "text", name: deepText(n), isLabel: true, secret: false, layer, ref: n.ref });
       return;
     }
-    for (const c of n.children) walk(c, out, true);
+    for (const c of n.children) walk(c, out, true, layer);
     return;
   }
-  if (!quiet && norm(n.text)) out.push({ role: "text", name: n.text, isLabel: false, secret: false, ref: n.ref });
-  for (const c of n.children) walk(c, out, quiet);
+  if (!quiet && norm(n.text)) out.push({ role: "text", name: n.text, isLabel: false, secret: false, layer, ref: n.ref });
+  for (const c of n.children) walk(c, out, quiet, layer);
 }
 
 /** URL path pattern: no query, SPA hash route kept, id-like segments replaced by `:id`. */
@@ -228,6 +249,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
 
   const els = raws.map((r, id): SnapEl => {
     const el: SnapEl = { id, role: r.role, ...keep(r.name, r.isLabel) };
+    if (r.layer) el.layer = true;
     if (r.secret) return { ...el, secret: true };
     if (r.state) el.state = r.state;
     if (r.options) {
@@ -274,6 +296,44 @@ export const EXPLORER_TABLE_CHARS = 7_000;
 const RUN_KEEP = 12;
 const LABEL_MAX: Partial<Record<Role, number>> = { link: 60, text: 80, heading: 100, button: 60, tab: 60 };
 
+/** What the last action changed on the page (value-blind: ids and counts only). */
+export interface PageDelta {
+  /** Ids (in `after`) of elements that were not on the page before the action. */
+  fresh: Set<number>;
+  /** Elements of `before` that are gone. */
+  gone: number;
+  /** Another URL path, or most of the page is new: a new page, not a change in the page. */
+  newPage: boolean;
+}
+
+/**
+ * Elements of `after` that `before` did not have, by (role, label or shape, layer) with counts: a second identical
+ * dialog is new too. State changes (empty -> filled) are not "new". Pure and value-blind.
+ */
+export function diffSnapshots(before: Snapshot, after: Snapshot): PageDelta {
+  const key = (e: SnapEl) => `${e.role}\u0000${e.label ?? (e.shape ? `#${e.shape.len}` : "")}\u0000${e.secret ? 1 : 0}`;
+  const count = (els: SnapEl[]) => {
+    const m = new Map<string, number>();
+    for (const e of els) m.set(key(e), (m.get(key(e)) ?? 0) + 1);
+    return m;
+  };
+  const had = count(before.els);
+  const has = count(after.els);
+  // From the end: of several equal elements the later ones count as the new ones (pages append dialogs and rows).
+  const extra = new Map<string, number>();
+  for (const [k, n] of has) if (n > (had.get(k) ?? 0)) extra.set(k, n - (had.get(k) ?? 0));
+  const fresh = new Set<number>();
+  for (let i = after.els.length - 1; i >= 0; i--) {
+    const e = after.els[i]!;
+    const left = extra.get(key(e)) ?? 0;
+    if (left > 0) { fresh.add(e.id); extra.set(key(e), left - 1); }
+  }
+  let gone = 0;
+  for (const [k, n] of had) gone += Math.max(0, n - (has.get(k) ?? 0));
+  const newPage = before.url_path !== after.url_path || (after.els.length > 0 && fresh.size > after.els.length * 0.6);
+  return { fresh, gone, newPage };
+}
+
 /**
  * The `{{snapshot}}` table for the explorer (training), cut to what it can act on and to a hard size budget. Same
  * line format and the SAME element ids as toTable() (validation and the step saver use the full snapshot on the
@@ -285,21 +345,27 @@ const LABEL_MAX: Partial<Record<Role, number>> = { link: 60, text: 80, heading: 
  *      + one "+K more like these" line;
  *   5. still over `maxChars`: texts from the end, then links from the end, then everything else from the end.
  * Fields, buttons, tabs, errors and headings are kept before anything else. Never text_hashes, never values.
+ *
+ * PRIORITY rows = elements inside an open dialog / top layer (`layer`) and elements that are new since the last
+ * action (`delta.fresh`). They are listed FIRST, are never part of (3) or (4) against the static page, and (5) cuts
+ * every other row before the first priority row: a dialog the page appends at the end of <body> (Gmail compose) is
+ * never lost to page chrome. With `delta`, one line says what the last action changed.
  */
-export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS): { text: string; sent: number; total: number } {
+export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delta?: PageDelta): { text: string; sent: number; total: number } {
   const total = s.els.length;
+  const fresh = delta && !delta.newPage ? delta.fresh : undefined;
   const cap = (el: SnapEl): SnapEl => {
     const n = LABEL_MAX[el.role];
     return n && el.label && el.label.length > n ? { ...el, label: `${el.label.slice(0, n - 1)}…` } : el;
   };
-  const lineOf = (el: SnapEl) => toTable({ ...s, els: [el] }).split("\n")[1]!;
+  const lineOf = (el: SnapEl) => toTable({ ...s, els: [el] }).split("\n")[1]! + (fresh?.has(el.id) ? " new" : "");
   const seen = new Set<string>();
-  type Row = { id: number; role: Role; line: string; note?: boolean };
+  type Row = { id: number; role: Role; line: string; note?: boolean; pri: boolean; layer?: boolean };
   const rows: Row[] = [];
   let runLen = 0;
   let runHidden: number[] = [];
   const flush = () => {
-    if (runHidden.length) rows.push({ id: runHidden[0]!, role: "link", note: true,
+    if (runHidden.length) rows.push({ id: runHidden[0]!, role: "link", note: true, pri: false,
       line: `(+${runHidden.length} more links / texts like these, ids ${runHidden[0]}–${runHidden[runHidden.length - 1]}; search or filter to narrow)` });
     runHidden = [];
     runLen = 0;
@@ -307,32 +373,50 @@ export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS): { t
   for (const raw of s.els) {
     if (raw.role === "text" && raw.label === undefined) continue; // (1)
     const el = cap(raw); // (2)
+    const pri = el.layer === true || fresh?.has(el.id) === true;
     if (el.role === "link" || el.role === "text" || el.role === "button" || el.role === "tab") {
-      const k = `${el.role}\u0000${el.label ?? ""}`;
+      const k = `${pri ? 1 : 0}\u0000${el.role}\u0000${el.label ?? ""}`;
       if (el.label !== undefined && seen.has(k)) continue; // (3)
       seen.add(k);
     }
+    if (pri) { rows.push({ id: el.id, role: el.role, line: lineOf(el), pri, layer: el.layer }); continue; }
     const repeatable = el.role === "link" || el.role === "text";
     if (!repeatable) flush();
     else if (++runLen > RUN_KEEP) { runHidden.push(el.id); continue; } // (4)
-    rows.push({ id: el.id, role: el.role, line: lineOf(el) });
+    rows.push({ id: el.id, role: el.role, line: lineOf(el), pri });
   }
   flush();
   const head = `page_sig: ${s.page_sig}  url_path: ${s.url_path}`;
-  let size = rows.reduce((n, r) => n + r.line.length + 1, head.length + 80);
+  let size = rows.reduce((n, r) => n + r.line.length + 1, head.length + 400);
   const drop = new Set<number>();
   let cut = 0;
-  for (const tier of ["text", "link", null] as const) { // (5)
-    for (let i = rows.length - 1; i >= 0 && size > maxChars; i--) {
-      const r = rows[i]!;
-      if (drop.has(i) || (tier !== null && r.role !== tier)) continue;
-      drop.add(i);
-      size -= r.line.length + 1;
-      if (!r.note) cut++;
+  for (const pri of [false, true]) { // (5): the static page first, the dialog / new elements last
+    for (const tier of ["text", "link", null] as const) {
+      for (let i = rows.length - 1; i >= 0 && size > maxChars; i--) {
+        const r = rows[i]!;
+        if (r.pri !== pri || drop.has(i) || (tier !== null && r.role !== tier)) continue;
+        drop.add(i);
+        size -= r.line.length + 1;
+        if (!r.note) cut++;
+      }
     }
   }
   const keep = rows.filter((_, i) => !drop.has(i));
-  const lines = [head, ...keep.map((r) => r.line)];
+  const first = keep.filter((r) => r.pri);
+  const rest = keep.filter((r) => !r.pri);
+  const lines = [head];
+  if (delta) {
+    lines.push(delta.newPage ? "since your last action: this is another page."
+      : delta.fresh.size ? `since your last action: ${delta.fresh.size} new element(s) appeared (marked "new")${delta.gone ? `, ${delta.gone} went away` : ""}. Your action worked; act on the new elements.`
+      : delta.gone ? `since your last action: nothing new appeared, ${delta.gone} element(s) went away.`
+      : "since your last action: nothing on the page changed.");
+  }
+  if (first.length) {
+    const layer = first.some((r) => r.layer);
+    lines.push(layer ? "open dialog / new elements (on top of the page; act here first):" : "new elements:", ...first.map((r) => r.line));
+    if (rest.length) lines.push("rest of the page:");
+  }
+  lines.push(...rest.map((r) => r.line));
   if (cut) lines.push(`(+${cut} more elements not shown: page too long; search or filter to narrow)`);
   return { text: lines.join("\n"), sent: keep.filter((r) => !r.note).length, total };
 }

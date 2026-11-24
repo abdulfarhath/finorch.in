@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { zRunAct } from "@orchesh/shared";
 import { gateOfControl } from "./gates.ts";
+import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
@@ -134,8 +135,36 @@ function click(el: Element): ExecReply {
   return OK;
 }
 
+/**
+ * TYPE into a rich text box (`contenteditable`, e.g. a mail body, role=textbox): replace its content through the
+ * editing command, so the page's editor sees a real input (beforeinput / input); plain text fallback when refused.
+ */
+function typeEditable(el: HTMLElement, req: ExecRequest): ExecReply {
+  if (el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") return fail("no_match");
+  const v = takeValue(req);
+  if ("failure" in v) return fail(v.failure);
+  el.focus();
+  const sel = getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+  let done = false;
+  try { done = document.execCommand("insertText", false, v.value); } catch { done = false; }
+  if (!done || (el.textContent ?? "").length === 0) {
+    el.textContent = v.value;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText" }));
+  }
+  v.value = "";
+  sel?.removeAllRanges();
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  el.blur();
+  return OK;
+}
+
 function type(el: Element, req: ExecRequest): ExecReply {
   if (el instanceof HTMLInputElement && el.type === "password") return fail("gate");
+  if (el instanceof HTMLElement && el.isContentEditable && !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return typeEditable(el, req);
   if (!(el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type)))) return fail("no_match");
   if (el.disabled || el.readOnly) return fail("no_match");
   const v = takeValue(req);
@@ -305,6 +334,7 @@ export function onExecuteMessage(
   const req = parsed.data;
   let reply: ExecReply | Promise<ExecReply>;
   try {
+    armSettle(); // watch the DOM from the moment of the act: the snapshot after it waits for the page to go quiet
     reply = exec(req); // an ARIA select takes the value out of `req` before its first await
   } catch {
     reply = fail("exec_error"); // no error text: it could quote page content

@@ -49,6 +49,9 @@ const TEXTBOX_KINDS = new Set<GateKind>([K.CAPTCHA, K.OTP, K.EVC]);
 const NAV_GUARDED = new Set<GateKind>([K.AADHAAR, K.GSK, K.EVC, K.DSC, K.PAYMENT, K.SUBMIT]);
 const PASSWORD = /\b(password|passcode)\b/i;
 const USERNAME = /\b(user ?name|user ?id|login id)\b/i;
+// "Send" on a mail / message form is the final submit of that task (R4): code never clicks it. It guards only (no
+// gate opens while the form is still being filled); a click on it by the AI or a recipe becomes the user's turn.
+const SEND = /^\s*send\b/i;
 const DECLARATION = /\b(hereby|solemnly|declare|declaration|undertake|undertaking)\b/i;
 const CERTIFICATE = /\bcertificate\b/i;
 const FIELDS = new Set<Role>(["textbox", "combobox", "checkbox", "radio", "file"]);
@@ -68,6 +71,7 @@ export function gateOfControl(role: Role, label: string, secret = false): { kind
   if (role === "button" || role === "checkbox" || role === "radio") {
     // A "Login" button alone is not a gate: a login gate needs a login field (see scanGates).
     if (kind && kind !== K.LOGIN) return { kind, opens: true };
+    if (!kind && role === "button" && SEND.test(label)) return { kind: K.SUBMIT, opens: false };
     // The declaration before filing is the human's to tick; it guards the page's buttons but opens no gate.
     return role === "checkbox" && DECLARATION.test(label) ? { kind: K.SUBMIT, opens: false } : undefined;
   }

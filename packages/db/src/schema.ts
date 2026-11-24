@@ -102,6 +102,13 @@ export interface TrainingLoopState {
     id: string; op: string; reason: string; targetId?: number; value?: string; option?: string; file?: string; url?: string;
     beforeSig?: string; epoch?: number;
   };
+  /**
+   * Loop guard: the last acts that ran (newest last, max 4), as value-blind keys (op, target role + label, value
+   * NAME). `moved` = the act led to another URL path (paging: a repeat is then not a loop).
+   */
+  recent?: { key: string; moved?: boolean }[];
+  /** Loop guard: `acts` count when the explorer was last told "you already did this". */
+  repeatWarnedAt?: number;
   /** ASK: value / file names the run waits for. */
   ask?: string[];
   /** Human step open (stuck frame sent). */

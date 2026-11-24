@@ -6,7 +6,8 @@
  * then goal + guide + value names + files + allowed sites (cached block), then done steps, last error, snapshot last.
  *
  * Size (D-102): the page goes as `toBudgetTable` (actionable elements, repeated runs cut, labels capped, hard ~7k-char
- * budget; same ids as the full snapshot the server validates with); done steps as the last DONE_KEEP intents + a count.
+ * budget; same ids as the full snapshot the server validates with; an open dialog and the elements that are new since
+ * the last act go first and are cut last, with one line that says what the last act changed); done steps as the last DONE_KEEP intents + a count.
  *
  * PRIVACY (R2, R3): inputs are names, labels, intents and the snapshot table (no text_hashes, no values). The guide
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
@@ -14,7 +15,7 @@
 import { call } from "@orchesh/ai-proxy";
 import { and, eq, isNotNull, rules, sessionValueHashes, users, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
-import { textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, EXPLORER_TABLE_CHARS, textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
 import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { sessionFileNames, sessionValueNames } from "../sessions";
 
@@ -47,6 +48,8 @@ export interface ExplorerInput {
   lastError?: string;
   /** null: no page yet (the first act must be OPEN). */
   snap: Snapshot | null;
+  /** The page before the last act that ran: the table then says what that act changed and lists the new elements first. */
+  before?: Snapshot;
   /** Extra line for the explorer (e.g. "the site of the current tab is not known"). */
   note?: string;
 }
@@ -89,7 +92,8 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   const values = await sessionValueNames(tx, input.sessionId);
   const files = await sessionFileNames(tx, input.sessionId);
   const sites = await allowedHosts(tx);
-  const table = input.snap ? toBudgetTable(withoutSessionText(input.snap, await sessionValueHashes(tx, input.sessionId))) : undefined;
+  const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;
+  const table = input.snap ? toBudgetTable(withoutSessionText(input.snap, await sessionValueHashes(tx, input.sessionId)), EXPLORER_TABLE_CHARS, delta) : undefined;
   const vars = {
     goal: input.goal.slice(0, 500),
     guide: (input.guide ?? "").slice(0, 4000),

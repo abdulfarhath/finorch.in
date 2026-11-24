@@ -29,7 +29,7 @@ import {
   labelOfName, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
 } from "@orchesh/shared";
-import { scanGates, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, scanGates, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -45,13 +45,15 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
 import {
-  actionStep, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
+  actionStep, actKey, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
 
 const S = zRunStatus.enum;
-/** TRAINING_LOOP §2. */
+/** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
 export const MAX_ACTS = 60;
+/** Loop guard: acts remembered, and how long a "you already did this" note stays armed (in acts). */
+const RECENT_KEEP = 4;
 const MAX_TRIES = 3;
 /** One `do` reply (result + snapshot) must arrive within this, else the act counts as lost. */
 const REPLY_MS = 45_000;
@@ -69,6 +71,8 @@ interface Live {
   epoch?: number;
   /** Snapshot the in-flight act was resolved on (the expect check's `before`). */
   before?: Snapshot;
+  /** The page before the last act that ran, while `snap` is the page right after it (what that act changed). */
+  changedFrom?: Snapshot;
   /** Result of the in-flight act, waiting for its snapshot. */
   result?: { ok: boolean; failure?: string; check?: Check };
   timer?: ReturnType<typeof setTimeout>;
@@ -225,7 +229,7 @@ async function advance(l: Live): Promise<void> {
       try {
         return await explore(t, {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: tr.guide,
-          done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null,
+          done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
           note: tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
         });
@@ -295,8 +299,10 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       // Filled from the order: the explorer looks again and now sees the name as filled.
       return (await askFor(l, [{ name, label: a.label || labelOfName(name) }], intent)) ? "done" : "again";
     }
-    case "OPEN":
-      return openStep(l, act, intent);
+    case "OPEN": {
+      const guard = await repeatGuard(l, snap, act, undefined, intent);
+      return guard === "go" ? openStep(l, act, intent) : guard;
+    }
     default:
       break;
   }
@@ -325,7 +331,48 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
     if (!files.some((f) => f.name === file)) { await askFor(l, [{ name: file, label: el?.label ?? labelOfName(file) }], intent); return "done"; }
   }
+  if (act.op !== "SCROLL" && act.op !== "WAIT") {
+    const guard = await repeatGuard(l, snap, act, el, intent);
+    if (guard !== "go") return guard;
+  }
   return send(l, snap, { ...act, ...(file ? { file } : {}) }, intent);
+}
+
+/**
+ * Loop guard (code-owned, R7): the explorer proposes an act that already ran — the same op on the same target with
+ * the same value name as the act just before, or as two acts of the last RECENT_KEEP. It is NOT sent again. First
+ * time: the explorer is told in plain words what its act did to the page and asked for another act ("again", no
+ * failed try). If it repeats within the next RECENT_KEEP acts: the human step, with duplicate saved steps collapsed.
+ * A repeat that moved to another URL path (paging) is not a loop.
+ */
+async function repeatGuard(l: Live, snap: Snapshot | undefined, act: ExploreAct, el: { role: string; label?: string } | undefined, intent: string): Promise<"go" | "again" | "done"> {
+  const cur = await current(l);
+  if (!cur) return "done";
+  const key = actKey(act, el as Parameters<typeof actKey>[1]);
+  const same = (cur.tr.recent ?? []).filter((r) => r.key === key && !r.moved);
+  const last = cur.tr.recent?.at(-1);
+  if (!(same.length >= 2 || (last?.key === key && !last.moved))) return "go";
+  const warned = cur.tr.repeatWarnedAt !== undefined && cur.tr.acts - cur.tr.repeatWarnedAt <= RECENT_KEEP;
+  if (!warned) {
+    const d = snap && l.changedFrom ? diffSnapshots(l.changedFrom, snap) : undefined;
+    const effect = !d ? "Look at the page table again"
+      : d.fresh.size && !d.newPage ? `It worked: ${d.fresh.size} new element(s) appeared on the page after it (marked "new" in the page table; an open dialog is listed first). Act on those`
+      : d.newPage ? "The page changed after it. Act on the page as it is now"
+      : "The page did not change after it, so doing it again will not help";
+    await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+      tr.repeatWarnedAt = tr.acts;
+      tr.lastError = `You already did "${intent.slice(0, 80)}" on this element${same.length > 1 ? ` ${same.length} times` : ""}; it was NOT done again. ${effect}. Do not repeat it: choose another action, or STUCK if nothing fits.`.slice(0, 300);
+    }));
+    return "again";
+  }
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+    tr.steps = collapseRepeats(tr.steps);
+    tr.recent = [];
+    tr.repeatWarnedAt = undefined;
+    tr.lastError = `"${intent.slice(0, 80)}" was repeated with no progress.`;
+  }));
+  await humanStep(l, `the step after "${intent.slice(0, 50)}" (the AI kept repeating it with no progress)`);
+  return "done";
 }
 
 async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"again" | "done"> {
@@ -528,6 +575,7 @@ async function settleAct(l: Live, after: Snapshot) {
   const r = l.result;
   l.result = undefined;
   const before = l.before;
+  l.changedFrom = before;
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       const inf = tr.inFlight;
@@ -541,6 +589,12 @@ async function settleAct(l: Live, after: Snapshot) {
       }
       tr.tries = 0;
       tr.lastError = undefined;
+      if (inf.op !== "SCROLL" && inf.op !== "WAIT") {
+        // Loop guard memory: the act that ran, as a value-blind key (the same key decide() builds for the next proposal).
+        const on = before?.els.find((e) => e.id === inf.targetId);
+        const key = actKey({ op: inf.op, value: inf.value, option: inf.option, file: inf.file, url: inf.url, target_id: inf.targetId }, on);
+        tr.recent = [...(tr.recent ?? []), { key, ...(r?.check?.url_changed && before ? { moved: true } : {}) }].slice(-RECENT_KEEP);
+      }
       if (inf.op === "OPEN") {
         const host = openHost(inf.url ?? "");
         if (host && !tr.domains.includes(host)) tr.domains.push(host);
@@ -805,6 +859,8 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
         by: "you",
       });
       await saveStep(t, l, tr, ls, step, "you");
+      tr.recent = [];
+      tr.repeatWarnedAt = undefined;
       tr.manual = undefined;
       tr.stuck = undefined;
       tr.phase = "explore";
@@ -979,10 +1035,12 @@ async function finish(l: Live, note?: string) {
     });
     return void runStatusChanged(l.runId, S.failed);
   }
+  // A step the explorer repeated on the same page is saved once (the loop guard stops repeats; this covers old runs).
+  const all = collapseRepeats(tr.steps);
   // Tidy (small model, forced tool). A failure keeps the untidied steps and says so on the card.
   const tidied = await db(l, async (t) => {
     try {
-      return await tidy(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, tr.steps.map((s) => ({
+      return await tidy(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, all.map((s) => ({
         id: s.id, intent: s.intent, op: s.op, target: s.target, value: s.value, gate: s.gate ?? null, by: s.by,
       })));
     } catch (e) {
@@ -990,21 +1048,22 @@ async function finish(l: Live, note?: string) {
       throw e;
     }
   });
-  let steps = tr.steps;
+  let steps = all;
   const notes = [tr.note ?? note];
+  if (all.length < tr.steps.length) notes.push(`${tr.steps.length - all.length} repeated step(s) were left out.`);
   if (tidied) {
     const by = new Map(tidied.steps.map((s) => [s.id, s]));
     // Merge only focus / scroll noise: never a gate step, a step you did, or a step that types or uploads.
     const drop = new Set(tidied.merge.filter((id) => {
-      const s = tr.steps.find((x) => x.id === id);
+      const s = all.find((x) => x.id === id);
       return s && !s.gate && s.by === "ai" && s.op === "CLICK";
     }));
-    steps = tr.steps.filter((s) => !drop.has(s.id)).map((s) => {
+    steps = all.filter((s) => !drop.has(s.id)).map((s) => {
       const t = by.get(s.id);
       if (!t) return s;
       return { ...s, intent: (t.intent.trim() || s.intent).slice(0, 80), ...(s.gate ? {} : { idempotent: t.idempotent }) };
     });
-    if (!steps.length) steps = tr.steps;
+    if (!steps.length) steps = all;
   } else notes.push("The step names were not tidied (the tidy call failed).");
   if (!tr.domains.length) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
@@ -1156,9 +1215,12 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   if (cur.tr.inFlight) {
     if (l.result) await settleAct(l, p.data.snapshot);
     else return; // a snapshot without the act's result: wait for it (or the timeout)
-  } else if (cur.tr.manual) await manualChecked(l, p.data.snapshot);
-  else if (cur.tr.phase === "away") { if ((await backFromAway(l, p.data.snapshot)) === "gate") return; }
-  else if (cur.tr.phase === "gate") return gateChecked(l, p.data.snapshot);
+  } else {
+    l.changedFrom = undefined; // a plain fresh look: no act of ours is behind this page
+    if (cur.tr.manual) await manualChecked(l, p.data.snapshot);
+    else if (cur.tr.phase === "away") { if ((await backFromAway(l, p.data.snapshot)) === "gate") return; }
+    else if (cur.tr.phase === "gate") return gateChecked(l, p.data.snapshot);
+  }
   const now = await current(l);
   if (now) sendProgress(l, now.tr);
   await advance(l);

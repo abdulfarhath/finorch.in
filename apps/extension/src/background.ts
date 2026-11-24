@@ -669,7 +669,7 @@ type FrameShot = { frameId: number; snapshot: Snapshot; epoch: number; acted?: n
 
 async function frameShot(tabId: number, frameId: number, staticSet: string[], pageSig: string | undefined): Promise<FrameShot | null> {
   try {
-    const msg = { type: "snapshot", staticSet, page_sig: pageSig };
+    const msg = { type: "snapshot", staticSet, page_sig: pageSig, settle: true };
     const r = zSnapshotReply.safeParse(await chrome.tabs.sendMessage(tabId, msg, { frameId }));
     return r.success ? { frameId, snapshot: r.data.snapshot as unknown as Snapshot, epoch: r.data.epoch, acted: r.data.acted_id } : null;
   } catch {

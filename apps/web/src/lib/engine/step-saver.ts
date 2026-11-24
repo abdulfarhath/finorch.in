@@ -57,6 +57,7 @@ export function expectPasses(op: string, ok: boolean, check: Check | undefined, 
   if (!check) return { pass: true };
   if (op === "TYPE" || op === "SELECT") {
     if (check.new_error) return { pass: false, why: "the page showed an error after it" };
+    if (consumed(op, check)) return { pass: true };
     if (check.state_after !== undefined && check.state_after !== "filled") return { pass: false, why: `the field is ${check.state_after} after it` };
     return { pass: true };
   }
@@ -65,8 +66,16 @@ export function expectPasses(op: string, ok: boolean, check: Check | undefined, 
   return { pass: true };
 }
 
+/**
+ * A chip / tag input (a mail "To" box): the page took the typed text out of the field and drew it as a new element,
+ * so the field is empty again but the page has changed. Not a failed TYPE.
+ */
+// shortcut: "empty after TYPE + the page's controls changed" counts as taken by the page — upgrade: the extension reports the chip it saw appear next to the field
+const consumed = (op: string, check: Check | undefined) => op === "TYPE" && check?.state_after === "empty" && check.page_changed && !check.new_error;
+
 /** `expect` of a saved step, from the before page and the after snapshot. */
 export function expectOf(op: string, beforeSig: string, after: Snapshot, check: Check | undefined): NonNullable<RecipeStep["expect"]> {
+  if (consumed(op, check)) return { no_field_error: true };
   if (op === "TYPE" || op === "SELECT" || op === "UPLOAD") return { state: "filled", no_field_error: true };
   const changed = check ? check.page_changed : after.page_sig !== beforeSig;
   if (changed) return { next_page: after.page_sig };
@@ -86,6 +95,33 @@ export function actionStep(s: {
   if (s.option !== undefined && s.op === "SELECT" && !s.value) step.option = s.option.slice(0, 120);
   if (s.file && s.op === "UPLOAD") step.file = s.file;
   return step;
+}
+
+/**
+ * Loop-guard key of an act: op + target (role, label; the id only for an unlabeled element) + value NAME / option /
+ * file / url. Value-blind. The same key twice = the same action on the same target with no value difference.
+ */
+export function actKey(a: { op: string; value?: string; option?: string; file?: string; url?: string; target_id?: number }, el: Pick<SnapEl, "role" | "label"> | undefined): string {
+  return [a.op, el?.role ?? "", el?.label ?? (a.target_id !== undefined ? `#${a.target_id}` : ""), a.value ?? a.option ?? a.file ?? a.url ?? ""].join("|");
+}
+
+const sameStep = (a: RecipeStep, b: RecipeStep) =>
+  !a.gate && !b.gate && a.by === "ai" && b.by === "ai" && a.op === b.op && a.page === b.page && a.value === b.value && a.option === b.option && a.file === b.file
+  && a.target?.role === b.target?.role && JSON.stringify(a.target?.label ?? []) === JSON.stringify(b.target?.label ?? []);
+
+/**
+ * Drops a step that repeats the AI step just before it on the same page (same op, target and value name): a click
+ * the explorer repeated because it did not see the effect. One is kept. Gate steps and steps the user did are never
+ * dropped; a repeat that moved to another page (`next_page` on the kept one) is a real second step and stays.
+ */
+export function collapseRepeats(steps: RecipeStep[]): RecipeStep[] {
+  const out: RecipeStep[] = [];
+  for (const s of steps) {
+    const prev = out[out.length - 1];
+    if (prev && sameStep(prev, s) && !prev.expect?.next_page) continue;
+    out.push(s);
+  }
+  return out;
 }
 
 export const isStepGate = (k: string): k is GateKind => (ENUMS.gateKind as readonly string[]).includes(k);

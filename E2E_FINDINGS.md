@@ -142,6 +142,7 @@ Tokens used by this job (`ai_usage`, all purposes): 492,191 − 265,159 = **227,
 | B18 | "i entered it, continue" in the chat / run page: the run stalls, the extension refuses every act with "gate" | no server→extension signal when the gate is closed in the app; `apps/web/src/lib/ws/gateway.ts` + `apps/extension/src/background.ts` (new `gate_closed` frame) | 0f047d5 | pass |
 | B19 | No extension: "Started. Open the Orchesh extension side panel…" while the run was already ended | `packages/shared/src/terms.ts:EXT_START_TERMS` | 1e94a2c | pass |
 | B20 | A new training run took the user's other allowed tab (Wikipedia) instead of its own loading tab; away card named the wrong site | `apps/extension/src/background.ts:pickTab` (a loading tab has no URL for `tabs.query`), `training.ts:enterAway` | dd510f1 | pass |
+| B21 | Gmail (owner, Brave, run 9812): the explorer clicked Compose 25 times, each shown "done, saved"; it never saw the compose window; the run stopped only at the token cap (121k) | (1) `apps/extension/src/page/snapshot.ts:isHidden` dropped the whole subtree of a `visibility:hidden` element, so a visible dialog inside a hidden dock never reached the snapshot (DB proof: one page signature across all Compose clicks in runs 9812, ea9e, 4224); (2) `packages/snapshot/src/core.ts:toBudgetTable` cut "everything else" from the end of the page, where the dialog is appended; (3) `apps/extension/src/background.ts:waitLoaded` fixed 300 ms sleep, no DOM-quiet wait; (4) `page/execute.ts:type` refused contenteditable; (5) no repeat guard in `lib/engine/training.ts:decide` | this commit (D-106 … D-109) | **not re-tested** (owner decision: no test run); fixture `http://localhost:4000/fixture/mail` is written but was not run |
 | F1 | Error card of a paused run read "failed" | `components/templates/renderers/run.tsx:ErrorTemplate`, `lib/cards/enrich.ts` (new `paused` fact) | dd510f1 | code fix; cards already in a thread keep their old facts |
 
 ## Findings not fixed (owner decision or AI judgement)
@@ -160,6 +161,15 @@ Tokens used by this job (`ai_usage`, all purposes): 492,191 − 265,159 = **227,
 | F9 | Side panel allowed-sites list shows a new host only after a refresh | Low |
 | F10 | Run page "browser" shows "brave browser" while the run is in Chromium | SHORTCUTS 180 (the owner's Brave is connected to the same server) |
 | F11 | In dev, edits to shared files sent the browser into a reload loop until the dev server was restarted | Dev-only (HMR) |
+
+## Next items after B21
+
+| # | What | Why not now |
+|---|---|---|
+| N1 | Main-world history hook (flowprint `main-world/hooks.js:792`) so an SPA route change (pushState) is seen at once | Needs a MAIN-world script in every allowed page; the DOM-quiet wait covers the compose case |
+| N2 | Run the fixture `/fixture/mail` (simulator) as an E2E: one Compose click, To / Subject / body typed, stop at Send, no duplicate steps | Owner stopped all test runs for this fix |
+| N3 | B11 (link texts on the first visit) is NOT the same root cause: it is the value-blind static-text rule. Only icon-only links / buttons got a name (inner alt / aria-label / title) | Owner decision still open |
+| N4 | Screenshots: the explorer never gets a screenshot (value-blind table only). "screenshots off" in the side panel is the evidence capture (one masked shot before the final submit, one receipt); it does not change what the explorer sees | Not in scope |
 
 ## Not tested and why
 

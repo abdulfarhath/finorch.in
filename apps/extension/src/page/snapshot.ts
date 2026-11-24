@@ -4,6 +4,7 @@
 import type { GateKind } from "@orchesh/shared";
 import { fromDom, scanGates, snapshot, type DomLike, type Snapshot } from "@orchesh/snapshot";
 import { z } from "zod";
+import { whenQuiet } from "./settle.ts";
 
 const zHash = z.string().regex(/^[0-9a-f]{16}$/); // fnv64() output
 export const zSnapshotRequest = z.object({
@@ -12,6 +13,8 @@ export const zSnapshotRequest = z.object({
   page_sig: zHash.optional(),
   /** Static text set (A-18) from the server: hashes of text that may be shown as-is. */
   staticSet: z.array(zHash).max(20000),
+  /** Wait for the DOM to go quiet first (short, capped): the page may still be drawing what the last act opened. */
+  settle: z.boolean().optional(),
 });
 export type SnapshotRequest = z.infer<typeof zSnapshotRequest>;
 
@@ -33,17 +36,21 @@ export function markActed(el: Element): void {
 export let gated: ReadonlyMap<number, GateKind> = new Map();
 
 /**
- * Hidden = not rendered (display:none, closed <details>, detached) or visibility hidden. Not opacity:
- * styled checkboxes/radios are often opacity:0 inputs under a visible label. aria-hidden and [hidden]
- * are checked by the snapshot core itself. A hidden node hides its whole subtree in the core.
+ * `true` = not rendered (display:none, closed <details>, content-visibility:hidden, detached): the whole subtree is
+ * skipped. `"self"` = this element is not shown but a child may be: `visibility` is inherited and a child can set it
+ * back to `visible` (Gmail's compose dock is a `visibility:hidden` wrapper around visible dialogs), and an element
+ * without a box of its own can hold boxed children. Not opacity: styled checkboxes/radios are often opacity:0 inputs
+ * under a visible label. aria-hidden and [hidden] are checked by the snapshot core itself.
  */
-// shortcut: visibility:hidden hides the whole subtree, so a visible child is missed — upgrade: treat visibility as hidden only on leaf nodes or controls
-function isHidden(n: DomLike): boolean {
+function isHidden(n: DomLike): boolean | "self" {
   if (!(n instanceof Element)) return false;
   const cs = getComputedStyle(n);
   if (cs.display === "contents") return false; // no box of its own; children are checked one by one
-  if (cs.visibility === "hidden" || cs.visibility === "collapse") return true;
-  return n.getClientRects().length === 0;
+  if (cs.display === "none") return true;
+  if (typeof n.checkVisibility === "function" && !n.checkVisibility()) return true; // in a subtree that is not rendered
+  if (cs.visibility === "hidden" || cs.visibility === "collapse") return "self";
+  if (n.getClientRects().length === 0) return n.childElementCount > 0 ? "self" : true;
+  return false;
 }
 
 /**
@@ -81,6 +88,8 @@ export function onSnapshotMessage(
   if (sender.id !== chrome.runtime.id || sender.tab) return false; // only our own service worker
   if ((msg as { type?: unknown } | null)?.type !== "snapshot") return false;
   const req = zSnapshotRequest.safeParse(msg);
-  sendResponse(req.success ? takeSnapshot(req.data) : { ok: false, error: "bad_request" });
-  return false;
+  if (!req.success) return sendResponse({ ok: false, error: "bad_request" }), false;
+  if (!req.data.settle) return sendResponse(takeSnapshot(req.data)), false;
+  void whenQuiet().then(() => sendResponse(takeSnapshot(req.data)), () => sendResponse({ ok: false, error: "snapshot_failed" }));
+  return true; // async reply
 }
