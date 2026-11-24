@@ -29,7 +29,7 @@ import {
   labelOfName, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
 } from "@orchesh/shared";
-import { diffSnapshots, scanGates, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, scanGates, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -199,6 +199,20 @@ function missingType(name: string): string {
   return map[last] ?? "text";
 }
 
+const GATE_CONTROLS = new Set(["button", "link", "tab", "checkbox", "radio", "textbox", "combobox", "file"]);
+/**
+ * Dev log: why the detector opened a gate. One line per control that shows it: role + label (interface text, clipped
+ * to 60); a secret field or a field without a kept label is named by role only. Never a value (fields carry none).
+ */
+function logGate(runId: string, snap: Snapshot, gate: DetectedGate) {
+  for (const id of gate.elementIds) {
+    const el = snap.els[id];
+    if (!el || !GATE_CONTROLS.has(el.role)) continue;
+    const label = el.secret || el.label === undefined ? "" : el.label.replace(/\s+/g, " ").slice(0, 60);
+    console.log(`gate: run ${runId} kind ${gate.kind} by ${el.role}${el.icon ? " (icon)" : ""}${el.layer ? " (dialog)" : ""} "${label}"`);
+  }
+}
+
 const plain = (intent: string) => `"${intent.slice(0, 80)}"`;
 
 // ── The explore turn ───────────────────────────────────────────────────────
@@ -218,7 +232,10 @@ async function advance(l: Live): Promise<void> {
 
     // Gate detector on every fresh snapshot (R4). A captcha-only page with ordinary fields is filled first.
     const scan = snap ? scanGates(snap) : undefined;
-    if (scan?.gates.length && !scan.fillFirst) return openTrainingGate(l, scan.gates[0]!.kind, { announce: true });
+    if (snap && scan?.gates.length && !scan.fillFirst) {
+      logGate(l.runId, snap, scan.gates[0]!);
+      return openTrainingGate(l, scan.gates[0]!.kind, { announce: true });
+    }
 
     // No page and no site yet: the site flow (find the site, allow it once, open it), never "do this step yourself" (D-101).
     // (Here `!snap` means the extension said the run has no tab: advance() asks for a snapshot first otherwise.)
@@ -742,6 +759,9 @@ async function onGateFrame(l: Live, kind: HandoverKind) {
   if (!cur || isTerminal(cur.status)) return;
   if (cur.openGate === kind && cur.tr.phase === "gate") return; // re-sent after a reconnect
   if (cur.tr.phase === "review") return; // field review first; resume opens the gate
+  const shown = l.snap ? scanGates(l.snap).gates.find((g) => g.kind === kind) : undefined;
+  if (l.snap && shown) logGate(l.runId, l.snap, shown);
+  else console.log(`gate: run ${l.runId} kind ${kind} by extension (refused act or guarded control)`);
   await openTrainingGate(l, kind, { announce: false });
 }
 
@@ -759,6 +779,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
   const g0 = cur.tr.gate;
   const scan = scanGates(snap);
   const still = scan.gates.length && !scan.fillFirst ? scan.gates[0]!.kind : undefined;
+  if (still) logGate(l.runId, snap, scan.gates[0]!);
   if (still && snap.page_sig === g0.sig) return openTrainingGate(l, still, { announce: false });
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {

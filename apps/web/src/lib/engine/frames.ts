@@ -20,6 +20,7 @@ const zEl = z.strictObject({
   options: z.array(zText).max(2000).optional(),
   selected: zText.optional(),
   layer: z.literal(true).optional(),
+  icon: z.literal(true).optional(),
 }).transform((el) => {
   // Value guard again on the server (docs/03 V8): the snapshotter drops value-looking text, but the frame comes
   // from outside. Such text is stripped here, so it never reaches the resolver, the AI table or a log.

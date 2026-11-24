@@ -93,10 +93,12 @@ export function scanGates(snapshot: Snapshot): GateScan {
 
   for (const el of live) {
     const g = gateOfControl(el.role, el.label ?? "", el.secret);
-    if (g?.opens) open(g.kind, el);
+    // An icon-only control named by an inner icon's alt / title guards only (R4 still: code never acts on it; a
+    // click on it by the AI opens the gate). Gmail and other apps carry such tooltips on plain pages.
+    if (g?.opens && !el.icon) open(g.kind, el);
     else if (g) {
       controls.set(el.id, g.kind);
-      declaration ||= el.role === "checkbox";
+      declaration ||= el.role === "checkbox" && !g.opens;
     }
   }
   // Login: a password field (above), or a user name field together with a login button. A link is never enough.

@@ -20,6 +20,8 @@ export interface SnapNode<R = unknown> {
   hiddenSelf?: boolean;
   /** An open dialog or top layer starts here (adapter: `<dialog open>`, popover). ARIA dialogs are read from attrs. */
   layer?: boolean;
+  /** `label` is the name of an inner icon (alt / aria-label / title of a child node), not the control's own name. */
+  iconName?: boolean;
   /** Combobox option texts (static, V4). */
   options?: readonly string[];
   /** Options come from an ARIA popup (page script, may echo typed text): shown only when static (V4). */
@@ -50,6 +52,11 @@ export interface SnapEl {
   selected?: string;
   /** Inside an open dialog / top layer (role=dialog, alertdialog, aria-modal, `<dialog open>`): first in the explorer's table. */
   layer?: true;
+  /**
+   * The label is an inner icon's alt / aria-label / title (an icon-only button or link). A gate word in it guards the
+   * control (code never acts on it) but does not open a gate by itself: icon tooltips are too loose a signal.
+   */
+  icon?: true;
 }
 
 export interface Snapshot {
@@ -174,6 +181,7 @@ interface Raw<R> {
   ariaOptions?: boolean;
   selected?: string;
   layer: boolean;
+  icon?: boolean;
   ref?: R;
 }
 
@@ -194,7 +202,8 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
       SECRET.test([n.attrs.type, n.attrs.autocomplete, n.attrs.name, n.attrs.id, n.label].join(" "));
     const state = secret ? undefined : field ? stateOf(n) : stateOf(n) === "disabled" ? "disabled" : undefined;
     const isLabel = role !== "link" || n.label !== undefined;
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, ref: n.ref });
+    const icon = n.iconName === true && !!n.label && name === n.label;
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
     if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet, layer);
     return;
@@ -250,6 +259,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
   const els = raws.map((r, id): SnapEl => {
     const el: SnapEl = { id, role: r.role, ...keep(r.name, r.isLabel) };
     if (r.layer) el.layer = true;
+    if (r.icon && el.label !== undefined) el.icon = true;
     if (r.secret) return { ...el, secret: true };
     if (r.state) el.state = r.state;
     if (r.options) {

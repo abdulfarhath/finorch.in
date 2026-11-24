@@ -48,9 +48,42 @@ function isHidden(n: DomLike): boolean | "self" {
   if (cs.display === "contents") return false; // no box of its own; children are checked one by one
   if (cs.display === "none") return true;
   if (typeof n.checkVisibility === "function" && !n.checkVisibility()) return true; // in a subtree that is not rendered
+  // A child that inherits visibility:hidden is "self" too, so its own text and role never count: only a child whose
+  // OWN computed visibility is "visible" is read (Gmail compose dialog in its hidden dock).
   if (cs.visibility === "hidden" || cs.visibility === "collapse") return "self";
   if (n.getClientRects().length === 0) return n.childElementCount > 0 ? "self" : true;
+  if (reshown(n) && !onScreen(n, cs)) return true;
   return false;
+}
+
+// Per snapshot: is this element inside a part that a visibility:hidden wrapper shows again by its own style?
+let reshownMemo = new WeakMap<Element, boolean>();
+const isVisHidden = (v: string) => v === "hidden" || v === "collapse";
+function reshown(n: Element): boolean {
+  const got = reshownMemo.get(n);
+  if (got !== undefined) return got;
+  const p = n.parentElement;
+  const r = !p ? false : isVisHidden(getComputedStyle(p).visibility) ? !isVisHidden(getComputedStyle(n).visibility) : reshown(p);
+  reshownMemo.set(n, r);
+  return r;
+}
+
+const LEAF_CONTROL = new Set(["a", "button", "input", "select", "textarea", "img"]);
+/**
+ * Really on screen, for an element inside a part that a hidden wrapper shows again: not transparent, not clipped away,
+ * not parked outside the viewport, and a control has a box with area. Apps park menus, feedback forms and preloaded
+ * dialogs inside hidden layers this way (offscreen at -10000px, opacity 0, clip rect(0 0 0 0), 0x0). A dialog the user
+ * can see (Gmail compose) passes. A 0x0 container is kept: its children may overflow it, each is checked itself.
+ */
+function onScreen(n: Element, cs: CSSStyleDeclaration): boolean {
+  if (Number(cs.opacity) === 0) return false;
+  if (/rect\(\s*0(px)?[\s,]+0(px)?[\s,]+0(px)?[\s,]+0(px)?\s*\)/.test(cs.clip)) return false;
+  const r = n.getBoundingClientRect();
+  const area = r.width >= 1 && r.height >= 1;
+  if (!area) return !(LEAF_CONTROL.has(n.tagName.toLowerCase()) || n.hasAttribute("role"));
+  const vw = window.innerWidth || document.documentElement.clientWidth;
+  const vh = window.innerHeight || document.documentElement.clientHeight;
+  return r.right > 0 && r.bottom > 0 && r.left < vw && r.top < vh;
 }
 
 /**
@@ -60,6 +93,7 @@ function isHidden(n: DomLike): boolean | "self" {
 export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
   const set = new Set(req.staticSet);
   try {
+    reshownMemo = new WeakMap();
     const res = snapshot(fromDom(document.body, isHidden), {
       url: location.href,
       staticSet: (sig) => (req.page_sig === undefined || req.page_sig === sig ? set : undefined),

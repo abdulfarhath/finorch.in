@@ -151,16 +151,21 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean | "self
     }
   }
   let label = labelOf(el, tag);
+  let iconName = false;
   if (!label) {
     const type = (attrs.type ?? "text").toLowerCase();
     const textField = tag === "textarea" || tag === "select" || el.isContentEditable === true || role === "textbox" || role === "searchbox" || role === "combobox"
       || (tag === "input" && !["hidden", "checkbox", "radio", "file", "submit", "button", "reset", "image"].includes(type));
     if (textField) label = siblingLabel(el);
-    else if ((tag === "button" || (tag === "a" && attrs.href !== undefined) || NAMED_ROLES.has(role)) && !squash(safeText(el))) label = innerName(el);
+    else if ((tag === "button" || (tag === "a" && attrs.href !== undefined) || NAMED_ROLES.has(role)) && !squash(safeText(el))) {
+      label = innerName(el);
+      iconName = label !== undefined;
+    }
   }
   const hid = isHidden?.(el);
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
   if (hid === "self") node.hiddenSelf = true;
+  if (iconName) node.iconName = true;
   if (tag === "dialog" && el.getAttribute?.("open") != null) node.layer = true;
   if (valueBearing || tag === "button") node.disabled = el.disabled === true;
   if (valueBearing && !aria) node.filled = isFilled(el, tag);
