@@ -84,32 +84,23 @@ export function Chat({
   /** Count and id of the last message already scrolled to (undefined = first render). */
   const lastTail = useRef<string | undefined>(undefined);
 
-  // Braces: scrollIntoView returns a Promise in new Chrome, and an effect may only return a clean-up function.
+  // The chat never moves the reader (owner rule, 2026-11-24): no jump on the 5 s poll, on a new message or on a new
+  // card. Only two moves: the first open of the chat starts at the end, and the user's own new order goes to the end.
+  // A new missing_data / your_turn card is announced in the live region instead; the user scrolls to it.
   useEffect(() => {
-    // The 5 s poll gives a new `thread` array each time. Scroll to the end only when a new message arrived,
-    // and only if the reader is already near the end, or the new message is the user's own order.
-    // A reader who scrolled up to read stays where they are.
     const tail = thread[thread.length - 1];
     const tailKey = tail ? `${thread.length}:${tail.id}` : "";
     const firstTail = lastTail.current === undefined;
     if (lastTail.current !== tailKey) {
       lastTail.current = tailKey;
-      const end = endRef.current;
-      const nearEnd = !!end && end.getBoundingClientRect().top <= window.innerHeight + 240;
-      if (end && (firstTail || nearEnd || tail?.role === "user")) end.scrollIntoView({ block: "end" });
+      if (firstTail || tail?.role === "user") endRef.current?.scrollIntoView({ block: "end" });
     }
-    // A missing_data / your_turn card that arrived (poll, refresh, an answer): into view, focus its first control.
-    // On the first render only while a run really waits for values (an old card is not re-focused on every visit).
     const last = [...thread].reverse().find((m) => m.role === "assistant" && ATTENTION.has(m.card.t));
     const id = last?.id ?? null;
     const first = seen.current === undefined;
     if (seen.current === id) return;
     seen.current = id;
     if (!last || (first && !(waiting && last.card.t === "missing_data"))) return;
-    const el = logRef.current?.querySelector<HTMLElement>(`[data-msg="${last.id}"]`);
-    if (!el) return;
-    el.scrollIntoView({ block: "center" });
-    el.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea, button.btn--primary, button")?.focus({ preventScroll: true });
     setStatus(last.card.t === "missing_data" ? T.answerNeeded : T.yourTurnNow);
   }, [thread, waiting]);
 
