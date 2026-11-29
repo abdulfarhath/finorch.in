@@ -68,6 +68,12 @@ export async function officerPalette(tx: Tx, agentId: string | null | undefined)
   return agentFacts(await agentList(tx), agentId)?.palette;
 }
 
+/** Every agent with its palette, in creation order (the dispatch diagram, loop 7.2). */
+export async function agentPalettes(tx: Tx): Promise<{ id: string; name: string; palette: Palette }[]> {
+  const list = await agentList(tx);
+  return list.map((a, i) => ({ id: a.id, name: clip(a.name, 40), palette: paletteAt(list, i) }));
+}
+
 /** The palette the next new officer takes (`nextPalette` in save_subagent). */
 export async function nextOfficerPalette(tx: Tx): Promise<{ palette: Palette; slugTaken: (slug: string) => boolean }> {
   const list = await agentList(tx);

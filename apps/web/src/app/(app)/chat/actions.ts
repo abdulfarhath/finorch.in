@@ -17,11 +17,12 @@ import {
   agents, and, closeGate, createRun, desc, eq, isNotNull, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
   subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
-import { labelOfName, isSessionValueName, SAVE_SOLDIER_TERMS, TERMS, zRunMode, zRunStatus } from "@orchesh/shared";
+import { labelOfName, isSessionValueName, SAVE_SOLDIER_TERMS, TERMS, zRunMode, zRunStatus, type DispatchInput } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
-import { nextOfficerPalette, officerPalette } from "@/lib/cards/enrich";
+import { agentPalettes, nextOfficerPalette, officerPalette } from "@/lib/cards/enrich";
+import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
 import { siteRuleDecided } from "@/lib/engine/training";
@@ -48,7 +49,11 @@ import { heldStart, holdStart, sameStartAgain, takeHeldStart } from "@/lib/held-
  * `checking`: hosts whose terms check the page now starts with POST /api/site-check (A-88).
  * `start`: the client sends the extension this v3 `start` message. `redirect`: the page to open.
  */
-export type ChatResult = { error?: string; status?: string; redirect?: string; start?: ExtStart; checking?: string[]; chatId?: string };
+export type ChatResult = {
+  error?: string; status?: string; redirect?: string; start?: ExtStart; checking?: string[]; chatId?: string;
+  /** loop 7.2: the router's pick for this order (ids and names only), drawn above the live line on Home. */
+  dispatch?: DispatchInput;
+};
 
 const zId = z.uuid();
 const zWhere = z.strictObject({ sessionId: zId.optional() }).optional();
@@ -75,7 +80,10 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
   const p = zOrder.safeParse(input);
   if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid order." };
   const { text: raw, agentId, sessionId } = p.data;
-  let out: { chatId: string; checking: string[]; site?: ChatResult; answer?: { userId: string; runId: string; saved: string[]; status: string } };
+  let out: {
+    chatId: string; checking: string[]; site?: ChatResult; answer?: { userId: string; runId: string; saved: string[]; status: string };
+    dispatch?: DispatchInput;
+  };
   try {
     out = await placeOrder(raw, agentId, sessionId);
   } catch (e) {
@@ -92,7 +100,14 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
     }
     return paths({ chatId: out.chatId, status: a.status });
   }
-  return paths({ chatId: out.chatId, ...(out.checking.length ? { checking: out.checking } : {}) });
+  return paths({ chatId: out.chatId, ...(out.checking.length ? { checking: out.checking } : {}), ...(out.dispatch ? { dispatch: out.dispatch } : {}) });
+}
+
+/** loop 7.2: the dispatch event of a reply card (agents, the picked agent's subagents; ids and names only). */
+async function dispatchFor(tx: Tx, card: { t: string; data: unknown }): Promise<DispatchInput | undefined> {
+  if (card.t !== "agent_suggest" && card.t !== "teach") return undefined;
+  const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents);
+  return dispatchPick(card, await agentPalettes(tx), subs) ?? undefined;
 }
 
 async function placeOrder(raw: string, agentId: string | undefined, sessionId: string | undefined) {
@@ -136,7 +151,7 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
     const hosts = [...linked.map((host) => ({ host, linked: true })), ...fromSkill.map((host) => ({ host, linked: false }))];
     // A1: a teach card (no soldier yet) shows the new site itself; the ONE rule card comes after "start training".
     const ask = reply.card.t !== "teach";
-    return { chatId, checking: await siteCards(tx, user.id, hosts.slice(0, MAX_HOSTS), chatId, { ask }) };
+    return { chatId, checking: await siteCards(tx, user.id, hosts.slice(0, MAX_HOSTS), chatId, { ask }), dispatch: await dispatchFor(tx, reply.card) };
   });
 }
 

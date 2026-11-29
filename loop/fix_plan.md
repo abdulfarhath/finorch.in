@@ -42,7 +42,7 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 ## Milestone 7: dispatch animation (spec: SPEC-2-ui.md §3.2)
 
 - [x] 7.1 `DispatchDiagram` component (SVG + CSS, tokens only), from `Dispatch.dc.html`, plays once in about 1.5 s, reduced motion = final state, one status line. Test: props type has no value field; reduced-motion render shows the picked subagent at full strength.
-- [ ] 7.2 Wire it: the router's pick (agent, subagent or "new") is posted with each order on Home and drawn above the live line. Test: the pick event built in `chat/actions.ts` carries ids and names only.
+- [x] 7.2 Wire it: the router's pick (agent, subagent or "new") is posted with each order on Home and drawn above the live line. Test: the pick event built in `chat/actions.ts` carries ids and names only.
 - [ ] 7.3 Same diagram in the extension side panel (port the component to the panel's plain TS/DOM, or share the SVG builder). Test: the builder returns the same node count for the same input in both places.
 
 ## Milestone 8: Ask VCFO ports (spec: SPEC-2-ui.md §3.4; source read-only)

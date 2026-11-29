@@ -8,8 +8,9 @@
  */
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { DECK_TERMS as T, TERMS } from "@orchesh/shared";
+import { DECK_TERMS as T, TERMS, type DispatchInput } from "@orchesh/shared";
 import { Avatar } from "@/components/Avatar";
+import { DispatchDiagram } from "@/components/DispatchDiagram";
 import { OrderBox, type OrderOfficer } from "@/components/deck/OrderBox";
 import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
@@ -65,6 +66,7 @@ export function Chat({
   const [pending, start] = useTransition();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [guide, setGuide] = useState<Guide | null>(null);
+  const [dispatch, setDispatch] = useState<{ input: DispatchInput; key: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const where = sessionId ? { sessionId } : undefined;
 
@@ -210,8 +212,13 @@ export function Chat({
         sessionId={sessionId}
         placeholder={waiting ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runNo)) : T.replyPlaceholder}
         uploadRoute={uploadRoute}
-        onDone={(r) => void after(r)}
+        onDone={(r) => {
+          // loop 7.2: each order shows the router's pick (or none) above the live line; a new key replays the animation.
+          setDispatch(r.dispatch ? { input: r.dispatch, key: (dispatch?.key ?? 0) + 1 } : null);
+          void after(r);
+        }}
       />
+      {dispatch && <DispatchDiagram key={dispatch.key} {...dispatch.input} />}
       <p role="status" aria-live="polite" className="small muted">
         {pending ? T.working : status}
       </p>
