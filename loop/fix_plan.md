@@ -15,5 +15,5 @@ Record each turn in `loop/PROGRESS.md` as usual.
 - [x] 6.4 Light/dark tokens: every colour a token with light and dark values; `data-theme` light/dark plus system; no-flash inline script in the root layout; same tokens in the extension's `hallmark.css`. Test: token test of §4.4 (every token has both values, AA pairs pass).
 - [x] 6.5 Settings: Light / Dark / System choice (localStorage in try/catch). Test: the theme helper maps each choice to the right attribute and survives a throwing storage.
 - [x] 8.1 (a) NDJSON stream route `apps/web/src/app/api/chat/stream/route.ts` + client reader; drives the live line and the dispatch event. Test: reader joins a split line and skips a bad one; route refuses without a session.
-- [ ] 8.6 (f) Upload progress chips in chat uploads. Test: progress reducer.
+- [x] 8.6 (f) Upload progress chips in chat uploads. Test: progress reducer.
 - [ ] 8.7 (g) Ghost cursor overlay in the run tab (extension). Test: the message carries a rectangle only; no cursor for a gate control; none under reduced motion.

@@ -8,6 +8,7 @@ import { forwardRef, useId, useImperativeHandle, useRef, useState, useTransition
 import { DECK_TERMS as T, TERMS } from "@orchesh/shared";
 import { giveOrder, uploadSession, type ChatResult } from "@/app/(app)/chat/actions";
 import { fileNameOf, uploadToSession } from "./upload-client";
+import { UploadChips, useUploads } from "./UploadChips";
 
 export type OrderOfficer = { id: string; name: string };
 export type OrderBoxHandle = { fill: (text: string, agentId?: string) => void };
@@ -45,17 +46,20 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
   }));
 
   const file = useRef<HTMLInputElement>(null);
+  const { uploads, track, clear } = useUploads();
 
   /** Posts one file to the sessions upload route (into the open session, or the current chat's session). */
   async function attach(route: string, f: File) {
     setStatus(T.working);
+    clear();
     const s = await uploadSession(sessionId ? { sessionId } : {});
     if (!s.sessionId) {
       setStatus(s.error ?? T.attachFailed);
       return;
     }
     const name = fileNameOf(f);
-    const err = await uploadToSession(route, s.sessionId, name, f);
+    const id = s.sessionId;
+    const err = await track(f, (onProgress) => uploadToSession(route, id, name, f, onProgress));
     setStatus(err ? `${f.name}: ${err}` : `${f.name} (${name}): ${T.attached}`);
   }
 
@@ -142,6 +146,7 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
           {pending ? T.working : TERMS.giveOrder}
         </button>
       </div>
+      <UploadChips uploads={uploads} />
       <p role="status" aria-live="polite" className="small muted">{status}</p>
     </form>
   );

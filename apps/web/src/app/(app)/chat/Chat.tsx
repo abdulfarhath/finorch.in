@@ -19,6 +19,7 @@ import { pollWhileUsed } from "@/lib/poll";
 import { streamRun } from "@/lib/run-stream";
 import { startInExtension } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
+import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadGuide, uploadSession, type ChatResult } from "./actions";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
@@ -67,6 +68,7 @@ export function Chat({
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [guide, setGuide] = useState<Guide | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const { uploads, track, clear } = useUploads();
   const where = sessionId ? { sessionId } : undefined;
 
   // While a run of this chat is live, the thread is read again every 5 s, so a new missing_data / your_turn card shows.
@@ -166,8 +168,10 @@ export function Chat({
       if (files.length && a.type === "missing_data_submit" && uploadRoute) {
         const s = await uploadSession({ ...(sessionId ? { sessionId } : {}), ...(a.runId ? { runId: a.runId } : {}) });
         if (!s.sessionId) return setStatus(s.error ?? "The file was not attached.");
+        const sid = s.sessionId;
+        clear();
         for (const [key, f] of files) {
-          const err = await uploadToSession(uploadRoute, s.sessionId, key, f);
+          const err = await track(f, (onProgress) => uploadToSession(uploadRoute, sid, key, f, onProgress));
           if (err) return setStatus(`${f.name}: ${err}`);
         }
       }
@@ -219,6 +223,7 @@ export function Chat({
         />
       )}
 
+      <UploadChips uploads={uploads} />
       <OrderBox
         officers={officers}
         sessionId={sessionId}

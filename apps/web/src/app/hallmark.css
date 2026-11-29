@@ -101,6 +101,15 @@
 .order textarea:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .order-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
 .order-actions .btn--primary { margin-left: auto; }
+/* Upload progress chips (SPEC-2 §3.4 f, components/deck/UploadChips.tsx). */
+.upload-chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin: 0; padding: 0; list-style: none; }
+.upload-chip { display: inline-flex; flex-direction: column; gap: var(--space-3xs); max-width: 100%; padding: var(--space-2xs) var(--space-sm); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-xs); }
+.upload-chip[data-status="done"] { border-color: var(--color-live); }
+.upload-chip[data-status="failed"] { border-color: var(--color-error); color: var(--color-error); }
+.upload-chip__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 32ch; }
+.upload-chip__bar { display: block; height: 3px; border-radius: var(--radius-bar); background: var(--color-rule); overflow: hidden; }
+.upload-chip__bar > span { display: block; height: 100%; background: var(--color-accent); transition: width var(--dur-short) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .upload-chip__bar > span { transition: none; } }
 
 .btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); min-height: 40px; padding-inline: var(--space-lg); border: 0; border-radius: var(--radius-pill); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out), box-shadow var(--dur-micro) var(--ease-out); }
 .btn::after { content: ""; position: absolute; inset: -4px; }
