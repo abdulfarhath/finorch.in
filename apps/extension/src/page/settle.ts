@@ -6,6 +6,35 @@ const QUIET_MS = 400; // longer than the worker's 300 ms sleep, so a change that
 const MAX_MS = 2500; // pages that never stop mutating (spinners, carousels, tickers)
 const WATCH_MS = 6000; // the observer is dropped this long after the last arm
 
+// Decoration regions (flowprint content/lib/observe.js:27): parts of a page that change all the time and mean nothing
+// for the next step. A change inside one does not hold the snapshot back.
+export const ANIM_SEL =
+  '[class*="anim"], [class*="spinner"], [class*="loader"], [class*="loading"], [class*="carousel"], [class*="ticker"], [class*="marquee"], [class*="progress"], [class*="skeleton"], canvas, video, [aria-live]';
+
+interface NodeLike {
+  closest?(selector: string): unknown;
+  parentElement?: { closest(selector: string): unknown } | null;
+}
+/** The two fields of a MutationRecord this file reads. Structural, so a test needs no DOM. */
+export interface RecordLike {
+  type: string;
+  target: NodeLike;
+}
+
+/**
+ * True when at least one record is a structural change outside a decoration region (flowprint A2 filter,
+ * observe.js:468-479). Text ticks (clocks, counters) never count.
+ */
+export function countsAsChange(records: readonly RecordLike[]): boolean {
+  for (const r of records) {
+    if (r.type === "characterData") continue;
+    const el = typeof r.target.closest === "function" ? r.target : r.target.parentElement;
+    if (el?.closest?.(ANIM_SEL)) continue;
+    return true;
+  }
+  return false;
+}
+
 let mo: MutationObserver | undefined;
 let last = 0;
 let off: ReturnType<typeof setTimeout> | undefined;
@@ -17,8 +46,7 @@ export function armSettle(): void {
   if (mo) return;
   last = performance.now();
   mo = new MutationObserver((records) => {
-    // Structural changes only (flowprint A2 filter): text ticks (clocks, counters) do not hold the snapshot back.
-    if (records.some((r) => r.type !== "characterData")) last = performance.now();
+    if (countsAsChange(records)) last = performance.now();
   });
   mo.observe(document.documentElement, {
     childList: true, subtree: true, attributes: true,
