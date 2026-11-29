@@ -2,10 +2,10 @@
 
 /**
  * The order box (`#order`, Main.html / Commander.html): textarea, "officer: auto" picker, "attach file", give order.
- * The `/` shortcut in AppFrame focuses #order. Enter gives the order; Shift+Enter is a new line.
+ * The `/` shortcut in AppFrame focuses #order. Keys (`boxKey`): Enter gives the order, Shift+Enter is a new line, Esc leaves the box.
  */
 import { forwardRef, useId, useImperativeHandle, useRef, useState, useTransition } from "react";
-import { DECK_TERMS as T, TERMS } from "@orchesh/shared";
+import { DECK_TERMS as T, TERMS, boxKey } from "@orchesh/shared";
 import { giveOrder, uploadSession, type ChatResult } from "@/app/(app)/chat/actions";
 import { fileNameOf, uploadToSession } from "./upload-client";
 import { UploadChips, useUploads } from "./UploadChips";
@@ -99,7 +99,9 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
         aria-describedby={hint}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
+          const act = boxKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing });
+          if (act === "send") submit(e);
+          else if (act === "blur") e.currentTarget.blur();
         }}
       />
       <p id={hint} className="tpl-sr-only">{T.orderHint}</p>

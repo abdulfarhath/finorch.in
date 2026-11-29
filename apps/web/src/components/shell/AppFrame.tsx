@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { SHELL_TERMS } from "@orchesh/shared";
+import { SHELL_TERMS, slashFocuses } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ActivityPanel } from "./ActivityPanel";
 import { ExtensionLink } from "./ExtensionLink";
@@ -64,9 +64,7 @@ export function AppFrame({ initial, extensionId, children }: { initial: ShellDat
   // "/" focuses the order box (#order, or the old chat's #ask) from anywhere; elsewhere it opens the command deck.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = e.target as HTMLElement;
-      if (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
+      if (!slashFocuses(e, e.target instanceof HTMLElement ? e.target : null)) return;
       e.preventDefault();
       const box = document.getElementById("order") ?? document.getElementById("ask");
       if (box) box.focus();

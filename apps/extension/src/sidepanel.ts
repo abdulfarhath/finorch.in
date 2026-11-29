@@ -5,7 +5,7 @@
 // Reads state from chrome.storage.session (never the token, never a value); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, PAIR_PAGE, RULES_PAGE, SITE_ACCESS_ALL } from "./config.ts";
-import { type AvatarState, type FieldState, type HandoverKind, TERMS, zFieldState, zHandoverKind } from "@orchesh/shared";
+import { type AvatarState, type FieldState, type HandoverKind, TERMS, boxKey, slashFocuses, zFieldState, zHandoverKind } from "@orchesh/shared";
 import { type Session, browserLabel, getSession } from "./device.ts";
 import { buildDispatch } from "./dispatch-ui.ts";
 import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
@@ -656,6 +656,18 @@ function activity(): void {
 }
 document.addEventListener("pointerdown", activity);
 document.addEventListener("keydown", activity);
+
+// Composer keys (SPEC-2 §3.4 c, D-129): the panel has no order box (orders are given in the app), so "/" focuses
+// the first visible text box (the pairing form) and Esc leaves a text box. Enter already sends the form.
+document.addEventListener("keydown", (e) => {
+  const at = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+  if (slashFocuses(e, at)) {
+    const box = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="text"]')).find((i) => i.offsetParent !== null);
+    if (!box) return;
+    e.preventDefault();
+    box.focus();
+  } else if (at instanceof HTMLInputElement && at.type === "text" && boxKey(e) === "blur") at.blur();
+});
 
 async function renderAll(changes?: Record<string, chrome.storage.StorageChange>): Promise<void> {
   const [s, g, e, t, v] = await Promise.all([getSession(), getGate(), getEvidence(), getTeach(), getRunView()]);

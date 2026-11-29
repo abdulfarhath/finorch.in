@@ -10,3 +10,4 @@ export * from "./skill-files.ts";
 export * from "./value-names.ts";
 export * from "./ext-protocol.ts";
 export * from "./dispatch.ts";
+export * from "./composer-keys.ts";
