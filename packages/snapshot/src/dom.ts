@@ -20,6 +20,10 @@ export interface DomLike {
   options?: ArrayLike<{ text: string; value: string }>;
   isContentEditable?: boolean;
   previousElementSibling?: DomLike | null;
+  parentElement?: DomLike | null;
+  closest?(selector: string): DomLike | null;
+  querySelector?(selector: string): DomLike | null;
+  querySelectorAll?(selector: string): ArrayLike<DomLike>;
 }
 
 const ELEMENT = 1;
@@ -89,7 +93,7 @@ function labelOf(el: DomLike, tag: string): string | undefined {
 }
 
 // Label fallbacks ported from the owner's flowprint extension (content/lib/labels.js: inner name :168, previous
-// sibling :92), on Orchesh's safeText (never innerText: a nested field's value must not leak, R2/R3).
+// sibling :92, container :85-91), on Orchesh's safeText (never innerText: a nested field's value must not leak, R2/R3).
 const NAMED_ROLES = new Set(["button", "link", "tab", "menuitem"]);
 const SIBLING_MAX = 60;
 
@@ -110,6 +114,28 @@ function siblingLabel(el: DomLike): string | undefined {
   const prev = el.previousElementSibling;
   if (!prev || VALUE_TAGS.has((prev.tagName ?? "").toLowerCase())) return undefined;
   const t = squash(safeText(prev));
+  return t && t.length < SIBLING_MAX ? t : undefined;
+}
+
+// Form-field containers and the label-like elements inside them (flowprint labels.js:9-10).
+const CONTAINER_SEL = '[class*="form-group"], [class*="form-field"], [class*="field"], mat-form-field, [class*="control"], [class*="input-group"]';
+const LABEL_SEL = 'label, [class*="label"], mat-label, legend';
+const FIELD_SEL =
+  'input:not([type=hidden i]):not([type=submit i]):not([type=button i]):not([type=reset i]):not([type=image i]), select, textarea, ' +
+  '[contenteditable]:not([contenteditable=false i]), [role=textbox], [role=searchbox], [role=combobox]';
+
+/**
+ * A text field with no label of its own and no text before it: the label-like element of the form-field container
+ * around it (FIX_DECISIONS_TAKEN D-114). The search starts at the parent (an input with class "form-control" matches
+ * the container list by itself) and the container must hold exactly one field: in a group of fields the first label
+ * would name them all.
+ */
+function containerLabel(el: DomLike): string | undefined {
+  const box = el.parentElement?.closest?.(CONTAINER_SEL);
+  if (!box || (box.querySelectorAll?.(FIELD_SEL).length ?? 0) !== 1) return undefined;
+  const lab = box.querySelector?.(LABEL_SEL);
+  if (!lab || lab === el) return undefined;
+  const t = squash(safeText(lab)).replace(/\s*[*:：]+$/, ""); // a required marker is punctuation, not a name
   return t && t.length < SIBLING_MAX ? t : undefined;
 }
 
@@ -156,7 +182,7 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean | "self
     const type = (attrs.type ?? "text").toLowerCase();
     const textField = tag === "textarea" || tag === "select" || el.isContentEditable === true || role === "textbox" || role === "searchbox" || role === "combobox"
       || (tag === "input" && !["hidden", "checkbox", "radio", "file", "submit", "button", "reset", "image"].includes(type));
-    if (textField) label = siblingLabel(el);
+    if (textField) label = siblingLabel(el) ?? containerLabel(el);
     else if ((tag === "button" || (tag === "a" && attrs.href !== undefined) || NAMED_ROLES.has(role)) && !squash(safeText(el))) {
       label = innerName(el);
       iconName = label !== undefined;

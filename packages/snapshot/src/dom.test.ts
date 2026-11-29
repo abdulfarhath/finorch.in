@@ -47,3 +47,51 @@ test("a field is not a label for the next field", () => {
   const row = fromDom(el("div", {}, [el("input", {}), el("input", {})]));
   assert.equal(row.children[1]?.label, undefined);
 });
+
+// ── Container-label rule (loop 1.3, flowprint labels.js:85-91) ─────────────
+/** Wires a fake form-field container: `fields` sit inside `box` (each under its own wrapper), `lab` is its label element. */
+function group(lab: DomLike, fields: DomLike[]): DomLike {
+  const wraps = fields.map((f) => {
+    const w = el("div", {}, [f]);
+    w.closest = () => box;
+    f.parentElement = w;
+    f.closest = () => f; // an input with class "form-control" matches the container list by itself
+    return w;
+  });
+  const box: DomLike = el("div", { class: "form-group" }, [lab, ...wraps]);
+  box.querySelector = () => lab;
+  box.querySelectorAll = () => fields;
+  return box;
+}
+const fieldOf = (box: DomLike, i = 0) => fromDom(box).children[i + 1]?.children[0];
+
+test("text field with no label takes the label of its form-field container", () => {
+  const box = group(el("span", { class: "label" }, [txt("PAN *")]), [el("input", { class: "form-control" })]);
+  assert.equal(fieldOf(box)?.label, "PAN");
+});
+
+test("no container label when the container holds two fields", () => {
+  const box = group(el("span", { class: "label" }, [txt("Address")]), [el("input", {}), el("input", {})]);
+  assert.equal(fieldOf(box, 0)?.label, undefined);
+  assert.equal(fieldOf(box, 1)?.label, undefined);
+});
+
+test("the sibling label still wins over the container label", () => {
+  const input = el("input", {});
+  const box = group(el("span", { class: "label" }, [txt("Other")]), [input]);
+  const wrap = box.childNodes[1]!;
+  (wrap.childNodes as DomLike[]).unshift(el("span", {}, [txt("Subject")]));
+  input.previousElementSibling = wrap.childNodes[0]!;
+  assert.equal(fromDom(box).children[1]?.children[1]?.label, "Subject");
+});
+
+test("container label never carries a nested field's value (R2/R3)", () => {
+  const lab = el("label", {}, [txt("Name"), el("textarea", {}, [txt("ABCDE1234F")])]);
+  const box = group(lab, [el("input", {})]);
+  assert.equal(fieldOf(box)?.label, "Name");
+});
+
+test("a button gets no container label", () => {
+  const box = group(el("span", { class: "label" }, [txt("PAN")]), [el("button", {})]);
+  assert.equal(fieldOf(box)?.label, undefined);
+});
