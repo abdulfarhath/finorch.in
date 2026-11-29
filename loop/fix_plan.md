@@ -54,7 +54,7 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 - [x] 8.5 (e) Thumbs up/down with reason codes on the `result` card; feedback table via add-migration-rls. Test: insert as one user is not readable as another (RLS); payload schema has no free text.
 - [x] 8.6 (lane B, merged) (f) Upload progress chips in chat uploads. Test: progress reducer.
 - [x] 8.7 (lane B, merged) (g) Ghost cursor overlay in the run tab (extension). Test: the message carries a rectangle only; no cursor for a gate control; none under reduced motion.
-- [ ] 8.8 (h) Restyle the kept cards (step track, chips, "saved subagent" / "learning" badge) with tokens. Test: each kept card renders in light and dark without a hard-coded colour (grep test on `templates.css`).
+- [x] 8.8 (h) Restyle the kept cards (step track, chips, "saved subagent" / "learning" badge) with tokens. Test: each kept card renders in light and dark without a hard-coded colour (grep test on `templates.css`).
 
 ## Milestone 9: stage 2, take things out (spec: SPEC-2-ui.md §2 + brief §6 stage 2)
 

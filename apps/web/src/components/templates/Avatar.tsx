@@ -1,6 +1,7 @@
+/** @jsxRuntime automatic */
 // Template-registry avatar: wraps the real avatar (FX3.2, loop 6.3). Decorative only: the card text
 // always names who it is, so the image is hidden from screen readers.
-import { Avatar as HallmarkAvatar, type AvatarRole } from "@/components/Avatar";
+import { Avatar as HallmarkAvatar, type AvatarRole } from "../Avatar";
 import type { AgentPalette } from "./shared-shim";
 
 export type AvatarProps = {

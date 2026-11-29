@@ -1,3 +1,4 @@
+/** @jsxRuntime automatic */
 import { useId, type ReactNode } from "react";
 import {
   CircleCheck, CircleDashed, CircleDot, CirclePause, CircleX, Hand, Loader, OctagonX, ShieldCheck, type LucideIcon,

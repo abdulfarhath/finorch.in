@@ -1,4 +1,5 @@
 "use client";
+/** @jsxRuntime automatic */
 
 import { useId, useState, type FormEvent } from "react";
 import { CircleCheck, CircleX, Hand, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
@@ -9,7 +10,7 @@ import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
 } from "../schemas";
-import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
+import { ENUMS, TERMS, type RuleVerdict, type RunMode, type StepMethod } from "../shared-shim";
 import {
   Btn, fmtBytes, fmtDateTime, fmtDuration, fmtTokens, methodWord, Pending, RUN_STATE, Shell, StateWord, STEP_STATE,
   VERDICT, type RendererProps,
@@ -54,8 +55,9 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
     >
       <div className="line">
         <StateWord {...state} />
+        <ModeBadge mode={f.mode} />
         <span className="readout">
-          {f.mode}, {done} of {f.totalSteps}
+          {done} of {f.totalSteps}
         </span>
       </div>
       <div
@@ -68,41 +70,35 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
       >
         <div className={`fill${state.tone === "wait" ? " wait" : ""}`} style={{ width: `${percent}%` }} />
       </div>
-      <div className="tablebox">
-        <table>
-          <caption className="tpl-sr-only">steps</caption>
-          <thead>
-            <tr>
-              <th scope="col" className="num">no</th>
-              <th scope="col">step</th>
-              <th scope="col">state</th>
-              <th scope="col">method</th>
-              <th scope="col" className="num">tokens</th>
-            </tr>
-          </thead>
-          <tbody>
-            {f.steps.map((s) => (
-              <tr key={s.no}>
-                <th scope="row" className="num">{s.no}</th>
-                <td>
-                  {s.title}
-                  {s.note && <span className="small muted"> · {s.note}</span>}
-                </td>
-                <td>
-                  <StateWord {...STEP_STATE[s.status]} />
-                </td>
-                <td className="readout">{methodWord(s.method)}</td>
-                <td className="num readout">{s.tokens === null ? "" : fmtTokens(s.tokens)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ol className="tpl-steps" aria-label="steps">
+        {f.steps.map((s) => (
+          <li key={s.no} className={`tpl-step tpl-step--${s.status}`}>
+            <span className="tpl-step__no" aria-hidden="true">{s.no}</span>
+            <span className="tpl-step__text">
+              <span className="tpl-sr-only">step {s.no}: </span>
+              {s.title}
+              {s.note && <span className="small muted"> · {s.note}</span>}
+            </span>
+            <span className="tpl-step__meta">
+              <StateWord {...STEP_STATE[s.status]} />
+              {s.method && <span className="tpl-chip">{methodWord(s.method)}</span>}
+              {s.tokens !== null && <span className="tpl-chip">{fmtTokens(s.tokens)}</span>}
+            </span>
+          </li>
+        ))}
+      </ol>
       <span className="readout">
         tokens this {TERMS.run}: {fmtTokens(f.tokens)}, {fmtDuration(f.elapsedSec)}
       </span>
     </Shell>
   );
+}
+
+/** A run from a saved subagent vs a learning run; other modes get no badge. Text, not colour only. */
+function ModeBadge({ mode }: { mode: RunMode }) {
+  if (mode === "replay") return <span className="tpl-badge tpl-badge--saved">saved {TERMS.subagent}</span>;
+  if (mode === "training") return <span className="tpl-badge tpl-badge--learning">{TERMS.training}</span>;
+  return null;
 }
 
 // ---- 3.6 your_turn ----
