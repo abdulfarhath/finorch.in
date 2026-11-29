@@ -1,7 +1,8 @@
 // DOM-quiet wait before a snapshot: a click often changes the page a moment later (Gmail appends its compose dialog
 // after the click handler returns), so "tab complete + a fixed sleep" snapshots the old page. Ported from the owner's
 // flowprint extension (content/lib/observe.js:449 observer + filter, content/capture.js:27-35 debounce + ceiling):
-// a MutationObserver, quiet debounce, hard ceiling. Reads no page content: only "something changed, when".
+// a MutationObserver, quiet debounce, hard ceiling, decoration filter, volume breaker. Reads no page content: only
+// "something changed, when".
 const QUIET_MS = 400; // longer than the worker's 300 ms sleep, so a change that starts within it is always seen
 const MAX_MS = 2500; // pages that never stop mutating (spinners, carousels, tickers)
 const WATCH_MS = 6000; // the observer is dropped this long after the last arm
@@ -35,6 +36,30 @@ export function countsAsChange(records: readonly RecordLike[]): boolean {
   return false;
 }
 
+// Volume breaker (flowprint observe.js:13-14, :450-466): a page that mutates this fast never goes quiet, so every
+// step would wait the full MAX_MS. Past the limit its mutations are ignored for the cooldown.
+export const BREAKER_PER_SEC = 500;
+export const BREAKER_COOLDOWN_MS = 10_000;
+
+/** Returns `tripped(n, now)`: count `n` records seen at `now` (ms); true = the breaker is open, ignore them. */
+export function createBreaker(perSec = BREAKER_PER_SEC, cooldownMs = BREAKER_COOLDOWN_MS): (n: number, now: number) => boolean {
+  let windowStart = -Infinity;
+  let count = 0;
+  let until = -Infinity;
+  return (n, now) => {
+    if (now < until) return true;
+    if (now - windowStart > 1000) {
+      windowStart = now;
+      count = 0;
+    }
+    count += n;
+    if (count <= perSec) return false;
+    until = now + cooldownMs;
+    count = 0;
+    return true;
+  };
+}
+
 let mo: MutationObserver | undefined;
 let last = 0;
 let off: ReturnType<typeof setTimeout> | undefined;
@@ -45,8 +70,10 @@ export function armSettle(): void {
   off = setTimeout(() => { mo?.disconnect(); mo = undefined; }, WATCH_MS);
   if (mo) return;
   last = performance.now();
+  const tripped = createBreaker();
   mo = new MutationObserver((records) => {
-    if (countsAsChange(records)) last = performance.now();
+    const now = performance.now();
+    if (!tripped(records.length, now) && countsAsChange(records)) last = now;
   });
   mo.observe(document.documentElement, {
     childList: true, subtree: true, attributes: true,
