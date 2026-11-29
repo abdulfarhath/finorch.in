@@ -27,6 +27,13 @@ Sources to port from (read-only, never edit): `~/Documents/flowprint/src` and
 9. If you made a major choice that the spec did not make, add a row to `FIX_DECISIONS_TAKEN.md`.
 10. Stop. Do not start another item.
 
+Run the gate in the foreground and wait for it, even when it waits minutes for the lock (use a
+600000 ms timeout and run it again if it times out). Never run a command in the background and never
+end the turn while one runs: this turn is your only chance; nobody comes back to it.
+If you find finished but uncommitted work for your item from an earlier turn, check it, run the gate,
+and commit it.
+
+
 Orchesh rules that hold in every turn:
 
 - This loop is the one exception to rule B3 in `CLAUDE.md` (see D-113): it writes and runs tests.
