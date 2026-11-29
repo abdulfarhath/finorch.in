@@ -11,7 +11,8 @@ import { useRouter } from "next/navigation";
 import { DECK_TERMS as T, TERMS, type DispatchInput } from "@orchesh/shared";
 import { Avatar } from "@/components/Avatar";
 import { DispatchDiagram } from "@/components/DispatchDiagram";
-import { OrderBox, type OrderOfficer } from "@/components/deck/OrderBox";
+import { OrderBox, type OrderBoxHandle, type OrderOfficer } from "@/components/deck/OrderBox";
+import type { Suggestion } from "@/lib/home-suggestions";
 import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
@@ -53,7 +54,7 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, officers, sessionId, extensionId, uploadRoute, userInitials, waiting,
+  thread, officers, sessionId, extensionId, uploadRoute, userInitials, waiting, suggestions = [],
 }: {
   thread: ThreadMessage[];
   officers: OrderOfficer[];
@@ -62,7 +63,10 @@ export function Chat({
   uploadRoute: string | null;
   userInitials: string;
   waiting: ChatWaiting;
+  /** Home empty state cards (loop 8.4); shown only while the thread is empty. */
+  suggestions?: Suggestion[];
 }) {
+  const orderRef = useRef<OrderBoxHandle>(null);
   const router = useRouter();
   const [status, setStatus] = useState("");
   const [pending, start] = useTransition();
@@ -186,6 +190,7 @@ export function Chat({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
       <h1 className="tpl-sr-only">{T.chatTitle}</h1>
+      {visible.length === 0 && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
       <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
         {visible.map((m) =>
           m.role === "user" ? (
@@ -228,6 +233,7 @@ export function Chat({
 
       <UploadChips uploads={uploads} />
       <OrderBox
+        ref={orderRef}
         officers={officers}
         sessionId={sessionId}
         placeholder={waiting ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runNo)) : T.replyPlaceholder}
@@ -295,5 +301,35 @@ function GuideForm({
         <button type="button" className="btn btn--secondary btn--sm" onClick={onCancel}>{T.guideCancel}</button>
       </div>
     </form>
+  );
+}
+
+/** Home empty state (loop 8.4, SPEC-2 §3.4 d): the mascot and up to 4 cards; a card fills the order box. */
+function EmptyState({ suggestions, onPick }: { suggestions: Suggestion[]; onPick: (text: string, agentId?: string) => void }) {
+  return (
+    <section className="home-empty" aria-labelledby="home-empty-title">
+      <Avatar role="orchestrator" size={72} mood="idle" decorative />
+      <h2 id="home-empty-title" className="home-empty-title">{T.emptyTitle}</h2>
+      <p className="home-empty-lead">{T.lead}</p>
+      {suggestions.length > 0 && (
+        <ul className="home-empty-cards" aria-label={T.suggestionsLabel}>
+          {suggestions.map((s) => (
+            <li key={s.kind === "subagent" ? s.subagentId : s.text}>
+              <button
+                type="button"
+                className="home-empty-card"
+                onClick={() => (s.kind === "subagent" ? onPick(s.name, s.agentId) : onPick(s.text))}
+              >
+                {s.kind === "subagent" && <Avatar role="subagent" size={32} decorative />}
+                <span className="home-empty-card-text">
+                  <span className="home-empty-card-name">{s.kind === "subagent" ? s.name : s.text}</span>
+                  <span className="readout">{s.kind === "subagent" ? T.suggestSaved(s.agentName) : T.suggestExample}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

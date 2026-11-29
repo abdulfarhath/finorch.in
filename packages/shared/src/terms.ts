@@ -374,6 +374,17 @@ export const DECK_TERMS = {
   soldierCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
   trainSoldier: `train a ${TERMS.subagent}`,
   noOfficers: `No ${TERMS.agents} yet. Give an order and I learn it with you.`,
+  /** Home empty state (loop 8.4): mascot + up to 4 suggestion cards; a card fills the order box. */
+  emptyTitle: "What should I do first?",
+  suggestionsLabel: "suggestions",
+  suggestSaved: (agent: string) => `saved ${TERMS.subagent}, ${agent.toLowerCase()} ${TERMS.agent}`,
+  suggestExample: "example order",
+  exampleOrders: [
+    "Renew the LUT for ABC Traders",
+    "Download the GSTR-2B for last month",
+    "Check the company master data on the MCA site",
+    "Download Form 26AS for last year",
+  ],
   chatTitle: `${TERMS.orchestrator} chat`,
   chatLog: "conversation",
   you: "you",
