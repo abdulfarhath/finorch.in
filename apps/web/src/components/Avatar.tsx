@@ -6,7 +6,8 @@ import type { AgentPalette, AvatarRole, AvatarState } from "@orchesh/shared";
  * orchestrator = mascot, no badge; agent = mascot + round badge in the agent's colour;
  * helper = mascot + slate square badge; subagent = flat circle in the agent's colour (a component, no file).
  * The mascots are the prebuilt SVGs in /public/avatars (fix-kit/design/avatars/mascot.py).
- * State lives in a StatusChip, not in the avatar. The eyes blink only while working (off under reduced motion).
+ * State lives in a StatusChip, not in the avatar. The eyes blink only while working; `mood` adds an idle
+ * look or a thinking pulse. All motion is off under reduced motion; a subagent circle never moves.
  */
 // shortcut: serve prebuilt mascot SVG files, not a TS port of mascot.py — upgrade: port mascot.py if avatars must be generated at runtime (new agent colours).
 export type { AvatarRole, AvatarState };
@@ -66,6 +67,8 @@ export type AvatarProps = {
   acronym?: string;
   /** Eyes blink while true. */
   working?: boolean;
+  /** Mascot motion (CSS, off under reduced motion): "idle" glances around, "thinking" pulses a ring. */
+  mood?: "idle" | "thinking";
   /** The agent's name, for the alt text ("GST agent", "LUT subagent, GST agent"). */
   agent?: string;
   /** Pixels: 32 / 48 / 56 / 64 / 96 / 150 / 180. */
@@ -94,7 +97,7 @@ function altFor(p: AvatarProps): string {
 const cls = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(" ");
 
 export function Avatar(p: AvatarProps) {
-  const { role, palette = "gst", glyph, working = false, size = 48, decorative = false, className } = p;
+  const { role, palette = "gst", glyph, working = false, mood, size = 48, decorative = false, className } = p;
   const alt = decorative ? "" : (p.label ?? altFor(p));
   if (role === "subagent") {
     return (
@@ -102,7 +105,7 @@ export function Avatar(p: AvatarProps) {
     );
   }
   return (
-    <span className={cls("av", working && "av-blink", className)} style={{ width: size, height: size }}>
+    <span className={cls("av", working && "av-blink", mood === "idle" && "av-look", mood === "thinking" && "av-think", className)} style={{ width: size, height: size }}>
       {/* plain <img>: static SVG, no optimisation needed */}
       <img
         src={avatarSrc(role, palette, glyph)}

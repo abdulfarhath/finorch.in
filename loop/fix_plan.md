@@ -48,7 +48,7 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 ## Milestone 8: Ask VCFO ports (spec: SPEC-2-ui.md §3.4; source read-only)
 
 - [x] 8.1 (lane B, merged) (a) NDJSON stream route `apps/web/src/app/api/chat/stream/route.ts` + client reader; drives the live line and the dispatch event. Test: reader joins a split line and skips a bad one; route refuses without a session.
-- [ ] 8.2 (b) Orchesh mascot motion: blink, idle look, thinking pulse (CSS). Test: all motion classes are inside a no-preference media query.
+- [x] 8.2 (b) Orchesh mascot motion: blink, idle look, thinking pulse (CSS). Test: all motion classes are inside a no-preference media query.
 - [ ] 8.3 (c) Composer keys on Home and in the side panel. Test: key handler unit test (Enter sends, Shift+Enter does not, "/" focuses only when no other field has focus, Esc blurs).
 - [ ] 8.4 (d) Home empty state: mascot + up to 4 suggestion cards. Test: suggestion picker returns at most 4, saved subagents first.
 - [ ] 8.5 (e) Thumbs up/down with reason codes on the `result` card; feedback table via add-migration-rls. Test: insert as one user is not readable as another (RLS); payload schema has no free text.

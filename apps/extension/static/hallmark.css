@@ -182,6 +182,12 @@ nav, label, button, figcaption, .lc { text-transform: lowercase; }
 @media (prefers-reduced-motion: no-preference) {
   .av-blink::after { content: ""; position: absolute; left: 28%; top: 50%; width: 36%; height: 17%; background: var(--av-head); transform: scaleY(0); transform-origin: center; animation: av-blink 4s infinite; pointer-events: none; }
   @keyframes av-blink { 0%, 92%, 100% { transform: scaleY(0); } 95% { transform: scaleY(1); } }
+  /* idle look (loop 8.2, from the Ask VCFO peek): the head glances left, then right, now and then */
+  .av-look > img { transform-origin: 50% 85%; animation: av-look 9s ease-in-out infinite; }
+  @keyframes av-look { 0%, 44%, 100% { transform: none; } 48%, 56% { transform: translateX(-4%) rotate(-3deg); } 61%, 69% { transform: translateX(4%) rotate(3deg); } 74% { transform: none; } }
+  /* thinking pulse: a ring in the live colour breathes round the head. State is also in words (StatusChip). */
+  .av-think::before { content: ""; position: absolute; inset: -6%; border-radius: 50%; box-shadow: 0 0 0 2px var(--color-live); animation: av-think 1.2s ease-in-out infinite; pointer-events: none; }
+  @keyframes av-think { 0%, 100% { opacity: 0.25; transform: scale(0.94); } 50% { opacity: 1; transform: scale(1); } }
 }
 
 /* dispatch diagram (loop 7.1, SPEC-2 §3.2). The SVG attributes draw the final state; the keyframes only
