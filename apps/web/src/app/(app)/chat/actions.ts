@@ -123,7 +123,7 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
     siteAsks.delete(askKey(user.id, chatId)); // a new order closes an open site question of this chat
     const text = orderText(raw);
     const pii = scanPii([text]).length > 0;
-    await appendCard(tx, user.id, "user", textCard(pii ? "(Order not kept: it looked like personal data.)" : text), { chatId });
+    await appendCard(tx, user.id, "user", textCard(pii ? "(Order not kept: it looked like personal data.)" : text), { chatId, order: true });
     if (pii) {
       await appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", "This looks like personal data. Do not type PAN, Aadhaar, OTP, passwords or bank numbers here; they come from your session."), { chatId });
       return { chatId, checking: [] as string[] };

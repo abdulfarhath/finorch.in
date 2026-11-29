@@ -13,6 +13,7 @@ import {
 } from "@orchesh/db";
 import { parseTemplate, textFallback, type TemplateCardValue } from "@/components/templates/parse";
 import { enrichCard, LIVE_TEMPLATES } from "./cards/enrich";
+import { fromLastOrder, ORDER_MARK } from "./thread-window";
 
 export type ChatRole = "user" | "assistant";
 /** Who made a card: the 0-token router, the AI (`show_card`), or server code. */
@@ -92,7 +93,7 @@ export async function appendCard(
   userId: string,
   role: ChatRole,
   card: TemplateCardValue,
-  meta: { by?: CardBy; tok?: number; chatId?: string } = {},
+  meta: { by?: CardBy; tok?: number; chatId?: string; order?: true } = {},
 ) {
   const r = parseTemplate(card);
   if (!r.ok) throw new Error(`appendCard: invalid ${card.t} card: ${r.error.slice(0, 200)}`);
@@ -101,21 +102,27 @@ export async function appendCard(
   // clock_timestamp, not now(): a user message and its reply share one tx, and now() is the tx start time.
   await tx.insert(messages).values({
     userId, chatId, role, createdAt: sql`clock_timestamp()`,
-    card: { ...stored, by: meta.by ?? "code", tok: meta.tok ?? 0, enriched_at: new Date().toISOString() },
+    card: {
+      ...stored, by: meta.by ?? "code", tok: meta.tok ?? 0, enriched_at: new Date().toISOString(),
+      ...(meta.order ? { [ORDER_MARK]: true } : {}),
+    },
   });
 }
 
 /** Text card helper (code-made). */
 export const textCard = (markdown: string): TemplateCardValue => ({ t: "text", v: 1, data: { markdown: markdown.slice(0, 1200) } });
 
-/** A chat's messages, oldest first. Live cards (run progress, your turn) get fresh facts. */
+/**
+ * A chat's messages from its last order on (loop 4.4), oldest first. Live cards (run progress, your turn) get fresh
+ * facts. Older messages stay in the table.
+ */
 export async function loadThread(tx: Tx, chatId?: string | null): Promise<ThreadMessage[]> {
   const id = chatId ?? (await latestChatId(tx));
   if (!id) return [];
   const rows = await tx.select({ id: messages.id, role: messages.role, card: messages.card, at: messages.createdAt }).from(messages)
     .where(eq(messages.chatId, id)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(THREAD_LIMIT);
   const out: ThreadMessage[] = [];
-  for (const m of rows.reverse()) {
+  for (const m of fromLastOrder(rows).reverse()) {
     const raw = (m.card ?? {}) as Record<string, unknown>;
     const parsed = parseTemplate({ t: raw.t, v: raw.v, data: raw.data });
     let card = parsed.ok ? parsed.card : textFallback();
