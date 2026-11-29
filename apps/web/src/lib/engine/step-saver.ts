@@ -23,11 +23,11 @@ const strip = (t: string) => clean(t.replace(/[*:]+\s*$/, ""));
 
 /**
  * Label variants of an element (1–3): its own label (and the label without a trailing `*` / `:`), else the nearest
- * heading or static text before it (a field without its own label), else role + position.
+ * heading or static text before it (a field without its own label), else `#<key>`, else role + position.
  */
 const POSITIONAL = new Set(["link", "button", "tab"]);
 
-export function labelsOf(snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "role" | "label"> | undefined, given: string[] = []): string[] {
+export function labelsOf(snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "role" | "label" | "key"> | undefined, given: string[] = []): string[] {
   const out: string[] = [];
   const add = (t: string | undefined) => {
     const c = t ? clean(t).slice(0, 200) : "";
@@ -44,6 +44,9 @@ export function labelsOf(snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "ro
       if ((e.role === "text" || e.role === "heading") && e.label) { add(e.label); break; }
     }
   }
+  // A control with no label but a stable site-written id (SnapEl.key, value-guarded in the snapshot) is saved as
+  // `#<key>`: it survives new elements added before it, which the positional label does not.
+  if (!out.length && el?.key) out.push(`#${el.key}`);
   if (!out.length && el) {
     const n = snap ? snap.els.filter((e) => e.role === el.role && e.id <= el.id).length : 1;
     out.push(`${el.role} ${n}`); // shortcut: positional label for an unlabeled element — upgrade: keep a stable neighbour fingerprint
