@@ -24,7 +24,7 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 
 - [x] 4.1 One Run path: the subagent page's [Run] (`skills/[subagentId]/RunSoldierButton.tsx`) uses `startSoldierRun` (`chat/actions.ts`) and then `startInExtension`. A run the extension never picked up ends (failed, reason) when a new start arrives for the same session (`packages/db/src/runs.ts`). Test: a start with an open, never-started run of the same session succeeds and the old run is ended.
 - [x] 4.2 One Save: card action `subagent_save` saves and signs in one click with the name on the card (reuse the body of `saveSoldier`, `skills/save/[draftSkillId]/actions.ts`), no redirect. Test: `subagent_save` on a draft gives an approved skill and no redirect.
-- [ ] 4.3 Home is the chat: `/` shows the order box and thread; `/chat` redirects to `/`; the old dashboard content of `/` goes. Test: route module of `/chat` redirects.
+- [x] 4.3 Home is the chat: `/` shows the order box and thread; `/chat` redirects to `/`; the old dashboard content of `/` goes. Test: route module of `/chat` redirects.
 - [ ] 4.4 Home loads only messages from the last order on (no delete). Test: the loader returns no message older than the newest order.
 
 ## Milestone 5: mascot assets, head b (spec: SPEC-2-ui.md §3.1)

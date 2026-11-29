@@ -31,7 +31,7 @@ export function RunSoldierButton({ subagentId, extensionId }: { subagentId: stri
         setError(s.said);
         return;
       }
-      router.push("/chat");
+      router.push("/");
     } catch {
       setError(T.runFailed);
     } finally {

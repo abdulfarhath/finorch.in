@@ -1,60 +1,50 @@
-import { DECK_TERMS as T, TERMS } from "@orchesh/shared";
-import { Avatar } from "@/components/Avatar";
-import { DeckOrders } from "@/components/deck/DeckOrders";
-import { loadDeck, type DeckRoute } from "@/lib/deck-data";
+import { z } from "zod";
+import { agents, asc, chats, desc, eq, workSessions } from "@orchesh/db";
+import { waitingAsk } from "@/lib/chat-answer";
+import { extensionId } from "@/lib/extension-id";
+import { loadThread } from "@/lib/orchestrator-chat";
 import { withRequestUser } from "@/lib/session";
 import { SESSION_UPLOAD_ROUTE } from "@/lib/sessions-api";
+import { initialsOf } from "@/lib/shell-data";
+import { Chat } from "./chat/Chat";
 
 /**
- * Command deck (FX4.3, design/screens/Main.html, F-10): commander greeting + counts, the order box, the route of
- * the last order, the officer cards. The right panel (your turn, on mission, tokens) is the shell's.
- * Orders go to the commander chat at /chat.
+ * Home is the chat (loop 4.3, SPEC-2 brief §6 stage 1): the order box and the thread. `/` = the current chat;
+ * `/?session=<id>` = the chat of that work session (`/chat` redirects here). The thread is read from the DB on
+ * every request; nothing is written on GET.
  */
-export default async function DeckPage() {
-  const { deck, name } = await withRequestUser(async (tx, user) => ({ deck: await loadDeck(tx), name: user.name }));
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ session?: string }> }) {
+  const sp = z.uuid().safeParse((await searchParams).session);
+  const sessionId = sp.success ? sp.data : undefined;
+  const data = await withRequestUser(async (tx, user) => {
+    let chatId: string | null = null;
+    let session: string | undefined;
+    if (sessionId) {
+      const [s] = await tx.select({ id: workSessions.id, chatId: workSessions.chatId }).from(workSessions)
+        .where(eq(workSessions.id, sessionId)).limit(1);
+      if (s) {
+        session = s.id;
+        chatId = s.chatId;
+      }
+    } else {
+      const [c] = await tx.select({ id: chats.id }).from(chats).orderBy(desc(chats.createdAt)).limit(1);
+      chatId = c?.id ?? null;
+    }
+    const thread = chatId ? await loadThread(tx, chatId) : [];
+    const officers = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.createdAt));
+    const w = chatId ? await waitingAsk(tx, chatId) : null;
+    const waiting = w ? { runId: w.runId, runNo: w.runNo, count: w.items.length, label: w.label } : null;
+    return { thread, officers, session, waiting, initials: initialsOf(user.name || user.email) };
+  });
   return (
-    <>
-      <section className="lead" aria-labelledby="greet">
-        <Avatar role="commander" size={150} label={TERMS.orchestrator} />
-        <div className="lead-text">
-          <h1 id="greet">{T.greeting(name)}</h1>
-          <p>{T.lead}</p>
-          <ul className="counts">
-            <li className="readout live">{T.counts.live(deck.counts.live)}</li>
-            <li className="readout wait">{T.counts.turn(deck.counts.turn)}</li>
-            <li className="readout">{T.counts.soldiers(deck.counts.soldiers)}</li>
-          </ul>
-        </div>
-      </section>
-      <DeckOrders officers={deck.officers} uploadRoute={SESSION_UPLOAD_ROUTE} route={<RouteFigure route={deck.route} />} />
-    </>
-  );
-}
-
-/** "route of your last order": you → commander → officer → soldier → site, with avatars (Main.html). */
-function RouteFigure({ route }: { route: DeckRoute | null }) {
-  return (
-    <figure className="well route" aria-labelledby="route-title">
-      <figcaption>
-        <span id="route-title">{T.routeTitle}</span>
-        {route?.caption && <span className="readout">{route.caption}</span>}
-      </figcaption>
-      {route ? (
-        <ol>
-          {route.nodes.map((n, i) => (
-            <li key={i} className={n.state === "off" ? undefined : n.state} aria-current={n.state === "here" ? "step" : undefined}>
-              <span className="node" />
-              {i === 1 && <Avatar role="commander" size={32} decorative />}
-              {i === 2 && route.who && <Avatar role="officer" who={route.who} state="idle" size={32} decorative />}
-              {i === 3 && route.who && <Avatar role="soldier" who={route.who} state={route.soldierState} size={32} decorative />}
-              <span className="node-name">{n.name}</span>
-              {n.note && <span className={`readout${n.live ? " live" : ""}`}>{n.note}</span>}
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="small muted">{T.routeNone}</p>
-      )}
-    </figure>
+    <Chat
+      thread={data.thread}
+      officers={data.officers}
+      sessionId={data.session}
+      extensionId={extensionId()}
+      uploadRoute={SESSION_UPLOAD_ROUTE}
+      userInitials={data.initials}
+      waiting={data.waiting}
+    />
   );
 }

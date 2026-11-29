@@ -61,7 +61,6 @@ const who = (user: { id: string }) => ({ userId: user.id, actor: "user" });
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const paths = (r: ChatResult) => {
   revalidatePath("/");
-  revalidatePath("/chat");
   return r;
 };
 
