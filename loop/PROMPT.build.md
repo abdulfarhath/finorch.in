@@ -4,8 +4,11 @@ You are in building mode. Do one item and stop.
 
 Specs (frozen; never edit them): `loop/SPEC.md` (Flowprint port) and `loop/SPEC-2-ui.md` (UI refresh).
 Each milestone in `loop/fix_plan.md` names its spec. SPEC-2 points to more docs (§0): read the parts your item needs.
-Gate: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`
-Decisions: `FIX_DECISIONS_TAKEN.md` (repo root)
+Gate: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`, always run through the shared lock so
+only one build runs on this laptop at a time:
+`flock ~/.cache/orchesh-gate.lock sh -c 'pnpm typecheck && pnpm lint && pnpm test && pnpm build'`
+Decisions: `FIX_DECISIONS_TAKEN.md` (repo root). Use only the decision ids and shortcut rows the header of
+`loop/fix_plan.md` gives you (parallel lanes share these files).
 Loop folder: `loop/`
 Sources to port from (read-only, never edit): `~/Documents/flowprint/src` and
 `~/Documents/vcfo-suite/.claude/worktrees/ask-memory`
@@ -23,6 +26,13 @@ Sources to port from (read-only, never edit): `~/Documents/flowprint/src` and
    - Red after two tries: revert your changes, write what failed under the item, and stop.
 9. If you made a major choice that the spec did not make, add a row to `FIX_DECISIONS_TAKEN.md`.
 10. Stop. Do not start another item.
+
+Run the gate in the foreground and wait for it, even when it waits minutes for the lock (use a
+600000 ms timeout and run it again if it times out). Never run a command in the background and never
+end the turn while one runs: this turn is your only chance; nobody comes back to it.
+If you find finished but uncommitted work for your item from an earlier turn, check it, run the gate,
+and commit it.
+
 
 Orchesh rules that hold in every turn:
 
