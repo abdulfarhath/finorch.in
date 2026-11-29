@@ -1,0 +1,35 @@
+# Building turn
+
+You are in building mode. Do one item and stop.
+
+Spec: `loop/SPEC.md` (frozen; never edit it)
+Gate: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`
+Decisions: `FIX_DECISIONS_TAKEN.md` (repo root)
+Loop folder: `loop/`
+Source to port from (read-only): `~/Documents/flowprint/src`
+
+1. Read `loop/fix_plan.md`, `loop/PROGRESS.md` and the last rows of `FIX_DECISIONS_TAKEN.md`.
+2. Run the gate. If it is red, this turn's only job is to make it green.
+3. Take the first open item in `loop/fix_plan.md`. Take only one.
+4. If the item ends a milestone and the milestone is not marked "reviewed", stop and say so.
+5. Search the code for something to reuse before you write anything new.
+6. Write or extend the test the item names. Run it and see it fail.
+7. Build the smallest change that makes it pass. Stay inside what the spec asks.
+8. Run the gate.
+   - Green: stage only the files you changed, commit with a message that names the item
+     (`loop 1.2: <what>`), tick the item, and add one line to `loop/PROGRESS.md`.
+   - Red after two tries: revert your changes, write what failed under the item, and stop.
+9. If you made a major choice that the spec did not make, add a row to `FIX_DECISIONS_TAKEN.md`.
+10. Stop. Do not start another item.
+
+Orchesh rules that hold in every turn:
+
+- This loop is the one exception to rule B3 in `CLAUDE.md` (see D-113): it writes and runs tests.
+- R2 + R3: no real value reaches the AI. Read text with `safeText`, never `innerText`.
+- Port to TypeScript. Do not copy plain JavaScript from Flowprint.
+- Each shortcut: a `// shortcut: <what> — upgrade: <how>` comment and a row in `SHORTCUTS.md`.
+  When an item closes a shortcut, remove its comment and its row together.
+- Never edit a file in `~/Documents/flowprint`.
+
+Never in a turn: deploy, migrate a shared database, push, delete files you did not create,
+call a real portal, or use a secret that is not already in the local environment file.

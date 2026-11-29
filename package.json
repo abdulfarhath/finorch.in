@@ -9,6 +9,7 @@
     "build": "pnpm -r --if-present run build",
     "typecheck": "pnpm -r --if-present run typecheck",
     "lint": "eslint .",
+    "test": "tsx --test \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\"",
     "gen:enums": "tsx scripts/gen-enums.ts",
     "sim": "pnpm --filter @orchesh/simulator run sim",
     "evals": "pnpm --filter @orchesh/simulator run evals",
