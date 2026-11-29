@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Check } from "@orchesh/shared";
 import type { SnapEl, Snapshot } from "@orchesh/snapshot";
-import { clickEffect, expectPasses } from "./step-saver";
+import { clickEffect, expectPasses, labelsOf } from "./step-saver";
 
 const snap = (page_sig: string, url_path: string, els: Omit<SnapEl, "id">[], text_hashes: string[] = []): Snapshot =>
   ({ page_sig, url_path, els: els.map((e, id) => ({ id, ...e })), text_hashes });
@@ -59,4 +59,16 @@ test("a CLICK passes only on a visible effect", () => {
 test("TYPE is judged as before", () => {
   assert.equal(expectPasses("TYPE", true, check({ state_after: "filled" })).pass, true);
   assert.equal(expectPasses("TYPE", true, check({ state_after: "empty" })).pass, false);
+});
+
+const FORM: Omit<SnapEl, "id">[] = [{ role: "button", label: "Back" }, { role: "button", label: "Help" }];
+
+test("an unlabeled button with a stable key is saved as #<key>, not by its position", () => {
+  const page = snap("ffff", "/form", [...FORM, { role: "button", key: "submitBtn" }]);
+  assert.deepEqual(labelsOf(page, page.els[2]), ["#submitBtn"]);
+});
+
+test("an unlabeled button with no key still gets the positional label", () => {
+  const page = snap("ffff", "/form", [...FORM, { role: "button" }]);
+  assert.deepEqual(labelsOf(page, page.els[2]), ["button 3"]);
 });

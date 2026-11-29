@@ -4,9 +4,15 @@
  */
 import { CANARY_VALUES } from "@orchesh/shared";
 
+/**
+ * GSTIN, PAN and IFSC use explicit lookaround boundaries, not `\b` (Flowprint India pack): `_` is a word
+ * character, so `\b` misses an id inside a file name such as `AST_ABCDE1234F_Notice.pdf`. IFSC is upper
+ * case only (as printed); with `i` it would match ordinary words such as `page0header`.
+ */
 const PII: readonly [string, RegExp][] = [
-  ["gstin", /\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/i],
-  ["pan", /\b[A-Z]{5}\d{4}[A-Z]\b/i],
+  ["gstin", /(?<![A-Za-z0-9])\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z](?![A-Za-z0-9])/i],
+  ["pan", /(?<![A-Za-z0-9])[A-Z]{5}\d{4}[A-Z](?![A-Za-z0-9])/i],
+  ["ifsc", /(?<![A-Za-z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Za-z0-9])/],
   ["aadhaar", /(?<!\d)[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(?!\d)/],
   ["mobile", /(?<![\d+])(?:\+?91[ -]?)?[6-9]\d{9}(?!\d)/],
   ["email", /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i],

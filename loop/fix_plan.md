@@ -84,15 +84,15 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 
 ## Milestone 2: privacy hardening (spec: SPEC.md) (review: not yet)
 
-- [~] 2.1 (lane C, worktree orchesh-lane-c) Shadow DOM in `apps/extension/src/page/mask.ts` (Flowprint `queryDeep`). Close SHORTCUTS #27. Test: `mask.test.ts` proves a field and a value-like text two shadow roots deep are found.
-- [~] 2.2 (lane C, worktree orchesh-lane-c) `packages/ai-proxy/src/scan.ts`: lookaround boundaries for GSTIN and PAN, new `ifsc` rule. Log D-115 (DIN and passport not taken). Test: `scan.test.ts` proves `AST_ABCDE1234F_Notice.pdf` hits `pan`, an IFSC hits `ifsc`, a UUID and a 16-hex page signature pass.
+- [x] 2.1 (lane C, merged) Shadow DOM in `apps/extension/src/page/mask.ts` (Flowprint `queryDeep`). Close SHORTCUTS #27. Test: `mask.test.ts` proves a field and a value-like text two shadow roots deep are found.
+- [x] 2.2 (lane C, merged) `packages/ai-proxy/src/scan.ts`: lookaround boundaries for GSTIN and PAN, new `ifsc` rule. Log D-115 (DIN and passport not taken). Test: `scan.test.ts` proves `AST_ABCDE1234F_Notice.pdf` hits `pan`, an IFSC hits `ifsc`, a UUID and a 16-hex page signature pass.
 
 ## Milestone 3 (spec: SPEC.md): stable key for an element with no label (review: not yet)
 
-- [~] 3.1 (lane C, worktree orchesh-lane-c) New `packages/snapshot/src/stable.ts`: the "is this id stable?" filters from Flowprint `selectors.js:14-54`. Test: `stable.test.ts` proves `mat-input-3`, `:r1:`, a UUID and a hash are rejected; `submitBtn` and `pan-field` are kept.
-- [~] 3.2 (lane C, worktree orchesh-lane-c) `key` on an unlabeled control in `dom.ts` + `core.ts`. Test: `dom.test.ts` / `core.test.ts` prove the key is set only without a label, a value-like id gives no key, the page signature of a labelled page does not change.
-- [~] 3.3 (lane C, worktree orchesh-lane-c) `apps/web/src/lib/engine/step-saver.ts` saves `#<key>` before the positional label. Test: `step-saver.test.ts` proves `#submitBtn` is saved, and `button 3` without a key.
-- [~] 3.4 (lane C, worktree orchesh-lane-c) `packages/resolver/src/index.ts` matches a `#<key>` label. Log D-116. Mark SHORTCUTS #188 partly closed. Test: `resolver.test.ts` proves `#submitBtn` finds the button after two new buttons are added before it.
+- [x] 3.1 (lane C, merged) New `packages/snapshot/src/stable.ts`: the "is this id stable?" filters from Flowprint `selectors.js:14-54`. Test: `stable.test.ts` proves `mat-input-3`, `:r1:`, a UUID and a hash are rejected; `submitBtn` and `pan-field` are kept.
+- [x] 3.2 (lane C, merged) `key` on an unlabeled control in `dom.ts` + `core.ts`. Test: `dom.test.ts` / `core.test.ts` prove the key is set only without a label, a value-like id gives no key, the page signature of a labelled page does not change.
+- [x] 3.3 (lane C, merged) `apps/web/src/lib/engine/step-saver.ts` saves `#<key>` before the positional label. Test: `step-saver.test.ts` proves `#submitBtn` is saved, and `button 3` without a key.
+- [x] 3.4 (lane C, merged) `packages/resolver/src/index.ts` matches a `#<key>` label. Log D-116. Mark SHORTCUTS #188 partly closed. Test: `resolver.test.ts` proves `#submitBtn` finds the button after two new buttons are added before it.
 
 ## Milestone 12: docs and final check (spec: SPEC-2-ui.md §4)
 

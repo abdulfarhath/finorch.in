@@ -123,6 +123,12 @@ export function ruleMatch(step: RecipeStep, s: Snapshot): RuleMatch {
   const labels = step.target.label.map(norm);
   const cands = s.els.filter((e) => !e.secret && e.role === step.target!.role);
 
+  // `#<key>` (step-saver labelsOf, D-116): the control's stable site-written id. Case-sensitive, like the attribute.
+  const keys = step.target.label.filter((l) => l.startsWith("#")).map((l) => l.slice(1));
+  const keyed = keys.length ? cands.filter((e) => e.key !== undefined && keys.includes(e.key)) : [];
+  if (keyed.length === 1) return { el: keyed[0]!, match: "exact" };
+  if (keyed.length > 1) return { failure: "ambiguous" };
+
   const exact = cands.filter((e) => labels.includes(norm(e.label)));
   if (exact.length === 1) return { el: exact[0]!, match: "exact" };
   if (exact.length > 1) return { failure: "ambiguous" };

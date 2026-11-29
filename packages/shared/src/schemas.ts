@@ -158,6 +158,8 @@ const zTraceSnapshot = z.strictObject({
         opts: z.int().min(0).optional(),
         options: z.array(zShortText).max(2000).optional(),
         selected: zShortText.optional(),
+        /** Stable site-written id of a control with no label (@orchesh/snapshot `SnapEl.key`, D-150). */
+        key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
       }),
     )
     .max(5000),

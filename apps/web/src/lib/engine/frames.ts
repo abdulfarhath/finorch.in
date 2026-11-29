@@ -21,11 +21,14 @@ const zEl = z.strictObject({
   selected: zText.optional(),
   layer: z.literal(true).optional(),
   icon: z.literal(true).optional(),
+  /** Stable site-written id of a control with no label (@orchesh/snapshot `SnapEl.key`, D-150). */
+  key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
 }).transform((el) => {
   // Value guard again on the server (docs/03 V8): the snapshotter drops value-looking text, but the frame comes
   // from outside. Such text is stripped here, so it never reaches the resolver, the AI table or a log.
   if (el.label !== undefined && looksLikeValue(el.label)) delete el.label;
   if (el.selected !== undefined && looksLikeValue(el.selected)) delete el.selected;
+  if (el.key !== undefined && looksLikeValue(el.key)) delete el.key;
   if (el.options) el.options = el.options.filter((o) => !looksLikeValue(o));
   return el;
 });

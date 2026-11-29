@@ -1,6 +1,7 @@
 // Thin adapter: DOM-like node -> SnapNode. Structural types only, so a real DOM Element fits
 // without this package importing DOM types. Field values are read only as "non-empty?" (R3).
 import type { SnapNode } from "./core.ts";
+import { isStableKey } from "./stable.ts";
 
 export interface DomLike {
   nodeType: number;
@@ -139,6 +140,20 @@ function containerLabel(el: DomLike): string | undefined {
   return t && t.length < SIBLING_MAX ? t : undefined;
 }
 
+/** Site-written ids a control can be keyed by, in order (loop/SPEC.md milestone 3). */
+const KEY_ATTRS = ["data-testid", "id", "name"] as const;
+/** A key is a short plain token (the trust-boundary schemas check the same shape). */
+const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** First stable one of `data-testid`, `id`, `name`; undefined when none is (FIX_DECISIONS_TAKEN D-150). */
+function stableKey(el: DomLike): string | undefined {
+  for (const a of KEY_ATTRS) {
+    const v = el.getAttribute?.(a)?.trim();
+    if (v && KEY_RE.test(v) && isStableKey(v)) return v;
+  }
+  return undefined;
+}
+
 function isFilled(el: DomLike, tag: string): boolean {
   const type = (el.getAttribute?.("type") ?? "").toLowerCase();
   if (type === "checkbox" || type === "radio") return el.checked === true;
@@ -192,6 +207,10 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean | "self
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
   if (hid === "self") node.hiddenSelf = true;
   if (iconName) node.iconName = true;
+  if (!label) {
+    const key = stableKey(el);
+    if (key) node.key = key;
+  }
   if (tag === "dialog" && el.getAttribute?.("open") != null) node.layer = true;
   if (valueBearing || tag === "button") node.disabled = el.disabled === true;
   if (valueBearing && !aria) node.filled = isFilled(el, tag);
