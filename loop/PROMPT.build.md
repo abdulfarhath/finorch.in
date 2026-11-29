@@ -6,7 +6,7 @@ Specs (frozen; never edit them): `loop/SPEC.md` (Flowprint port) and `loop/SPEC-
 Each milestone in `loop/fix_plan.md` names its spec. SPEC-2 points to more docs (§0): read the parts your item needs.
 Gate: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`, always run through the shared lock so
 only one build runs on this laptop at a time:
-`flock ~/.cache/orchesh-gate.lock sh -c 'pnpm typecheck && pnpm lint && pnpm test && pnpm build'`
+`./loop/gate.sh` (runs typecheck, lint, test and build behind the lock; use it, not the steps one by one)
 Decisions: `FIX_DECISIONS_TAKEN.md` (repo root). Use only the decision ids and shortcut rows the header of
 `loop/fix_plan.md` gives you (parallel lanes share these files).
 Loop folder: `loop/`
