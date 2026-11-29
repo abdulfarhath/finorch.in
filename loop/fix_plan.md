@@ -1,98 +1,19 @@
-# Fix plan
+# Fix plan: lane C
 
-The loop takes the first open item. One item per turn. Each milestone names its spec: `loop/SPEC.md` (Flowprint port) or `loop/SPEC-2-ui.md` (UI refresh). Owner chose no milestone reviews for this run (D-122): go straight on.
+Parallel lane of the UI refresh loop. Worktree `~/Documents/orchesh/orchesh-lane-c`, branch
+`loop/lane-c`. The orchestrator merges this branch into `loop/ui-refresh`; never merge or rebase yourself.
+The loop takes the first open item. One item per turn. No milestone stops (D-122).
 
-## Owner must choose
+Ledger ids for this lane: decisions D-115, D-116 (reserved for these items), then D-150 to D-159, shortcut rows 250 to 259. Never use another id.
+Stay inside the files your item needs. Do not edit `packages/shared/src/terms.ts`, `enums.ts`,
+`apps/web/src/app/(app)/chat/actions.ts` or `SideNav.tsx` (the main lane owns them).
+Record each turn in `loop/PROGRESS.md` as usual.
 
-(Differences between the spec and the code. Empty when none.)
-
-## Milestone 0: loop setup (review: not yet)
-
-- [x] 0.1 Branch `loop/flowprint-port`, `loop/` folder, frozen spec, prompts, `pnpm test` script, first test. Test: `packages/snapshot/src/dom.test.ts` proves the two D-109 label fallbacks.
-
-## Milestone 1: items Orchesh already lists (review: not yet)
-
-- [x] 1.1 Decoration filter in `apps/extension/src/page/settle.ts` (Flowprint `ANIM_SEL`). Test: `apps/extension/src/page/settle.test.ts` proves a record inside a spinner does not count, a record outside does, characterData never counts.
-- [x] 1.2 Volume breaker in `settle.ts`. Close SHORTCUTS #209. Test: `settle.test.ts` proves 501 records in one second trip the breaker and records are ignored until the cooldown ends.
-- [x] 1.3 Container-label rule in `packages/snapshot/src/dom.ts`. Close SHORTCUTS #210. Log D-114. Test: `dom.test.ts` proves a label is found in a `.form-group`; none when the container holds two fields; the sibling label still wins; a nested field's value never appears.
-- [x] 1.4 MAIN-world history hook: new `apps/extension/src/page/history-hook.ts`, fourth esbuild entry, injected beside `content.js`; content script arms settle and the recorder checks the URL. Close E2E_FINDINGS N1 and the `recorder.ts` shortcut. Test: `history-hook.test.ts` proves the wrapper calls the original, returns its result and posts one message.
-- [x] 1.5 Milestone check: `pnpm evals` result equals the result on `fix-kit-v3`. Write the result in `loop/PROGRESS.md`. The real-browser e2e needs the owner (app and Postgres up).
-
-## Milestone 4: stage 1, make it work (spec: SPEC-2-ui.md, brief §6 stage 1)
-
-- [ ] 4.1 One Run path: the subagent page's [Run] (`skills/[subagentId]/RunSoldierButton.tsx`) uses `startSoldierRun` (`chat/actions.ts`) and then `startInExtension`. A run the extension never picked up ends (failed, reason) when a new start arrives for the same session (`packages/db/src/runs.ts`). Test: a start with an open, never-started run of the same session succeeds and the old run is ended.
-- [ ] 4.2 One Save: card action `subagent_save` saves and signs in one click with the name on the card (reuse the body of `saveSoldier`, `skills/save/[draftSkillId]/actions.ts`), no redirect. Test: `subagent_save` on a draft gives an approved skill and no redirect.
-- [ ] 4.3 Home is the chat: `/` shows the order box and thread; `/chat` redirects to `/`; the old dashboard content of `/` goes. Test: route module of `/chat` redirects.
-- [ ] 4.4 Home loads only messages from the last order on (no delete). Test: the loader returns no message older than the newest order.
-
-## Milestone 5: mascot assets, head b (spec: SPEC-2-ui.md §3.1)
-
-- [ ] 5.1 `fix-kit/design/avatars/mascot.py` from `docs/avatar-refactor/mascot-options/gen.py` (`head_tab`, badges, glyphs, palette): writes orchestrator, agent x6, helper x4, `index.json`, sheet. Move `avatar.py` and the old SVGs to `fix-kit/reference/old-avatars/`. Copy outputs to `apps/web/public/avatars/` and `apps/extension/static/avatars/`. Log the mascot pick (owner chose option b on 2026-11-30) as a decision row. Test: `index.json` lists 11 files and each exists in both app folders.
-
-## Milestone 6: words, avatar code, light/dark (spec: SPEC-2-ui.md §2, §3.1, §3.3)
-
-- [ ] 6.1 `packages/shared/src/terms.ts` to the §2 words; nav key `skills` -> `subagents`; `saveSoldier` key -> `saveSubagent`; add `helper`. Test: `terms.test.ts` finds none of the banned words in any value.
-- [ ] 6.2 `packages/shared/src/enums.ts`: `avatarRole` = orchestrator, agent, subagent, helper; `officerPalette` -> `agentPalette`; regenerate the gen files. Migration (add-migration-rls skill) only if a column uses them. Test: typecheck + an enum test of the four roles.
-- [ ] 6.3 `Avatar` (`apps/web/src/components/Avatar.tsx`, `components/templates/Avatar.tsx`) with `{ role, palette, glyph, acronym, working }`, `SubagentCircle`, `StatusChip`; CSS in both `hallmark.css` files; blink only while working and never under reduced motion. Test: render to string gives the right alt text per role and no blink class when not working.
-- [ ] 6.4 Light/dark tokens: every colour a token with light and dark values; `data-theme` light/dark plus system; no-flash inline script in the root layout; same tokens in the extension's `hallmark.css`. Test: token test of §4.4 (every token has both values, AA pairs pass).
-- [ ] 6.5 Settings: Light / Dark / System choice (localStorage in try/catch). Test: the theme helper maps each choice to the right attribute and survives a throwing storage.
-
-## Milestone 7: dispatch animation (spec: SPEC-2-ui.md §3.2)
-
-- [ ] 7.1 `DispatchDiagram` component (SVG + CSS, tokens only), from `Dispatch.dc.html`, plays once in about 1.5 s, reduced motion = final state, one status line. Test: props type has no value field; reduced-motion render shows the picked subagent at full strength.
-- [ ] 7.2 Wire it: the router's pick (agent, subagent or "new") is posted with each order on Home and drawn above the live line. Test: the pick event built in `chat/actions.ts` carries ids and names only.
-- [ ] 7.3 Same diagram in the extension side panel (port the component to the panel's plain TS/DOM, or share the SVG builder). Test: the builder returns the same node count for the same input in both places.
-
-## Milestone 8: Ask VCFO ports (spec: SPEC-2-ui.md §3.4; source read-only)
-
-- [ ] 8.1 (a) NDJSON stream route `apps/web/src/app/api/chat/stream/route.ts` + client reader; drives the live line and the dispatch event. Test: reader joins a split line and skips a bad one; route refuses without a session.
-- [ ] 8.2 (b) Orchesh mascot motion: blink, idle look, thinking pulse (CSS). Test: all motion classes are inside a no-preference media query.
-- [ ] 8.3 (c) Composer keys on Home and in the side panel. Test: key handler unit test (Enter sends, Shift+Enter does not, "/" focuses only when no other field has focus, Esc blurs).
-- [ ] 8.4 (d) Home empty state: mascot + up to 4 suggestion cards. Test: suggestion picker returns at most 4, saved subagents first.
-- [ ] 8.5 (e) Thumbs up/down with reason codes on the `result` card; feedback table via add-migration-rls. Test: insert as one user is not readable as another (RLS); payload schema has no free text.
-- [ ] 8.6 (f) Upload progress chips in chat uploads. Test: progress reducer.
-- [ ] 8.7 (g) Ghost cursor overlay in the run tab (extension). Test: the message carries a rectangle only; no cursor for a gate control; none under reduced motion.
-- [ ] 8.8 (h) Restyle the kept cards (step track, chips, "saved subagent" / "learning" badge) with tokens. Test: each kept card renders in light and dark without a hard-coded colour (grep test on `templates.css`).
-
-## Milestone 9: stage 2, take things out (spec: SPEC-2-ui.md §2 + brief §6 stage 2)
-
-- [ ] 9.1 Menu: Home, Agents, Settings (`SideNav.tsx`); remove "new session", the officers group and the "on mission" rail (`ActivityPanel.tsx`). Test: nav list has exactly those 3 hrefs.
-- [ ] 9.2 Saved subagents list under the order box (circle, name, agent, [Run], "History"). Test: loader returns only approved subagents of the user.
-- [ ] 9.3 Agents page per `vcfo-export/Agents.dc.html` (cards, counts, activity line, chips, helpers footer), new Avatar. Test: page loader gives counts and chip numbers for a seeded user.
-- [ ] 9.4 No agent choice cards or actions in chat (§2); result card says "saved under <agent> agent". Test: router never emits the removed kinds.
-- [ ] 9.5 No `teach` card: an order with no saved subagent starts learning after the allowed-site check; "i will show you" and "upload a guide" leave the screen. Decision row. Test: placing such an order returns a rule_confirm or a run start, never a teach card.
-- [ ] 9.6 Cards down to 8 (`text`, `run_progress`, `your_turn`, `field_review`, `rule_confirm`, `missing_data`, `error`, `result`); result card of a learning run carries the name field and [Save]; old kinds render as plain text; AI prompt + schema cannot pick a removed kind. Test: an old message with `table` renders as text; schema rejects `chart`.
-- [ ] 9.7 One live line that updates in place (web + side panel), fed by 8.1. Test: progress reducer keeps one line per run.
-- [ ] 9.8 One Settings page: API key, Sites I allow, This browser, Theme, Sign out. Test: old settings sub-routes redirect into sections.
-- [ ] 9.9 History page per subagent: runs, files, usage, steps; `/runs`, `/files`, `/usage` reached only from there. Test: loader scoped to the subagent.
-- [ ] 9.10 Unreachable pages redirect to `/` (brief 2.10 list minus `/agents*`). Test: each listed route redirects.
-
-## Milestone 10: sweep of names (spec: SPEC-2-ui.md §2, avatar PLAN §4)
-
-- [ ] 10.1 Web screens: rename UI-facing identifiers and files (`officers-page.ts` -> `agents-page.ts`, `save-soldier.ts` -> `save-subagent.ts`, deck/shell/skills/runs/welcome/usage/chat, `lib/cards/enrich.ts`, `engine/finish.ts`, `replay-cards.ts`, `templates/renderers/orchestrator.tsx`, `templates/samples.ts`). Routes `/skills/[subagentId]` stay (shortcut row). Test: gate.
-- [ ] 10.2 Extension side panel labels and avatars (protocol message types unchanged). Test: banned-word scan over the panel's strings.
-- [ ] 10.3 AI prompts: `packages/ai-proxy/src/prompts.ts`, `fix-kit/prompts/system/commander.md` -> `orchestrator.md`; user-facing text uses the new words, internal role names stay. Test: evals equal to baseline.
-
-## Milestone 11: stage 3, clean inside (spec: SPEC-2-ui.md §2 + brief §6 stage 3)
-
-- [ ] 11.1 `pg_dump` of the local database (port 5433) to `~/Documents/orchesh/backups/<date>-pre-stage3.sql`; path in PROGRESS. No test; the file must exist and be non-empty.
-- [ ] 11.2 One hidden default session per user, made on first use; session pages and actions go; `session_values` and the vault stay. Test: two orders by a new user share one session.
-- [ ] 11.3 One thread per order. Test: a new order opens a new thread; Home shows only that thread.
-- [ ] 11.4 Delete the pages from 9.10 and the code only they use; unsure files move to `~/Documents/_archive/orchesh-<date>/` and are listed in PROGRESS. Test: gate.
-
-## Milestone 2: privacy hardening (spec: SPEC.md) (review: not yet)
+## Lane C: Flowprint milestones 2 and 3 (spec: SPEC.md)
 
 - [ ] 2.1 Shadow DOM in `apps/extension/src/page/mask.ts` (Flowprint `queryDeep`). Close SHORTCUTS #27. Test: `mask.test.ts` proves a field and a value-like text two shadow roots deep are found.
 - [ ] 2.2 `packages/ai-proxy/src/scan.ts`: lookaround boundaries for GSTIN and PAN, new `ifsc` rule. Log D-115 (DIN and passport not taken). Test: `scan.test.ts` proves `AST_ABCDE1234F_Notice.pdf` hits `pan`, an IFSC hits `ifsc`, a UUID and a 16-hex page signature pass.
-
-## Milestone 3 (spec: SPEC.md): stable key for an element with no label (review: not yet)
-
 - [ ] 3.1 New `packages/snapshot/src/stable.ts`: the "is this id stable?" filters from Flowprint `selectors.js:14-54`. Test: `stable.test.ts` proves `mat-input-3`, `:r1:`, a UUID and a hash are rejected; `submitBtn` and `pan-field` are kept.
 - [ ] 3.2 `key` on an unlabeled control in `dom.ts` + `core.ts`. Test: `dom.test.ts` / `core.test.ts` prove the key is set only without a label, a value-like id gives no key, the page signature of a labelled page does not change.
 - [ ] 3.3 `apps/web/src/lib/engine/step-saver.ts` saves `#<key>` before the positional label. Test: `step-saver.test.ts` proves `#submitBtn` is saved, and `button 3` without a key.
 - [ ] 3.4 `packages/resolver/src/index.ts` matches a `#<key>` label. Log D-116. Mark SHORTCUTS #188 partly closed. Test: `resolver.test.ts` proves `#submitBtn` finds the button after two new buttons are added before it.
-
-## Milestone 12: docs and final check (spec: SPEC-2-ui.md §4)
-
-- [ ] 12.1 Docs: `fix-kit/DECISIONS.md` F-21 (replaces F-06/F-07), `fix-kit/plan/UI.md`, `fix-kit/design/DESIGN.md`, `CLAUDE.md` §4, `docs/09-ui.md`, `docs/15-glossary.md`, `apps/extension/CONTRACT.md`, `docs/STATUS.md`. Test: gate.
-- [ ] 12.2 Final check: every SPEC-2 §4 item; `pnpm evals` vs baseline; write `FINAL_REPORT` section in `loop/PROGRESS.md` (done, stuck, decisions the owner may reverse, browser checks for the owner). Test: gate.
