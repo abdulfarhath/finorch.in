@@ -374,10 +374,10 @@ function ResultScreen({ v, headingRef }: { v: RunView; headingRef: React.Ref<HTM
       />
       {v.draftSkillId && (
         <section className="panel" aria-labelledby="save-soldier">
-          <div className="section-head"><h2 id="save-soldier">{T.saveSoldier}</h2></div>
+          <div className="section-head"><h2 id="save-soldier">{T.saveSubagent}</h2></div>
           <p className="muted">{T.saveSoldierLead}</p>
           <div className="btns">
-            <Link className="btn btn--primary" href={`/skills/save/${v.draftSkillId}`}>{T.saveSoldier}</Link>
+            <Link className="btn btn--primary" href={`/skills/save/${v.draftSkillId}`}>{T.saveSubagent}</Link>
           </div>
         </section>
       )}

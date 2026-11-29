@@ -14,7 +14,7 @@ const MARK = { gst: "gst", shopping: "shop", reports: "rep", hr: "hr", sand: "sa
 const NAV = [
   { href: "/", label: T.nav.home, icon: ICONS.home },
   { href: "/runs", label: T.nav.runs, icon: ICONS.runs, live: true },
-  { href: "/skills", label: T.nav.skills, icon: ICONS.skills },
+  { href: "/skills", label: T.nav.subagents, icon: ICONS.skills },
   { href: "/files", label: T.nav.files, icon: ICONS.files },
   { href: "/usage", label: T.nav.usage, icon: ICONS.usage },
   { href: "/settings", label: T.nav.settings, icon: ICONS.settings },

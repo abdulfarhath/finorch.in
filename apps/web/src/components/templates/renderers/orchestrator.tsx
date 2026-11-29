@@ -247,7 +247,7 @@ export function SaveSubagent({ data, onAction }: RendererProps<SaveSubagentData>
       actions={
         <>
           <Btn primary disabled={!nameOk || !newOk} onClick={save}>
-            {TERMS.saveSoldier}
+            {TERMS.saveSubagent}
           </Btn>
           <Btn onClick={() => onAction({ type: "open_draft", draftSkillId: data.draftSkillId })}>review steps</Btn>
           {confirmDiscard ? (
