@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Main agents</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@500">
+<style>
+body { margin: 0; }
+.eyes { transform-box: fill-box; transform-origin: center; animation: vcfo-blink 5.2s infinite; }
+@keyframes vcfo-blink {
+  0%, 44%, 50%, 100% { transform: scaleY(1); }
+  47% { transform: scaleY(.1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eyes { animation: none; }
+}
+</style>
+</helmet>
+<div style="width: 1200px; height: 520px; box-sizing: border-box; padding: 32px; display: flex; flex-direction: column; gap: 24px; background: #f6f8fb; color: #0a2540; font-family: Roboto, 'Helvetica Neue', Arial, sans-serif">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 500; color: #0a2540">Main agents</h1>
+<p style="margin: 0; font-size: 13px; line-height: 20px; color: #5e6e85">Round badge. One colour per agent.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+
+<div style="display: flex; align-items: flex-start; gap: 16px; padding: 20px; background: #ffffff; border: 2px solid #e3e8ef; border-radius: 6px; box-sizing: border-box">
+<svg width="96" height="96" viewBox="0 0 64 64" role="img" aria-label="A1 Front Door agent" style="flex-shrink: 0">
+<path d="M29 7C42 7 52 15 54 27C55.5 36 52 46 44 52C38 56.5 31 58 24 57C13 55.5 6 46 6 34C6 19 16 7 29 7Z" fill="#2b2e32" stroke="#f9f8f7" stroke-width="2.5" paint-order="stroke"></path>
+<path d="M12.5 22.5L18.5 19.5M11.5 27.8L17.5 24.8" fill="none" stroke="#3f7f77" stroke-width="2.6" stroke-linecap="round"></path>
+<ellipse cx="33" cy="32.5" rx="15" ry="11.5" transform="rotate(-12 33 32.5)" fill="#f9f8f7"></ellipse>
+<g class="eyes" fill="#2b2e32" style="animation-delay: 0s"><rect x="29.7" y="26.9" width="3.6" height="7.6" rx="1.8"></rect><rect x="38.9" y="25.6" width="3.6" height="7.6" rx="1.8"></rect></g>
+<circle cx="48" cy="48" r="12.5" fill="#3f7f77" stroke="#f9f8f7" stroke-width="3"></circle>
+<g transform="translate(48 48)" fill="none" stroke="#f9f8f7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M-1.5 -6H5V6H-1.5"></path><path d="M-6.5 0H2M-.6 -2.6L2 0L-.6 2.6"></path></g>
+</svg>
+<div style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 13px; line-height: 20px; font-weight: 500; color: #5e6e85">A1</span>
+<span style="font-size: 15px; line-height: 22px; font-weight: 500; color: #0a2540">Front Door</span>
+<p style="margin: 2px 0 0; font-size: 13px; line-height: 20px; color: #3c4f69">Onboards the client, decides which registrations apply, builds the calendar.</p>
+</div>
+</div>
+
+<div style="display: flex; align-items: flex-start; gap: 16px; padding: 20px; background: #ffffff; border: 2px solid #e3e8ef; border-radius: 6px; box-sizing: border-box">
+<svg width="96" height="96" viewBox="0 0 64 64" role="img" aria-label="A2 Registration agent" style="flex-shrink: 0">
+<path d="M29 7C42 7 52 15 54 27C55.5 36 52 46 44 52C38 56.5 31 58 24 57C13 55.5 6 46 6 34C6 19 16 7 29 7Z" fill="#2b2e32" stroke="#f9f8f7" stroke-width="2.5" paint-order="stroke"></path>
+<path d="M12.5 22.5L18.5 19.5M11.5 27.8L17.5 24.8" fill="none" stroke="#4b5fa6" stroke-width="2.6" stroke-linecap="round"></path>
+<ellipse cx="33" cy="32.5" rx="15" ry="11.5" transform="rotate(-12 33 32.5)" fill="#f9f8f7"></ellipse>
+<g class="eyes" fill="#2b2e32" style="animation-delay: 1.3s"><rect x="29.7" y="26.9" width="3.6" height="7.6" rx="1.8"></rect><rect x="38.9" y="25.6" width="3.6" height="7.6" rx="1.8"></rect></g>
+<circle cx="48" cy="48" r="12.5" fill="#4b5fa6" stroke="#f9f8f7" stroke-width="3"></circle>
+<g transform="translate(48 48)" fill="none" stroke="#f9f8f7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="0" cy="-1.8" r="3.6"></circle><path d="M-2.3 1.4L-3.3 6L0 4.3L3.3 6L2.3 1.4"></path></g>
+</svg>
+<div style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 13px; line-height: 20px; font-weight: 500; color: #5e6e85">A2</span>
+<span style="font-size: 15px; line-height: 22px; font-weight: 500; color: #0a2540">Registration</span>
+<p style="margin: 2px 0 0; font-size: 13px; line-height: 20px; color: #3c4f69">Holds one rule pack per registration (14 SOPs).</p>
+</div>
+</div>
+
+<div style="display: flex; align-items: flex-start; gap: 16px; padding: 20px; background: #ffffff; border: 2px solid #e3e8ef; border-radius: 6px; box-sizing: border-box">
+<svg width="96" height="96" viewBox="0 0 64 64" role="img" aria-label="A3 Trademark Specialist agent" style="flex-shrink: 0">
+<path d="M29 7C42 7 52 15 54 27C55.5 36 52 46 44 52C38 56.5 31 58 24 57C13 55.5 6 46 6 34C6 19 16 7 29 7Z" fill="#2b2e32" stroke="#f9f8f7" stroke-width="2.5" paint-order="stroke"></path>
+<path d="M12.5 22.5L18.5 19.5M11.5 27.8L17.5 24.8" fill="none" stroke="#8b4f8f" stroke-width="2.6" stroke-linecap="round"></path>
+<ellipse cx="33" cy="32.5" rx="15" ry="11.5" transform="rotate(-12 33 32.5)" fill="#f9f8f7"></ellipse>
+<g class="eyes" fill="#2b2e32" style="animation-delay: 2.1s"><rect x="29.7" y="26.9" width="3.6" height="7.6" rx="1.8"></rect><rect x="38.9" y="25.6" width="3.6" height="7.6" rx="1.8"></rect></g>
+<circle cx="48" cy="48" r="12.5" fill="#8b4f8f" stroke="#f9f8f7" stroke-width="3"></circle>
+<g transform="translate(48 48)" fill="none" stroke="#f9f8f7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M-6.3 -3.5H-1.3M-3.8 -3.5V4"></path><path d="M1 4V-3.5L3.6 .6L6.2 -3.5V4"></path></g>
+</svg>
+<div style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 13px; line-height: 20px; font-weight: 500; color: #5e6e85">A3</span>
+<span style="font-size: 15px; line-height: 22px; font-weight: 500; color: #0a2540">Trademark Specialist</span>
+<p style="margin: 2px 0 0; font-size: 13px; line-height: 20px; color: #3c4f69">Extra steps only trademark needs.</p>
+</div>
+</div>
+
+<div style="display: flex; align-items: flex-start; gap: 16px; padding: 20px; background: #ffffff; border: 2px solid #e3e8ef; border-radius: 6px; box-sizing: border-box">
+<svg width="96" height="96" viewBox="0 0 64 64" role="img" aria-label="A4 Registration Pipeline agent" style="flex-shrink: 0">
+<path d="M29 7C42 7 52 15 54 27C55.5 36 52 46 44 52C38 56.5 31 58 24 57C13 55.5 6 46 6 34C6 19 16 7 29 7Z" fill="#2b2e32" stroke="#f9f8f7" stroke-width="2.5" paint-order="stroke"></path>
+<path d="M12.5 22.5L18.5 19.5M11.5 27.8L17.5 24.8" fill="none" stroke="#a87a24" stroke-width="2.6" stroke-linecap="round"></path>
+<ellipse cx="33" cy="32.5" rx="15" ry="11.5" transform="rotate(-12 33 32.5)" fill="#f9f8f7"></ellipse>
+<g class="eyes" fill="#2b2e32" style="animation-delay: 0.7s"><rect x="29.7" y="26.9" width="3.6" height="7.6" rx="1.8"></rect><rect x="38.9" y="25.6" width="3.6" height="7.6" rx="1.8"></rect></g>
+<circle cx="48" cy="48" r="12.5" fill="#a87a24" stroke="#f9f8f7" stroke-width="3"></circle>
+<g transform="translate(48 48)" fill="none" stroke="#f9f8f7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M-6 -3.5L-3 0L-6 3.5M-1.5 -3.5L1.5 0L-1.5 3.5M3 -3.5L6 0L3 3.5"></path></g>
+</svg>
+<div style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 13px; line-height: 20px; font-weight: 500; color: #5e6e85">A4</span>
+<span style="font-size: 15px; line-height: 22px; font-weight: 500; color: #0a2540">Registration Pipeline</span>
+<p style="margin: 2px 0 0; font-size: 13px; line-height: 20px; color: #3c4f69">Shared step-by-step pipeline every registration runs through.</p>
+</div>
+</div>
+
+<div style="display: flex; align-items: flex-start; gap: 16px; padding: 20px; background: #ffffff; border: 2px solid #e3e8ef; border-radius: 6px; box-sizing: border-box">
+<svg width="96" height="96" viewBox="0 0 64 64" role="img" aria-label="A5 Recurring Compliance agent" style="flex-shrink: 0">
+<path d="M29 7C42 7 52 15 54 27C55.5 36 52 46 44 52C38 56.5 31 58 24 57C13 55.5 6 46 6 34C6 19 16 7 29 7Z" fill="#2b2e32" stroke="#f9f8f7" stroke-width="2.5" paint-order="stroke"></path>
+<path d="M12.5 22.5L18.5 19.5M11.5 27.8L17.5 24.8" fill="none" stroke="#b0533e" stroke-width="2.6" stroke-linecap="round"></path>
+<ellipse cx="33" cy="32.5" rx="15" ry="11.5" transform="rotate(-12 33 32.5)" fill="#f9f8f7"></ellipse>
+<g class="eyes" fill="#2b2e32" style="animation-delay: 2.8s"><rect x="29.7" y="26.9" width="3.6" height="7.6" rx="1.8"></rect><rect x="38.9" y="25.6" width="3.6" height="7.6" rx="1.8"></rect></g>
+<circle cx="48" cy="48" r="12.5" fill="#b0533e" stroke="#f9f8f7" stroke-width="3"></circle>
+<g transform="translate(48 48)" fill="none" stroke="#f9f8f7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="-5.5" y="-4.3" width="11" height="10.3" rx="1.8"></rect><path d="M-5.5 -.6H5.5M-2.6 -6.6V-2.6M2.6 -6.6V-2.6"></path></g>
+</svg>
+<div style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 13px; line-height: 20px; font-weight: 500; color: #5e6e85">A5</span>
+<span style="font-size: 15px; line-height: 22px; font-weight: 500; color: #0a2540">Recurring Compliance</span>
+<p style="margin: 2px 0 0; font-size: 13px; line-height: 20px; color: #3c4f69">Monthly, quarterly and annual filings, grouped by domain.</p>
+</div>
+</div>
+
+<div style="display: flex; align-items: flex-start; gap: 16px; padding: 20px; background: #ffffff; border: 2px solid #e3e8ef; border-radius: 6px; box-sizing: border-box">
+<svg width="96" height="96" viewBox="0 0 64 64" role="img" aria-label="A6 Compliance Engine agent" style="flex-shrink: 0">
+<path d="M29 7C42 7 52 15 54 27C55.5 36 52 46 44 52C38 56.5 31 58 24 57C13 55.5 6 46 6 34C6 19 16 7 29 7Z" fill="#2b2e32" stroke="#f9f8f7" stroke-width="2.5" paint-order="stroke"></path>
+<path d="M12.5 22.5L18.5 19.5M11.5 27.8L17.5 24.8" fill="none" stroke="#5f7a2c" stroke-width="2.6" stroke-linecap="round"></path>
+<ellipse cx="33" cy="32.5" rx="15" ry="11.5" transform="rotate(-12 33 32.5)" fill="#f9f8f7"></ellipse>
+<g class="eyes" fill="#2b2e32" style="animation-delay: 1.8s"><rect x="29.7" y="26.9" width="3.6" height="7.6" rx="1.8"></rect><rect x="38.9" y="25.6" width="3.6" height="7.6" rx="1.8"></rect></g>
+<circle cx="48" cy="48" r="12.5" fill="#5f7a2c" stroke="#f9f8f7" stroke-width="3"></circle>
+<g transform="translate(48 48)" fill="none" stroke="#f9f8f7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="0" cy="0" r="5.4" stroke-width="2.8" stroke-dasharray="2.1 2.14" stroke-linecap="butt"></circle><circle cx="0" cy="0" r="3.5" stroke-width="2"></circle></g>
+</svg>
+<div style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 13px; line-height: 20px; font-weight: 500; color: #5e6e85">A6</span>
+<span style="font-size: 15px; line-height: 22px; font-weight: 500; color: #0a2540">Compliance Engine</span>
+<p style="margin: 2px 0 0; font-size: 13px; line-height: 20px; color: #3c4f69">Pulls data, computes in code, prepares returns for A5.</p>
+</div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":520}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

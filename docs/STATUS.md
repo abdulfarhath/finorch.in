@@ -2,6 +2,10 @@
 
 Updated: 2026-11-21 (after testing round 3)
 
+## In progress: avatar and naming refactor (30 Nov 2026)
+
+The military names commander / officer / soldier are being replaced by Orchesh / agent / subagent / helper, along with new mascot avatars. Start at `docs/avatar-refactor/HANDOFF.md`. No code has changed yet.
+
 ## Where it stands
 
 | Item | State |
