@@ -25,6 +25,7 @@
   --color-live: oklch(80% 0.13 155); --color-focus: oklch(80% 0.15 62); --color-error: oklch(72% 0.15 27);
   --agent-gst: oklch(76% 0.08 195); --agent-shop: oklch(76% 0.08 250); --agent-rep: oklch(76% 0.08 300); --agent-hr: oklch(76% 0.08 340);
   --agent-sand: oklch(76% 0.08 80); --agent-cyan: oklch(76% 0.08 215);
+  --av-head: oklch(29% 0.008 250);
 }
 [data-theme="light"] {
   color-scheme: light;
@@ -35,6 +36,7 @@
   --color-live: oklch(48% 0.11 155); --color-focus: oklch(50% 0.12 58); --color-error: oklch(50% 0.18 27);
   --agent-gst: oklch(76% 0.08 195); --agent-shop: oklch(76% 0.08 250); --agent-rep: oklch(76% 0.08 300); --agent-hr: oklch(76% 0.08 340);
   --agent-sand: oklch(76% 0.08 80); --agent-cyan: oklch(76% 0.08 215);
+  --av-head: oklch(29% 0.008 250);
 }
 @media (prefers-color-scheme: light) {
 [data-theme="system"] {
@@ -46,6 +48,7 @@
   --color-live: oklch(48% 0.11 155); --color-focus: oklch(50% 0.12 58); --color-error: oklch(50% 0.18 27);
   --agent-gst: oklch(76% 0.08 195); --agent-shop: oklch(76% 0.08 250); --agent-rep: oklch(76% 0.08 300); --agent-hr: oklch(76% 0.08 340);
   --agent-sand: oklch(76% 0.08 80); --agent-cyan: oklch(76% 0.08 215);
+  --av-head: oklch(29% 0.008 250);
 }
 }
 
@@ -163,8 +166,8 @@ nav, label, button, figcaption, .lc { text-transform: lowercase; }
 
 /* avatars (loop 6.3, SPEC-2 §3.1): mascot <img> in .av; subagent = .av-circle; state = .status-chip */
 :root {
-  --agent-shopping: var(--agent-shop); --agent-reports: var(--agent-rep); --agent-sand: oklch(76% 0.08 75); --agent-cyan: oklch(76% 0.08 215);
-  --av-head: oklch(29% 0.008 250); --av-on-agent: var(--color-accent-ink);
+  --agent-shopping: var(--agent-shop); --agent-reports: var(--agent-rep);
+  --av-on-agent: var(--color-accent-ink);
 }
 .av { position: relative; display: inline-block; flex-shrink: 0; line-height: 0; }
 .av > img { display: block; width: 100%; height: 100%; }
