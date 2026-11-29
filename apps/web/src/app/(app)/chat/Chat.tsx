@@ -16,6 +16,7 @@ import { TemplateCard } from "@/components/templates/TemplateCard";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
 import type { ThreadMessage } from "@/lib/orchestrator-chat";
 import { pollWhileUsed } from "@/lib/poll";
+import { streamRun } from "@/lib/run-stream";
 import { startInExtension } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { endUnstartedRun, runAction, uploadGuide, uploadSession, type ChatResult } from "./actions";
@@ -77,6 +78,19 @@ export function Chat({
     if (!live) return;
     return pollWhileUsed(() => { if (!document.hidden) router.refresh(); }, 5000);
   }, [live, router]);
+
+  // Brief 2.6: one live line for the run in progress, from the NDJSON stream (lib/run-stream.ts), in the status region.
+  const liveRunId = waiting?.runId ?? [...thread].reverse().map((m) => {
+    if (m.card.t !== "run_progress") return undefined;
+    const d = m.card.data as { runId?: string; facts?: { status?: string } };
+    return d.facts?.status && !END.has(d.facts.status) ? d.runId : undefined;
+  }).find(Boolean);
+  useEffect(() => {
+    if (!liveRunId) return;
+    const ac = new AbortController();
+    void streamRun(liveRunId, (e) => { if (e.type === "status") setStatus(e.line); }, ac.signal);
+    return () => ac.abort();
+  }, [liveRunId]);
 
   /** Last attention card already brought into view (undefined = first render). */
   const seen = useRef<string | null | undefined>(undefined);

@@ -1,0 +1,85 @@
+/**
+ * Server side of GET /api/chat/stream?runId= (SPEC-2 §3.4 a): the run's live line and its dispatch event as NDJSON.
+ * Deps are passed in (route.ts wires the session and loadRunView under RLS), so this file has no Next import.
+ * Events carry ids, names, step names and counts only; never a session value (R2, R3).
+ */
+import { z } from "zod";
+import type { RunView } from "./run-view";
+import type { RunStreamEvent } from "./run-stream";
+
+export type StreamView = {
+  run: Pick<RunView["run"], "id" | "status" | "live">;
+  soldier: Pick<NonNullable<RunView["soldier"]>, "officer" | "subagentId"> | null;
+  steps: Pick<RunView["steps"][number], "intent" | "state">[];
+  stepsDone: number;
+  stepsExpected: number | null;
+};
+
+export type ChatStreamDeps = {
+  /** The signed-in user's id, or null (no session). */
+  userId: () => Promise<string | null>;
+  /** The run view under RLS for this user; throws when the run is not theirs. */
+  view: (userId: string, runId: string) => Promise<StreamView>;
+  pollMs?: number;
+  maxMs?: number;
+};
+
+const NO_STORE = { "cache-control": "no-store" };
+
+/** Brief 2.6: "Step 2 of about 6: <step name>". */
+export function liveLine(v: StreamView): string {
+  const n = v.stepsDone + 1;
+  const of = v.stepsExpected ? ` of about ${v.stepsExpected}` : "";
+  const step = v.steps.find((s) => s.state === "working" || s.state === "your_turn" || s.state === "next");
+  return `Step ${n}${of}${step ? `: ${step.intent}` : ""}`;
+}
+
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((done) => {
+    const t = setTimeout(done, ms);
+    signal.addEventListener("abort", () => { clearTimeout(t); done(); }, { once: true });
+  });
+
+export function chatStreamHandler(deps: ChatStreamDeps) {
+  // shortcut: the stream reads the run view every 2 s on the server — upgrade: wake on runStatusChanged and step writes (LISTEN/NOTIFY).
+  const pollMs = deps.pollMs ?? 2000;
+  const maxMs = deps.maxMs ?? 10 * 60_000;
+  return async function GET(req: Request): Promise<Response> {
+    const userId = await deps.userId();
+    if (!userId) return Response.json({ error: "Sign in first." }, { status: 401, headers: NO_STORE });
+    const runId = z.uuid().safeParse(new URL(req.url).searchParams.get("runId"));
+    if (!runId.success) return Response.json({ error: "Run not found." }, { status: 404, headers: NO_STORE });
+    const id = runId.data;
+    const enc = new TextEncoder();
+    const stop = new AbortController();
+    req.signal.addEventListener("abort", () => stop.abort(), { once: true });
+
+    const body = new ReadableStream<Uint8Array>({
+      async start(c) {
+        const send = (e: RunStreamEvent) => { if (!stop.signal.aborted) c.enqueue(enc.encode(`${JSON.stringify(e)}\n`)); };
+        const until = Date.now() + maxMs;
+        let last = "";
+        try {
+          let v = await deps.view(userId, id);
+          send({ type: "dispatch", runId: id, agent: v.soldier?.officer ?? null, subagentId: v.soldier?.subagentId ?? "new" });
+          for (;;) {
+            const line = liveLine(v);
+            const key = `${v.run.status}|${line}`;
+            if (key !== last) { last = key; send({ type: "status", runId: id, status: v.run.status, line }); }
+            if (!v.run.live || Date.now() >= until) break;
+            await sleep(pollMs, stop.signal);
+            if (stop.signal.aborted) break;
+            v = await deps.view(userId, id);
+          }
+          send({ type: "end", runId: id });
+        } catch {
+          // Not found or not this user's run (RLS) look the same; the message never carries a value.
+          send({ type: "error", message: "Run not found." });
+        }
+        if (!stop.signal.aborted) c.close();
+      },
+      cancel() { stop.abort(); },
+    });
+    return new Response(body, { headers: { ...NO_STORE, "content-type": "application/x-ndjson; charset=utf-8" } });
+  };
+}

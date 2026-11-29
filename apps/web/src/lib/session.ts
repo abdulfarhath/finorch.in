@@ -11,11 +11,17 @@ import { devAuthBypass, devBypassUser } from "./dev-auth";
  * No refresh here: the proxy slides the session expiry and sets the cookie (src/proxy.ts).
  */
 export const requireUser = cache(async (): Promise<SessionUser> => {
+  const user = await sessionUser();
+  if (!user) redirect("/login");
+  return user;
+});
+
+/** The signed-in user of this request, or null (for routes that answer 401 instead of redirecting). */
+export const sessionUser = cache(async (): Promise<SessionUser | null> => {
   const h = await headers(); // first, so pages are dynamic and never prerendered with auth
   if (devAuthBypass()) return devBypassUser(); // dev-only login bypass (src/lib/dev-auth.ts)
   const session = await getAuth().api.getSession({ headers: h, query: { disableRefresh: true } });
-  if (!session) redirect("/login");
-  return session.user;
+  return session?.user ?? null;
 });
 
 /** Runs `fn` on the app role pool with app.user_id = the signed-in user, so every query is under RLS. */
