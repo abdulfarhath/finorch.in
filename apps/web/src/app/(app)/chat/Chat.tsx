@@ -110,7 +110,8 @@ export function Chat({
   async function after(r: ChatResult) {
     if (r.error) setStatus(r.error);
     else if (r.start) {
-      const s = await startInExtension(extensionId, r.start);
+      // loop 7.3: the pick of this order (or of the order the run comes from) goes to the side panel too.
+      const s = await startInExtension(extensionId, r.start, r.dispatch ?? dispatch?.input);
       setStatus(s.said);
       // The extension did not take the run: it can never connect, so it ends now (no run left "live" forever).
       if (!s.ok) await endUnstartedRun({ runId: r.start.run_id, why: whyNotStarted(s.said) });

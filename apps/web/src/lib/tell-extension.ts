@@ -4,7 +4,7 @@
  * and as the fallback when an older extension does not know `start`.
  */
 import { z } from "zod";
-import { EXT_START_TERMS } from "@orchesh/shared";
+import { EXT_START_TERMS, type DispatchInput } from "@orchesh/shared";
 import { autoPairCode } from "@/app/(app)/settings/actions";
 
 /** Extension reply (apps/extension CONTRACT.md §3). Untrusted: checked with zod. */
@@ -140,12 +140,18 @@ const words = (r: z.infer<typeof zAppReply> | "none" | "bad"): string =>
  * v3 start. An extension that does not answer `start` (older build) gets `{t:"run"}` for non-training runs.
  * `ok` false = the extension did not take the run (no extension, not paired, refused): the caller ends the run.
  */
-export async function startInExtension(extensionId: string | null, s: ExtStart): Promise<{ ok: boolean; said: string }> {
+/** `pick` (loop 7.3): the router's pick for this order, drawn in the side panel; ids and names only. */
+export async function startInExtension(
+  extensionId: string | null,
+  s: ExtStart,
+  pick?: DispatchInput,
+): Promise<{ ok: boolean; said: string }> {
   const msg = {
     t: "start", run_id: s.run_id, mode: s.mode,
     ...(s.start_url ? { start_url: s.start_url.slice(0, 500) } : {}),
     ...(s.title ? { title: s.title.slice(0, 80) } : {}),
     ...(s.who ? { who: s.who } : {}),
+    ...(pick ? { dispatch: pick } : {}),
   };
   // D-96: before the start, pair this browser by itself when the extension answers and is not paired (one try).
   const pre = await ensurePaired(extensionId);

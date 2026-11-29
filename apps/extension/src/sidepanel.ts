@@ -7,6 +7,7 @@ import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, PAIR_PAGE, RULES_PAGE, SITE_ACCESS_ALL } from "./config.ts";
 import { type AvatarState, type FieldState, type HandoverKind, TERMS, zFieldState, zHandoverKind } from "@orchesh/shared";
 import { type Session, browserLabel, getSession } from "./device.ts";
+import { buildDispatch } from "./dispatch-ui.ts";
 import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
 import {
@@ -42,6 +43,7 @@ const conn = byId<HTMLSpanElement>("conn");
 const live = byId<HTMLParagraphElement>("live");
 const noRun = byId<HTMLElement>("no-run");
 const who = byId<HTMLDivElement>("who");
+const dispatchBox = byId<HTMLDivElement>("dispatch");
 const whoImg = byId<HTMLImageElement>("who-img");
 const runHeading = byId<HTMLHeadingElement>("run-h");
 const whoSub = byId<HTMLSpanElement>("who-sub");
@@ -240,6 +242,8 @@ function stepReadout(st: NonNullable<RunView["progress"]>["steps"][number]): { t
 }
 
 let shownScreen: Screen | undefined;
+/** Run id whose dispatch diagram is on screen. */
+let drawnPick: string | undefined;
 
 function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, t: TeachView | undefined): void {
   const screen = screenOf(s, g, v);
@@ -264,6 +268,15 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
     const state = screen === "paused" ? "paused" : screen === "gate" || screen === "stuck" || screen === "taken" ? "needs you" : TERMS.stateLabel.working;
     whoSub.textContent = `${TERMS.run}, ${mode}, ${state}`;
   }
+  // loop 7.3: the router's pick, drawn once per run (a re-render must not replay the animation or the status line).
+  const pick = on ? view?.dispatch : undefined;
+  const pickKey = pick ? view?.runId : undefined;
+  if (pickKey !== drawnPick) {
+    drawnPick = pickKey;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    dispatchBox.replaceChildren(...(pick ? [buildDispatch(document, pick, still)] : []));
+  }
+  dispatchBox.hidden = !pick;
 
   // progress + steps (server `progress` frames)
   const p = on ? view?.progress : undefined;

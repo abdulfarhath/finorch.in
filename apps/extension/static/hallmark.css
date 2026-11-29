@@ -154,3 +154,47 @@ nav, label, button, figcaption, .lc { text-transform: lowercase; }
   .av-blink::after { content: ""; position: absolute; left: 28%; top: 50%; width: 36%; height: 17%; background: var(--av-head); transform: scaleY(0); transform-origin: center; animation: av-blink 4s infinite; pointer-events: none; }
   @keyframes av-blink { 0%, 92%, 100% { transform: scaleY(0); } 95% { transform: scaleY(1); } }
 }
+
+/* dispatch diagram (loop 7.1, SPEC-2 §3.2). The SVG attributes draw the final state; the keyframes only
+   lead into it, once, in about 1.5 s. Reduced motion (media query or .dd-still) = final state at once. */
+.dd { display: flex; flex-direction: column; gap: var(--space-2xs); color: var(--color-ink); }
+.dd svg { display: block; width: 100%; max-width: 620px; height: auto; font-family: var(--font-body); }
+.dd-faint, .dd-fan { fill: none; stroke: var(--color-rule-2); stroke-width: 1.5; }
+.dd-line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.dd-label { font-size: 12px; fill: var(--color-muted); }
+.dd-sub-text { font-family: var(--font-outlier); font-size: 11px; font-weight: 600; fill: var(--av-on-agent); }
+.dd-new { fill: none; stroke-width: 2; stroke-dasharray: 4 3; }
+.dd-new-text { font-size: 11px; fill: var(--color-ink-2); }
+.dd-ring { fill: none; stroke-width: 2.5; opacity: 0.9; }
+.dd-status { display: flex; align-items: center; gap: var(--space-xs); margin: 0; font-size: var(--text-sm); }
+.dd-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.dd-orch, .dd-agent, .dd-sub, .dd-ring { transform-box: fill-box; transform-origin: center; }
+.dd-chosen { transform: scale(1.1); }
+.dd-subpick { transform: scale(1.15); }
+@media (prefers-reduced-motion: no-preference) {
+  .dd:not(.dd-still) * { animation-duration: 1.5s; animation-timing-function: var(--ease-out); animation-fill-mode: both; animation-iteration-count: 1; }
+  .dd:not(.dd-still) .dd-orch { animation-name: dd-pop; }
+  .dd:not(.dd-still) .dd-faint { animation-name: dd-faint; }
+  .dd:not(.dd-still) .dd-line1 { animation-name: dd-draw1; }
+  .dd:not(.dd-still) .dd-other { animation-name: dd-dim; }
+  .dd:not(.dd-still) .dd-chosen { animation-name: dd-lift; }
+  .dd:not(.dd-still) .dd-fan { animation-name: dd-fan; }
+  .dd:not(.dd-still) .dd-sub { animation-name: dd-subin; }
+  .dd:not(.dd-still) .dd-subpick { animation-name: dd-subpick; }
+  .dd:not(.dd-still) .dd-line2 { animation-name: dd-draw2; }
+  .dd:not(.dd-still) .dd-ring { animation-name: dd-ring; }
+  .dd:not(.dd-still) .dd-status { animation-name: dd-status; }
+  .dd:not(.dd-still) .dd-dot { animation: dd-pulse 1.2s infinite; }
+  @keyframes dd-pop { 0% { opacity: 0; transform: scale(0.6); } 10%, 100% { opacity: 1; transform: scale(1); } }
+  @keyframes dd-faint { 0%, 6% { opacity: 0; } 14%, 100% { opacity: 1; } }
+  @keyframes dd-draw1 { 0%, 14% { stroke-dashoffset: 1; } 26%, 100% { stroke-dashoffset: 0; } }
+  @keyframes dd-dim { 0%, 6% { opacity: 0; } 12%, 22% { opacity: 1; } 32%, 100% { opacity: 0.28; } }
+  @keyframes dd-lift { 0%, 6% { opacity: 0; transform: scale(0.8); } 12%, 22% { opacity: 1; transform: scale(1); } 30%, 100% { opacity: 1; transform: scale(1.1); } }
+  @keyframes dd-fan { 0%, 30% { opacity: 0; } 38%, 100% { opacity: 1; } }
+  @keyframes dd-subin { 0%, 31% { opacity: 0; transform: scale(0.4); } 40%, 48% { opacity: 1; transform: scale(1); } 58%, 100% { opacity: 0.35; transform: scale(0.9); } }
+  @keyframes dd-subpick { 0%, 31% { opacity: 0; transform: scale(0.4); } 40%, 48% { opacity: 1; transform: scale(1); } 58%, 100% { opacity: 1; transform: scale(1.15); } }
+  @keyframes dd-draw2 { 0%, 46% { stroke-dashoffset: 1; } 58%, 100% { stroke-dashoffset: 0; } }
+  @keyframes dd-ring { 0%, 56% { opacity: 0; transform: scale(0.6); } 66% { opacity: 1; transform: scale(1.2); } 76%, 100% { opacity: 0.9; transform: scale(1); } }
+  @keyframes dd-status { 0%, 64% { opacity: 0; transform: translateY(6px); } 76%, 100% { opacity: 1; transform: none; } }
+  @keyframes dd-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+}

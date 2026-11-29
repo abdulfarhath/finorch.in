@@ -50,7 +50,7 @@ WebSocket (`control`, §4). Keep the route if the app uses it.
 
 | Message | Reply |
 |---|---|
-| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: officer palette, title?: string ≤ 80 }` | `{ ok: true }` or `{ ok: false, error, detail? }` |
+| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: officer palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId } }` (dispatch = the router's pick, ids and names only, loop 7.3) | `{ ok: true }` or `{ ok: false, error, detail? }` |
 | `{ t: "run", run_id }` (v2.1) | as above; mode then comes from the sheet route (unknown mode → only `WAIT` runs) |
 | `{ t: "teach", session_id }` / `{ t: "teach_stop", session_id }` (v2.1) | as above |
 | **D-96** `{ t: "status" }` | `{ paired: boolean, version: string, device?: string }` (device = its label; never the token). Idle-expired counts as not paired (and logs out) |

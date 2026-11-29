@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { dispatchLayout, dispatchStatus } from "@orchesh/shared";
+import { countShapes, dispatchLayout, dispatchShapes, dispatchStatus } from "@orchesh/shared";
+import { avatarSrc } from "./Avatar";
 import { DispatchDiagram, type DispatchDiagramProps } from "./DispatchDiagram";
 
 // Compile-time: the props are exactly these keys. A new key (a value, the order text) fails typecheck.
@@ -67,6 +68,13 @@ test("one status line names the agent and the subagent, or learning", () => {
 test("tokens only, no hard-coded colour", () => {
   assert.doesNotMatch(html(props), /#[0-9a-f]{3,8}\b/i);
   assert.match(html(props), /var\(--agent-gst\)/);
+});
+
+test("web draws the shared builder's node count (loop 7.3)", () => {
+  for (const p of [props, { ...props, subagentId: "new" }, { ...props, agentId: "x", subagentId: "new" }]) {
+    const drawn = (html(p).match(/<(path|image|circle|text|g)[\s>/]/g) ?? []).length;
+    assert.equal(drawn, countShapes(dispatchShapes(p, (role, palette) => avatarSrc(role, palette))));
+  }
 });
 
 test("layout keeps the picked agent and subagent when lists are long", () => {

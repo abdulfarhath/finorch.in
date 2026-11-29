@@ -2,7 +2,7 @@
 // key: run id, mode, phase, the stuck step's intent and what was recorded (op + label only), the server's progress
 // rows. Never a value. Kept across worker restarts so the worker resumes the same state (CONTRACT.md §8 "reconnect").
 import { z } from "zod";
-import { zAgentPalette, zProgressStep, zRunMode } from "@orchesh/shared";
+import { zAgentPalette, zDispatchInput, zProgressStep, zRunMode } from "@orchesh/shared";
 
 export const RUN_KEY = "run";
 
@@ -12,6 +12,8 @@ export const zRunView = z.strictObject({
   mode: zRunMode.optional(),
   who: zAgentPalette.optional(),
   title: z.string().max(80).optional(),
+  /** loop 7.3: the router's pick from the app's start (ids and names only), drawn as the dispatch diagram. */
+  dispatch: zDispatchInput.optional(),
   /** The run's tab (picked or opened at start / OPEN). */
   tabId: z.int().min(0).optional(),
   /** `running`; `paused` (user pressed pause); `taken_over` (user does it by hand, AI off); `stuck` (human step). */

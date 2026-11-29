@@ -464,6 +464,7 @@ async function startV3(m: StartMsg): Promise<AppReply> {
   const view: RunView = { runId: m.run_id, mode: m.mode, phase: "running" };
   if (m.who) view.who = m.who;
   if (m.title) view.title = m.title;
+  if (m.dispatch) view.dispatch = m.dispatch;
   if (tabId !== undefined) view.tabId = tabId;
   await beginRun(m.run_id, view);
   return { ok: true };
