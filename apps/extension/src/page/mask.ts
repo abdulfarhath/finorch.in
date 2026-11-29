@@ -43,6 +43,35 @@ const AUTO_OFF_MS = 5000;
 
 type Box = [number, number, number, number];
 
+/** Open shadow roots are searched this many levels deep (Flowprint `fields.js` SHADOW_DEPTH). */
+export const SHADOW_DEPTH = 10;
+const TEXT_NODE = 3;
+
+/** `querySelectorAll` that also looks inside open shadow roots (ported from Flowprint `queryDeep`). */
+export function queryDeep(root: ParentNode, selector: string, depth = 0): Element[] {
+  const out = Array.from(root.querySelectorAll(selector));
+  if (depth >= SHADOW_DEPTH) return out;
+  for (const el of Array.from(root.querySelectorAll("*"))) if (el.shadowRoot) out.push(...queryDeep(el.shadowRoot, selector, depth + 1));
+  return out;
+}
+
+/** Every text node under `root`, open shadow roots included (same depth cap). A stack, not recursion: deep pages. */
+export function textNodesDeep(root: Node): Text[] {
+  const out: Text[] = [];
+  const stack: [Node, number][] = [[root, 0]];
+  for (let top = stack.pop(); top; top = stack.pop()) {
+    const [n, depth] = top;
+    if (n.nodeType === TEXT_NODE) {
+      out.push(n as Text);
+      continue;
+    }
+    const shadow = (n as Element).shadowRoot;
+    if (shadow && depth < SHADOW_DEPTH) stack.push([shadow, depth + 1]);
+    for (const c of Array.from(n.childNodes)) stack.push([c, depth]);
+  }
+  return out;
+}
+
 const rectBox = (r: DOMRect): Box | null =>
   r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth
     ? [Math.floor(r.left) - PAD, Math.floor(r.top) - PAD, Math.ceil(r.width) + 2 * PAD, Math.ceil(r.height) + 2 * PAD]
@@ -50,17 +79,15 @@ const rectBox = (r: DOMRect): Box | null =>
 
 /** Boxes (viewport px) to cover, sorted so two calls can be compared. */
 function boxes(ids: readonly number[]): Box[] {
-  const els = new Set<Element>(Array.from(document.querySelectorAll(FIELDS)));
+  const els = new Set<Element>(queryDeep(document, FIELDS));
   for (const id of ids) {
     const el = refs[id];
     if (el) els.add(el);
   }
   const out: (Box | null)[] = [];
   for (const el of els) if (el.isConnected) for (const r of Array.from(el.getClientRects())) out.push(rectBox(r));
-  // shortcut: text in open shadow roots is not scanned (fields there are covered through snapshot refs) — upgrade: walk shadow roots too
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+  for (const n of textNodesDeep(document.body)) {
     // White space between tags is no value. Without this, the gap between two blocks made their container (on a
     // short page: the whole body) the "parent", and one value anywhere boxed the entire page (blank receipt).
     if (!n.nodeValue?.trim()) continue;
