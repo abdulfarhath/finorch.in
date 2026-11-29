@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import "./globals.css";
+import { themeInitScript } from "@/lib/theme";
 
 const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
@@ -14,8 +15,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    // Dark only: the theme toggle went with the old top bar (FIX_DECISIONS D-25).
-    <html lang="en" data-theme="dark" className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable}`}>
+    // Dark by default; the inline script applies the stored light / dark / system choice before paint (SPEC-2 §3.3).
+    <html lang="en" data-theme="dark" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="flex h-dvh overflow-hidden font-sans antialiased">
         <a
           href="#main"

@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { zRunAct } from "@orchesh/shared";
 import { gateOfControl } from "./gates.ts";
+import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
 import { pressEvents, typeSteps } from "./user-events.ts";
@@ -327,7 +328,13 @@ function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   if (act.op === OP.SCROLL) return OK;
   // R1: a gate control of this snapshot (shared rules: secret field, captcha / OTP box, login field, gate button).
-  if (gated.has(act.target_id)) return fail("gate");
+  if (gated.has(act.target_id)) {
+    hideGhost();
+    return fail("gate");
+  }
+  // Loop 8.7: the ghost cursor glides to the target (box only; never onto a gate control, R4).
+  const gate = (act.op === OP.CLICK && looksLikeGate(el)) || (el instanceof HTMLInputElement && el.type === "password");
+  ghostTo(el, gate);
   // Setting input.files needs no pointer, and file inputs are often hidden under a styled button.
   if (act.op === OP.UPLOAD) return upload(el, req);
   if (isOccluded(el)) return fail("occluded");

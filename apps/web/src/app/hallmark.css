@@ -9,17 +9,44 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
   --container: 1440px;
+  --font-display: var(--font-instrument-serif), "Instrument Serif", ui-serif, Georgia, serif; --font-body: var(--font-geist-sans), "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-outlier: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
+  --radius-card: 10px; --radius-pill: 999px; --radius-node: 6px; --radius-bar: 2px; --rule-hair: 1px;
+  --tracking-display: -0.015em; --display-weight: 400;
+  --side: 248px; --aside: 344px;
+}
+/* Colour tokens (SPEC-2 §3.3): dark is the default; light via data-theme="light"; "system" follows the OS. Keep the light and system blocks equal (theme-tokens.test.ts). */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
   --color-paper: oklch(12.5% 0.027 290); --color-paper-2: oklch(16% 0.03 290); --color-paper-3: oklch(20% 0.032 290);
   --color-ink: oklch(96% 0.01 300); --color-ink-2: oklch(85% 0.017 298); --color-muted: oklch(69% 0.026 295);
   --color-rule: oklch(27% 0.034 290); --color-rule-2: oklch(36% 0.04 292); --rule-blueprint: oklch(96% 0.01 300 / 0.05);
   --color-accent: oklch(80% 0.15 62); --color-accent-2: oklch(72% 0.15 12); --color-accent-ink: oklch(14% 0.028 290);
   --color-live: oklch(80% 0.13 155); --color-focus: oklch(80% 0.15 62); --color-error: oklch(72% 0.15 27);
-  --font-display: var(--font-instrument-serif), "Instrument Serif", ui-serif, Georgia, serif; --font-body: var(--font-geist-sans), "Geist", ui-sans-serif, system-ui, sans-serif;
-  --font-outlier: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
-  --radius-card: 10px; --radius-pill: 999px; --radius-node: 6px; --radius-bar: 2px; --rule-hair: 1px;
-  --tracking-display: -0.015em; --display-weight: 400;
   --agent-gst: oklch(76% 0.08 195); --agent-shop: oklch(76% 0.08 250); --agent-rep: oklch(76% 0.08 300); --agent-hr: oklch(76% 0.08 340);
-  --side: 248px; --aside: 344px;
+  --agent-sand: oklch(76% 0.08 80); --agent-cyan: oklch(76% 0.08 215);
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --color-paper: oklch(98.5% 0.005 290); --color-paper-2: oklch(96% 0.009 290); --color-paper-3: oklch(93% 0.013 290);
+  --color-ink: oklch(20% 0.03 290); --color-ink-2: oklch(33% 0.03 292); --color-muted: oklch(47% 0.03 295);
+  --color-rule: oklch(88% 0.015 290); --color-rule-2: oklch(79% 0.02 292); --rule-blueprint: oklch(20% 0.03 290 / 0.06);
+  --color-accent: oklch(50% 0.12 58); --color-accent-2: oklch(50% 0.17 12); --color-accent-ink: oklch(98.5% 0.005 290);
+  --color-live: oklch(48% 0.11 155); --color-focus: oklch(50% 0.12 58); --color-error: oklch(50% 0.18 27);
+  --agent-gst: oklch(76% 0.08 195); --agent-shop: oklch(76% 0.08 250); --agent-rep: oklch(76% 0.08 300); --agent-hr: oklch(76% 0.08 340);
+  --agent-sand: oklch(76% 0.08 80); --agent-cyan: oklch(76% 0.08 215);
+}
+@media (prefers-color-scheme: light) {
+[data-theme="system"] {
+  color-scheme: light;
+  --color-paper: oklch(98.5% 0.005 290); --color-paper-2: oklch(96% 0.009 290); --color-paper-3: oklch(93% 0.013 290);
+  --color-ink: oklch(20% 0.03 290); --color-ink-2: oklch(33% 0.03 292); --color-muted: oklch(47% 0.03 295);
+  --color-rule: oklch(88% 0.015 290); --color-rule-2: oklch(79% 0.02 292); --rule-blueprint: oklch(20% 0.03 290 / 0.06);
+  --color-accent: oklch(50% 0.12 58); --color-accent-2: oklch(50% 0.17 12); --color-accent-ink: oklch(98.5% 0.005 290);
+  --color-live: oklch(48% 0.11 155); --color-focus: oklch(50% 0.12 58); --color-error: oklch(50% 0.18 27);
+  --agent-gst: oklch(76% 0.08 195); --agent-shop: oklch(76% 0.08 250); --agent-rep: oklch(76% 0.08 300); --agent-hr: oklch(76% 0.08 340);
+  --agent-sand: oklch(76% 0.08 80); --agent-cyan: oklch(76% 0.08 215);
+}
 }
 
 /* Element-level rules are scoped to .hm (put class "hm" on the page shell) so unrebuilt pages keep working. */
@@ -74,6 +101,15 @@
 .order textarea:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .order-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
 .order-actions .btn--primary { margin-left: auto; }
+/* Upload progress chips (SPEC-2 §3.4 f, components/deck/UploadChips.tsx). */
+.upload-chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin: 0; padding: 0; list-style: none; }
+.upload-chip { display: inline-flex; flex-direction: column; gap: var(--space-3xs); max-width: 100%; padding: var(--space-2xs) var(--space-sm); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-xs); }
+.upload-chip[data-status="done"] { border-color: var(--color-live); }
+.upload-chip[data-status="failed"] { border-color: var(--color-error); color: var(--color-error); }
+.upload-chip__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 32ch; }
+.upload-chip__bar { display: block; height: 3px; border-radius: var(--radius-bar); background: var(--color-rule); overflow: hidden; }
+.upload-chip__bar > span { display: block; height: 100%; background: var(--color-accent); transition: width var(--dur-short) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .upload-chip__bar > span { transition: none; } }
 
 .btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); min-height: 40px; padding-inline: var(--space-lg); border: 0; border-radius: var(--radius-pill); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out), box-shadow var(--dur-micro) var(--ease-out); }
 .btn::after { content: ""; position: absolute; inset: -4px; }

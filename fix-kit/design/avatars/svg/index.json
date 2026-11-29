@@ -1,366 +1,83 @@
 [
  {
-  "file": "commander.svg",
-  "role": "commander"
+  "file": "orchestrator.svg",
+  "role": "orchestrator",
+  "label": "Orchesh"
  },
  {
-  "file": "officer-gst-idle.svg",
-  "role": "officer",
-  "officer": "gst",
-  "state": "idle"
+  "file": "agent-gst.svg",
+  "role": "agent",
+  "palette": "gst",
+  "colour": "#3f7f77",
+  "glyph": "GST",
+  "label": "GST agent"
  },
  {
-  "file": "officer-gst-working.svg",
-  "role": "officer",
-  "officer": "gst",
-  "state": "working"
+  "file": "agent-shopping.svg",
+  "role": "agent",
+  "palette": "shopping",
+  "colour": "#4b55a3",
+  "glyph": "ITR",
+  "label": "Income tax agent"
  },
  {
-  "file": "officer-gst-waiting.svg",
-  "role": "officer",
-  "officer": "gst",
-  "state": "waiting"
+  "file": "agent-reports.svg",
+  "role": "agent",
+  "palette": "reports",
+  "colour": "#5d7a2c",
+  "glyph": "MIS",
+  "label": "Reports agent"
  },
  {
-  "file": "officer-gst-blocked.svg",
-  "role": "officer",
-  "officer": "gst",
-  "state": "blocked"
+  "file": "agent-hr.svg",
+  "role": "agent",
+  "palette": "hr",
+  "colour": "#94641c",
+  "glyph": "EPF",
+  "label": "Payroll agent"
  },
  {
-  "file": "officer-gst-done.svg",
-  "role": "officer",
-  "officer": "gst",
-  "state": "done"
+  "file": "agent-sand.svg",
+  "role": "agent",
+  "palette": "sand",
+  "colour": "#7b4b9a",
+  "glyph": "ROC",
+  "label": "Company law agent"
  },
  {
-  "file": "soldier-gst-idle.svg",
-  "role": "soldier",
-  "officer": "gst",
-  "state": "idle"
+  "file": "agent-cyan.svg",
+  "role": "agent",
+  "palette": "cyan",
+  "colour": "#b0503a",
+  "glyph": "TDS",
+  "label": "TDS agent"
  },
  {
-  "file": "soldier-gst-working.svg",
-  "role": "soldier",
-  "officer": "gst",
-  "state": "working"
+  "file": "helper-explorer.svg",
+  "role": "helper",
+  "name": "explorer",
+  "glyph": "explorer",
+  "label": "explorer helper"
  },
  {
-  "file": "soldier-gst-waiting.svg",
-  "role": "soldier",
-  "officer": "gst",
-  "state": "waiting"
+  "file": "helper-resolver.svg",
+  "role": "helper",
+  "name": "resolver",
+  "glyph": "resolver",
+  "label": "resolver helper"
  },
  {
-  "file": "soldier-gst-blocked.svg",
-  "role": "soldier",
-  "officer": "gst",
-  "state": "blocked"
+  "file": "helper-recipe-tidy.svg",
+  "role": "helper",
+  "name": "recipe-tidy",
+  "glyph": "recipe-tidy",
+  "label": "recipe-tidy helper"
  },
  {
-  "file": "soldier-gst-done.svg",
-  "role": "soldier",
-  "officer": "gst",
-  "state": "done"
- },
- {
-  "file": "officer-shopping-idle.svg",
-  "role": "officer",
-  "officer": "shopping",
-  "state": "idle"
- },
- {
-  "file": "officer-shopping-working.svg",
-  "role": "officer",
-  "officer": "shopping",
-  "state": "working"
- },
- {
-  "file": "officer-shopping-waiting.svg",
-  "role": "officer",
-  "officer": "shopping",
-  "state": "waiting"
- },
- {
-  "file": "officer-shopping-blocked.svg",
-  "role": "officer",
-  "officer": "shopping",
-  "state": "blocked"
- },
- {
-  "file": "officer-shopping-done.svg",
-  "role": "officer",
-  "officer": "shopping",
-  "state": "done"
- },
- {
-  "file": "soldier-shopping-idle.svg",
-  "role": "soldier",
-  "officer": "shopping",
-  "state": "idle"
- },
- {
-  "file": "soldier-shopping-working.svg",
-  "role": "soldier",
-  "officer": "shopping",
-  "state": "working"
- },
- {
-  "file": "soldier-shopping-waiting.svg",
-  "role": "soldier",
-  "officer": "shopping",
-  "state": "waiting"
- },
- {
-  "file": "soldier-shopping-blocked.svg",
-  "role": "soldier",
-  "officer": "shopping",
-  "state": "blocked"
- },
- {
-  "file": "soldier-shopping-done.svg",
-  "role": "soldier",
-  "officer": "shopping",
-  "state": "done"
- },
- {
-  "file": "officer-reports-idle.svg",
-  "role": "officer",
-  "officer": "reports",
-  "state": "idle"
- },
- {
-  "file": "officer-reports-working.svg",
-  "role": "officer",
-  "officer": "reports",
-  "state": "working"
- },
- {
-  "file": "officer-reports-waiting.svg",
-  "role": "officer",
-  "officer": "reports",
-  "state": "waiting"
- },
- {
-  "file": "officer-reports-blocked.svg",
-  "role": "officer",
-  "officer": "reports",
-  "state": "blocked"
- },
- {
-  "file": "officer-reports-done.svg",
-  "role": "officer",
-  "officer": "reports",
-  "state": "done"
- },
- {
-  "file": "soldier-reports-idle.svg",
-  "role": "soldier",
-  "officer": "reports",
-  "state": "idle"
- },
- {
-  "file": "soldier-reports-working.svg",
-  "role": "soldier",
-  "officer": "reports",
-  "state": "working"
- },
- {
-  "file": "soldier-reports-waiting.svg",
-  "role": "soldier",
-  "officer": "reports",
-  "state": "waiting"
- },
- {
-  "file": "soldier-reports-blocked.svg",
-  "role": "soldier",
-  "officer": "reports",
-  "state": "blocked"
- },
- {
-  "file": "soldier-reports-done.svg",
-  "role": "soldier",
-  "officer": "reports",
-  "state": "done"
- },
- {
-  "file": "officer-hr-idle.svg",
-  "role": "officer",
-  "officer": "hr",
-  "state": "idle"
- },
- {
-  "file": "officer-hr-working.svg",
-  "role": "officer",
-  "officer": "hr",
-  "state": "working"
- },
- {
-  "file": "officer-hr-waiting.svg",
-  "role": "officer",
-  "officer": "hr",
-  "state": "waiting"
- },
- {
-  "file": "officer-hr-blocked.svg",
-  "role": "officer",
-  "officer": "hr",
-  "state": "blocked"
- },
- {
-  "file": "officer-hr-done.svg",
-  "role": "officer",
-  "officer": "hr",
-  "state": "done"
- },
- {
-  "file": "soldier-hr-idle.svg",
-  "role": "soldier",
-  "officer": "hr",
-  "state": "idle"
- },
- {
-  "file": "soldier-hr-working.svg",
-  "role": "soldier",
-  "officer": "hr",
-  "state": "working"
- },
- {
-  "file": "soldier-hr-waiting.svg",
-  "role": "soldier",
-  "officer": "hr",
-  "state": "waiting"
- },
- {
-  "file": "soldier-hr-blocked.svg",
-  "role": "soldier",
-  "officer": "hr",
-  "state": "blocked"
- },
- {
-  "file": "soldier-hr-done.svg",
-  "role": "soldier",
-  "officer": "hr",
-  "state": "done"
- },
- {
-  "file": "officer-sand-idle.svg",
-  "role": "officer",
-  "officer": "sand",
-  "state": "idle"
- },
- {
-  "file": "officer-sand-working.svg",
-  "role": "officer",
-  "officer": "sand",
-  "state": "working"
- },
- {
-  "file": "officer-sand-waiting.svg",
-  "role": "officer",
-  "officer": "sand",
-  "state": "waiting"
- },
- {
-  "file": "officer-sand-blocked.svg",
-  "role": "officer",
-  "officer": "sand",
-  "state": "blocked"
- },
- {
-  "file": "officer-sand-done.svg",
-  "role": "officer",
-  "officer": "sand",
-  "state": "done"
- },
- {
-  "file": "soldier-sand-idle.svg",
-  "role": "soldier",
-  "officer": "sand",
-  "state": "idle"
- },
- {
-  "file": "soldier-sand-working.svg",
-  "role": "soldier",
-  "officer": "sand",
-  "state": "working"
- },
- {
-  "file": "soldier-sand-waiting.svg",
-  "role": "soldier",
-  "officer": "sand",
-  "state": "waiting"
- },
- {
-  "file": "soldier-sand-blocked.svg",
-  "role": "soldier",
-  "officer": "sand",
-  "state": "blocked"
- },
- {
-  "file": "soldier-sand-done.svg",
-  "role": "soldier",
-  "officer": "sand",
-  "state": "done"
- },
- {
-  "file": "officer-cyan-idle.svg",
-  "role": "officer",
-  "officer": "cyan",
-  "state": "idle"
- },
- {
-  "file": "officer-cyan-working.svg",
-  "role": "officer",
-  "officer": "cyan",
-  "state": "working"
- },
- {
-  "file": "officer-cyan-waiting.svg",
-  "role": "officer",
-  "officer": "cyan",
-  "state": "waiting"
- },
- {
-  "file": "officer-cyan-blocked.svg",
-  "role": "officer",
-  "officer": "cyan",
-  "state": "blocked"
- },
- {
-  "file": "officer-cyan-done.svg",
-  "role": "officer",
-  "officer": "cyan",
-  "state": "done"
- },
- {
-  "file": "soldier-cyan-idle.svg",
-  "role": "soldier",
-  "officer": "cyan",
-  "state": "idle"
- },
- {
-  "file": "soldier-cyan-working.svg",
-  "role": "soldier",
-  "officer": "cyan",
-  "state": "working"
- },
- {
-  "file": "soldier-cyan-waiting.svg",
-  "role": "soldier",
-  "officer": "cyan",
-  "state": "waiting"
- },
- {
-  "file": "soldier-cyan-blocked.svg",
-  "role": "soldier",
-  "officer": "cyan",
-  "state": "blocked"
- },
- {
-  "file": "soldier-cyan-done.svg",
-  "role": "soldier",
-  "officer": "cyan",
-  "state": "done"
+  "file": "helper-router.svg",
+  "role": "helper",
+  "name": "router",
+  "glyph": "router",
+  "label": "router helper"
  }
 ]

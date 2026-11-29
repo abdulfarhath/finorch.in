@@ -2,13 +2,12 @@
 @import "./hallmark.css";
 @import "./screens.css";
 
-/* Light theme variant: <html data-theme="light">. Dark is the default. */
+/* Light theme variant: <html data-theme="light"> only (not "system"); no page uses it yet. */
 @custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
 
-/* Design tokens: docs/09-ui.md §8. Dark (default). */
+/* Design tokens: docs/09-ui.md §8. The neutrals and status colours come from the Hallmark tokens (hallmark.css),
+   which hold the dark, light and system values (SPEC-2 §3.3). */
 :root {
-  color-scheme: dark;
-  /* FX3.1: neutrals mapped to the Hallmark tokens (hallmark.css) so existing components take the new look. */
   --bg: var(--color-paper);
   --surface: var(--color-paper-2);
   --surface-2: var(--color-paper-3);
@@ -17,34 +16,31 @@
   --text: var(--color-ink);
   --text-dim: var(--color-ink-2);
   --text-faint: var(--color-muted); /* placeholders only */
-  /* shortcut: purple tokens and the light theme are not yet moved to the Hallmark accent — upgrade: map --purple* to --color-accent and give [data-theme="light"] Hallmark paper tokens when pages are rebuilt (FX3.3+) */
-  --purple: #5f259f; /* brand fills only */
-  --purple-bright: #7c3aed; /* primary button, focus ring */
-  --purple-light: #a78bfa; /* purple text */
-  --purple-dim: #3c1f63; /* soft chip */
   --green: var(--color-live); /* running, done */
   --amber: var(--color-accent); /* needs you only */
   --red: var(--color-error); /* stopped, failed */
 }
 
+/* shortcut: purple tokens are not yet moved to the Hallmark accent — upgrade: map --purple* to --color-accent when pages are rebuilt (FX3.3+) */
+:root, [data-theme="dark"] {
+  --purple: #5f259f; /* brand fills only */
+  --purple-bright: #7c3aed; /* primary button, focus ring */
+  --purple-light: #a78bfa; /* purple text */
+  --purple-dim: #3c1f63; /* soft chip */
+}
 [data-theme="light"] {
-  color-scheme: light;
-  --bg: #f7f7f8;
-  --surface: #ffffff;
-  --surface-2: #f1f1f3;
-  --border: #e4e4e7;
-  --border-strong: #d4d4d8;
-  --text: #18181b;
-  --text-dim: #52525b;
-  --text-faint: #8e8e96;
   --purple: #5f259f;
   --purple-bright: #7c3aed;
   --purple-light: #5f259f;
   --purple-dim: #efe7f9;
-  /* green, amber darker than docs/09 §8 (#00997F 3.6:1, #9A6700 4.3:1 on surface-2) to reach 4.5:1 (U12). */
-  --green: #007a66;
-  --amber: #8a5c00;
-  --red: #e11d48;
+}
+@media (prefers-color-scheme: light) {
+[data-theme="system"] {
+  --purple: #5f259f;
+  --purple-bright: #7c3aed;
+  --purple-light: #5f259f;
+  --purple-dim: #efe7f9;
+}
 }
 
 /* Only the tokens above exist as colours: no stray palette colours in the UI. */

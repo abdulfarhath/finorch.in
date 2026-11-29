@@ -29,15 +29,15 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 
 ## Milestone 5: mascot assets, head b (spec: SPEC-2-ui.md §3.1)
 
-- [~] 5.1 (lane B, worktree orchesh-lane-b) `fix-kit/design/avatars/mascot.py` from `docs/avatar-refactor/mascot-options/gen.py` (`head_tab`, badges, glyphs, palette): writes orchestrator, agent x6, helper x4, `index.json`, sheet. Move `avatar.py` and the old SVGs to `fix-kit/reference/old-avatars/`. Copy outputs to `apps/web/public/avatars/` and `apps/extension/static/avatars/`. Log the mascot pick (owner chose option b on 2026-11-30) as a decision row. Test: `index.json` lists 11 files and each exists in both app folders.
+- [x] 5.1 (lane B, merged) `fix-kit/design/avatars/mascot.py` from `docs/avatar-refactor/mascot-options/gen.py` (`head_tab`, badges, glyphs, palette): writes orchestrator, agent x6, helper x4, `index.json`, sheet. Move `avatar.py` and the old SVGs to `fix-kit/reference/old-avatars/`. Copy outputs to `apps/web/public/avatars/` and `apps/extension/static/avatars/`. Log the mascot pick (owner chose option b on 2026-11-30) as a decision row. Test: `index.json` lists 11 files and each exists in both app folders.
 
 ## Milestone 6: words, avatar code, light/dark (spec: SPEC-2-ui.md §2, §3.1, §3.3)
 
 - [x] 6.1 `packages/shared/src/terms.ts` to the §2 words; nav key `skills` -> `subagents`; `saveSoldier` key -> `saveSubagent`; add `helper`. Test: `terms.test.ts` finds none of the banned words in any value.
 - [x] 6.2 `packages/shared/src/enums.ts`: `avatarRole` = orchestrator, agent, subagent, helper; `officerPalette` -> `agentPalette`; regenerate the gen files. Migration (add-migration-rls skill) only if a column uses them. Test: typecheck + an enum test of the four roles.
 - [x] 6.3 `Avatar` (`apps/web/src/components/Avatar.tsx`, `components/templates/Avatar.tsx`) with `{ role, palette, glyph, acronym, working }`, `SubagentCircle`, `StatusChip`; CSS in both `hallmark.css` files; blink only while working and never under reduced motion. Test: render to string gives the right alt text per role and no blink class when not working.
-- [~] 6.4 (lane B, worktree orchesh-lane-b) Light/dark tokens: every colour a token with light and dark values; `data-theme` light/dark plus system; no-flash inline script in the root layout; same tokens in the extension's `hallmark.css`. Test: token test of §4.4 (every token has both values, AA pairs pass).
-- [~] 6.5 (lane B, worktree orchesh-lane-b) Settings: Light / Dark / System choice (localStorage in try/catch). Test: the theme helper maps each choice to the right attribute and survives a throwing storage.
+- [x] 6.4 (lane B, merged) Light/dark tokens: every colour a token with light and dark values; `data-theme` light/dark plus system; no-flash inline script in the root layout; same tokens in the extension's `hallmark.css`. Test: token test of §4.4 (every token has both values, AA pairs pass).
+- [x] 6.5 (lane B, merged) Settings: Light / Dark / System choice (localStorage in try/catch). Test: the theme helper maps each choice to the right attribute and survives a throwing storage.
 
 ## Milestone 7: dispatch animation (spec: SPEC-2-ui.md §3.2)
 
@@ -47,13 +47,13 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 
 ## Milestone 8: Ask VCFO ports (spec: SPEC-2-ui.md §3.4; source read-only)
 
-- [~] 8.1 (lane B, worktree orchesh-lane-b) (a) NDJSON stream route `apps/web/src/app/api/chat/stream/route.ts` + client reader; drives the live line and the dispatch event. Test: reader joins a split line and skips a bad one; route refuses without a session.
+- [x] 8.1 (lane B, merged) (a) NDJSON stream route `apps/web/src/app/api/chat/stream/route.ts` + client reader; drives the live line and the dispatch event. Test: reader joins a split line and skips a bad one; route refuses without a session.
 - [ ] 8.2 (b) Orchesh mascot motion: blink, idle look, thinking pulse (CSS). Test: all motion classes are inside a no-preference media query.
 - [ ] 8.3 (c) Composer keys on Home and in the side panel. Test: key handler unit test (Enter sends, Shift+Enter does not, "/" focuses only when no other field has focus, Esc blurs).
 - [ ] 8.4 (d) Home empty state: mascot + up to 4 suggestion cards. Test: suggestion picker returns at most 4, saved subagents first.
 - [ ] 8.5 (e) Thumbs up/down with reason codes on the `result` card; feedback table via add-migration-rls. Test: insert as one user is not readable as another (RLS); payload schema has no free text.
-- [~] 8.6 (lane B, worktree orchesh-lane-b) (f) Upload progress chips in chat uploads. Test: progress reducer.
-- [~] 8.7 (lane B, worktree orchesh-lane-b) (g) Ghost cursor overlay in the run tab (extension). Test: the message carries a rectangle only; no cursor for a gate control; none under reduced motion.
+- [x] 8.6 (lane B, merged) (f) Upload progress chips in chat uploads. Test: progress reducer.
+- [x] 8.7 (lane B, merged) (g) Ghost cursor overlay in the run tab (extension). Test: the message carries a rectangle only; no cursor for a gate control; none under reduced motion.
 - [ ] 8.8 (h) Restyle the kept cards (step track, chips, "saved subagent" / "learning" badge) with tokens. Test: each kept card renders in light and dark without a hard-coded colour (grep test on `templates.css`).
 
 ## Milestone 9: stage 2, take things out (spec: SPEC-2-ui.md §2 + brief §6 stage 2)

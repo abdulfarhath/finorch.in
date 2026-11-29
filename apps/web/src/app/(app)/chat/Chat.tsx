@@ -17,8 +17,10 @@ import { TemplateCard } from "@/components/templates/TemplateCard";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
 import type { ThreadMessage } from "@/lib/orchestrator-chat";
 import { pollWhileUsed } from "@/lib/poll";
+import { streamRun } from "@/lib/run-stream";
 import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
+import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadGuide, uploadSession, type ChatResult } from "./actions";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
@@ -68,6 +70,7 @@ export function Chat({
   const [guide, setGuide] = useState<Guide | null>(null);
   const [dispatch, setDispatch] = useState<{ input: DispatchInput; key: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const { uploads, track, clear } = useUploads();
   const where = sessionId ? { sessionId } : undefined;
 
   // While a run of this chat is live, the thread is read again every 5 s, so a new missing_data / your_turn card shows.
@@ -79,6 +82,19 @@ export function Chat({
     if (!live) return;
     return pollWhileUsed(() => { if (!document.hidden) router.refresh(); }, 5000);
   }, [live, router]);
+
+  // Brief 2.6: one live line for the run in progress, from the NDJSON stream (lib/run-stream.ts), in the status region.
+  const liveRunId = waiting?.runId ?? [...thread].reverse().map((m) => {
+    if (m.card.t !== "run_progress") return undefined;
+    const d = m.card.data as { runId?: string; facts?: { status?: string } };
+    return d.facts?.status && !END.has(d.facts.status) ? d.runId : undefined;
+  }).find(Boolean);
+  useEffect(() => {
+    if (!liveRunId) return;
+    const ac = new AbortController();
+    void streamRun(liveRunId, (e) => { if (e.type === "status") setStatus(e.line); }, ac.signal);
+    return () => ac.abort();
+  }, [liveRunId]);
 
   /** Last attention card already brought into view (undefined = first render). */
   const seen = useRef<string | null | undefined>(undefined);
@@ -155,8 +171,10 @@ export function Chat({
       if (files.length && a.type === "missing_data_submit" && uploadRoute) {
         const s = await uploadSession({ ...(sessionId ? { sessionId } : {}), ...(a.runId ? { runId: a.runId } : {}) });
         if (!s.sessionId) return setStatus(s.error ?? "The file was not attached.");
+        const sid = s.sessionId;
+        clear();
         for (const [key, f] of files) {
-          const err = await uploadToSession(uploadRoute, s.sessionId, key, f);
+          const err = await track(f, (onProgress) => uploadToSession(uploadRoute, sid, key, f, onProgress));
           if (err) return setStatus(`${f.name}: ${err}`);
         }
       }
@@ -208,6 +226,7 @@ export function Chat({
         />
       )}
 
+      <UploadChips uploads={uploads} />
       <OrderBox
         officers={officers}
         sessionId={sessionId}
