@@ -9,8 +9,8 @@
 .shell-user-text p { overflow-wrap: anywhere; }
 .shell-rowlink { color: var(--color-ink); text-decoration: none; }
 .shell-rowlink:hover { text-decoration: underline; text-underline-offset: 3px; }
-.mark.sand { background: oklch(76% 0.08 80); }
-.mark.cyan { background: oklch(76% 0.08 215); }
+.mark.sand { background: var(--agent-sand); }
+.mark.cyan { background: var(--agent-cyan); }
 .officers .officer .btn { text-decoration: none; }
 /* sign in (FX8.6) */
 .auth.auth-shell { min-height: 100dvh; }
