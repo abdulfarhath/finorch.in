@@ -17,7 +17,7 @@ import {
   agents, and, closeGate, createRun, desc, eq, isNotNull, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
   subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
-import { labelOfName, isSessionValueName, TERMS, zRunMode, zRunStatus } from "@orchesh/shared";
+import { labelOfName, isSessionValueName, SAVE_SOLDIER_TERMS, TERMS, zRunMode, zRunStatus } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
@@ -35,6 +35,7 @@ import { appendCard, chatOf, currentSession, freeSession, textCard } from "@/lib
 import { loadReview, ReviewError } from "@/lib/review";
 import { confirmRule, RuleError } from "@/lib/rules";
 import { controlRun, runStatusChanged } from "@/lib/runs";
+import { saveCardResult, saveDraft, SaveRefused, zSave } from "@/lib/save-subagent";
 import { withRequestUser } from "@/lib/session";
 import { SessionActionError } from "@/lib/sessions";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
@@ -537,9 +538,19 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       case "teach_upload_guide": return { error: "Use the guide form to upload a guide." };
 
       case "subagent_save": {
-        // The save page (skills stream) signs the draft; it re-checks the draft, the name and the officer.
-        const q = new URLSearchParams({ name: a.name, ...(a.place.kind === "agent" ? { agent: a.place.agentId } : { newAgent: a.place.name }) });
-        return { redirect: `/skills/save/${encodeURIComponent(a.draftSkillId)}?${q}` };
+        // loop 4.2: one click saves and signs with the name on the card; the user stays in the chat (no redirect).
+        const input = zSave.safeParse({ draftSkillId: a.draftSkillId, name: a.name, place: a.place });
+        if (!input.success) return { error: SAVE_SOLDIER_TERMS.invalid };
+        try {
+          const saved = await withRequestUser((tx, user) => saveDraft(tx, user.id, input.data));
+          revalidatePath("/skills");
+          revalidatePath("/runs");
+          return paths(saveCardResult(saved, input.data.name));
+        } catch (e) {
+          if (e instanceof SaveRefused) return { error: e.message };
+          if (e instanceof SkillIntegrityError) return { error: SAVE_SOLDIER_TERMS.checkFailed };
+          throw e;
+        }
       }
 
       case "start_run":
