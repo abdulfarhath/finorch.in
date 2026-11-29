@@ -6,6 +6,7 @@
  */
 import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { zRunStatus, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
+import { audit } from "./audit.ts";
 import type { Tx } from "./client.ts";
 import { gateEvents, runSteps, runs, skills, subagents, workSessions, type RunLoopState, type TrainingLoopState } from "./schema.ts";
 
@@ -73,14 +74,25 @@ export async function createRun(
   // Lock the session row, so two starts cannot both pass the check below.
   const [s] = await tx.select({ id: workSessions.id }).from(workSessions).where(eq(workSessions.id, r.sessionId)).for("update");
   if (!s) throw new RunError("not_found", "Session not found.");
-  const [active] = await tx.select({ id: runs.id }).from(runs)
+  const [active] = await tx.select({ id: runs.id, status: runs.status, startedAt: runs.startedAt }).from(runs)
     .where(and(eq(runs.sessionId, r.sessionId), notInArray(runs.status, [...TERMINAL_RUN_STATUSES]))).limit(1);
-  if (active) throw new RunError("conflict", "This session already has a run in progress. Finish or stop it first.");
+  if (active && await neverStarted(tx, active)) {
+    // loop 4.1: the extension never picked this run up (no tab, closed panel, page left), so it can never connect.
+    await transition(tx, active.id, S.failed);
+    await audit(tx, { userId: r.userId, actor: "system", action: "run.fail", target: active.id, detail: "the extension never took the run; a new start came" });
+  } else if (active) throw new RunError("conflict", "This session already has a run in progress. Finish or stop it first.");
   const [run] = await tx.insert(runs).values({
     userId: r.userId, sessionId: r.sessionId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
     ...(r.loopState ? { loopState: r.loopState } : {}),
   }).returning();
   return run!;
+}
+
+/** A run the extension never picked up: still queued, never running, no step logged (same test as `endUnstartedRun`). */
+async function neverStarted(tx: Tx, r: { id: string; status: RunStatus; startedAt: Date | null }): Promise<boolean> {
+  if (r.status !== S.queued || r.startedAt) return false;
+  const [step] = await tx.select({ id: runSteps.id }).from(runSteps).where(eq(runSteps.runId, r.id)).limit(1);
+  return !step;
 }
 
 const lockRun = async (tx: Tx, runId: string) => {

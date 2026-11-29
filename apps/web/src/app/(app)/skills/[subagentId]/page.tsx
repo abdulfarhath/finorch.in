@@ -13,6 +13,7 @@ import { loadRuns } from "@/lib/runs-list";
 import { withRequestUser } from "@/lib/session";
 import { loadOfficers } from "@/lib/shell-data";
 import { liveFiles, versionFiles } from "@/lib/skill-pages";
+import { extensionId } from "@/lib/extension-id";
 import { RunSoldierButton } from "./RunSoldierButton";
 
 export const metadata: Metadata = { title: TERMS.subagent };
@@ -243,7 +244,7 @@ export default async function SoldierPage({
           <section className="panel" aria-labelledby="soldier-control">
             <div className="section-head"><h2 id="soldier-control">{T.control}</h2></div>
             <div className="btns">
-              {live && <RunSoldierButton subagentId={sub.id} />}
+              {live && <RunSoldierButton subagentId={sub.id} extensionId={extensionId()} />}
               {live && <Link className="btn btn--secondary btn--sm" href={`/skills/${sub.id}/change`}>{T.changeSteps}</Link>}
             </div>
           </section>

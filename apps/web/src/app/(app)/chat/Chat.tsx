@@ -16,7 +16,7 @@ import { TemplateCard } from "@/components/templates/TemplateCard";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
 import type { ThreadMessage } from "@/lib/orchestrator-chat";
 import { pollWhileUsed } from "@/lib/poll";
-import { startInExtension } from "@/lib/tell-extension";
+import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { endUnstartedRun, runAction, uploadGuide, uploadSession, type ChatResult } from "./actions";
 
@@ -111,7 +111,7 @@ export function Chat({
       const s = await startInExtension(extensionId, r.start);
       setStatus(s.said);
       // The extension did not take the run: it can never connect, so it ends now (no run left "live" forever).
-      if (!s.ok) await endUnstartedRun({ runId: r.start.run_id, why: s.said.replace(/^(Not started:|Started(, but|\.))\s*/i, "").slice(0, 200) || s.said.slice(0, 200) });
+      if (!s.ok) await endUnstartedRun({ runId: r.start.run_id, why: whyNotStarted(s.said) });
     }
     else setStatus(r.status ?? T.done);
     if (r.redirect) {

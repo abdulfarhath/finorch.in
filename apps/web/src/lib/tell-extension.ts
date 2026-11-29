@@ -161,6 +161,10 @@ export async function startInExtension(extensionId: string | null, s: ExtStart):
   return { ok: typeof r === "object" && r.ok, said: words(r) };
 }
 
+/** The reason part of a `startInExtension` answer that did not start the run (for `endUnstartedRun`). */
+export const whyNotStarted = (said: string) =>
+  said.replace(/^(Not started:|Started(, but|\.))\s*/i, "").slice(0, 200) || said.slice(0, 200);
+
 /** v2.1 run message. No extension or no id → a hint, never an error. */
 export async function tellExtension(extensionId: string | null, runId: string): Promise<string> {
   return words(await send(extensionId, { t: "run", run_id: runId }));

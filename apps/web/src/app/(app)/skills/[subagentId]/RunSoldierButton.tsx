@@ -3,9 +3,15 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { SOLDIER_TERMS as T } from "@orchesh/shared";
+import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
+import { endUnstartedRun, runAction } from "../../chat/actions";
 
-/** "run": POST /api/runs (the existing start path: signed skill, session of the current chat, gov mode) then open the run. */
-export function RunSoldierButton({ subagentId }: { subagentId: string }) {
+/**
+ * "run" (loop 4.1): the same path as the chat's [Run] card. `runAction` start_run = `startSoldierRun` (signed skill,
+ * chat session, gov mode, run_progress card), then the extension gets the v3 start. A run the extension did not take
+ * ends at once (`endUnstartedRun`); the chat shows the run.
+ */
+export function RunSoldierButton({ subagentId, extensionId }: { subagentId: string; extensionId: string | null }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -14,17 +20,18 @@ export function RunSoldierButton({ subagentId }: { subagentId: string }) {
     setBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/runs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ subagentId }),
-      });
-      const body = (await res.json().catch(() => null)) as { run?: { id: string }; error?: string } | null;
-      if (!res.ok || !body?.run) {
-        setError(body?.error ?? T.runFailed);
+      const r = await runAction({ type: "start_run", subagentId });
+      if (r.error || !r.start) {
+        setError(r.error ?? T.runFailed);
         return;
       }
-      router.push(`/runs/${body.run.id}`);
+      const s = await startInExtension(extensionId, r.start);
+      if (!s.ok) {
+        await endUnstartedRun({ runId: r.start.run_id, why: whyNotStarted(s.said) });
+        setError(s.said);
+        return;
+      }
+      router.push("/chat");
     } catch {
       setError(T.runFailed);
     } finally {
