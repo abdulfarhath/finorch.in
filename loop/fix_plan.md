@@ -15,7 +15,7 @@ The loop takes the first open item. One item per turn. Spec: `loop/SPEC.md`.
 - [x] 1.1 Decoration filter in `apps/extension/src/page/settle.ts` (Flowprint `ANIM_SEL`). Test: `apps/extension/src/page/settle.test.ts` proves a record inside a spinner does not count, a record outside does, characterData never counts.
 - [x] 1.2 Volume breaker in `settle.ts`. Close SHORTCUTS #209. Test: `settle.test.ts` proves 501 records in one second trip the breaker and records are ignored until the cooldown ends.
 - [x] 1.3 Container-label rule in `packages/snapshot/src/dom.ts`. Close SHORTCUTS #210. Log D-114. Test: `dom.test.ts` proves a label is found in a `.form-group`; none when the container holds two fields; the sibling label still wins; a nested field's value never appears.
-- [ ] 1.4 MAIN-world history hook: new `apps/extension/src/page/history-hook.ts`, fourth esbuild entry, injected beside `content.js`; content script arms settle and the recorder checks the URL. Close E2E_FINDINGS N1 and the `recorder.ts` shortcut. Test: `history-hook.test.ts` proves the wrapper calls the original, returns its result and posts one message.
+- [x] 1.4 MAIN-world history hook: new `apps/extension/src/page/history-hook.ts`, fourth esbuild entry, injected beside `content.js`; content script arms settle and the recorder checks the URL. Close E2E_FINDINGS N1 and the `recorder.ts` shortcut. Test: `history-hook.test.ts` proves the wrapper calls the original, returns its result and posts one message.
 - [ ] 1.5 Milestone check: `pnpm evals` result equals the result on `fix-kit-v3`. Write the result in `loop/PROGRESS.md`. The real-browser e2e needs the owner (app and Postgres up).
 
 ## Milestone 2: privacy hardening (review: not yet)

@@ -28,7 +28,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
 
 await build({
-  entryPoints: ["background", "content", "sidepanel"].map((name) => join(root, "src", `${name}.ts`)),
+  entryPoints: ["background", "content", "hook", "sidepanel"].map((name) => join(root, "src", `${name}.ts`)),
   outdir: out,
   bundle: true,
   minify: true,

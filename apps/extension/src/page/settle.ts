@@ -81,6 +81,12 @@ export function armSettle(): void {
   });
 }
 
+/** A change the observer cannot see (a route change from the history hook): the quiet wait starts again. */
+export function noteChange(): void {
+  armSettle();
+  last = performance.now();
+}
+
 /** Resolves when the DOM had no structural change for QUIET_MS, or after MAX_MS. */
 export function whenQuiet(): Promise<void> {
   armSettle();

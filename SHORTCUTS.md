@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated; 60 went with the old usage query in FX8.3; at the training merge 156–161, 183, 184 went with the engine stubs, 182 was resolved, 28 merged into 177, 22 became 196; the flowprint port loop (loop/) resolved 209 and 210).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated; 60 went with the old usage query in FX8.3; at the training merge 156–161, 183, 184 went with the engine stubs, 182 was resolved, 28 merged into 177, 22 became 196; the flowprint port loop (loop/) resolved 38, 209 and 210).
 
 | Severity | Meaning |
 |---|---|
@@ -38,7 +38,6 @@ data-loss handling, accessibility.
 | 32 | B5.7 | apps/extension/src/prepare.ts | Copied value lingers in memory until GC (JS strings cannot be zeroed) | Read bytes, write a ClipboardItem, zero the buffer | low |
 | 36 | B5.8 | apps/extension/src/page/recorder.ts | `record_events` flush is fire-and-forget | Ack + resend from the buffer | medium |
 | 37 | B5.8 | apps/extension/src/page/recorder.ts | An event is dropped when its snapshot fails | Record a `human` gap marker | low |
-| 38 | B5.8 | apps/extension/src/page/recorder.ts | SPA route changes seen only at the next event or stop | Poll `location.href` or a main-world history hook | low |
 | 39 | B3.3 | apps/web/src/app/api/extension/pair/route.ts | Pair rate limit = in-memory per-IP counter per process; trusts the first X-Forwarded-For hop | Shared counter in Postgres keyed by the load balancer's client IP | medium |
 | 40 | B3.3 | apps/web/src/lib/device.ts | No server-side idle expiry for device tokens (only the extension's 30 min drop, A-28) | Treat `last_seen` older than SESSION_IDLE_MINUTES as expired in `requireDevice` / `isDeviceActive` | medium |
 | 41 | B3.3 | apps/web/src/lib/device.ts | Revoke listeners are in-process only; a gateway in another process is not told | Postgres LISTEN/NOTIFY on revoke | low |

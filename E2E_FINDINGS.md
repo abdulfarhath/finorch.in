@@ -169,7 +169,7 @@ Tokens used by this job (`ai_usage`, all purposes): 492,191 − 265,159 = **227,
 
 | # | What | Why not now |
 |---|---|---|
-| N1 | Main-world history hook (flowprint `main-world/hooks.js:792`) so an SPA route change (pushState) is seen at once | Needs a MAIN-world script in every allowed page; the DOM-quiet wait covers the compose case |
+| N1 | Main-world history hook (flowprint `main-world/hooks.js:792`) so an SPA route change (pushState) is seen at once | **Built** on branch `loop/flowprint-port` (loop 1.4, D-117): `hook.js` in the MAIN world beside `content.js`. Unit-tested; not yet run in a real browser |
 | N2 | Run the fixture `/fixture/mail` (simulator) as an E2E: one Compose click, To / Subject / body typed, stop at Send, no duplicate steps | Owner stopped all test runs for this fix |
 | N3 | B11 (link texts on the first visit) is NOT the same root cause: it is the value-blind static-text rule. Only icon-only links / buttons got a name (inner alt / aria-label / title) | Owner decision still open |
 | N4 | Screenshots: the explorer never gets a screenshot (value-blind table only). "screenshots off" in the side panel is the evidence capture (one masked shot before the final submit, one receipt); it does not change what the explorer sees | Not in scope |

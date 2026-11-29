@@ -105,13 +105,17 @@ function capture(path: readonly EventTarget[]): Captured | undefined {
   refs.forEach((el, i) => el && ids.set(el, i));
   let id: number | undefined;
   for (const t of path) if (t instanceof Element && (id = ids.get(t)) !== undefined) break;
-  // shortcut: SPA route changes are seen at the next event or at stop, not on pushState — upgrade: poll location.href or a main-world history hook
   const at = location.host + snapshot.url_path;
   if (at !== rec.at) {
     rec.at = at;
     push({ type: "NAVIGATE", host: location.host.toLowerCase(), page_sig: snapshot.page_sig, snapshot });
   }
   return { snapshot, id };
+}
+
+/** A route change with no user event on this page (history hook, back / forward): record the NAVIGATE now. */
+export function noteRoute(): void {
+  capture([]);
 }
 
 /** TR2 + R1: an event on a gate control or a secret field becomes one GATE event; nothing else of it is kept. */

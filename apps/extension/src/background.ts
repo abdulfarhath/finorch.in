@@ -107,6 +107,8 @@ async function inject(tabId: number, onError?: (message: string) => void): Promi
     .map((f) => f.frameId)
     .sort((a, b) => a - b);
   await chrome.scripting.executeScript({ target: { tabId, frameIds: ok }, files: ["content.js"] }).catch(fail);
+  // History hook in the page's own JS world (D-117): tells content.js when a single-page app changes its route.
+  await chrome.scripting.executeScript({ target: { tabId, frameIds: ok }, files: ["hook.js"], world: "MAIN" }).catch(fail);
   return ok;
 }
 
