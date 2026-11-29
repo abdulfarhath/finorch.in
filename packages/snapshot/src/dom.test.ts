@@ -95,3 +95,15 @@ test("a button gets no container label", () => {
   const box = group(el("span", { class: "label" }, [txt("PAN")]), [el("button", {})]);
   assert.equal(fieldOf(box)?.label, undefined);
 });
+
+// ── Stable key for a control with no label (loop 3.2, SPEC.md milestone 3) ─────────────
+test("a control with no label of its own gets the first stable of data-testid, id, name", () => {
+  assert.equal(fromDom(el("button", { "data-testid": "submitBtn", id: "b1" })).key, "submitBtn");
+  assert.equal(fromDom(el("button", { id: "mat-button-3", name: "pan-field" })).key, "pan-field");
+  assert.equal(fromDom(el("button", { id: ":r1:", name: "3f2b9c1e-7a4d-4e2b-9c1f-0a2b3c4d5e6f" })).key, undefined);
+});
+
+test("a control with a label of its own gets no key", () => {
+  assert.equal(fromDom(el("input", { "aria-label": "PAN", id: "pan-field" })).key, undefined);
+  assert.equal(fromDom(el("button", { id: "compose" }, [el("img", { alt: "Compose" })])).key, undefined);
+});
