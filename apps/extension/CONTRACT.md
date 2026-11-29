@@ -175,7 +175,8 @@ acted element's new id, by live element identity) plus counts, so the server's `
 | `new_error` | an error label appeared that was not there before, or the target is now `error` |
 
 Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" && !new_error`; CLICK ok = `ok &&
-(page_changed || !new_error)`; OPEN ok = `ok && after.url_path` matches. The server decides; the step saver builds
+(page_changed || !new_error)` **and**, in training (D-121), the two snapshots differ in something (`clickEffect` in
+`apps/web/src/lib/engine/step-saver.ts`; a new `url_path` over unchanged elements is looked at again first); OPEN ok = `ok && after.url_path` matches. The server decides; the step saver builds
 `expect` from the two snapshots (`state`, `no_field_error`, `next_page`).
 
 ### 5.3 `result.failure` codes
@@ -314,3 +315,4 @@ use, continue, recording events, two polls showing the user changed the page).
 | X13 | `result.failure = away` + `result.host` (host only): the run tab left the allowed sites. The extension does not snapshot or act there and does not switch to another allowed tab; training shows a "your turn" (sign-in / outside page) instead of a failed try and goes on when the tab is back (D-99) | §5.3 |
 | X12 | `snapshot.host`: `location.host` of the run tab's top frame. The server uses it for the new-site check in replay (a host outside the soldier's domains with no confirmed allow rule pauses the run with `rule_confirm`) and for the run page site; in training it names the site of a tab the run did not open itself | §4.2 |
 | X14 | `els[].layer: true` for elements inside `role=dialog` / `alertdialog` / `aria-modal` / `<dialog open>`; every snapshot is taken after a DOM-quiet wait in the page (400 ms without a structural change, 2.5 s ceiling, watched from the act); a `visibility:hidden` wrapper no longer hides its visible children; TYPE also works on `contenteditable` boxes; a button named "Send …" is a guarded SUBMIT control (`failure: gate`) | The explorer must see what a click opened (Gmail compose, B21); final send is the user's (R4) |
+| X15 | How the executor acts (D-120): CLICK dispatches the sequence of a real mouse click at the element's centre (pointerover, mouseover, pointermove, mousemove, pointerdown, mousedown, focus unless mousedown was cancelled, pointerup, mouseup, click with `detail: 1`), on the element drawn at that point when it is a plain part of the target. TYPE: focus, select, keydown, `beforeinput`, native value setter, `input` (InputEvent `insertText`), keyup, `change`, blur. Events are untrusted (`isTrusted: false`): a content script cannot make trusted ones | Pages that read the point, the click count or InputEvent data ignored `el.click()` / a bare `input` event |

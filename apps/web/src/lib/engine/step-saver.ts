@@ -14,7 +14,7 @@
  */
 import type { Check, Fieldmap, Gates, GateKind, RecipeStep } from "@orchesh/shared";
 import { ENUMS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName } from "@orchesh/shared";
-import type { SnapEl, Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 
 export const stepIdOf = (n: number) => `s${String(n).padStart(2, "0")}`;
 
@@ -51,8 +51,30 @@ export function labelsOf(snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "ro
   return out;
 }
 
-/** Does the act's result pass (CONTRACT §5.2 suggested rule)? `why` = a plain reason when it does not. */
-export function expectPasses(op: string, ok: boolean, check: Check | undefined, failure?: string): { pass: boolean; why?: string } {
+/**
+ * What a click did to the page, from the snapshot it ran on and the snapshot after it:
+ * - `changed`: something the snapshot can show is different (another page, new or gone elements, a state, a text);
+ * - `none`: the page is the same in every respect the snapshot has: no proof the click did anything;
+ * - `unsettled`: the address changed but the elements under it are the old page's. A single-page app changes its
+ *   address first and draws the new page later (or goes back): this look came too early to judge.
+ * The page signature is not used alone: it also changes with the address, which is no proof of a new page.
+ */
+// shortcut: "no effect" = the value-blind snapshot is the same before and after; a click whose effect the snapshot cannot show (a video starts, a canvas redraws) is counted as not working and goes to the user's step — upgrade: the extension reports a page-side effect signal (DOM mutation count, network request started) in `result.check`
+export type ClickEffect = "changed" | "none" | "unsettled";
+export function clickEffect(before: Snapshot | undefined, after: Snapshot, check: Check | undefined): ClickEffect {
+  if (!before) return "changed"; // nothing to compare with: no verdict against the click
+  const d = diffSnapshots(before, after);
+  if (before.url_path !== after.url_path) return d.fresh.size === 0 && d.gone === 0 ? "unsettled" : "changed";
+  if (check && (check.target_after === null || check.state_before !== check.state_after)) return "changed";
+  const view = (s: Snapshot) => JSON.stringify([s.page_sig, s.els.map((e) => ({ ...e, id: 0 })), s.text_hashes]);
+  return view(before) === view(after) ? "none" : "changed";
+}
+
+/**
+ * Does the act's result pass (CONTRACT §5.2 suggested rule)? `why` = a plain reason when it does not.
+ * `effect` (CLICK, training): a click with no visible effect, or one looked at too early, is not proof that it worked.
+ */
+export function expectPasses(op: string, ok: boolean, check: Check | undefined, failure?: string, effect?: ClickEffect): { pass: boolean; why?: string } {
   if (!ok) return { pass: false, why: failure ? failure.replace(/_/g, " ") : "the action failed" };
   if (!check) return { pass: true };
   if (op === "TYPE" || op === "SELECT") {
@@ -62,7 +84,12 @@ export function expectPasses(op: string, ok: boolean, check: Check | undefined, 
     return { pass: true };
   }
   if (op === "UPLOAD") return check.new_error ? { pass: false, why: "the page showed an error after the upload" } : { pass: true };
-  if (op === "CLICK") return check.page_changed || !check.new_error ? { pass: true } : { pass: false, why: "the page showed an error and did not move on" };
+  if (op === "CLICK") {
+    if (!check.page_changed && check.new_error) return { pass: false, why: "the page showed an error and did not move on" };
+    if (effect === "none") return { pass: false, why: "the page did not change after the click" };
+    if (effect === "unsettled") return { pass: false, why: "the address changed but the page under it stayed the same" };
+    return { pass: true };
+  }
   return { pass: true };
 }
 

@@ -14,10 +14,10 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  agents, and, closeGate, createRun, eq, isNotNull, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
-  subagents, transition, type Tx,
+  agents, and, closeGate, createRun, desc, eq, isNotNull, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
+  subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
-import { labelOfName, isSessionValueName, zRunMode, zRunStatus } from "@orchesh/shared";
+import { labelOfName, isSessionValueName, TERMS, zRunMode, zRunStatus } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
@@ -38,10 +38,10 @@ import { controlRun, runStatusChanged } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
 import { SessionActionError } from "@/lib/sessions";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
-import { cleanHost, extractHosts, MAX_HOSTS, ruleConfirmCard, siteCards, suggestedSkillHosts } from "@/lib/site-check";
+import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, suggestedSkillHosts } from "@/lib/site-check";
 import { guessStartUrl, soldierStartUrl, trainingStartUrl } from "@/lib/start-url";
 import type { ExtStart } from "@/lib/tell-extension";
-import { heldStart, holdStart, takeHeldStart } from "@/lib/held-start";
+import { heldStart, holdStart, sameStartAgain, takeHeldStart } from "@/lib/held-start";
 
 /**
  * `checking`: hosts whose terms check the page now starts with POST /api/site-check (A-88).
@@ -109,6 +109,16 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
         const r = await answerWaiting(tx, user, chatId, w, raw);
         return { chatId, checking: [] as string[], answer: { userId: user.id, runId: w.runId, ...r } };
       }
+      // D-119: a run of this chat waits for the user's one step in the site tab. Plain words are not a new order
+      // (they were matched to an unrelated soldier) and are never sent to the AI as a hint (R2/R3: they can hold a value).
+      const waits = await waitingStep(tx, chatId);
+      if (waits) {
+        const pii = scanPii([raw]).length > 0;
+        await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data.)" : raw), { chatId });
+        const msg = waitingStepWords(waits);
+        await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
+        return { chatId, checking: [] as string[], site: { status: msg } };
+      }
     }
     siteAsks.delete(askKey(user.id, chatId)); // a new order closes an open site question of this chat
     const text = orderText(raw);
@@ -129,6 +139,19 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
     return { chatId, checking: await siteCards(tx, user.id, hosts.slice(0, MAX_HOSTS), chatId, { ask }) };
   });
 }
+
+/** D-119: the newest run of this chat that waits for a step only the user does (a gate, or a stuck training step). Its short number, or null. */
+async function waitingStep(tx: Tx, chatId: string): Promise<string | null> {
+  const [r] = await tx.select({ id: runs.id }).from(runs)
+    .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
+    .where(and(eq(workSessions.chatId, chatId), eq(runs.status, zRunStatus.enum.waiting_human)))
+    .orderBy(desc(runs.updatedAt)).limit(1);
+  return r ? r.id.replace(/-/g, "").slice(-4) : null;
+}
+
+const waitingStepWords = (runNo: string) =>
+  `Run ${runNo} in this chat waits for one step from you in the site tab. Do the step there, then press “${TERMS.continueAfterGate}” on its card, or “stop ${TERMS.run}”. `
+  + "I did not use your message as an order, and I cannot pass words to the run. For a different order, start the message with “new order”.";
 
 // ── refusals ───────────────────────────────────────────────────────────────
 
@@ -372,8 +395,10 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
         return { error: `The site rule for ${host} is stop.` };
       }
       if (rule.kind === "proposal" || rule.kind === "none") {
-        // A2: ONE rule card per site and chat. A second "start training" while its card is open posts no new card.
-        const open = heldStart(user.id, host, chatId) !== null;
+        // A2: ONE rule card per site and chat for a repeat click on the same "start training" (same task, seconds apart).
+        // D-118: a new order for the same undecided site gets the card again below it, so the newest card is the one
+        // to use. The start held is the newest one; an older card then says "saved already" (ruleIsConfirmed).
+        const open = sameStartAgain(heldStart(user.id, host, chatId), t.taskText);
         holdStart(user.id, host, chatId, t);
         if (open) {
           const msg = `${host} is a new site. Choose on its card above; after allow, ${demo ? "the recording" : "training"} starts.`;
@@ -383,7 +408,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
         const what = demo ? "the recording" : "training";
         if (rule.kind === "proposal") {
           await appendCard(tx, user.id, "assistant", textCard(`${host} is a new site. Choose on the card below; after allow, ${what} opens ${host}.`), { chatId });
-          await appendCard(tx, user.id, "assistant", ruleConfirmCard(rule.row, undefined, true), { chatId });
+          await appendCard(tx, user.id, "assistant", await ruleCardAgain(tx, rule.row, undefined, true), { chatId });
           return { status: `Choose a rule for ${host}. ${demo ? "The recording" : "Training"} then starts by itself.` };
         }
         await appendCard(tx, user.id, "assistant", textCard(`${host} is a new site. I am reading its terms; then choose on the ${host} card. After allow, ${what} opens ${host}.`), { chatId });
@@ -603,6 +628,8 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
           if (!row) throw new RuleError(`No proposal for ${domain} to confirm. Check the site in Settings → Site rules.`);
           // A3: an old card whose rule is saved already: no error card, the card shows its buttons off (facts).
           if (await ruleIsConfirmed(tx, row)) return { moved: [] as Awaited<ReturnType<typeof siteRuleDecided>>, resumed: null, again: true };
+          // Save the user's choice first, as confirm_rule does: without it the held start saw an open proposal and posted the card again.
+          await confirmRule(tx, user, row.id, a.verdict);
           // D-101: a training run that waits for this site goes on (allow / you do it) or stops (stop) by itself.
           const moved = await siteRuleDecided(tx, user, domain, a.verdict);
           if (a.verdict === "stop") {

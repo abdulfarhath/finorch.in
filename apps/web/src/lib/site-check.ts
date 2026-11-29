@@ -9,7 +9,7 @@
  * from POST /api/site-check, so the chat input is free while it runs.
  */
 import { isIP } from "node:net";
-import { and, desc, eq, isNotNull, loadVerifiedSkill, rules, skills, sql, type Tx } from "@orchesh/db";
+import { and, desc, eq, isNotNull, loadVerifiedSkill, messages, rules, skills, sql, type Tx } from "@orchesh/db";
 import { HOST_RE } from "@/app/(app)/settings/rules/schema";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import type { RuleConfirmData } from "@/components/templates/schemas";
@@ -97,6 +97,24 @@ export function ruleConfirmCard(r: typeof rules.$inferSelect, runId?: string, he
   return { t: "rule_confirm", v: 1, data };
 }
 
+/**
+ * D-118: an open proposal as its card again, with the reason its first card gave. The rules row keeps no summary
+ * (only excerpts), so the reason comes from the newest rule_confirm card for this site and action that is not
+ * older than the row (a newer check of the site posts its own card). No such card: the row's own reason.
+ */
+// shortcut: the reason of a re-posted rule card is read from the earlier card in the chat, not from the rules row — upgrade: a `summary` column on rules, written by checkSite
+export async function ruleCardAgain(tx: Tx, r: typeof rules.$inferSelect, runId?: string, held?: boolean): Promise<TemplateCardValue> {
+  const card = ruleConfirmCard(r, runId, held);
+  const [m] = await tx.select({ reason: sql<string | null>`${messages.card}->'data'->>'reason'` }).from(messages)
+    .where(and(
+      sql`${messages.card}->>'t' = 'rule_confirm'`, sql`${messages.card}->'data'->>'domain' = ${r.domain}`,
+      sql`${messages.card}->'data'->>'action' = ${r.action.slice(0, 60)}`, sql`${messages.createdAt} >= (select ${rules.updatedAt} from ${rules} where ${rules.id} = ${r.id})`,
+    ))
+    .orderBy(desc(messages.createdAt)).limit(1);
+  if (m?.reason) (card.data as RuleConfirmData).reason = m.reason.slice(0, 200);
+  return card;
+}
+
 type Lookup = { kind: "confirmed" } | { kind: "proposal"; row: typeof rules.$inferSelect } | { kind: "none" };
 
 /** The user's rules for `host` (any action, RLS: own rows). Any confirmed one wins: it is never re-checked. */
@@ -124,7 +142,7 @@ export async function siteCards(
     // A1: a host named in an order that gets a teach card is asked about after "start training", once.
     if (linked && o.ask === false) continue;
     const found = await lookup(tx, host);
-    if (found.kind === "proposal") await appendCard(tx, userId, "assistant", ruleConfirmCard(found.row), { chatId });
+    if (found.kind === "proposal") await appendCard(tx, userId, "assistant", await ruleCardAgain(tx, found.row), { chatId });
     if (found.kind === "none") toCheck.push(host);
   }
   return toCheck;
@@ -194,6 +212,6 @@ export async function hostState(tx: Tx, host: string): Promise<"allow" | "human"
 export async function askForSiteRule(tx: Tx, user: { id: string }, host: string, runId?: string): Promise<void> {
   if (isGovHost(host)) return;
   const found = await lookup(tx, host);
-  if (found.kind === "proposal") return appendCard(tx, user.id, "assistant", ruleConfirmCard(found.row, runId));
+  if (found.kind === "proposal") return appendCard(tx, user.id, "assistant", await ruleCardAgain(tx, found.row, runId));
   if (found.kind === "none") return autoCheckSite(tx, user, host);
 }

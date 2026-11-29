@@ -28,3 +28,15 @@ export function takeHeldStart(userId: string, host: string, chatId: string): Hel
   if (h) pendingStarts.delete(keyOf(userId, host));
   return h;
 }
+
+/** A2: a second start of the same task this soon after the first is a repeat click, not a new order. */
+export const REPEAT_MS = 30_000;
+
+/**
+ * A2 / D-118: true when `taskText` is the task of the held start `h` and `h` was held less than REPEAT_MS ago: a
+ * double click on the same "start training" button. A new order (other words, or the same words later) is false.
+ */
+// shortcut: a repeat click is told from a new order by the same task text within 30 s, not by the card that was clicked — upgrade: the teach card sends its message id and the held start keeps it
+export function sameStartAgain(h: { input: unknown; at: number } | null, taskText: string, now = Date.now()): boolean {
+  return !!h && now - h.at < REPEAT_MS && (h.input as { taskText?: unknown } | null)?.taskText === taskText;
+}

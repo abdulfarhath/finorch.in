@@ -7,6 +7,7 @@ import { zRunAct } from "@orchesh/shared";
 import { gateOfControl } from "./gates.ts";
 import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
+import { pressEvents, typeSteps } from "./user-events.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
 
@@ -116,16 +117,33 @@ function looksLikeGate(el: Element): boolean {
   return gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`) !== undefined;
 }
 
-/** The pointer sequence a real click makes (custom widgets often listen to pointerdown / mousedown only). */
+const INTERACTIVE = "a[href],button,input,select,textarea,summary,label,[role],[tabindex],[contenteditable]";
+
+/**
+ * Where a user's click on `el` lands: the point at its centre and the element drawn there (an icon or a span inside
+ * a button), as the browser would pick it. `el` itself when the point is not inside it (a styled input under its
+ * label) or when another control sits at the point inside `el` (a button on a link card): the step means `el`.
+ */
+function aim(el: Element): { target: Element; x: number; y: number } {
+  const r = el.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  const root = el.getRootNode();
+  const hit = (root instanceof ShadowRoot ? root : document).elementFromPoint(x, y);
+  if (!hit || !el.contains(hit)) return { target: el, x, y };
+  for (let n: Element | null = hit; n && n !== el; n = n.parentElement) if (n.matches(INTERACTIVE)) return { target: el, x, y };
+  return { target: hit, x, y };
+}
+
+/** One real-looking mouse click on `el` (plan: user-events.ts): pointer and mouse events with the point, then the click. */
 function press(el: Element): void {
-  const opts = { bubbles: true, cancelable: true, composed: true, view: window };
-  el.dispatchEvent(new PointerEvent("pointerdown", opts));
-  el.dispatchEvent(new MouseEvent("mousedown", opts));
-  if (el instanceof HTMLElement) el.focus();
-  el.dispatchEvent(new PointerEvent("pointerup", opts));
-  el.dispatchEvent(new MouseEvent("mouseup", opts));
-  if (el instanceof HTMLElement) el.click();
-  else el.dispatchEvent(new MouseEvent("click", opts));
+  const { target, x, y } = aim(el);
+  for (const e of pressEvents(x, y)) {
+    const init = { ...e.init, view: window };
+    const went = target.dispatchEvent(e.pointer ? new PointerEvent(e.type, init) : new MouseEvent(e.type, init));
+    // A page that cancels mousedown keeps the focus where it is (menus, suggestion lists): a real click does the same.
+    if (e.type === "mousedown" && went && el instanceof HTMLElement) el.focus();
+  }
 }
 
 function click(el: Element): ExecReply {
@@ -170,9 +188,13 @@ function type(el: Element, req: ExecRequest): ExecReply {
   const v = takeValue(req);
   if ("failure" in v) return fail(v.failure);
   el.focus();
-  setNativeValue(el, v.value);
+  el.select(); // the new text replaces what is there, as when a user selects all and types
+  for (const s of typeSteps(v.value)) {
+    if ("set" in s) setNativeValue(el, v.value);
+    else el.dispatchEvent(s.kind === "key" ? new KeyboardEvent(s.type, s.init) : new InputEvent(s.type, s.init));
+  }
   v.value = "";
-  fireChange(el);
+  el.dispatchEvent(new Event("change", { bubbles: true }));
   el.blur(); // portals often validate on blur
   return OK;
 }

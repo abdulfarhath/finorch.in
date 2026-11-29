@@ -45,7 +45,7 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
 import {
-  actionStep, actKey, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
+  actionStep, actKey, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
 
@@ -57,6 +57,9 @@ const RECENT_KEEP = 4;
 const MAX_TRIES = 3;
 /** One `do` reply (result + snapshot) must arrive within this, else the act counts as lost. */
 const REPLY_MS = 45_000;
+/** A click whose address changed over an unchanged page is looked at again this many times, RELOOK_MS apart, before it is judged. */
+const MAX_RELOOKS = 2;
+const RELOOK_MS = 1_500;
 const NO_PAGE_RETRY_MS = 3_000;
 /** D-99: while the run tab is on an outside page (sign-in, payment), a `do WAIT` this often; no AI call. */
 // shortcut: the server polls with do WAIT every 3 s while the tab is away — upgrade: the extension sends a `back` frame from tabs.onUpdated when the run tab returns to an allowed host
@@ -87,6 +90,8 @@ interface Live {
   changedFrom?: Snapshot;
   /** Result of the in-flight act, waiting for its snapshot. */
   result?: { ok: boolean; failure?: string; check?: Check };
+  /** Extra looks taken for the in-flight click (the page was not settled). */
+  relooks?: number;
   timer?: ReturnType<typeof setTimeout>;
   /** D-99: next WAIT while the run tab is away. */
   awayTimer?: ReturnType<typeof setTimeout>;
@@ -549,6 +554,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   if (a.op === "WAIT") extra.wait_ms = 1000;
   l.before = snap;
   l.result = undefined;
+  l.relooks = 0;
   const ok = sendToRun(l.runId, { t: "do", act: a, value_ttl_ms: VALUE_TTL_MS }, extra);
   extra.value = undefined; // B4.4: the value leaves once
   if (ok) l.sent.push("act");
@@ -653,6 +659,21 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
 }
 
+/**
+ * A click moved the address but the page under it is still the old one (a single-page app that draws the new page
+ * later, or goes back): too early to judge. Keep the act in flight and look again a little later; the act is judged
+ * on that later page. True = another look was asked for. After MAX_RELOOKS the act is judged on what is there.
+ */
+function lookAgain(l: Live, inf: NonNullable<TrainingLoopState["inFlight"]>, after: Snapshot): boolean {
+  if (inf.op !== "CLICK" || !l.result?.ok || (l.relooks ?? 0) >= MAX_RELOOKS) return false;
+  if (clickEffect(l.before, after, l.result.check) !== "unsettled") return false;
+  l.relooks = (l.relooks ?? 0) + 1;
+  clearTimeout(l.timer);
+  l.timer = setTimeout(() => void enqueue(l, "reply timeout", () => lostReply(l, inf.id)), REPLY_MS);
+  askSnapshot(l, RELOOK_MS);
+  return true;
+}
+
 /** The snapshot after the in-flight act: expect check, then save the step or count a failed try. */
 async function settleAct(l: Live, after: Snapshot) {
   clearTimeout(l.timer);
@@ -660,19 +681,26 @@ async function settleAct(l: Live, after: Snapshot) {
   l.result = undefined;
   const before = l.before;
   l.changedFrom = before;
+  // After a second look the extension's check is about the first one: the page facts come from this snapshot.
+  if (r?.check && before && l.relooks) r.check = { ...r.check, page_changed: before.page_sig !== after.page_sig, url_changed: before.url_path !== after.url_path };
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       const inf = tr.inFlight;
       if (!inf) return;
       tr.inFlight = undefined;
-      const verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure) : { pass: false, why: "no result came back" };
+      const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check) : undefined;
+      const verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
+      // A click that ran but showed no effect is not saved (no proof it worked), and it is remembered like an act
+      // that ran: the loop guard then stops the explorer from pressing the same control again and again.
+      const ran = !verdict.pass && (effect === "none" || effect === "unsettled");
       if (!verdict.pass) {
         tr.tries += 1;
-        tr.lastError = `"${inf.reason}" did not work: ${verdict.why}.`.slice(0, 300);
-        return;
+        tr.lastError = `"${inf.reason}" did not work: ${verdict.why}.${ran ? " The click ran; clicking the same element again will not help. Check that what it needs is on the page, or choose another action." : ""}`.slice(0, 300);
+        if (!ran) return;
+      } else {
+        tr.tries = 0;
+        tr.lastError = undefined;
       }
-      tr.tries = 0;
-      tr.lastError = undefined;
       if (inf.op !== "SCROLL" && inf.op !== "WAIT") {
         // Loop guard memory: the act that ran, as a value-blind key (the same key decide() builds for the next proposal).
         const on = before?.els.find((e) => e.id === inf.targetId);
@@ -683,6 +711,7 @@ async function settleAct(l: Live, after: Snapshot) {
         const moved = !!r?.check?.url_changed && !!before && after.url_path !== before.url_path && after.url_path !== back;
         tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
       }
+      if (!verdict.pass) return;
       if (inf.op === "OPEN") {
         const host = openHost(inf.url ?? "");
         if (host && !tr.domains.includes(host)) tr.domains.push(host);
@@ -1315,8 +1344,9 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   if (!cur || isTerminal(cur.status)) return;
   if (p.data.host) await siteOf(l, cur.ls, cur.tr, p.data.host);
   if (cur.tr.inFlight) {
-    if (l.result) await settleAct(l, p.data.snapshot);
-    else return; // a snapshot without the act's result: wait for it (or the timeout)
+    if (!l.result) return; // a snapshot without the act's result: wait for it (or the timeout)
+    if (lookAgain(l, cur.tr.inFlight, p.data.snapshot)) return;
+    await settleAct(l, p.data.snapshot);
   } else {
     l.changedFrom = undefined; // a plain fresh look: no act of ours is behind this page
     if (cur.tr.manual) await manualChecked(l, p.data.snapshot);

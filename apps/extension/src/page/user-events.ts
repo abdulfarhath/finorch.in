@@ -1,0 +1,58 @@
+// The events a real user's click and typing make, as plain data (no DOM here, so a test needs no browser).
+// execute.ts builds the DOM events from these plans and dispatches them. A content script cannot make trusted
+// events (`isTrusted` stays false); everything else is as close to the real thing as the plan can say.
+
+export interface PressEvent {
+  type: string;
+  /** Build it as a PointerEvent (else a MouseEvent). */
+  pointer: boolean;
+  init: {
+    bubbles: true; cancelable: true; composed: true;
+    clientX: number; clientY: number; button: 0; buttons: 0 | 1; detail: 0 | 1;
+    pointerId?: 1; pointerType?: "mouse"; isPrimary?: true;
+  };
+}
+
+/**
+ * One left click at a point: the mouse comes over the element, moves, goes down, goes up, clicks. Pages listen to
+ * different parts of this (custom widgets to pointerdown / mousedown only, some to mouseover first), and read the
+ * point, the button and the click count: `el.click()` alone has no point and a click count of 0.
+ */
+export function pressEvents(clientX: number, clientY: number): PressEvent[] {
+  const ev = (type: string, buttons: 0 | 1, detail: 0 | 1): PressEvent => {
+    const pointer = type.startsWith("pointer") || type === "click"; // Chrome's click is a PointerEvent
+    return {
+      type, pointer,
+      init: {
+        bubbles: true, cancelable: true, composed: true, clientX, clientY, button: 0, buttons, detail,
+        ...(pointer ? { pointerId: 1 as const, pointerType: "mouse" as const, isPrimary: true as const } : {}),
+      },
+    };
+  };
+  return [
+    ev("pointerover", 0, 0), ev("mouseover", 0, 0), ev("pointermove", 0, 0), ev("mousemove", 0, 0),
+    ev("pointerdown", 1, 0), ev("mousedown", 1, 1), ev("pointerup", 0, 0), ev("mouseup", 0, 1), ev("click", 0, 1),
+  ];
+}
+
+export type TypeStep =
+  | { set: true } // put the value into the field here (native setter)
+  | { kind: "key"; type: "keydown" | "keyup"; init: { bubbles: true; cancelable: true; composed: true; key: string } }
+  | { kind: "input"; type: "beforeinput" | "input"; init: { bubbles: true; cancelable: boolean; composed: true; inputType: string; data: string | null } };
+
+/**
+ * Typing a value into a focused field: beforeinput, the value, input (both say what was inserted, as a real
+ * InputEvent does), inside one key press. Old pages read the field on keyup, newer ones on input.
+ * The value goes only into events of the page that gets the value anyway; nothing here is kept.
+ */
+// shortcut: the whole value goes in as one insertion inside one key press (the key of its last character), not one key press per character — upgrade: type character by character when a site needs per-key handling (input masks, per-key search)
+export function typeSteps(value: string): TypeStep[] {
+  const inputType = value ? "insertText" : "deleteContentBackward";
+  const data = value ? value : null;
+  const input = (type: "beforeinput" | "input"): TypeStep =>
+    ({ kind: "input", type, init: { bubbles: true, cancelable: type === "beforeinput", composed: true, inputType, data } });
+  const key = (type: "keydown" | "keyup"): TypeStep =>
+    ({ kind: "key", type, init: { bubbles: true, cancelable: true, composed: true, key: Array.from(value).pop() ?? "" } });
+  const core: TypeStep[] = [input("beforeinput"), { set: true }, input("input")];
+  return value ? [key("keydown"), ...core, key("keyup")] : core;
+}
