@@ -134,3 +134,23 @@ nav, label, button, figcaption, .lc { text-transform: lowercase; }
 @media (max-width: 60rem) { .app { grid-template-columns: minmax(0, 1fr); } .aside { grid-column: 1; } .side { border-right: 0; border-bottom: var(--rule-hair) solid var(--color-rule); } .navlist { flex-direction: row; flex-wrap: wrap; } .user { display: none; } .main { padding: var(--space-lg) var(--space-md); } .route ol { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); } .route li::before { display: none; } }
 @media (max-width: 40rem) { .officers { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
+
+/* avatars (loop 6.3, SPEC-2 §3.1): mascot <img> in .av; subagent = .av-circle; state = .status-chip */
+:root {
+  --agent-shopping: var(--agent-shop); --agent-reports: var(--agent-rep); --agent-sand: oklch(76% 0.08 75); --agent-cyan: oklch(76% 0.08 215);
+  --av-head: oklch(29% 0.008 250); --av-on-agent: var(--color-accent-ink);
+}
+.av { position: relative; display: inline-block; flex-shrink: 0; line-height: 0; }
+.av > img { display: block; width: 100%; height: 100%; }
+.av-circle { display: inline-grid; place-items: center; flex-shrink: 0; border-radius: 50%; color: var(--av-on-agent); font-family: var(--font-outlier); font-weight: 600; letter-spacing: 0.02em; line-height: 1; text-transform: uppercase; }
+.status-chip { display: inline-flex; align-items: center; gap: var(--space-2xs); padding: var(--space-3xs) var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); font-size: var(--text-xs); color: var(--color-ink-2); white-space: nowrap; }
+.status-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-muted); }
+.status-chip.is-working .status-chip-dot { background: var(--color-live); }
+.status-chip.is-waiting .status-chip-dot { background: var(--color-accent); }
+.status-chip.is-blocked .status-chip-dot { background: var(--color-error); }
+.status-chip.is-done .status-chip-dot { background: var(--color-ink-2); }
+/* blink: an eyelid in the head colour closes over the eyes (eyes sit at x 19-40, y 33-42 of the 64 box). Only while working, never under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .av-blink::after { content: ""; position: absolute; left: 28%; top: 50%; width: 36%; height: 17%; background: var(--av-head); transform: scaleY(0); transform-origin: center; animation: av-blink 4s infinite; pointer-events: none; }
+  @keyframes av-blink { 0%, 92%, 100% { transform: scaleY(0); } 95% { transform: scaleY(1); } }
+}

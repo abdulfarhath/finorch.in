@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { agents, and, desc, eq, inArray, isNotNull, rules, runs, skills, sql, subagents } from "@orchesh/db";
 import { SOLDIER_TERMS as T, TERMS, type RecipeStep } from "@orchesh/shared";
-import { Avatar } from "@/components/Avatar";
+import { Avatar, StatusChip } from "@/components/Avatar";
 import { RunsTable } from "@/components/lists/RunsTable";
 import { SkillDiff } from "@/components/SkillDiff";
 import { ListEmpty } from "@/components/states";
@@ -87,10 +87,11 @@ export default async function SoldierPage({
       </nav>
 
       <section className="hero" aria-labelledby="soldier-title">
-        <Avatar role="soldier" who={who} state={state} size={96} decorative />
+        <Avatar role="subagent" palette={who} size={96} decorative />
         <div className="hero-text">
           <h1 id="soldier-title">{T.title(sub.name)}</h1>
           <div className="meta">
+            {state === "blocked" && <StatusChip state="blocked" />}
             <span className="readout">{T.officerOf(agent.name)}</span>
             {liveRow ? (
               live

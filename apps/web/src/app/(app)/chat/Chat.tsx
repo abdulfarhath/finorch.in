@@ -179,7 +179,7 @@ export function Chat({
             </div>
           ) : (
             <div key={m.id} className="msg" data-msg={m.id}>
-              <Avatar role="commander" size={48} decorative />
+              <Avatar role="orchestrator" size={48} decorative />
               <div className="body">
                 <span className="readout">
                   {TERMS.orchestrator}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>

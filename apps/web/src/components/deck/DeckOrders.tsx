@@ -52,7 +52,7 @@ export function DeckOrders({
               const label = o.firstSoldier ? o.firstSoldier.toLowerCase() : T.trainSoldier;
               return (
                 <li key={o.id} className="well officer">
-                  <Avatar role="officer" who={o.who} state={o.state} size={96} decorative />
+                  <Avatar role="agent" palette={o.who} working={o.state === "working"} size={96} decorative />
                   <h3>{o.name.toLowerCase()}</h3>
                   <span className={`readout${tone}`}>{TERMS.stateLabel[o.state]}</span>
                   <span className="small muted">{T.soldierCount(o.soldiers)}</span>

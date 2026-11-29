@@ -58,7 +58,7 @@ export default async function RulesPage({ searchParams }: { searchParams: Promis
             return (
               <div key={r.id} className="well card">
                 <div className="line">
-                  <Avatar role="soldier" who="shopping" state="waiting" size={40} decorative />
+                  <Avatar role="subagent" palette="shopping" size={40} decorative />
                   <div className="row-text">
                     <span className="row-title">{T.ruleOn(r.domain, actionWord(r.action))}</span>
                     <span className="readout">{T.proposes(govFixed ? T.verdict.human : T.verdict[r.verdict])}</span>

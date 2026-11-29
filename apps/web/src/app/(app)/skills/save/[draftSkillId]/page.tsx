@@ -58,7 +58,7 @@ export default async function SaveSoldierPage({ params, searchParams }: {
       </nav>
 
       <section className="hero" aria-labelledby="save-title">
-        <Avatar role="soldier" who={who} state={skill.status === "draft" ? "done" : "idle"} size={96} decorative />
+        <Avatar role="subagent" palette={who} size={96} decorative />
         <div className="hero-text">
           <h1 id="save-title">{newVersion ? T.newVersionTitle(subagent.name) : T.pageTitle}</h1>
           <div className="meta">

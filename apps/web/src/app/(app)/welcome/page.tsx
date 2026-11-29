@@ -26,7 +26,7 @@ export default async function WelcomePage() {
   return (
     <>
       <section className="lead" aria-labelledby="welcome-title">
-        <Avatar role="commander" size={150} label={TERMS.orchestrator} />
+        <Avatar role="orchestrator" size={150} label={TERMS.orchestrator} />
         <div className="lead-text">
           <h1 id="welcome-title">{T.title(first.toLowerCase())}</h1>
           <p>{T.lead}</p>
@@ -76,7 +76,7 @@ export default async function WelcomePage() {
           <ul className="officers">
             {officers.map((o) => (
               <li key={o.id} className="well officer">
-                <Avatar role="officer" who={o.who} state={o.state} size={96} decorative />
+                <Avatar role="agent" palette={o.who} working={o.state === "working"} size={96} decorative />
                 <h3>{o.name.toLowerCase()}</h3>
                 <span className={o.state === "working" ? "readout live" : o.state === "waiting" ? "readout wait" : "readout"}>
                   {TERMS.stateLabel[o.state]}

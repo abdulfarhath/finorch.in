@@ -85,7 +85,7 @@ function Hero({ v, title, lead, meta, headingRef }: {
 }) {
   return (
     <section className="hero">
-      <Avatar role="soldier" who={v.who} state={avatarState(v)} size={96} decorative />
+      <Avatar role="subagent" palette={v.who} working={avatarState(v) === "working"} size={96} decorative />
       <div className="hero-text">
         <h1 ref={headingRef} tabIndex={-1}>{title}</h1>
         {lead}
@@ -543,7 +543,7 @@ function RunAside({ v, act, pending, said }: { v: RunView; act: Act; pending: bo
               const readout = SHELL_TERMS.runReadout(item.runNo, item.soldierName);
               return (
                 <li key={item.runId}>
-                  <Avatar role="soldier" who={item.who} state="waiting" size={48} decorative />
+                  <Avatar role="subagent" palette={item.who} size={48} decorative />
                   <div className="row-text">
                     <span className="row-title">{title}</span>
                     <span className="readout">{readout}</span>

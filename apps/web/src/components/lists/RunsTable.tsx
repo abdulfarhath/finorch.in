@@ -58,7 +58,7 @@ export function RunsTable({ rows, caption, hideSoldier = false }: { rows: RunRow
               <tr key={r.id}>
                 <th scope="row">
                   <span className="who-cell">
-                    <Avatar role="soldier" who={r.who} state={state} size={32} decorative />
+                    <Avatar role="subagent" palette={r.who} working={state === "working"} size={32} decorative />
                     <Link className="link" href={`/runs/${r.id}`}>{T.runLabel(n)}</Link>
                   </span>
                 </th>

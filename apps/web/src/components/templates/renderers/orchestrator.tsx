@@ -29,7 +29,7 @@ export function AgentSuggest({ data, onAction }: RendererProps<AgentSuggestData>
   return (
     <Shell
       title={title}
-      head={<Avatar role="soldier" who={f?.agent?.palette} state="idle" size={40} />}
+      head={<Avatar role="subagent" palette={f?.agent?.palette} size={40} />}
       actions={
         <>
           <Btn primary onClick={() => onAction({ type: "run_start", subagentId: data.subagentId, contextLabel: data.context?.label, taskText: data.taskText })}>
@@ -56,7 +56,7 @@ export function AgentCreate({ data, onAction }: RendererProps<AgentCreateData>) 
   return (
     <Shell
       title={`No ${TERMS.agent} fits “${data.taskText}”`}
-      head={<Avatar role="officer" state="idle" size={40} />}
+      head={<Avatar role="agent" size={40} />}
       actions={
         <>
           <Btn
@@ -124,7 +124,7 @@ export function SubagentPick({ data, onAction }: RendererProps<SubagentPickData>
             const id = `${name}-${o.subagentId}`;
             return (
               <li key={o.subagentId}>
-                <Avatar role="soldier" who={s?.agent.palette} state="idle" size={32} />
+                <Avatar role="subagent" palette={s?.agent.palette} size={32} />
                 <label htmlFor={id} className="row-text tpl-pick">
                   <span className="row-title">
                     {s ? `${cap(s.agent.name)} / ${s.name}` : o.subagentId}
@@ -157,7 +157,7 @@ export function Teach({ data, onAction }: RendererProps<TeachData>) {
   return (
     <Shell
       title={`No ${TERMS.subagent} does “${data.taskText}” yet. I can learn it now.`}
-      head={<Avatar role="officer" who={f?.agent?.palette} state="idle" size={40} />}
+      head={<Avatar role="agent" palette={f?.agent?.palette} size={40} />}
       actions={
         <>
           <Btn primary onClick={() => onAction({ type: "teach_start", mode: "training", ...base, startUrl: data.startUrl })}>
@@ -243,7 +243,7 @@ export function SaveSubagent({ data, onAction }: RendererProps<SaveSubagentData>
   return (
     <Shell
       title={`Done. Save this as a ${TERMS.subagent}?`}
-      head={<Avatar role="soldier" who={chosen.agentId ? f?.agents[chosen.agentId]?.palette : f?.nextPalette} state="done" size={40} />}
+      head={<Avatar role="subagent" palette={chosen.agentId ? f?.agents[chosen.agentId]?.palette : f?.nextPalette} size={40} />}
       actions={
         <>
           <Btn primary disabled={!nameOk || !newOk} onClick={save}>
@@ -277,7 +277,7 @@ export function SaveSubagent({ data, onAction }: RendererProps<SaveSubagentData>
             const label = p.agentId ? `${cap(agent?.name ?? p.agentId)} ${TERMS.agent}` : `New ${TERMS.agent}`;
             return (
               <li key={i}>
-                <Avatar role="officer" who={agent?.palette ?? (p.agentId ? undefined : f?.nextPalette)} state="idle" size={48} />
+                <Avatar role="agent" palette={agent?.palette ?? (p.agentId ? undefined : f?.nextPalette)} size={48} />
                 <label htmlFor={id} className="row-text tpl-pick">
                   <span className="row-title">{label}</span>
                   <span className={`readout${i === 0 ? " live" : ""}`}>

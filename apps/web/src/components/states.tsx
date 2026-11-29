@@ -47,7 +47,7 @@ export function ListEmpty({ text, action, who = "hr" }: { text: string; action?:
   return (
     <div className="well">
       <div className="empty">
-        <Avatar role="officer" who={who} state="idle" size={64} decorative />
+        <Avatar role="agent" palette={who} size={64} decorative />
         <p className="muted">{text}</p>
         <ActionButton action={action} />
       </div>
@@ -62,7 +62,7 @@ export function ListError({
   return (
     <div className="well" role="alert">
       <div className="empty">
-        <Avatar role="soldier" who={who} state="blocked" size={64} decorative />
+        <Avatar role="subagent" palette={who} size={64} decorative />
         <p className="errline">{text ?? T.error(what)}</p>
         <ActionButton action={action} onClick={onRetry} fallback={T.retry} />
       </div>
@@ -77,7 +77,7 @@ export function ListOffline({ text = T.offline, action, onRetry, who = "gst" }: 
   return (
     <div className="well" role="status">
       <div className="empty">
-        <Avatar role="soldier" who={who} state="waiting" size={64} decorative />
+        <Avatar role="subagent" palette={who} size={64} decorative />
         <p className="muted">{text}</p>
         <ActionButton action={action} onClick={onRetry} fallback={T.retry} />
       </div>
@@ -90,7 +90,7 @@ export function ListNoKey({ href = "/settings", text = T.noKey }: { href?: strin
   return (
     <div className="well">
       <div className="empty">
-        <Avatar role="commander" size={64} decorative />
+        <Avatar role="orchestrator" size={64} decorative />
         <p className="muted">{text}</p>
         <ActionButton action={{ label: T.addKey, href }} />
       </div>

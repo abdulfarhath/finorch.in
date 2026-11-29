@@ -24,7 +24,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
     const title = T.askTitle(item.runNo);
     return (
       <li>
-        <Avatar role="soldier" who={item.who} state="waiting" size={48} decorative />
+        <Avatar role="subagent" palette={item.who} size={48} decorative />
         <div className="row-text">
           <span className="row-title">{title}</span>
           <span className="readout">{T.runReadout(item.runNo, item.soldierName)}</span>
@@ -39,7 +39,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
   const title = item.gate ? T.gateTitle[item.gate] : T.waitTitle[item.status as keyof typeof T.waitTitle] ?? T.waitTitle.waiting_human;
   return (
     <li>
-      <Avatar role="soldier" who={item.who} state="waiting" size={48} decorative />
+      <Avatar role="subagent" palette={item.who} size={48} decorative />
       <div className="row-text">
         <span className="row-title">{title}</span>
         <span className="readout">{T.runReadout(item.runNo, item.soldierName)}</span>
@@ -88,7 +88,7 @@ function MissionRow({ item }: { item: OnMissionItem }) {
   const pct = item.stepsTotal ? Math.min(100, Math.round((item.stepsDone / item.stepsTotal) * 100)) : undefined;
   return (
     <li>
-      <Avatar role="soldier" who={item.who} state="working" size={48} decorative />
+      <Avatar role="subagent" palette={item.who} working size={48} decorative />
       <div className="row-text">
         <Link className="row-title shell-rowlink" href={`/runs/${item.runId}`}>{item.soldierName}</Link>
         {pct !== undefined && (

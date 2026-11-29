@@ -19,9 +19,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         </main>
         <div className="auth-scene">
           <div className="stack">
-            <Avatar role="commander" size={180} label={AUTH_TERMS.commander} className="big" />
+            <Avatar role="orchestrator" size={180} label={AUTH_TERMS.commander} className="big" />
             <div className="row">
-              {SCENE.map((w) => <Avatar key={w} role="officer" who={w} state="idle" size={96} decorative />)}
+              {SCENE.map((w) => <Avatar key={w} role="agent" palette={w} size={96} decorative />)}
             </div>
           </div>
         </div>

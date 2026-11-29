@@ -42,7 +42,7 @@ export default async function OfficersPage({ searchParams }: { searchParams: Pro
                 const first = soldiers.find((s) => s.agentId === o.id);
                 return (
                   <li key={o.id} className="well officer" aria-current={picked?.id === o.id ? "true" : undefined}>
-                    <Avatar role="officer" who={o.who} state={o.state} size={96} decorative />
+                    <Avatar role="agent" palette={o.who} working={o.state === "working"} size={96} decorative />
                     <h3>
                       <Link className="link" href={`/skills?officer=${encodeURIComponent(o.slug)}`}>{o.name.toLowerCase()}</Link>
                     </h3>
@@ -88,7 +88,7 @@ export default async function OfficersPage({ searchParams }: { searchParams: Pro
                       <tr key={s.id}>
                         <th scope="row">
                           <span className="who-cell">
-                            <Avatar role="soldier" who={s.who} state={s.avatar} size={32} decorative />
+                            <Avatar role="subagent" palette={s.who} working={s.avatar === "working"} size={32} decorative />
                             <Link className="link" href={`/skills/${s.id}`}>{s.name}</Link>
                           </span>
                         </th>

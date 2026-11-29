@@ -53,7 +53,7 @@ export function SaveForm({
                 const id = `place-${o.agentId}`;
                 return (
                   <li key={o.agentId}>
-                    <Avatar role="officer" who={o.who} state="idle" size={48} decorative />
+                    <Avatar role="agent" palette={o.who} size={48} decorative />
                     <label className="row-text" htmlFor={id}>
                       <span className="row-title">{T.officerName(o.name)}</span>
                       <span className={i === 0 && o.pct > 0 ? "readout live" : "readout"}>
@@ -66,7 +66,7 @@ export function SaveForm({
                 );
               })}
               <li>
-                <Avatar role="officer" who={nextWho} state="idle" size={48} decorative />
+                <Avatar role="agent" palette={nextWho} size={48} decorative />
                 <div className="row-text">
                   <label className="row-title" htmlFor="place-new">{T.newOfficer}</label>
                   {place === "new" ? (

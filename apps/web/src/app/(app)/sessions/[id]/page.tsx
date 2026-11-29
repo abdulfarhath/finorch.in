@@ -54,7 +54,7 @@ export default async function SessionPage({ params, searchParams }: {
       </nav>
 
       <section className="hero">
-        <Avatar role="commander" size={96} decorative />
+        <Avatar role="orchestrator" size={96} decorative />
         <div className="hero-text">
           <SessionTitle sessionId={session.id} title={session.title} />
           <div className="meta">
