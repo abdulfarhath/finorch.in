@@ -7,12 +7,15 @@
  * extension with the v3 `start` message (lib/tell-extension.ts).
  */
 import { useEffect, useId, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DECK_TERMS as T, TERMS, type DispatchInput } from "@orchesh/shared";
-import { Avatar } from "@/components/Avatar";
+import { Avatar, SubagentCircle } from "@/components/Avatar";
 import { DispatchDiagram } from "@/components/DispatchDiagram";
 import { OrderBox, type OrderBoxHandle, type OrderOfficer } from "@/components/deck/OrderBox";
 import type { Suggestion } from "@/lib/home-suggestions";
+import type { SavedSubagentRow } from "@/lib/saved-subagents";
+import { RunSoldierButton } from "../skills/[subagentId]/RunSoldierButton";
 import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
@@ -54,7 +57,7 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, officers, sessionId, extensionId, uploadRoute, userInitials, waiting, suggestions = [],
+  thread, officers, sessionId, extensionId, uploadRoute, userInitials, waiting, suggestions = [], saved = [],
 }: {
   thread: ThreadMessage[];
   officers: OrderOfficer[];
@@ -65,6 +68,8 @@ export function Chat({
   waiting: ChatWaiting;
   /** Home empty state cards (loop 8.4); shown only while the thread is empty. */
   suggestions?: Suggestion[];
+  /** Saved subagents under the order box (loop 9.2). */
+  saved?: SavedSubagentRow[];
 }) {
   const orderRef = useRef<OrderBoxHandle>(null);
   const router = useRouter();
@@ -248,6 +253,7 @@ export function Chat({
       <p role="status" aria-live="polite" className="small muted">
         {pending ? T.working : status}
       </p>
+      <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
       <div ref={endRef} />
     </div>
   );
@@ -301,6 +307,34 @@ function GuideForm({
         <button type="button" className="btn btn--secondary btn--sm" onClick={onCancel}>{T.guideCancel}</button>
       </div>
     </form>
+  );
+}
+
+/** Up to 3 letters for a subagent circle: first letters of the words of its name. */
+const acronymOf = (name: string) => name.trim().split(/\s+/).map((w) => w[0] ?? "").join("").slice(0, 3).toUpperCase() || "?";
+
+/** Saved list (loop 9.2, SPEC-2 §2): circle in the agent's colour, name, agent name, [Run], "History". */
+function SavedList({ saved, extensionId, onStarted }: { saved: SavedSubagentRow[]; extensionId: string | null; onStarted: () => void }) {
+  if (!saved.length) return null;
+  return (
+    <section className="home-saved" aria-labelledby="home-saved-title">
+      <h2 id="home-saved-title" className="home-saved-title">{T.savedTitle}</h2>
+      <ul className="home-saved-list">
+        {saved.map((s) => (
+          <li key={s.subagentId} className="home-saved-row">
+            <SubagentCircle palette={s.palette} acronym={acronymOf(s.name)} size={32} decorative />
+            <span className="home-saved-text">
+              <span className="home-saved-name">{s.name}</span>
+              <span className="readout">{T.savedAgent(s.agentName)}</span>
+            </span>
+            <span className="home-saved-actions">
+              <RunSoldierButton subagentId={s.subagentId} extensionId={extensionId} label={`${TERMS.run} ${s.name}`} onStarted={onStarted} />
+              <Link className="btn btn--secondary btn--sm" href={`/skills/${s.subagentId}#soldier-runs`} aria-label={T.savedHistoryLabel(s.name)}>{T.savedHistory}</Link>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

@@ -380,6 +380,11 @@ export const DECK_TERMS = {
   suggestionsLabel: "suggestions",
   suggestSaved: (agent: string) => `saved ${TERMS.subagent}, ${agent.toLowerCase()} ${TERMS.agent}`,
   suggestExample: "example order",
+  /** Saved list under the order box (loop 9.2). */
+  savedTitle: `saved ${TERMS.subagents}`,
+  savedAgent: (agent: string) => `${agent} ${TERMS.agent}`,
+  savedHistory: "History",
+  savedHistoryLabel: (name: string) => `History of ${name}`,
   exampleOrders: [
     "Renew the LUT for ABC Traders",
     "Download the GSTR-2B for last month",
