@@ -17,5 +17,5 @@ export const zEvidenceKind = z.enum(ENUMS.evidenceKind);
 export const zAiPurpose = z.enum(ENUMS.aiPurpose);
 export const zAvatarRole = z.enum(ENUMS.avatarRole);
 export const zAvatarState = z.enum(ENUMS.avatarState);
-export const zOfficerPalette = z.enum(ENUMS.officerPalette);
+export const zAgentPalette = z.enum(ENUMS.agentPalette);
 export const zGovAutomation = z.enum(ENUMS.govAutomation);

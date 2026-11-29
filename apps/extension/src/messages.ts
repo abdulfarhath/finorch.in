@@ -1,6 +1,6 @@
 // zod schemas for every message that crosses a boundary into the extension (docs/11 T3).
 // Server frames use zServerFrame / zClientFrame from @orchesh/shared (ext-protocol.ts); these are the extension's own messages and HTTP bodies.
-import { zBinds, zEvidenceKind, zFieldState, zOfficerPalette, zRunMode } from "@orchesh/shared";
+import { zBinds, zEvidenceKind, zFieldState, zAgentPalette, zRunMode } from "@orchesh/shared";
 import { z } from "zod";
 
 /** One-time pairing code: 8 letters or digits, typed by the user (normalised to upper case, no spaces or dashes). */
@@ -39,7 +39,7 @@ export const zAppMessage = z.discriminatedUnion("t", [
     run_id: z.uuid(),
     mode: zRunMode,
     start_url: z.string().max(500).optional(),
-    who: zOfficerPalette.optional(),
+    who: zAgentPalette.optional(),
     title: z.string().trim().max(80).optional(),
   }),
   /** v2.1 start (mode learned from the sheet route). Kept until the app sends `start`. */

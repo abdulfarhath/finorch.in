@@ -17,5 +17,5 @@ export const evidenceKindEnum = pgEnum("evidence_kind", ENUMS.evidenceKind);
 export const aiPurposeEnum = pgEnum("ai_purpose", ENUMS.aiPurpose);
 export const avatarRoleEnum = pgEnum("avatar_role", ENUMS.avatarRole);
 export const avatarStateEnum = pgEnum("avatar_state", ENUMS.avatarState);
-export const officerPaletteEnum = pgEnum("officer_palette", ENUMS.officerPalette);
+export const agentPaletteEnum = pgEnum("agent_palette", ENUMS.agentPalette);
 export const govAutomationEnum = pgEnum("gov_automation", ENUMS.govAutomation);

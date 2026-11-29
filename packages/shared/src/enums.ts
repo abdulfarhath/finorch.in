@@ -26,10 +26,11 @@ export const ENUMS = {
   sessionValueSource: ["upload", "you", "ai_ask"] as const,
   evidenceKind: ["screenshot", "receipt", "download"] as const,
   aiPurpose: ["route", "explore", "repair", "tidy", "legality", "summary", "chat"] as const,
-  avatarRole: ["commander", "officer", "soldier"] as const,
+  /** Screen roles (SPEC-2 §2): Orchesh, agent, subagent, helper. */
+  avatarRole: ["orchestrator", "agent", "subagent", "helper"] as const,
   avatarState: ["idle", "working", "waiting", "blocked", "done"] as const,
-  /** Identity palettes in order: a new officer takes the next one. */
-  officerPalette: ["gst", "shopping", "reports", "hr", "sand", "cyan"] as const,
+  /** Identity palettes in order: a new agent takes the next one. */
+  agentPalette: ["gst", "shopping", "reports", "hr", "sand", "cyan"] as const,
   govAutomation: ["off", "fill"] as const,
 } as const;
 
@@ -45,3 +46,4 @@ export type Template = (typeof ENUMS.template)[number];
 export type AiPurpose = (typeof ENUMS.aiPurpose)[number];
 export type AvatarRole = (typeof ENUMS.avatarRole)[number];
 export type AvatarState = (typeof ENUMS.avatarState)[number];
+export type AgentPalette = (typeof ENUMS.agentPalette)[number];

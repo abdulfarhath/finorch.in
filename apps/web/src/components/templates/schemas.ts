@@ -20,7 +20,7 @@ const Short = z.string().max(120);
 const HttpUrl = z.url({ protocol: /^https?$/ }).max(2000);
 const IsoDate = z.iso.datetime({ offset: true });
 const Tokens = z.number().int().min(0);
-const Palette = z.enum(ENUMS.officerPalette);
+const Palette = z.enum(ENUMS.agentPalette);
 const StepMethod = z.enum(ENUMS.stepMethod);
 const RunStatus = z.enum(ENUMS.runStatus);
 const Verdict = z.enum(ENUMS.ruleVerdict);
@@ -202,7 +202,7 @@ export const saveSubagent = withFacts(
     runLabel: Short,
     /** Keyed by agentId. */
     agents: z.record(Id, AgentFacts),
-    /** Palette a new officer would take (next in ENUMS.officerPalette). */
+    /** Palette a new officer would take (next in ENUMS.agentPalette). */
     nextPalette: Palette,
     steps: z.array(z.strictObject({ no: z.number().int().min(1), title: Short, by: z.enum(ENUMS.stepBy) })).max(200),
     replayTokens: z.strictObject({ min: Tokens, max: Tokens }),

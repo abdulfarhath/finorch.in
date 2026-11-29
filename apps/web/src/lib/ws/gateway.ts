@@ -188,8 +188,8 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
   if (h) call(c.runId, () => h.onFrame(c.runId, m, r));
 }
 
-const PALETTES: readonly string[] = ENUMS.officerPalette;
-type Palette = (typeof ENUMS.officerPalette)[number];
+const PALETTES: readonly string[] = ENUMS.agentPalette;
+type Palette = (typeof ENUMS.agentPalette)[number];
 
 /**
  * The `start` frame for this run (X2): mode, a title without values, the officer palette, and a start page (the

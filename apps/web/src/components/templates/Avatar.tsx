@@ -1,11 +1,12 @@
 // Template-registry avatar: wraps the real Hallmark avatar (FX3.2). Decorative only: the card text
 // always names who it is, so the image is hidden from screen readers.
-import { Avatar as HallmarkAvatar } from "@/components/Avatar";
-import type { AvatarRole, AvatarState, OfficerPalette } from "./shared-shim";
+// The Hallmark avatar keeps its old role names until loop 6.3 rewrites it on ENUMS.avatarRole.
+import { Avatar as HallmarkAvatar, type AvatarRole } from "@/components/Avatar";
+import type { AgentPalette, AvatarState } from "./shared-shim";
 
 export type AvatarProps = {
   role: AvatarRole;
-  who?: OfficerPalette;
+  who?: AgentPalette;
   state?: AvatarState;
   size?: number;
 };

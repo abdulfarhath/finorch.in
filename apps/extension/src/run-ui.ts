@@ -2,7 +2,7 @@
 // key: run id, mode, phase, the stuck step's intent and what was recorded (op + label only), the server's progress
 // rows. Never a value. Kept across worker restarts so the worker resumes the same state (CONTRACT.md §8 "reconnect").
 import { z } from "zod";
-import { zOfficerPalette, zProgressStep, zRunMode } from "@orchesh/shared";
+import { zAgentPalette, zProgressStep, zRunMode } from "@orchesh/shared";
 
 export const RUN_KEY = "run";
 
@@ -10,7 +10,7 @@ export const zRunView = z.strictObject({
   runId: z.string(),
   /** From `start` (app message or WebSocket). Absent: a v2.1 `{t:"run"}` start, mode learned from the sheet route. */
   mode: zRunMode.optional(),
-  who: zOfficerPalette.optional(),
+  who: zAgentPalette.optional(),
   title: z.string().max(80).optional(),
   /** The run's tab (picked or opened at start / OPEN). */
   tabId: z.int().min(0).optional(),

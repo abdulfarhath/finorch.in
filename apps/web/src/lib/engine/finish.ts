@@ -63,7 +63,7 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
     const all = await tx.select({ slug: agents.slug }).from(agents);
     const [a] = await tx.insert(agents).values({
       userId: d.userId, name, slug: freeSlug(name, all.map((x) => x.slug)),
-      colour: ENUMS.officerPalette[all.length % ENUMS.officerPalette.length]!, icon: "bot", keywords: [...keywordTokens([name])].slice(0, 10),
+      colour: ENUMS.agentPalette[all.length % ENUMS.agentPalette.length]!, icon: "bot", keywords: [...keywordTokens([name])].slice(0, 10),
     }).returning({ id: agents.id });
     agentId = a!.id;
   }

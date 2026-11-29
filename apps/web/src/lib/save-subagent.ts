@@ -67,7 +67,7 @@ export async function saveDraft(
       const all = await tx.select({ slug: agents.slug }).from(agents);
       const [a] = await tx.insert(agents).values({
         userId, name: place.name, slug: freeSlug(place.name, all.map((x) => x.slug)),
-        colour: ENUMS.officerPalette[all.length % ENUMS.officerPalette.length]!, icon: "bot",
+        colour: ENUMS.agentPalette[all.length % ENUMS.agentPalette.length]!, icon: "bot",
         keywords: [...keywordTokens([place.name, files.recipe.name])].slice(0, 10),
       }).returning({ id: agents.id });
       agentId = a!.id;

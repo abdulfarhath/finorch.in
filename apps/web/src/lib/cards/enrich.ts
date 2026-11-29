@@ -26,7 +26,7 @@ async function draftRun(tx: Tx, draftSkillId: string): Promise<string | null> {
   return r?.id ?? null;
 }
 
-type Palette = (typeof ENUMS.officerPalette)[number];
+type Palette = (typeof ENUMS.agentPalette)[number];
 type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
 
 /** Short run number for readouts ("run 0f3a"), same as the shell. */
@@ -54,7 +54,7 @@ async function agentList(tx: Tx): Promise<AgentRow[]> {
 /** Officer palette: its slug when it is a palette name, else by creation order (same rule as the shell). */
 const paletteAt = (list: AgentRow[], i: number): Palette => {
   const slug = list[i]?.slug;
-  const p = ENUMS.officerPalette;
+  const p = ENUMS.agentPalette;
   return (p as readonly string[]).includes(slug ?? "") ? (slug as Palette) : p[((i % p.length) + p.length) % p.length]!;
 };
 
@@ -238,7 +238,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
     return {
       runLabel: runLabel(r.id),
       title: runTitle(r),
-      who: agentFacts(list, r.agentId)?.palette ?? ENUMS.officerPalette[0],
+      who: agentFacts(list, r.agentId)?.palette ?? ENUMS.agentPalette[0],
       mode: r.mode,
       status: r.status,
       // shortcut: step titles are the step ids and tokens per step are not split out — upgrade: join the saved step intent and per-step ai_usage
@@ -263,7 +263,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
     return {
       runLabel: runLabel(r.id),
       title: runTitle(r),
-      who: agentFacts(await agentList(tx), r.agentId)?.palette ?? ENUMS.officerPalette[0],
+      who: agentFacts(await agentList(tx), r.agentId)?.palette ?? ENUMS.agentPalette[0],
       openedAt: (g?.openedAt ?? new Date()).toISOString(),
       deadlineAt: null,
     };

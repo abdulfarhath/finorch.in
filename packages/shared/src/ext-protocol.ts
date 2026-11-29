@@ -5,7 +5,7 @@
 // additionalProperties:false, so z.object (unknown keys stripped, read from the raw frame where needed, like `seq`)
 // mirrors it.
 import { ENUMS } from "./enums.ts";
-import { zFieldState, zOfficerPalette, zRunMode } from "./gen/enums.zod.ts";
+import { zFieldState, zAgentPalette, zRunMode } from "./gen/enums.zod.ts";
 import { zHandoverKind } from "./legacy-enums.ts";
 import { z } from "zod";
 
@@ -82,7 +82,7 @@ export const zServerFrame = z.discriminatedUnion("t", [
     mode: zRunMode,
     start_url: z.string().max(500).optional(),
     /** EXTENSION: officer palette for the soldier avatar in the side panel. */
-    who: zOfficerPalette.optional(),
+    who: zAgentPalette.optional(),
     /** EXTENSION: soldier / task name shown in the side panel ("Training: LUT renewal"). No value. */
     title: z.string().trim().max(80).optional(),
   }),

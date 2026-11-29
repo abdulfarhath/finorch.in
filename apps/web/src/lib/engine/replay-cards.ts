@@ -21,7 +21,7 @@ import type * as T from "@/components/templates/schemas";
 import { KIND_LABEL } from "../evidence";
 import { appendCard, chatOf } from "../orchestrator-chat";
 
-type Palette = (typeof ENUMS.officerPalette)[number];
+type Palette = (typeof ENUMS.agentPalette)[number];
 type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -128,7 +128,7 @@ export async function fieldReviewCard(tx: Tx, runId: string, sessionId: string |
 async function paletteOf(tx: Tx, agentId: string | null | undefined): Promise<Palette> {
   const list = await tx.select({ id: agents.id, slug: agents.slug }).from(agents).orderBy(asc(agents.createdAt));
   const i = list.findIndex((a) => a.id === agentId);
-  const p = ENUMS.officerPalette;
+  const p = ENUMS.agentPalette;
   const slug = list[i]?.slug ?? "";
   // shortcut: same palette rule as enrich.ts paletteAt / shell-data whoOf, copied — upgrade: one shared helper
   return (p as readonly string[]).includes(slug) ? (slug as Palette) : p[Math.max(0, i) % p.length]!;
@@ -181,7 +181,7 @@ export async function resultCard(tx: Tx, runId: string, summary: string): Promis
 export async function saveSubagentFacts(tx: Tx, runId: string, agentId: string, recipe: Recipe): Promise<Facts<T.SaveSubagentData>> {
   const [a] = await tx.select({ name: agents.name }).from(agents).where(eq(agents.id, agentId)).limit(1);
   const n = await tx.select({ n: sql<number>`count(*)::int` }).from(agents);
-  const p = ENUMS.officerPalette;
+  const p = ENUMS.agentPalette;
   return {
     runLabel: runLabel(runId),
     agents: a ? { [agentId]: { name: clip(a.name, 120), palette: await paletteOf(tx, agentId) } } : {},
