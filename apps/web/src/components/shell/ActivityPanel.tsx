@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { SHELL_TERMS as T } from "@orchesh/shared";
 import { Avatar } from "@/components/Avatar";
-import type { OnMissionItem, PendingRule, ShellData, YourTurnItem } from "@/lib/shell-data";
+import type { PendingRule, ShellData, YourTurnItem } from "@/lib/shell-data";
 import { answerRule } from "./actions";
 
 /** 1240000 -> { value: "1.24", unit: "m" }. */
@@ -13,10 +13,6 @@ export function tokens(n: number): { value: string; unit: "" | "k" | "m" } {
   if (n >= 1_000) return { value: (n / 1_000).toFixed(1), unit: "k" };
   return { value: String(n), unit: "" };
 }
-const tokText = (n: number) => {
-  const t = tokens(n);
-  return `${t.value}${t.unit}`;
-};
 
 function YourTurnRow({ item }: { item: YourTurnItem }) {
   if (item.ask) {
@@ -83,26 +79,7 @@ function RuleRow({ rule }: { rule: PendingRule }) {
   );
 }
 
-function MissionRow({ item }: { item: OnMissionItem }) {
-  const method = item.method ? T.stepMethod[item.method] : undefined;
-  const pct = item.stepsTotal ? Math.min(100, Math.round((item.stepsDone / item.stepsTotal) * 100)) : undefined;
-  return (
-    <li>
-      <Avatar role="subagent" palette={item.who} working size={48} decorative />
-      <div className="row-text">
-        <Link className="row-title shell-rowlink" href={`/runs/${item.runId}`}>{item.soldierName}</Link>
-        {pct !== undefined && (
-          <div className="track" role="progressbar" aria-label={item.soldierName} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-            <div className="fill" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-        <span className="readout">{T.stepReadout(item.stepsDone, item.stepsTotal, method, tokText(item.tokens))}</span>
-      </div>
-    </li>
-  );
-}
-
-/** Right panel (Main.html): your turn, on mission, tokens this month. */
+/** Right panel (Main.html): your turn and tokens this month; the "on mission" rail left in loop 9.1. */
 export function ActivityPanel({ data }: { data: ShellData }) {
   const open = data.yourTurn.length + data.pendingRules.length;
   const month = tokens(data.tokensThisMonth);
@@ -119,19 +96,6 @@ export function ActivityPanel({ data }: { data: ShellData }) {
           <ul className="well rows">
             {data.yourTurn.map((i) => <YourTurnRow key={i.runId} item={i} />)}
             {data.pendingRules.map((r) => <RuleRow key={r.id} rule={r} />)}
-          </ul>
-        )}
-      </section>
-      <section className="panel" aria-labelledby="panel-on-mission">
-        <div className="section-head">
-          <h2 id="panel-on-mission">{T.onMission}</h2>
-          {data.onMission.length > 0 && <span className="readout live">{T.live(data.onMission.length)}</span>}
-        </div>
-        {data.onMission.length === 0 ? (
-          <p className="note">{T.noneOnMission}</p>
-        ) : (
-          <ul className="well rows">
-            {data.onMission.map((i) => <MissionRow key={i.runId} item={i} />)}
           </ul>
         )}
       </section>

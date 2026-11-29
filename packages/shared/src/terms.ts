@@ -44,7 +44,7 @@ export const SHELL_TERMS = {
   sideLabel: "navigation",
   asideLabel: "activity",
   skipToContent: "skip to content",
-  nav: { home: TERMS.home, runs: TERMS.runs, subagents: TERMS.subagents, files: "files", usage: "usage", settings: "settings" },
+  nav: { home: TERMS.home, agents: TERMS.agents, runs: TERMS.runs, subagents: TERMS.subagents, files: "files", usage: "usage", settings: "settings" },
   officersGroup: TERMS.agents,
   live: (n: number) => `${n} live`,
   open: (n: number) => `${n} open`,

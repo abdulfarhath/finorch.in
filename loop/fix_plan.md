@@ -58,7 +58,7 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 
 ## Milestone 9: stage 2, take things out (spec: SPEC-2-ui.md §2 + brief §6 stage 2)
 
-- [ ] 9.1 Menu: Home, Agents, Settings (`SideNav.tsx`); remove "new session", the officers group and the "on mission" rail (`ActivityPanel.tsx`). Test: nav list has exactly those 3 hrefs.
+- [x] 9.1 Menu: Home, Agents, Settings (`SideNav.tsx`); remove "new session", the officers group and the "on mission" rail (`ActivityPanel.tsx`). Test: nav list has exactly those 3 hrefs.
 - [ ] 9.2 Saved subagents list under the order box (circle, name, agent, [Run], "History"). Test: loader returns only approved subagents of the user.
 - [ ] 9.3 Agents page per `vcfo-export/Agents.dc.html` (cards, counts, activity line, chips, helpers footer), new Avatar. Test: page loader gives counts and chip numbers for a seeded user.
 - [ ] 9.4 No agent choice cards or actions in chat (§2); result card says "saved under <agent> agent". Test: router never emits the removed kinds.
