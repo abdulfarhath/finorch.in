@@ -19,3 +19,5 @@ export const avatarRoleEnum = pgEnum("avatar_role", ENUMS.avatarRole);
 export const avatarStateEnum = pgEnum("avatar_state", ENUMS.avatarState);
 export const agentPaletteEnum = pgEnum("agent_palette", ENUMS.agentPalette);
 export const govAutomationEnum = pgEnum("gov_automation", ENUMS.govAutomation);
+export const feedbackVoteEnum = pgEnum("feedback_vote", ENUMS.feedbackVote);
+export const feedbackReasonEnum = pgEnum("feedback_reason", ENUMS.feedbackReason);

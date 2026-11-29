@@ -71,6 +71,13 @@
       "when": 1795400000000,
       "tag": "0009_fix_work_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795500000000,
+      "tag": "0010_run_feedback",
+      "breakpoints": true
     }
   ]
 }

@@ -15,7 +15,7 @@ import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Tx } from "./client.ts";
 import { audit } from "./audit.ts";
 import {
-  SESSION_RETENTION_DAYS, aiUsage, evidence, gateEvents, messages, piiVault, runSteps, runs, sessionFiles, sessionValues,
+  SESSION_RETENTION_DAYS, aiUsage, evidence, gateEvents, messages, piiVault, runFeedback, runSteps, runs, sessionFiles, sessionValues,
   teachSessions, users, workSessions,
 } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
@@ -220,6 +220,7 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
     keys.push(...ev.map((e) => e.key));
     await tx.delete(gateEvents).where(inArray(gateEvents.runId, runIds));
     await tx.delete(runSteps).where(inArray(runSteps.runId, runIds));
+    await tx.delete(runFeedback).where(inArray(runFeedback.runId, runIds));
     await tx.update(aiUsage).set({ runId: null }).where(inArray(aiUsage.runId, runIds));
   }
   await tx.update(aiUsage).set({ sessionId: null }).where(eq(aiUsage.sessionId, sessionId));

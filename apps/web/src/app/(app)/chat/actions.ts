@@ -15,9 +15,11 @@ import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
   agents, and, closeGate, createRun, desc, eq, isNotNull, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
-  subagents, transition, workSessions, type Tx,
+  saveRunFeedback, subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
-import { labelOfName, isSessionValueName, SAVE_SOLDIER_TERMS, TERMS, zRunMode, zRunStatus, type DispatchInput } from "@orchesh/shared";
+import {
+  FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SOLDIER_TERMS, TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput,
+} from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
@@ -572,6 +574,14 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
         const order = a.type === "run_start" ? a.taskText : undefined;
         const start = await inChat((tx, user, c) => startSoldierRun(tx, user, c, a.subagentId, order));
         return paths({ start });
+      }
+
+      case "result_feedback": {
+        // loop 8.5: codes only, stored under RLS, never sent to the AI.
+        const f = zRunFeedback.safeParse({ runId: a.runId, vote: a.vote, reason: a.reason });
+        if (!f.success) return { error: "Invalid action." };
+        await withRequestUser((tx, user) => saveRunFeedback(tx, user.id, f.data));
+        return { status: FEEDBACK_TERMS.thanks };
       }
 
       case "run_again": {

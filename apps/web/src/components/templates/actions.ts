@@ -77,6 +77,8 @@ export const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("draft_discard"), draftSkillId: Id }),
   // result / error
   z.strictObject({ type: z.literal("run_again"), ...runId }),
+  // loop 8.5: thumbs on the result card, codes only (zRunFeedback checks it again on the server)
+  z.strictObject({ type: z.literal("result_feedback"), ...runId, vote: z.enum(ENUMS.feedbackVote), reason: z.enum(ENUMS.feedbackReason).optional() }),
   z.strictObject({ type: z.literal("run_retry"), ...runId, fromStep: z.number().int().min(1).optional() }),
   z.strictObject({ type: z.literal("edit_steps"), ...runId, stepNo: z.number().int().min(1).optional() }),
   z.strictObject({ type: z.literal("take_over"), ...runId }),

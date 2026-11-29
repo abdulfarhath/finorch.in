@@ -15,3 +15,15 @@
 .tpl-bars li { display: grid; grid-template-columns: minmax(64px, 120px) minmax(0, 1fr) auto; align-items: center; gap: var(--space-sm); }
 .tpl-compare { display: grid; gap: var(--space-md); }
 @media (max-width: 60rem) { .tpl-compare { grid-template-columns: minmax(0, 1fr) !important; } }
+/* loop 8.5: thumbs on the result card */
+.tpl-thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+.tpl-thumbs__reasons { display: flex; flex-wrap: wrap; gap: var(--space-2xs); flex-basis: 100%; }
+.tpl-thumb, .tpl-thumbs__reasons button {
+  display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 32px; min-width: 32px; justify-content: center;
+  padding: 0 var(--space-xs); border: 1px solid var(--color-rule); border-radius: 999px;
+  background: transparent; color: var(--color-ink); font: inherit; font-size: var(--text-xs); cursor: pointer;
+}
+.tpl-thumb[aria-pressed="true"], .tpl-thumbs__reasons button[aria-pressed="true"] {
+  border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+}
+.tpl-thumb:focus-visible, .tpl-thumbs__reasons button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }

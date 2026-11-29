@@ -5,12 +5,12 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  bigint, boolean, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
+  bigint, boolean, check, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
-  aiPurposeEnum, evidenceKindEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
+  aiPurposeEnum, evidenceKindEnum, feedbackReasonEnum, feedbackVoteEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
 } from "./gen/enums.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
@@ -417,6 +417,17 @@ export const evidence = pgTable("evidence", {
   sha256: text("sha256").notNull(),
   masked: boolean("masked").notNull().default(true),
 });
+
+/** loop 8.5: thumbs on the `result` card. Codes only, no free text; never sent to the AI. One vote per user and run. */
+export const runFeedback = pgTable("run_feedback", {
+  ...owned(),
+  runId: uuid("run_id").notNull().references(() => runs.id),
+  vote: feedbackVoteEnum("vote").notNull(),
+  reason: feedbackReasonEnum("reason"),
+}, (t) => [
+  unique().on(t.userId, t.runId),
+  check("run_feedback_reason_check", sql`${t.reason} is null or ${t.vote} = 'down'`),
+]);
 
 export const aiUsage = pgTable("ai_usage", {
   ...owned(),

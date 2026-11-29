@@ -5,6 +5,7 @@
  * version or mission (terms.test.ts scans every value). The work session is not shown; where a page still
  * needs a word for it, it says "work" (D-124).
  */
+import type { ENUMS } from "./enums.ts";
 export const TERMS = {
   orchestrator: "Orchesh",
   agent: "agent",
@@ -730,4 +731,20 @@ export const RUN_TERMS = {
   tok: (n: string) => `${n} tok`,
   runIsLive: "Run is live",
   extensionHint: "Open the Orchesh extension side panel to follow the run.",
+} as const;
+
+/** loop 8.5: thumbs on the result card. Reason labels follow ENUMS.feedbackReason. */
+export const FEEDBACK_TERMS = {
+  ask: "Did this run go well?",
+  up: "Good run",
+  down: "Something was wrong",
+  whatWrong: "What went wrong?",
+  reasons: {
+    wrong_value: "Wrong value in a field",
+    wrong_step: "Wrong step or button",
+    stopped_early: "Stopped too early",
+    too_slow: "Too slow",
+    other: "Something else",
+  } satisfies Record<(typeof ENUMS.feedbackReason)[number], string>,
+  thanks: "Thanks. Noted for this run.",
 } as const;

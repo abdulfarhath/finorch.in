@@ -1,15 +1,15 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
-import { CircleCheck, CircleX, Hand, TriangleAlert } from "lucide-react";
-import { zEmail, zGstin, zIfsc, zMobile, zPan, zPin } from "@orchesh/shared";
+import { CircleCheck, CircleX, Hand, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
+import { FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
 import { Avatar } from "../Avatar";
 import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
 } from "../schemas";
-import { TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
+import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
 import {
   Btn, fmtBytes, fmtDateTime, fmtDuration, fmtTokens, methodWord, Pending, RUN_STATE, Shell, StateWord, STEP_STATE,
   VERDICT, type RendererProps,
@@ -408,7 +408,41 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
       ) : (
         <Pending what="details" />
       )}
+      <RunThumbs runId={data.runId} onAction={onAction} />
     </Shell>
+  );
+}
+
+/** loop 8.5: thumbs up/down; a thumbs down asks for one fixed reason. Codes only (no text box), never sent to the AI. */
+function RunThumbs({ runId, onAction }: { runId: string; onAction: RendererProps<ResultData>["onAction"] }) {
+  const [vote, setVote] = useState<FeedbackVote | null>(null);
+  const [reason, setReason] = useState<FeedbackReason | null>(null);
+  const send = (v: FeedbackVote, r?: FeedbackReason) => {
+    setVote(v);
+    setReason(r ?? null);
+    onAction({ type: "result_feedback", runId, vote: v, ...(r ? { reason: r } : {}) });
+  };
+  const done = vote === "up" || reason !== null;
+  return (
+    <div className="tpl-thumbs" role="group" aria-label={FEEDBACK_TERMS.ask}>
+      <span className="small muted">{FEEDBACK_TERMS.ask}</span>
+      <button type="button" className="tpl-thumb" aria-pressed={vote === "up"} aria-label={FEEDBACK_TERMS.up} onClick={() => send("up")}>
+        <ThumbsUp aria-hidden size={14} strokeWidth={1.6} />
+      </button>
+      <button type="button" className="tpl-thumb" aria-pressed={vote === "down"} aria-label={FEEDBACK_TERMS.down} onClick={() => send("down")}>
+        <ThumbsDown aria-hidden size={14} strokeWidth={1.6} />
+      </button>
+      {vote === "down" && (
+        <div className="tpl-thumbs__reasons" role="group" aria-label={FEEDBACK_TERMS.whatWrong}>
+          {ENUMS.feedbackReason.map((r) => (
+            <button key={r} type="button" aria-pressed={reason === r} onClick={() => send("down", r)}>
+              {FEEDBACK_TERMS.reasons[r]}
+            </button>
+          ))}
+        </div>
+      )}
+      {done && <span className="small muted" role="status">{FEEDBACK_TERMS.thanks}</span>}
+    </div>
   );
 }
 

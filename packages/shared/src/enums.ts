@@ -32,6 +32,10 @@ export const ENUMS = {
   /** Identity palettes in order: a new agent takes the next one. */
   agentPalette: ["gst", "shopping", "reports", "hr", "sand", "cyan"] as const,
   govAutomation: ["off", "fill"] as const,
+  /** Thumbs on the `result` card (loop 8.5). */
+  feedbackVote: ["up", "down"] as const,
+  /** Fixed reasons for a thumbs down; no free text (SPEC-2 §3.4 e). */
+  feedbackReason: ["wrong_value", "wrong_step", "stopped_early", "too_slow", "other"] as const,
 } as const;
 
 export type StepMethod = (typeof ENUMS.stepMethod)[number];
@@ -47,3 +51,5 @@ export type AiPurpose = (typeof ENUMS.aiPurpose)[number];
 export type AvatarRole = (typeof ENUMS.avatarRole)[number];
 export type AvatarState = (typeof ENUMS.avatarState)[number];
 export type AgentPalette = (typeof ENUMS.agentPalette)[number];
+export type FeedbackVote = (typeof ENUMS.feedbackVote)[number];
+export type FeedbackReason = (typeof ENUMS.feedbackReason)[number];

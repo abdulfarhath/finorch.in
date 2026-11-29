@@ -3,7 +3,7 @@
  * additionalProperties:false -> z.strictObject. Enums come from gen/enums.zod.ts.
  */
 import { z } from "zod";
-import { zActOp, zFieldState, zGateKind, zRuleVerdict, zStepBy } from "./gen/enums.zod.ts";
+import { zActOp, zFeedbackReason, zFeedbackVote, zFieldState, zGateKind, zRuleVerdict, zStepBy } from "./gen/enums.zod.ts";
 import { zCard } from "./legacy-enums.ts";
 import { parseWhen } from "./skill-files.ts";
 
@@ -195,3 +195,12 @@ export type Trace = z.infer<typeof zTrace>;
 /** Bind hashes for the local bind match: hash = fnv64(salt + normalised session value), see the extension recorder. */
 export const zBinds = z.array(z.strictObject({ bind: zBindName, hash: zHash })).max(1000);
 export type Binds = z.infer<typeof zBinds>;
+
+/**
+ * loop 8.5: thumbs up/down on the `result` card. Ids and fixed codes only, never free text, never sent to the AI.
+ * A reason goes only with a thumbs down.
+ */
+export const zRunFeedback = z
+  .strictObject({ runId: z.uuid(), vote: zFeedbackVote, reason: zFeedbackReason.optional() })
+  .refine((f) => f.vote === "down" || f.reason === undefined, { message: "A reason goes only with a thumbs down." });
+export type RunFeedback = z.infer<typeof zRunFeedback>;

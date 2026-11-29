@@ -19,3 +19,5 @@ export const zAvatarRole = z.enum(ENUMS.avatarRole);
 export const zAvatarState = z.enum(ENUMS.avatarState);
 export const zAgentPalette = z.enum(ENUMS.agentPalette);
 export const zGovAutomation = z.enum(ENUMS.govAutomation);
+export const zFeedbackVote = z.enum(ENUMS.feedbackVote);
+export const zFeedbackReason = z.enum(ENUMS.feedbackReason);
