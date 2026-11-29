@@ -5,6 +5,7 @@ import { withRequestUser } from "@/lib/session";
 import { KeysPanel } from "./KeysPanel";
 import { LimitCard } from "./LimitCard";
 import { SettingsTabs } from "./SettingsTabs";
+import { ThemeChoice } from "./ThemeChoice";
 
 export const metadata: Metadata = { title: T.pageTitle };
 
@@ -24,6 +25,7 @@ export default async function SettingsPage() {
       <SettingsTabs current="keys" />
       <KeysPanel keys={keys} />
       <LimitCard monthlyTokenLimit={settings?.monthlyTokenLimit ?? 2_000_000} alertPct={settings?.alertPct ?? 80} />
+      <ThemeChoice />
     </>
   );
 }
