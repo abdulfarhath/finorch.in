@@ -1,0 +1,80 @@
+/**
+ * loop 7.1: the dispatch diagram (SPEC-2 §3.2, §4.5). Its input is ids and names only, and the
+ * reduced-motion render is the final state: the picked subagent at full strength.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { dispatchLayout, dispatchStatus } from "@orchesh/shared";
+import { DispatchDiagram, type DispatchDiagramProps } from "./DispatchDiagram";
+
+// Compile-time: the props are exactly these keys. A new key (a value, the order text) fails typecheck.
+type Keys = keyof DispatchDiagramProps;
+const PROP_KEYS: Record<Keys, true> = {
+  agents: true,
+  agentId: true,
+  subagents: true,
+  subagentId: true,
+  reducedMotion: true,
+  className: true,
+};
+type NoValueField = "value" extends Keys ? never : "values" extends Keys ? never : true;
+const noValueField: NoValueField = true;
+
+const props: DispatchDiagramProps = {
+  agents: [
+    { id: "a1", name: "GST", palette: "gst" },
+    { id: "a2", name: "Income tax", palette: "shopping" },
+    { id: "a3", name: "Payroll", palette: "hr" },
+  ],
+  agentId: "a1",
+  subagents: [
+    { id: "s1", name: "GSTR-3B", acronym: "3B" },
+    { id: "s2", name: "LUT renewal", acronym: "LUT" },
+    { id: "s3", name: "Refund" },
+  ],
+  subagentId: "s2",
+};
+
+const html = (p: DispatchDiagramProps) => renderToStaticMarkup(createElement(DispatchDiagram, p));
+
+test("props carry ids and names only", () => {
+  assert.equal(noValueField, true);
+  assert.deepEqual(Object.keys(PROP_KEYS).sort(), ["agentId", "agents", "className", "reducedMotion", "subagentId", "subagents"]);
+  for (const a of props.agents) assert.deepEqual(Object.keys(a).sort(), ["id", "name", "palette"]);
+});
+
+test("reduced motion renders the final state: picked subagent at full strength", () => {
+  const m = html({ ...props, reducedMotion: true });
+  assert.match(m, /class="dd dd-still"/);
+  const picked = /<g class="dd-sub dd-subpick"[^>]*opacity="([^"]+)"/.exec(m);
+  assert.equal(picked?.[1], "1");
+  // the other subagents are faded, the ring is on
+  assert.equal((m.match(/<g class="dd-sub"[^>]*opacity="0.35"/g) ?? []).length, 2);
+  assert.match(m, /class="dd-ring"/);
+});
+
+test("one status line names the agent and the subagent, or learning", () => {
+  const m = html(props);
+  assert.equal((m.match(/role="status"/g) ?? []).length, 1);
+  assert.match(m, /GST agent picked subagent LUT renewal/);
+  assert.equal(dispatchStatus({ ...props, subagentId: "new" }), "GST agent starts learning");
+  const learning = html({ ...props, subagentId: "new" });
+  assert.match(learning, /dd-new/);
+});
+
+test("tokens only, no hard-coded colour", () => {
+  assert.doesNotMatch(html(props), /#[0-9a-f]{3,8}\b/i);
+  assert.match(html(props), /var\(--agent-gst\)/);
+});
+
+test("layout keeps the picked agent and subagent when lists are long", () => {
+  const agents = Array.from({ length: 12 }, (_, i) => ({ id: `a${i}`, name: `A${i}`, palette: "gst" as const }));
+  const subagents = Array.from({ length: 12 }, (_, i) => ({ id: `s${i}`, name: `S${i}` }));
+  const l = dispatchLayout({ agents, agentId: "a11", subagents, subagentId: "s11" });
+  assert.ok(l.agents.length <= 8);
+  assert.ok(l.subagents.length <= 6);
+  assert.equal(l.agents.filter((a) => a.picked).map((a) => a.id).join(), "a11");
+  assert.equal(l.subagents.filter((s) => s.picked).map((s) => s.id).join(), "s11");
+});
