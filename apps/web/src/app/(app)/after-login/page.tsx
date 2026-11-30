@@ -1,13 +1,9 @@
 import { redirect } from "next/navigation";
-import { apiKeys, inArray } from "@orchesh/db";
-import { withRequestUser } from "@/lib/session";
 
 /**
- * Landing after sign-in (FX8.6 / D-28): a user with no usable API key (active or spare) goes to /welcome, everyone
- * else to the command deck. Sign-up's email link lands on /welcome directly.
+ * loop 9.10 (SPEC-2 §2, brief 2.10): no screen links here any more; the page only redirects to Home.
+ * The old page is in git; its files go in stage 3 (brief 3.5).
  */
-export default async function AfterLogin() {
-  const hasKey = await withRequestUser(async (tx) =>
-    (await tx.select({ id: apiKeys.id }).from(apiKeys).where(inArray(apiKeys.status, ["active", "spare"])).limit(1)).length > 0);
-  redirect(hasKey ? "/" : "/welcome");
+export default function AfterLoginRedirect(): never {
+  redirect("/");
 }

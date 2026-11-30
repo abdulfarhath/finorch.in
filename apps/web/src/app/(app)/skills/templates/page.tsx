@@ -1,20 +1,9 @@
-import type { Metadata } from "next";
-import { ENUMS, TEMPLATE_GALLERY_TERMS as T } from "@orchesh/shared";
-import { requireUser } from "@/lib/session";
-import { TemplateGallery } from "./TemplateGallery";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: T.pageTitle };
-
-/** Templates gallery (FX8.5, Templates.html): all 17 answer templates from the registry, with obviously fake sample data. */
-export default async function TemplatesPage() {
-  await requireUser();
-  return (
-    <>
-      <div className="section-head">
-        <h1>{T.pageTitle}</h1>
-        <span className="readout">{T.summary(ENUMS.template.length)}</span>
-      </div>
-      <TemplateGallery />
-    </>
-  );
+/**
+ * loop 9.10 (SPEC-2 §2, brief 2.10): no screen links here any more; the page only redirects to Home.
+ * The old page is in git; its files go in stage 3 (brief 3.5).
+ */
+export default function TemplatesRedirect(): never {
+  redirect("/");
 }

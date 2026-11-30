@@ -1,28 +1,9 @@
-import type { Metadata } from "next";
-import Link from "next/link";
-import { SESSION_TERMS as T, TERMS } from "@orchesh/shared";
-import { requireUser } from "@/lib/session";
-import { newSessionTitle } from "@/lib/sessions";
-import { NewSessionForm } from "./NewSessionForm";
-
-export const metadata: Metadata = { title: T.newTitle };
+import { redirect } from "next/navigation";
 
 /**
- * "new session" (side nav, FX4.5 a). A form, not a GET that creates: the nav link may be prefetched.
- * The name is optional; empty = date and time. Creating lands on the session page.
+ * loop 9.10 (SPEC-2 §2, brief 2.10): no screen links here any more; the page only redirects to Home.
+ * The old page is in git; its files go in stage 3 (brief 3.5).
  */
-export default async function NewSessionPage() {
-  await requireUser();
-  return (
-    <>
-      <nav className="crumb" aria-label="Breadcrumb">
-        <Link className="link readout" href="/">{TERMS.home}</Link> <span className="muted" aria-hidden="true">/</span>{" "}
-        <Link className="link readout" href="/sessions">{T.listTitle}</Link> <span className="muted" aria-hidden="true">/</span>{" "}
-        <span className="readout" aria-current="page">{T.newTitle}</span>
-      </nav>
-      <div className="section-head"><h1>{T.newTitle}</h1></div>
-      <p className="muted">{T.newLead}</p>
-      <NewSessionForm fallback={newSessionTitle()} />
-    </>
-  );
+export default function NewSessionRedirect(): never {
+  redirect("/");
 }
