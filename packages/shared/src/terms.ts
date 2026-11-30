@@ -204,7 +204,7 @@ export const SETTINGS_TERMS = {
   unknownKey: "Unknown key.",
   accountHeading: "account",
   extensionHeading: "browser extension",
-  extensionHelp: "Pair the Orchesh extension so the AI can work in your tab.",
+  extensionHelp: "The Orchesh extension connects by itself while this app is open in the same browser. Nothing to set up.",
   pairLink: "pair the extension",
   securityHeading: "two-step login and account",
 } as const;
@@ -317,7 +317,7 @@ export const EXT_START_TERMS = {
   ok: "Started. The extension picked it up; watch it in your browser tab.",
   // Every other reply: the extension did not take the run, so the chat ends it (Chat.tsx endUnstartedRun).
   none: "Not started: the Orchesh extension did not answer in this browser. Install it or turn it on, then give the order again.",
-  not_paired: "Not started: this browser is not paired. Pair the extension in Settings, then give the order again.",
+  not_paired: "Not started: the extension is not connected yet. Reload this page, then give the order again.",
   busy: "Not started: the extension is busy with another recording. Stop that first.",
   no_hosts: "Not started: no site is allowed yet. Confirm a site rule first.",
   no_tab: "Not started: open the site in a tab the extension may use, then give the order again.",
@@ -446,7 +446,27 @@ export const RUNS_TERMS = {
   yesterday: "yesterday",
 } as const;
 
-/** Agents page (FX8.2, Officers.html). */
+/** Agents page (loop 9.3, vcfo-export/Agents.dc.html): cards, chips, activity line, helpers footer. */
+export const AGENTS_TERMS = {
+  pageTitle: "Agents",
+  lede: `Each ${TERMS.agent} keeps the ${TERMS.subagents} it has learned. Give an order on ${TERMS.home} and ${TERMS.orchestrator} picks one.`,
+  rule: "Agents prepare. You do the rest.",
+  ruleDetail: "No agent logs in, types a captcha, OTP, DSC or EVC, pays or makes the final submit. Those steps are always yours.",
+  subagentCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
+  working: (subagent: string) => `${subagent} running`,
+  waiting: (subagent: string) => `${subagent} waiting on you`,
+  idleSince: (day: string) => `Idle. Last run on ${day}`,
+  idleNever: "Idle. No runs yet",
+  nothingWaiting: "nothing waiting",
+  open: "open",
+  openAria: (agent: string) => `open the ${agent} ${TERMS.agent}`,
+  empty: `No ${TERMS.agents} yet. Give an order and ${TERMS.orchestrator} learns your first ${TERMS.subagent}.`,
+  helpersTitle: `Shared ${TERMS.helpers}`,
+  helpersNote: `Every ${TERMS.agent} uses these. You do not give them orders.`,
+  helpers: { explorer: "explorer", resolver: "resolver", "recipe-tidy": "recipe tidy", router: "router" },
+} as const;
+
+/** Old agents list (FX8.2, Officers.html), now the per-agent subagent list behind /agents/[id]. */
 export const OFFICERS_TERMS = {
   pageTitle: TERMS.agents,
   allOfficers: `all ${TERMS.agents}`,

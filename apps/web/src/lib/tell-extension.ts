@@ -47,17 +47,18 @@ export type ExtStatus =
 /** Plain words for the shell's status line and the start path. */
 export const EXT_LINK_TERMS = {
   connected: "Extension connected.",
-  paired: "Extension connected: this browser was paired by itself.",
+  paired: "Extension connected.",
+  connecting: "Connecting the extension…",
   no_id: "The app has no extension id set (EXTENSION_ORIGIN in .env), so it cannot reach the extension.",
   absent: "Extension not found in this browser: install it (see the README), then reload this page.",
   wrong_id: "The extension did not answer: the app is set to a different extension id. Copy the id from brave://extensions into EXTENSION_ORIGIN and restart the app.",
   old: "The extension is an older build: rebuild it and reload it at brave://extensions.",
-  pairFailed: (why: string) => `Could not pair the extension: ${why}.`,
+  pairFailed: (why: string) => `Could not connect the extension: ${why}.`,
   pairWhy: {
-    bad_code: "the one-time code was refused (expired or used); reload the page to try again",
+    bad_code: "the server refused the connection; it tries again by itself",
     not_allowed: "the server does not accept this extension (EXTENSION_ORIGIN does not match its id)",
     too_old: "the extension is out of date; update or rebuild it",
-    rate_limited: "too many pairing tries; wait a few minutes",
+    rate_limited: "too many tries; it tries again in a few minutes",
     network: "the extension could not reach the app",
   },
 } as const;
@@ -113,11 +114,18 @@ export async function autoPair(extensionId: string): Promise<{ ok: boolean; said
   return r.ok ? { ok: true, said: EXT_LINK_TERMS.paired } : { ok: false, said: EXT_LINK_TERMS.pairFailed(EXT_LINK_TERMS.pairWhy[r.error]) };
 }
 
-/** Status, then pair when the extension answers and is not paired. Words for the status line. */
-export async function ensurePaired(extensionId: string | null): Promise<{ paired: boolean; tried: boolean; said: string }> {
+/**
+ * Status, then pair when the extension answers and is not paired. Words for the status line. `statusOnly` = do not
+ * make a code this time (the shell waits after a failed try).
+ */
+export async function ensurePaired(
+  extensionId: string | null,
+  statusOnly = false,
+): Promise<{ paired: boolean; tried: boolean; said: string }> {
   const st = await extStatus(extensionId);
   if (st.kind !== "ok") return { paired: false, tried: false, said: EXT_LINK_TERMS[st.kind] };
   if (st.paired || !extensionId) return { paired: st.paired, tried: false, said: EXT_LINK_TERMS.connected };
+  if (statusOnly) return { paired: false, tried: false, said: EXT_LINK_TERMS.connecting };
   const p = await autoPair(extensionId);
   return { paired: p.ok, tried: true, said: p.said };
 }

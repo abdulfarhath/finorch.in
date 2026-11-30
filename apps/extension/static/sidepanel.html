@@ -113,22 +113,13 @@
           <div class="section-head"><h2 id="device-h" tabindex="-1">this browser</h2></div>
           <div class="well card">
             <div id="unpaired" hidden>
-              <p class="note">Open the Orchesh app in this browser while signed in: it pairs this browser by itself. If it does not (another browser profile, or the app is set to another extension id), open the pairing page and type the code it shows.</p>
-              <p><button type="button" id="open-pair" class="btn btn--secondary btn--sm">open pairing page</button></p>
-              <form id="pair-form" novalidate>
-                <label for="pair-label">device name</label>
-                <input id="pair-label" class="input" name="label" type="text" required maxlength="60" autocomplete="off" aria-describedby="pair-label-hint" />
-                <p id="pair-label-hint" class="note">Shown in your device list, for example "Office PC".</p>
-                <label for="pair-code">pairing code</label>
-                <input id="pair-code" class="input" name="code" type="text" required maxlength="12" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" aria-describedby="pair-code-hint" />
-                <p id="pair-code-hint" class="note">8 letters or numbers from the pairing page.</p>
-                <button type="submit" class="btn btn--primary btn--sm">pair</button>
-              </form>
+              <p class="note">Connecting… Open the Orchesh app in this browser (signed in) and this browser connects by itself.</p>
+              <p><button type="button" id="open-app" class="btn btn--secondary btn--sm">open app</button></p>
             </div>
             <div id="paired" hidden>
               <p id="paired-as"></p>
-              <p class="note">You are signed out here after 30 minutes without use. Opening the Orchesh app pairs this browser again.</p>
-              <div class="btns"><button type="button" id="unpair" class="btn btn--secondary btn--sm">unpair</button><a id="app-link" class="link small" target="_blank" rel="noopener noreferrer">open app</a></div>
+              <p class="note">Stays connected while the Orchesh app is open in this browser.</p>
+              <div class="btns"><a id="app-link" class="link small" target="_blank" rel="noopener noreferrer">open app</a></div>
             </div>
             <p id="device-status" role="status"></p>
           </div>

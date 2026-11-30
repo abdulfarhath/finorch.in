@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { SETTINGS_TERMS as T } from "@orchesh/shared";
 import { requireUser } from "@/lib/session";
@@ -9,7 +8,7 @@ import { TotpSetup } from "./TotpSetup";
 
 export const metadata: Metadata = { title: "Security" };
 
-// Settings › account tab: extension pairing link, MFA and delete account. Logic is unchanged; only the frame is Hallmark.
+// Settings › account tab: extension note (it connects by itself), MFA and delete account. Logic is unchanged; only the frame is Hallmark.
 export default async function SecurityPage() {
   const user = await requireUser();
   return (
@@ -19,9 +18,6 @@ export default async function SecurityPage() {
         <div className="section-head"><h2 id="ext-heading">{T.extensionHeading}</h2></div>
         <div className="well card">
           <p className="note">{T.extensionHelp}</p>
-          <div className="btns">
-            <Link className="btn btn--secondary btn--sm" href="/settings/devices/pair">{T.pairLink}</Link>
-          </div>
         </div>
       </section>
       <section aria-labelledby="mfa-heading" className="flex flex-col gap-3 rounded-xl border bg-surface p-4">

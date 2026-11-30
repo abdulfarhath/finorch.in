@@ -1,6 +1,6 @@
 "use server";
 /**
- * Pairing code action. The API key and limit actions moved to keys-actions.ts (FX8.4).
+ * One-time pairing code for automatic pairing (never shown to the user). The API key and limit actions moved to keys-actions.ts (FX8.4).
  */
 import { and, eq, extensionPairCodes, isNull } from "@orchesh/db";
 import { auditAs } from "@/lib/audit";
@@ -40,7 +40,7 @@ export async function autoPairCode(): Promise<{ code: string } | { error: string
   const now = Date.now();
   const t = autoTries.get(user.id);
   if (!t || t.resetAt < now) autoTries.set(user.id, { n: 1, resetAt: now + AUTO_WINDOW_MS });
-  else if (++t.n > AUTO_MAX) return { error: "too many pairing tries in a few minutes; wait, or pair in Settings › Devices" };
+  else if (++t.n > AUTO_MAX) return { error: "too many pairing tries in a few minutes; wait a few minutes" };
   const { code } = await createPairCode();
   return { code };
 }

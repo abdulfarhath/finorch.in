@@ -9,8 +9,8 @@ export const metadata: Metadata = { title: T.pageTitle };
 const STEP_HREF: Record<WelcomeStep["key"], string> = {
   mfa: "/settings/security",
   key: "/settings",
-  // shortcut: install links to the existing pairing page — upgrade: point at the extension install page when FX8.4 / FX2.1 settle where pairing lives
-  extension: "/settings/devices/pair",
+  // The extension connects by itself (no pairing page); the step links to the account tab that says so.
+  extension: "/settings/security",
 };
 
 const STATE_CLASS = { done: "readout live", next: "readout wait", todo: "readout" } as const;

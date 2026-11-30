@@ -1,17 +1,16 @@
 // Side panel in the Hallmark look (F-07; fix-kit/design/screens/Ext*.html). Run area: soldier avatar, mode and
 // progress (ExtTraining / ExtReplay), "your turn" (ExtYourTurn), "i am stuck" (ExtStuck), "you have control" (take
-// over); controls pause / take over / stop in the footer. Also: pairing (B5.2), allowed sites, evidence screenshot
+// over); controls pause / take over / stop in the footer. Also: connection state (automatic, D-96), allowed sites, evidence screenshot
 // state (B5.6), the Prepare + check field sheet (B5.7) and the demo / Teach recording (B5.8).
 // Reads state from chrome.storage.session (never the token, never a value); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
-import { APP_ORIGIN, PAIR_PAGE, RULES_PAGE, SITE_ACCESS_ALL } from "./config.ts";
+import { APP_ORIGIN, RULES_PAGE, SITE_ACCESS_ALL } from "./config.ts";
 import { type AvatarState, type FieldState, type HandoverKind, TERMS, boxKey, slashFocuses, zFieldState, zHandoverKind } from "@orchesh/shared";
-import { type Session, browserLabel, getSession } from "./device.ts";
+import { type Session, getSession } from "./device.ts";
 import { buildDispatch } from "./dispatch-ui.ts";
 import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
 import {
-  PAIR_CODE,
   PREPARE_CHECK,
   type PanelMessage,
   type PanelReply,
@@ -36,9 +35,6 @@ const deviceStatus = byId<HTMLParagraphElement>("device-status");
 const unpaired = byId<HTMLDivElement>("unpaired");
 const paired = byId<HTMLDivElement>("paired");
 const pairedAs = byId<HTMLParagraphElement>("paired-as");
-const form = byId<HTMLFormElement>("pair-form");
-const labelInput = byId<HTMLInputElement>("pair-label");
-const codeInput = byId<HTMLInputElement>("pair-code");
 const conn = byId<HTMLSpanElement>("conn");
 const live = byId<HTMLParagraphElement>("live");
 const noRun = byId<HTMLElement>("no-run");
@@ -88,7 +84,6 @@ const teachCount = byId<HTMLParagraphElement>("teach-count");
 const teachStop = byId<HTMLButtonElement>("teach-stop");
 const teachLive = byId<HTMLParagraphElement>("teach-live");
 byId<HTMLAnchorElement>("app-link").href = APP_ORIGIN;
-labelInput.value = browserLabel(); // same default as automatic pairing (D-96); the user may change it
 
 // D-96 site access `all`: the browser granted https sites at install, so there is no Allow click. The card is a
 // read-only list of the sites the server allows (from the user's site rules), with a link to change them there.
@@ -158,7 +153,7 @@ async function row(host: string): Promise<HTMLLIElement> {
 async function render(announce = true): Promise<void> {
   if (!(await getSession()).device) {
     list.replaceChildren();
-    say("dim", "Pair this browser to see allowed sites.");
+    say("dim", "Open the Orchesh app in this browser to connect.");
     return;
   }
   if (announce) say("dim", "Loading allowed sites…");
@@ -176,7 +171,7 @@ async function render(announce = true): Promise<void> {
 function renderDevice(s: Session): void {
   unpaired.hidden = s.device !== undefined;
   paired.hidden = s.device === undefined;
-  if (s.device) pairedAs.replaceChildren(badge("ok", `paired as ${s.device.label}`));
+  if (s.device) pairedAs.replaceChildren(badge("ok", `connected as ${s.device.label}`));
 }
 
 // ── run area ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -249,7 +244,7 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
   const screen = screenOf(s, g, v);
   const view = v?.runId === s.runId ? v : undefined;
   // connection readout in the header
-  if (!s.device) conn.replaceChildren(badge("dim", "not paired"));
+  if (!s.device) conn.replaceChildren(badge("dim", "not connected"));
   else if (!s.runId) conn.replaceChildren(badge("dim", "ready"));
   else if (s.conn === "open") conn.replaceChildren(badge("ok", "connected"));
   else if (s.conn === "retrying") conn.replaceChildren(badge("needs", "reconnecting"));
@@ -600,51 +595,17 @@ teachStop.addEventListener("click", () => {
   });
 });
 
-// ── pairing ────────────────────────────────────────────────────────────────────────────────────────────────
-const PAIR_ERROR: Record<Exclude<PanelReply, { ok: true }>["error"], string> = {
-  bad_code: "That code did not work. A code works once and expires; get a new one from the pairing page.",
-  not_allowed: "Orchesh does not accept this extension. Ask your admin to set this extension ID on the server (EXTENSION_ORIGIN).",
-  too_old: "This Orchesh extension is out of date. Update it, then pair again.",
-  rate_limited: "Too many tries. Wait a minute, then try again.",
-  network: "Could not reach Orchesh. Check your connection and try again.",
-  not_seen: "Could not pair. Try again.",
-};
-
-byId<HTMLButtonElement>("open-pair").addEventListener("click", () => void chrome.tabs.create({ url: PAIR_PAGE }));
-
-form.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const label = labelInput.value.trim();
-  const code = codeInput.value.toUpperCase().replace(/[\s-]/g, "");
-  labelInput.setAttribute("aria-invalid", String(label === ""));
-  codeInput.setAttribute("aria-invalid", String(!PAIR_CODE.test(code)));
-  if (label === "") {
-    say("error", "Type a device name.", deviceStatus);
-    return labelInput.focus();
-  }
-  if (!PAIR_CODE.test(code)) {
-    say("error", "Type the 8-character code from the pairing page.", deviceStatus);
-    return codeInput.focus();
-  }
-  const submit = form.querySelector("button")!;
-  submit.disabled = true;
-  say("dim", "Pairing…", deviceStatus);
-  void ask({ t: "pair", code, label }).then((reply) => {
-    submit.disabled = false;
-    if (reply.ok) {
-      codeInput.value = "";
-      say("ok", "Paired.", deviceStatus);
-      deviceHeading.focus();
-      return;
-    }
-    codeInput.setAttribute("aria-invalid", "true");
-    say("error", PAIR_ERROR[reply.error], deviceStatus);
-    codeInput.focus();
+// ── connection ─────────────────────────────────────────────────────────────────────────────────────────────
+// No manual pairing: the open app tab connects this browser by itself (D-96, ExtensionLink). The button brings an
+// open app tab to the front (it checks again when shown) or opens a new one.
+byId<HTMLButtonElement>("open-app").addEventListener("click", () => {
+  void chrome.tabs.query({ url: `${APP_ORIGIN}/*` }).then((tabs) => {
+    const t = tabs[0];
+    if (t?.id !== undefined) {
+      void chrome.tabs.update(t.id, { active: true });
+      if (t.windowId !== undefined) void chrome.windows.update(t.windowId, { focused: true });
+    } else void chrome.tabs.create({ url: APP_ORIGIN });
   });
-});
-
-byId<HTMLButtonElement>("unpair").addEventListener("click", () => {
-  void ask({ t: "unpair" }).then(() => deviceHeading.focus());
 });
 
 // User activity keeps the device signed in (T6). Throttled: one message a minute at most.
@@ -658,7 +619,7 @@ document.addEventListener("pointerdown", activity);
 document.addEventListener("keydown", activity);
 
 // Composer keys (SPEC-2 §3.4 c, D-129): the panel has no order box (orders are given in the app), so "/" focuses
-// the first visible text box (the pairing form) and Esc leaves a text box. Enter already sends the form.
+// the first visible text box and Esc leaves a text box.
 document.addEventListener("keydown", (e) => {
   const at = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   if (slashFocuses(e, at)) {
@@ -680,8 +641,8 @@ async function renderAll(changes?: Record<string, chrome.storage.StorageChange>)
   if (changes?.[SHEET_STATE_KEY]) void getSheetState().then(renderTicks);
   if (!changes) return void render();
   if (!changes.device) return;
-  if (!s.device && changes.device.oldValue !== undefined) say("dim", "Not paired. Orchesh cannot run in this browser until you pair it again.", deviceStatus);
-  else if (s.device) deviceStatus.replaceChildren(); // paired again (automatic pairing): drop the old "not paired" line
+  if (!s.device && changes.device.oldValue !== undefined) say("dim", "Not connected. Open the Orchesh app in this browser and it connects again by itself.", deviceStatus);
+  else if (s.device) deviceStatus.replaceChildren(); // connected again by the app: drop the old "not connected" line
   void render();
 }
 
