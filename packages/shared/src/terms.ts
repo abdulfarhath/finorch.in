@@ -163,9 +163,9 @@ export const USAGE_TERMS = {
 /** Settings (SettingsKeys.html): tabs, API keys, the one monthly limit. */
 export const SETTINGS_TERMS = {
   pageTitle: "settings",
-  tabsLabel: "settings sections",
-  tabs: { keys: "api keys", rules: "allowed sites", account: "account" },
-  keysHeading: "api keys",
+  /** loop 9.8: the one Settings page's sections (brief 2.7 + theme). */
+  sections: { key: "api key", sites: "sites I allow", browser: "this browser", theme: "theme", signOut: "sign out" },
+  signOutHelp: "Sign out of Orchesh in this browser.",
   addKey: "add key",
   cols: { label: "label", provider: "provider", key: "key", status: "status", action: "action" },
   status: { active: "active", spare: "spare", invalid: "not accepted" },
@@ -202,11 +202,12 @@ export const SETTINGS_TERMS = {
   addRejected: "Anthropic did not accept this key. It was not saved.",
   tooMany: "You already have a main key and a spare key. Remove one first.",
   unknownKey: "Unknown key.",
-  accountHeading: "account",
-  extensionHeading: "browser extension",
   extensionHelp: "The Orchesh extension connects by itself while this app is open in the same browser. Nothing to set up.",
-  pairLink: "pair the extension",
-  securityHeading: "two-step login and account",
+  mfaHeading: "two-step login (authenticator app)",
+  mfaOn: "on",
+  mfaOff: "off",
+  mfaOnHelp: "Each login asks for a code from your authenticator app.",
+  deleteHeading: "delete my account",
 } as const;
 
 /** Settings › site rules (SettingsRules.html). Verdict words: allow, human ("you do it"), stop. */

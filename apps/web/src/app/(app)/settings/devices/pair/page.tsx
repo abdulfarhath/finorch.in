@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
+import { settingsHref } from "../../sections";
 
-/** The manual pairing page is gone: the extension connects by itself while the app is open (ExtensionLink). */
-export default function PairPage() {
-  redirect("/settings/security");
+/** The manual pairing page is gone: the extension connects by itself (ExtensionLink). Old links land on "This browser". */
+export default function PairPage(): never {
+  redirect(settingsHref("browser"));
 }

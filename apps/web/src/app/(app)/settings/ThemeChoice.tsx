@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { SETTINGS_TERMS } from "@orchesh/shared";
 import { applyTheme, readTheme, THEME_LABELS, THEMES, type Theme, type ThemeStore } from "@/lib/theme";
 
 /** localStorage, or null when even reading the property throws (blocked storage). */
@@ -25,8 +26,8 @@ export function ThemeChoice() {
   }
 
   return (
-    <section className="panel" aria-labelledby="theme-h">
-      <div className="section-head"><h2 id="theme-h">Look</h2></div>
+    <section className="panel" id="theme" aria-labelledby="theme-h">
+      <div className="section-head"><h2 id="theme-h">{SETTINGS_TERMS.sections.theme}</h2></div>
       <div className="well card">
         <div className="seg" role="group" aria-labelledby="theme-h">
           {THEMES.map((t) => (

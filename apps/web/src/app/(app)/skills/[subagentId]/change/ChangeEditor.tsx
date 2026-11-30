@@ -63,7 +63,7 @@ function PreviewView({ p }: { p: Preview }) {
                   <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-amber" />
                   <span>
                     New domain <span className="font-mono">{d}</span> needs a legality check before a run goes there.{" "}
-                    <Link href="/settings/rules" className="text-purple-light underline underline-offset-2">Check site rules</Link>
+                    <Link href="/settings#sites" className="text-purple-light underline underline-offset-2">Check site rules</Link>
                   </span>
                 </p>
               ))}

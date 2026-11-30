@@ -15,6 +15,7 @@ import { DispatchDiagram } from "@/components/DispatchDiagram";
 import { OrderBox, type OrderBoxHandle, type OrderOfficer } from "@/components/deck/OrderBox";
 import type { Suggestion } from "@/lib/home-suggestions";
 import type { SavedSubagentRow } from "@/lib/saved-subagents";
+import { settingsHref } from "../settings/sections";
 import { RunSoldierButton } from "../skills/[subagentId]/RunSoldierButton";
 import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
@@ -46,8 +47,8 @@ function hrefOf(a: TemplateAction): string | null {
     case "open_run": return `/runs/${a.runId}`;
     case "edit_steps": return `/runs/${a.runId}`;
     case "open_review": return `/runs/${a.runId}`;
-    case "open_settings": return a.page === "keys" ? "/settings" : `/settings/${a.page}`;
-    case "check_site": return `/settings/rules?domain=${encodeURIComponent(a.domain)}`;
+    case "open_settings": return settingsHref(a.page === "keys" ? "api-key" : "sites");
+    case "check_site": return settingsHref("sites", a.domain);
     case "teach": return a.agentId ? `/teach?agent=${a.agentId}` : "/teach";
     case "file_open":
     case "file_download": return `/files?file=${encodeURIComponent(a.fileId)}`;

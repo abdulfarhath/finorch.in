@@ -235,7 +235,7 @@ export default async function SoldierPage({
                           {mine.length ? mine.map((r) => `${r.action === "*" ? "all" : r.action.replace(/_/g, " ")}: ${r.verdict}`).join(", ") : T.noRule}
                         </span>
                       </div>
-                      <Link className="btn btn--secondary btn--sm" href="/settings/rules">{T.rules}</Link>
+                      <Link className="btn btn--secondary btn--sm" href="/settings#sites">{T.rules}</Link>
                     </li>
                   );
                 })}

@@ -7,10 +7,10 @@ import { loadWelcome, type WelcomeStep } from "@/lib/shell-data";
 export const metadata: Metadata = { title: T.pageTitle };
 
 const STEP_HREF: Record<WelcomeStep["key"], string> = {
-  mfa: "/settings/security",
-  key: "/settings",
-  // The extension connects by itself (no pairing page); the step links to the account tab that says so.
-  extension: "/settings/security",
+  mfa: "/settings#sign-out",
+  key: "/settings#api-key",
+  // The extension connects by itself (no pairing page); the step links to the "This browser" section that says so.
+  extension: "/settings#browser",
 };
 
 const STATE_CLASS = { done: "readout live", next: "readout wait", todo: "readout" } as const;

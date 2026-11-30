@@ -49,9 +49,9 @@ export function KeysPanel({ keys }: { keys: KeyRow[] }) {
   }
 
   return (
-    <section className="panel" aria-labelledby="keys-h">
+    <section className="panel" id="api-key" aria-labelledby="keys-h">
       <div className="section-head">
-        <h2 id="keys-h">{T.keysHeading}</h2>
+        <h2 id="keys-h">{T.sections.key}</h2>
         {!full && !adding && (
           <button type="button" className="btn btn--secondary btn--sm" onClick={() => setAdding(true)}>{T.addKey}</button>
         )}

@@ -19,7 +19,7 @@ const zConfirm = z.strictObject({ ruleId: z.uuid(), verdict: zRuleVerdict });
 const zId = z.uuid();
 
 const refresh = () => {
-  revalidatePath("/settings/rules");
+  revalidatePath("/settings");
   revalidatePath("/", "layout"); // the right panel lists waiting proposals
 };
 

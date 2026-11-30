@@ -47,6 +47,7 @@ import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkil
 import { guessStartUrl, soldierStartUrl, trainingStartUrl } from "@/lib/start-url";
 import type { ExtStart } from "@/lib/tell-extension";
 import { heldStart, holdStart, sameStartAgain, takeHeldStart } from "@/lib/held-start";
+import { settingsHref } from "../settings/sections";
 
 /**
  * `checking`: hosts whose terms check the page now starts with POST /api/site-check (A-88).
@@ -562,8 +563,8 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       case "open_run": return { redirect: `/runs/${a.runId}` };
       case "open_review": return { redirect: `/runs/${a.runId}` };
       case "open_evidence": return { redirect: `/api/evidence/${a.evidenceId}` };
-      case "open_settings": return { redirect: a.page === "keys" ? "/settings" : `/settings/${a.page}` };
-      case "check_site": return { redirect: `/settings/rules?domain=${encodeURIComponent(a.domain)}` };
+      case "open_settings": return { redirect: settingsHref(a.page === "keys" ? "api-key" : "sites") };
+      case "check_site": return { redirect: settingsHref("sites", a.domain) };
       case "teach": return { redirect: a.agentId ? `/teach?agent=${a.agentId}` : "/teach" };
       case "edit_steps": return { redirect: `/runs/${a.runId}` };
       case "file_open":

@@ -19,4 +19,4 @@ export const IDLE_MS = 30 * 60_000;
 export const SITE_ACCESS_ALL: boolean = __SITE_ACCESS__ === "all";
 
 /** App page of the user's site rules (the allow-list's source). */
-export const RULES_PAGE = `${APP_ORIGIN}/settings/rules`;
+export const RULES_PAGE = `${APP_ORIGIN}/settings#sites`;
