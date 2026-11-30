@@ -14,7 +14,7 @@ import type * as S from "@/components/templates/schemas";
 import { showCard } from "./cards/show-card";
 import type { CardBy } from "./orchestrator-chat";
 import { agentsVar, clip } from "./orchestrator-keywords";
-import { aiPick, keywordPick, teachCard, type RouteCatalog, type RoutePick } from "./route-pick";
+import { aiPick, keywordPick, type RouteCatalog, type RoutePick } from "./route-pick";
 
 // ── Catalog (DB, under RLS) ────────────────────────────────────────────────
 
@@ -40,8 +40,6 @@ async function loadCatalog(tx: Tx, agentId?: string | null): Promise<RouteCatalo
 
 const card = <D>(t: TemplateCardValue["t"], data: D): TemplateCardValue => ({ t, v: 1, data });
 
-export { teachCard };
-
 export const errorCard = (code: S.ErrorData["code"], message: string, opts: { runId?: string; canRetry?: boolean } = {}) =>
   card<S.ErrorData>("error", { code, message: clip(message, 200), ...(opts.runId ? { runId: opts.runId } : {}), canRetry: opts.canRetry ?? false });
 
@@ -65,7 +63,7 @@ export function aiErrorCard(code: AiErrorCode): TemplateCardValue {
 
 // ── Route ──────────────────────────────────────────────────────────────────
 
-/** loop 9.4: a saved subagent to run now (`run`), or one reply card; never an agent choice card. */
+/** loop 9.4/9.5: a saved subagent to run now (`run`), a learning start (`learn`), or one reply card; never an agent choice or teach card. */
 export type Routed = RoutePick & { by: CardBy; tok: number };
 
 /** Tokens the route call just spent (ai_usage rows of this session since `since`). */

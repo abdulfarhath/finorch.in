@@ -8,7 +8,8 @@
  *   "order …" / "new order …" escapes). Every other message: PII scan first (a message that looks like PII is not
  *   stored and not routed), then the router.
  * - `runAction`: the one server side of every template button (zod union = v2.1 zChatAction ∪ zTemplateAction).
- * - `uploadGuide`: "upload a guide" on the teach card: stores the guide with the session, then starts training.
+ * - `uploadGuide`: "upload a guide" on an old teach card (none is posted since loop 9.5): stores the guide with the
+ *   session, then starts training.
  */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -92,7 +93,7 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
     if (e instanceof SessionError || e instanceof SessionActionError) return { error: e.message };
     throw e;
   }
-  if (out.site) return paths({ chatId: out.chatId, ...out.site });
+  if (out.site) return paths({ chatId: out.chatId, ...out.site, ...(out.dispatch ? { dispatch: out.dispatch } : {}) });
   const a = out.answer;
   if (a) {
     // After commit, like the card's "save and continue": close a replay MISSING_DATA hold; a training ASK goes on.
@@ -110,7 +111,7 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
 
 /** loop 7.2: the dispatch event of the router's pick (agents, the picked agent's subagents; ids and names only). */
 async function dispatchFor(tx: Tx, pick: Parameters<typeof dispatchPick>[0]): Promise<DispatchInput | undefined> {
-  if ("t" in pick && pick.t !== "teach") return undefined;
+  if ("t" in pick) return undefined;
   const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents);
   return dispatchPick(pick, await agentPalettes(tx), subs) ?? undefined;
 }
@@ -154,10 +155,15 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
     const linked = extractHosts(text);
     const fromSkill = ("run" in reply ? await savedSkillHosts(tx, reply.run.subagentId) : []).filter((h) => !linked.includes(h));
     const hosts = [...linked.map((host) => ({ host, linked: true })), ...fromSkill.map((host) => ({ host, linked: false }))].slice(0, MAX_HOSTS);
-    // A1: a teach card (no soldier yet) shows the new site itself; the ONE rule card comes after "start training".
-    const ask = !("card" in reply && reply.card.t === "teach");
+    // loop 9.5 (D-136): no saved subagent = learning starts now, no teach card. startTraining checks the site first
+    // (a new site gets its ONE rule card and the start is held until allow), so no rule card is asked for here.
+    const ask = !("learn" in reply);
     const checking = await siteCards(tx, user.id, hosts, chatId, { ask });
-    const dispatch = await dispatchFor(tx, "run" in reply ? reply.run : reply.card);
+    const dispatch = await dispatchFor(tx, "run" in reply ? reply.run : "learn" in reply ? reply : reply.card);
+    if ("learn" in reply) {
+      const r = await startTraining(tx, user, chatId, { ...reply.learn, taskText: reply.learn.taskText || text });
+      return { chatId, checking: [] as string[], dispatch, site: { ...r, checking: [...checking, ...(r.checking ?? [])] } };
+    }
     if (!("run" in reply)) return { chatId, checking, dispatch };
     // loop 9.4: a saved subagent that fits runs at once (no agent choice card), unless one of its sites still waits
     // for the user's allow (the rule card above): then the user runs it from the saved list after allowing.
@@ -419,7 +425,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
     if (isGovHost(host)) {
       // R11: no AI typing on a government portal while the switch is off. "i will show you" (the user types) is fine.
       if (!demo && modeForHosts([host], zRunMode.enum.training) !== zRunMode.enum.training) {
-        const msg = `${host} is a government portal and government automation is off (R11): training cannot type there. Use “i will show you” instead.`;
+        const msg = `${host} is a government portal and government automation is off (R11): training cannot type there. Do this order yourself on ${host}.`;
         await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
         return { error: msg };
       }

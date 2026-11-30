@@ -22,7 +22,7 @@ const cat: RouteCatalog = {
 };
 
 const removed = new Set<string>(REMOVED_KINDS);
-const kindOf = (p: RoutePick | null) => (p && "card" in p ? p.card.t : p ? "run" : "none");
+const kindOf = (p: RoutePick | null) => (!p ? "none" : "card" in p ? p.card.t : "learn" in p ? "learn" : "run");
 
 test("keyword route: a signed subagent runs, an unsigned one learns, never a removed kind", () => {
   const orders = [
@@ -32,7 +32,7 @@ test("keyword route: a signed subagent runs, an unsigned one learns, never a rem
   for (const o of orders) assert.ok(!removed.has(kindOf(keywordPick(cat, o))), `order "${o}" gave ${kindOf(keywordPick(cat, o))}`);
   const lut = keywordPick(cat, "file lut for this year");
   assert.deepEqual(lut, { run: { subagentId: S1, agentId: A1 } });
-  assert.equal(kindOf(keywordPick(cat, "company registration for abc traders")), "teach");
+  assert.equal(kindOf(keywordPick(cat, "company registration for abc traders")), "learn");
 });
 
 test("AI route: each removed kind the model may still pick becomes a run or a learning start", () => {
@@ -45,7 +45,18 @@ test("AI route: each removed kind the model may still pick becomes a run or a le
   ] as const;
   const out = ai.map((c) => aiPick(cat, c, "order", null));
   for (const p of out) assert.ok(!removed.has(kindOf(p)), `gave ${kindOf(p)}`);
-  assert.deepEqual(out.map(kindOf), ["run", "teach", "run", "teach", "teach"]);
+  assert.deepEqual(out.map(kindOf), ["run", "learn", "run", "learn", "learn"]);
   assert.deepEqual(out[2], { run: { subagentId: S3, agentId: A1 } });
   assert.equal(kindOf(aiPick(cat, { t: "text", v: 1, data: { markdown: "hi" } }, "order")), "text");
+});
+
+test("loop 9.5: an order with no saved subagent is a learning start, never a teach card", () => {
+  const orders = ["company registration for abc traders", "gst registration", "lut gst return"];
+  for (const o of orders) assert.notEqual(kindOf(keywordPick(cat, o)), "teach", o);
+  assert.deepEqual(keywordPick(cat, "company registration for abc traders"),
+    { learn: { taskText: "company registration for abc traders", agentId: A1 } });
+  const t = aiPick(cat, { t: "teach", v: 1, data: { taskText: "pay pf", agentId: A1, startUrl: "https://example.com/" } }, "order");
+  assert.deepEqual(t, { learn: { taskText: "pay pf", agentId: A1, startUrl: "https://example.com/" } });
+  const unknownAgent = aiPick(cat, { t: "teach", v: 1, data: { taskText: "pay pf", agentId: S1 } }, "order");
+  assert.deepEqual(unknownAgent, { learn: { taskText: "pay pf" } });
 });

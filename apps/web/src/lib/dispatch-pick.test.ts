@@ -40,8 +40,8 @@ test("the pick event built for a subagent the router runs carries ids and names 
   assert.ok(!json.includes("ABCDE1234F") && !json.includes("file LUT"), "no order text in the event");
 });
 
-test("a teach card for a known agent picks the dashed new circle", () => {
-  const ev = dispatchPick({ t: "teach", v: 1, data: { taskText: ORDER, agentId: A1 } }, agents, subagents);
+test("a learning start for a known agent picks the dashed new circle", () => {
+  const ev = dispatchPick({ learn: { taskText: ORDER, agentId: A1 } }, agents, subagents);
   assert.equal(ev?.subagentId, "new");
   assert.equal(ev?.agentId, A1);
   assert.deepEqual(keysOf(ev).filter((k) => !ALLOWED.has(k)), []);

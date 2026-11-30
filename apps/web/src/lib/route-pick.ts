@@ -1,12 +1,11 @@
 /**
  * loop 9.4 (SPEC-2 §2): what the router does with an order, without agent choice in the chat. A saved subagent
  * (approved + signed skill) that fits runs at once; one that fits but is not saved yet, or none, is a learning start
- * (`teach` card until loop 9.5); any other card the AI picks passes. The cards `agent_suggest`, `agent_create` and
+ * (`learn`, loop 9.5: no `teach` card, D-136); any other card the AI picks passes. The cards `agent_suggest`, `agent_create` and
  * `subagent_pick` are never emitted: several fitting subagents = the best keyword match runs (D-135).
  * Pure (no DB, no `@/` value imports) so root `tsx --test` runs it.
  */
 import type { TemplateCardValue } from "@/components/templates/parse";
-import type * as S from "@/components/templates/schemas";
 import { clip, keywordCandidates, keywordRoute, type KeywordCatalog } from "./orchestrator-keywords";
 
 /** Card kinds the router never emits (SPEC-2 §2 "Agent choice in chat"). */
@@ -17,12 +16,14 @@ export interface RouteCatalog extends KeywordCatalog {
   versions: Map<string, number>;
 }
 
-/** Run this saved subagent now, or post this card. */
-export type RoutePick = { run: { subagentId: string; agentId: string } } | { card: TemplateCardValue };
+/** A learning start for an order no saved subagent does (loop 9.5): the chat starts training after the site check. */
+export type LearnStart = { taskText: string; agentId?: string; startUrl?: string };
 
-export const teachCard = (taskText: string, agentId?: string | null, startUrl?: string): TemplateCardValue => ({
-  t: "teach", v: 1,
-  data: { taskText: clip(taskText, 200), ...(agentId ? { agentId } : {}), ...(startUrl ? { startUrl } : {}) } satisfies S.TeachData,
+/** Run this saved subagent now, start learning, or post this card. */
+export type RoutePick = { run: { subagentId: string; agentId: string } } | { learn: LearnStart } | { card: TemplateCardValue };
+
+export const learnStart = (taskText: string, agentId?: string | null, startUrl?: string): RoutePick => ({
+  learn: { taskText: clip(taskText, 200), ...(agentId ? { agentId } : {}), ...(startUrl ? { startUrl } : {}) },
 });
 
 const runnable = (cat: RouteCatalog, id: string) => cat.subagents.some((s) => s.id === id) && cat.versions.has(id);
@@ -36,7 +37,7 @@ export function keywordPick(cat: RouteCatalog, message: string): RoutePick | nul
   const ready = keywordRoute({ agents: cat.agents, subagents: cat.subagents.filter((s) => runnable(cat, s.id)) }, message);
   if (ready) return runOf(cat, ready.s.id);
   const hit = keywordRoute(cat, message);
-  if (hit) return runnable(cat, hit.s.id) ? runOf(cat, hit.s.id) : { card: teachCard(message, hit.s.agentId) };
+  if (hit) return runnable(cat, hit.s.id) ? runOf(cat, hit.s.id) : learnStart(message, hit.s.agentId);
   // Several saved ones fit (the old pick list): the best match, first in the list, runs.
   const many = keywordCandidates(cat, message).filter((x) => runnable(cat, x.s.id));
   return many.length >= 2 ? runOf(cat, many[0]!.s.id) : null;
@@ -51,13 +52,13 @@ export function aiPick(cat: RouteCatalog, c: { t: string; v: number; data: unkno
   const d = (c.data ?? {}) as { taskText?: string; agentId?: string; subagentId?: string; startUrl?: string; options?: { subagentId: string }[] };
   const task = d.taskText || order;
   if (c.t === "agent_suggest") {
-    return d.subagentId && runnable(cat, d.subagentId) ? runOf(cat, d.subagentId) : { card: teachCard(task, known(d.agentId) ?? agentId) };
+    return d.subagentId && runnable(cat, d.subagentId) ? runOf(cat, d.subagentId) : learnStart(task, known(d.agentId) ?? agentId);
   }
   if (c.t === "subagent_pick") {
     const ok = (d.options ?? []).find((o) => runnable(cat, o.subagentId));
-    return ok ? runOf(cat, ok.subagentId) : { card: teachCard(task, agentId) };
+    return ok ? runOf(cat, ok.subagentId) : learnStart(task, agentId);
   }
-  if (c.t === "agent_create") return { card: teachCard(task, agentId) };
-  if (c.t === "teach") return { card: teachCard(task, known(d.agentId) ?? agentId, d.startUrl) };
+  if (c.t === "agent_create") return learnStart(task, agentId);
+  if (c.t === "teach") return learnStart(task, known(d.agentId) ?? agentId, d.startUrl);
   return { card: c as TemplateCardValue };
 }
