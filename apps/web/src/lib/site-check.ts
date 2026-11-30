@@ -58,10 +58,8 @@ export function extractHosts(message: string): string[] {
   return [...out];
 }
 
-/** Recipe domains of the soldier's latest signed skill on an agent_suggest card (same verified read as applyRunMode). */
-export async function suggestedSkillHosts(tx: Tx, card: TemplateCardValue): Promise<string[]> {
-  if (card.t !== "agent_suggest") return [];
-  const { subagentId } = card.data as { subagentId: string };
+/** Recipe domains of the subagent's latest signed skill, for the run the router starts (same verified read as applyRunMode). */
+export async function savedSkillHosts(tx: Tx, subagentId: string): Promise<string[]> {
   try {
     return await tx.transaction(async (sp) => {
       const [s] = await sp.select({ id: skills.id }).from(skills)

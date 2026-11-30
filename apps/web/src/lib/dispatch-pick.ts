@@ -12,17 +12,19 @@ type Card = { t: string; v?: number; data: unknown };
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
-/** The pick of a reply card: a suggested subagent, or "new" for a teach card. null when the card picks no one. */
-export function dispatchPick(card: Card, agents: readonly AgentRow[], subagents: readonly SubagentRow[]): DispatchInput | null {
-  const d = (card.data ?? {}) as Record<string, unknown>;
+/**
+ * The router's pick: a saved subagent it runs (loop 9.4), or "new" for a teach card. null when nothing is picked.
+ */
+export function dispatchPick(pick: Card | { subagentId: string }, agents: readonly AgentRow[], subagents: readonly SubagentRow[]): DispatchInput | null {
   let agentId: string | undefined;
   let subagentId: string;
-  if (card.t === "agent_suggest") {
-    const s = subagents.find((x) => x.id === str(d.subagentId));
+  if (!("t" in pick)) {
+    const s = subagents.find((x) => x.id === pick.subagentId);
     if (!s) return null;
     agentId = s.agentId;
     subagentId = s.id;
-  } else if (card.t === "teach") {
+  } else if (pick.t === "teach") {
+    const d = (pick.data ?? {}) as Record<string, unknown>;
     agentId = str(d.agentId);
     subagentId = "new";
   } else return null;

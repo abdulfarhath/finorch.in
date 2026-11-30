@@ -29,9 +29,8 @@ function keysOf(x: unknown, out: string[] = []): string[] {
   return out;
 }
 
-test("the pick event built for a suggested subagent carries ids and names only", () => {
-  const card = { t: "agent_suggest", v: 1, data: { agentId: A1, subagentId: S1, taskText: ORDER, confidence: 0.9 } };
-  const ev = dispatchPick(card, agents, subagents);
+test("the pick event built for a subagent the router runs carries ids and names only", () => {
+  const ev = dispatchPick({ subagentId: S1, agentId: A1, taskText: ORDER } as { subagentId: string }, agents, subagents);
   assert.ok(ev);
   assert.equal(ev.agentId, A1);
   assert.equal(ev.subagentId, S1);
@@ -48,12 +47,11 @@ test("a teach card for a known agent picks the dashed new circle", () => {
   assert.deepEqual(keysOf(ev).filter((k) => !ALLOWED.has(k)), []);
 });
 
-test("a card with no single pick (several options, an error) posts no event", () => {
-  assert.equal(dispatchPick({ t: "subagent_pick", v: 1, data: { taskText: ORDER, options: [] } }, agents, subagents), null);
+test("a card that picks no one (an error, a text) posts no event", () => {
   assert.equal(dispatchPick({ t: "error", v: 1, data: { code: "UNKNOWN", message: "x" } }, agents, subagents), null);
+  assert.equal(dispatchPick({ t: "text", v: 1, data: { markdown: ORDER } }, agents, subagents), null);
 });
 
 test("an id not in the catalog posts no event", () => {
-  const card = { t: "agent_suggest", v: 1, data: { agentId: A2, subagentId: "55555555-5555-4555-8555-555555555555", taskText: "x" } };
-  assert.equal(dispatchPick(card, agents, subagents), null);
+  assert.equal(dispatchPick({ subagentId: "55555555-5555-4555-8555-555555555555" }, agents, subagents), null);
 });

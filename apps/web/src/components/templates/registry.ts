@@ -1,7 +1,7 @@
 import { createElement, type ComponentType, type ReactElement } from "react";
 import type { OnTemplateAction } from "./actions";
 import { CATALOG, type CatalogEntry } from "./catalog";
-import { AgentCreate, AgentSuggest, SaveSubagent, SubagentPick, Teach } from "./renderers/orchestrator";
+import { OldChoice, SaveSubagent, Teach } from "./renderers/orchestrator";
 import { ErrorTemplate, FieldReview, MissingData, Result, RuleConfirm, RunProgress, YourTurn } from "./renderers/run";
 import { Chart, Compare, FileCardTemplate, Table, Text } from "./renderers/data";
 import type { Template } from "./shared-shim";
@@ -28,9 +28,10 @@ const C = CATALOG;
 
 /** Template id → { latest, versions: v → { v, ai, data, producers, Renderer, render } }. */
 export const REGISTRY: Record<Template, { latest: number; versions: Record<number, TemplateEntry> }> = {
-  agent_suggest: { latest: 1, versions: { 1: bind(1, C.agent_suggest.versions[1], AgentSuggest) } },
-  agent_create: { latest: 1, versions: { 1: bind(1, C.agent_create.versions[1], AgentCreate) } },
-  subagent_pick: { latest: 1, versions: { 1: bind(1, C.subagent_pick.versions[1], SubagentPick) } },
+  // loop 9.4: no agent choice in the chat; old messages of these kinds show their order as text.
+  agent_suggest: { latest: 1, versions: { 1: bind(1, C.agent_suggest.versions[1], OldChoice) } },
+  agent_create: { latest: 1, versions: { 1: bind(1, C.agent_create.versions[1], OldChoice) } },
+  subagent_pick: { latest: 1, versions: { 1: bind(1, C.subagent_pick.versions[1], OldChoice) } },
   teach: { latest: 1, versions: { 1: bind(1, C.teach.versions[1], Teach) } },
   run_progress: { latest: 1, versions: { 1: bind(1, C.run_progress.versions[1], RunProgress) } },
   your_turn: { latest: 1, versions: { 1: bind(1, C.your_turn.versions[1], YourTurn) } },

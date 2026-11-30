@@ -30,13 +30,9 @@ export type ChatAction = z.infer<typeof zChatAction>;
 const runId = { runId: Id };
 
 export const zTemplateOwnAction = [
-  // agent_suggest / subagent_pick
-  // taskText: the order that suggested the soldier (its values are taken from it first, lib/order-values.ts).
+  // taskText: the order that names the soldier (its values are taken from it first, lib/order-values.ts).
+  // loop 9.4: no agent choice in the chat; `open_officer`, `pick_another` and `agent_create` are gone.
   z.strictObject({ type: z.literal("run_start"), subagentId: Id, contextLabel: z.string().max(80).optional(), taskText: z.string().max(200).optional() }),
-  z.strictObject({ type: z.literal("open_officer"), agentId: Id }),
-  z.strictObject({ type: z.literal("pick_another"), taskText: z.string().max(200) }),
-  // agent_create
-  z.strictObject({ type: z.literal("agent_create"), name: z.string().trim().min(2).max(40), taskText: z.string().max(200) }),
   // teach (start training = main path, F-02; demo = "i will show you" fallback, F-03)
   z.strictObject({
     type: z.literal("teach_start"),

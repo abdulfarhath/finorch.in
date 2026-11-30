@@ -220,6 +220,8 @@ export const result = withFacts(
     runLabel: Short,
     title: Short,
     who: Palette,
+    /** loop 9.4: name of the agent the run's subagent is saved under (null for a learning run); absent on old cards. */
+    agent: Short.nullable().optional(),
     status: RunStatus,
     durationSec: z.number().int().min(0),
     refValue: z.string().max(80).nullable(),

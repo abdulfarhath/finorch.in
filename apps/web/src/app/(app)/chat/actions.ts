@@ -14,16 +14,16 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  agents, and, closeGate, createRun, desc, eq, isNotNull, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
+  and, closeGate, createRun, desc, eq, isNotNull, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
   saveRunFeedback, subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
 import {
-  FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SOLDIER_TERMS, TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput,
+  DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SOLDIER_TERMS, TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput,
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
-import { agentPalettes, nextOfficerPalette, officerPalette } from "@/lib/cards/enrich";
+import { agentPalettes, officerPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
@@ -32,7 +32,7 @@ import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/li
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { fillFromOrder } from "@/lib/order-values";
 import { GUIDE_MAX_BYTES, GUIDE_MAX_CHARS, guideFileText } from "@/lib/guide-text";
-import { errorCard, pickAnother, route, teachCard } from "@/lib/orchestrator";
+import { errorCard, route } from "@/lib/orchestrator";
 import { answerWaiting, looksLikeOrder, orderText, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, currentSession, freeSession, textCard } from "@/lib/orchestrator-chat";
 import { loadReview, ReviewError } from "@/lib/review";
@@ -42,7 +42,7 @@ import { saveCardResult, saveDraft, SaveRefused, zSave } from "@/lib/save-subage
 import { withRequestUser } from "@/lib/session";
 import { SessionActionError } from "@/lib/sessions";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
-import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, suggestedSkillHosts } from "@/lib/site-check";
+import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
 import { guessStartUrl, soldierStartUrl, trainingStartUrl } from "@/lib/start-url";
 import type { ExtStart } from "@/lib/tell-extension";
 import { heldStart, holdStart, sameStartAgain, takeHeldStart } from "@/lib/held-start";
@@ -84,7 +84,7 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
   const { text: raw, agentId, sessionId } = p.data;
   let out: {
     chatId: string; checking: string[]; site?: ChatResult; answer?: { userId: string; runId: string; saved: string[]; status: string };
-    dispatch?: DispatchInput;
+    dispatch?: DispatchInput; start?: ExtStart;
   };
   try {
     out = await placeOrder(raw, agentId, sessionId);
@@ -102,14 +102,17 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
     }
     return paths({ chatId: out.chatId, status: a.status });
   }
-  return paths({ chatId: out.chatId, ...(out.checking.length ? { checking: out.checking } : {}), ...(out.dispatch ? { dispatch: out.dispatch } : {}) });
+  return paths({
+    chatId: out.chatId, ...(out.checking.length ? { checking: out.checking } : {}), ...(out.dispatch ? { dispatch: out.dispatch } : {}),
+    ...(out.start ? { start: out.start } : {}),
+  });
 }
 
-/** loop 7.2: the dispatch event of a reply card (agents, the picked agent's subagents; ids and names only). */
-async function dispatchFor(tx: Tx, card: { t: string; data: unknown }): Promise<DispatchInput | undefined> {
-  if (card.t !== "agent_suggest" && card.t !== "teach") return undefined;
+/** loop 7.2: the dispatch event of the router's pick (agents, the picked agent's subagents; ids and names only). */
+async function dispatchFor(tx: Tx, pick: Parameters<typeof dispatchPick>[0]): Promise<DispatchInput | undefined> {
+  if ("t" in pick && pick.t !== "teach") return undefined;
   const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents);
-  return dispatchPick(card, await agentPalettes(tx), subs) ?? undefined;
+  return dispatchPick(pick, await agentPalettes(tx), subs) ?? undefined;
 }
 
 async function placeOrder(raw: string, agentId: string | undefined, sessionId: string | undefined) {
@@ -147,13 +150,22 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
     }
     const session = sessionId ? { id: sessionId } : await currentSession(tx, user.id, chatId, text);
     const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId });
-    await appendCard(tx, user.id, "assistant", reply.card, { by: reply.by, tok: reply.tok, chatId });
+    if ("card" in reply) await appendCard(tx, user.id, "assistant", reply.card, { by: reply.by, tok: reply.tok, chatId });
     const linked = extractHosts(text);
-    const fromSkill = (await suggestedSkillHosts(tx, reply.card)).filter((h) => !linked.includes(h));
-    const hosts = [...linked.map((host) => ({ host, linked: true })), ...fromSkill.map((host) => ({ host, linked: false }))];
+    const fromSkill = ("run" in reply ? await savedSkillHosts(tx, reply.run.subagentId) : []).filter((h) => !linked.includes(h));
+    const hosts = [...linked.map((host) => ({ host, linked: true })), ...fromSkill.map((host) => ({ host, linked: false }))].slice(0, MAX_HOSTS);
     // A1: a teach card (no soldier yet) shows the new site itself; the ONE rule card comes after "start training".
-    const ask = reply.card.t !== "teach";
-    return { chatId, checking: await siteCards(tx, user.id, hosts.slice(0, MAX_HOSTS), chatId, { ask }), dispatch: await dispatchFor(tx, reply.card) };
+    const ask = !("card" in reply && reply.card.t === "teach");
+    const checking = await siteCards(tx, user.id, hosts, chatId, { ask });
+    const dispatch = await dispatchFor(tx, "run" in reply ? reply.run : reply.card);
+    if (!("run" in reply)) return { chatId, checking, dispatch };
+    // loop 9.4: a saved subagent that fits runs at once (no agent choice card), unless one of its sites still waits
+    // for the user's allow (the rule card above): then the user runs it from the saved list after allowing.
+    if (checking.length || !(await sitesAllowed(tx, hosts.map((h) => h.host)))) {
+      await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
+      return { chatId, checking, dispatch };
+    }
+    return { chatId, checking, dispatch, start: await startSoldierRun(tx, user, chatId, reply.run.subagentId, text) };
   });
 }
 
@@ -224,6 +236,12 @@ async function skillValueItems(tx: Tx, skillId: string): Promise<{ name: string;
     if (e instanceof SkillIntegrityError) return [];
     throw e;
   }
+}
+
+/** loop 9.4: every non-government host has a confirmed rule that is not `stop` (a government host runs as Prepare, R11). */
+async function sitesAllowed(tx: Tx, hosts: string[]): Promise<boolean> {
+  for (const h of hosts) if (!isGovHost(h) && (await hostRule(tx, h)).kind !== "ok") return false;
+  return true;
 }
 
 /** The rule state of a host for a training start (R9, F-15): confirmed rows win and are never re-checked. */
@@ -469,8 +487,6 @@ async function ruleIsConfirmed(tx: Tx, r: { id: string }): Promise<boolean> {
 const ruleSavedWords = (moved: boolean, verdict: string) =>
   verdict === "stop" ? "Rule saved." : moved ? "Rule saved. The run goes on." : "Rule saved. Press start training.";
 
-const slugOf = (name: string) => name.toLowerCase().normalize("NFKC").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "officer";
-
 /**
  * The extension did not take a run the chat just started (no extension, not paired, refused: `startInExtension`
  * ok false). Such a run can never connect, so it ends here as failed, with an error card that says why. Only a run
@@ -540,7 +556,6 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       case "open_run": return { redirect: `/runs/${a.runId}` };
       case "open_review": return { redirect: `/runs/${a.runId}` };
       case "open_evidence": return { redirect: `/api/evidence/${a.evidenceId}` };
-      case "open_officer": return { redirect: `/agents/${a.agentId}` };
       case "open_settings": return { redirect: a.page === "keys" ? "/settings" : `/settings/${a.page}` };
       case "check_site": return { redirect: `/settings/rules?domain=${encodeURIComponent(a.domain)}` };
       case "teach": return { redirect: a.agentId ? `/teach?agent=${a.agentId}` : "/teach" };
@@ -713,24 +728,6 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
         }
         if (!n && refused) return { error: refused };
         return paths({ status: `Saved ${n} ${n === 1 ? "item" : "items"} to the session.${refused ? ` Not saved: ${refused}` : ""}` });
-      }
-
-      case "pick_another":
-        await inChat(async (tx, user, c) => appendCard(tx, user.id, "assistant", await pickAnother(tx, a.taskText), { chatId: c }));
-        return paths({});
-
-      case "agent_create": {
-        await inChat(async (tx, user, c) => {
-          const next = await nextOfficerPalette(tx);
-          let slug = slugOf(a.name);
-          if (next.slugTaken(slug)) slug = `${slug}-${Date.now().toString(36)}`.slice(0, 48);
-          const [row] = await tx.insert(agents).values({
-            userId: user.id, name: a.name.toLowerCase(), slug, colour: next.palette, icon: "users", keywords: [],
-          }).returning({ id: agents.id });
-          await auditAs(tx, who(user), "agent.create", row!.id, slug);
-          await appendCard(tx, user.id, "assistant", teachCard(a.taskText, row!.id), { chatId: c });
-        });
-        return paths({});
       }
 
       case "teach_start": {

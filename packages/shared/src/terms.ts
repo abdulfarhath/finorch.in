@@ -357,6 +357,10 @@ export const DECK_TERMS = {
   attached: "attached to this work",
   attachFailed: "The file was not attached. Try again.",
   working: "working",
+  /** loop 9.4: a saved subagent fits the order, but one of its sites waits for the user's allow (the card above). */
+  allowSiteFirst: `Allow the site on the card above first. Then press ${TERMS.run} on it in your saved list.`,
+  /** loop 9.4: the result card names where its subagent is saved. */
+  savedUnder: (agent: string) => `saved under ${agent.toLowerCase()} ${TERMS.agent}`,
   routeTitle: "route of your last order",
   routeNone: "No order yet.",
   routeYou: "you",

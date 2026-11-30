@@ -3,7 +3,7 @@
 
 import { useId, useState, type FormEvent } from "react";
 import { CircleCheck, CircleX, Hand, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
-import { FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
+import { DECK_TERMS, FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
 import { Avatar } from "../Avatar";
 import type {
@@ -345,6 +345,7 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
         {f && <span className="readout">{fmtDuration(f.durationSec)}</span>}
       </div>
       <p>{data.summary}</p>
+      {f?.agent && <p className="small muted">{DECK_TERMS.savedUnder(f.agent)}</p>}
       {f ? (
         <>
           <dl className="kv">

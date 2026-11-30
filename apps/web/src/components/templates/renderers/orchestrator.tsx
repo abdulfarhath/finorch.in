@@ -2,150 +2,19 @@
 
 import { useId, useState } from "react";
 import { Avatar } from "../Avatar";
-import type {
-  AgentCreateData, AgentSuggestData, SaveSubagentData, SubagentPickData, TeachData,
-} from "../schemas";
+import type { SaveSubagentData, TeachData } from "../schemas";
 import { TERMS } from "../shared-shim";
-import { Btn, fmtDate, fmtTokenRange, fmtTokens, methodWord, pct, Pending, Shell, VERDICT, type RendererProps } from "../ui";
+import { Btn, fmtTokenRange, methodWord, pct, Pending, Shell, VERDICT, type RendererProps } from "../ui";
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function soldierReadout(s: NonNullable<NonNullable<AgentSuggestData["facts"]>["subagent"]>): string {
-  const parts = [
-    s.status === "ready" ? TERMS.stateLabel.idle : "draft",
-    `v${s.version}${s.signed ? " signed" : ""}`,
-    s.lastRunAt ? `last run ${fmtDate(s.lastRunAt)}` : "never run",
-  ];
-  if (s.avgTokens !== null) parts.push(`avg ${fmtTokens(s.avgTokens)}`);
-  return parts.join(", ");
-}
-
-// ---- 3.1 agent_suggest ----
-export function AgentSuggest({ data, onAction }: RendererProps<AgentSuggestData>) {
-  const f = data.facts;
-  const title = f?.agent && f.subagent
-    ? `${cap(f.agent.name)} ${TERMS.agent} / ${cap(f.subagent.name)} ${TERMS.subagent}`
-    : `${cap(TERMS.subagent)} found`;
+// ---- 3.1 agent_suggest, 3.2 agent_create, 3.3 subagent_pick ----
+/** loop 9.4: no agent choice in the chat. An old message of these kinds shows its order as plain text, no buttons. */
+export function OldChoice({ data }: RendererProps<{ taskText: string }>) {
   return (
-    <Shell
-      title={title}
-      head={<Avatar role="subagent" palette={f?.agent?.palette} size={40} />}
-      actions={
-        <>
-          <Btn primary onClick={() => onAction({ type: "run_start", subagentId: data.subagentId, contextLabel: data.context?.label, taskText: data.taskText })}>
-            run here
-          </Btn>
-          <Btn onClick={() => onAction({ type: "open_officer", agentId: data.agentId })}>open {TERMS.agent}</Btn>
-          <Btn onClick={() => onAction({ type: "pick_another", taskText: data.taskText })}>pick another</Btn>
-        </>
-      }
-    >
-      <p>{data.taskText}</p>
-      {data.context && <p className="small muted">For: {data.context.label}</p>}
-      {f?.subagent ? <span className="readout">{soldierReadout(f.subagent)}</span> : !f && <Pending what={TERMS.subagent} />}
-    </Shell>
-  );
-}
-
-// ---- 3.2 agent_create ----
-export function AgentCreate({ data, onAction }: RendererProps<AgentCreateData>) {
-  const [name, setName] = useState(data.suggestedName);
-  const inputId = useId();
-  const errId = useId();
-  const valid = name.trim().length >= 2 && name.trim().length <= 40;
-  return (
-    <Shell
-      title={`No ${TERMS.agent} fits “${data.taskText}”`}
-      head={<Avatar role="agent" size={40} />}
-      actions={
-        <>
-          <Btn
-            primary
-            disabled={!valid}
-            describedBy={valid ? undefined : errId}
-            onClick={() => onAction({ type: "agent_create", name: name.trim(), taskText: data.taskText })}
-          >
-            create and teach
-          </Btn>
-          <Btn onClick={() => onAction({ type: "dismiss" })}>cancel</Btn>
-        </>
-      }
-    >
-      <div className="field">
-        <label htmlFor={inputId}>new {TERMS.agent} name</label>
-        <input
-          id={inputId}
-          className="input"
-          value={name}
-          maxLength={40}
-          onChange={(e) => setName(e.target.value)}
-          aria-invalid={!valid}
-          aria-describedby={valid ? undefined : errId}
-        />
-        {!valid && <p id={errId} className="errline">Use 2 to 40 characters.</p>}
-      </div>
-      <p className="small muted">{data.description}</p>
-      {data.facts && (
-        <span className="readout">
-          {data.facts.closest ? `closest now: ${data.facts.closest.name}, ${pct(data.facts.closest.score)}` : "closest now: none"}
-          {`, ${data.facts.agentCount} ${TERMS.agents}`}
-        </span>
-      )}
-    </Shell>
-  );
-}
-
-// ---- 3.3 subagent_pick ----
-export function SubagentPick({ data, onAction }: RendererProps<SubagentPickData>) {
-  const [picked, setPicked] = useState(data.options[0]!.subagentId);
-  const name = useId();
-  const legend = useId();
-  return (
-    <Shell
-      title={`Which one? “${data.taskText}”`}
-      actions={
-        <>
-          <Btn primary onClick={() => onAction({ type: "run_start", subagentId: picked, taskText: data.taskText })}>run selected</Btn>
-          {data.allowTeachNew && (
-            <Btn onClick={() => onAction({ type: "teach_start", mode: "training", taskText: data.taskText })}>
-              teach a new one
-            </Btn>
-          )}
-        </>
-      }
-    >
-      <fieldset className="tpl-fieldset" aria-labelledby={legend}>
-        <legend id={legend} className="tpl-sr-only">
-          pick a {TERMS.subagent}
-        </legend>
-        <ul className="well rows">
-          {data.options.map((o) => {
-            const s = data.facts?.subagents[o.subagentId];
-            const id = `${name}-${o.subagentId}`;
-            return (
-              <li key={o.subagentId}>
-                <Avatar role="subagent" palette={s?.agent.palette} size={32} />
-                <label htmlFor={id} className="row-text tpl-pick">
-                  <span className="row-title">
-                    {s ? `${cap(s.agent.name)} / ${s.name}` : o.subagentId}
-                  </span>
-                  <span className="small muted">{o.why}</span>
-                  {s && <span className="readout">{soldierReadout(s)}</span>}
-                </label>
-                <input
-                  id={id}
-                  type="radio"
-                  name={name}
-                  value={o.subagentId}
-                  checked={picked === o.subagentId}
-                  onChange={() => setPicked(o.subagentId)}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      </fieldset>
-    </Shell>
+    <article className="well card" aria-label={`${TERMS.orchestrator} answer`}>
+      <p className="tpl-pre">{data.taskText}</p>
+    </article>
   );
 }
 
