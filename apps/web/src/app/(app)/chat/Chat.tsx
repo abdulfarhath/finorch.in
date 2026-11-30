@@ -352,7 +352,7 @@ function SavedList({ saved, extensionId, onStarted }: { saved: SavedSubagentRow[
             </span>
             <span className="home-saved-actions">
               <RunSoldierButton subagentId={s.subagentId} extensionId={extensionId} label={`${TERMS.run} ${s.name}`} onStarted={onStarted} />
-              <Link className="btn btn--secondary btn--sm" href={`/skills/${s.subagentId}#soldier-runs`} aria-label={T.savedHistoryLabel(s.name)}>{T.savedHistory}</Link>
+              <Link className="btn btn--secondary btn--sm" href={`/skills/${s.subagentId}/history`} aria-label={T.savedHistoryLabel(s.name)}>{T.savedHistory}</Link>
             </span>
           </li>
         ))}

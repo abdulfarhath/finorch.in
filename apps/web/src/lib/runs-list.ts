@@ -6,7 +6,7 @@ import {
   agents, and, desc, eq, gateEvents, inArray, isNull, runSteps, runs, skills, sql, subagents, workSessions, type Tx,
 } from "@orchesh/db";
 import type { RunMode, RunStatus } from "@orchesh/shared";
-import { type AvatarState, type AvatarWho } from "@/components/Avatar";
+import { type AvatarState, type AvatarWho } from "../components/Avatar";
 import { loadOfficers } from "./shell-data";
 
 export const RUN_FILTERS = ["all", "running", "your_turn", "failed", "done"] as const;

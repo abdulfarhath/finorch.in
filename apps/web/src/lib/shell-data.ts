@@ -10,7 +10,7 @@ import {
   subagents, users, workSessions, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type GateKind, type RunMode, type RunStatus, type StepMethod, TERMS } from "@orchesh/shared";
-import { AVATAR_WHO, avatarWhoFor, type AvatarState, type AvatarWho } from "@/components/Avatar";
+import { AVATAR_WHO, avatarWhoFor, type AvatarState, type AvatarWho } from "../components/Avatar";
 import { requireUser, withRequestUser } from "./session";
 
 const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit"];

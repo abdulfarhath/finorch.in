@@ -67,7 +67,7 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 - [x] 9.6 Cards down to 8 (`text`, `run_progress`, `your_turn`, `field_review`, `rule_confirm`, `missing_data`, `error`, `result`); result card of a learning run carries the name field and [Save]; old kinds render as plain text; AI prompt + schema cannot pick a removed kind. Test: an old message with `table` renders as text; schema rejects `chart`.
 - [x] 9.7 One live line that updates in place (web + side panel), fed by 8.1. Test: progress reducer keeps one line per run.
 - [x] 9.8 One Settings page: API key, Sites I allow, This browser, Theme, Sign out. Test: old settings sub-routes redirect into sections.
-- [ ] 9.9 History page per subagent: runs, files, usage, steps; `/runs`, `/files`, `/usage` reached only from there. Test: loader scoped to the subagent.
+- [x] 9.9 History page per subagent: runs, files, usage, steps; `/runs`, `/files`, `/usage` reached only from there. Test: loader scoped to the subagent.
 - [ ] 9.10 Unreachable pages redirect to `/` (brief 2.10 list minus `/agents*`). Test: each listed route redirects.
 
 ## Milestone 10: sweep of names (spec: SPEC-2-ui.md §2, avatar PLAN §4)

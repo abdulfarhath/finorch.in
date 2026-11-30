@@ -553,6 +553,28 @@ export const SOLDIER_TERMS = {
   runFailed: "The run did not start.",
 } as const;
 
+/** History page of one subagent (loop 9.9, brief 2.8): runs, files, usage, steps. */
+export const HISTORY_TERMS = {
+  pageTitle: "history",
+  title: (name: string) => `history of ${name.toLowerCase()}`,
+  crumb: "breadcrumb",
+  runs: "runs",
+  runsCaption: (n: number) => `Newest ${n} runs`,
+  noRuns: "No runs yet.",
+  allRuns: "all runs",
+  files: "files",
+  filesNote: "Receipts, downloads and masked screenshots of these runs.",
+  noFiles: "No files yet.",
+  allFiles: "all files",
+  usage: "usage",
+  usageLine: (total: string, input: string, output: string) => `${total} tokens in all (${input} input, ${output} output)`,
+  allUsage: "all usage",
+  steps: "steps",
+  noSteps: "No saved steps yet.",
+  you: "yours",
+  stepsCaption: "Saved steps in order",
+} as const;
+
 /** Save a new subagent (FX8.2, SaveSoldier.html). */
 export const SAVE_SOLDIER_TERMS = {
   pageTitle: `save the new ${TERMS.subagent}`,

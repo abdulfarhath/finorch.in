@@ -1,5 +1,5 @@
 /** Usage page reads (FX8.3). Every number is a SQL aggregate over ai_usage under RLS. Read only; tokens, never money. */
-import { aiUsage, eq, sql, users, type Tx } from "@orchesh/db";
+import { aiUsage, eq, runs, skills, sql, users, type Tx } from "@orchesh/db";
 import type { RunStatus } from "@orchesh/shared";
 
 const sumOf = (col: (typeof aiUsage)["inputT" | "outputT" | "cacheReadT" | "cacheWriteT"]) =>
@@ -34,6 +34,22 @@ export async function monthSummary(tx: Tx, userId: string) {
     .where(sql`${aiUsage.createdAt} >= ${MONTH_START}`);
   const split = withTotal(s ?? ZERO);
   return { ...split, limit: u?.settings.monthlyTokenLimit ?? 2_000_000, warnPct: u?.settings.alertPct ?? 80 };
+}
+
+/** All time, the AI calls of one subagent's runs (History page, loop 9.9). */
+export async function subagentUsage(tx: Tx, subagentId: string): Promise<Split> {
+  const [s] = await tx
+    .select({
+      input: sumOf(aiUsage.inputT),
+      output: sumOf(aiUsage.outputT),
+      cacheRead: sumOf(aiUsage.cacheReadT),
+      cacheWrite: sumOf(aiUsage.cacheWriteT),
+    })
+    .from(aiUsage)
+    .innerJoin(runs, eq(runs.id, aiUsage.runId))
+    .innerJoin(skills, eq(skills.id, runs.skillId))
+    .where(eq(skills.subagentId, subagentId));
+  return withTotal(s ?? ZERO);
 }
 
 /** All time, per work session (title, run count, tokens). Calls with no session come last as one row with a null id. */

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { agents, and, desc, eq, inArray, isNotNull, rules, runs, skills, sql, subagents } from "@orchesh/db";
-import { SOLDIER_TERMS as T, TERMS, type RecipeStep } from "@orchesh/shared";
+import { HISTORY_TERMS, SOLDIER_TERMS as T, TERMS, type RecipeStep } from "@orchesh/shared";
 import { Avatar, StatusChip } from "@/components/Avatar";
 import { RunsTable } from "@/components/lists/RunsTable";
 import { SkillDiff } from "@/components/SkillDiff";
@@ -192,7 +192,10 @@ export default async function SoldierPage({
       )}
 
       <section className="panel" aria-labelledby="soldier-runs">
-        <div className="section-head"><h2 id="soldier-runs">{T.lastRuns}</h2></div>
+        <div className="section-head">
+          <h2 id="soldier-runs">{T.lastRuns}</h2>
+          <Link className="link readout" href={`/skills/${sub.id}/history`}>{HISTORY_TERMS.pageTitle}</Link>
+        </div>
         {lastRuns.length === 0 ? <p className="muted small">{T.noRuns}</p> : <RunsTable rows={lastRuns} caption={T.lastRuns} hideSoldier />}
       </section>
 
