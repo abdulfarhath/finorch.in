@@ -1,7 +1,7 @@
 /**
  * FX5.6 Finish: the run's saved steps become a DRAFT skill (status draft, unsigned) under a new soldier, and the chat
- * gets a `save_subagent` card linking /skills/save/<draftSkillId>, where [save and sign] (approveAndSign, R8) makes it
- * soldier v1 under the chosen officer.
+ * gets a `result` card with the name field and [Save] (loop 9.6), which saves and signs it (approveAndSign, R8) as
+ * soldier v1 under the placed officer.
  *
  * Draft form (the save page reads it with versionFiles + loadDraft): a `skills` row written by `writeSkillVersion`
  * (canonical recipe.json / fieldmap.json / gates.json bytes in the BlobStore, sha256 per file, content hash) under a
@@ -12,7 +12,7 @@ import { agents, eq, runs, subagents, transition, writeSkillVersion, type Tx } f
 import { ENUMS, type Recipe, type RecipeStep } from "@orchesh/shared";
 import { keywordTokens } from "../teach-check";
 import { suggestPlacement } from "../teach";
-import { appendRunCard } from "./replay-cards";
+import { appendRunCard, resultCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
 
 const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "soldier";
@@ -46,7 +46,7 @@ export interface DraftInput {
 }
 
 /**
- * Writes the draft, ends the run (`done`) and appends the save_subagent card, all in the caller's tx.
+ * Writes the draft, ends the run (`done`) and appends the result card with [Save], all in the caller's tx.
  * Returns the draft skill id. Throws SkillIntegrityError when the steps do not form a valid skill.
  */
 export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
@@ -85,12 +85,9 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
 
   const yours = d.steps.filter((s) => s.gate || s.by === "you").length;
   const description = [`${d.steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
-  const placement = [
-    ...(agentId ? [{ agentId, score: Math.min(1, Math.max(0.05, best.agentId === agentId ? best.score / 8 : 0.5)) }] : []),
-    { newAgentName: name, score: 0 },
-  ].slice(0, 3);
-  await appendRunCard(tx, d.userId, d.sessionId, {
-    t: "save_subagent", v: 1, data: { draftSkillId: skill.id, name: name.length >= 2 ? name : `${name} soldier`, description, placement },
-  });
+  // loop 9.6: the learning run's result card carries the name field and [Save] (no save_subagent card).
+  const card = await resultCard(tx, d.runId, description);
+  const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : `${name} subagent`, agentId };
+  await appendRunCard(tx, d.userId, d.sessionId, { ...card, data: { ...(card.data as object), save } });
   return skill.id;
 }

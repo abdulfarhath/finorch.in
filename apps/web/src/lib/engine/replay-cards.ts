@@ -195,16 +195,14 @@ export async function saveSubagentFacts(tx: Tx, runId: string, agentId: string, 
   };
 }
 
-/** save_subagent card of a draft new version: same soldier, same officer (placement score 1); the description is the change summary. */
+/**
+ * loop 9.6: a draft new version is saved from a `result` card with `save` (name field + [Save]); the save_subagent
+ * card is no longer sent. Same subagent, same agent; the summary is the change summary.
+ */
 export async function saveSubagentCard(
-  tx: Tx, runId: string, d: { draftSkillId: string; name: string; summary: string; agentId: string; recipe: Recipe },
+  tx: Tx, runId: string, d: { draftSkillId: string; name: string; summary: string; agentId: string },
 ): Promise<TemplateCardValue> {
-  const name = d.name.trim().length >= 2 ? clip(d.name.trim(), 40) : "Soldier";
-  return {
-    t: "save_subagent", v: 1,
-    data: {
-      draftSkillId: d.draftSkillId, name, description: clip(d.summary, 160), placement: [{ agentId: d.agentId, score: 1 }],
-      facts: await saveSubagentFacts(tx, runId, d.agentId, d.recipe),
-    },
-  };
+  const name = d.name.trim().length >= 2 ? clip(d.name.trim(), 40) : "New subagent";
+  const card = await resultCard(tx, runId, d.summary);
+  return { ...card, data: { ...(card.data as object), save: { draftSkillId: d.draftSkillId, name, agentId: d.agentId } } };
 }

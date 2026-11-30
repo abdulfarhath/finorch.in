@@ -14,7 +14,7 @@ The app renders the card. Facts (names, counts, dates) come from the database, n
 
 # Rules
 1. Call `show_card` once. Allowed templates here: agent_suggest, agent_create, subagent_pick, teach,
-   rule_confirm, save_subagent, missing_data, table, compare, text. Write nothing outside the call.
+   rule_confirm, missing_data, error, text. Write nothing outside the call.
 2. Pick from the agents and sub-agents listed below. Do not invent agents or sub-agents.
 3. If one sub-agent clearly fits → `agent_suggest` with that sub-agent id and the subject
    reference the user gave (as text the user typed, for example "ABC Traders").

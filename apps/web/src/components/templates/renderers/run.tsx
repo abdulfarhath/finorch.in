@@ -346,6 +346,7 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
       </div>
       <p>{data.summary}</p>
       {f?.agent && <p className="small muted">{DECK_TERMS.savedUnder(f.agent)}</p>}
+      {data.save && <SaveBox save={data.save} onAction={onAction} />}
       {f ? (
         <>
           <dl className="kv">
@@ -407,6 +408,28 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
       )}
       <RunThumbs runId={data.runId} onAction={onAction} />
     </Shell>
+  );
+}
+
+/** loop 9.6: the learning run's draft is saved from its result card: name field + [Save] (saves and signs, loop 4.2). */
+function SaveBox({ save, onAction }: { save: NonNullable<ResultData["save"]>; onAction: RendererProps<ResultData>["onAction"] }) {
+  const [name, setName] = useState(save.name);
+  const id = useId();
+  const ok = name.trim().length >= 2;
+  return (
+    <div className="field">
+      <label htmlFor={id}>{TERMS.subagent} name</label>
+      <input id={id} className="input" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-invalid={!ok} />
+      <Btn
+        primary
+        disabled={!ok}
+        onClick={() =>
+          onAction({ type: "subagent_save", draftSkillId: save.draftSkillId, name: name.trim(), place: { kind: "agent", agentId: save.agentId } })
+        }
+      >
+        {TERMS.saveSubagent}
+      </Btn>
+    </div>
   );
 }
 

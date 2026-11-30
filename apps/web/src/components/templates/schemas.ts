@@ -215,6 +215,8 @@ export const result = withFacts(
     runId: Id,
     summary: z.string().max(200),
     refLabel: z.string().max(40).optional(),
+    /** loop 9.6: a learning run's draft; the card shows the name field and [Save] (takes over from save_subagent). */
+    save: z.strictObject({ draftSkillId: Id, name: z.string().min(2).max(40), agentId: Id }).optional(),
   }),
   z.strictObject({
     runLabel: Short,

@@ -1,9 +1,9 @@
 import { createElement, type ComponentType, type ReactElement } from "react";
 import type { OnTemplateAction } from "./actions";
 import { CATALOG, type CatalogEntry } from "./catalog";
-import { OldChoice, SaveSubagent, Teach } from "./renderers/orchestrator";
+import { OldCard } from "./renderers/orchestrator";
 import { ErrorTemplate, FieldReview, MissingData, Result, RuleConfirm, RunProgress, YourTurn } from "./renderers/run";
-import { Chart, Compare, FileCardTemplate, Table, Text } from "./renderers/data";
+import { Text } from "./renderers/data";
 import type { Template } from "./shared-shim";
 import type { RendererProps } from "./ui";
 
@@ -28,22 +28,22 @@ const C = CATALOG;
 
 /** Template id → { latest, versions: v → { v, ai, data, producers, Renderer, render } }. */
 export const REGISTRY: Record<Template, { latest: number; versions: Record<number, TemplateEntry> }> = {
-  // loop 9.4: no agent choice in the chat; old messages of these kinds show their order as text.
-  agent_suggest: { latest: 1, versions: { 1: bind(1, C.agent_suggest.versions[1], OldChoice) } },
-  agent_create: { latest: 1, versions: { 1: bind(1, C.agent_create.versions[1], OldChoice) } },
-  subagent_pick: { latest: 1, versions: { 1: bind(1, C.subagent_pick.versions[1], OldChoice) } },
-  teach: { latest: 1, versions: { 1: bind(1, C.teach.versions[1], Teach) } },
+  // loop 9.4 / 9.6: only 8 cards are shown; old messages of the other kinds render as one line of text (OldCard).
+  agent_suggest: { latest: 1, versions: { 1: bind(1, C.agent_suggest.versions[1], OldCard) } },
+  agent_create: { latest: 1, versions: { 1: bind(1, C.agent_create.versions[1], OldCard) } },
+  subagent_pick: { latest: 1, versions: { 1: bind(1, C.subagent_pick.versions[1], OldCard) } },
+  teach: { latest: 1, versions: { 1: bind(1, C.teach.versions[1], OldCard) } },
   run_progress: { latest: 1, versions: { 1: bind(1, C.run_progress.versions[1], RunProgress) } },
   your_turn: { latest: 1, versions: { 1: bind(1, C.your_turn.versions[1], YourTurn) } },
   field_review: { latest: 1, versions: { 1: bind(1, C.field_review.versions[1], FieldReview) } },
   rule_confirm: { latest: 1, versions: { 1: bind(1, C.rule_confirm.versions[1], RuleConfirm) } },
-  save_subagent: { latest: 1, versions: { 1: bind(1, C.save_subagent.versions[1], SaveSubagent) } },
+  save_subagent: { latest: 1, versions: { 1: bind(1, C.save_subagent.versions[1], OldCard) } },
   result: { latest: 1, versions: { 1: bind(1, C.result.versions[1], Result) } },
   error: { latest: 1, versions: { 1: bind(1, C.error.versions[1], ErrorTemplate) } },
   missing_data: { latest: 1, versions: { 1: bind(1, C.missing_data.versions[1], MissingData) } },
-  table: { latest: 1, versions: { 1: bind(1, C.table.versions[1], Table) } },
-  chart: { latest: 1, versions: { 1: bind(1, C.chart.versions[1], Chart) } },
-  compare: { latest: 1, versions: { 1: bind(1, C.compare.versions[1], Compare) } },
-  file_card: { latest: 1, versions: { 1: bind(1, C.file_card.versions[1], FileCardTemplate) } },
+  table: { latest: 1, versions: { 1: bind(1, C.table.versions[1], OldCard) } },
+  chart: { latest: 1, versions: { 1: bind(1, C.chart.versions[1], OldCard) } },
+  compare: { latest: 1, versions: { 1: bind(1, C.compare.versions[1], OldCard) } },
+  file_card: { latest: 1, versions: { 1: bind(1, C.file_card.versions[1], OldCard) } },
   text: { latest: 1, versions: { 1: bind(1, C.text.versions[1], Text) } },
 };

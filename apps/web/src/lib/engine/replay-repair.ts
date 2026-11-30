@@ -110,7 +110,7 @@ export function applyNotes(before: SkillContent, notes: RepairNote[]): SkillCont
 }
 
 /**
- * Writes the draft new version for the run's notes and its save_subagent card. Returns the draft id, or null when
+ * Writes the draft new version for the run's notes and its result card with [Save] (loop 9.6). Returns the draft id, or null when
  * the changed files fail their checks (logged in the audit, the run still finishes). The change-summary AI call runs
  * only here, on a failure path (A7: an unchanged replay makes no AI call).
  */
@@ -144,7 +144,7 @@ export async function draftFromNotes(
   });
   await auditAs(tx, { userId: r.userId, actor: "system" }, "skill.repair.draft", draft.id, `run ${r.runId} · v${draft.version} · ${r.notes.length} change(s)`);
   await writeReplayCard(tx, r.userId, r.sessionId, await saveSubagentCard(tx, r.runId, {
-    draftSkillId: draft.id, name: s.name, summary, agentId: s.agentId, recipe: content.recipe,
+    draftSkillId: draft.id, name: s.name, summary, agentId: s.agentId,
   }));
   return draft.id;
 }

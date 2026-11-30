@@ -54,13 +54,25 @@ export function catalogEntry(t: Template, v: number): CatalogEntry | undefined {
   return versions[v];
 }
 
-/** Templates the AI may send per context (TEMPLATES.md §4). */
+/**
+ * loop 9.6 (brief 2.5): the 8 cards the chat shows. Every other kind stays in the catalog only so old stored
+ * messages still parse; the registry renders them as plain text.
+ */
+export const KEPT_CARDS = [
+  "text", "run_progress", "your_turn", "field_review", "rule_confirm", "missing_data", "error", "result",
+] as const satisfies readonly Template[];
+
+/** Kinds no producer sends any more (old rows render as text). */
+export const REMOVED_CARDS = ["table", "chart", "compare", "file_card", "save_subagent"] as const satisfies readonly Template[];
+
+/**
+ * Templates the AI may send per context (TEMPLATES.md §4). The orchestrator also keeps four routing answers
+ * (`agent_suggest`, `agent_create`, `subagent_pick`, `teach`): the router turns them into a run or a learning start
+ * and never shows them (route-pick.ts, D-137).
+ */
 export const AI_CONTEXT: Record<"orchestrator" | "run", readonly Template[]> = {
-  orchestrator: [
-    "agent_suggest", "agent_create", "subagent_pick", "teach", "rule_confirm", "save_subagent", "error",
-    "missing_data", "table", "chart", "compare", "file_card", "text",
-  ],
-  run: ["rule_confirm", "missing_data", "table", "error", "text"],
+  orchestrator: ["agent_suggest", "agent_create", "subagent_pick", "teach", "rule_confirm", "error", "missing_data", "text"],
+  run: ["rule_confirm", "missing_data", "error", "text"],
 };
 
 /** Envelope `{t, v, data}`; `data` is checked by the template schema afterwards. */
