@@ -4,6 +4,7 @@
  * Events carry ids, names, step names and counts only; never a session value (R2, R3).
  */
 import { z } from "zod";
+import { liveLineText } from "@orchesh/shared";
 import type { RunView } from "./run-view";
 import type { RunStreamEvent } from "./run-stream";
 
@@ -28,10 +29,8 @@ const NO_STORE = { "cache-control": "no-store" };
 
 /** Brief 2.6: "Step 2 of about 6: <step name>". */
 export function liveLine(v: StreamView): string {
-  const n = v.stepsDone + 1;
-  const of = v.stepsExpected ? ` of about ${v.stepsExpected}` : "";
   const step = v.steps.find((s) => s.state === "working" || s.state === "your_turn" || s.state === "next");
-  return `Step ${n}${of}${step ? `: ${step.intent}` : ""}`;
+  return liveLineText({ done: v.stepsDone, expected: v.stepsExpected, step: step?.intent });
 }
 
 const sleep = (ms: number, signal: AbortSignal) =>

@@ -9,7 +9,7 @@
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { DECK_TERMS as T, TERMS, type DispatchInput } from "@orchesh/shared";
+import { DECK_TERMS as T, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
 import { Avatar, SubagentCircle } from "@/components/Avatar";
 import { DispatchDiagram } from "@/components/DispatchDiagram";
 import { OrderBox, type OrderBoxHandle, type OrderOfficer } from "@/components/deck/OrderBox";
@@ -33,6 +33,8 @@ export type ChatWaiting = { runId: string; runNo: string; count: number; label: 
 /** Cards that need the user now: scrolled into view and focused when they arrive. */
 const ATTENTION = new Set(["missing_data", "your_turn"]);
 const END = new Set(["done", "failed", "stopped"]);
+/** Run statuses whose live line shows the waiting (amber) dot; the words of the line say the rest. */
+const WAITING = new Set(["waiting_human", "paused", "ready_to_submit", "queued"]);
 
 type Guide = { taskText: string; agentId?: string };
 
@@ -73,6 +75,7 @@ export function Chat({
   const orderRef = useRef<OrderBoxHandle>(null);
   const router = useRouter();
   const [status, setStatus] = useState("");
+  const [lines, setLines] = useState<readonly LiveLine[]>([]);
   const [pending, start] = useTransition();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [guide, setGuide] = useState<Guide | null>(null);
@@ -91,18 +94,28 @@ export function Chat({
     return pollWhileUsed(() => { if (!document.hidden) router.refresh(); }, 5000);
   }, [live, router]);
 
-  // Brief 2.6: one live line for the run in progress, from the NDJSON stream (lib/run-stream.ts), in the status region.
-  const liveRunId = waiting?.runId ?? [...thread].reverse().map((m) => {
-    if (m.card.t !== "run_progress") return undefined;
-    const d = m.card.data as { runId?: string; facts?: { status?: string } };
-    return d.facts?.status && !END.has(d.facts.status) ? d.runId : undefined;
-  }).find(Boolean);
+  // Brief 2.6 / loop 9.7: one live line per run in progress, updated in place from the NDJSON stream (lib/run-stream.ts).
+  const liveRunIds = [...new Set([
+    ...(waiting?.runId ? [waiting.runId] : []),
+    ...thread.flatMap((m) => {
+      if (m.card.t !== "run_progress") return [];
+      const d = m.card.data as { runId?: string; facts?: { status?: string } };
+      return d.runId && d.facts?.status && !END.has(d.facts.status) ? [d.runId] : [];
+    }),
+  ])].sort().join(",");
   useEffect(() => {
-    if (!liveRunId) return;
+    if (!liveRunIds) return;
     const ac = new AbortController();
-    void streamRun(liveRunId, (e) => { if (e.type === "status") setStatus(e.line); }, ac.signal);
+    for (const id of liveRunIds.split(",")) {
+      void streamRun(id, (e) => setLines((l) => liveLines(l, e.type === "error" ? { type: "end", runId: id } : e)), ac.signal);
+    }
     return () => ac.abort();
-  }, [liveRunId]);
+  }, [liveRunIds]);
+  // A run no longer live in the thread loses its line (the stream may have been cut before its `end`).
+  useEffect(() => {
+    const keep = new Set(liveRunIds.split(","));
+    setLines((l) => (l.every((x) => keep.has(x.runId)) ? l : l.filter((x) => keep.has(x.runId))));
+  }, [liveRunIds]);
 
   /** Last attention card already brought into view (undefined = first render). */
   const seen = useRef<string | null | undefined>(undefined);
@@ -249,6 +262,16 @@ export function Chat({
         }}
       />
       {dispatch && <DispatchDiagram key={dispatch.key} {...dispatch.input} />}
+      {lines.length > 0 && (
+        <ul className="live-lines" aria-live="polite" aria-label={T.liveLines}>
+          {lines.map((l) => (
+            <li key={l.runId} className="live-line">
+              <span className={`agent-dot ${WAITING.has(l.status) ? "is-waiting" : "is-working"}`} aria-hidden="true" />
+              {l.line}
+            </li>
+          ))}
+        </ul>
+      )}
       <p role="status" aria-live="polite" className="small muted">
         {pending ? T.working : status}
       </p>

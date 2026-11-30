@@ -346,6 +346,7 @@ export const DECK_TERMS = {
   answerPlaceholder: (label: string) => `Answer: ${label}`,
   answerCardPlaceholder: (runNo: string) => `Run ${runNo} waits: fill the card above, or start with / for a new order`,
   answerNeeded: "A run waits for your answer. The card is at the end of the chat.",
+  liveLines: "runs in progress",
   yourTurnNow: "Your turn. The card is at the end of the chat.",
   orderHint: "Enter gives the order. Shift and Enter adds a new line. Do not type PAN, Aadhaar, OTP or passwords.",
   orderEmpty: "Type an order.",

@@ -279,6 +279,9 @@
 .agent-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: var(--color-muted); }
 .agent-dot.is-working { background: var(--color-live); }
 .agent-dot.is-waiting { background: var(--color-accent); }
+/* loop 9.7: one live line per run on Home, updated in place (brief 2.6). */
+.live-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3xs); }
+.live-line { display: flex; align-items: center; gap: var(--space-xs); font-size: var(--text-sm); color: var(--color-ink-2); }
 .agent-card-chips .status-chip.is-working, .agents-chips .status-chip.is-working { background: color-mix(in oklab, var(--color-live) 14%, transparent); border-color: color-mix(in oklab, var(--color-live) 40%, transparent); color: var(--color-ink); }
 .agent-card-chips .status-chip.is-waiting, .agents-chips .status-chip.is-waiting { background: color-mix(in oklab, var(--color-accent) 14%, transparent); border-color: color-mix(in oklab, var(--color-accent) 40%, transparent); color: var(--color-ink); }
 .agent-open { margin-left: auto; font-size: var(--text-sm); font-weight: 500; color: var(--color-ink); text-decoration: underline; }

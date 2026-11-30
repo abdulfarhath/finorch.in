@@ -5,7 +5,7 @@
 // Reads state from chrome.storage.session (never the token, never a value); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, RULES_PAGE, SITE_ACCESS_ALL } from "./config.ts";
-import { type AvatarState, type FieldState, type HandoverKind, TERMS, boxKey, slashFocuses, zFieldState, zHandoverKind } from "@orchesh/shared";
+import { type AvatarState, type FieldState, type HandoverKind, TERMS, boxKey, liveLineText, slashFocuses, zFieldState, zHandoverKind } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
 import { buildDispatch } from "./dispatch-ui.ts";
 import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
@@ -288,9 +288,9 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
       progressFill.style.width = `${pct}%`;
     }
     const tok = p.tokens !== undefined ? `, ${p.tokens} tok` : "";
-    progressReadout.textContent = training
-      ? `${p.saved} ${p.saved === 1 ? "step" : "steps"} saved${tok}`
-      : `step ${p.saved}${p.total ? ` of ${p.total}` : ""}${tok}`;
+    // loop 9.7 (brief 2.6): the same one live line as Home, updated in place.
+    const now = p.steps.find((st) => st.state === "working" || st.state === "next_gate");
+    progressReadout.textContent = `${liveLineText({ done: p.saved, expected: training ? null : p.total, step: now?.intent })}${tok}`;
     stepsHeading.textContent = training ? "now" : "steps";
     stepsList.replaceChildren(
       ...p.steps.map((st) => {
