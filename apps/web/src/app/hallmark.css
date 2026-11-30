@@ -260,3 +260,31 @@
 .home-saved-text { display: flex; flex-direction: column; gap: var(--space-3xs); min-width: 0; flex: 1; }
 .home-saved-name { font-size: var(--text-sm); font-weight: 500; color: var(--color-ink); }
 .home-saved-actions { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
+/* Agents page (loop 9.3, vcfo-export/Agents.dc.html): cards with avatar, count, activity line, chips; helpers footer */
+.agents-head { align-items: flex-end; flex-wrap: wrap; gap: var(--space-md); }
+.agents-chips, .agent-card-chips { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
+.hm .agents-rule { margin: 0 0 var(--space-md); padding: var(--space-sm) var(--space-md); border-radius: var(--radius-card); background: var(--color-paper-2); color: var(--color-ink-2); }
+.hm .agents-grid { list-style: none; margin: 0 0 var(--space-lg); padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--space-md); }
+.agent-card { display: flex; flex-direction: column; gap: var(--space-sm); height: 100%; box-sizing: border-box; padding: var(--space-md); color: inherit; text-decoration: none; }
+.agent-card:hover { border-color: var(--color-accent); }
+.agent-card:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.agent-card-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); }
+.agent-code { font-size: var(--text-xs); font-weight: 600; color: var(--color-ink); background: var(--color-paper-3); padding: 0 var(--space-2xs); border-radius: var(--radius-card); }
+.agent-card-name p { margin: 0; }
+.agent-card-name { flex: 1; }
+.agent-card-top { display: flex; align-items: flex-start; gap: var(--space-md); }
+.agent-card-name { display: flex; flex-direction: column; gap: var(--space-3xs); min-width: 0; }
+.agent-card-name h2 { margin: 0; font-size: var(--text-lg); }
+.agent-card-activity { display: flex; align-items: center; gap: var(--space-xs); margin: 0; padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-card); background: var(--color-paper-3); font-size: var(--text-sm); color: var(--color-ink-2); }
+.agent-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: var(--color-muted); }
+.agent-dot.is-working { background: var(--color-live); }
+.agent-dot.is-waiting { background: var(--color-accent); }
+.agent-card-chips .status-chip.is-working, .agents-chips .status-chip.is-working { background: color-mix(in oklab, var(--color-live) 14%, transparent); border-color: color-mix(in oklab, var(--color-live) 40%, transparent); color: var(--color-ink); }
+.agent-card-chips .status-chip.is-waiting, .agents-chips .status-chip.is-waiting { background: color-mix(in oklab, var(--color-accent) 14%, transparent); border-color: color-mix(in oklab, var(--color-accent) 40%, transparent); color: var(--color-ink); }
+.agent-open { margin-left: auto; font-size: var(--text-sm); font-weight: 500; color: var(--color-ink); text-decoration: underline; }
+.agents-helper-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.agents-helper-list li { display: flex; align-items: center; gap: var(--space-xs); padding: var(--space-3xs) var(--space-sm) var(--space-3xs) var(--space-3xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-card); font-size: var(--text-sm); color: var(--color-ink-2); }
+.agents-helpers { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
+.agents-head { margin-bottom: var(--space-md); }
+/* Codes and agent names keep their case (the design shows "A1", "GST"). */
+.hm .agent-code, .hm .agent-card-name h2 { text-transform: none; }

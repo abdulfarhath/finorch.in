@@ -458,6 +458,11 @@ export const AGENTS_TERMS = {
   idleSince: (day: string) => `Idle. Last run on ${day}`,
   idleNever: "Idle. No runs yet",
   nothingWaiting: "nothing waiting",
+  /** One-line card description from the subagent names (no description column on agents). */
+  describe: (names: readonly string[]) =>
+    names.length === 0
+      ? `No ${TERMS.subagents} learned yet.`
+      : `Does ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}.`,
   open: "open",
   openAria: (agent: string) => `open the ${agent} ${TERMS.agent}`,
   empty: `No ${TERMS.agents} yet. Give an order and ${TERMS.orchestrator} learns your first ${TERMS.subagent}.`,
