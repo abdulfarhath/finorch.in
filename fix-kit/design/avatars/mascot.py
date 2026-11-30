@@ -64,22 +64,28 @@ def head_tab(accent):
         f'<path d="M7 56V23Q7 13 17 13H37Q42 13 45 17L51 25Q53 28 57 28V56Z" fill="{INK}" '
         f'stroke="{PAPER}" stroke-width="2.5" paint-order="stroke" stroke-linejoin="round"/>'
         f'<path d="M14 21H30" stroke="{accent}" stroke-width="3" stroke-linecap="round"/>'
-        f'<g class="eyes" fill="{PAPER}"><rect x="19" y="33" width="7" height="9" rx="3.5"/>'
-        f'<rect x="33" y="33" width="7" height="9" rx="3.5"/></g>'
+        # Eyes: symmetric about the head's centre line (x 32), raised clear of the badge corner.
+        f'<g class="eyes" fill="{PAPER}"><rect x="22.5" y="27" width="7" height="9" rx="3.5"/>'
+        f'<rect x="34.5" y="27" width="7" height="9" rx="3.5"/></g>'
     )
 
 
+# Badge in the bottom-right corner: centre (50.5, 50.5), 24 across + 3 stroke = box 37..64,
+# clear of the eyes (they end at y 36). Same size as option b on Mascots.dc.html.
+BADGE = 50.5
+
+
 def _glyph(glyph):
-    return (f'<g transform="translate(49 49)" fill="none" stroke="{PAPER}" stroke-width="2" '
+    return (f'<g transform="translate({BADGE} {BADGE})" fill="none" stroke="{PAPER}" stroke-width="2" '
             f'stroke-linecap="round" stroke-linejoin="round">{GLYPHS[glyph]}</g>')
 
 
 def round_badge(colour, glyph):
-    return f'<circle cx="49" cy="49" r="12" fill="{colour}" stroke="{PAPER}" stroke-width="3"/>' + _glyph(glyph)
+    return f'<circle cx="{BADGE}" cy="{BADGE}" r="12" fill="{colour}" stroke="{PAPER}" stroke-width="3"/>' + _glyph(glyph)
 
 
 def square_badge(glyph):
-    return (f'<rect x="37" y="37" width="24" height="24" rx="6" fill="{SLATE}" stroke="{PAPER}" '
+    return (f'<rect x="{BADGE - 12}" y="{BADGE - 12}" width="24" height="24" rx="6" fill="{SLATE}" stroke="{PAPER}" '
             f'stroke-width="3"/>' + _glyph(glyph))
 
 
@@ -109,13 +115,13 @@ def sheet(rows):
     def strip(bg, ink, border):
         cells = "".join(
             f'<figure style="margin:0;display:flex;flex-direction:column;align-items:center;gap:6px">'
-            f'<img src="svg/{f}" width="{96 if r["role"] == "orchestrator" else 56}" alt="{r["label"]}">'
-            f'<figcaption style="font-size:11px;color:{ink}">{r["label"]}</figcaption></figure>'
+            # every avatar at 96, 48 and 32 px: the eyes must read at each size
+            f'<div style="display:flex;align-items:flex-end;gap:6px">'
+            + "".join(f'<img src="svg/{f}" width="{s}" alt="{r["label"]} {s}px">' for s in (96, 48, 32))
+            + f'</div><figcaption style="font-size:11px;color:{ink}">{r["label"]}</figcaption></figure>'
             for f, r, _ in rows)
-        sizes = "".join(f'<img src="svg/orchestrator.svg" width="{s}" alt="Orchesh {s}px">' for s in (48, 32, 24))
         return (f'<div style="background:{bg};border:1.5px solid {border};border-radius:12px;padding:20px;'
-                f'display:flex;flex-wrap:wrap;align-items:flex-end;gap:18px">{cells}'
-                f'<div style="display:flex;align-items:flex-end;gap:10px;margin-left:auto">{sizes}</div></div>')
+                f'display:flex;flex-wrap:wrap;align-items:flex-end;gap:18px">{cells}</div>')
     return ('<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Orchesh avatars</title></head>\n'
             '<body style="margin:0;padding:32px;background:#f6f8fb;font-family:Roboto,Arial,sans-serif;'
             'display:flex;flex-direction:column;gap:16px">\n<h1 style="margin:0;font-size:22px">Orchesh avatars '
