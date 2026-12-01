@@ -29,7 +29,12 @@ test("a user message that is not an order (an answer) does not cut the thread", 
   assert.deepEqual(kept.map((r) => r.id).reverse(), [1, 2, 3]);
 });
 
-test("a chat with no marked order (from before loop 4.4) shows its messages as before", () => {
-  const kept = fromLastOrder(newestFirst([row(1, "user"), row(2, "assistant")]));
+test("a chat with no marked order (from before loop 4.4) starts at its newest user message", () => {
+  const kept = fromLastOrder(newestFirst([row(1, "user"), row(2, "assistant"), row(3, "user"), row(4, "assistant")]));
+  assert.deepEqual(kept.map((r) => r.id).reverse(), [3, 4]);
+});
+
+test("a chat with no user message at all shows what it has", () => {
+  const kept = fromLastOrder(newestFirst([row(1, "assistant"), row(2, "assistant")]));
   assert.deepEqual(kept.map((r) => r.id).reverse(), [1, 2]);
 });

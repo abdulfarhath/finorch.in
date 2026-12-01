@@ -4,7 +4,7 @@
  *
  * An order is the user message `placeOrder` stores with `order: true` in its card JSON. Answers, site replies and
  * words typed while a run waits are user messages too, but not orders. A chat with no marked order (messages from
- * before loop 4.4) is shown as before.
+ * before loop 4.4) starts at its newest user message, so an old chat never loads its whole history onto Home.
  */
 export const ORDER_MARK = "order";
 
@@ -14,7 +14,8 @@ export function isOrder(card: unknown): boolean {
 }
 
 /** `rows` newest first (the loader's query order): keeps the newest order and everything after it. */
-export function fromLastOrder<T extends { card: unknown }>(rows: T[]): T[] {
-  const i = rows.findIndex((r) => isOrder(r.card));
+export function fromLastOrder<T extends { card: unknown; role?: string }>(rows: T[]): T[] {
+  let i = rows.findIndex((r) => isOrder(r.card));
+  if (i < 0) i = rows.findIndex((r) => r.role === "user");
   return i < 0 ? rows : rows.slice(0, i + 1);
 }
