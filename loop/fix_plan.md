@@ -84,7 +84,8 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
   - Done (2026-12-01, third turn): the owner copied the dump; `~/Documents/orchesh/backups/2026-12-01-pre-stage3.sql` exists, starts with the pg_dump header and holds 34 `COPY public.` blocks plus the "dump complete" footer.
   - Done by the orchestrating session (2026-12-01 12:10): `~/Documents/orchesh/backups/2026-12-01-pre-stage3.sql`, 1.09 MB, 35 tables. 11.2 may start.
 - [x] 11.2 One hidden default session per user, made on first use; session pages and actions go; `session_values` and the vault stay. Test: two orders by a new user share one session.
-- [ ] 11.3 One thread per order. Test: a new order opens a new thread; Home shows only that thread.
+- [x] 11.3 One thread per order. Test: a new order opens a new thread; Home shows only that thread.
+  - Choice taken (no decision id left in this lane's range D-123 to D-139; owner may give one): a new `chats` row per new order, no schema change. `newOrderChat` points the hidden session's `chat_id` at it, so waits, card actions and the deck (which find runs through the session's chat) see the current order; a still-waiting run of an older order also shows there (one run at a time per user, D-139). Replies to an open question stay in the current thread. Other options: an `order_id` column on `messages`, or the 4.4 cut at the order mark. Undo: drop the `newOrderChat` call in `placeOrder`.
 - [ ] 11.4 Delete the pages from 9.10 and the code only they use; unsure files move to `~/Documents/_archive/orchesh-<date>/` and are listed in PROGRESS. Test: gate.
 
 ## Milestone 2: privacy hardening (spec: SPEC.md) (review: not yet)

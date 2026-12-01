@@ -14,4 +14,5 @@ export { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } f
 export * from "./skills.ts";
 export * from "./teach.ts";
 export * from "./work-sessions.ts";
+export * from "./chats.ts";
 export { listRunFeedback, saveRunFeedback } from "./feedback.ts";

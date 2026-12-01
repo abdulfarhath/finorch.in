@@ -15,7 +15,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  and, closeGate, createRun, desc, eq, isNotNull, loadVerifiedSkill, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
+  and, closeGate, createRun, desc, eq, isNotNull, loadVerifiedSkill, newOrderChat, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
   saveRunFeedback, subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
 import {
@@ -119,7 +119,7 @@ async function dispatchFor(tx: Tx, pick: Parameters<typeof dispatchPick>[0]): Pr
 
 async function placeOrder(raw: string, agentId: string | undefined, sessionId: string | undefined) {
   return withRequestUser(async (tx, user) => {
-    const chatId = await chatOf(tx, user.id, sessionId);
+    let chatId = await chatOf(tx, user.id, sessionId);
     // A run of this chat waits for a value: the reply is that value (lib/chat-answer.ts), not an order. It is not
     // PII-scanned: it goes to the session vault only, never to an AI call. "/…", "order …", "new order …" = an order.
     if (!looksLikeOrder(raw)) {
@@ -143,6 +143,7 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
       }
     }
     siteAsks.delete(askKey(user.id, chatId)); // a new order closes an open site question of this chat
+    chatId = await newOrderChat(tx, { userId: user.id, sessionId }); // loop 11.3: one thread per order
     const text = orderText(raw);
     const pii = scanPii([text]).length > 0;
     await appendCard(tx, user.id, "user", textCard(pii ? "(Order not kept: it looked like personal data.)" : text), { chatId, order: true });

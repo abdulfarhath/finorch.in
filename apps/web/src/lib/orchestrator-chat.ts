@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import {
-  chats, defaultWorkSession, desc, eq, getWorkSession, messages, sql, workSessions, type Tx,
+  chats, currentChatId, defaultWorkSession, desc, eq, getWorkSession, messages, sql, workSessions, type Tx,
 } from "@orchesh/db";
 import { parseTemplate, textFallback, type TemplateCardValue } from "@/components/templates/parse";
 import { enrichCard, LIVE_TEMPLATES } from "./cards/enrich";
@@ -32,14 +32,9 @@ const zMeta = z.object({ by: z.enum(["router", "ai", "code"]).catch("code"), tok
 /** Messages shown in the chat (newest kept). */
 const THREAD_LIMIT = 100;
 
-// shortcut: one running chat per user (the latest) unless a session names its chat — upgrade: chat list in the side nav
-async function latestChatId(tx: Tx): Promise<string | null> {
-  const [c] = await tx.select({ id: chats.id }).from(chats).orderBy(desc(chats.createdAt)).limit(1);
-  return c?.id ?? null;
-}
-
+/** The current thread (loop 11.3: the newest order's chat), made when there is none yet. */
 export async function ensureChat(tx: Tx, userId: string): Promise<string> {
-  const id = await latestChatId(tx);
+  const id = await currentChatId(tx);
   if (id) return id;
   const [c] = await tx.insert(chats).values({ userId }).returning({ id: chats.id });
   return c!.id;
@@ -102,7 +97,7 @@ export const textCard = (markdown: string): TemplateCardValue => ({ t: "text", v
  * facts. Older messages stay in the table.
  */
 export async function loadThread(tx: Tx, chatId?: string | null): Promise<ThreadMessage[]> {
-  const id = chatId ?? (await latestChatId(tx));
+  const id = chatId ?? (await currentChatId(tx));
   if (!id) return [];
   const rows = await tx.select({ id: messages.id, role: messages.role, card: messages.card, at: messages.createdAt }).from(messages)
     .where(eq(messages.chatId, id)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(THREAD_LIMIT);

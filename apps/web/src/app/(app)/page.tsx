@@ -1,4 +1,4 @@
-import { agents, asc, chats, desc } from "@orchesh/db";
+import { agents, asc, currentChatId } from "@orchesh/db";
 import { DECK_TERMS } from "@orchesh/shared";
 import { waitingAsk } from "@/lib/chat-answer";
 import { extensionId } from "@/lib/extension-id";
@@ -11,14 +11,13 @@ import { initialsOf } from "@/lib/shell-data";
 import { Chat } from "./chat/Chat";
 
 /**
- * Home is the chat (loop 4.3, SPEC-2 brief §6 stage 1): the order box and the thread of the current chat (`/chat`
+ * Home is the chat (loop 4.3, SPEC-2 brief §6 stage 1): the order box and the thread of the current order (`/chat`
  * redirects here). No session in the address any more (loop 11.2: one hidden default session per user). The thread
  * is read from the DB on every request; nothing is written on GET.
  */
 export default async function HomePage() {
   const data = await withRequestUser(async (tx, user) => {
-    const [c] = await tx.select({ id: chats.id }).from(chats).orderBy(desc(chats.createdAt)).limit(1);
-    const chatId = c?.id ?? null;
+    const chatId = await currentChatId(tx); // loop 11.3: one thread per order; Home shows the newest order's thread
     const thread = chatId ? await loadThread(tx, chatId) : [];
     const agentList = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.createdAt));
     const w = chatId ? await waitingAsk(tx, chatId) : null;
