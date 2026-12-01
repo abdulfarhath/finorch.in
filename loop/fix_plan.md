@@ -80,6 +80,7 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 
 - [ ] 11.1 `pg_dump` of the local database (port 5433) to `~/Documents/orchesh/backups/<date>-pre-stage3.sql`; path in PROGRESS. No test; the file must exist and be non-empty.
   - Blocked (2026-12-01 turn): `pg_dump` ran inside the container (`docker exec orchesh-build-kit-postgres-1 pg_dump -U orchesh -d orchesh --no-owner --file=/tmp/pre-stage3.sql`, exit 0; no `pg_dump` on the host), but the loop's permissions refuse any write outside the repo (`mkdir ~/Documents/orchesh/backups` needs approval and nobody is present to give it). Owner: allow writes to `~/Documents/orchesh/backups/` for the loop, or run `mkdir -p ~/Documents/orchesh/backups && docker cp orchesh-build-kit-postgres-1:/tmp/pre-stage3.sql ~/Documents/orchesh/backups/2026-12-01-pre-stage3.sql` once. 11.2 onward must wait for this backup.
+  - Second try (2026-12-01, later turn): still blocked; the loop cannot even list `~/Documents/orchesh/backups` (outside the allowed directory). Gate green. Nothing changed. Loop stops on 11.1 until the owner does the step above.
 - [ ] 11.2 One hidden default session per user, made on first use; session pages and actions go; `session_values` and the vault stay. Test: two orders by a new user share one session.
 - [ ] 11.3 One thread per order. Test: a new order opens a new thread; Home shows only that thread.
 - [ ] 11.4 Delete the pages from 9.10 and the code only they use; unsure files move to `~/Documents/_archive/orchesh-<date>/` and are listed in PROGRESS. Test: gate.
