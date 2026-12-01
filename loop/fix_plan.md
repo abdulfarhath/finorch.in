@@ -83,7 +83,7 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
   - Second try (2026-12-01, later turn): still blocked; the loop cannot even list `~/Documents/orchesh/backups` (outside the allowed directory). Gate green. Nothing changed. Loop stops on 11.1 until the owner does the step above.
   - Done (2026-12-01, third turn): the owner copied the dump; `~/Documents/orchesh/backups/2026-12-01-pre-stage3.sql` exists, starts with the pg_dump header and holds 34 `COPY public.` blocks plus the "dump complete" footer.
   - Done by the orchestrating session (2026-12-01 12:10): `~/Documents/orchesh/backups/2026-12-01-pre-stage3.sql`, 1.09 MB, 35 tables. 11.2 may start.
-- [ ] 11.2 One hidden default session per user, made on first use; session pages and actions go; `session_values` and the vault stay. Test: two orders by a new user share one session.
+- [x] 11.2 One hidden default session per user, made on first use; session pages and actions go; `session_values` and the vault stay. Test: two orders by a new user share one session.
 - [ ] 11.3 One thread per order. Test: a new order opens a new thread; Home shows only that thread.
 - [ ] 11.4 Delete the pages from 9.10 and the code only they use; unsure files move to `~/Documents/_archive/orchesh-<date>/` and are listed in PROGRESS. Test: gate.
 

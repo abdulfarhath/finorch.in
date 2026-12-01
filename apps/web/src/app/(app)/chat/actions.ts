@@ -35,7 +35,7 @@ import { fillFromOrder } from "@/lib/order-values";
 import { GUIDE_MAX_BYTES, GUIDE_MAX_CHARS, guideFileText } from "@/lib/guide-text";
 import { errorCard, route } from "@/lib/orchestrator";
 import { answerWaiting, looksLikeOrder, orderText, waitingAsk } from "@/lib/chat-answer";
-import { appendCard, chatOf, currentSession, freeSession, textCard } from "@/lib/orchestrator-chat";
+import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
 import { loadReview, ReviewError } from "@/lib/review";
 import { confirmRule, RuleError } from "@/lib/rules";
 import { controlRun, runStatusChanged } from "@/lib/runs";
@@ -150,7 +150,7 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
       await appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", "This looks like personal data. Do not type PAN, Aadhaar, OTP, passwords or bank numbers here; they come from your session."), { chatId });
       return { chatId, checking: [] as string[] };
     }
-    const session = sessionId ? { id: sessionId } : await currentSession(tx, user.id, chatId, text);
+    const session = sessionId ? { id: sessionId } : await userSession(tx, user.id);
     const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId });
     if ("card" in reply) await appendCard(tx, user.id, "assistant", reply.card, { by: reply.by, tok: reply.tok, chatId });
     const linked = extractHosts(text);
@@ -205,14 +205,14 @@ async function refuse(e: unknown, chatId: string | undefined): Promise<ChatResul
 // ── runs ───────────────────────────────────────────────────────────────────
 
 /**
- * Replay (or prepare, R11) run of a saved soldier in the chat's session, with a run_progress card. `order`: the order
+ * Replay (or prepare, R11) run of a saved soldier in the user's default session (loop 11.2), with a run_progress card. `order`: the order
  * text that started it (stored as runs.goal): the soldier's values are first taken from it (a new order wins over a
  * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
  */
 async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string): Promise<ExtStart> {
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
   if (!s) throw new RunError("not_found", "Subagent not found.");
-  const session = await freeSession(tx, user.id, chatId, s.name);
+  const session = await userSession(tx, user.id);
   // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
   const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.replay, subagentId, goal });
@@ -458,7 +458,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
       }
     }
   }
-  const session = await freeSession(tx, user.id, chatId, t.taskText);
+  const session = await userSession(tx, user.id);
   const input = { sessionId: session.id, goal: t.taskText, agentId: t.agentId, startUrl: host ? startUrl : undefined };
   const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText: t.guide?.text });
   if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
@@ -521,7 +521,7 @@ export async function endUnstartedRun(input: unknown): Promise<ChatResult> {
 
 /**
  * The session a chat upload goes into ("attach file" in the order box, files of a `missing_data` card): the run's
- * session, the open session, or the current chat's session (made if there is none). The client then posts the file
+ * session, the session named by the client, or the user's default session (loop 11.2). The client then posts the file
  * to POST /api/sessions/:id/files.
  */
 export async function uploadSession(input: unknown): Promise<{ sessionId?: string; error?: string }> {
@@ -533,8 +533,7 @@ export async function uploadSession(input: unknown): Promise<{ sessionId?: strin
       if (run) return { sessionId: run.sessionId };
     }
     if (p.data.sessionId) return { sessionId: p.data.sessionId };
-    const c = await chatOf(tx, user.id, undefined);
-    return { sessionId: (await currentSession(tx, user.id, c, "Session")).id };
+    return { sessionId: (await userSession(tx, user.id)).id };
   });
 }
 
@@ -717,9 +716,9 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
           const r = await inChat((tx, user, c) => answerSite(tx, user, c, siteAnswer));
           return r ? paths(r) : { error: "This question is closed. Give the order again." };
         }
-        const r = await inChat(async (tx, user, c) => {
+        const r = await inChat(async (tx, user) => {
           const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
-          const sid = run?.sessionId ?? sessionId ?? (await currentSession(tx, user.id, c, "Session")).id;
+          const sid = run?.sessionId ?? sessionId ?? (await userSession(tx, user.id)).id;
           const runId = run ? a.runId : undefined;
           const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values: a.values, fileKeys: a.fileKeys });
           return { saved, runId, userId: user.id };

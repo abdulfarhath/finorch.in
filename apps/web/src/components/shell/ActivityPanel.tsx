@@ -25,7 +25,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
           <span className="row-title">{title}</span>
           <span className="readout">{T.runReadout(item.runNo, item.subagentName)}</span>
         </div>
-        <Link className="btn btn--secondary btn--sm" href={`/?session=${item.sessionId}`} aria-label={`${T.answer}: ${title}`}>
+        <Link className="btn btn--secondary btn--sm" href="/" aria-label={`${T.answer}: ${title}`}>
           {T.answer}
         </Link>
       </li>

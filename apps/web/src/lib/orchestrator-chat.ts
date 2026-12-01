@@ -8,8 +8,7 @@
  */
 import { z } from "zod";
 import {
-  chatWorkSession, chats, createWorkSession, desc, eq, getWorkSession, isTerminal, messages, runs, sql, subagents, workSessions,
-  type Tx,
+  chats, defaultWorkSession, desc, eq, getWorkSession, messages, sql, workSessions, type Tx,
 } from "@orchesh/db";
 import { parseTemplate, textFallback, type TemplateCardValue } from "@/components/templates/parse";
 import { enrichCard, LIVE_TEMPLATES } from "./cards/enrich";
@@ -56,32 +55,18 @@ export async function chatOf(tx: Tx, userId: string, sessionId?: string | null):
   return c!.id;
 }
 
-/** The chat's current work session (latest), or a new one titled `title`. */
-export async function currentSession(tx: Tx, userId: string, chatId: string, title: string) {
-  return chatWorkSession(tx, { userId, chatId, title: title.slice(0, 80) });
+/**
+ * loop 11.2 (SIMPLIFY_BRIEF 3.3): the session every order, run and upload goes into: the user's one hidden default
+ * session, made on first use (linked to the current chat). One active run per session (D-20) now means one run at
+ * a time per user (D-139).
+ */
+export async function userSession(tx: Tx, userId: string) {
+  return defaultWorkSession(tx, { userId, chatId: await ensureChat(tx, userId) });
 }
 
-/**
- * The session a new run goes into: the chat's current session, or a new session in the same chat when the
- * current one already has a run in progress (one active run per session, D-20).
- */
-export async function freeSession(tx: Tx, userId: string, chatId: string, title: string) {
-  const s = await currentSession(tx, userId, chatId, title);
-  const [active] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.sessionId, s.id))
-    .orderBy(desc(runs.createdAt)).limit(1);
-  if (!active || isTerminal(active.status)) return s;
-  return createWorkSession(tx, { userId, chatId, title: title.slice(0, 80) });
-}
-
-/**
- * The work session a new run belongs to (POST /api/runs): `sessionId` when given (RLS: the caller's own), else the
- * latest work session of the current chat, else a new one titled after the soldier.
- */
-export async function runSession(tx: Tx, userId: string, r: { sessionId?: string | null; subagentId?: string | null }) {
-  if (r.sessionId) return getWorkSession(tx, r.sessionId);
-  const chatId = await ensureChat(tx, userId);
-  const [s] = r.subagentId ? await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, r.subagentId)).limit(1) : [];
-  return chatWorkSession(tx, { userId, chatId, title: s?.name ?? "Session" });
+/** The work session a new run belongs to (POST /api/runs): `sessionId` when given (RLS: the caller's own), else the default one. */
+export async function runSession(tx: Tx, userId: string, r: { sessionId?: string | null }) {
+  return r.sessionId ? getWorkSession(tx, r.sessionId) : userSession(tx, userId);
 }
 
 /**

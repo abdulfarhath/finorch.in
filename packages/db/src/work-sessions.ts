@@ -49,11 +49,15 @@ export async function createWorkSession(tx: Tx, s: { userId: string; title: stri
   return row!;
 }
 
-/** The chat's latest work session, or a new one titled `title`. */
-export async function chatWorkSession(tx: Tx, s: { userId: string; chatId: string; title: string }) {
-  const [row] = await tx.select().from(workSessions).where(eq(workSessions.chatId, s.chatId))
+/**
+ * loop 11.2 (SIMPLIFY_BRIEF 3.3): the user's one hidden work session, made on first use. Every order, run, upload and
+ * value of the user goes here. It is the user's newest work session (nothing else makes one any more), so a user
+ * from before keeps the values of their last session; one removed by retention is made again on the next use.
+ */
+export async function defaultWorkSession(tx: Tx, s: { userId: string; chatId?: string | null }) {
+  const [row] = await tx.select().from(workSessions).where(eq(workSessions.userId, s.userId))
     .orderBy(desc(workSessions.createdAt)).limit(1);
-  return row ?? createWorkSession(tx, s);
+  return row ?? createWorkSession(tx, { userId: s.userId, title: "default", chatId: s.chatId ?? null });
 }
 
 /** A work session of the caller (RLS), or SessionError not_found. */
