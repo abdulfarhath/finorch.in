@@ -3,13 +3,23 @@
  * subagent under the chosen agent (or a new one), names it, then signs the draft through `approveAndSign` (re-hash
  * stored bytes, KeyProvider signature, approved, older approved version retired). Runs inside the caller's
  * transaction: a failed check leaves the draft unsigned and unmoved.
+ *
+ * Read side (`loadDraft`, `rankPlacement`, FX8.2): a draft = a `skills` row with `status = 'draft'` (approved_at
+ * null, no signature), written by `writeSkillVersion` under a subagent the training engine created. Its saved steps
+ * are the stored recipe.json (v3 format), read back with the byte + hash checks of `versionFiles`. Structure only:
+ * value names, labels, gate kinds; never a value.
  */
 import { z } from "zod";
-import { agents, approveAndSign, eq, skills, subagents, type Tx } from "@orchesh/db";
-import { ENUMS, SAVE_SOLDIER_TERMS as T } from "@orchesh/shared";
+import {
+  agents, and, approveAndSign, desc, eq, inArray, ne, runs, skills, subagents, type SkillContent, type SkillRow, type Tx,
+} from "@orchesh/db";
+import { ENUMS, SAVE_SUBAGENT_TERMS as T, type Recipe } from "@orchesh/shared";
+// Relative import (not "@/"): the node test runner does not resolve the app alias.
+import { avatarWhoFor, type AvatarWho } from "../components/Avatar";
 import { auditAs } from "./audit";
-import { versionFiles } from "./skill-pages";
-import { keywordTokens } from "./teach-check";
+import { loadAgents } from "./shell-data";
+import { liveFiles, versionFiles } from "./skill-pages";
+import { keywordTokens, recipeTexts } from "./teach-check";
 
 /** Same shape as the `subagent_save` template action (components/templates/actions.ts). */
 export const zSave = z.strictObject({
@@ -61,7 +71,7 @@ export async function saveDraft(
     let agentId: string;
     if (place.kind === "agent") {
       const [a] = await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, place.agentId));
-      if (!a) throw new SaveRefused(T.officerGone);
+      if (!a) throw new SaveRefused(T.agentGone);
       agentId = a.id;
     } else {
       const all = await tx.select({ slug: agents.slug }).from(agents);
@@ -91,3 +101,74 @@ export async function saveDraft(
 /** What the chat card shows after a save: one status line, no redirect (the user stays in the chat). */
 export const saveCardResult = (saved: { version: number }, name: string): { status: string } =>
   ({ status: `Saved and signed: ${name} (v${saved.version}). Next time it runs by itself.` });
+
+export type PlacementOption = {
+  agentId: string;
+  name: string;
+  who: AvatarWho;
+  /** 0–99, best first. */
+  pct: number;
+  samePortal: boolean;
+};
+
+export type DraftView = {
+  skill: SkillRow;
+  subagent: { id: string; name: string; agentId: string };
+  files: SkillContent | null;
+  /** The training run that wrote this draft, if the engine linked it (runs.skill_id = draft id). */
+  runId: string | null;
+  /** The subagent already has a signed or retired version: this draft is its next version, placement is fixed. */
+  newVersion: boolean;
+  placement: PlacementOption[];
+  /** Palette a new agent would take (next in order). */
+  nextWho: AvatarWho;
+};
+
+/**
+ * Placement suggestion: the old teach flow's keyword + site overlap (lib/teach.ts suggestPlacement), ranked for every
+ * agent instead of only the best. Percent = 60 % shared sites + 40 % shared words (5 words = full).
+ */
+// shortcut: the percent is a heuristic over the teach-flow score parts, not a calibrated probability — upgrade: tune on real placements
+export async function rankPlacement(tx: Tx, recipe: Recipe, excludeSubagentId?: string): Promise<PlacementOption[]> {
+  const agentList = await loadAgents(tx);
+  const words = keywordTokens(recipeTexts(recipe));
+  const rows = await tx.select({ id: agents.id, name: agents.name, keywords: agents.keywords }).from(agents);
+  const subs = (await tx.select({
+    id: subagents.id, agentId: subagents.agentId, name: subagents.name, keywords: subagents.keywords, examples: subagents.examples,
+  }).from(subagents)).filter((s) => s.id !== excludeSubagentId);
+  const domains = new Map<string, string[]>();
+  for (const s of subs) {
+    const live = await liveFiles(tx, s.id);
+    if (live) domains.set(s.id, live.files.recipe.domains);
+  }
+  const out = rows.map((a) => {
+    const mine = subs.filter((s) => s.agentId === a.id);
+    const vocab = keywordTokens([a.name, ...a.keywords, ...mine.flatMap((s) => [s.name, ...s.keywords, ...s.examples])]);
+    const kw = [...words].filter((w) => vocab.has(w)).length;
+    const dom = [...new Set(mine.flatMap((s) => domains.get(s.id) ?? []))].filter((d) => recipe.domains.includes(d)).length;
+    const pct = Math.min(99, Math.round(100 * (0.6 * (dom / Math.max(1, recipe.domains.length)) + 0.4 * Math.min(1, kw / 5))));
+    return {
+      agentId: a.id, name: a.name, who: agentList.find((o) => o.id === a.id)?.who ?? "gst", pct, samePortal: dom > 0,
+    };
+  });
+  return out.sort((x, y) => y.pct - x.pct);
+}
+
+/** The draft with its saved steps and placement options; null when it is not this user's skill. */
+export async function loadDraft(tx: Tx, skillId: string): Promise<DraftView | null> {
+  const [skill] = await tx.select().from(skills).where(eq(skills.id, skillId));
+  if (!skill) return null;
+  const [sub] = await tx.select({ id: subagents.id, name: subagents.name, agentId: subagents.agentId })
+    .from(subagents).where(eq(subagents.id, skill.subagentId));
+  if (!sub) return null;
+  const files = await versionFiles(tx, skill);
+  const [run] = await tx.select({ id: runs.id }).from(runs).where(eq(runs.skillId, skill.id)).orderBy(desc(runs.createdAt)).limit(1);
+  const [other] = await tx.select({ id: skills.id }).from(skills)
+    .where(and(eq(skills.subagentId, sub.id), ne(skills.id, skill.id), inArray(skills.status, ["approved", "retired"]))).limit(1);
+  const placement = files ? await rankPlacement(tx, files.recipe, sub.id) : [];
+  const agentCount = (await tx.select({ id: agents.id }).from(agents)).length;
+  return {
+    skill, subagent: sub, files, runId: run?.id ?? null, newVersion: !!other,
+    placement, nextWho: avatarWhoFor(agentCount),
+  };
+}

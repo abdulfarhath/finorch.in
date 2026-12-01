@@ -74,9 +74,9 @@ export async function perSession(tx: Tx) {
 export async function perRun(tx: Tx) {
   const { rows } = await tx.execute<Raw & {
     id: string; status: RunStatus; mode: string; started_at: string | null; created_at: string;
-    goal: string | null; soldier: string | null; session: string;
+    goal: string | null; subagent: string | null; session: string;
   }>(sql`
-    select r.id, r.status, r.mode, r.started_at, r.created_at, r.goal, s.name as soldier, w.title as session, ${SUMS}
+    select r.id, r.status, r.mode, r.started_at, r.created_at, r.goal, s.name as subagent, w.title as session, ${SUMS}
     from runs r
     join work_sessions w on w.id = r.session_id
     left join skills k on k.id = r.skill_id
@@ -86,15 +86,15 @@ export async function perRun(tx: Tx) {
     order by r.created_at desc
     limit 100`);
   return rows.map((r) => ({
-    id: r.id, status: r.status, mode: r.mode, goal: r.goal, soldier: r.soldier, session: r.session,
+    id: r.id, status: r.status, mode: r.mode, goal: r.goal, subagent: r.subagent, session: r.session,
     when: new Date(r.started_at ?? r.created_at), ...fromRaw(r),
   }));
 }
 
 /** All time, per soldier (subagent). Training runs that have no soldier yet are one row with a null id. */
-export async function perSoldier(tx: Tx) {
-  const { rows } = await tx.execute<Raw & { id: string | null; soldier: string | null; officer: string | null; runs: number }>(sql`
-    select s.id, s.name as soldier, a.name as officer, count(distinct r.id)::int as runs, ${SUMS}
+export async function perSubagent(tx: Tx) {
+  const { rows } = await tx.execute<Raw & { id: string | null; subagent: string | null; agent: string | null; runs: number }>(sql`
+    select s.id, s.name as subagent, a.name as agent, count(distinct r.id)::int as runs, ${SUMS}
     from runs r
     left join skills k on k.id = r.skill_id
     left join subagents s on s.id = k.subagent_id
@@ -102,5 +102,5 @@ export async function perSoldier(tx: Tx) {
     left join ai_usage u on u.run_id = r.id
     group by s.id, s.name, a.name
     order by (s.id is null), sum(u.input_t + u.output_t + u.cache_read_t + u.cache_write_t) desc nulls last, s.name`);
-  return rows.map((r) => ({ id: r.id, soldier: r.soldier, officer: r.officer, runs: r.runs, ...fromRaw(r) }));
+  return rows.map((r) => ({ id: r.id, subagent: r.subagent, agent: r.agent, runs: r.runs, ...fromRaw(r) }));
 }

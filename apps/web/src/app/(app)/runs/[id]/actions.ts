@@ -29,7 +29,7 @@ export async function runPageAction(input: unknown): Promise<RunActionResult> {
     if (action === "confirm") {
       const skillRun = await withRequestUser(async (tx) => {
         const view = await loadRunView(tx, runId);
-        return !!view.soldier;
+        return !!view.subagent;
       });
       if (skillRun) {
         const r = await approveReview({ runId });
@@ -64,7 +64,7 @@ export async function runPageAction(input: unknown): Promise<RunActionResult> {
     return out.next ? { runId: out.next } : {};
   } catch (e) {
     if (e instanceof RunError) return { error: e.message };
-    if (e instanceof SkillIntegrityError) return { error: "This soldier version failed its integrity check." };
+    if (e instanceof SkillIntegrityError) return { error: "This saved subagent failed its integrity check." };
     throw e;
   }
 }

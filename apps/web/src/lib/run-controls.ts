@@ -43,7 +43,7 @@ export async function retryRun(tx: Tx, who: Who, runId: string): Promise<{ runId
 export async function confirmTrainingReview(tx: Tx, who: Who, runId: string): Promise<ControlledRun> {
   const [locked] = await tx.select({ status: runs.status, skillId: runs.skillId }).from(runs).where(eq(runs.id, runId)).for("update");
   if (!locked) throw new RunError("not_found", "Run not found.");
-  if (locked.skillId) throw new RunError("conflict", "This run has a saved soldier: use its field review.");
+  if (locked.skillId) throw new RunError("conflict", "This run has a saved subagent: use its field review.");
   if (locked.status !== S.ready_to_submit) throw new RunError("conflict", "This run is not waiting for a field check.");
   await auditAs(tx, who, "run.review.approve", runId, "training");
   return controlRun(tx, who, runId, "resume");

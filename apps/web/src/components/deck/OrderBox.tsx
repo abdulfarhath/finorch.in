@@ -10,11 +10,11 @@ import { giveOrder, uploadSession, type ChatResult } from "@/app/(app)/chat/acti
 import { fileNameOf, uploadToSession } from "./upload-client";
 import { UploadChips, useUploads } from "./UploadChips";
 
-export type OrderOfficer = { id: string; name: string };
+export type OrderAgent = { id: string; name: string };
 export type OrderBoxHandle = { fill: (text: string, agentId?: string) => void };
 
 type Props = {
-  officers: OrderOfficer[];
+  agents: OrderAgent[];
   /** Work session whose chat receives the order (chat page); none = the current chat. */
   sessionId?: string;
   placeholder: string;
@@ -25,7 +25,7 @@ type Props = {
 };
 
 export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
-  { officers, sessionId, placeholder, uploadRoute, onDone },
+  { agents, sessionId, placeholder, uploadRoute, onDone },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -35,7 +35,7 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
   const box = useRef<HTMLTextAreaElement>(null);
   const hint = useId();
   const attachNote = useId();
-  const officerId = useId();
+  const agentSelectId = useId();
 
   useImperativeHandle(ref, () => ({
     fill(t, a) {
@@ -106,16 +106,16 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
       />
       <p id={hint} className="tpl-sr-only">{T.orderHint}</p>
       <div className="order-actions">
-        <label htmlFor={officerId} className="tpl-sr-only">{T.officerLabel}</label>
+        <label htmlFor={agentSelectId} className="tpl-sr-only">{T.agentLabel}</label>
         <select
-          id={officerId}
+          id={agentSelectId}
           className="btn btn--secondary btn--sm"
           value={agentId}
           onChange={(e) => setAgentId(e.target.value)}
         >
-          <option value="">{T.officerAuto}</option>
-          {officers.map((o) => (
-            <option key={o.id} value={o.id}>{T.officerPick(o.name)}</option>
+          <option value="">{T.agentAuto}</option>
+          {agents.map((o) => (
+            <option key={o.id} value={o.id}>{T.agentPick(o.name)}</option>
           ))}
         </select>
         {uploadRoute ? (

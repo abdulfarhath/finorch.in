@@ -145,7 +145,7 @@ export async function runTokens(tx: Tx, runId: string): Promise<number> {
 export async function resultFacts(tx: Tx, runId: string): Promise<Facts<T.ResultData> | null> {
   const [r] = await tx.select({
     status: runs.status, createdAt: runs.createdAt, startedAt: runs.startedAt, endedAt: runs.endedAt,
-    soldier: subagents.name, agentId: subagents.agentId, agent: agents.name,
+    subagent: subagents.name, agentId: subagents.agentId, agent: agents.name,
   }).from(runs).leftJoin(skills, eq(skills.id, runs.skillId)).leftJoin(subagents, eq(subagents.id, skills.subagentId))
     .leftJoin(agents, eq(agents.id, subagents.agentId))
     .where(eq(runs.id, runId)).limit(1);
@@ -160,7 +160,7 @@ export async function resultFacts(tx: Tx, runId: string): Promise<Facts<T.Result
   const end = (r.endedAt ?? new Date()).getTime();
   return {
     runLabel: runLabel(runId),
-    title: clip(r.soldier ?? "training", 120),
+    title: clip(r.subagent ?? "training", 120),
     who: await paletteOf(tx, r.agentId),
     agent: r.agent ? clip(r.agent, 120) : null,
     status: r.status,

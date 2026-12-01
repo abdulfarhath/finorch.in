@@ -19,7 +19,7 @@ export const trainingStartUrl = (ls: RunLoopState | undefined | null): string | 
  * The start page of a soldier: the newest training (or demo) run that wrote any version of it.
  */
 // shortcut: a soldier's start page is read from the training run of any of its versions, not from the signed recipe (recipe.schema.json is strict and has no start_url) — upgrade: a `start_url` field in recipe.json, covered by the content hash and the signature
-export async function soldierStartUrl(tx: Tx, subagentId: string): Promise<string | undefined> {
+export async function subagentStartUrl(tx: Tx, subagentId: string): Promise<string | undefined> {
   const ids = (await tx.select({ id: skills.id }).from(skills).where(eq(skills.subagentId, subagentId))).map((x) => x.id);
   if (!ids.length) return undefined;
   const [tr] = await tx.select({ loopState: runs.loopState }).from(runs)

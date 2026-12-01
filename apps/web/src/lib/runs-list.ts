@@ -7,7 +7,7 @@ import {
 } from "@orchesh/db";
 import type { RunMode, RunStatus } from "@orchesh/shared";
 import { type AvatarState, type AvatarWho } from "../components/Avatar";
-import { loadOfficers } from "./shell-data";
+import { loadAgents } from "./shell-data";
 
 export const RUN_FILTERS = ["all", "running", "your_turn", "failed", "done"] as const;
 export type RunFilter = (typeof RUN_FILTERS)[number];
@@ -29,8 +29,8 @@ export type RunRow = {
   mode: RunMode;
   /** Training run with no saved soldier yet: the order text, shown as "<goal> (new)". */
   goal: string | null;
-  officer: string | null;
-  soldier: string | null;
+  agent: string | null;
+  subagent: string | null;
   who: AvatarWho;
   sessionTitle: string;
   /** Open gate kind (LOGIN, OTP …) or hand-over kind, if any. */
@@ -72,8 +72,8 @@ export async function runCounts(tx: Tx): Promise<Record<RunFilter, number>> {
 
 /** Newest runs first, with soldier, officer palette, session title, open gate and steps done. */
 export async function loadRuns(tx: Tx, filter: RunFilter, opts: { subagentId?: string; limit?: number } = {}): Promise<RunRow[]> {
-  const officers = await loadOfficers(tx);
-  const who = new Map(officers.map((o) => [o.id, o.who]));
+  const agentList = await loadAgents(tx);
+  const who = new Map(agentList.map((o) => [o.id, o.who]));
   const where = and(
     filter === "all" ? undefined : inArray(runs.status, BY_FILTER[filter]),
     opts.subagentId ? eq(skills.subagentId, opts.subagentId) : undefined,
@@ -81,7 +81,7 @@ export async function loadRuns(tx: Tx, filter: RunFilter, opts: { subagentId?: s
   const rows = await tx.select({
     id: runs.id, status: runs.status, mode: runs.mode, goal: runs.goal, tokens: runs.tokensTotal, at: runs.createdAt,
     sessionTitle: workSessions.title, skillId: runs.skillId, skillStatus: skills.status,
-    soldier: subagents.name, agentId: agents.id, officer: agents.name, gate: gateEvents.kind,
+    subagent: subagents.name, agentId: agents.id, agent: agents.name, gate: gateEvents.kind,
     stepsDone: sql<number>`(select count(*)::int from ${runSteps} where ${runSteps.runId} = ${runs.id} and ${runSteps.ok} = true)`,
   })
     .from(runs)
@@ -95,7 +95,7 @@ export async function loadRuns(tx: Tx, filter: RunFilter, opts: { subagentId?: s
     .limit(opts.limit ?? RUNS_LIMIT);
   return rows.map((r) => ({
     id: r.id, status: r.status, mode: r.mode, goal: r.goal,
-    officer: r.officer, soldier: r.soldier,
+    agent: r.agent, subagent: r.subagent,
     // A training run without a soldier yet takes the "new officer" palette.
     who: (r.agentId && who.get(r.agentId)) || "sand",
     sessionTitle: r.sessionTitle, gate: r.gate, stepsDone: r.stepsDone, tokens: r.tokens, at: r.at,

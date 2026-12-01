@@ -23,16 +23,16 @@ export function runStateWord(r: RunRow): string {
 }
 
 /** "GST / Registration" · "Order a pant (new)" for a training run with no soldier yet. */
-export function soldierTitle(r: RunRow): string {
-  if (r.soldier) return r.officer ? `${r.officer} / ${r.soldier}` : r.soldier;
-  return T.newSoldier(r.goal?.trim() || T.untitledTraining);
+export function subagentTitle(r: RunRow): string {
+  if (r.subagent) return r.agent ? `${r.agent} / ${r.subagent}` : r.subagent;
+  return T.newSubagent(r.goal?.trim() || T.untitledTraining);
 }
 
 /**
  * Runs table (Runs.html): run, soldier, session, state, mode, steps, tokens, when, action. State = avatar (ring + face)
  * + word + colour. Used by the Runs page and the soldier page's "last runs".
  */
-export function RunsTable({ rows, caption, hideSoldier = false }: { rows: RunRow[]; caption: string; hideSoldier?: boolean }) {
+export function RunsTable({ rows, caption, hideSubagent = false }: { rows: RunRow[]; caption: string; hideSubagent?: boolean }) {
   return (
     <div className="well tablebox">
       <table>
@@ -40,7 +40,7 @@ export function RunsTable({ rows, caption, hideSoldier = false }: { rows: RunRow
         <thead>
           <tr>
             <th scope="col">{T.cols.run}</th>
-            {!hideSoldier && <th scope="col">{T.cols.soldier}</th>}
+            {!hideSubagent && <th scope="col">{T.cols.subagent}</th>}
             <th scope="col">{T.cols.session}</th>
             <th scope="col">{T.cols.state}</th>
             <th scope="col">{T.cols.mode}</th>
@@ -62,7 +62,7 @@ export function RunsTable({ rows, caption, hideSoldier = false }: { rows: RunRow
                     <Link className="link" href={`/runs/${r.id}`}>{T.runLabel(n)}</Link>
                   </span>
                 </th>
-                {!hideSoldier && <td className="clip" title={soldierTitle(r)}>{soldierTitle(r)}</td>}
+                {!hideSubagent && <td className="clip" title={subagentTitle(r)}>{subagentTitle(r)}</td>}
                 <td className="readout clip" title={r.sessionTitle}>{r.sessionTitle.toLowerCase()}</td>
                 <td className={TONE[state]}>{runStateWord(r)}</td>
                 <td className="readout">{T.mode[r.mode]}</td>

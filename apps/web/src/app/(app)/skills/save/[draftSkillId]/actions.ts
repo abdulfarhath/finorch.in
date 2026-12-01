@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { SkillIntegrityError, eq, skills } from "@orchesh/db";
-import { SAVE_SOLDIER_TERMS as T } from "@orchesh/shared";
+import { SAVE_SUBAGENT_TERMS as T } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
 import { withRequestUser } from "@/lib/session";
 import { saveDraft, SaveRefused, zSave } from "@/lib/save-subagent";
@@ -19,13 +19,13 @@ function readForm(form: FormData) {
     draftSkillId: form.get("draftSkillId"),
     name: form.get("name"),
     place: place === "new"
-      ? { kind: "new", name: form.get("newOfficer") ?? "" }
+      ? { kind: "new", name: form.get("newAgent") ?? "" }
       : { kind: "agent", agentId: place.replace(/^agent:/, "") },
   };
 }
 
 /** [save and sign] (R8) on the save page: the same body as the chat card (`lib/save-subagent.ts` `saveDraft`). */
-export async function saveSoldier(_prev: SaveState, form: FormData): Promise<SaveState> {
+export async function saveSubagent(_prev: SaveState, form: FormData): Promise<SaveState> {
   const raw = readForm(form);
   if (raw.place.kind === "new" && !String(raw.place.name ?? "").trim()) return { error: T.needName };
   const p = zSave.safeParse(raw);

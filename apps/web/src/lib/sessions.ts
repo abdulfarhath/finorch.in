@@ -127,12 +127,12 @@ export async function filesOfSession(tx: Tx, sessionId: string): Promise<Session
   }).from(sessionFiles).where(eq(sessionFiles.sessionId, sessionId)).orderBy(asc(sessionFiles.createdAt));
 }
 
-export interface SessionRunRow { id: string; status: RunStatus; mode: RunMode; soldier: string | null; goal: string | null; createdAt: Date }
+export interface SessionRunRow { id: string; status: RunStatus; mode: RunMode; subagent: string | null; goal: string | null; createdAt: Date }
 
 /** Runs of a session, newest first. */
 export async function runsOfSession(tx: Tx, sessionId: string): Promise<SessionRunRow[]> {
   return tx.select({
-    id: runs.id, status: runs.status, mode: runs.mode, soldier: subagents.name, goal: runs.goal, createdAt: runs.createdAt,
+    id: runs.id, status: runs.status, mode: runs.mode, subagent: subagents.name, goal: runs.goal, createdAt: runs.createdAt,
   }).from(runs)
     .leftJoin(skills, eq(skills.id, runs.skillId))
     .leftJoin(subagents, eq(subagents.id, skills.subagentId))

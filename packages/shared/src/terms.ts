@@ -45,7 +45,7 @@ export const SHELL_TERMS = {
   asideLabel: "activity",
   skipToContent: "skip to content",
   nav: { home: TERMS.home, agents: TERMS.agents, runs: TERMS.runs, subagents: TERMS.subagents, files: "files", usage: "usage", settings: "settings" },
-  officersGroup: TERMS.agents,
+  agentsGroup: TERMS.agents,
   live: (n: number) => `${n} live`,
   open: (n: number) => `${n} open`,
   yourTurn: TERMS.gate,
@@ -120,10 +120,10 @@ export const WELCOME_TERMS = {
   },
   view: "view",
   state: { done: "done", next: TERMS.gate, todo: "not begun" },
-  officersTitle: `meet your ${TERMS.agents}`,
-  officerSummary: (officers: number, soldiers: number) =>
-    `${officers} ${officers === 1 ? TERMS.agent : TERMS.agents}, ${soldiers} ${soldiers === 1 ? TERMS.subagent : TERMS.subagents}`,
-  soldierCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
+  agentsTitle: `meet your ${TERMS.agents}`,
+  agentSummary: (agents: number, subagents: number) =>
+    `${agents} ${agents === 1 ? TERMS.agent : TERMS.agents}, ${subagents} ${subagents === 1 ? TERMS.subagent : TERMS.subagents}`,
+  subagentCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
   firstOrder: TERMS.giveOrder,
 } as const;
 
@@ -134,20 +134,20 @@ export const AUTH_TERMS = {
   signUp: "create your account",
   forgot: "reset your password",
   reset: "set a new password",
-  commander: TERMS.orchestrator,
+  orchestrator: TERMS.orchestrator,
 } as const;
 
 /** Usage (Usage.html): raw token counts, no billing, no money. */
 export const USAGE_TERMS = {
   pageTitle: "usage",
   filterLabel: "filter",
-  tabs: { session: `by ${TERMS.session}`, run: "by run", soldier: `by ${TERMS.subagent}` },
+  tabs: { session: `by ${TERMS.session}`, run: "by run", subagent: `by ${TERMS.subagent}` },
   cols: {
-    session: TERMS.session, run: "run", soldier: TERMS.subagent, runs: "runs", state: "state",
+    session: TERMS.session, run: "run", subagent: TERMS.subagent, runs: "runs", state: "state",
     input: "input", output: "output", cacheRead: "cache read", cacheWrite: "cache write", total: "total",
   },
   noSession: "no work (chat, allowed sites)",
-  noSoldier: `no ${TERMS.subagent} yet (${TERMS.training})`,
+  noSubagent: `no ${TERMS.subagent} yet (${TERMS.training})`,
   empty: "No tokens used yet.",
   note: "Raw token counts only. No billing.",
   monthLabel: "this month",
@@ -262,7 +262,7 @@ export const SESSION_TERMS = {
   runsTitle: "runs of this work",
   cols: {
     field: "field", value: "value", from: "from", state: "state", file: "file", aiName: "name for the ai", size: "size",
-    added: "added", action: "action", run: TERMS.run, soldier: TERMS.subagent, mode: "mode", started: "started",
+    added: "added", action: "action", run: TERMS.run, subagent: TERMS.subagent, mode: "mode", started: "started",
     session: TERMS.session, files: "files", values: "values", runs: TERMS.runs, lastUsed: "last used",
   },
   source: { upload: (file: string | null) => (file ? `${file} upload` : "file upload"), you: "you", ai_ask: "asked by the ai" },
@@ -339,7 +339,7 @@ export const DECK_TERMS = {
   counts: {
     live: (n: number) => `${n} running`,
     turn: (n: number) => `${n} need you`,
-    soldiers: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
+    subagents: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
   },
   orderPlaceholder: "Renew the LUT for ABC Traders",
   replyPlaceholder: `Reply to the ${TERMS.orchestrator}`,
@@ -351,9 +351,9 @@ export const DECK_TERMS = {
   yourTurnNow: "Your turn. The card is at the end of the chat.",
   orderHint: "Enter gives the order. Shift and Enter adds a new line. Do not type PAN, Aadhaar, OTP or passwords.",
   orderEmpty: "Type an order.",
-  officerAuto: `${TERMS.agent}: auto`,
-  officerPick: (name: string) => `${TERMS.agent}: ${name.toLowerCase()}`,
-  officerLabel: `choose the ${TERMS.agent}`,
+  agentAuto: `${TERMS.agent}: auto`,
+  agentPick: (name: string) => `${TERMS.agent}: ${name.toLowerCase()}`,
+  agentLabel: `choose the ${TERMS.agent}`,
   attachFile: "attach file",
   attachSoon: "Attach files on the work page (not here yet).",
   attached: "attached to this work",
@@ -368,19 +368,19 @@ export const DECK_TERMS = {
   routeYou: "you",
   routeOrderGiven: "order given",
   routeBy: (by: "router" | "ai" | "code", tok: number) => (by === "router" ? "routed, 0 tok" : by === "ai" ? `routed, ${tok} tok` : "code"),
-  routeOfficer: (name: string) => `${name.toLowerCase()} ${TERMS.agent}`,
-  routeNoOfficer: `no ${TERMS.agent} yet`,
-  routePicked: (soldier: string) => `picked ${soldier.toLowerCase()}`,
-  routeNoSoldier: `no ${TERMS.subagent} yet`,
+  routeAgent: (name: string) => `${name.toLowerCase()} ${TERMS.agent}`,
+  routeNoAgent: `no ${TERMS.agent} yet`,
+  routePicked: (subagent: string) => `picked ${subagent.toLowerCase()}`,
+  routeNoSubagent: `no ${TERMS.subagent} yet`,
   routeSite: "the site",
   routeSiteNote: "in your browser",
   routeStep: (n: number) => `step ${n}`,
-  officersTitle: `your ${TERMS.agents}`,
-  officersCount: (o: number, s: number) =>
+  agentsTitle: `your ${TERMS.agents}`,
+  agentsCount: (o: number, s: number) =>
     `${o} ${o === 1 ? TERMS.agent : TERMS.agents}, ${s} ${s === 1 ? TERMS.subagent : TERMS.subagents}`,
-  soldierCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
-  trainSoldier: `train a ${TERMS.subagent}`,
-  noOfficers: `No ${TERMS.agents} yet. Give an order and I learn it with you.`,
+  subagentCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
+  trainSubagent: `train a ${TERMS.subagent}`,
+  noAgents: `No ${TERMS.agents} yet. Give an order and I learn it with you.`,
   /** Home empty state (loop 8.4): mascot + up to 4 suggestion cards; a card fills the order box. */
   emptyTitle: "What should I do first?",
   suggestionsLabel: "suggestions",
@@ -419,12 +419,12 @@ export const RUNS_TERMS = {
   filters: { all: "all", running: "running", your_turn: TERMS.gate, failed: "failed", done: "done" },
   filterCount: (word: string, n: number) => `${word} ${n}`,
   cols: {
-    run: TERMS.run, soldier: TERMS.subagent, session: TERMS.session, state: "state", mode: "mode",
+    run: TERMS.run, subagent: TERMS.subagent, session: TERMS.session, state: "state", mode: "mode",
     steps: "steps", tokens: "tokens", when: "when", action: "action",
   },
   caption: "Runs, newest first",
   runLabel: (n: string) => `run ${n}`,
-  newSoldier: (goal: string) => `${goal} (new)`,
+  newSubagent: (goal: string) => `${goal} (new)`,
   untitledTraining: "new task",
   mode: { training: TERMS.training, replay: TERMS.replay, demo: TERMS.training, prepare: "prepare + check" },
   state: {
@@ -478,19 +478,19 @@ export const AGENTS_TERMS = {
 } as const;
 
 /** Old agents list (FX8.2, Officers.html), now the per-agent subagent list behind /agents/[id]. */
-export const OFFICERS_TERMS = {
+export const SUBAGENT_LIST_TERMS = {
   pageTitle: TERMS.agents,
-  allOfficers: `all ${TERMS.agents}`,
-  summary: (officers: number, soldiers: number) =>
-    `${officers} ${officers === 1 ? TERMS.agent : TERMS.agents}, ${soldiers} ${soldiers === 1 ? TERMS.subagent : TERMS.subagents}`,
-  soldierCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
-  soldiers: TERMS.subagents,
-  soldiersOf: (officer: string) => `${TERMS.subagents} of ${officer}`,
+  allAgents: `all ${TERMS.agents}`,
+  summary: (agents: number, subagents: number) =>
+    `${agents} ${agents === 1 ? TERMS.agent : TERMS.agents}, ${subagents} ${subagents === 1 ? TERMS.subagent : TERMS.subagents}`,
+  subagentCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
+  subagents: TERMS.subagents,
+  subagentsOf: (agent: string) => `${TERMS.subagents} of ${agent}`,
   showAll: `show all ${TERMS.agents}`,
-  trainSoldier: `teach a ${TERMS.subagent}`,
-  filterNote: (officer: string) => `Showing the ${officer} ${TERMS.agent} only.`,
+  trainSubagent: `teach a ${TERMS.subagent}`,
+  filterNote: (agent: string) => `Showing the ${agent} ${TERMS.agent} only.`,
   cols: {
-    soldier: TERMS.subagent, officer: TERMS.agent, version: "saved", runs: TERMS.runs, avgTokens: "avg tokens",
+    subagent: TERMS.subagent, agent: TERMS.agent, version: "saved", runs: TERMS.runs, avgTokens: "avg tokens",
     state: "state", action: "action",
   },
   version: (_v: number) => "saved",
@@ -502,15 +502,15 @@ export const OFFICERS_TERMS = {
   openAria: (name: string) => `open ${name}`,
   reviewAria: (name: string) => `review ${name} before saving`,
   empty: `No ${TERMS.agents} yet. Give an order and ${TERMS.orchestrator} learns your first ${TERMS.subagent}.`,
-  noSoldiers: `No ${TERMS.subagents} here yet.`,
-  unknownOfficer: `There is no ${TERMS.agent} with that name. Showing all ${TERMS.agents}.`,
+  noSubagents: `No ${TERMS.subagents} here yet.`,
+  unknownAgent: `There is no ${TERMS.agent} with that name. Showing all ${TERMS.agents}.`,
 } as const;
 
 /** Subagent page (FX8.2, Soldier.html). Value names only, never values (R2, R3). No autonomy (F-09). */
-export const SOLDIER_TERMS = {
+export const SUBAGENT_TERMS = {
   crumb: "breadcrumb",
   title: (name: string) => `${name.toLowerCase()} ${TERMS.subagent}`,
-  officerOf: (officer: string) => `${officer.toLowerCase()} ${TERMS.agent}`,
+  agentOf: (agent: string) => `${agent.toLowerCase()} ${TERMS.agent}`,
   signed: (_v: number, date: string) => `saved ${date}`,
   signatureFailed: (_v: number) => "check failed",
   noLive: "not saved yet",
@@ -576,20 +576,20 @@ export const HISTORY_TERMS = {
 } as const;
 
 /** Save a new subagent (FX8.2, SaveSoldier.html). */
-export const SAVE_SOLDIER_TERMS = {
+export const SAVE_SUBAGENT_TERMS = {
   pageTitle: `save the new ${TERMS.subagent}`,
   newVersionTitle: (name: string) => `save ${name.toLowerCase()} again`,
   crumbSave: "save",
   trainingDone: (n: string) => `${TERMS.training} run ${n} done`,
   name: `${TERMS.subagent} name`,
   putUnder: "put it under",
-  officerName: (name: string) => `${name} ${TERMS.agent}`,
+  agentName: (name: string) => `${name} ${TERMS.agent}`,
   best: (pct: number, why: string | null) => `best match ${pct} %${why ? `, ${why}` : ""}`,
   alsoFits: (pct: number) => `also fits ${pct} %`,
   samePortal: "same portal",
   sameWords: "same words",
-  newOfficer: `new ${TERMS.agent}`,
-  newOfficerName: `new ${TERMS.agent} name`,
+  newAgent: `new ${TERMS.agent}`,
+  newAgentName: `new ${TERMS.agent} name`,
   nameIt: "name it",
   savedSteps: "saved steps",
   nextRun: "next run: about 0–2k tok",
@@ -604,7 +604,7 @@ export const SAVE_SOLDIER_TERMS = {
   notFound: "This was not found.",
   checkFailed: "The saved steps failed their check. Teach the task again.",
   needName: `Enter a name for the new ${TERMS.agent}.`,
-  officerGone: `That ${TERMS.agent} is gone. Pick another one.`,
+  agentGone: `That ${TERMS.agent} is gone. Pick another one.`,
   invalid: "Check the form and try again.",
 } as const;
 
@@ -666,9 +666,9 @@ export const RUN_TERMS = {
   trainingLead: "The AI does each step in your browser tab. Every step that works is saved.",
   replayLead: `The ${TERMS.subagent} does its saved steps in your browser tab. You do every ${TERMS.gate} step.`,
   pausedLead: "The run is paused. Nothing happens in your tab until you resume.",
-  newSoldier: (officer: string | null) =>
-    officer ? `${officer.toLowerCase()} ${TERMS.agent}, new ${TERMS.subagent}` : `new ${TERMS.subagent}`,
-  soldierVersion: (name: string, v: number | null) => (v === null ? name.toLowerCase() : `${name.toLowerCase()} v${v}`),
+  newSubagent: (agent: string | null) =>
+    agent ? `${agent.toLowerCase()} ${TERMS.agent}, new ${TERMS.subagent}` : `new ${TERMS.subagent}`,
+  subagentVersion: (name: string, v: number | null) => (v === null ? name.toLowerCase() : `${name.toLowerCase()} v${v}`),
   firstRun: "first run, ai + you",
   tokTime: (tok: string, time: string) => `${tok} tok, ${time}`,
   yoursTime: (time: string) => `${time} yours`,
@@ -754,7 +754,7 @@ export const RUN_TERMS = {
   receipt: "receipt",
   noReceipt: "No receipt reference was stored for this run.",
   ended: "ended",
-  soldier: TERMS.subagent,
+  subagent: TERMS.subagent,
   failedAt: (step: string) => `Failed at step ${step}.`,
   tokensForRun: "tokens for this run",
   tokCols: { purpose: "purpose", calls: "calls", input: "input", output: "output", cacheRead: "cache read" },
@@ -769,7 +769,7 @@ export const RUN_TERMS = {
   allEvidence: "all evidence",
   noEvidence: "No evidence for this run. A masked screenshot before submit and the receipt are kept when they exist.",
   saveSubagent: `save the ${TERMS.subagent}`,
-  saveSoldierLead: `Learning is done. Save the ${TERMS.subagent} so the next run does these steps.`,
+  saveSubagentLead: `Learning is done. Save the ${TERMS.subagent} so the next run does these steps.`,
   status: {
     queued: "queued", running: "working", waiting_human: "your turn", paused: "paused",
     ready_to_submit: "check fields", done: "done", failed: "failed", stopped: "stopped",

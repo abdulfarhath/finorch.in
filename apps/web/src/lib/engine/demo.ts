@@ -79,7 +79,7 @@ export async function demoToDraft(userId: string, runId: string, trace: Trace): 
     }
     const raw = recipe?.steps ?? stepsFromTrace(trace);
     if (!raw.length) {
-      await appendRunCard(tx, userId, run.sessionId, errorCard(runId, "The recording had no steps, so there is no soldier to save.", "UNKNOWN", true));
+      await appendRunCard(tx, userId, run.sessionId, errorCard(runId, "The recording had no steps, so there is no subagent to save.", "UNKNOWN", true));
       return;
     }
     const { steps, asks } = await bindLeniently(tx, userId, run.sessionId, raw);

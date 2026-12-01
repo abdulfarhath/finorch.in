@@ -5,10 +5,10 @@
 import { asc, chats, desc, eq, inArray, messages, runSteps, runs, skills, sql, subagents, workSessions, type Tx } from "@orchesh/db";
 import { DECK_TERMS as T, TERMS } from "@orchesh/shared";
 import type { AvatarState, AvatarWho } from "@/components/Avatar";
-import { loadOfficers, loadOnMission, loadPendingRules, loadYourTurn, type ShellOfficer } from "./shell-data";
+import { loadAgents, loadOnMission, loadPendingRules, loadYourTurn, type ShellAgent } from "./shell-data";
 import { runNo } from "./cards/enrich";
 
-export type DeckOfficer = ShellOfficer & { firstSoldier: string | null };
+export type DeckAgent = ShellAgent & { firstSubagent: string | null };
 
 export type RouteNode = { name: string; note: string; state: "on" | "here" | "off"; live?: boolean };
 
@@ -18,12 +18,12 @@ export type DeckRoute = {
   nodes: RouteNode[];
   /** Avatars for the officer / soldier nodes. */
   who: AvatarWho | null;
-  soldierState: AvatarState;
+  subagentState: AvatarState;
 };
 
 export type DeckData = {
-  counts: { live: number; turn: number; soldiers: number };
-  officers: DeckOfficer[];
+  counts: { live: number; turn: number; subagents: number };
+  agents: DeckAgent[];
   route: DeckRoute | null;
 };
 
@@ -32,7 +32,7 @@ const WAIT = new Set(["waiting_human", "paused", "ready_to_submit"]);
 const pick = (o: Record<string, unknown> | undefined, k: string) => (typeof o?.[k] === "string" ? (o[k] as string) : undefined);
 
 /** Route of the last order in the latest chat (Main.html "route of your last order"). */
-async function lastRoute(tx: Tx, officers: ShellOfficer[]): Promise<DeckRoute | null> {
+async function lastRoute(tx: Tx, agents: ShellAgent[]): Promise<DeckRoute | null> {
   const [chat] = await tx.select({ id: chats.id }).from(chats).orderBy(desc(chats.createdAt)).limit(1);
   if (!chat) return null;
   const rows = await tx.select({ role: messages.role, card: messages.card }).from(messages)
@@ -46,7 +46,7 @@ async function lastRoute(tx: Tx, officers: ShellOfficer[]): Promise<DeckRoute | 
   const tok = typeof reply?.tok === "number" ? reply.tok : 0;
 
   const [run] = await tx.select({
-    id: runs.id, status: runs.status, mode: runs.mode, goal: runs.goal, soldier: subagents.name, agentId: subagents.agentId,
+    id: runs.id, status: runs.status, mode: runs.mode, goal: runs.goal, subagent: subagents.name, agentId: subagents.agentId,
     done: sql<number>`(select count(*)::int from ${runSteps} where ${runSteps.runId} = ${runs.id} and ${runSteps.ok} = true)`,
   }).from(runs)
     .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
@@ -55,33 +55,33 @@ async function lastRoute(tx: Tx, officers: ShellOfficer[]): Promise<DeckRoute | 
     .where(eq(workSessions.chatId, chat.id)).orderBy(desc(runs.createdAt)).limit(1);
 
   let agentId = run?.agentId ?? pick(data, "agentId");
-  let soldier = run?.soldier ?? null;
-  if (!soldier && !run) {
+  let subagent = run?.subagent ?? null;
+  if (!subagent && !run) {
     const sid = pick(data, "subagentId");
     if (sid) {
       const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, sid)).limit(1);
-      soldier = s?.name ?? null;
+      subagent = s?.name ?? null;
       agentId ??= s?.agentId;
     }
   }
-  const officer = officers.find((o) => o.id === agentId) ?? null;
+  const agent = agents.find((o) => o.id === agentId) ?? null;
   const training = run?.mode === "training" || reply?.t === "teach";
   const live = !!run && (LIVE.has(run.status) || WAIT.has(run.status));
-  const soldierName = soldier ?? (training ? TERMS.training : null);
+  const subagentName = subagent ?? (training ? TERMS.training : null);
   return {
-    caption: run ? `run ${runNo(run.id)}${soldierName ? `, ${soldierName.toLowerCase()}` : ""}` : null,
-    who: officer?.who ?? null,
-    soldierState: !run ? "idle" : WAIT.has(run.status) ? "waiting" : LIVE.has(run.status) ? "working" : run.status === "done" ? "done" : "blocked",
+    caption: run ? `run ${runNo(run.id)}${subagentName ? `, ${subagentName.toLowerCase()}` : ""}` : null,
+    who: agent?.who ?? null,
+    subagentState: !run ? "idle" : WAIT.has(run.status) ? "waiting" : LIVE.has(run.status) ? "working" : run.status === "done" ? "done" : "blocked",
     nodes: [
       { name: T.routeYou, note: T.routeOrderGiven, state: "on" },
       { name: TERMS.orchestrator, note: T.routeBy(by, tok), state: "on" },
       {
-        name: officer ? T.routeOfficer(officer.name) : T.routeNoOfficer,
-        note: soldier ? T.routePicked(soldier) : training ? T.routeNoSoldier : "",
-        state: officer ? "on" : "off",
+        name: agent ? T.routeAgent(agent.name) : T.routeNoAgent,
+        note: subagent ? T.routePicked(subagent) : training ? T.routeNoSubagent : "",
+        state: agent ? "on" : "off",
       },
       {
-        name: soldierName?.toLowerCase() ?? T.routeNoSoldier,
+        name: subagentName?.toLowerCase() ?? T.routeNoSubagent,
         note: run ? (live ? T.routeStep(run.done + 1) : run.status.replaceAll("_", " ")) : "",
         state: run ? (live ? "here" : "on") : "off",
         live,
@@ -92,21 +92,21 @@ async function lastRoute(tx: Tx, officers: ShellOfficer[]): Promise<DeckRoute | 
 }
 
 export async function loadDeck(tx: Tx): Promise<DeckData> {
-  const officers = await loadOfficers(tx);
-  const firsts = officers.length
+  const agents = await loadAgents(tx);
+  const firsts = agents.length
     ? await tx.select({ agentId: subagents.agentId, name: subagents.name }).from(subagents)
-      .where(inArray(subagents.agentId, officers.map((o) => o.id))).orderBy(asc(subagents.createdAt))
+      .where(inArray(subagents.agentId, agents.map((o) => o.id))).orderBy(asc(subagents.createdAt))
     : [];
-  const yourTurn = await loadYourTurn(tx, officers);
+  const yourTurn = await loadYourTurn(tx, agents);
   const rulesOpen = await loadPendingRules(tx);
-  const onMission = await loadOnMission(tx, officers);
+  const onMission = await loadOnMission(tx, agents);
   return {
     counts: {
       live: onMission.length,
       turn: yourTurn.length + rulesOpen.length,
-      soldiers: officers.reduce((n, o) => n + o.soldiers, 0),
+      subagents: agents.reduce((n, o) => n + o.subagents, 0),
     },
-    officers: officers.map((o) => ({ ...o, firstSoldier: firsts.find((s) => s.agentId === o.id)?.name ?? null })),
-    route: await lastRoute(tx, officers),
+    agents: agents.map((o) => ({ ...o, firstSubagent: firsts.find((s) => s.agentId === o.id)?.name ?? null })),
+    route: await lastRoute(tx, agents),
   };
 }

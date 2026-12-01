@@ -9,26 +9,26 @@ import { useRef, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { DECK_TERMS as T, TERMS } from "@orchesh/shared";
 import { Avatar } from "@/components/Avatar";
-import type { DeckOfficer } from "@/lib/deck-data";
+import type { DeckAgent } from "@/lib/deck-data";
 import { OrderBox, type OrderBoxHandle } from "./OrderBox";
 import { checkSites } from "./site-check-client";
 
 export function DeckOrders({
-  officers, uploadRoute, route,
+  agents, uploadRoute, route,
 }: {
-  officers: DeckOfficer[];
+  agents: DeckAgent[];
   uploadRoute: string | null;
   route: ReactNode;
 }) {
   const router = useRouter();
   const box = useRef<OrderBoxHandle>(null);
-  const soldiers = officers.reduce((n, o) => n + o.soldiers, 0);
+  const subagents = agents.reduce((n, o) => n + o.subagents, 0);
 
   return (
     <>
       <OrderBox
         ref={box}
-        officers={officers.map((o) => ({ id: o.id, name: o.name }))}
+        agents={agents.map((o) => ({ id: o.id, name: o.name }))}
         placeholder={T.orderPlaceholder}
         uploadRoute={uploadRoute}
         onDone={(r) => {
@@ -38,29 +38,29 @@ export function DeckOrders({
         }}
       />
       {route}
-      <section className="panel" aria-labelledby="deck-officers">
+      <section className="panel" aria-labelledby="deck-agents">
         <div className="section-head">
-          <h2 id="deck-officers">{T.officersTitle}</h2>
-          <span className="readout">{T.officersCount(officers.length, soldiers)}</span>
+          <h2 id="deck-agents">{T.agentsTitle}</h2>
+          <span className="readout">{T.agentsCount(agents.length, subagents)}</span>
         </div>
-        {officers.length === 0 ? (
-          <p className="muted">{T.noOfficers}</p>
+        {agents.length === 0 ? (
+          <p className="muted">{T.noAgents}</p>
         ) : (
-          <ul className="officers">
-            {officers.map((o) => {
+          <ul className="agent-tiles">
+            {agents.map((o) => {
               const tone = o.state === "working" ? " live" : o.state === "waiting" ? " wait" : "";
-              const label = o.firstSoldier ? o.firstSoldier.toLowerCase() : T.trainSoldier;
+              const label = o.firstSubagent ? o.firstSubagent.toLowerCase() : T.trainSubagent;
               return (
-                <li key={o.id} className="well officer">
+                <li key={o.id} className="well agent-tile">
                   <Avatar role="agent" palette={o.who} working={o.state === "working"} size={96} decorative />
                   <h3>{o.name.toLowerCase()}</h3>
                   <span className={`readout${tone}`}>{TERMS.stateLabel[o.state]}</span>
-                  <span className="small muted">{T.soldierCount(o.soldiers)}</span>
+                  <span className="small muted">{T.subagentCount(o.subagents)}</span>
                   <button
                     type="button"
                     className="btn btn--secondary btn--sm"
                     aria-label={`${label}, ${o.name.toLowerCase()} ${TERMS.agent}`}
-                    onClick={() => box.current?.fill(o.firstSoldier ?? "", o.id)}
+                    onClick={() => box.current?.fill(o.firstSubagent ?? "", o.id)}
                   >
                     {label}
                   </button>

@@ -15,7 +15,7 @@ import { suggestPlacement } from "../teach";
 import { appendRunCard, resultCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
 
-const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "soldier";
+const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "subagent";
 const freeSlug = (name: string, taken: string[]) => {
   const set = new Set(taken);
   const base = slugify(name);
@@ -26,7 +26,7 @@ const freeSlug = (name: string, taken: string[]) => {
 };
 
 /** Soldier name from the order when the tidy call gave none: the first words, no values beyond what the user typed. */
-const nameOf = (goal: string) => goal.replace(/\s+/g, " ").trim().split(" ").slice(0, 4).join(" ").slice(0, 40) || "New soldier";
+const nameOf = (goal: string) => goal.replace(/\s+/g, " ").trim().split(" ").slice(0, 4).join(" ").slice(0, 40) || "New subagent";
 
 export interface DraftInput {
   userId: string;

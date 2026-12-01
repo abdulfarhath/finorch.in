@@ -46,7 +46,7 @@ export default async function HistoryPage({ params }: { params: Promise<{ subage
           <h2 id="history-runs">{T.runs}</h2>
           <Link className="link readout" href="/runs">{T.allRuns}</Link>
         </div>
-        {runs.length === 0 ? <p className="muted small">{T.noRuns}</p> : <RunsTable rows={runs} caption={T.runsCaption(HISTORY_RUNS)} hideSoldier />}
+        {runs.length === 0 ? <p className="muted small">{T.noRuns}</p> : <RunsTable rows={runs} caption={T.runsCaption(HISTORY_RUNS)} hideSubagent />}
       </section>
 
       <div className="split">

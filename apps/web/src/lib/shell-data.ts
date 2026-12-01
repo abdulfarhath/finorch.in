@@ -19,12 +19,12 @@ const LIVE: RunStatus[] = ["queued", "running"];
 const MONTH_START = sql`date_trunc('month', now(), 'UTC')`;
 const DEFAULT_LIMIT = 2_000_000;
 
-export type ShellOfficer = {
+export type ShellAgent = {
   id: string;
   name: string;
   slug: string;
   who: AvatarWho;
-  soldiers: number;
+  subagents: number;
   /** working = a run of one of its soldiers is live; waiting = one waits for you; else idle. */
   state: AvatarState;
 };
@@ -33,7 +33,7 @@ export type YourTurnItem = {
   runId: string;
   /** Short run number for readouts ("run 0f3a"). */
   runNo: string;
-  soldierName: string;
+  subagentName: string;
   who: AvatarWho;
   status: RunStatus;
   /** A real gate (R4) when one is open; null when the run waits without one (stuck, paused, field review). */
@@ -55,7 +55,7 @@ export type PendingRule = { id: string; domain: string; action: string; proposed
 export type OnMissionItem = {
   runId: string;
   runNo: string;
-  soldierName: string;
+  subagentName: string;
   who: AvatarWho;
   status: RunStatus;
   /** Steps done (run_steps with ok = true). */
@@ -76,7 +76,7 @@ export type KeyLimit = { used: number; limit: number; pct: number };
 
 export type ShellData = {
   user: { name: string; initials: string };
-  officers: ShellOfficer[];
+  agents: ShellAgent[];
   yourTurn: YourTurnItem[];
   pendingRules: PendingRule[];
   onMission: OnMissionItem[];
@@ -97,11 +97,11 @@ export function initialsOf(name: string): string {
 }
 
 /** Officers in creation order with soldier counts and a state from their live / waiting runs. */
-export async function loadOfficers(tx: Tx): Promise<ShellOfficer[]> {
+export async function loadAgents(tx: Tx): Promise<ShellAgent[]> {
   const rows = await tx.select({
     id: agents.id, name: agents.name, slug: agents.slug,
     // One-table select: drizzle prints its columns unqualified, so the subquery names its own alias and the outer table.
-    soldiers: sql<number>`(select count(*)::int from ${subagents} s where s.agent_id = ${agents}.id)`,
+    subagents: sql<number>`(select count(*)::int from ${subagents} s where s.agent_id = ${agents}.id)`,
   }).from(agents).orderBy(asc(agents.createdAt));
 
   const busy = await tx.select({ agentId: subagents.agentId, status: runs.status })
@@ -115,18 +115,18 @@ export async function loadOfficers(tx: Tx): Promise<ShellOfficer[]> {
     const state: AvatarState = mine.some((b) => WAITING.includes(b.status))
       ? "waiting"
       : mine.some((b) => LIVE.includes(b.status)) ? "working" : "idle";
-    return { id: a.id, name: a.name, slug: a.slug, who: whoOf(a.slug, i), soldiers: a.soldiers, state };
+    return { id: a.id, name: a.name, slug: a.slug, who: whoOf(a.slug, i), subagents: a.subagents, state };
   });
 }
 
-const whoMap = (officers: ShellOfficer[]) => new Map(officers.map((o) => [o.id, o.who]));
-const officerWho = (who: Map<string, AvatarWho>, agentId: string | null): AvatarWho => (agentId && who.get(agentId)) || "gst";
+const whoMap = (agentList: ShellAgent[]) => new Map(agentList.map((o) => [o.id, o.who]));
+const agentWho = (who: Map<string, AvatarWho>, agentId: string | null): AvatarWho => (agentId && who.get(agentId)) || "gst";
 
 /** Runs waiting for the user, oldest first, with their open gate (if any). */
-export async function loadYourTurn(tx: Tx, officers: ShellOfficer[]): Promise<YourTurnItem[]> {
-  const who = whoMap(officers);
+export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<YourTurnItem[]> {
+  const who = whoMap(agentList);
   const rows = await tx.select({
-    runId: runs.id, status: runs.status, updatedAt: runs.updatedAt, soldierName: subagents.name, agentId: subagents.agentId,
+    runId: runs.id, status: runs.status, updatedAt: runs.updatedAt, subagentName: subagents.name, agentId: subagents.agentId,
     kind: gateEvents.kind, openedAt: gateEvents.openedAt, mode: runs.mode, sessionTitle: workSessions.title,
     sessionId: runs.sessionId, loopState: runs.loopState,
   })
@@ -139,7 +139,7 @@ export async function loadYourTurn(tx: Tx, officers: ShellOfficer[]): Promise<Yo
     .where(inArray(runs.status, WAITING))
     .orderBy(asc(sql`coalesce(${gateEvents.openedAt}, ${runs.updatedAt})`));
   return rows.map((r) => ({
-    runId: r.runId, runNo: runNo(r.runId), soldierName: r.soldierName ?? TERMS.training, who: officerWho(who, r.agentId), status: r.status,
+    runId: r.runId, runNo: runNo(r.runId), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
     gate: isGate(r.kind) ? r.kind : null, handover: !!r.kind && !isGate(r.kind),
     since: (r.openedAt ?? r.updatedAt).toISOString(),
     mode: r.mode, sessionTitle: r.sessionTitle, sessionId: r.sessionId,
@@ -157,10 +157,10 @@ export async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
 }
 
 /** Live runs (queued, running) with steps done, last method and tokens. */
-export async function loadOnMission(tx: Tx, officers: ShellOfficer[]): Promise<OnMissionItem[]> {
-  const who = whoMap(officers);
+export async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<OnMissionItem[]> {
+  const who = whoMap(agentList);
   const rows = await tx.select({
-    runId: runs.id, status: runs.status, tokens: runs.tokensTotal, soldierName: subagents.name, agentId: subagents.agentId,
+    runId: runs.id, status: runs.status, tokens: runs.tokensTotal, subagentName: subagents.name, agentId: subagents.agentId,
     mode: runs.mode, sessionTitle: workSessions.title, skillId: runs.skillId, loopState: runs.loopState,
     stepsDone: sql<number>`(select count(*)::int from ${runSteps} where ${runSteps.runId} = ${runs.id} and ${runSteps.ok} = true)`,
     method: sql<StepMethod | null>`(select ${runSteps.method} from ${runSteps} where ${runSteps.runId} = ${runs.id} order by ${runSteps.updatedAt} desc limit 1)`,
@@ -172,7 +172,7 @@ export async function loadOnMission(tx: Tx, officers: ShellOfficer[]): Promise<O
     .where(inArray(runs.status, LIVE))
     .orderBy(asc(runs.createdAt));
   return rows.map((r) => ({
-    runId: r.runId, runNo: runNo(r.runId), soldierName: r.soldierName ?? TERMS.training, who: officerWho(who, r.agentId), status: r.status,
+    runId: r.runId, runNo: runNo(r.runId), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
     stepsDone: r.stepsDone, stepsTotal: r.skillId ? r.loopState.stepsTotal : undefined, method: r.method ?? undefined, tokens: r.tokens,
     mode: r.mode, sessionTitle: r.sessionTitle,
   }));
@@ -197,23 +197,23 @@ export async function loadKeyLimit(tx: Tx, userId: string, used: number): Promis
 /** Everything the shell shows, in one RLS transaction for the signed-in user. */
 export async function loadShell(): Promise<ShellData> {
   return withRequestUser(async (tx, user) => {
-    const officers = await loadOfficers(tx);
+    const agentList = await loadAgents(tx);
     const [yourTurn, pendingRules, onMission, tokensThisMonth] = [
-      await loadYourTurn(tx, officers),
+      await loadYourTurn(tx, agentList),
       await loadPendingRules(tx),
-      await loadOnMission(tx, officers),
+      await loadOnMission(tx, agentList),
       await loadTokensThisMonth(tx),
     ];
     return {
       user: { name: user.name, initials: initialsOf(user.name || user.email) },
-      officers, yourTurn, pendingRules, onMission, tokensThisMonth,
+      agents: agentList, yourTurn, pendingRules, onMission, tokensThisMonth,
       keyLimit: await loadKeyLimit(tx, user.id, tokensThisMonth),
     };
   });
 }
 
 /** Welcome page: the three first-time steps (MFA, API key, extension paired). */
-export async function loadWelcome(): Promise<{ name: string; steps: WelcomeStep[]; officers: ShellOfficer[] }> {
+export async function loadWelcome(): Promise<{ name: string; steps: WelcomeStep[]; agents: ShellAgent[] }> {
   const user = await requireUser();
   return withRequestUser(async (tx) => {
     const [u] = await tx.select({ mfa: users.mfaEnabled }).from(users).where(eq(users.id, user.id)).limit(1);
@@ -227,7 +227,7 @@ export async function loadWelcome(): Promise<{ name: string; steps: WelcomeStep[
         { key: "key", done: !!key },
         { key: "extension", done: !!ext },
       ],
-      officers: await loadOfficers(tx),
+      agents: await loadAgents(tx),
     };
   });
 }

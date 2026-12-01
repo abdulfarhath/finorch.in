@@ -58,7 +58,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
   const sessionId = result;
   void demoToDraft(userId, runId, trace.data).catch(async (e: unknown) => {
     console.error(`demo: draft failed for run ${runId}:`, e instanceof Error ? e.name : "error");
-    await withUser(appDb(), userId, (tx) => appendRunCard(tx, userId, sessionId, errorCard(runId, "The recording could not be turned into a soldier draft. Record again.", "UNKNOWN", true))).catch(() => {});
+    await withUser(appDb(), userId, (tx) => appendRunCard(tx, userId, sessionId, errorCard(runId, "The recording could not be turned into a subagent. Record again.", "UNKNOWN", true))).catch(() => {});
   });
   return jsonNoStore({ ok: true }, 202);
 }

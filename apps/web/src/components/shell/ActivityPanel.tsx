@@ -23,7 +23,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
         <Avatar role="subagent" palette={item.who} size={48} decorative />
         <div className="row-text">
           <span className="row-title">{title}</span>
-          <span className="readout">{T.runReadout(item.runNo, item.soldierName)}</span>
+          <span className="readout">{T.runReadout(item.runNo, item.subagentName)}</span>
         </div>
         <Link className="btn btn--secondary btn--sm" href={`/?session=${item.sessionId}`} aria-label={`${T.answer}: ${title}`}>
           {T.answer}
@@ -38,12 +38,12 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
       <Avatar role="subagent" palette={item.who} size={48} decorative />
       <div className="row-text">
         <span className="row-title">{title}</span>
-        <span className="readout">{T.runReadout(item.runNo, item.soldierName)}</span>
+        <span className="readout">{T.runReadout(item.runNo, item.subagentName)}</span>
       </div>
       <Link
         className="btn btn--secondary btn--sm"
         href={`/runs/${item.runId}`}
-        aria-label={`${review ? T.review : T.openRun}: ${title}, ${T.runReadout(item.runNo, item.soldierName)}`}
+        aria-label={`${review ? T.review : T.openRun}: ${title}, ${T.runReadout(item.runNo, item.subagentName)}`}
       >
         {review ? T.review : T.openRun}
       </Link>

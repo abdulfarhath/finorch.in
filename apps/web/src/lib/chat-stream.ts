@@ -10,7 +10,7 @@ import type { RunStreamEvent } from "./run-stream";
 
 export type StreamView = {
   run: Pick<RunView["run"], "id" | "status" | "live">;
-  soldier: Pick<NonNullable<RunView["soldier"]>, "officer" | "subagentId"> | null;
+  subagent: Pick<NonNullable<RunView["subagent"]>, "agent" | "subagentId"> | null;
   steps: Pick<RunView["steps"][number], "intent" | "state">[];
   stepsDone: number;
   stepsExpected: number | null;
@@ -60,7 +60,7 @@ export function chatStreamHandler(deps: ChatStreamDeps) {
         let last = "";
         try {
           let v = await deps.view(userId, id);
-          send({ type: "dispatch", runId: id, agent: v.soldier?.officer ?? null, subagentId: v.soldier?.subagentId ?? "new" });
+          send({ type: "dispatch", runId: id, agent: v.subagent?.agent ?? null, subagentId: v.subagent?.subagentId ?? "new" });
           for (;;) {
             const line = liveLine(v);
             const key = `${v.run.status}|${line}`;

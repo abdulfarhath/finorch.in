@@ -154,7 +154,7 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
     if (r.mode === "training") await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
     return { runId: run.id };
   }
-  if (!r.skillId) throw new TrainingRefusedError("This run has no soldier to retry.");
+  if (!r.skillId) throw new TrainingRefusedError("This run has no subagent to retry.");
   const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId));
   const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, mode: "prepare", subagentId: sk!.subagentId });
   await applyRunMode(tx, { id: run.id, skillId: run.skillId });

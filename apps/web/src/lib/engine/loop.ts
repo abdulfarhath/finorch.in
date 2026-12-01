@@ -861,7 +861,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
       const r = await transition(t, runId, S.failed);
       await audit(t, { userId, actor: "system", action: "run.fail", target: runId, detail: "skill failed verification" });
       await writeReplayCard(t, userId, sessionId, errorCard(runId, "SIGNATURE_INVALID",
-        "This soldier's saved steps failed their signature check, so the run did not start. Save and sign the soldier again.", false));
+        "This subagent's saved steps failed their check, so the run did not start. Save the subagent again.", false));
       return { failed: r.status };
     }
   });
@@ -930,7 +930,7 @@ async function newSite(st: RunState, host: string): Promise<boolean> {
   }
   addNote(st.repairs, n);
   if (st.mode !== M.replay) { await tx(st, (t) => saveState(t, st)); return false; }
-  await pauseRun(st, `the tab is on ${host}, a site this soldier does not use and that has no confirmed rule. Confirm the site rule, then resume`, (t) => saveState(t, st), "RULE_STOP");
+  await pauseRun(st, `the tab is on ${host}, a site this subagent does not use and that has no confirmed rule. Confirm the site rule, then resume`, (t) => saveState(t, st), "RULE_STOP");
   void tx(st, (t) => autoCheckSite(t, { id: st.userId }, host)).catch((e: unknown) => logErr("site check", st.runId, e));
   return true;
 }

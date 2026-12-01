@@ -5,11 +5,11 @@ import { USAGE_TERMS as T } from "@orchesh/shared";
 import { ListEmpty } from "@/components/states";
 import { RUN_STATUS } from "@/lib/run-words";
 import { withRequestUser } from "@/lib/session";
-import { monthSummary, perRun, perSession, perSoldier, type Split } from "@/lib/usage";
+import { monthSummary, perRun, perSession, perSubagent, type Split } from "@/lib/usage";
 
 export const metadata: Metadata = { title: T.pageTitle };
 
-const zBy = z.enum(["session", "run", "soldier"]).catch("session");
+const zBy = z.enum(["session", "run", "subagent"]).catch("session");
 const TONE_CLASS = { green: "readout live", amber: "readout wait", red: "readout err", dim: "readout" } as const;
 
 const n = (v: number) => v.toLocaleString("en-IN");
@@ -47,14 +47,14 @@ export default async function UsagePage({ searchParams }: { searchParams: Promis
     month: await monthSummary(tx, user.id),
     sessions: by === "session" ? await perSession(tx) : [],
     runs: by === "run" ? await perRun(tx) : [],
-    soldiers: by === "soldier" ? await perSoldier(tx) : [],
+    subagents: by === "subagent" ? await perSubagent(tx) : [],
   }));
   const { month } = data;
   const share = month.limit > 0 ? month.total / month.limit : 0;
   const pct = Math.round(share * 100);
   const over = month.total >= month.limit;
   const warn = pct >= month.warnPct;
-  const rowsCount = by === "session" ? data.sessions.length : by === "run" ? data.runs.length : data.soldiers.length;
+  const rowsCount = by === "session" ? data.sessions.length : by === "run" ? data.runs.length : data.subagents.length;
 
   return (
     <>
@@ -83,7 +83,7 @@ export default async function UsagePage({ searchParams }: { searchParams: Promis
       </section>
 
       <nav className="tabs" aria-label={T.filterLabel}>
-        {(["session", "run", "soldier"] as const).map((k) => (
+        {(["session", "run", "subagent"] as const).map((k) => (
           <Link key={k} className="tab" href={`/usage?by=${k}`} aria-current={by === k ? "page" : undefined}>
             {T.tabs[k]}
           </Link>
@@ -117,7 +117,7 @@ export default async function UsagePage({ searchParams }: { searchParams: Promis
                     return (
                       <tr key={r.id}>
                         <th scope="row">
-                          <Link className="link" href={`/runs/${r.id}`}>{r.soldier ?? r.goal ?? T.runLabel(day(r.when))}</Link>
+                          <Link className="link" href={`/runs/${r.id}`}>{r.subagent ?? r.goal ?? T.runLabel(day(r.when))}</Link>
                           <span className={TONE_CLASS[st.tone]}> · {st.word.toLowerCase()}, {day(r.when)}</span>
                         </th>
                         <Nums s={r} />
@@ -127,15 +127,15 @@ export default async function UsagePage({ searchParams }: { searchParams: Promis
                 </tbody>
               </>
             )}
-            {by === "soldier" && (
+            {by === "subagent" && (
               <>
-                <thead><Head first={T.cols.soldier} /></thead>
+                <thead><Head first={T.cols.subagent} /></thead>
                 <tbody>
-                  {data.soldiers.map((r) => (
+                  {data.subagents.map((r) => (
                     <tr key={r.id ?? "none"}>
                       <th scope="row">
-                        {r.soldier ?? T.noSoldier}
-                        <span className="readout"> · {r.officer ? `${r.officer.toLowerCase()}, ` : ""}{r.runs} {T.cols.runs}</span>
+                        {r.subagent ?? T.noSubagent}
+                        <span className="readout"> · {r.agent ? `${r.agent.toLowerCase()}, ` : ""}{r.runs} {T.cols.runs}</span>
                       </th>
                       <Nums s={r} />
                     </tr>

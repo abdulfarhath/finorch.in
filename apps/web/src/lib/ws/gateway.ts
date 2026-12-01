@@ -35,7 +35,7 @@ import {
 import { appDb, dbFor } from "../db";
 import { isDeviceActive, onDeviceRevoked } from "../device";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
-import { soldierStartUrl, trainingStartUrl } from "../start-url";
+import { subagentStartUrl, trainingStartUrl } from "../start-url";
 import { type RunClaims, verifyRunJwt } from "./jwt";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
@@ -207,7 +207,7 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
     const [sk] = await tx.select({ name: subagents.name, colour: agents.colour, subagentId: subagents.id }).from(skills)
       .innerJoin(subagents, eq(subagents.id, skills.subagentId)).innerJoin(agents, eq(agents.id, subagents.agentId))
       .where(eq(skills.id, run.skillId)).limit(1);
-    const startUrl = !live ? undefined : own ?? (sk ? await soldierStartUrl(tx, sk.subagentId) : undefined);
+    const startUrl = !live ? undefined : own ?? (sk ? await subagentStartUrl(tx, sk.subagentId) : undefined);
     return {
       t: "start", mode, title: (sk?.name ?? "Run").slice(0, 80),
       ...(sk && PALETTES.includes(sk.colour) ? { who: sk.colour as Palette } : {}),

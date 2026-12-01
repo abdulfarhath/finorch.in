@@ -12,11 +12,11 @@ import { useRouter } from "next/navigation";
 import { DECK_TERMS as T, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
 import { Avatar, SubagentCircle } from "@/components/Avatar";
 import { DispatchDiagram } from "@/components/DispatchDiagram";
-import { OrderBox, type OrderBoxHandle, type OrderOfficer } from "@/components/deck/OrderBox";
+import { OrderBox, type OrderBoxHandle, type OrderAgent } from "@/components/deck/OrderBox";
 import type { Suggestion } from "@/lib/home-suggestions";
 import type { SavedSubagentRow } from "@/lib/saved-subagents";
 import { settingsHref } from "../settings/sections";
-import { RunSoldierButton } from "../skills/[subagentId]/RunSoldierButton";
+import { RunSubagentButton } from "../skills/[subagentId]/RunSubagentButton";
 import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
@@ -59,10 +59,10 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, officers, sessionId, extensionId, uploadRoute, userInitials, waiting, suggestions = [], saved = [],
+  thread, agents, sessionId, extensionId, uploadRoute, userInitials, waiting, suggestions = [], saved = [],
 }: {
   thread: ThreadMessage[];
-  officers: OrderOfficer[];
+  agents: OrderAgent[];
   sessionId?: string;
   extensionId: string | null;
   uploadRoute: string | null;
@@ -252,7 +252,7 @@ export function Chat({
       <UploadChips uploads={uploads} />
       <OrderBox
         ref={orderRef}
-        officers={officers}
+        agents={agents}
         sessionId={sessionId}
         placeholder={waiting ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runNo)) : T.replyPlaceholder}
         uploadRoute={uploadRoute}
@@ -351,7 +351,7 @@ function SavedList({ saved, extensionId, onStarted }: { saved: SavedSubagentRow[
               <span className="readout">{T.savedAgent(s.agentName)}</span>
             </span>
             <span className="home-saved-actions">
-              <RunSoldierButton subagentId={s.subagentId} extensionId={extensionId} label={`${TERMS.run} ${s.name}`} onStarted={onStarted} />
+              <RunSubagentButton subagentId={s.subagentId} extensionId={extensionId} label={`${TERMS.run} ${s.name}`} onStarted={onStarted} />
               <Link className="btn btn--secondary btn--sm" href={`/skills/${s.subagentId}/history`} aria-label={T.savedHistoryLabel(s.name)}>{T.savedHistory}</Link>
             </span>
           </li>

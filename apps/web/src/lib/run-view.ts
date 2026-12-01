@@ -14,7 +14,7 @@ import { zRunStatus, type AiPurpose, type HandoverKind, type RunMode, type RunSt
 import type { AvatarWho } from "@/components/Avatar";
 import { listEvidence } from "./evidence";
 import { loadReview, ReviewError } from "./review";
-import { loadOfficers, loadYourTurn, type YourTurnItem } from "./shell-data";
+import { loadAgents, loadYourTurn, type YourTurnItem } from "./shell-data";
 
 const S = zRunStatus.enum;
 
@@ -92,7 +92,7 @@ export interface RunView {
     activeHumanS: number;
     pauseReason: string | null;
   };
-  soldier: { name: string; version: number | null; officer: string | null; subagentId: string } | null;
+  subagent: { name: string; version: number | null; agent: string | null; subagentId: string } | null;
   who: AvatarWho;
   session: { id: string; title: string };
   extension: { connected: boolean; device: string | null };
@@ -211,10 +211,10 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
   const now = new Date();
   const live = !isTerminal(run.status);
 
-  const officers = await loadOfficers(tx);
+  const agentList = await loadAgents(tx);
   const [ctx] = run.skillId
     ? await tx.select({
-      name: subagents.name, subagentId: subagents.id, version: skills.version, officer: agents.name, agentId: agents.id,
+      name: subagents.name, subagentId: subagents.id, version: skills.version, agent: agents.name, agentId: agents.id,
     })
       .from(skills).innerJoin(subagents, eq(subagents.id, skills.subagentId)).innerJoin(agents, eq(agents.id, subagents.agentId))
       .where(eq(skills.id, run.skillId))
@@ -265,7 +265,7 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
   const review = screen === "field_review" ? await loadReviewFields(tx, run, keys) : null;
   const result = screen === "result" ? await loadResult(tx, run.id, steps, keys) : null;
   const can = (to: RunStatus) => RUN_TRANSITIONS[run.status].includes(to);
-  const officer = ctx ? officers.find((o) => o.id === ctx.agentId) : undefined;
+  const agent = ctx ? agentList.find((o) => o.id === ctx.agentId) : undefined;
 
   return {
     now: now.toISOString(),
@@ -276,8 +276,8 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
       createdAt: run.createdAt.toISOString(), tokensTotal: run.tokensTotal, activeHumanS: run.activeHumanS,
       pauseReason: run.status === S.paused ? await pauseReason(tx, run.id) : null,
     },
-    soldier: ctx ? { name: ctx.name, version: ctx.version, officer: ctx.officer, subagentId: ctx.subagentId } : null,
-    who: officer?.who ?? "gst",
+    subagent: ctx ? { name: ctx.name, version: ctx.version, agent: ctx.agent, subagentId: ctx.subagentId } : null,
+    who: agent?.who ?? "gst",
     session: session ?? { id: run.sessionId, title: "" },
     extension: {
       connected: !!ext?.lastSeen && now.getTime() - ext.lastSeen.getTime() < CONNECTED_MS,
@@ -301,6 +301,6 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
       confirm: run.status === S.ready_to_submit && !!review && review.blocking === 0,
       runAgain: !live,
     },
-    yourTurn: await loadYourTurn(tx, officers),
+    yourTurn: await loadYourTurn(tx, agentList),
   };
 }

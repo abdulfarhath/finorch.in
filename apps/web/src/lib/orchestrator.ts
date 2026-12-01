@@ -49,11 +49,11 @@ const PII_MESSAGE = "This looks like personal data. Do not type PAN, Aadhaar, OT
 export function aiErrorCard(code: AiErrorCode): TemplateCardValue {
   const m: Record<AiErrorCode, [S.ErrorData["code"], string, boolean]> = {
     pii_blocked: ["UNKNOWN", PII_MESSAGE, false],
-    no_key: ["KEY_FAILED", "Add your Anthropic API key in Settings so the commander can answer this.", false],
+    no_key: ["KEY_FAILED", "Add your Anthropic API key in Settings so Orchesh can answer this.", false],
     cap_month: ["LIMIT_REACHED", "The monthly AI token limit is reached. Raise it in Settings.", false],
     cap_run: ["LIMIT_REACHED", "The AI token limit for this run is reached.", false],
     cap_turns: ["LIMIT_REACHED", "The AI turn limit is reached.", false],
-    invalid_output: ["UNKNOWN", "The commander could not place this order. Try other words.", true],
+    invalid_output: ["UNKNOWN", "Orchesh could not place this order. Try other words.", true],
     api: ["TIMEOUT", "The AI service did not answer. Try again in a moment.", true],
     api_rejected: ["UNKNOWN", "The AI service refused the request. Try again later.", true],
   };

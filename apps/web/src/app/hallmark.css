@@ -143,12 +143,12 @@
 /* officers */
 .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-md); }
 .section-head h2 { font-size: var(--text-display-s); }
-.officers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-md); }
-.officer { padding: var(--space-lg) var(--space-md) var(--space-md); display: flex; flex-direction: column; align-items: center; gap: var(--space-xs); text-align: center; transition: border-color var(--dur-micro) var(--ease-out); }
-.officer:hover { border-color: var(--color-rule-2); }
-.officer img { width: 96px; height: 96px; }
-.officer h3 { font-size: var(--text-xl); margin-top: var(--space-2xs); }
-.officer .btn { width: 100%; margin-top: var(--space-xs); }
+.agent-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-md); }
+.agent-tile { padding: var(--space-lg) var(--space-md) var(--space-md); display: flex; flex-direction: column; align-items: center; gap: var(--space-xs); text-align: center; transition: border-color var(--dur-micro) var(--ease-out); }
+.agent-tile:hover { border-color: var(--color-rule-2); }
+.agent-tile img { width: 96px; height: 96px; }
+.agent-tile h3 { font-size: var(--text-xl); margin-top: var(--space-2xs); }
+.agent-tile .btn { width: 100%; margin-top: var(--space-xs); }
 
 /* aside */
 .aside { min-width: 0; border-left: var(--rule-hair) solid var(--color-rule); padding: var(--space-xl) var(--space-lg); display: flex; flex-direction: column; gap: var(--space-xl); }
@@ -167,9 +167,9 @@
 .figure { border-top: var(--rule-hair) solid var(--color-rule); padding-top: var(--space-md); display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-md); margin-top: auto; }
 .figure .value { font-family: var(--font-display); font-size: var(--text-3xl); line-height: 1; }
 
-@media (max-width: 80rem) { .app { grid-template-columns: var(--side) minmax(0, 1fr); } .aside { grid-column: 2; border-left: 0; border-top: var(--rule-hair) solid var(--color-rule); } .officers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 80rem) { .app { grid-template-columns: var(--side) minmax(0, 1fr); } .aside { grid-column: 2; border-left: 0; border-top: var(--rule-hair) solid var(--color-rule); } .agent-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 60rem) { .app { grid-template-columns: minmax(0, 1fr); } .aside { grid-column: 1; } .side { border-right: 0; border-bottom: var(--rule-hair) solid var(--color-rule); } .navlist { flex-direction: row; flex-wrap: wrap; } .user { display: none; } .main { padding: var(--space-lg) var(--space-md); } .route ol { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); } .route li::before { display: none; } }
-@media (max-width: 40rem) { .officers { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 40rem) { .agent-tiles { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
 
 /* avatars (loop 6.3, SPEC-2 §3.1): mascot <img> in .av; subagent = .av-circle; state = .status-chip */

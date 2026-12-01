@@ -8,22 +8,22 @@ import type { Template } from "@orchesh/shared";
 
 const AT = "2026-01-01T10:00:00+05:30";
 const LATER = "2026-01-01T10:05:00+05:30";
-const OFFICER = { name: "sample", palette: "gst" } as const;
-const SOLDIER = { name: "Sample task", version: 1, signed: true, status: "ready", lastRunAt: AT, avgTokens: 1100 } as const;
+const AGENT = { name: "sample", palette: "gst" } as const;
+const SUBAGENT = { name: "Sample task", version: 1, signed: true, status: "ready", lastRunAt: AT, avgTokens: 1100 } as const;
 
 export const SAMPLES: Record<Template, { t: Template; v: number; data: unknown }> = {
   agent_suggest: {
     t: "agent_suggest", v: 1,
     data: {
-      agentId: "sample-officer-1", subagentId: "sample-soldier-1", context: { label: "Sample Co (fake)" },
+      agentId: "sample-agent-1", subagentId: "sample-subagent-1", context: { label: "Sample Co (fake)" },
       taskText: "Do the sample task for Sample Co", confidence: 0.92,
-      facts: { agent: OFFICER, subagent: SOLDIER },
+      facts: { agent: AGENT, subagent: SUBAGENT },
     },
   },
   agent_create: {
     t: "agent_create", v: 1,
     data: {
-      suggestedName: "sample travel", description: "A made-up officer for made-up travel bookings.",
+      suggestedName: "sample travel", description: "A made-up agent for made-up travel bookings.",
       taskText: "Book a sample ticket on travel.example",
       facts: { agentCount: 4, closest: { name: "sample shopping", score: 0.31 } },
     },
@@ -33,14 +33,14 @@ export const SAMPLES: Record<Template, { t: Template; v: number; data: unknown }
     data: {
       taskText: "Sample export for October (fake)",
       options: [
-        { subagentId: "sample-soldier-1", why: "same sample portal" },
-        { subagentId: "sample-soldier-2", why: "same sample words" },
+        { subagentId: "sample-subagent-1", why: "same sample portal" },
+        { subagentId: "sample-subagent-2", why: "same sample words" },
       ],
       allowTeachNew: true,
       facts: {
         subagents: {
-          "sample-soldier-1": { ...SOLDIER, name: "Sample export", agent: { name: "sample reports", palette: "reports" } },
-          "sample-soldier-2": { ...SOLDIER, name: "Sample summary", version: 2, agent: { name: "sample reports", palette: "reports" } },
+          "sample-subagent-1": { ...SUBAGENT, name: "Sample export", agent: { name: "sample reports", palette: "reports" } },
+          "sample-subagent-2": { ...SUBAGENT, name: "Sample summary", version: 2, agent: { name: "sample reports", palette: "reports" } },
         },
       },
     },
@@ -48,9 +48,9 @@ export const SAMPLES: Record<Template, { t: Template; v: number; data: unknown }
   teach: {
     t: "teach", v: 1,
     data: {
-      taskText: "Renew the sample permit for Sample Co (fake)", agentId: "sample-officer-1", startUrl: "https://portal.example/",
+      taskText: "Renew the sample permit for Sample Co (fake)", agentId: "sample-agent-1", startUrl: "https://portal.example/",
       facts: {
-        agent: OFFICER, siteRule: { domain: "portal.example", action: "submit", verdict: "human" },
+        agent: AGENT, siteRule: { domain: "portal.example", action: "submit", verdict: "human" },
         replayTokens: { min: 0, max: 2000 }, uploadTypes: ["pdf", "png"],
       },
     },
@@ -60,7 +60,7 @@ export const SAMPLES: Record<Template, { t: Template; v: number; data: unknown }
     data: {
       runId: "sample-run-1",
       facts: {
-        runLabel: "run 0001", title: "sample officer / Sample task", who: "gst", mode: "replay", status: "running",
+        runLabel: "run 0001", title: "sample agent / Sample task", who: "gst", mode: "replay", status: "running",
         steps: [
           { no: 1, title: "Open portal.example", method: "replay", status: "done", tokens: 0 },
           { no: 2, title: "Sign in", method: "human", status: "done", tokens: 0 },
@@ -76,7 +76,7 @@ export const SAMPLES: Record<Template, { t: Template; v: number; data: unknown }
     data: {
       runId: "sample-run-1", stepNo: 2, kind: "OTP",
       instructions: ["Open the portal.example tab", "Enter the OTP the sample site sent you", "Come back and continue"],
-      facts: { runLabel: "run 0001", title: "sample officer / Sample task", who: "gst", openedAt: AT, deadlineAt: null },
+      facts: { runLabel: "run 0001", title: "sample agent / Sample task", who: "gst", openedAt: AT, deadlineAt: null },
     },
   },
   field_review: {
@@ -106,9 +106,9 @@ export const SAMPLES: Record<Template, { t: Template; v: number; data: unknown }
     t: "save_subagent", v: 1,
     data: {
       draftSkillId: "sample-draft-1", name: "Sample renewal", description: "Renews a made-up permit on portal.example.",
-      placement: [{ agentId: "sample-officer-1", score: 0.92 }, { newAgentName: "sample permits", score: 0.4 }],
+      placement: [{ agentId: "sample-agent-1", score: 0.92 }, { newAgentName: "sample permits", score: 0.4 }],
       facts: {
-        runLabel: "run 0002", agents: { "sample-officer-1": OFFICER }, nextPalette: "sand",
+        runLabel: "run 0002", agents: { "sample-agent-1": AGENT }, nextPalette: "sand",
         steps: [
           { no: 1, title: "Open portal.example", by: "ai" },
           { no: 2, title: "Sign in", by: "gate" },
@@ -125,7 +125,7 @@ export const SAMPLES: Record<Template, { t: Template; v: number; data: unknown }
     data: {
       runId: "sample-run-1", summary: "The sample task is done. The sample site gave a reference.", refLabel: "reference",
       facts: {
-        runLabel: "run 0001", title: "sample officer / Sample task", who: "gst", status: "done", durationSec: 312,
+        runLabel: "run 0001", title: "sample agent / Sample task", who: "gst", status: "done", durationSec: 312,
         refValue: "SAMPLE-0000", stepsByMethod: { replay: 9, human: 2, ai: 1 }, tokens: 640,
         evidence: [{ id: "sample-evidence-1", kind: "receipt", label: "sample receipt", sizeBytes: 84000 }],
       },

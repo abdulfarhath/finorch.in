@@ -75,9 +75,9 @@ function avatarState(v: RunView): AvatarState {
   return v.run.status === "queued" ? "idle" : "working";
 }
 
-function soldierLabel(v: RunView): string {
-  if (!v.soldier) return T.newSoldier(null);
-  return T.soldierVersion(v.soldier.name, v.soldier.version);
+function subagentLabel(v: RunView): string {
+  if (!v.subagent) return T.newSubagent(null);
+  return T.subagentVersion(v.subagent.name, v.subagent.version);
 }
 
 function Hero({ v, title, lead, meta, headingRef }: {
@@ -164,7 +164,7 @@ function ProgressScreen({ v, headingRef }: { v: RunView; headingRef: React.Ref<H
       <Hero
         v={v}
         headingRef={headingRef}
-        title={training ? T.trainingTitle(v.run.goal ?? v.session.title) : T.replayTitle(v.soldier?.name ?? v.session.title)}
+        title={training ? T.trainingTitle(v.run.goal ?? v.session.title) : T.replayTitle(v.subagent?.name ?? v.session.title)}
         lead={
           <>
             <p className="muted">{v.run.status === "paused" ? T.pausedLead : training ? T.trainingLead : T.replayLead}</p>
@@ -174,7 +174,7 @@ function ProgressScreen({ v, headingRef }: { v: RunView; headingRef: React.Ref<H
         meta={
           <>
             <span className="readout">{T.runNo(v.run.no)}</span>
-            <span className="readout">{training ? T.newSoldier(v.soldier?.officer ?? null) : soldierLabel(v)}</span>
+            <span className="readout">{training ? T.newSubagent(v.subagent?.agent ?? null) : subagentLabel(v)}</span>
             {training && <span className="readout live">{T.firstRun}</span>}
             <span className="readout">{T.tokTime(tok(v.run.tokensTotal), T.duration(elapsed))}</span>
           </>
@@ -228,7 +228,7 @@ function YourTurnScreen({ v, act, openTab, pending, headingRef }: {
         meta={
           <>
             <span className="readout">{T.runNo(v.run.no)}</span>
-            <span className="readout">{v.run.mode === "training" ? T.trainingTitle(v.run.goal ?? v.session.title) : soldierLabel(v)}</span>
+            <span className="readout">{v.run.mode === "training" ? T.trainingTitle(v.run.goal ?? v.session.title) : subagentLabel(v)}</span>
             <span className="readout wait">{T.stepOf(at, v.stepsExpected)}</span>
           </>
         }
@@ -287,7 +287,7 @@ function FieldReviewScreen({ v, act, pending, headingRef }: {
         lead={<p className="muted">{T.reviewLead}</p>}
         meta={
           <>
-            <span className="readout">{T.runNo(v.run.no)}, {soldierLabel(v)}</span>
+            <span className="readout">{T.runNo(v.run.no)}, {subagentLabel(v)}</span>
             {r && <span className={`readout ${r.blocking ? "wait" : "live"}`}>{T.filledOf(r.filled, r.total)}</span>}
           </>
         }
@@ -365,7 +365,7 @@ function ResultScreen({ v, headingRef }: { v: RunView; headingRef: React.Ref<HTM
         meta={
           <>
             <span className="readout">{T.runNo(v.run.no)}</span>
-            <span className="readout live">{v.run.mode === "training" ? T.trainingTitle(v.run.goal ?? v.session.title) : soldierLabel(v)}</span>
+            <span className="readout live">{v.run.mode === "training" ? T.trainingTitle(v.run.goal ?? v.session.title) : subagentLabel(v)}</span>
             <span className="readout">
               {T.tokTime(tok(v.run.tokensTotal), T.duration(elapsed))}, {T.yoursTime(T.duration(v.run.activeHumanS))}
             </span>
@@ -373,9 +373,9 @@ function ResultScreen({ v, headingRef }: { v: RunView; headingRef: React.Ref<HTM
         }
       />
       {v.draftSkillId && (
-        <section className="panel" aria-labelledby="save-soldier">
-          <div className="section-head"><h2 id="save-soldier">{T.saveSubagent}</h2></div>
-          <p className="muted">{T.saveSoldierLead}</p>
+        <section className="panel" aria-labelledby="save-subagent">
+          <div className="section-head"><h2 id="save-subagent">{T.saveSubagent}</h2></div>
+          <p className="muted">{T.saveSubagentLead}</p>
           <div className="btns">
             <Link className="btn btn--primary" href={`/skills/save/${v.draftSkillId}`}>{T.saveSubagent}</Link>
           </div>
@@ -384,8 +384,8 @@ function ResultScreen({ v, headingRef }: { v: RunView; headingRef: React.Ref<HTM
       <dl className="well kv">
         <dt>{T.receipt}</dt>
         <dd><span className="readout">{r?.receiptRef ?? T.noReceipt}</span></dd>
-        <dt>{T.soldier}</dt>
-        <dd><span className="readout">{soldierLabel(v)}</span></dd>
+        <dt>{T.subagent}</dt>
+        <dd><span className="readout">{subagentLabel(v)}</span></dd>
         <dt>{T.kv.session}</dt>
         <dd>{v.session.title}</dd>
         {v.run.endedAt && (
@@ -540,7 +540,7 @@ function RunAside({ v, act, pending, said }: { v: RunView; act: Act; pending: bo
               const title = item.gate
                 ? SHELL_TERMS.gateTitle[item.gate]
                 : SHELL_TERMS.waitTitle[item.status as keyof typeof SHELL_TERMS.waitTitle] ?? SHELL_TERMS.waitTitle.waiting_human;
-              const readout = SHELL_TERMS.runReadout(item.runNo, item.soldierName);
+              const readout = SHELL_TERMS.runReadout(item.runNo, item.subagentName);
               return (
                 <li key={item.runId}>
                   <Avatar role="subagent" palette={item.who} size={48} decorative />

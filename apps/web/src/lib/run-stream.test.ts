@@ -29,7 +29,7 @@ test("reader keeps a last line that has no newline", async () => {
 
 const view = (over: Partial<StreamView> = {}): StreamView => ({
   run: { id: RUN, status: "running", live: false },
-  soldier: { officer: "GST", subagentId: "sub-1" },
+  subagent: { agent: "GST", subagentId: "sub-1" },
   steps: [{ intent: "open the return", state: "done" }, { intent: "fill the table", state: "working" }],
   stepsDone: 1,
   stepsExpected: 6,

@@ -1158,7 +1158,7 @@ async function finish(l: Live, note?: string) {
     await db(l, async (t) => {
       await moveTo(l, t, S.running);
       await transition(t, l.runId, S.failed);
-      await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, "Training ended before any step was saved, so there is no soldier to save.", "UNKNOWN", true));
+      await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, "Training ended before any step was saved, so there is no subagent to save.", "UNKNOWN", true));
     });
     return void runStatusChanged(l.runId, S.failed);
   }
@@ -1206,7 +1206,7 @@ async function finish(l: Live, note?: string) {
     });
   } catch (e) {
     logErr("draft", l.runId, e);
-    await pauseWith(l, "The saved steps could not be turned into a soldier draft. Stop the run, or resume to try again.", "UNKNOWN");
+    await pauseWith(l, "The saved steps could not be turned into a subagent. Stop the run, or resume to try again.", "UNKNOWN");
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
     return;
   }

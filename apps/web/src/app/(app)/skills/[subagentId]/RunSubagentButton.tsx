@@ -2,16 +2,16 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { SOLDIER_TERMS as T } from "@orchesh/shared";
+import { SUBAGENT_TERMS as T } from "@orchesh/shared";
 import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { endUnstartedRun, runAction } from "../../chat/actions";
 
 /**
- * "run" (loop 4.1): the same path as the chat's [Run] card. `runAction` start_run = `startSoldierRun` (signed skill,
+ * "run" (loop 4.1): the same path as the chat's [Run] card. `runAction` start_run = `startSubagentRun` (signed skill,
  * chat session, gov mode, run_progress card), then the extension gets the v3 start. A run the extension did not take
  * ends at once (`endUnstartedRun`); the chat shows the run.
  */
-export function RunSoldierButton({ subagentId, extensionId, label, onStarted }: {
+export function RunSubagentButton({ subagentId, extensionId, label, onStarted }: {
   subagentId: string;
   extensionId: string | null;
   /** Accessible name when the button sits in a list (loop 9.2: "Run <name>"). */

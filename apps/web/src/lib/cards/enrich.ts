@@ -17,7 +17,7 @@ import type * as S from "@/components/templates/schemas";
 import { isGovHost } from "../gov";
 import { extractHosts } from "../site-check";
 import { fieldReviewFacts, resultFacts, saveSubagentFacts } from "../engine/replay-cards";
-import { loadDraft } from "../save-soldier";
+import { loadDraft } from "../save-subagent";
 
 /** The replay run whose repair notes made this draft (runs.loop_state.drafted), when no run has it as skill_id. */
 async function draftRun(tx: Tx, draftSkillId: string): Promise<string | null> {
@@ -64,7 +64,7 @@ function agentFacts(list: AgentRow[], id: string | null | undefined) {
 }
 
 /** An officer's palette (avatar colours), or undefined for an unknown id. */
-export async function officerPalette(tx: Tx, agentId: string | null | undefined): Promise<Palette | undefined> {
+export async function agentPalette(tx: Tx, agentId: string | null | undefined): Promise<Palette | undefined> {
   return agentFacts(await agentList(tx), agentId)?.palette;
 }
 
@@ -75,7 +75,7 @@ export async function agentPalettes(tx: Tx): Promise<{ id: string; name: string;
 }
 
 /** The palette the next new officer takes (`nextPalette` in save_subagent). */
-export async function nextOfficerPalette(tx: Tx): Promise<{ palette: Palette; slugTaken: (slug: string) => boolean }> {
+export async function nextAgentPalette(tx: Tx): Promise<{ palette: Palette; slugTaken: (slug: string) => boolean }> {
   const list = await agentList(tx);
   return { palette: paletteAt([], list.length), slugTaken: (slug) => list.some((a) => a.slug === slug) };
 }
@@ -128,7 +128,7 @@ async function runHead(tx: Tx, runId: string | undefined) {
   const [r] = await tx.select({
     id: runs.id, status: runs.status, mode: runs.mode, goal: runs.goal, tokens: runs.tokensTotal,
     createdAt: runs.createdAt, startedAt: runs.startedAt, endedAt: runs.endedAt,
-    soldier: subagents.name, agentId: subagents.agentId,
+    subagent: subagents.name, agentId: subagents.agentId,
   }).from(runs)
     .leftJoin(skills, eq(skills.id, runs.skillId))
     .leftJoin(subagents, eq(subagents.id, skills.subagentId))
@@ -136,7 +136,7 @@ async function runHead(tx: Tx, runId: string | undefined) {
   return r ?? null;
 }
 
-const runTitle = (r: { soldier: string | null; goal: string | null }) => clip(r.soldier ?? r.goal ?? "training", 120);
+const runTitle = (r: { subagent: string | null; goal: string | null }) => clip(r.subagent ?? r.goal ?? "training", 120);
 
 // ── per template ────────────────────────────────────────────────────────────
 

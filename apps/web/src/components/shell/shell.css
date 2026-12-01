@@ -11,7 +11,7 @@
 .shell-rowlink:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mark.sand { background: var(--agent-sand); }
 .mark.cyan { background: var(--agent-cyan); }
-.officers .officer .btn { text-decoration: none; }
+.agent-tiles .agent-tile .btn { text-decoration: none; }
 /* sign in (FX8.6) */
 .auth.auth-shell { min-height: 100dvh; }
 .auth-form .auth-sub { margin-top: var(--space-2xs); }

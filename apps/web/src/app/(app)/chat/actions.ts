@@ -19,12 +19,12 @@ import {
   saveRunFeedback, subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
 import {
-  DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SOLDIER_TERMS, TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput,
+  DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput,
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
-import { agentPalettes, officerPalette } from "@/lib/cards/enrich";
+import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
@@ -44,7 +44,7 @@ import { withRequestUser } from "@/lib/session";
 import { SessionActionError } from "@/lib/sessions";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
-import { guessStartUrl, soldierStartUrl, trainingStartUrl } from "@/lib/start-url";
+import { guessStartUrl, subagentStartUrl, trainingStartUrl } from "@/lib/start-url";
 import type { ExtStart } from "@/lib/tell-extension";
 import { heldStart, holdStart, sameStartAgain, takeHeldStart } from "@/lib/held-start";
 import { settingsHref } from "../settings/sections";
@@ -172,7 +172,7 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
       await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
       return { chatId, checking, dispatch };
     }
-    return { chatId, checking, dispatch, start: await startSoldierRun(tx, user, chatId, reply.run.subagentId, text) };
+    return { chatId, checking, dispatch, start: await startSubagentRun(tx, user, chatId, reply.run.subagentId, text) };
   });
 }
 
@@ -209,9 +209,9 @@ async function refuse(e: unknown, chatId: string | undefined): Promise<ChatResul
  * text that started it (stored as runs.goal): the soldier's values are first taken from it (a new order wins over a
  * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
  */
-async function startSoldierRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string): Promise<ExtStart> {
+async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string): Promise<ExtStart> {
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
-  if (!s) throw new RunError("not_found", "Soldier not found.");
+  if (!s) throw new RunError("not_found", "Subagent not found.");
   const session = await freeSession(tx, user.id, chatId, s.name);
   // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
@@ -225,8 +225,8 @@ async function startSoldierRun(tx: Tx, user: { id: string }, chatId: string, sub
     }
   }
   // The page the soldier's training started on: the extension opens it when no tab of the site is open.
-  const startUrl = await soldierStartUrl(tx, subagentId);
-  return { run_id: created.id, mode, title: clip(s.name, 80), who: await officerPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}) };
+  const startUrl = await subagentStartUrl(tx, subagentId);
+  return { run_id: created.id, mode, title: clip(s.name, 80), who: await agentPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}) };
 }
 
 /** `session.x` names (with labels) the skill's steps type or choose. A skill that does not verify gives none (the loop fails it). */
@@ -468,7 +468,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
     start: {
       run_id: runId, mode: demo ? "demo" : "training", title: clip(t.taskText, 80),
       ...(host && startUrl ? { start_url: startUrl } : {}),
-      ...(t.agentId ? { who: await officerPalette(tx, t.agentId) } : {}),
+      ...(t.agentId ? { who: await agentPalette(tx, t.agentId) } : {}),
     },
   };
 }
@@ -578,7 +578,7 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       case "subagent_save": {
         // loop 4.2: one click saves and signs with the name on the card; the user stays in the chat (no redirect).
         const input = zSave.safeParse({ draftSkillId: a.draftSkillId, name: a.name, place: a.place });
-        if (!input.success) return { error: SAVE_SOLDIER_TERMS.invalid };
+        if (!input.success) return { error: SAVE_SUBAGENT_TERMS.invalid };
         try {
           const saved = await withRequestUser((tx, user) => saveDraft(tx, user.id, input.data));
           revalidatePath("/skills");
@@ -586,7 +586,7 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
           return paths(saveCardResult(saved, input.data.name));
         } catch (e) {
           if (e instanceof SaveRefused) return { error: e.message };
-          if (e instanceof SkillIntegrityError) return { error: SAVE_SOLDIER_TERMS.checkFailed };
+          if (e instanceof SkillIntegrityError) return { error: SAVE_SUBAGENT_TERMS.checkFailed };
           throw e;
         }
       }
@@ -594,7 +594,7 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       case "start_run":
       case "run_start": {
         const order = a.type === "run_start" ? a.taskText : undefined;
-        const start = await inChat((tx, user, c) => startSoldierRun(tx, user, c, a.subagentId, order));
+        const start = await inChat((tx, user, c) => startSubagentRun(tx, user, c, a.subagentId, order));
         return paths({ start });
       }
 
@@ -610,8 +610,8 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
         const start = await inChat(async (tx, user, c) => {
           const [r] = await tx.select({ subagentId: skills.subagentId }).from(runs)
             .innerJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, a.runId)).limit(1);
-          if (!r) throw new RunError("not_found", "This run has no saved soldier to run again.");
-          return startSoldierRun(tx, user, c, r.subagentId);
+          if (!r) throw new RunError("not_found", "This run has no saved subagent to run again.");
+          return startSubagentRun(tx, user, c, r.subagentId);
         });
         return paths({ start });
       }
@@ -654,7 +654,7 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
           const { runId } = await retryRun(tx, user, { runId: a.runId, fromStep: a.fromStep });
           const [n] = await tx.select({ mode: runs.mode, ls: runs.loopState, skillId: runs.skillId, subagentId: skills.subagentId }).from(runs)
             .leftJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, runId)).limit(1);
-          const url = trainingStartUrl(n?.ls) ?? (n?.subagentId ? await soldierStartUrl(tx, n.subagentId) : undefined);
+          const url = trainingStartUrl(n?.ls) ?? (n?.subagentId ? await subagentStartUrl(tx, n.subagentId) : undefined);
           return { run_id: runId, mode: n?.mode ?? zRunMode.enum.prepare, ...(url ? { start_url: url } : {}) };
         });
         // The extension (re)connects the run (same run id after a resume: no second tab), then the run page.
