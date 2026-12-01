@@ -1,13 +1,13 @@
-// Side panel in the Hallmark look (F-07; fix-kit/design/screens/Ext*.html). Run area: soldier avatar, mode and
+// Side panel in the Hallmark look (F-07; fix-kit/design/screens/Ext*.html). Run area: agent avatar, mode and
 // progress (ExtTraining / ExtReplay), "your turn" (ExtYourTurn), "i am stuck" (ExtStuck), "you have control" (take
 // over); controls pause / take over / stop in the footer. Also: connection state (automatic, D-96), allowed sites, evidence screenshot
 // state (B5.6), the Prepare + check field sheet (B5.7) and the demo / Teach recording (B5.8).
 // Reads state from chrome.storage.session (never the token, never a value); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, RULES_PAGE, SITE_ACCESS_ALL } from "./config.ts";
-import { type AvatarState, type FieldState, type HandoverKind, TERMS, boxKey, liveLineText, slashFocuses, zFieldState, zHandoverKind } from "@orchesh/shared";
+import { type FieldState, type HandoverKind, TERMS, boxKey, liveLineText, slashFocuses, zFieldState, zHandoverKind } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
-import { buildDispatch } from "./dispatch-ui.ts";
+import { buildDispatch, panelAvatarSrc } from "./dispatch-ui.ts";
 import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
 import {
@@ -40,6 +40,7 @@ const live = byId<HTMLParagraphElement>("live");
 const noRun = byId<HTMLElement>("no-run");
 const who = byId<HTMLDivElement>("who");
 const dispatchBox = byId<HTMLDivElement>("dispatch");
+const whoAv = byId<HTMLSpanElement>("who-av");
 const whoImg = byId<HTMLImageElement>("who-img");
 const runHeading = byId<HTMLHeadingElement>("run-h");
 const whoSub = byId<HTMLSpanElement>("who-sub");
@@ -94,8 +95,8 @@ if (SITE_ACCESS_ALL) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.className = "link small";
-  link.textContent = "Settings › Site rules";
-  note.replaceChildren("Orchesh works only on these sites, from your site rules. A new site is added when you confirm its rule in the app. Change them in ", link, ".");
+  link.textContent = "Settings › Sites I allow";
+  note.replaceChildren("Orchesh works only on the sites you allow in the app. A new site is added when you allow it there. Change them in ", link, ".");
 }
 
 type Tone = "ok" | "needs" | "error" | "dim";
@@ -184,12 +185,12 @@ const GATE_COPY: Record<HandoverKind, { word: string; title: string; text: strin
   [G.OTP]: { word: "otp", title: "Enter the OTP in this page", text: "Type the one-time password sent to the registered mobile or email." },
   [G.AADHAAR]: { word: "aadhaar", title: "Complete the Aadhaar check on this page", text: "Do the Aadhaar OTP or e-Sign on the page." },
   [G.GSK]: { word: "gsk visit", title: "Book or attend the GSK visit", text: "Book or attend the GST Suvidha Kendra biometric visit, then come back." },
-  [G.DSC]: { word: "dsc", title: "Sign with your DSC on this page", text: "Plug in the DSC token and sign on the page." },
+  [G.DSC]: { word: "dsc", title: "Sign with your DSC on this page", text: "Plug in the DSC token and use it on the page." },
   [G.EVC]: { word: "evc", title: "Enter the EVC on this page", text: "Generate the EVC and type it on the page." },
   [G.PAYMENT]: { word: "payment", title: "Make the payment on this page", text: "Check the amount and pay on the page yourself." },
   [G.SUBMIT]: { word: "final submit", title: "Check every field, then submit", text: "Press the page's submit button yourself." },
   [G.BLOCKED]: { word: "blocked", title: "Orchesh could not do this step", text: "Do it on the page, or stop the run." },
-  [G.MISSING_DATA]: { word: "missing data", title: "A value is missing", text: "Enter it on the page, or add it to the session in the app." },
+  [G.MISSING_DATA]: { word: "missing data", title: "A value is missing", text: "Enter it on the page, or add it in the app." },
   [G.PORTAL_DOWN]: { word: "site down", title: "The site is not responding", text: "Wait until it works again, then continue." },
 };
 // A hand-over at a guarded control (A-67): the page shows no gate, but the next act is the human's.
@@ -206,11 +207,11 @@ const GUARD_COPY: Record<NonNullable<GateView["guard"]>, { word: string; title: 
   },
 };
 
-type Screen = "none" | "running" | "paused" | "gate" | "stuck" | "taken";
+type Screen = "none" | "running" | "paused" | "turn" | "stuck" | "taken";
 
 function screenOf(s: Session, g: GateView | undefined, v: RunView | undefined): Screen {
   if (!s.device || !s.runId) return "none";
-  if (g) return "gate";
+  if (g) return "turn";
   if (v?.runId !== s.runId) return "running";
   if (v.phase === "stuck") return "stuck";
   if (v.phase === "taken_over") return "taken";
@@ -218,7 +219,6 @@ function screenOf(s: Session, g: GateView | undefined, v: RunView | undefined): 
   return "running";
 }
 
-const AVATAR: Record<Screen, AvatarState> = { none: "idle", running: "working", paused: "idle", gate: "waiting", stuck: "blocked", taken: "waiting" };
 const MODE_WORD: Record<NonNullable<RunView["mode"]>, string> = {
   training: TERMS.training,
   replay: TERMS.replay,
@@ -256,12 +256,14 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
   foot.hidden = !on;
   if (on) {
     const palette = view?.who ?? "gst";
-    whoImg.src = `avatars/soldier-${palette}-${AVATAR[screen]}.svg`;
+    // loop 10.2: the agent mascot of the run (same files as the dispatch diagram); the eyes blink only while it works.
+    whoImg.src = panelAvatarSrc("agent", palette);
+    whoAv.classList.toggle("av-blink", screen === "running");
     const title = view?.title ?? (view?.mode === "training" ? `new ${TERMS.subagent}` : TERMS.subagent);
     runHeading.textContent = title;
     const mode = view?.mode ? MODE_WORD[view.mode] : TERMS.run;
-    const state = screen === "paused" ? "paused" : screen === "gate" || screen === "stuck" || screen === "taken" ? "needs you" : TERMS.stateLabel.working;
-    whoSub.textContent = `${TERMS.run}, ${mode}, ${state}`;
+    const state = screen === "paused" ? "paused" : screen === "turn" || screen === "stuck" || screen === "taken" ? "needs you" : TERMS.stateLabel.working;
+    whoSub.textContent = `${mode}, ${state}`;
   }
   // loop 7.3: the router's pick, drawn once per run (a re-render must not replay the animation or the status line).
   const pick = on ? view?.dispatch : undefined;
@@ -309,10 +311,10 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
   }
 
   // state cards
-  turn.hidden = screen !== "gate";
+  turn.hidden = screen !== "turn";
   stuck.hidden = screen !== "stuck";
   taken.hidden = screen !== "taken";
-  if (g && screen === "gate") {
+  if (g && screen === "turn") {
     const copy = g.guard ? GUARD_COPY[g.guard] : GATE_COPY[g.kind];
     turnTitle.textContent = copy.title;
     turnText.textContent = copy.text;
@@ -333,11 +335,11 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
   // footer buttons per screen
   primary.hidden = screen === "running";
   primary.textContent =
-    screen === "gate" ? TERMS.continueAfterGate
+    screen === "turn" ? TERMS.continueAfterGate
     : screen === "stuck" ? "i did it, continue"
     : screen === "taken" ? "hand back to the ai"
     : "resume";
-  pauseButton.hidden = !(screen === "running" || (screen === "gate" && !g?.paused));
+  pauseButton.hidden = !(screen === "running" || (screen === "turn" && !g?.paused));
   takeOverButton.hidden = !(screen === "running" || screen === "paused") || view?.mode === "prepare";
   redoButton.hidden = !(screen === "stuck" && view?.stuck?.seen);
   skipButton.hidden = screen !== "stuck";
@@ -347,7 +349,7 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
   shownScreen = screen;
   if (before === undefined && screen === "none") return;
   // Move focus to the new state and say it once (screen readers).
-  if (screen === "gate" && g) {
+  if (screen === "turn" && g) {
     const copy = g.guard ? GUARD_COPY[g.guard] : GATE_COPY[g.kind];
     turnHeading.focus();
     say("needs", `${TERMS.gate}: ${copy.title}. ${copy.text}`, live);
@@ -382,7 +384,7 @@ function control(msg: PanelMessage, pending: string, done: string): void {
 primary.addEventListener("click", () => {
   void Promise.all([getSession(), getGate(), getRunView()]).then(([s, g, v]) => {
     const screen = screenOf(s, g, v);
-    if (screen === "gate") control({ t: "continue" }, "Continuing…", "Sent. Orchesh goes on from the next page.");
+    if (screen === "turn") control({ t: "continue" }, "Continuing…", "Sent. Orchesh goes on from the next page.");
     else if (screen === "stuck") control({ t: "stuck_done" }, "Saving your step…", "Your step is saved. The AI goes on from this page.");
     else control({ t: "resume" }, "Handing back…", "The AI goes on from the page as it is now.");
   });
@@ -461,7 +463,7 @@ function fieldRow(runId: string, f: SheetField): HTMLLIElement {
     // Copying a value that failed its validator only moves the error to the site.
     const hint = document.createElement("span");
     hint.className = "note";
-    hint.textContent = "Fix it in the session, then reopen this panel.";
+    hint.textContent = "Fix it in the app, then reopen this panel.";
     text.append(hint);
     li.append(badge("needs", "not valid"));
     return li;

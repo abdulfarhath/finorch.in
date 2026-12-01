@@ -73,7 +73,7 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 ## Milestone 10: sweep of names (spec: SPEC-2-ui.md §2, avatar PLAN §4)
 
 - [x] 10.1 Web screens: rename UI-facing identifiers and files (`officers-page.ts` -> `agents-page.ts`, `save-soldier.ts` -> `save-subagent.ts`, deck/shell/skills/runs/welcome/usage/chat, `lib/cards/enrich.ts`, `engine/finish.ts`, `replay-cards.ts`, `templates/renderers/orchestrator.tsx`, `templates/samples.ts`). Routes `/skills/[subagentId]` stay (shortcut row). Test: gate.
-- [ ] 10.2 Extension side panel labels and avatars (protocol message types unchanged). Test: banned-word scan over the panel's strings.
+- [x] 10.2 Extension side panel labels and avatars (protocol message types unchanged). Test: banned-word scan over the panel's strings.
 - [ ] 10.3 AI prompts: `packages/ai-proxy/src/prompts.ts`, `fix-kit/prompts/system/commander.md` -> `orchestrator.md`; user-facing text uses the new words, internal role names stay. Test: evals equal to baseline.
 
 ## Milestone 11: stage 3, clean inside (spec: SPEC-2-ui.md §2 + brief §6 stage 3)

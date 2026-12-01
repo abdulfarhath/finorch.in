@@ -20,11 +20,11 @@
       <main class="xp-body">
         <h1 class="sr-only">Orchesh side panel</h1>
 
-        <!-- run: soldier, progress, state cards (ExtTraining / ExtReplay / ExtYourTurn / ExtStuck) -->
+        <!-- run: agent avatar, progress, state cards (ExtTraining / ExtReplay / ExtYourTurn / ExtStuck) -->
         <!-- loop 7.3: the router's pick (dispatch diagram, same SVG builder as the web) -->
         <div id="dispatch" hidden></div>
         <div id="who" class="xp-who" hidden>
-          <img id="who-img" src="avatars/soldier-gst-idle.svg" alt="" width="56" height="56" />
+          <span id="who-av" class="av"><img id="who-img" src="avatars/agent-gst.svg" alt="" width="56" height="56" /></span>
           <div class="row-text">
             <h2 id="run-h" class="row-title" tabindex="-1"></h2>
             <span id="who-sub" class="readout"></span>
@@ -113,7 +113,7 @@
           <div class="section-head"><h2 id="device-h" tabindex="-1">this browser</h2></div>
           <div class="well card">
             <div id="unpaired" hidden>
-              <p class="note">Connecting… Open the Orchesh app in this browser (signed in) and this browser connects by itself.</p>
+              <p class="note">Connecting… Open the Orchesh app in this browser (logged in) and this browser connects by itself.</p>
               <p><button type="button" id="open-app" class="btn btn--secondary btn--sm">open app</button></p>
             </div>
             <div id="paired" hidden>

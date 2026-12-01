@@ -67,7 +67,7 @@
 .xp-head .brand{font-size:var(--text-lg);padding:0}
 .xp-body{flex:1;min-height:0;padding:var(--space-md);display:flex;flex-direction:column;gap:var(--space-lg);overflow:auto}
 .xp-who{display:flex;align-items:center;gap:var(--space-sm)}
-.xp-who img{width:56px;height:56px;flex:none}
+.xp-who .av,.xp-who img{width:56px;height:56px;flex:none}
 .xp-foot{padding:var(--space-sm) var(--space-md) var(--space-md);border-top:var(--rule-hair) solid var(--color-rule);display:flex;flex-direction:column;gap:var(--space-xs)}
 .xp-foot .btn--primary{width:100%}
 /* sign in */
