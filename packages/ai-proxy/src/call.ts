@@ -20,7 +20,7 @@ const MAX_TOKENS: Record<PromptName, number> = {
   resolver: 300, orchestrator: 800, "recipe-writer": 8_000, legality: 2_000, "change-summary": 800,
   // shortcut: max_tokens for the v3 prompts are guesses from TRAINING_LOOP §6 (200–600 tokens per step) — upgrade: set from measured ai_usage after the first training runs
   // explorer: one small `act` tool call (reason ≤ 120 chars); measured 97–369 output tokens per call (D-102).
-  explorer: 600, "recipe-tidy": 2_000, commander: 800, "order-values": 400, "order-site": 500,
+  explorer: 600, "recipe-tidy": 2_000, "orchestrator-v21": 800, "order-values": 400, "order-site": 500,
 };
 /**
  * `output_config.effort` (SDK 1.8 OutputConfig) per prompt: the explorer picks one small act per turn, so low effort
@@ -64,7 +64,7 @@ export interface CallReq<S extends z.ZodType> {
   /** zod mirror of the prompt's tool schema (@orchesh/shared). */
   schema: S;
   /**
-   * Tool built by code (FX4.2 `show_card`), for a prompt whose front matter names no schema file (commander.md,
+   * Tool built by code (FX4.2 `show_card`), for a prompt whose front matter names no schema file (orchestrator.md,
    * AUDIT X6). `schema` still checks every answer; on failure the error goes back once (T2).
    */
   tool?: CodeTool;

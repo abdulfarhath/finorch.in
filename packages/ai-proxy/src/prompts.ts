@@ -8,10 +8,11 @@ import { dirname, join } from "node:path";
 import type { TextBlockParam, Tool } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
 
-// orchestrator.md (v2.1) + card.schema.json stay only for the evals runner (apps/simulator evals/route.ts); the app uses commander.md (FX4.4).
+// orchestrator-v21.md (v2.1, was orchestrator.md) + card.schema.json stay only for the evals runner (apps/simulator evals/route.ts);
+// the app uses orchestrator.md (was commander.md, FX4.4 / loop 10.3).
 export type PromptName =
   | "resolver" | "recipe-writer" | "legality" | "orchestrator" | "change-summary"
-  | "explorer" | "recipe-tidy" | "commander" | "order-values" | "order-site";
+  | "explorer" | "recipe-tidy" | "orchestrator-v21" | "order-values" | "order-site";
 
 export interface Prompt {
   id: PromptName;
@@ -79,7 +80,7 @@ const toTool = (s: JsonSchema): Tool => {
 
 /**
  * A tool schema built by code (FX4.2 `show_card`): for prompts whose front matter `schema:` is not a file
- * (commander.md: "union of the 17 template schemas", AUDIT X6). The prompt text is never edited.
+ * (orchestrator.md: "union of the 17 template schemas", AUDIT X6). The prompt text is never edited.
  */
 export interface CodeTool {
   name: string;
@@ -93,7 +94,7 @@ const isSchemaFile = (s: string) => /^[\w./-]+\.json$/.test(s);
 const cache = new Map<PromptName, Prompt | Omit<Prompt, "tool">>();
 
 /**
- * Loads a prompt. `codeTool` is required when the front matter names no schema file (commander) and replaces
+ * Loads a prompt. `codeTool` is required when the front matter names no schema file (orchestrator) and replaces
  * the file tool otherwise; the cached prompt text is shared either way.
  */
 export const loadPrompt = (name: PromptName, codeTool?: CodeTool): Prompt => {

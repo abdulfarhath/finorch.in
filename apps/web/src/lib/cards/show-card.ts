@@ -1,5 +1,5 @@
 /**
- * The `show_card(t, v, data)` tool (FX4.2, TEMPLATES.md §2 / T1–T2): the only way the commander (and later the
+ * The `show_card(t, v, data)` tool (FX4.2, TEMPLATES.md §2 / T1–T2): the only way the orchestrator (and later the
  * run-time prompts) answer. The tool input schema is built from the template registry, so the AI sees exactly the
  * templates allowed in its context (AI_CONTEXT) at their latest version, without `facts` (D-07).
  *
@@ -80,7 +80,7 @@ export type ShowCardResult = { card: TemplateCardValue; fallback: boolean; turns
  * One ai_usage row per API request, with `ctx.sessionId` (call.ts).
  */
 export async function showCard(
-  req: { purpose: AiPurpose; prompt: "commander"; vars: Record<string, string>; context: CardContext },
+  req: { purpose: AiPurpose; prompt: "orchestrator"; vars: Record<string, string>; context: CardContext },
   ctx: CallCtx,
 ): Promise<ShowCardResult> {
   try {

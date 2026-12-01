@@ -1,6 +1,6 @@
 /**
  * Commander routing (FX4.4, PLAN §3.1–3.2): keywords + saved examples first (0 tokens); only when that is not
- * sure, one small AI call with `prompts/system/commander.md` answering through `show_card` (lib/cards/show-card.ts).
+ * sure, one small AI call with `prompts/system/orchestrator.md` answering through `show_card` (lib/cards/show-card.ts).
  * Either way the reply is a saved subagent to run now, or one template card `{t, v, data}` (lib/route-pick.ts, loop
  * 9.4: never an agent choice card); ids are checked against the catalog and every fact on a card comes from the
  * enricher (T4, A-40). The AI sees the order text and officer / soldier names,
@@ -90,7 +90,7 @@ export async function route(
   const now = t0!.now;
   try {
     const { card: c } = await showCard(
-      { purpose: zAiPurpose.enum.route, prompt: "commander", vars: { agents: agentsVar(cat), message: r.message }, context: "orchestrator" },
+      { purpose: zAiPurpose.enum.route, prompt: "orchestrator", vars: { agents: agentsVar(cat), message: r.message }, context: "orchestrator" },
       { tx, userId, sessionId: r.sessionId },
     );
     return { ...aiPick(cat, c, r.message, r.agentId), by: "ai", tok: await tokensSince(tx, r.sessionId, now) };

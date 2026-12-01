@@ -1,4 +1,4 @@
-// `route` set: chat message -> expected card / action / sub-agent (prompts/system/orchestrator.md).
+// `route` set: chat message -> expected card / action / sub-agent (prompts/system/orchestrator-v21.md).
 // Same order as the app (apps/web/src/lib/orchestrator.ts): the 0-token keyword router first, on every
 // case; the AI path only for a case it does not resolve (docs/08 §3 ">= 90 %; >= 60 % at 0 tokens").
 import { zAiPurpose, zCard, zOrchestratorCard } from "@orchesh/shared";
@@ -37,7 +37,7 @@ export async function runRoute(c: CaseOf<"route">, ctx: Ctx): Promise<RouteOutco
 
   const vars = { agents: agentsVar(cat), message };
   try {
-    const b = build("orchestrator", vars);
+    const b = build("orchestrator-v21", vars);
     // Real chat blocks such a message before routing (A-46); a case must not hold one.
     if (b.hits.length) o.reasons.push(`leak: request hits ${b.hits.join(", ")}`);
   } catch {
@@ -45,7 +45,7 @@ export async function runRoute(c: CaseOf<"route">, ctx: Ctx): Promise<RouteOutco
   }
 
   if (ctx.live && o.reasons.length === 0) {
-    const a = await ctx.live.run((cc) => call({ purpose: zAiPurpose.enum.route, prompt: "orchestrator", vars, schema: zOrchestratorCard }, cc));
+    const a = await ctx.live.run((cc) => call({ purpose: zAiPurpose.enum.route, prompt: "orchestrator-v21", vars, schema: zOrchestratorCard }, cc));
     o.tokens = a.tokens;
     o.ms = a.ms;
     if (a.error || !a.value) o.reasons.push(`ai error: ${a.error ?? "no output"}`);
