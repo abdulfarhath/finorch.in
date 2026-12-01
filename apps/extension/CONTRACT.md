@@ -5,6 +5,10 @@ Source of truth for frame shapes: `prompts/schemas/ext-messages.schema.json` (th
 additions of §11), validated at runtime by `packages/shared/src/ext-protocol.ts` (`zServerFrame`, `zClientFrame`,
 `zRunAct`, `zDoExtra`, exported from `@orchesh/shared`). Everything marked **EXT** is an extension of the kit schema.
 
+Words (DECISIONS F-21, 2026-12-01): the panel says Orchesh / agent / subagent / helper, "your turn" for a gate and
+"learning" for training. Frame and message **types, field names and mode values are unchanged** (`gate`,
+`training`, `demo`, `teach`, `session_id`, ...): only labels on screen changed.
+
 Rules that hold everywhere:
 
 - **No value ever crosses to the server from the extension** (R2/R3). The server sends a real value only inside a
@@ -50,7 +54,7 @@ WebSocket (`control`, §4). Keep the route if the app uses it.
 
 | Message | Reply |
 |---|---|
-| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: officer palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId } }` (dispatch = the router's pick, ids and names only, loop 7.3) | `{ ok: true }` or `{ ok: false, error, detail? }` |
+| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: agent palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId } }` (dispatch = the router's pick, ids and names only, loop 7.3) | `{ ok: true }` or `{ ok: false, error, detail? }` |
 | `{ t: "run", run_id }` (v2.1) | as above; mode then comes from the sheet route (unknown mode → only `WAIT` runs) |
 | `{ t: "teach", session_id }` / `{ t: "teach_stop", session_id }` (v2.1) | as above |
 | **D-96** `{ t: "status" }` | `{ paired: boolean, version: string, device?: string }` (device = its label; never the token). Idle-expired counts as not paired (and logs out) |
@@ -62,8 +66,10 @@ rules as the Settings code, ≤ 5 per user per 10 min) and sends `pair`. A `star
 automatic pair and ONE retry. Only `APP_ORIGIN` can send these (manifest `externally_connectable` + `sender.origin`
 check), and both are zod-checked on both sides. The manual code in Settings stays as the fallback.
 
-`who` = the officer palette for the soldier avatar (`gst`, `shopping`, `reports`, `hr`, `sand`, `cyan`); `title` =
-the soldier / task name shown in the panel. Neither may hold a value.
+`who` = the agent palette (`agentPalette`: `gst`, `shopping`, `reports`, `hr`, `sand`, `cyan`), the colour of the
+subagent circle; `title` = the subagent name shown in the panel; `dispatch` draws the same dispatch diagram as Home.
+None may hold a value. In the run tab the page script draws a ghost cursor before each act from a rectangle only
+(`{type:"ghost", rect}`), never over a your-turn (gate) control, never under reduced motion.
 
 What `start` does, in order: re-read the allow-list → (demo: start the recorder, §9) → if the same `run_id` is
 already active, just reconnect → check and open `start_url` in a **new tab** (or, without `start_url`, pick the
@@ -283,6 +289,9 @@ are stale (`stale_target`): always re-resolve on the new snapshot.
 
 ## 9. demo mode (F-03 fallback) and v2.1 Teach
 
+No screen starts these any more (F-21: no teach card, "i will show you" and "upload a guide" left the screen);
+the extension keeps them for old cards and stored runs.
+
 `start {mode:"demo", run_id, start_url?}`: opens `start_url` if given, then runs the B5.8 recorder on that tab
 with `GET /runs/:runId/binds`; no WebSocket. Stop from the side panel (**stop recording**) or the app
 (`{t:"teach_stop", session_id: run_id}`) → `POST /runs/:runId/trace {events}` once. Event shapes = `zTraceEvent`.
@@ -313,6 +322,6 @@ use, continue, recording events, two polls showing the user changed the page).
 | X10 | `gate` keeps 12 kinds (kit schema) though `enums.ts` v3 `gateKind` has 9 | Server `BLOCKED` / `MISSING_DATA` / `PORTAL_DOWN` hand-overs still show in the panel |
 | X11 | New routes `GET /runs/:id/binds`, `POST /runs/:id/trace`; `/pause` route no longer used | §2 |
 | X13 | `result.failure = away` + `result.host` (host only): the run tab left the allowed sites. The extension does not snapshot or act there and does not switch to another allowed tab; training shows a "your turn" (sign-in / outside page) instead of a failed try and goes on when the tab is back (D-99) | §5.3 |
-| X12 | `snapshot.host`: `location.host` of the run tab's top frame. The server uses it for the new-site check in replay (a host outside the soldier's domains with no confirmed allow rule pauses the run with `rule_confirm`) and for the run page site; in training it names the site of a tab the run did not open itself | §4.2 |
+| X12 | `snapshot.host`: `location.host` of the run tab's top frame. The server uses it for the new-site check in replay (a host outside the subagent's domains with no confirmed allow rule pauses the run with `rule_confirm`) and for the run page site; in training it names the site of a tab the run did not open itself | §4.2 |
 | X14 | `els[].layer: true` for elements inside `role=dialog` / `alertdialog` / `aria-modal` / `<dialog open>`; every snapshot is taken after a DOM-quiet wait in the page (400 ms without a structural change, 2.5 s ceiling, watched from the act); a `visibility:hidden` wrapper no longer hides its visible children; TYPE also works on `contenteditable` boxes; a button named "Send …" is a guarded SUBMIT control (`failure: gate`) | The explorer must see what a click opened (Gmail compose, B21); final send is the user's (R4) |
 | X15 | How the executor acts (D-120): CLICK dispatches the sequence of a real mouse click at the element's centre (pointerover, mouseover, pointermove, mousemove, pointerdown, mousedown, focus unless mousedown was cancelled, pointerup, mouseup, click with `detail: 1`), on the element drawn at that point when it is a plain part of the target. TYPE: focus, select, keydown, `beforeinput`, native value setter, `input` (InputEvent `insertText`), keyup, `change`, blur. Events are untrusted (`isTrusted: false`): a content script cannot make trusted ones | Pages that read the point, the click count or InputEvent data ignored `el.click()` / a bare `input` event |

@@ -1,16 +1,30 @@
 # STATUS — Orchesh
 
-Updated: 2026-11-21 (after testing round 3)
+Updated: 2026-12-01 (UI refresh loop, item 12.1). Sections from "What round 3 added" down are the state of
+2026-11-21 and use the old words.
 
-## In progress: avatar and naming refactor (30 Nov 2026)
+## Done: names, avatars and a smaller app (loop, 30 Nov – 1 Dec 2026)
 
-The military names commander / officer / soldier are being replaced by Orchesh / agent / subagent / helper, along with new mascot avatars. Start at `docs/avatar-refactor/HANDOFF.md`. No code has changed yet.
+Branch `loop/ui-refresh` (local only). Plan: `loop/fix_plan.md`, spec `loop/SPEC-2-ui.md`, decision F-21
+(`fix-kit/DECISIONS.md`) and rows D-123 to D-139 in `FIX_DECISIONS_TAKEN.md`. Progress: `loop/PROGRESS.md`.
+
+| Area | Now |
+|---|---|
+| Words on screen | Orchesh / agent / subagent / helper; your turn, learning, run, save, allowed site. Banned words checked by tests on `terms.ts` and the side panel |
+| Avatars | Tab-head mascot (`fix-kit/design/avatars/mascot.py`), 11 SVGs; subagent circle is a React component; state is a chip |
+| Theme | Light, dark, system; every colour a token with both values (AA tested) |
+| Menu | Home, Agents, Settings. Home is the chat with the saved subagents; Settings is one page |
+| Order flow | Dispatch animation and one live line (NDJSON stream); no teach card: a new order starts learning after the allowed-site check; the result card saves in one click |
+| Cards | Eight kinds on screen; old kinds render as plain text |
+| Inside | One hidden default session per user (D-139); one thread per order; unreachable pages moved to `fix-kit/reference/old-pages/` |
+| Gate | `./loop/gate.sh` (typecheck, lint, test, build) green |
+| Open | 12.2 final check (`pnpm evals` vs baseline, `FINAL_REPORT` in `loop/PROGRESS.md`); browser checks need the owner |
 
 ## Where it stands
 
 | Item | State |
 |---|---|
-| Branch | `master`, round 3 merged (`round3-wip` kept as a pointer). Local only (never pushed) |
+| Branch | `loop/ui-refresh` (UI refresh), on top of round 3. Local only (never pushed) |
 | Build | All 49 `PROGRESS.md` items (B0.1–B9.4) built. Testing rounds 1–3 fixed defects and closed gaps on top |
 | Runs on this laptop | Yes: Postgres (port 5433), app (port 3100), simulator (port 4000), extension loaded in Chrome |
 | Database | Migrations 0000–0007 applied to the dev database |

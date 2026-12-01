@@ -1,79 +1,66 @@
 # UI.md — how to build the screens
 
+Updated 1 Dec 2026 for DECISIONS F-21 (names, avatars, smaller app). Sources: `docs/avatar-refactor/PLAN.md`,
+`docs/SIMPLIFY_BRIEF.md`, `loop/SPEC-2-ui.md`.
+
 ## 1. Source of the look
 
 | What | File | Rule |
 |---|---|---|
-| Base stylesheet (approved) | `design/css/hallmark.css` | Port its variables and classes into the app. Same values. |
-| Additions for other screens | `design/css/screens.css` | Tables, tabs, key-value, side panel, sign-in |
-| Avatars | `design/avatars/avatar.py` + `design/avatars/svg/*.svg` | Port `avatar.py` to a React `<Avatar role who state size>` that outputs the same SVG. Or serve the SVG files. |
-| Screens | `design/screens/*.html` + `design/screens/png/*.png` | Build each page to look like its HTML + PNG. Open the HTML in a browser to inspect. |
-| Words | `packages/shared/src/terms.ts` | No hard-coded UI words in components |
-
-If the app already uses Tailwind/shadcn: keep the components, but map their tokens to the
-Hallmark variables (`--color-paper`, `--color-accent`, …) so the result looks like the PNGs.
+| Stylesheet | `apps/web/src/app/hallmark.css`, `apps/extension/static/hallmark.css` | Every colour is a token with a light and a dark value. No hard-coded colours in components |
+| Theme | `data-theme="light"` / `"dark"`, or no attribute = system (`prefers-color-scheme`) | Choice on Settings, kept in `localStorage`; an inline script in the root layout sets it before paint |
+| Avatars | `design/avatars/mascot.py` → `apps/web/public/avatars/`, `apps/extension/static/avatars/` | `<Avatar role palette glyph acronym working>` (`apps/web/src/components/Avatar.tsx`) |
+| Layout reference | `docs/avatar-refactor/vcfo-export/Agents.dc.html` (agents page), `Dispatch.dc.html` (dispatch) | The old `design/screens/*` are superseded (see `design/DESIGN.md`) |
+| Words | `packages/shared/src/terms.ts` | No hard-coded UI words in components; banned words in §5 |
 
 ## 2. Layout
 
 ```
- +-----------+------------------------------------------+-------------------+
- | side nav  | main                                     | right panel       |
- | 248 px    | command deck / page content              | 344 px            |
- |           |                                          | your turn         |
- | brand     |                                          | on mission        |
- | new       |                                          | tokens this month |
- |  session  |                                          |                   |
- | command   |                                          |                   |
- |  deck     |                                          |                   |
- | runs      |                                          |                   |
- | skills    |                                          |                   |
- | files     |                                          |                   |
- | usage     |                                          |                   |
- | settings  |                                          |                   |
- | officers  |                                          |                   |
- |  gst  3   |                                          |                   |
- |  shopping |                                          |                   |
- |  ...      |                                          |                   |
- | user      |                                          |                   |
- +-----------+------------------------------------------+-------------------+
+ +-----------+--------------------------------------------------+
+ | side nav  | main                                             |
+ |           |                                                  |
+ | Orchesh   | Home: order box, saved subagents, the thread     |
+ | Home      |   (dispatch animation, one live line, cards)     |
+ | Agents    | Agents: agent cards, helpers footer              |
+ | Settings  | Settings: one page, five sections                |
+ |           |                                                  |
+ | user      |                                                  |
+ +-----------+--------------------------------------------------+
 ```
 
-| Nav item | Page | Remove from the old build |
+| Nav item | Page | Holds |
 |---|---|---|
-| command deck | `Main.html` | Queue page, Clients page, Client profile page |
-| runs | `Runs.html` | — |
-| skills | `Templates.html` area + soldier list | — |
-| files | `Files.html` | — |
-| usage | `Usage.html` | By-day charts |
-| settings | `SettingsKeys.html`, `SettingsRules.html` | Devices tab, limits page with 3 limits, retention page |
-| officers (list) | `Officers.html`, `Soldier.html` | Autonomy slider |
+| Home (`/`) | the chat | Order box, saved subagents (circle, name, agent, [Run], "History"), empty state (mascot + up to 4 suggestions), the newest order's thread. `/chat` redirects here |
+| Agents (`/agents`) | agent cards | Avatar, A-code, name, one-line description, subagent count, activity line with status dot, "N running" / "N waiting on you" chips, "open →"; helpers footer row |
+| Settings (`/settings`) | one page | API key, Sites I allow, This browser, Theme, Sign out (two-step login and delete account sit here) |
 
-## 3. Avatars: when to show which
+Reached only by link: a subagent page (`/skills/[subagentId]`) and its History (`/skills/[subagentId]/history`:
+runs, files, usage, steps); `/runs`, `/files`, `/usage` only from History. No session, teach, template,
+welcome or draft-review pages.
 
-| Where | Avatar | Size |
+## 3. Avatars
+
+| Who | Avatar | Where |
 |---|---|---|
-| Command deck greeting, welcome, sign in | commander | 150 / 180 |
-| Commander chat messages | commander | 48 |
-| Officer cards | officer-{who}-{state} | 96 |
-| Rows (your turn, on mission, runs list, soldier lists) | soldier-{who}-{state} | 48 / 32 |
-| Run / soldier page header | soldier | 96 |
-| Extension side panel header | soldier | 56 |
-| Empty / error states | officer idle / soldier blocked | 64 |
+| Orchesh (`orchestrator`) | mascot, no badge | Home empty state, chat messages, top of the dispatch animation |
+| agent | mascot + round badge in the agent's colour (`agentPalette`: gst, shopping, reports, hr, sand, cyan) | Agents page cards, dispatch |
+| subagent | flat circle in its agent's colour with an acronym or glyph (React, no file) | Saved list, run rows, result card, side panel |
+| helper (explorer, resolver, recipe-tidy, router) | mascot + square slate badge | Agents page footer only; never given an order |
 
-| State | Avatar state | Readout colour |
-|---|---|---|
-| idle, ready | `idle` | ink-2 |
-| running, training, replay | `working` | live (green) |
-| your turn, needs you | `waiting` | accent (brass) |
-| failed, page changed | `blocked` | error (red) |
-| done | `done` | live |
+State is not in the avatar: a status dot on the activity line and a `StatusChip` ("running", "your turn",
+"failed", "done"). The eyes blink only while working and never under `prefers-reduced-motion`.
+Alt text: "Orchesh", "GST agent", "LUT subagent, GST agent", "explorer helper".
 
-New officers take the next palette in `avatar.py`: gst, shopping, reports, hr, sand, cyan.
+## 4. Cards and live progress
 
-## 4. Templates
+Eight cards are shown: `text`, `run_progress`, `your_turn`, `field_review`, `rule_confirm`, `missing_data`,
+`error`, `result`. Any other kind in an old message renders as one line of plain text. The `result` card of a
+learning run holds the name field and [Save] (saves and signs in one click), and thumbs up/down with a fixed
+reason list. Buttons send actions to the server; never run AI text.
 
-Build all 17 renderers (`plan/TEMPLATES.md`). Show them in the commander chat as cards
-like `Commander.html` and `Train.html`. Buttons send actions to the server; never run AI text.
+On every order the dispatch animation (SVG + CSS, about 1.5 s, once; final state at once under reduced motion)
+shows Orchesh → agent → the picked subagent (or a dashed "new" circle when learning starts), then folds into
+one live line that updates in place (fed by `/api/chat/stream`). The side panel shows the same diagram and line.
 
 ## 5. Copy rules
 
@@ -83,3 +70,6 @@ like `Commander.html` and `Train.html`. Buttons send actions to the server; neve
 | Sentence case for row titles | "Enter the OTP for the GST portal" |
 | State, comma, reason | "failed, portal timed out" |
 | No "please", no "successfully", no exclamation marks | — |
+| Banned on screen | commander, officer, soldier, skill, session, gate, sign, draft, version, mission |
+| Use instead | Orchesh, home, agent, subagent, helper, your turn, learning, run, save, allowed site |
+| Contrast | WCAG AA in light and dark: 4.5:1 text, 3:1 large text and UI |

@@ -14,11 +14,11 @@ and old `CLAUDE.md` were moved to `fix-kit/reference/old-build/`: history only.
 | # | File | Why |
 |---|---|---|
 | 1 | `WHAT_WENT_WRONG.md` | What the first build got wrong |
-| 2 | `DECISIONS.md` | Binding decisions F-01…F-20 |
+| 2 | `DECISIONS.md` | Binding decisions F-01…F-21 |
 | 3 | `plan/PLAN.md` | The fixed product plan |
 | 4 | `plan/TRAINING_LOOP.md` | The core feature: AI does a new task and saves steps |
 | 5 | `plan/DATA_MODEL.md` | Tables to drop, add, change |
-| 6 | `plan/UI.md` + `design/DESIGN.md` | How to build the screens; look at `design/screens/png/*.png` |
+| 6 | `plan/UI.md` + `design/DESIGN.md` | How to build the screens (old `design/screens/` are superseded, F-21) |
 | 7 | `plan/TEMPLATES.md` | The 17 answer templates |
 | 8 | `prompts/` | Runtime prompts and schemas (use as they are) |
 | 9 | `FIX_PROGRESS.md` | The checklist you tick |
@@ -52,14 +52,17 @@ See `plan/PLAN.md` §5, R1–R12. The two most important:
 ## 4. The one feature to get right
 
 ```
- order with no soldier -> teach card -> [start training]
+ order with no saved subagent -> allowed-site check -> learning starts at once (no teach card)
    -> AI opens the site in the user's tab and DOES the steps (explorer loop)
    -> each working step is SAVED at once
-   -> gates: user acts; stuck: user does one step, it is saved
-   -> end: save_subagent -> save and sign -> next time: replay
+   -> your turn (login, OTP, ...): user acts; stuck: user does one step, it is saved
+   -> end: result card with a name field and [Save] (saved and signed in one click)
+   -> next time: [Run] on the saved subagent, or the same order
 ```
 
-The user must NOT have to do the whole task by hand. "i will show you" is only a fallback.
+The user must NOT have to do the whole task by hand. "i will show you" and "upload a guide" are no
+longer on screen (DECISIONS F-21). UI words: Orchesh / agent / subagent / helper; code names stay
+`orchestrator` / `agent` / `subagent`.
 
 ## 5. End
 

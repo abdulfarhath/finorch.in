@@ -1,34 +1,37 @@
 # design/ — everything the builder needs to see
 
-The builder's account cannot open the owner's claude.ai design artifacts. This folder holds
-full copies.
+Updated 1 Dec 2026 for DECISIONS F-21. The military look (commander shield, officer hexagon, soldier circle,
+ring colour per state) is gone. The old generator and its 61 SVGs are in `reference/old-avatars/`.
 
 | Path | What | Origin |
 |---|---|---|
-| `css/hallmark.css` | Approved stylesheet (tokens + components) | Owner's "Home · Hallmark (Lumen)" screen |
-| `css/screens.css` | Additions for tables, tabs, side panel, sign in | Made for these screens on the same tokens |
-| `avatars/avatar.py` | Generator for every avatar (commander, officers, soldiers × 5 states × 6 colours) | Rebuilt exactly from the owner's 10 approved avatars |
-| `avatars/svg/*.svg` | 61 ready SVGs + `index.json` | Output of `avatar.py` |
-| `avatars/avatar-sheet.png` | All avatars on one image | — |
-| `screens/*.html` | 24 screens, open in a browser (needs internet for Google Fonts) | Fixed plan v3 |
-| `screens/png/*.png` | Same screens as images | — |
+| `css/hallmark.css` | First approved stylesheet; the live tokens are now in `apps/web/src/app/hallmark.css` and `apps/extension/static/hallmark.css` (light + dark per token) | Owner's "Home · Hallmark (Lumen)" screen |
+| `css/screens.css` | Additions for tables, tabs, side panel, sign in | Made for the v3 screens |
+| `avatars/mascot.py` | Generator: `orchestrator.svg`, `agent-<palette>.svg` × 6, `helper-<name>.svg` × 4, `index.json` | Tab head, option b on `docs/avatar-refactor/design-canvas/Mascots.dc.html` (owner, 30 Nov) |
+| `avatars/svg/` | Output of `mascot.py`; copied to `apps/web/public/avatars/` and `apps/extension/static/avatars/` | — |
+| `avatars/avatar-sheet.html` | All avatars at 32, 48, 96 px on one page | — |
+| `screens/*.html`, `screens/png/*.png` | **Superseded** v3 screens (command deck, officers, soldier, save soldier, session, teach). Background only | Fixed plan v3 |
 | `lumen-design-system/` | The later Lumen design system (tokens, README, components) | Owner's design system artifact |
+
+Current layout references: `docs/avatar-refactor/vcfo-export/Agents.dc.html` (agents page; its visor head is
+NOT used), `docs/avatar-refactor/design-canvas/Dispatch.dc.html` (dispatch animation), and `plan/UI.md`.
 
 ## Conflicts
 
-| Topic | Hallmark (use this) | Lumen design system |
+| Topic | Use | Lumen design system |
 |---|---|---|
-| Avatars | Yes: commander, officers, soldiers | "No mascots or avatars" → **ignore** |
-| Rank words | commander / officer / soldier | "No rank words" → **ignore** |
+| Avatars | Yes: Orchesh mascot, agents, helpers; subagent circles | "No mascots or avatars" → **ignore** |
+| Words | Orchesh / agent / subagent / helper (`plan/UI.md` §5) | — |
 | Buttons | Pill radius | 10 px radius → use **pill** |
-| Colours, fonts, spacing | Same palette (night), Instrument Serif + Geist + Geist Mono | Same → fine |
-| Status in words, one brass button per view, hairlines | Yes | Yes |
+| Colours | Tokens only, light and dark, WCAG AA in both | Same palette → fine |
+| Status in words, one primary button per view, hairlines | Yes | Yes |
 
-## Avatar states
+## Avatar parts
 
 ```
- frame = rank        commander: shield   officer: hexagon   soldier: circle
- colour = officer    gst teal · shopping blue · reports violet · hr pink · sand · cyan
- outer ring = state  none idle · green working · brass waiting · rose blocked · green done
- face = state        brows + mouth change per state
+ head      tab head (browser-tab outline, two eyes)   Orchesh: no badge
+ badge     agent: round, in the agent's colour + glyph   helper: square, slate
+ subagent  flat circle in its agent's colour, acronym or glyph, no head
+ state     not in the avatar: status dot + chip; eyes blink only while working (off under reduced motion)
+ colour    gst · shopping · reports · hr · sand · cyan (agentPalette)
 ```
