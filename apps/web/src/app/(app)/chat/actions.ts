@@ -91,8 +91,9 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
   try {
     out = await placeOrder(raw, agentId, sessionId);
   } catch (e) {
-    if (e instanceof SessionError || e instanceof SessionActionError) return { error: e.message };
-    throw e;
+    if (e instanceof SessionActionError) return { error: e.message };
+    // A refusal (a run is already going, a rule, a review) is an error card in the chat, not a crashed page.
+    return refuse(e, undefined);
   }
   if (out.site) return paths({ chatId: out.chatId, ...out.site, ...(out.dispatch ? { dispatch: out.dispatch } : {}) });
   const a = out.answer;

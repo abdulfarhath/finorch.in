@@ -80,7 +80,7 @@ export async function createRun(
     // loop 4.1: the extension never picked this run up (no tab, closed panel, page left), so it can never connect.
     await transition(tx, active.id, S.failed);
     await audit(tx, { userId: r.userId, actor: "system", action: "run.fail", target: active.id, detail: "the extension never took the run; a new start came" });
-  } else if (active) throw new RunError("conflict", "A run is already going. Finish or stop it first.");
+  } else if (active) throw new RunError("conflict", "Another run is still open and waits for you. Finish it, or stop it with \"stop\" on its card or in the side panel, then give the order again.");
   const [run] = await tx.insert(runs).values({
     userId: r.userId, sessionId: r.sessionId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
     ...(r.loopState ? { loopState: r.loopState } : {}),
