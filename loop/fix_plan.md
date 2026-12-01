@@ -104,4 +104,4 @@ Ledger ids for this lane (main): decisions D-123 to D-139, shortcut rows 215 to 
 ## Milestone 12: docs and final check (spec: SPEC-2-ui.md §4)
 
 - [x] 12.1 Docs: `fix-kit/DECISIONS.md` F-21 (replaces F-06/F-07), `fix-kit/plan/UI.md`, `fix-kit/design/DESIGN.md`, `CLAUDE.md` §4, `docs/09-ui.md`, `docs/15-glossary.md`, `apps/extension/CONTRACT.md`, `docs/STATUS.md`. Test: gate.
-- [ ] 12.2 Final check: every SPEC-2 §4 item; `pnpm evals` vs baseline; write `FINAL_REPORT` section in `loop/PROGRESS.md` (done, stuck, decisions the owner may reverse, browser checks for the owner). Test: gate.
+- [x] 12.2 Final check: every SPEC-2 §4 item; `pnpm evals` vs baseline; write `FINAL_REPORT` section in `loop/PROGRESS.md` (done, stuck, decisions the owner may reverse, browser checks for the owner). Test: gate.

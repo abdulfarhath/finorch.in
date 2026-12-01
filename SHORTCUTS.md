@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated; 60 went with the old usage query in FX8.3; at the training merge 156–161, 183, 184 went with the engine stubs, 182 was resolved, 28 merged into 177, 22 became 196; the flowprint port loop (loop/) resolved 38, 209 and 210).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated; 60 went with the old usage query in FX8.3; at the training merge 156–161, 183, 184 went with the engine stubs, 182 was resolved, 28 merged into 177, 22 became 196; the flowprint port loop (loop/) resolved 38, 209 and 210; the UI refresh final check (loop 12.2) removed 14, 63, 134, 152 and 171, resolved earlier without their rows, and the stale duplicate rows of 132 and 133).
 
 | Severity | Meaning |
 |---|---|
@@ -26,7 +26,6 @@ data-loss handling, accessibility.
 | 4 | B2.3 | packages/ai-proxy/src/prompts.ts | Tool input_schema is a flattened copy of the JSON schema (top-level allOf/oneOf removed); zod still checks the exact shape | Send the exact schema once the API accepts top-level combinators | low |
 | 5 | B2.3 | packages/ai-proxy/src/call.ts | ai_usage rows are written in the caller's tx; a rollback on AiError loses them (R14, caps) | Write usage on its own connection | medium |
 | 11 | B2.5 | packages/resolver/src/server.ts | Cache hits read then written in the same tx; a concurrent run can lose one count | `hits + 1` in SQL (have `@orchesh/db` re-export drizzle operators) | low |
-| 14 | B5.3 | apps/extension/src/page/snapshot.ts | `visibility:hidden` hides the whole subtree; a visible child is missed | Treat visibility as hidden only on leaf nodes or controls | low |
 | 16 | B5.2 | apps/extension/src/socket.ts | No heartbeat frame; in a silent wait the worker may sleep and drop the socket (the 30 s tick reconnects) | Add a `ping` frame to `ext-messages.schema.json`, send every 20 s while a run is open | medium |
 | 23 | B5.4 | apps/extension/src/background.ts | The WebSocket event's JSON string holds the value until garbage collection | Fetch the value as bytes over a one-shot HTTP route, zero the buffer after typing | low |
 | 24 | B5.5 | packages/snapshot/src/gates.ts | Gate detection is keyword rules on labels only | Per-site gate rules learned from Teach recordings (skill gates file) | medium |
@@ -52,7 +51,6 @@ data-loss handling, accessibility.
 | 59 | B4.3 | apps/web/src/lib/engine/pages.ts | Static set updated by read-merge-write of the jsonb column | Atomic jsonb update in SQL | low |
 | 61 | B7.1 | apps/web/src/lib/orchestrator-keywords.ts | Routing scores and thresholds (EXACT_STEP, CONFIDENT, MARGIN) set by hand | Tune on evals/route | medium |
 | 62 | B7.1 | apps/web/src/lib/orchestrator.ts | Whole catalog (agents, sub-agents, versions) read for every message | Cache per user | low |
-| 63 | B7.1 / FX4.4 | apps/web/src/lib/orchestrator-chat.ts | One running chat per user (the latest) unless a session names its chat | Chat list in the side nav | low |
 | 67 | B8.1 | apps/simulator/src/server.ts | Sessions in memory, no TTL or cap | TTL + cap | low |
 | 68 | B8.1 | apps/simulator/src/server.ts | A TRN works only in the session that created it | Global TRN → application map | low |
 | 69 | B9.2 | infra/src/stack.ts | RDS single-AZ on t4g.small | `multiAz: true` + bigger class before real clients | medium |
@@ -103,10 +101,7 @@ data-loss handling, accessibility.
 | 130 | FX0.2 | packages/db/src/schema.ts | `gate_events.kind` typed as HandoverKind; the DB gate_kind type still holds the old values | FX1 migration keeps them in gate_kind or makes the column text; FX7.1 stores real gates only | medium |
 | 131 | FX0.2 | packages/ai-proxy/src/call.ts | max_tokens for explorer / recipe-tidy / commander are guesses from TRAINING_LOOP §6 | Set from measured ai_usage after the first training runs | low |
 | 132 | FX3.2 | apps/web/src/components/Avatar.tsx | Avatars served as prebuilt SVG files (`public/avatars`), not a TypeScript port of `mascot.py` (loop 6.3: was `avatar.py`) | Port mascot.py if avatars must be generated at runtime (new agent colours) | low |
-| 133 | FX3.1 | apps/web/src/app/globals.css | Purple tokens (`--purple*`) and the light theme are not yet moved to the Hallmark accent / paper tokens | Map them to `--color-accent` and Hallmark light tokens when the pages are rebuilt | low |
-| 132 | FX3.2 | apps/web/src/components/Avatar.tsx | Avatars served as prebuilt SVG files (`public/avatars`), not a TypeScript port of `avatar.py` | Port avatar.py if avatars must be generated at runtime (new officer colours) | low |
 | 133 | FX3.1 | apps/web/src/app/globals.css | Purple tokens (`--purple*`) are not yet moved to the Hallmark accent (the light theme moved to Hallmark tokens in loop 6.4) | Map them to `--color-accent` when the pages are rebuilt | low |
-| 134 | FX4.1 | apps/web/src/components/templates/renderers/data.tsx | Chart template draws every kind as a horizontal bar list of the first series, plus an accessible data table | Real line / stacked charts | low |
 | 135 | FX4.1 | apps/web/src/components/templates/renderers/data.tsx | Text template shows markdown as plain paragraphs (no markup parsed) | A tiny safe markdown renderer (bold, lists, links) | low |
 | 145 | FX5.8 | apps/extension/static/sidepanel.css | Extension side panel uses system serif / sans fonts: the extension CSP allows no font origin | Bundle the font files in the extension and add `font-src 'self'` | low |
 | 146 | FX5.5 | apps/extension/src/background.ts | If the binds route fails during a human step, every typed value is reported `unmatched` (the server asks the user to name it) | Retry the binds route with backoff | medium |
@@ -114,7 +109,6 @@ data-loss handling, accessibility.
 | 149 | FX4.4 | apps/web/src/components/deck/upload-client.ts | Order box "attach file" names the file `file.<base name>` instead of asking the user | Ask for the name (Session.html "name it") | low |
 | 150 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Replay token range is the plan's fixed estimate | Average of the officer's replay runs (ai_usage) | low |
 | 151 | FX4.2 | apps/web/src/lib/cards/enrich.ts | No "closest officer" score in agent_create facts | Score officers with the keyword router on taskText | low |
-| 152 | FX4.2 | apps/web/src/lib/cards/enrich.ts | save_subagent enricher does not read the draft's saved steps | List the draft steps (no, title, by) once FX5.4 stores them | medium (resolved at integration: save_subagent uses `saveSubagentFacts` with the draft steps) |
 | 153 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Step titles are step ids; tokens per step not split out | Join the saved step intent and per-step ai_usage | low |
 | 154 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Named server queries for `table.source` not built; rows are what the producer sent | Whitelist of named queries filling rows | low |
 | 155 | FX4.2 | apps/web/src/lib/cards/enrich.ts | result, field_review and chart are not enriched here | Add their enrichers next to the others | low (result and field_review resolved at integration; chart still open) |
@@ -127,7 +121,6 @@ data-loss handling, accessibility.
 | 168 | FX8.2 | apps/web/src/lib/save-subagent.ts | Placement percent is a heuristic over the teach-flow score parts | Tune on real placements | low |
 | 169 | FX4.4 | apps/web/src/lib/sessions-api.ts | Guide blob replaced: old blob deleted at once, not through blob_deletes | Queue it in blob_deletes after commit | low |
 | 170 | FX4.5 | apps/web/src/lib/sessions.ts | Asked-but-empty value = encrypted "" with text_hash "asked" (no empty column) | An `empty` column on session_values | medium |
-| 171 | FX6.1 | apps/web/src/lib/engine/replay-cards.ts | Replay cards are inserted into `messages` directly in the shared writer's `{t, v, data, by, tok, enriched_at}` format | Call the shared `appendCard` / `chatOf` from lib/orchestrator-chat.ts (integration) | medium (resolved at integration: replay cards go through `appendCard` / `chatOf`) |
 | 172 | FX6.1 | apps/web/src/lib/engine/replay-cards.ts | save_subagent replay token range is the fixed 0–2k estimate | Average of the soldier's replay runs (ai_usage) | low |
 | 173 | FX6.1 | apps/web/src/lib/engine/replay-cards.ts | Officer palette rule copied from enrich.ts / shell-data | One shared palette helper | low |
 | 174 | FX6.1 | apps/web/src/lib/engine/replay-cards.ts | result `refValue` is null (no ARN read from the receipt page) | Code-read static reference label on the receipt page | medium |
@@ -153,7 +146,7 @@ data-loss handling, accessibility.
 | 198 | owner test | apps/web/src/lib/engine/training.ts | The "one extraction call per asked name" guard is in memory per connection (`Live.orderTried`); a reconnect may try once more | Keep the tried names in loop_state.training | low |
 | 199 | owner test | apps/web/src/lib/chat-answer.ts | A reply is an answer unless it starts with "/", "order " or "new order"; any other text while a run waits for one value is saved as that value | A visible "new order" switch on the order box | medium |
 | 200 | D-96 | apps/web/src/app/(app)/settings/actions.ts | Automatic pair codes are limited per user by an in-memory counter (per process, reset on restart) | Count `device.pair_code` audit rows of the last 10 minutes | low |
-| 201 | D-97 | apps/web/src/app/(app)/chat/actions.ts | A training start held for a rule confirm lives in server memory for 30 min; a server restart loses it (the user presses start training again) | A `pending_start` jsonb on chats, cleared on resume | low |
+| 201 | D-97 | apps/web/src/lib/held-start.ts | A training start held for a rule confirm lives in server memory for 30 min; a server restart loses it (the user presses start training again) | A `pending_start` jsonb on chats, cleared on resume | low |
 | 202 | D-96 | apps/web/src/lib/tell-extension.ts | "different extension id" is inferred: a page sees `chrome.runtime` only when some extension serves this origin, and the message to the configured id failed | The extension answers a public ping with its id | low |
 | 203 | D-98 | apps/web/src/lib/legality.ts | Registrable domain from a short built-in list of two-level suffixes, not the Public Suffix List (a.github.io and b.github.io count as one site for a terms page) | The PSL (psl package) | low |
 | 204 | D-99 | apps/web/src/lib/engine/training.ts | While the run tab is on an outside page the server polls with `do WAIT` every 3 s | The extension sends a `back` frame from tabs.onUpdated when the run tab returns to an allowed host | low |

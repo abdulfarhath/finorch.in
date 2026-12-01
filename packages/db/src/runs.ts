@@ -46,7 +46,7 @@ export const PAUSE_REPAIR = "Skill needs repair";
 export async function latestSignedSkill(tx: Tx, subagentId: string) {
   // FK checks ignore RLS, so look the sub-agent up under RLS first: no run on another user's soldier.
   const [s] = await tx.select({ id: subagents.id }).from(subagents).where(eq(subagents.id, subagentId));
-  if (!s) throw new RunError("not_found", "Soldier not found.");
+  if (!s) throw new RunError("not_found", "Subagent not found.");
   const [skill] = await tx.select({ id: skills.id }).from(skills)
     .where(and(
       eq(skills.subagentId, subagentId),
@@ -55,7 +55,7 @@ export async function latestSignedSkill(tx: Tx, subagentId: string) {
       isNotNull(skills.kmsSignature),
     ))
     .orderBy(desc(skills.version)).limit(1);
-  if (!skill) throw new RunError("conflict", "This soldier has no approved, signed skill version yet.");
+  if (!skill) throw new RunError("conflict", "This subagent has no saved steps yet. Save it first.");
   return skill;
 }
 
@@ -70,7 +70,7 @@ export async function createRun(
 ) {
   const skill = r.subagentId ? await latestSignedSkill(tx, r.subagentId) : null;
   // demo ("i will show you", F-03 b) records a new task too: no skill yet, like training.
-  if (!skill && r.mode !== "training" && r.mode !== "demo") throw new RunError("conflict", "Only a training or demo run starts without a saved soldier.");
+  if (!skill && r.mode !== "training" && r.mode !== "demo") throw new RunError("conflict", "Only a learning run starts without a saved subagent.");
   // Lock the session row, so two starts cannot both pass the check below.
   const [s] = await tx.select({ id: workSessions.id }).from(workSessions).where(eq(workSessions.id, r.sessionId)).for("update");
   if (!s) throw new RunError("not_found", "Session not found.");

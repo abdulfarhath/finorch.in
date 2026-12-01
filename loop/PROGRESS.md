@@ -58,3 +58,51 @@ One line per finished turn: date, item, result, commit.
 | 2026-12-01 | 11.3 one thread per order (no decision row: this lane's ids D-123 to D-139 are used up, choice noted under the item): `newOrderChat` (`packages/db/src/chats.ts`) opens a new chat for every new order in `placeOrder` (replies to a waiting value, site question or your-turn step stay in the current thread) and points the user's session at it, so the order's runs, waits and cards are found there; `currentChatId` (newest chat) is Home's thread and replaces `latestChatId` and its shortcut comment (no SHORTCUTS row existed); older chats and messages stay in the table. New `packages/db/src/chats.test.ts` | gate green (188 tests) under `./loop/gate.sh`; test seen red first (module missing); not checked in a browser (owner) | next commit |
 | 2026-12-01 | 11.4 pages from 9.10 gone: `sessions/`, `teach/`, `skills/templates/`, `skills/save/`, `skills/[subagentId]/change/` + `skills/[subagentId]/actions.ts` (only the change page used it), `welcome/`, `after-login/` moved with `git mv` to `fix-kit/reference/old-pages/app/` (archive list; the loop cannot write `~/Documents/_archive/`, owner may move it there); `lib/*` helpers stay (API routes, chat and replay still use them); links fixed: login goes to `next` (no `/after-login`), sign-up callback `/`, chat `teach` / `open_draft` / `draft_discard` go to `/`, subagent page drops the draft review link, draft row button and "change steps", saved list and runs table always [Open], run page drops the session-value edit column and its save button goes to `/`, `AppFrame` NO_PANEL and the files route's revalidate; SHORTCUTS rows 144, 148, 185 removed with their files; stale `apps/web/.next/dev` (old `pnpm dev` types naming the moved pages) moved aside to `.next/dev-stale-2026-12-01` | gate green (187 tests) under `./loop/gate.sh`; `unreachable.test.ts` rewritten (pages gone, no source links to them), seen red first; not checked in a browser (owner) | next commit |
 | 2026-12-01 | 12.1 docs to the new shape: `fix-kit/DECISIONS.md` F-21 (replaces F-06/F-07, narrows F-03/F-08/F-10; F-06/F-07 struck), `fix-kit/plan/UI.md` and `fix-kit/design/DESIGN.md` rewritten (3-item menu, avatars, 8 cards, tokens; old `design/screens/` marked superseded), `CLAUDE.md` §4 (both copies: learning starts at once, result card saves), `docs/09-ui.md`, `docs/15-glossary.md` (screen word vs code name), `apps/extension/CONTRACT.md` (words note, `who` = agent palette, ghost cursor, demo/teach no longer started by a screen), `docs/STATUS.md` (new "Done" section, branch) | gate green (187 tests) under `./loop/gate.sh`; docs only, no test | next commit |
+| 2026-12-01 | 12.2 final check: SPEC-2 §4 walked item by item (FINAL_REPORT below); SHORTCUTS ledger reconciled with the code (rows 14, 63, 134, 152, 171 were resolved earlier but kept their rows, 132 and 133 had stale duplicate rows, 201 now names `held-start.ts`); the three run error messages in `packages/db/src/runs.ts` no longer say "soldier", "skill", "signed" or "version" | gate green (187 tests) under `./loop/gate.sh`; `pnpm evals --dry` equal to baseline | next commit |
+
+## FINAL_REPORT (loop 12.2, 2026-12-01)
+
+### SPEC-2 §4 acceptance
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Gate green; shortcut comments = open SHORTCUTS rows | Gate green, 187 tests. 142 rows = 134 comments in `apps`, `packages`, `infra` code (`// shortcut:` plus 2 CSS `/* shortcut:`) + 7 in `packages/db/seed/reg01/README.md` + 1 in `fix-kit/design/avatars/mascot.py`. Reconciled in this item (see the row above). |
+| 2 | Banned-word test over `terms.ts` and side panel strings | `packages/shared/src/terms.test.ts` (6.1) and `apps/extension/src/sidepanel-words.test.ts` (10.2), both green. |
+| 3 | `grep -rniE "commander\|officer\|soldier" apps packages prompts` finds no user-facing string | Holds after this item. Remaining hits are comments, code identifiers, tests, DB columns, the seed's console line, and AI prompts that are never shown to the user (`explorer.md`, `resolver.md`, `recipe-tidy.md` say "soldier" to the model; `orchestrator.md` lists the words as banned). |
+| 4 | Token test: light and dark value per token, AA pairs | 6.4 token test, green. |
+| 5 | Dispatch: no value field in props; reduced motion = final state | 7.1 test, green; 7.3 builder shared with the side panel. |
+| 6 | NDJSON reader joins a split line, skips a bad line | 8.1 test, green. |
+| 7 | Brief §8 checks without a browser as tests; others for the owner | See the two lists below. |
+| 8 | `pnpm evals` equals the `fix-kit-v3` baseline | `pnpm evals --dry` (no paid AI call, B7): resolve 1/1, route 30/30, legality 1/1, leak 2/2, route@0tok 18 right 0 wrong 12 to the AI path; the same 2 invalid case files (`injection-page-text.json`, `resolve-partB-pan-renamed.json`: unknown key `bind`), which make the command exit 1 as on the baseline. A live (paid) eval run is for the owner. |
+
+### Done
+
+Milestones 0 to 12 are ticked: Flowprint port (settle filters, container labels, history hook, shadow DOM, scan rules, stable keys); stage 1 (one Run path, one-click Save, Home is the chat); mascot head b and the Avatar component; screen words; light/dark/system; dispatch diagram on Home and in the side panel; Ask VCFO ports a to h; stage 2 (3-item menu, saved list, Agents page, no agent choice or teach card, 8 cards, one live line, one Settings page, History per subagent, unreachable pages); name sweep; stage 3 (backup, one hidden session, one thread per order, old pages moved to `fix-kit/reference/old-pages/`); docs.
+
+### Stuck or partly done
+
+- 11.1 needed the owner to copy the backup out of the container (done).
+- 11.3 and 11.4 took choices with no decision id left in this lane's range (D-123 to D-139); they are written under the items in `loop/fix_plan.md`. The owner may give them ids.
+- 11.4 moved the old pages into the repo (`fix-kit/reference/old-pages/app/`), not to `~/Documents/_archive/`; the loop may not write outside the repo.
+- Old soldier SVGs in `apps/extension/static/avatars/` were left in place (the loop did not create them).
+- The routes keep the path `/skills/*` (SHORTCUTS #216).
+- Evals ran dry only.
+
+### Decisions the owner may reverse
+
+D-123 (order mark), D-124 (words), D-125 (Avatar files + CSS blink), D-126 (dispatch geometry in shared), D-127 (pick in the `giveOrder` result), D-128 (one SVG builder for web and panel), D-129 (composer keys), D-130 (empty state), D-131 (thumbs: one vote per user and run), D-132 (step track + badge), D-133 (saved list place), D-134 (derived A-code and description), D-135 (a fitting saved subagent runs at once), D-136 (learning starts at once), D-137 (8 cards; 4 hidden routing kinds stay in the AI tool), D-138 (Settings sections; two-step login and delete account under Sign out), D-139 (newest work session is the default; one run at a time per user), D-140 (mascot b), D-141 (theme tokens), plus the 11.3 and 11.4 choices noted in `loop/fix_plan.md`. Each row in `FIX_DECISIONS_TAKEN.md` says how to undo it.
+
+### Brief §8 checks that ran as tests
+
+- All stages: gate green, shortcut count (above).
+- Stage 1: a start with an open, never-started run of the same session succeeds and ends the old run (4.1); `subagent_save` saves and signs in one click with no redirect (4.2); `/chat` redirects to `/` (4.3).
+- Stage 2: the menu has exactly Home, Agents, Settings (9.1; SPEC-2 §2 overrides the brief's 2 items); banned words in terms and the side panel (6.1, 10.2); an order with no saved subagent gives a rule card or a run start, never a teach card (9.5); an old message of a removed kind renders as text (9.6); old settings and unreachable routes (9.8, 9.10, 11.4).
+- Stage 3: two orders by a new user share one session (11.2); a new order opens a new thread (11.3); the backup file exists and is complete (11.1).
+
+### Browser checks for the owner (app, Postgres and the extension running)
+
+1. Stage 1: on the simulator, type a new order, allow the site, let it learn, click [Save] once on the result card; then [Run] on the saved subagent: the tab opens and the steps run. Start a second run after the first ends: it is not refused.
+2. Stage 2: the menu shows Home, Agents, Settings; no banned word on any reachable screen (web and side panel, light and dark); an order with a login stops at "your turn"; a new site asks to be allowed; a missing value asks with the `missing_data` card; a chat with old cards still opens.
+3. Stage 3: subagents, runs and allowed sites from before still show and still run.
+4. SPEC-2 look: the dispatch animation plays once per order (and not under reduced motion); the Agents page matches `vcfo-export/Agents.dc.html`; avatars show both eyes at 32, 48 and 96 px; the ghost cursor glides before each act and never over a gate control; thumbs on a result card; upload chips; Theme switch with no flash on reload.
+5. A live `pnpm evals` (paid AI calls) against the baseline, if wanted.
