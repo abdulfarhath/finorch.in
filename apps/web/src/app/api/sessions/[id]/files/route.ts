@@ -60,7 +60,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     });
     // After the commit, so the old blob is never gone while its row still exists.
     if (out.replacedKey) await store.delete(out.replacedKey).catch(() => {});
-    revalidatePath(`/sessions/${sessionId}`);
+    revalidatePath("/");
     const extract = mime !== "application/pdf" ? "image" : !text ? "no_text" : out.values.length ? "found" : "none";
     return Response.json({ ok: true, name, extract, values: out.values } satisfies UploadResult, { headers: noStore });
   } catch (e) {

@@ -37,7 +37,7 @@ export function SignUpForm() {
     setFormError("");
     setPending(true);
     const { name, email, password } = parsed.data;
-    const { error } = await authClient.signUp.email({ name, email, password, callbackURL: "/welcome" });
+    const { error } = await authClient.signUp.email({ name, email, password, callbackURL: "/" });
     setPending(false);
     if (error) return setFormError(authErrorText(error));
     setSentTo(email);

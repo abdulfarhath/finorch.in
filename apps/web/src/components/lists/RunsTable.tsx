@@ -70,15 +70,9 @@ export function RunsTable({ rows, caption, hideSubagent = false }: { rows: RunRo
                 <td className="num readout">{fmtTok(r.tokens)}</td>
                 <td className="num readout"><time dateTime={iso(r.at)}>{fmtWhen(r.at)}</time></td>
                 <td className="act">
-                  {r.draftSkillId ? (
-                    <Link className="btn btn--secondary btn--sm" href={`/skills/save/${r.draftSkillId}`} aria-label={T.saveRun(n)}>
-                      {T.save}
-                    </Link>
-                  ) : (
-                    <Link className="btn btn--secondary btn--sm" href={`/runs/${r.id}`} aria-label={T.openRun(n)}>
-                      {T.open}
-                    </Link>
-                  )}
+                  <Link className="btn btn--secondary btn--sm" href={`/runs/${r.id}`} aria-label={T.openRun(n)}>
+                    {T.open}
+                  </Link>
                 </td>
               </tr>
             );

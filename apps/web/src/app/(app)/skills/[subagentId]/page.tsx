@@ -71,7 +71,6 @@ export default async function SubagentPage({
   const { sub, agent, who, versions, hasLive, live, stats, lastRuns, domains, siteRules, diff } = data;
   const files = live?.files;
   const liveRow = versions.find((v) => v.status === "approved");
-  const draft = versions.find((v) => v.status === "draft");
   const steps = files?.recipe.steps ?? [];
   const yours = steps.filter(isGateStep).length;
   const fileNames = [...new Set(steps.flatMap((s) => (s.file ? [s.file] : [])))];
@@ -105,11 +104,6 @@ export default async function SubagentPage({
       </section>
 
       {hasLive && !live && <p className="errline" role="alert">{T.verifyFailed}</p>}
-      {draft && (
-        <p className="note">
-          <Link className="link" href={`/skills/save/${draft.id}`}>{`${T.review}: ${T.versionWord(draft.version)}, ${T.versionState.draft}`}</Link>
-        </p>
-      )}
 
       <section className="panel" aria-labelledby="subagent-steps">
         <div className="section-head">
@@ -212,9 +206,7 @@ export default async function SubagentPage({
                     {[fmtDay(v.approvedAt ?? v.createdAt), T.versionState[v.status] ?? v.status].join(", ")}
                   </span>
                 </div>
-                {v.status === "draft" ? (
-                  <Link className="btn btn--secondary btn--sm" href={`/skills/save/${v.id}`}>{T.review}</Link>
-                ) : (
+                {v.status !== "draft" && (
                   <Link className="btn btn--secondary btn--sm" href={`/skills/${sub.id}?diff=${v.version}#diff`} aria-label={T.diffAria(v.version)}>
                     {T.diff}
                   </Link>
@@ -250,7 +242,6 @@ export default async function SubagentPage({
             <div className="section-head"><h2 id="subagent-control">{T.control}</h2></div>
             <div className="btns">
               {live && <RunSubagentButton subagentId={sub.id} extensionId={extensionId()} />}
-              {live && <Link className="btn btn--secondary btn--sm" href={`/skills/${sub.id}/change`}>{T.changeSteps}</Link>}
             </div>
           </section>
         </div>

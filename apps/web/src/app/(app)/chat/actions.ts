@@ -565,12 +565,12 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       case "open_evidence": return { redirect: `/api/evidence/${a.evidenceId}` };
       case "open_settings": return { redirect: settingsHref(a.page === "keys" ? "api-key" : "sites") };
       case "check_site": return { redirect: settingsHref("sites", a.domain) };
-      case "teach": return { redirect: a.agentId ? `/teach?agent=${a.agentId}` : "/teach" };
+      case "teach": return { redirect: "/" };
       case "edit_steps": return { redirect: `/runs/${a.runId}` };
       case "file_open":
       case "file_download": return { redirect: `/files?file=${encodeURIComponent(a.fileId)}` };
       case "open_draft":
-      case "draft_discard": return { redirect: `/skills/save/${encodeURIComponent(a.draftSkillId)}` };
+      case "draft_discard": return { redirect: "/" };
       case "dismiss": return {};
       case "vault_reveal": return { error: "Values stay hidden here. Check them on the session page." };
       case "teach_upload_guide": return { error: "Use the guide form to upload a guide." };

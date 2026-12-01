@@ -305,7 +305,6 @@ function FieldReviewScreen({ v, act, pending, headingRef }: {
                 <th scope="col">{T.reviewCols.name}</th>
                 <th scope="col">{T.reviewCols.source}</th>
                 <th scope="col">{T.reviewCols.state}</th>
-                <th scope="col"><span className="sr-only">{T.reviewCols.edit}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -315,15 +314,6 @@ function FieldReviewScreen({ v, act, pending, headingRef }: {
                   <td className="readout">{f.name}</td>
                   <td className="readout">{f.source ? T.source[f.source] : T.emptyCell}</td>
                   <td><Mark {...FIELD_MARK[f.state]} word={T.fieldState[f.state]} /></td>
-                  <td className="act">
-                    <Link
-                      className="btn btn--secondary btn--sm"
-                      href={`/sessions/${v.session.id}?value=${encodeURIComponent(f.name)}`}
-                      aria-label={T.editLabel(f.label)}
-                    >
-                      {T.edit}
-                    </Link>
-                  </td>
                 </tr>
               ))}
             </tbody>
@@ -377,7 +367,7 @@ function ResultScreen({ v, headingRef }: { v: RunView; headingRef: React.Ref<HTM
           <div className="section-head"><h2 id="save-subagent">{T.saveSubagent}</h2></div>
           <p className="muted">{T.saveSubagentLead}</p>
           <div className="btns">
-            <Link className="btn btn--primary" href={`/skills/save/${v.draftSkillId}`}>{T.saveSubagent}</Link>
+            <Link className="btn btn--primary" href="/">{T.saveSubagent}</Link>
           </div>
         </section>
       )}

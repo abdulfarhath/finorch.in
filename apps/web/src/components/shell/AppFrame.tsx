@@ -10,7 +10,7 @@ import { SideNav } from "./SideNav";
 
 const POLL_MS = 5000;
 /** Pages drawn without the activity panel (".app.two" in the design: settings, welcome, states, templates). */
-const NO_PANEL = ["/settings", "/welcome", "/states", "/skills/templates"];
+const NO_PANEL = ["/settings", "/states"];
 
 /**
  * Hallmark shell (FX3.3, Main.html): side nav · main · right panel. Holds the server-rendered shell data and

@@ -98,15 +98,9 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
                         <td className="num readout">{s.avgTokens == null ? "—" : fmtTok(s.avgTokens)}</td>
                         <td className={SUBAGENT_TONE[s.state]}>{T.state[s.state]}</td>
                         <td className="act">
-                          {s.draftSkillId ? (
-                            <Link className="btn btn--secondary btn--sm" href={`/skills/save/${s.draftSkillId}`} aria-label={T.reviewAria(s.name)}>
-                              {T.review}
-                            </Link>
-                          ) : (
-                            <Link className="btn btn--secondary btn--sm" href={`/skills/${s.id}`} aria-label={T.openAria(s.name)}>
-                              {T.open}
-                            </Link>
-                          )}
+                          <Link className="btn btn--secondary btn--sm" href={`/skills/${s.id}`} aria-label={T.openAria(s.name)}>
+                            {T.open}
+                          </Link>
                         </td>
                       </tr>
                     ))}

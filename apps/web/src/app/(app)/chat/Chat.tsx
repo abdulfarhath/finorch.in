@@ -49,11 +49,11 @@ function hrefOf(a: TemplateAction): string | null {
     case "open_review": return `/runs/${a.runId}`;
     case "open_settings": return settingsHref(a.page === "keys" ? "api-key" : "sites");
     case "check_site": return settingsHref("sites", a.domain);
-    case "teach": return a.agentId ? `/teach?agent=${a.agentId}` : "/teach";
+    case "teach": return "/";
     case "file_open":
     case "file_download": return `/files?file=${encodeURIComponent(a.fileId)}`;
     case "open_draft":
-    case "draft_discard": return `/skills/save/${encodeURIComponent(a.draftSkillId)}`;
+    case "draft_discard": return "/";
     default: return null;
   }
 }
