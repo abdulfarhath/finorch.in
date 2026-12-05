@@ -213,6 +213,15 @@ export function Chat({
   };
 
   const visible = thread.filter((m) => !hidden.has(m.id));
+  // M5 C4: the newest your_turn card of each run gets the anchor `turn-<runId>`; the side panel's your-turn row links to it.
+  const turnAnchor = new Map<string, string>();
+  for (const m of visible) {
+    const runId = m.card.t === "your_turn" ? (m.card.data as { runId?: string }).runId : undefined;
+    if (runId) {
+      for (const [k, v] of turnAnchor) if (v === runId) turnAnchor.delete(k);
+      turnAnchor.set(m.id, runId);
+    }
+  }
   return (
     <div className="chat-col">
       <h1 className="tpl-sr-only">{T.chatTitle}</h1>
@@ -232,7 +241,7 @@ export function Chat({
                   </p>
                 </div>
               ) : (
-                <div key={m.id} className="msg" data-msg={m.id}>
+                <div key={m.id} className="msg" data-msg={m.id} id={turnAnchor.has(m.id) ? `turn-${turnAnchor.get(m.id)}` : undefined}>
                   <div className="bubble bubble--agent">
                     <span className="tpl-sr-only">{TERMS.orchestrator}: </span>
                     <TemplateCard card={m.card} onAction={onAction(m.id)} />

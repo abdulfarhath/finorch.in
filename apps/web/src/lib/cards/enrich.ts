@@ -10,7 +10,7 @@
 import { runName } from "../list-format";
 import {
   agents, and, asc, desc, eq, gateEvents, isNotNull, isNull, rules, runSteps, runs, sessionFiles, skills, sql, subagents,
-  workSessions, type Tx,
+  workSessions, type RunLoopState, type Tx,
 } from "@orchesh/db";
 import { ENUMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
@@ -141,6 +141,22 @@ async function runHead(tx: Tx, runId: string | undefined) {
 
 const runTitle = (r: { subagent: string | null; goal: string | null }) => clip(r.subagent ?? r.goal ?? "training", 120);
 
+/**
+ * M5 C6: the intent of the step a run works on now: training = the act sent (`inFlight.reason`, the explorer's
+ * value-blind words), replay = the recipe intent of the step the loop looks at. null when none.
+ */
+function workingIntent(ls: RunLoopState | null | undefined, names: Map<string, string>): string | null {
+  const t = ls?.training?.inFlight?.reason ?? (ls?.current ? names.get(ls.current) : undefined);
+  return t ? clip(t, 120) : null;
+}
+
+/** M5 C4: the host the your_turn card names: the outside page while away (a Google sign-in), else the run's site. */
+function turnSite(ls: RunLoopState | null | undefined): string | null {
+  const tr = ls?.training;
+  const host = (tr?.phase === "away" ? tr.away?.host : undefined) || ls?.site || tr?.domains[0];
+  return host ? host.slice(0, 253) : null;
+}
+
 // ── per template ────────────────────────────────────────────────────────────
 
 type Enricher = (tx: Tx, data: never) => Promise<unknown>;
@@ -264,6 +280,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
       totalSteps: steps.length,
       tokens: r.tokens,
       elapsedSec: Math.max(0, Math.round((end - start) / 1000)),
+      now: r.status === "running" ? workingIntent(ls?.loopState, names) : null,
     };
   },
 
@@ -272,12 +289,14 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
     if (!r) return null;
     const [g] = await tx.select({ openedAt: gateEvents.openedAt }).from(gateEvents)
       .where(and(eq(gateEvents.runId, r.id), isNull(gateEvents.closedAt))).orderBy(desc(gateEvents.openedAt)).limit(1);
+    const [ls] = await tx.select({ loopState: runs.loopState }).from(runs).where(eq(runs.id, r.id)).limit(1);
     return {
       runLabel: runLabel(r),
       title: runTitle(r),
       who: agentFacts(await agentList(tx), r.agentId)?.palette ?? ENUMS.agentPalette[0],
       openedAt: (g?.openedAt ?? new Date()).toISOString(),
       deadlineAt: null,
+      site: turnSite(ls?.loopState),
     };
   },
 

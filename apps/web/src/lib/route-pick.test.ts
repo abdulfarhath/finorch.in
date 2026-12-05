@@ -60,3 +60,11 @@ test("loop 9.5: an order with no saved subagent is a learning start, never a tea
   const unknownAgent = aiPick(cat, { t: "teach", v: 1, data: { taskText: "pay pf", agentId: S1 } }, "order");
   assert.deepEqual(unknownAgent, { learn: { taskText: "pay pf" } });
 });
+
+test("M5 D4: an AI text card never carries the code-only \"I know this one\" buttons", () => {
+  const card = { t: "text", v: 1, data: { markdown: "hi", known: { subagentId: "x", name: "n", taskText: "t" } } };
+  const p = aiPick(cat, card, "hello") as { card: { data: Record<string, unknown> } };
+  assert.ok("card" in p);
+  assert.equal("known" in p.card.data, false);
+  assert.equal(p.card.data.markdown, "hi");
+});

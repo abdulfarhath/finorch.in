@@ -45,7 +45,7 @@ import {
   errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
-import { addNote, draftFromNotes, fieldNote, gateNote } from "./replay-repair";
+import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { SwapInError, buildDo, sessionValueHashes, inactiveSteps, waitDo } from "./swapin";
 
 const S = zRunStatus.enum;
@@ -575,6 +575,8 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
       await confirmStep(t, st.runId, step.id);
       if (st.inFlight === step.id) { st.inFlight = undefined; await saveState(t, st); }
     });
+    // M5 D4: the AI repair found the target under a new label: saved in the draft new version at the end of the run.
+    if (method === zStepMethod.enum.repair) await noteChange(st, targetNote(step, snap, r.act.target_id, st.valueHashes));
     return false;
   }
   const exec = st.execFailure;

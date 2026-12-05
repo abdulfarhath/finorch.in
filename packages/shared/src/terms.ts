@@ -72,6 +72,8 @@ export const SHELL_TERMS = {
   /** A run that waits for a value answered in the chat. */
   askTitle: (n: string) => `Answer a question for run ${n}`,
   answer: "answer",
+  /** M5 C4: a your-turn row links to the card in the chat (its one named button is there). */
+  goToCard: "go to it",
   /** Polite live region when the panel counts change. */
   announce: (turn: number, live: number) => `${turn} ${TERMS.gate}, ${live} ${TERMS.onMission}.`,
   ruleUnreadable: "This rule could not be read.",

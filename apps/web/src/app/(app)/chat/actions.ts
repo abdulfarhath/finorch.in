@@ -34,6 +34,7 @@ import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/li
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
+import { knownCard, knownSubagent } from "@/lib/known-subagent";
 import { errorCard, route } from "@/lib/orchestrator";
 import { answerWaiting, looksLikeOrder, orderText, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -175,7 +176,14 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
     const checking = await siteCards(tx, user.id, hosts, chatId, { ask });
     const dispatch = await dispatchFor(tx, "run" in reply ? reply.run : "learn" in reply ? reply : reply.card);
     if ("learn" in reply) {
-      const r = await startTraining(tx, user, chatId, { ...reply.learn, taskText: reply.learn.taskText || text });
+      const learn = { ...reply.learn, taskText: reply.learn.taskText || text };
+      // M5 D4: a saved subagent that does this by intent (goal + site): offer it instead of learning again.
+      const known = await knownSubagent(tx, text);
+      if (known) {
+        await appendCard(tx, user.id, "assistant", knownCard(known, learn), { chatId });
+        return { chatId, checking, dispatch: await dispatchFor(tx, { subagentId: known.subagentId }) };
+      }
+      const r = await startTraining(tx, user, chatId, learn);
       return { chatId, checking: [] as string[], dispatch, site: { ...r, checking: [...checking, ...(r.checking ?? [])] } };
     }
     if (!("run" in reply)) return { chatId, checking, dispatch };

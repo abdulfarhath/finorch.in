@@ -162,7 +162,12 @@ export type RepairNote =
   | { kind: "gate"; before: string; page: string; gate: string }
   | { kind: "field"; before: string; page: string; role: string; label: string }
   /** A site outside the soldier's domains (snapshot host, X12) the user confirmed during the run: added to `domains`. */
-  | { kind: "site"; host: string };
+  | { kind: "site"; host: string }
+  /**
+   * M5 D4: the AI repair found the step's target under a new label (same intent, the page changed its words): the
+   * new label goes in front of the step's labels in the draft version, so the next replay finds it without the AI.
+   */
+  | { kind: "target"; before: string; role: string; label: string };
 
 export interface UserSettings {
   monthlyTokenLimit: number;

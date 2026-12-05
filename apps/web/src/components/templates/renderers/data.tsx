@@ -59,6 +59,22 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           <Btn onClick={() => onAction({ type: "load_retry", runId: data.pageLoad!.runId })}>try again</Btn>
         </div>
       )}
+      {data.known && (
+        <div className="btns">
+          <Btn primary onClick={() => onAction({ type: "run_start", subagentId: data.known!.subagentId, taskText: data.known!.taskText })}>
+            run it
+          </Btn>
+          <Btn
+            onClick={() => onAction({
+              type: "teach_start", mode: "training", taskText: data.known!.taskText,
+              ...(data.known!.agentId ? { agentId: data.known!.agentId } : {}),
+              ...(data.known!.startUrl ? { startUrl: data.known!.startUrl } : {}),
+            })}
+          >
+            learn again
+          </Btn>
+        </div>
+      )}
       {data.newTask && !next && (
         <div className="btns">
           <Btn onClick={() => onAction({ type: "new_task" })}>new task</Btn>
