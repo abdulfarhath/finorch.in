@@ -29,7 +29,7 @@ const stable = (v: unknown): string => {
 };
 
 const stepText = (s: RecipeStep): string => {
-  if (s.gate != null) return `gate ${s.gate} (you do it) · page ${s.page}`;
+  if (s.gate != null) return `your turn: ${s.gate} · page ${s.page}`;
   const parts = [s.op ?? "?"];
   if (s.target) parts.push(`${s.target.role} "${s.target.label.join(" / ")}"`);
   if (s.value) parts.push(`bind ${s.value}`);
@@ -79,15 +79,15 @@ function keyedRows<T>(before: Map<string, T>, after: Map<string, T>, title: (k: 
 const asSet = (xs: string[]) => new Map(xs.map((x) => [x, x]));
 
 function RowList({ rows, empty }: { rows: Row[]; empty: string }) {
-  if (!rows.length) return <p className="text-sm text-text-dim">{empty}</p>;
+  if (!rows.length) return <p className="note">{empty}</p>;
   return (
-    <ul className="flex flex-col divide-y rounded-lg border">
+    <ul className="well rows diff-rows">
       {rows.map((r, i) => (
-        <li key={i} className="flex flex-col gap-1 px-3 py-2 sm:flex-row sm:items-start sm:gap-3">
-          <span className="w-24 shrink-0"><Status {...MARK[r.kind]} /></span>
-          <div className="min-w-0 text-sm">
-            <p className="font-medium break-words">{r.title}</p>
-            {r.lines.map((l, j) => <p key={j} className="font-mono text-xs break-words text-text-dim">{l}</p>)}
+        <li key={i}>
+          <span className="diff-mark"><Status {...MARK[r.kind]} /></span>
+          <div className="row-text">
+            <p className="row-title">{r.title}</p>
+            {r.lines.map((l, j) => <p key={j} className="diff-line">{l}</p>)}
           </div>
         </li>
       ))}
@@ -107,38 +107,38 @@ export function SkillDiff({ before, after }: { before: SkillFilesView | null; af
     (f) => [`"${f.label}"`, f.role, f.required ? "required" : "optional", f.validator && `check ${f.validator}`].filter(Boolean).join(" · "),
   );
   const gateMap = (g: Gates) => new Map(g.map((x) => [`${x.kind}@${x.where.step_id}`, x]));
-  const gates = keyedRows(gateMap(before?.gates ?? []), gateMap(after.gates), (k) => `Gate ${k.replace("@", " at step ")}`, (g) => `page ${g.where.page}`);
-  const domains = keyedRows(asSet(before?.recipe.domains ?? []), asSet(after.recipe.domains), (d) => `Domain ${d}`, () => "site the skill visits");
+  const gates = keyedRows(gateMap(before?.gates ?? []), gateMap(after.gates), (k) => `Your turn: ${k.replace("@", " at step ")}`, (g) => `page ${g.where.page}`);
+  const domains = keyedRows(asSet(before?.recipe.domains ?? []), asSet(after.recipe.domains), (d) => `Domain ${d}`, () => "site the subagent visits");
   const branchMap = (r?: Recipe) => new Map((r?.branches ?? []).map((b) => [b.when, b.steps.join(", ")]));
   const branches = keyedRows(branchMap(before?.recipe), branchMap(after.recipe), (w) => `Branch when ${w}`, (s) => `steps ${s}`);
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-sm text-text-dim">
-        {before ? `Compared with the current version (${before.recipe.name}).` : "First version: everything is new."}
+    <div className="form-col">
+      <p className="note">
+        {before ? `Compared with the saved copy (${before.recipe.name}).` : "First saved copy: everything is new."}
       </p>
-      <section aria-label="Step changes" className="flex flex-col gap-2">
-        <h4 className="text-sm font-semibold">Steps</h4>
+      <section aria-label="Step changes" className="form-col form-col--tight">
+        <h4 className="row-title">Steps</h4>
         <RowList rows={steps} empty="No step changes." />
         {same.length > 0 && (
-          <details className="text-sm">
-            <summary className="cursor-pointer text-text-dim">{same.length} unchanged {same.length === 1 ? "step" : "steps"}</summary>
-            <ul className="mt-1 flex flex-col gap-0.5 pl-4">
-              {same.map((s) => <li key={s.id} className="font-mono text-xs text-text-dim">{s.id} · {s.intent}</li>)}
+          <details className="diff-same">
+            <summary>{same.length} unchanged {same.length === 1 ? "step" : "steps"}</summary>
+            <ul>
+              {same.map((s) => <li key={s.id} className="diff-line">{s.id} · {s.intent}</li>)}
             </ul>
           </details>
         )}
       </section>
-      <section aria-label="Field changes" className="flex flex-col gap-2">
-        <h4 className="text-sm font-semibold">Fields (fieldmap)</h4>
+      <section aria-label="Field changes" className="form-col form-col--tight">
+        <h4 className="row-title">Fields (fieldmap)</h4>
         <RowList rows={fields} empty="No field changes." />
       </section>
-      <section aria-label="Gate changes" className="flex flex-col gap-2">
-        <h4 className="text-sm font-semibold">Gates (you do these)</h4>
-        <RowList rows={gates} empty="No gate changes." />
+      <section aria-label="Your turn step changes" className="form-col form-col--tight">
+        <h4 className="row-title">Your turn steps</h4>
+        <RowList rows={gates} empty="No change to your turn steps." />
       </section>
-      <section aria-label="Domain and branch changes" className="flex flex-col gap-2">
-        <h4 className="text-sm font-semibold">Domains and branches</h4>
+      <section aria-label="Domain and branch changes" className="form-col form-col--tight">
+        <h4 className="row-title">Domains and branches</h4>
         <RowList rows={[...domains, ...branches]} empty="No domain or branch changes." />
       </section>
     </div>

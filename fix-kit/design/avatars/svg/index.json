@@ -10,47 +10,47 @@
   "palette": "gst",
   "colour": "#3f7f77",
   "glyph": "GST",
-  "label": "GST agent"
+  "label": "Teal agent"
  },
  {
   "file": "agent-shopping.svg",
   "role": "agent",
   "palette": "shopping",
-  "colour": "#4b55a3",
+  "colour": "#4b5fa6",
   "glyph": "ITR",
-  "label": "Income tax agent"
+  "label": "Indigo agent"
  },
  {
   "file": "agent-reports.svg",
   "role": "agent",
   "palette": "reports",
-  "colour": "#5d7a2c",
+  "colour": "#8b4f8f",
   "glyph": "MIS",
-  "label": "Reports agent"
+  "label": "Purple agent"
  },
  {
   "file": "agent-hr.svg",
   "role": "agent",
   "palette": "hr",
-  "colour": "#94641c",
+  "colour": "#a87a24",
   "glyph": "EPF",
-  "label": "Payroll agent"
+  "label": "Mustard agent"
  },
  {
   "file": "agent-sand.svg",
   "role": "agent",
   "palette": "sand",
-  "colour": "#7b4b9a",
+  "colour": "#b0533e",
   "glyph": "ROC",
-  "label": "Company law agent"
+  "label": "Rust agent"
  },
  {
   "file": "agent-cyan.svg",
   "role": "agent",
   "palette": "cyan",
-  "colour": "#b0503a",
+  "colour": "#5f7a2c",
   "glyph": "TDS",
-  "label": "TDS agent"
+  "label": "Olive agent"
  },
  {
   "file": "helper-explorer.svg",

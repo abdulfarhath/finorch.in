@@ -48,7 +48,7 @@ export default async function AgentsPage() {
             <li key={a.id}>
               <Link className="well agent-card" href={`/agents/${a.id}`} aria-label={T.openAria(a.name)}>
                 <div className="agent-card-top">
-                  <Avatar role="agent" palette={a.palette} working={a.running > 0} size={64} decorative />
+                  <Avatar role="agent" palette={a.palette} working={a.running > 0} size={96} decorative />
                   <div className="agent-card-name">
                     <div className="agent-card-meta">
                       <span className="readout agent-code">{a.code}</span>

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Orchesh avatar generator: the tab-head mascot (option b, owner pick 2026-11-30).
+"""Orchesh avatar generator: the round visor mascot (owner pick 2026-12-06, F-22).
 
-Replaces avatar.py (moved to fix-kit/reference/old-avatars/). Starts from head_tab,
-round_badge, square_badge, GLYPHS and the agent colours of
-docs/avatar-refactor/mascot-options/gen.py.
+The head, visor, eyes, stripes and badge geometry are copied from the VCFO Agent Icons
+export (docs/avatar-refactor/vcfo-export/Main.dc.html, screenshots/Main.png), which the
+owner validated as the planned look. Replaces the tab head of option b (F-21).
 
   orchestrator.svg       mascot, no badge, brand accent
   agent-<palette>.svg    mascot + round badge in the agent colour (x6, palette ids of enums.ts)
@@ -31,14 +31,16 @@ PAPER = "#f9f8f7"
 BRAND = "#635bff"
 SLATE = "#5e6e85"
 
-# palette id (enums.ts officerPalette, same order) -> (agent label, colour, default glyph)
+# palette id (enums.ts officerPalette, same order) -> (agent label, colour, default glyph).
+# Colours are the six VCFO export agent colours (A1 teal ... A6 olive); the same hex values
+# are the --agent-* tokens in hallmark.css, so badge and subagent circle always match.
 AGENTS = [
-    ("gst", "GST", "#3f7f77", "GST"),
-    ("shopping", "Income tax", "#4b55a3", "ITR"),
-    ("reports", "Reports", "#5d7a2c", "MIS"),
-    ("hr", "Payroll", "#94641c", "EPF"),
-    ("sand", "Company law", "#7b4b9a", "ROC"),
-    ("cyan", "TDS", "#b0503a", "TDS"),
+    ("gst", "Teal", "#3f7f77", "GST"),
+    ("shopping", "Indigo", "#4b5fa6", "ITR"),
+    ("reports", "Purple", "#8b4f8f", "MIS"),
+    ("hr", "Mustard", "#a87a24", "EPF"),
+    ("sand", "Rust", "#b0533e", "ROC"),
+    ("cyan", "Olive", "#5f7a2c", "TDS"),
 ]
 HELPERS = ["explorer", "resolver", "recipe-tidy", "router"]
 
@@ -58,21 +60,21 @@ GLYPHS = {  # small icons centred on 0,0, stroked in PAPER
 }
 
 
-def head_tab(accent):
-    # A browser-tab silhouette: flat bottom, one rounded and one slanted top corner.
+def head_visor(accent):
+    # Round dark head, two slanted stripes in the agent colour, white visor, two dark pill eyes.
     return (
-        f'<path d="M7 56V23Q7 13 17 13H37Q42 13 45 17L51 25Q53 28 57 28V56Z" fill="{INK}" '
-        f'stroke="{PAPER}" stroke-width="2.5" paint-order="stroke" stroke-linejoin="round"/>'
-        f'<path d="M14 21H30" stroke="{accent}" stroke-width="3" stroke-linecap="round"/>'
-        # Eyes: symmetric about the head's centre line (x 32), raised clear of the badge corner.
-        f'<g class="eyes" fill="{PAPER}"><rect x="22.5" y="27" width="7" height="9" rx="3.5"/>'
-        f'<rect x="34.5" y="27" width="7" height="9" rx="3.5"/></g>'
+        f'<path d="M29 7C42 7 52 15 54 27C55.5 36 52 46 44 52C38 56.5 31 58 24 57C13 55.5 6 46 6 34C6 19 16 7 29 7Z" '
+        f'fill="{INK}" stroke="{PAPER}" stroke-width="2.5" paint-order="stroke"/>'
+        f'<path d="M12.5 22.5L18.5 19.5M11.5 27.8L17.5 24.8" fill="none" stroke="{accent}" stroke-width="2.6" '
+        f'stroke-linecap="round"/>'
+        f'<ellipse class="visor" cx="33" cy="32.5" rx="15" ry="11.5" transform="rotate(-12 33 32.5)" fill="{PAPER}"/>'
+        f'<g class="eyes" fill="{INK}"><rect x="29.7" y="26.9" width="3.6" height="7.6" rx="1.8"/>'
+        f'<rect x="38.9" y="25.6" width="3.6" height="7.6" rx="1.8"/></g>'
     )
 
 
-# Badge in the bottom-right corner: centre (50.5, 50.5), 24 across + 3 stroke = box 37..64,
-# clear of the eyes (they end at y 36). Same size as option b on Mascots.dc.html.
-BADGE = 50.5
+# Badge in the bottom-right corner: centre (48, 48), r 12.5 + 3 stroke, as in the VCFO export.
+BADGE = 48
 
 
 def _glyph(glyph):
@@ -81,7 +83,7 @@ def _glyph(glyph):
 
 
 def round_badge(colour, glyph):
-    return f'<circle cx="{BADGE}" cy="{BADGE}" r="12" fill="{colour}" stroke="{PAPER}" stroke-width="3"/>' + _glyph(glyph)
+    return f'<circle cx="{BADGE}" cy="{BADGE}" r="12.5" fill="{colour}" stroke="{PAPER}" stroke-width="3"/>' + _glyph(glyph)
 
 
 def square_badge(glyph):
@@ -97,16 +99,16 @@ def svg(inner, label):
 def build():
     rows = []  # (file, index row, svg text)
     rows.append(("orchestrator.svg", {"role": "orchestrator", "label": "Orchesh"},
-                 svg(head_tab(BRAND), "Orchesh")))
+                 svg(head_visor(BRAND), "Orchesh")))
     for pal, name, colour, glyph in AGENTS:
         label = f"{name} agent"
         rows.append((f"agent-{pal}.svg",
                      {"role": "agent", "palette": pal, "colour": colour, "glyph": glyph, "label": label},
-                     svg(head_tab(colour) + round_badge(colour, glyph), label)))
+                     svg(head_visor(colour) + round_badge(colour, glyph), label)))
     for h in HELPERS:
         label = f"{h} helper"
         rows.append((f"helper-{h}.svg", {"role": "helper", "name": h, "glyph": h, "label": label},
-                     svg(head_tab(SLATE) + square_badge(h), label)))
+                     svg(head_visor(SLATE) + square_badge(h), label)))
     return rows
 
 
@@ -125,7 +127,7 @@ def sheet(rows):
     return ('<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Orchesh avatars</title></head>\n'
             '<body style="margin:0;padding:32px;background:#f6f8fb;font-family:Roboto,Arial,sans-serif;'
             'display:flex;flex-direction:column;gap:16px">\n<h1 style="margin:0;font-size:22px">Orchesh avatars '
-            '(tab head)</h1>\n' + strip("#ffffff", "#5e6e85", "#e3e8ef") + "\n" +
+            '(round visor head)</h1>\n' + strip("#ffffff", "#5e6e85", "#e3e8ef") + "\n" +
             strip("#14171c", "#9aa7b8", "#2a3039") + "\n</body></html>\n")
 
 

@@ -1,23 +1,50 @@
 "use client";
 /** @jsxRuntime automatic */
 
+import { Fragment } from "react";
+import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
 import type { RendererProps } from "../ui";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
 
+/** One line of inline parts. React elements only: no HTML string is ever set. */
+function Line({ parts }: { parts: Inline[] }) {
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.t === "b" ? <strong key={i}>{p.v}</strong> : p.t === "code" ? <code key={i} className="tpl-code">{p.v}</code> : <Fragment key={i}>{p.v}</Fragment>,
+      )}
+    </>
+  );
+}
+
 // ---- 3.17 text ----
-// shortcut: markdown shown as plain paragraphs (no markup parsed) — upgrade: a tiny safe markdown renderer (bold, lists, links)
+// Basic markdown (paragraphs, headings, bullets, numbered lists, bold, code; links as plain text): ../markdown.ts.
 export function Text({ data }: RendererProps<TextData>) {
-  const paras = data.markdown.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   return (
     <article className="well card" aria-label={`${TERMS.orchestrator} answer`}>
-      {paras.map((p, i) => (
-        <p key={i} className="tpl-pre">
-          {p}
-        </p>
-      ))}
+      {parseMarkdown(data.markdown).map((b, i) => {
+        switch (b.t) {
+          case "h":
+            return <p key={i} className="tpl-title"><Line parts={b.line} /></p>;
+          case "ul":
+            return <ul key={i} className="tpl-list">{b.items.map((it, j) => <li key={j}><Line parts={it} /></li>)}</ul>;
+          case "ol":
+            return (
+              <ol key={i} className="tpl-ol" start={b.start === 1 ? undefined : b.start}>
+                {b.items.map((it, j) => <li key={j}><Line parts={it} /></li>)}
+              </ol>
+            );
+          default:
+            return (
+              <p key={i} className="tpl-wrap">
+                {b.lines.map((l, j) => <Fragment key={j}>{j > 0 && <br />}<Line parts={l} /></Fragment>)}
+              </p>
+            );
+        }
+      })}
     </article>
   );
 }

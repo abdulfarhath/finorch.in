@@ -44,7 +44,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
 
   if (state === "badLink") {
     return (
-      <div className="flex flex-col gap-3">
+      <div className="form-col form-col--tight">
         <h1>This link does not work</h1>
         <p role="alert" className="small muted">
           The reset link is wrong, already used, or older than 1 hour. Ask for a new one.
@@ -58,7 +58,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
 
   if (state === "done") {
     return (
-      <div className="flex flex-col gap-3">
+      <div className="form-col form-col--tight">
         <h1>Password changed</h1>
         <p role="status" className="small muted">
           Your new password is saved and other devices are logged out. Log in with the new password.
@@ -71,7 +71,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+    <form onSubmit={onSubmit} noValidate className="form-col">
       <h1>{AUTH_TERMS.reset}</h1>
       <FormMessage error={formError} />
       <Field

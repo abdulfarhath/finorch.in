@@ -21,28 +21,6 @@
   --red: var(--color-error); /* stopped, failed */
 }
 
-/* shortcut: purple tokens are not yet moved to the Hallmark accent — upgrade: map --purple* to --color-accent when pages are rebuilt (FX3.3+) */
-:root, [data-theme="dark"] {
-  --purple: #5f259f; /* brand fills only */
-  --purple-bright: #7c3aed; /* primary button, focus ring */
-  --purple-light: #a78bfa; /* purple text */
-  --purple-dim: #3c1f63; /* soft chip */
-}
-[data-theme="light"] {
-  --purple: #5f259f;
-  --purple-bright: #7c3aed;
-  --purple-light: #5f259f;
-  --purple-dim: #efe7f9;
-}
-@media (prefers-color-scheme: light) {
-[data-theme="system"] {
-  --purple: #5f259f;
-  --purple-bright: #7c3aed;
-  --purple-light: #5f259f;
-  --purple-dim: #efe7f9;
-}
-}
-
 /* Only the tokens above exist as colours: no stray palette colours in the UI. */
 @theme inline {
   --color-*: initial;
@@ -55,10 +33,6 @@
   --color-text: var(--text);
   --color-text-dim: var(--text-dim);
   --color-text-faint: var(--text-faint);
-  --color-purple: var(--purple);
-  --color-purple-bright: var(--purple-bright);
-  --color-purple-light: var(--purple-light);
-  --color-purple-dim: var(--purple-dim);
   --color-green: var(--green);
   --color-amber: var(--amber);
   --color-red: var(--red);
@@ -77,9 +51,9 @@
   ::placeholder {
     color: var(--text-faint);
   }
-  /* Focus ring 2 px purple-bright on every focusable element (docs/09 §8). */
+  /* Focus ring 2 px in the Hallmark focus colour on every focusable element (docs/09 §8). */
   :focus-visible {
-    outline: 2px solid var(--purple-bright);
+    outline: 2px solid var(--color-focus);
     outline-offset: 2px;
   }
 }

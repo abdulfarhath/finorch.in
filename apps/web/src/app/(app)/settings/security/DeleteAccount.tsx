@@ -11,13 +11,13 @@ import { DELETE_WORD } from "./delete-word";
 export function DeleteAccount() {
   const [state, action, pending] = useActionState<DeleteResult, FormData>(deleteMyAccount, {});
   return (
-    <form action={action} noValidate className="flex flex-col gap-3">
-      <p className="text-sm text-text-dim">
+    <form action={action} noValidate className="form-col form-col--tight">
+      <p className="note">
         Everything is deleted now: your profile, password and sign-in, two-factor setup, paired devices, API keys,
-        sessions with their values and files, chats, runs, evidence, skills, site rules and the audit log. You can no
+        saved values and files, chats, runs, evidence, subagents, site rules and the audit log. You can no
         longer sign in, and your email address is free again. This cannot be undone. Download any evidence you need first.
       </p>
-      <p className="text-sm text-text-dim">Deletion is blocked while a run is still open.</p>
+      <p className="note">Deletion is blocked while a run is still open.</p>
       <FormMessage error={state.error} />
       <Field
         id="delete-password"
@@ -38,8 +38,8 @@ export function DeleteAccount() {
         required
         error={state.fieldErrors?.confirm}
       />
-      <Button type="submit" disabled={pending} className="self-start border-red/60 text-red hover:bg-red/10">
-        <Trash2 aria-hidden />
+      <Button type="submit" variant="danger" disabled={pending}>
+        <Trash2 aria-hidden size={16} />
         {pending ? "Deleting…" : "Delete my account"}
       </Button>
     </form>

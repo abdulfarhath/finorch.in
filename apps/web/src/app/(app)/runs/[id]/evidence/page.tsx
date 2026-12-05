@@ -3,10 +3,13 @@ import { notFound } from "next/navigation";
 import { Camera, CameraOff, FileText, Receipt } from "lucide-react";
 import { z } from "zod";
 import { eq, runs, skills, subagents } from "@orchesh/db";
+import { RUN_TERMS } from "@orchesh/shared";
 import { KIND_LABEL, MISSING_REASON_TEXT, listEvidence, listMissingEvidence } from "@/lib/evidence";
 import { withRequestUser } from "@/lib/session";
 
-export const metadata: Metadata = { title: "Evidence" };
+const T = RUN_TERMS.evidencePage;
+
+export const metadata: Metadata = { title: RUN_TERMS.evidencePage.title };
 
 const fmtTime = (d: Date) => d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 const KIND_ICON = { screenshot: Camera, receipt: Receipt } as const;
@@ -35,79 +38,79 @@ export default async function RunEvidencePage({ params }: { params: Promise<{ id
   ].sort((a, b) => a.at.getTime() - b.at.getTime());
 
   return (
-    <div className="flex max-w-4xl flex-col gap-6 p-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold">Evidence</h1>
-        <p className="text-sm text-text-dim">
-          {run.subagentName ?? run.goal ?? "Training"} · run {run.status.replaceAll("_", " ")}
-        </p>
-        <p className="text-sm text-text-dim">Values were covered in the browser before each screenshot was taken.</p>
-      </div>
+    <>
+      <div className="section-head"><h1>{T.title}</h1></div>
+      <p className="note">{T.runState(run.subagentName ?? run.goal ?? T.training, run.status)}</p>
+      <p className="note">{T.masked}</p>
 
-      <section aria-labelledby="evidence-heading" className="flex flex-col gap-3 rounded-xl border bg-surface p-4">
-        <h2 id="evidence-heading" className="font-medium">Screenshots and receipts</h2>
+      <section aria-labelledby="evidence-heading" className="panel">
+        <h2 id="evidence-heading" className="row-title">{T.heading}</h2>
         {rows.length === 0 ? (
-          <p className="text-sm text-text-dim">No evidence for this run yet.</p>
+          <p className="note">{T.none}</p>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs text-text-dim">
-              <tr className="h-8 border-b">
-                <th scope="col" className="px-3 font-medium">Kind</th>
-                <th scope="col" className="px-3 font-medium">Step</th>
-                <th scope="col" className="px-3 font-medium">Time</th>
-                <th scope="col" className="px-3 font-medium">SHA-256 or reason</th>
-                <th scope="col" className="px-3 font-medium"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(({ e, m }) => {
-                if (m) {
-                  // U3: icon + word + colour. Amber = the user can fix it; red = it failed.
-                  const tone = m.reason === "no_grant" || m.reason === "not_visible" ? "text-amber" : "text-red";
+          <div className="well tablebox">
+            <table>
+              <caption className="sr-only">{T.caption}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{T.cols.kind}</th>
+                  <th scope="col">{T.cols.step}</th>
+                  <th scope="col">{T.cols.time}</th>
+                  <th scope="col">{T.cols.hash}</th>
+                  <th scope="col"><span className="sr-only">{T.cols.actions}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(({ e, m }) => {
+                  if (m) {
+                    // U3: icon + word + colour. Amber = the user can fix it; red = it failed.
+                    const tone = m.reason === "no_grant" || m.reason === "not_visible" ? "wait" : "err";
+                    return (
+                      <tr key={`m${m.seq}`}>
+                        <td>
+                          <span className={`tpl-state readout ${tone}`}>
+                            <CameraOff aria-hidden size={16} />
+                            {m.kind === "receipt" ? T.noReceipt : T.noScreenshot}
+                          </span>
+                        </td>
+                        <td className="readout">{m.stepId ?? "—"}</td>
+                        <td className="readout">{fmtTime(m.at)}</td>
+                        <td colSpan={2}>{m.reason ? MISSING_REASON_TEXT[m.reason] : T.noReason}</td>
+                      </tr>
+                    );
+                  }
+                  const Icon = KIND_ICON[e.kind as keyof typeof KIND_ICON] ?? FileText;
+                  const label = KIND_LABEL[e.kind] ?? e.kind;
                   return (
-                    <tr key={`m${m.seq}`} className="h-9 border-b last:border-b-0">
-                      <td className="px-3 py-1.5">
-                        <span className={`inline-flex items-center gap-2 ${tone}`}>
-                          <CameraOff aria-hidden className="size-4 shrink-0" />
-                          {m.kind === "receipt" ? "No receipt" : "No screenshot"}
+                    <tr key={e.id}>
+                      <td>
+                        <span className="tpl-state">
+                          <Icon aria-hidden size={16} className="muted" />
+                          {label}
                         </span>
                       </td>
-                      <td className="px-3 font-mono text-text-dim">{m.stepId ?? "—"}</td>
-                      <td className="px-3 font-mono text-text-dim">{fmtTime(m.at)}</td>
-                      <td colSpan={2} className="px-3 py-1.5">{m.reason ? MISSING_REASON_TEXT[m.reason] : "Reason not recorded"}</td>
+                      <td className="readout">{e.stepId ?? "—"}</td>
+                      <td className="readout">{fmtTime(e.createdAt)}</td>
+                      <td className="readout" title={e.sha256}>{e.sha256.slice(0, 12)}…</td>
+                      <td className="act">
+                        <a
+                          href={`/api/evidence/${e.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn--secondary btn--sm"
+                          aria-label={T.viewLabel(label.toLowerCase(), fmtTime(e.createdAt))}
+                        >
+                          {T.view}
+                        </a>
+                      </td>
                     </tr>
                   );
-                }
-                const Icon = KIND_ICON[e.kind as keyof typeof KIND_ICON] ?? FileText;
-                const label = KIND_LABEL[e.kind] ?? e.kind;
-                return (
-                  <tr key={e.id} className="h-9 border-b last:border-b-0">
-                    <td className="px-3">
-                      <span className="inline-flex items-center gap-2">
-                        <Icon aria-hidden className="size-4 text-text-dim" />
-                        {label}
-                      </span>
-                    </td>
-                    <td className="px-3 font-mono text-text-dim">{e.stepId ?? "—"}</td>
-                    <td className="px-3 font-mono text-text-dim">{fmtTime(e.createdAt)}</td>
-                    <td className="px-3 font-mono text-text-dim" title={e.sha256}>{e.sha256.slice(0, 12)}…</td>
-                    <td className="px-3 text-right">
-                      <a
-                        href={`/api/evidence/${e.id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="rounded text-sm underline underline-offset-2 hover:text-text focus-visible:outline-2"
-                      >
-                        View<span className="sr-only"> {label.toLowerCase()} from {fmtTime(e.createdAt)} (opens in a new tab)</span>
-                      </a>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
-    </div>
+    </>
   );
 }

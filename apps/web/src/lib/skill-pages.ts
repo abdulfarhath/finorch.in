@@ -24,7 +24,7 @@ const COLOURS: Record<string, string> = { teal: "#0F766E", amber: "#B45309", vio
 /** agents.icon / agents.colour names → AgentAvatar props (A-07). Unknown names fall back to the bot tile. */
 export const agentLook = (a: { icon: string; colour: string }) => ({
   icon: ICONS[a.icon] ?? Bot,
-  color: COLOURS[a.colour] ?? "var(--purple-bright)",
+  color: COLOURS[a.colour] ?? "var(--color-accent)",
 });
 
 /** skills.status (draft | approved | retired). */

@@ -1,4 +1,4 @@
-// B5.8 Teach state for the side panel, shared by the service worker (writes) and the side panel (reads).
+// B5.8 Teach state, written by the service worker (the side panel no longer shows it: "i will show you" is gone, F-21).
 // One chrome.storage.session key: recording state and event count only, never an event, a label or a value.
 import { z } from "zod";
 
@@ -12,7 +12,3 @@ export const zTeachView = z.strictObject({
 });
 export type TeachView = z.infer<typeof zTeachView>;
 
-export async function getTeach(): Promise<TeachView | undefined> {
-  const parsed = zTeachView.safeParse((await chrome.storage.session.get(TEACH_KEY))[TEACH_KEY]);
-  return parsed.success ? parsed.data : undefined;
-}

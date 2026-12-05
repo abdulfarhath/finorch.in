@@ -2,7 +2,7 @@
 /**
  * List states (FX8.6, design/screens/States.html): loading, empty, error, offline, no api key.
  * Reuse these on every list page. Server pages pass plain props (`action` with an href); client pages may
- * pass `onRetry`. Avatars per plan/UI.md §3: officer idle (empty), soldier blocked (error), commander (no key).
+ * pass `onRetry`. Avatars per plan/UI.md §3: Orchesh (empty, no key), a subagent (error, offline).
  */
 import Link from "next/link";
 import { STATE_TERMS as T } from "@orchesh/shared";
@@ -18,21 +18,24 @@ function ActionButton({ action, onClick, fallback }: { action?: StateAction; onC
   return null;
 }
 
-/** Skeleton table while a list loads. `columns` are the visible column heads. */
-export function ListLoading({ columns, rows = 3, label = T.loading }: { columns: string[]; rows?: number; label?: string }) {
+/** Skeleton table while a list loads. `columns` are the visible column heads; without them only skeleton rows show. */
+export function ListLoading({ columns, rows = 3, label = T.loading }: { columns?: string[]; rows?: number; label?: string }) {
   const widths = [120, 140, 90, 110, 80];
+  const cells = columns?.length ?? 3;
   return (
     <div className="well tablebox" aria-busy="true">
       <table>
         <caption className="sr-only">{label}</caption>
-        <thead>
-          <tr>{columns.map((c) => <th key={c} scope="col">{c}</th>)}</tr>
-        </thead>
+        {columns && (
+          <thead>
+            <tr>{columns.map((c) => <th key={c} scope="col">{c}</th>)}</tr>
+          </thead>
+        )}
         <tbody>
           {Array.from({ length: rows }, (_, r) => (
             <tr key={r}>
-              {columns.map((c, i) => (
-                <td key={c}><span className="skel" style={{ width: widths[i % widths.length] }} aria-hidden="true" /></td>
+              {Array.from({ length: cells }, (_, i) => (
+                <td key={i}><span className="skel" style={{ width: widths[i % widths.length] }} aria-hidden="true" /></td>
               ))}
             </tr>
           ))}
@@ -42,12 +45,12 @@ export function ListLoading({ columns, rows = 3, label = T.loading }: { columns:
   );
 }
 
-/** Nothing to show yet: one line of text and an optional next step. */
-export function ListEmpty({ text, action, who = "hr" }: { text: string; action?: StateAction; who?: AvatarWho }) {
+/** Nothing to show yet: one line of text and an optional next step. Orchesh shows it unless an agent (`who`) owns the list. */
+export function ListEmpty({ text, action, who }: { text: string; action?: StateAction; who?: AvatarWho }) {
   return (
     <div className="well">
       <div className="empty">
-        <Avatar role="agent" palette={who} size={64} decorative />
+        {who ? <Avatar role="agent" palette={who} size={64} decorative /> : <Avatar role="orchestrator" size={64} decorative />}
         <p className="muted">{text}</p>
         <ActionButton action={action} />
       </div>

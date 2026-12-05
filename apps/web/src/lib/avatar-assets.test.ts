@@ -20,12 +20,12 @@ type Box = { x0: number; y0: number; x1: number; y1: number };
 const num = (tag: string, name: string) => Number(new RegExp(`\\s${name}="([-\\d.]+)"`).exec(tag)?.[1] ?? NaN);
 const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
-// Bounds of the tab-head path (M, L, Q, H, V, Z only; Q control points count, which only widens the box).
+// Bounds of the round head path (M, L, C, Q, H, V, Z; control points count, which only widens the box).
 function headBox(svg: string): Box {
   const d = /<path d="([^"]+)"/.exec(svg)?.[1] ?? "";
   const xs: number[] = [];
   const ys: number[] = [];
-  for (const [, cmd, args] of d.matchAll(/([MLHVQZ])([^MLHVQZ]*)/g)) {
+  for (const [, cmd, args] of d.matchAll(/([MLCQHVZ])([^MLCQHVZ]*)/g)) {
     const n = (args ?? "").trim().split(/[\s,]+/).filter(Boolean).map(Number);
     if (cmd === "H") xs.push(...n);
     else if (cmd === "V") ys.push(...n);
@@ -56,15 +56,25 @@ function badgeBox(svg: string): Box {
   return { x0: x - half, y0: y - half, x1: x + num(tag, "width") + half, y1: y + num(tag, "height") + half };
 }
 
-test("badge never covers an eye and the eyes sit on the head's centre line", () => {
+// The visor ellipse (unrotated bounds; the -12 degree tilt is small).
+function visorBox(svg: string): Box {
+  const e = /<ellipse class="visor"[^>]*>/.exec(svg)?.[0] ?? "";
+  const cx = num(e, "cx"), cy = num(e, "cy"), rx = num(e, "rx"), ry = num(e, "ry");
+  return { x0: cx - rx, y0: cy - ry, x1: cx + rx, y1: cy + ry };
+}
+
+test("badge never covers an eye and the eyes sit inside the visor on the head", () => {
   for (const { file, role } of index) {
     const svg = readFileSync(resolve(root, "fix-kit/design/avatars/svg", file), "utf8");
     const head = headBox(svg);
+    const visor = visorBox(svg);
     const eyes = eyeBoxes(svg);
     assert.equal(eyes.length, 2, `${file}: two eyes`);
     const mid = (head.x0 + head.x1) / 2;
-    const eyesMid = (Math.min(...eyes.map((e) => e.x0)) + Math.max(...eyes.map((e) => e.x1))) / 2;
-    assert.ok(Math.abs(eyesMid - mid) <= 0.1 * (head.x1 - head.x0), `${file}: eyes centred (${eyesMid} vs ${mid})`);
+    for (const eye of eyes) {
+      assert.ok(eye.x0 >= visor.x0 && eye.x1 <= visor.x1 && eye.y0 >= visor.y0 && eye.y1 <= visor.y1, `${file}: eye outside the visor`);
+      assert.ok(eye.x0 >= head.x0 && eye.x1 <= head.x1 && eye.y0 >= head.y0 && eye.y1 <= head.y1, `${file}: eye outside the head`);
+    }
     if (role === "orchestrator") continue;
     const badge = badgeBox(svg);
     assert.ok(badge.x0 > mid && badge.y0 > (head.y0 + head.y1) / 2, `${file}: badge in the bottom-right corner`);

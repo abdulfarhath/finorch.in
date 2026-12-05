@@ -87,3 +87,33 @@
 .aside .kv{grid-template-columns:auto minmax(0,1fr)}
 .aside .kv dd{justify-content:flex-end;text-align:right}
 .aside .kv dt{white-space:nowrap}
+/* Forms and buttons for the shared ui parts (components/ui/{button,field}.tsx) and the auth and security forms. */
+.form-col{display:flex;flex-direction:column;gap:var(--space-md)}
+.form-col--tight{gap:var(--space-sm)}
+.form-col>.btn{align-self:flex-start}
+.auth-form .form-col>.btn{align-self:stretch}
+.input[aria-invalid="true"]{border-color:var(--color-error)}
+.input:disabled{opacity:.55}
+.field-error,.form-error{display:flex;align-items:flex-start;gap:var(--space-2xs);color:var(--color-error);font-size:var(--text-sm)}
+.field-error>svg,.form-error>svg{flex:none;margin-top:3px}
+.form-error{border:var(--rule-hair) solid var(--color-error);border-radius:var(--radius-card);padding:var(--space-xs) var(--space-sm)}
+.btn>svg{flex:none}
+.btn--ghost{background:transparent;color:var(--color-ink-2)}
+.btn--ghost:hover{background:var(--color-paper-2);color:var(--color-ink)}
+.btn--danger{background:transparent;color:var(--color-error);box-shadow:inset 0 0 0 var(--rule-hair) var(--color-error)}
+.btn--danger:hover{background:var(--color-paper-2)}
+.btn--icon{padding-inline:0;width:32px}
+/* settings › sign out: two-step login and delete account */
+.well--danger{border-color:var(--color-error)}
+.qr{width:176px;height:176px;border-radius:var(--radius-card)}
+.codebox{display:block;border:var(--rule-hair) solid var(--color-rule);border-radius:var(--radius-card);background:var(--color-paper);padding:var(--space-xs) var(--space-sm);font:400 var(--text-sm)/1.5 var(--font-outlier);overflow-wrap:anywhere;user-select:all}
+.codegrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2xs);border:var(--rule-hair) solid var(--color-rule);border-radius:var(--radius-card);background:var(--color-paper);padding:var(--space-sm);font:400 var(--text-sm)/1.5 var(--font-outlier)}
+/* chat thread (Chat.tsx) */
+.chat-col{display:flex;flex-direction:column;gap:var(--space-lg)}
+/* subagent diff (SkillDiff.tsx) */
+.diff-rows>li{align-items:flex-start}
+.diff-mark{width:6rem;flex:none}
+.diff-line{font:400 var(--text-xs)/1.5 var(--font-outlier);color:var(--color-ink-2);overflow-wrap:anywhere}
+.diff-same{font-size:var(--text-sm)}
+.diff-same summary{cursor:pointer;color:var(--color-ink-2)}
+.diff-same ul{margin-top:var(--space-2xs);padding-left:var(--space-md);display:flex;flex-direction:column;gap:var(--space-3xs)}

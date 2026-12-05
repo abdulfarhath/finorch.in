@@ -16,7 +16,7 @@ function QrCode({ value, label }: { value: string; label: string }) {
   const { data, size } = encode(value, { ecc: "M", border: 4 });
   const d = data.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x} ${y}h1v1h-1z`] : []))).join("");
   return (
-    <svg role="img" aria-label={label} viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className="size-44 rounded-lg">
+    <svg role="img" aria-label={label} viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className="qr">
       <rect width={size} height={size} fill="#fff" />
       <path d={d} fill="#000" />
     </svg>
@@ -63,8 +63,8 @@ export function TotpSetup() {
 
   if (!setup) {
     return (
-      <form onSubmit={onPassword} noValidate className="flex flex-col gap-3">
-        <p className="text-sm text-text-dim">Turn on a second step at login. Confirm your password to start.</p>
+      <form onSubmit={onPassword} noValidate className="form-col form-col--tight">
+        <p className="note">Turn on a second step at login. Confirm your password to start.</p>
         <FormMessage error={formError} />
         <Field
           id="password"
@@ -74,7 +74,7 @@ export function TotpSetup() {
           required
           error={errors.password}
         />
-        <Button type="submit" variant="primary" disabled={pending} className="self-start">
+        <Button type="submit" variant="primary" disabled={pending}>
           {pending ? "Starting…" : "Set up authenticator app"}
         </Button>
       </form>
@@ -82,22 +82,22 @@ export function TotpSetup() {
   }
 
   return (
-    <form onSubmit={onCode} noValidate className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1.5">
-        <h3 className="text-sm font-medium">1. Scan this QR code with your authenticator app</h3>
+    <form onSubmit={onCode} noValidate className="form-col">
+      <div className="form-col form-col--tight">
+        <h3 className="row-title">1. Scan this QR code with your authenticator app</h3>
         <QrCode value={setup.uri} label="QR code to add Orchesh to your authenticator app" />
-        <p className="text-sm text-text-dim">
+        <p className="note">
           Cannot scan? Choose “enter a setup key” in the app (time based, 6 digits) and type this key:
         </p>
-        <code className="rounded-lg border bg-bg px-3 py-2 font-mono text-sm break-all select-all">{setup.secret}</code>
-        <a href={setup.uri} className="self-start text-sm text-purple-light underline underline-offset-2">
+        <code className="codebox">{setup.secret}</code>
+        <a href={setup.uri} className="small link">
           Open in authenticator app (on this device)
         </a>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <h3 className="text-sm font-medium">2. Save your backup codes</h3>
-        <p className="text-sm text-text-dim">Each code works once if you lose your phone. They are shown only now.</p>
-        <ul aria-label="Backup codes" className="grid grid-cols-2 gap-1 rounded-lg border bg-bg p-3 font-mono text-sm">
+      <div className="form-col form-col--tight">
+        <h3 className="row-title">2. Save your backup codes</h3>
+        <p className="note">Each code works once if you lose your phone. They are shown only now.</p>
+        <ul aria-label="Backup codes" className="codegrid">
           {setup.backupCodes.map((c) => (
             <li key={c}>{c}</li>
           ))}
@@ -112,7 +112,7 @@ export function TotpSetup() {
         required
         error={errors.code}
       />
-      <Button type="submit" variant="primary" disabled={pending} className="self-start">
+      <Button type="submit" variant="primary" disabled={pending}>
         {pending ? "Checking…" : "Turn on two-step login"}
       </Button>
     </form>

@@ -1,7 +1,7 @@
 // Side panel in the Hallmark look (F-07; fix-kit/design/screens/Ext*.html). Run area: agent avatar, mode and
 // progress (ExtTraining / ExtReplay), "your turn" (ExtYourTurn), "i am stuck" (ExtStuck), "you have control" (take
 // over); controls pause / take over / stop in the footer. Also: connection state (automatic, D-96), allowed sites, evidence screenshot
-// state (B5.6), the Prepare + check field sheet (B5.7) and the demo / Teach recording (B5.8).
+// state (B5.6) and the Prepare + check field sheet (B5.7).
 // Reads state from chrome.storage.session (never the token, never a value); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, RULES_PAGE, SITE_ACCESS_ALL } from "./config.ts";
@@ -20,7 +20,6 @@ import {
 } from "./messages.ts";
 import { SHEET_STATE_KEY, copyValue, fetchSheet, getSheetState } from "./prepare.ts";
 import { type RunView, getRunView } from "./run-ui.ts";
-import { type TeachView, getTeach } from "./teach-ui.ts";
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -30,7 +29,6 @@ function byId<T extends HTMLElement>(id: string): T {
 
 const list = byId<HTMLUListElement>("hosts");
 const status = byId<HTMLParagraphElement>("status");
-const deviceHeading = byId<HTMLHeadingElement>("device-h");
 const deviceStatus = byId<HTMLParagraphElement>("device-status");
 const unpaired = byId<HTMLDivElement>("unpaired");
 const paired = byId<HTMLDivElement>("paired");
@@ -78,12 +76,6 @@ const sheetSection = byId<HTMLElement>("sheet");
 const sheetProgress = byId<HTMLParagraphElement>("sheet-progress");
 const sheetLive = byId<HTMLParagraphElement>("sheet-live");
 const sheetFields = byId<HTMLDivElement>("sheet-fields");
-const teachSection = byId<HTMLElement>("teach");
-const teachHeading = byId<HTMLHeadingElement>("teach-h");
-const teachState = byId<HTMLParagraphElement>("teach-state");
-const teachCount = byId<HTMLParagraphElement>("teach-count");
-const teachStop = byId<HTMLButtonElement>("teach-stop");
-const teachLive = byId<HTMLParagraphElement>("teach-live");
 byId<HTMLAnchorElement>("app-link").href = APP_ORIGIN;
 
 // D-96 site access `all`: the browser granted https sites at install, so there is no Allow click. The card is a
@@ -222,7 +214,7 @@ function screenOf(s: Session, g: GateView | undefined, v: RunView | undefined): 
 const MODE_WORD: Record<NonNullable<RunView["mode"]>, string> = {
   training: TERMS.training,
   replay: TERMS.replay,
-  demo: TERMS.showYourself,
+  demo: TERMS.training,
   prepare: "prepare + check",
 };
 
@@ -240,7 +232,7 @@ let shownScreen: Screen | undefined;
 /** Run id whose dispatch diagram is on screen. */
 let drawnPick: string | undefined;
 
-function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, t: TeachView | undefined): void {
+function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined): void {
   const screen = screenOf(s, g, v);
   const view = v?.runId === s.runId ? v : undefined;
   // connection readout in the header
@@ -250,7 +242,7 @@ function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, 
   else if (s.conn === "retrying") conn.replaceChildren(badge("needs", "reconnecting"));
   else conn.replaceChildren(badge("dim", "connecting"));
 
-  noRun.hidden = !s.device || screen !== "none" || t !== undefined;
+  noRun.hidden = !s.device || screen !== "none";
   const on = screen !== "none";
   who.hidden = !on;
   foot.hidden = !on;
@@ -567,36 +559,6 @@ async function loadSheet(s: Session, v: RunView | undefined): Promise<void> {
   renderTicks(await getSheetState());
 }
 
-// ── demo / Teach (B5.8) ────────────────────────────────────────────────────────────────────────────────────
-let shownTeach: TeachView["state"] | undefined;
-
-function renderTeach(v: TeachView | undefined): void {
-  if (!v) {
-    if (teachSection.contains(document.activeElement)) deviceHeading.focus();
-    teachSection.hidden = true;
-    shownTeach = undefined;
-    return;
-  }
-  say(v.state === "recording" ? "needs" : "dim", v.state === "recording" ? "recording your steps" : "saving the recording…", teachState);
-  teachCount.textContent = `${v.events} ${v.events === 1 ? "step" : "steps"} recorded so far`;
-  teachStop.disabled = v.state !== "recording";
-  teachSection.hidden = false;
-  if (shownTeach === v.state) return;
-  if (shownTeach === undefined) teachHeading.focus();
-  shownTeach = v.state;
-}
-
-teachStop.addEventListener("click", () => {
-  teachStop.disabled = true;
-  say("dim", "Stopping the recording…", teachLive);
-  void ask({ t: "stop" }).then((reply) => {
-    // On success the section closes (the worker removes its state); the result is announced in the live line.
-    if (reply.ok) say("ok", "Recording stopped and sent to Orchesh. Go back to the app to check the steps.", live);
-    else say("error", "The recording could not be sent to Orchesh. Start again in the app.", live);
-    deviceHeading.focus();
-  });
-});
-
 // ── connection ─────────────────────────────────────────────────────────────────────────────────────────────
 // No manual pairing: the open app tab connects this browser by itself (D-96, ExtensionLink). The button brings an
 // open app tab to the front (it checks again when shown) or opens a new one.
@@ -633,12 +595,10 @@ document.addEventListener("keydown", (e) => {
 });
 
 async function renderAll(changes?: Record<string, chrome.storage.StorageChange>): Promise<void> {
-  const [s, g, e, t, v] = await Promise.all([getSession(), getGate(), getEvidence(), getTeach(), getRunView()]);
-  const teachView = s.device ? t : undefined;
+  const [s, g, e, v] = await Promise.all([getSession(), getGate(), getEvidence(), getRunView()]);
   renderDevice(s);
-  renderRun(s, g, v, teachView);
+  renderRun(s, g, v);
   renderEvidence(e, s);
-  renderTeach(teachView);
   void loadSheet(s, v);
   if (changes?.[SHEET_STATE_KEY]) void getSheetState().then(renderTicks);
   if (!changes) return void render();

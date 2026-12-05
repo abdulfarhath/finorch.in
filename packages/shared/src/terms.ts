@@ -104,6 +104,10 @@ export const STATE_TERMS = {
   error: (what: string) => `${what} did not load. The server did not answer.`,
   offline: "You are offline. What you see may be old.",
   noKey: "Add your Anthropic API key to give orders. Saved subagents can still run.",
+  thisPage: "This page",
+  notFoundTitle: "page not found",
+  notFound: "This page does not exist, or it was moved.",
+  goHome: "go home",
 } as const;
 
 /** Welcome (Welcome.html): three steps, then the first order. */
@@ -403,12 +407,6 @@ export const DECK_TERMS = {
   meta: (who: string, time: string, extra?: string) => [who, time, extra].filter(Boolean).join(", "),
   tok: (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k tok` : `${n} tok`),
   code: "code",
-  guideTitle: TERMS.uploadGuide,
-  guideText: "paste the guide",
-  guideFile: "or choose a file (.txt, .md or a text .pdf, up to 200 KB)",
-  guideSend: `${TERMS.startTraining} with this guide`,
-  guideCancel: "cancel",
-  guideNote: "The guide is saved with this work. The AI reads it as hints; remove personal data from it first.",
   done: "Done.",
 } as const;
 
@@ -768,6 +766,22 @@ export const RUN_TERMS = {
   viewLabel: (kind: string, time: string) => `view ${kind} from ${time} (opens in a new tab)`,
   allEvidence: "all evidence",
   noEvidence: "No evidence for this run. A masked screenshot before submit and the receipt are kept when they exist.",
+  /** The run's evidence page (/runs/[id]/evidence). */
+  evidencePage: {
+    title: "Evidence",
+    training: "Training",
+    runState: (who: string, status: string) => `${who} · run ${status.replaceAll("_", " ")}`,
+    masked: "Values were covered in the browser before each screenshot was taken.",
+    heading: "screenshots and receipts",
+    caption: "Evidence of this run, in time order",
+    cols: { kind: "kind", step: "step", time: "time", hash: "sha-256 or reason", actions: "actions" },
+    none: "No evidence for this run yet.",
+    noReceipt: "No receipt",
+    noScreenshot: "No screenshot",
+    noReason: "Reason not recorded",
+    view: "view",
+    viewLabel: (kind: string, time: string) => `view ${kind} from ${time} (opens in a new tab)`,
+  },
   saveSubagent: `save the ${TERMS.subagent}`,
   saveSubagentLead: `Learning is done. Save the ${TERMS.subagent} so the next run does these steps.`,
   status: {

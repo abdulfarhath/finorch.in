@@ -3,7 +3,7 @@ import type { AgentPalette, AvatarRole, AvatarState } from "@orchesh/shared";
 
 /**
  * Avatar (SPEC-2 §3.1, avatar PLAN §1). Shape tells the level, colour tells the agent:
- * orchestrator = mascot, no badge; agent = mascot + round badge in the agent's colour;
+ * orchestrator = round visor mascot, no badge; agent = mascot + round badge in the agent's colour;
  * helper = mascot + slate square badge; subagent = flat circle in the agent's colour (a component, no file).
  * The mascots are the prebuilt SVGs in /public/avatars (fix-kit/design/avatars/mascot.py).
  * State lives in a StatusChip, not in the avatar. The eyes blink only while working; `mood` adds an idle
@@ -143,10 +143,20 @@ export function SubagentCircle({
       role={decorative ? undefined : "img"}
       aria-label={decorative ? undefined : (label ?? `${text} subagent`)}
       aria-hidden={decorative ? true : undefined}
-      style={{ width: size, height: size, background: `var(--agent-${palette})`, fontSize: Math.max(9, Math.round(size * 0.3)) }}
+      style={{ width: size, height: size, background: `var(--agent-${palette})`, fontSize: Math.max(9, Math.round(size * (text.length > 3 ? 0.24 : 0.3))) }}
     >
-      {text}
+      {text || <StepGlyph size={Math.round(size * 0.5)} />}
     </span>
+  );
+}
+
+/** Default symbol in a subagent circle with no acronym: a short list of steps (never a blank disc). */
+function StepGlyph({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="-8 -8 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M-2 -5H6M-2 0H6M-2 5H6" />
+      <path d="M-6.5 -5H-5.5M-6.5 0H-5.5M-6.5 5H-5.5" />
+    </svg>
   );
 }
 

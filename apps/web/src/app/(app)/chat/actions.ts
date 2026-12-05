@@ -1,15 +1,13 @@
 "use server";
 
 /**
- * Commander chat server actions (FX4.4). Every input is checked with zod; every card is built by server code or
+ * Orchesh chat server actions (FX4.4). Every input is checked with zod; every card is built by server code or
  * checked by the template registry and enriched from the DB (T4–T6). Buttons never run AI text.
  *
  * - `giveOrder`: a reply while a run of the chat waits for one value saves that value (lib/chat-answer.ts; "/" or
  *   "order …" / "new order …" escapes). Every other message: PII scan first (a message that looks like PII is not
  *   stored and not routed), then the router.
  * - `runAction`: the one server side of every template button (zod union = v2.1 zChatAction ∪ zTemplateAction).
- * - `uploadGuide`: "upload a guide" on an old teach card (none is posted since loop 9.5): stores the guide with the
- *   session, then starts training.
  */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -32,7 +30,6 @@ import { siteRuleDecided } from "@/lib/engine/training";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { fillFromOrder } from "@/lib/order-values";
-import { GUIDE_MAX_BYTES, GUIDE_MAX_CHARS, guideFileText } from "@/lib/guide-text";
 import { errorCard, route } from "@/lib/orchestrator";
 import { answerWaiting, looksLikeOrder, orderText, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -574,7 +571,7 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       case "draft_discard": return { redirect: "/" };
       case "dismiss": return {};
       case "vault_reveal": return { error: "Values stay hidden here. Check them on the session page." };
-      case "teach_upload_guide": return { error: "Use the guide form to upload a guide." };
+      case "teach_upload_guide": return { error: "Give the order again: the AI learns the steps itself." };
 
       case "subagent_save": {
         // loop 4.2: one click saves and signs with the name on the card; the user stays in the chat (no redirect).
@@ -744,58 +741,6 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
         return paths(r);
       }
     }
-  } catch (e) {
-    return refuse(e, chatId);
-  }
-}
-
-// ── upload a guide ─────────────────────────────────────────────────────────
-
-const zGuide = z.strictObject({
-  taskText: z.string().trim().min(1).max(200),
-  agentId: zId.optional(),
-  startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
-  sessionId: zId.optional(),
-  text: z.string().max(GUIDE_MAX_CHARS, `Keep the guide under ${GUIDE_MAX_CHARS} characters.`).optional(),
-});
-
-/**
- * "upload a guide" (F-03 c): pasted text or a .txt / .md / text .pdf file (≤ 200 KB). The text is PII-scanned
- * (a guide that looks like personal data is refused), stored with the session as `file.guide` and passed to the
- * training run as `guideText` (hints for the explorer).
- */
-export async function uploadGuide(form: FormData): Promise<ChatResult> {
-  const opt = (k: string) => {
-    const v = form.get(k);
-    return typeof v === "string" && v.trim() ? v : undefined;
-  };
-  const p = zGuide.safeParse({
-    taskText: opt("taskText"), agentId: opt("agentId"), startUrl: opt("startUrl"), sessionId: opt("sessionId"), text: opt("text"),
-  });
-  if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid guide." };
-  let text = p.data.text ?? "";
-  let fileName = "guide.txt";
-  const file = form.get("file");
-  if (file instanceof File && file.size > 0) {
-    if (file.size > GUIDE_MAX_BYTES) return { error: "The guide file is over 200 KB." };
-    const got = guideFileText(file.name, file.type, Buffer.from(await file.arrayBuffer()));
-    if (got === null) return { error: "Use a .txt, .md or text .pdf file." };
-    if (!got.trim()) return { error: "No text found in the file. Paste the steps instead." };
-    text = [text, got].filter(Boolean).join("\n\n");
-    fileName = file.name.replace(/[^\w. -]+/g, "_").slice(0, 120) || fileName;
-  }
-  text = text.trim().slice(0, GUIDE_MAX_CHARS);
-  if (!text) return { error: "Paste the guide or choose a file." };
-  if (scanPii([text]).length) return { error: "The guide looks like it holds personal data. Remove it, then upload again." };
-  let chatId: string | undefined;
-  try {
-    const r = await withRequestUser(async (tx, user) => {
-      chatId = await chatOf(tx, user.id, p.data.sessionId);
-      return startTraining(tx, user, chatId, {
-        taskText: p.data.taskText, agentId: p.data.agentId, startUrl: p.data.startUrl, guide: { text, fileName },
-      });
-    });
-    return paths(r);
   } catch (e) {
     return refuse(e, chatId);
   }

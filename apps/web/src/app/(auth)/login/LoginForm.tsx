@@ -69,7 +69,7 @@ export function LoginForm({ next }: { next: string }) {
 
   if (step === "code") {
     return (
-      <form onSubmit={onCode} noValidate className="flex flex-col gap-4">
+      <form onSubmit={onCode} noValidate className="form-col">
         <div>
           <h1>{AUTH_TERMS.twoStep}</h1>
           <p className="small muted auth-sub">
@@ -107,7 +107,7 @@ export function LoginForm({ next }: { next: string }) {
   }
 
   return (
-    <form onSubmit={onPassword} noValidate className="flex flex-col gap-4">
+    <form onSubmit={onPassword} noValidate className="form-col">
       <h1>{AUTH_TERMS.signIn}</h1>
       <FormMessage error={formError} />
       <Field id="email" label="Email" type="email" autoComplete="email" autoFocus required error={errors.email} />

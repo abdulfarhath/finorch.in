@@ -1,15 +1,14 @@
 "use client";
 
 /**
- * Commander chat (FX4.4, Commander.html / Train.html): the thread of template cards, the guide form for
- * "upload a guide", and the order box. Every card is drawn by <TemplateCard>; every button goes through
+ * Orchesh chat (FX4.4, loop 9.x): the thread of template cards and the order box. Every card is drawn by <TemplateCard>; every button goes through
  * `onAction`: navigation here, everything else to the server action `runAction`. A started run is handed to the
  * extension with the v3 `start` message (lib/tell-extension.ts).
  */
-import { useEffect, useId, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { DECK_TERMS as T, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
+import { DECK_TERMS as T, SETTINGS_TERMS, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
 import { Avatar, SubagentCircle } from "@/components/Avatar";
 import { DispatchDiagram } from "@/components/DispatchDiagram";
 import { OrderBox, type OrderBoxHandle, type OrderAgent } from "@/components/deck/OrderBox";
@@ -26,7 +25,7 @@ import { streamRun } from "@/lib/run-stream";
 import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { UploadChips, useUploads } from "@/components/deck/UploadChips";
-import { endUnstartedRun, runAction, uploadGuide, uploadSession, type ChatResult } from "./actions";
+import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
 export type ChatWaiting = { runId: string; runNo: string; count: number; label: string } | null;
@@ -36,8 +35,6 @@ const ATTENTION = new Set(["missing_data", "your_turn"]);
 const END = new Set(["done", "failed", "stopped"]);
 /** Run statuses whose live line shows the waiting (amber) dot; the words of the line say the rest. */
 const WAITING = new Set(["waiting_human", "paused", "ready_to_submit", "queued"]);
-
-type Guide = { taskText: string; agentId?: string };
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -79,7 +76,6 @@ export function Chat({
   const [lines, setLines] = useState<readonly LiveLine[]>([]);
   const [pending, start] = useTransition();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
-  const [guide, setGuide] = useState<Guide | null>(null);
   const [dispatch, setDispatch] = useState<{ input: DispatchInput; key: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const { uploads, track, clear } = useUploads();
@@ -162,7 +158,7 @@ export function Chat({
     router.refresh();
     if (r.checking?.length) {
       const ok = await checkSites(r.checking);
-      if (!ok) setStatus("The site check did not run. Try again, or use Settings → Site rules.");
+      if (!ok) setStatus(`The site check did not run. Try again, or use Settings → ${SETTINGS_TERMS.sections.sites}.`);
       router.refresh();
     }
   }
@@ -174,10 +170,6 @@ export function Chat({
     }
     if (a.type === "open_evidence") {
       window.open(`/api/evidence/${a.evidenceId}`, "_blank", "noopener");
-      return;
-    }
-    if (a.type === "teach_upload_guide") {
-      setGuide({ taskText: a.taskText, agentId: a.agentId });
       return;
     }
     const href = hrefOf(a);
@@ -206,10 +198,10 @@ export function Chat({
 
   const visible = thread.filter((m) => !hidden.has(m.id));
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
+    <div className="chat-col">
       <h1 className="tpl-sr-only">{T.chatTitle}</h1>
       {visible.length === 0 && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
-      <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
+      <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" className="chat-col">
         {visible.map((m) =>
           m.role === "user" ? (
             <div key={m.id} className="msg you">
@@ -236,18 +228,6 @@ export function Chat({
           ),
         )}
       </div>
-
-      {guide && (
-        <GuideForm
-          guide={guide}
-          sessionId={sessionId}
-          onCancel={() => setGuide(null)}
-          onDone={async (r) => {
-            if (!r.error) setGuide(null);
-            await after(r);
-          }}
-        />
-      )}
 
       <UploadChips uploads={uploads} />
       <OrderBox
@@ -279,57 +259,6 @@ export function Chat({
       <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
       <div ref={endRef} />
     </div>
-  );
-}
-
-/** "upload a guide": paste text or choose a .txt / .md / text .pdf file; then training starts with it as hints. */
-function GuideForm({
-  guide, sessionId, onCancel, onDone,
-}: {
-  guide: Guide;
-  sessionId?: string;
-  onCancel: () => void;
-  onDone: (r: ChatResult) => Promise<void>;
-}) {
-  const [pending, start] = useTransition();
-  const textId = useId();
-  const fileId = useId();
-  const noteId = useId();
-  const titleId = useId();
-  const first = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => first.current?.focus(), []);
-
-  return (
-    <form
-      className="well card"
-      aria-labelledby={titleId}
-      onSubmit={(e) => {
-        e.preventDefault();
-        const fd = new FormData(e.currentTarget);
-        fd.set("taskText", guide.taskText);
-        if (guide.agentId) fd.set("agentId", guide.agentId);
-        if (sessionId) fd.set("sessionId", sessionId);
-        start(async () => onDone(await uploadGuide(fd)));
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onCancel();
-      }}
-    >
-      <h2 id={titleId} className="row-title tpl-title">{T.guideTitle}: {guide.taskText}</h2>
-      <div className="field">
-        <label htmlFor={textId}>{T.guideText}</label>
-        <textarea id={textId} ref={first} name="text" rows={6} maxLength={20000} className="input" aria-describedby={noteId} />
-      </div>
-      <div className="field">
-        <label htmlFor={fileId}>{T.guideFile}</label>
-        <input id={fileId} name="file" type="file" accept=".txt,.md,.markdown,.pdf,text/plain,text/markdown,application/pdf" />
-      </div>
-      <p id={noteId} className="note">{T.guideNote}</p>
-      <div className="btns">
-        <button type="submit" className="btn btn--primary" disabled={pending} aria-busy={pending}>{T.guideSend}</button>
-        <button type="button" className="btn btn--secondary btn--sm" onClick={onCancel}>{T.guideCancel}</button>
-      </div>
-    </form>
   );
 }
 
@@ -365,7 +294,7 @@ function SavedList({ saved, extensionId, onStarted }: { saved: SavedSubagentRow[
 function EmptyState({ suggestions, onPick }: { suggestions: Suggestion[]; onPick: (text: string, agentId?: string) => void }) {
   return (
     <section className="home-empty" aria-labelledby="home-empty-title">
-      <Avatar role="orchestrator" size={72} mood="idle" decorative />
+      <Avatar role="orchestrator" size={150} mood="idle" decorative />
       <h2 id="home-empty-title" className="home-empty-title">{T.emptyTitle}</h2>
       <p className="home-empty-lead">{T.lead}</p>
       {suggestions.length > 0 && (

@@ -23,9 +23,9 @@
   --color-rule: oklch(27% 0.034 290); --color-rule-2: oklch(36% 0.04 292); --rule-blueprint: oklch(96% 0.01 300 / 0.05);
   --color-accent: oklch(80% 0.15 62); --color-accent-2: oklch(72% 0.15 12); --color-accent-ink: oklch(14% 0.028 290);
   --color-live: oklch(80% 0.13 155); --color-focus: oklch(80% 0.15 62); --color-error: oklch(72% 0.15 27);
-  --agent-gst: oklch(76% 0.08 195); --agent-shop: oklch(76% 0.08 250); --agent-rep: oklch(76% 0.08 300); --agent-hr: oklch(76% 0.08 340);
-  --agent-sand: oklch(76% 0.08 80); --agent-cyan: oklch(76% 0.08 215);
-  --av-head: oklch(29% 0.008 250);
+  --agent-gst: #3f7f77; --agent-shop: #4b5fa6; --agent-rep: #8b4f8f; --agent-hr: #a87a24;
+  --agent-sand: #b0533e; --agent-cyan: #5f7a2c;
+  --av-head: oklch(29% 0.008 250); --av-visor: #f9f8f7; --av-on-agent: #f9f8f7;
 }
 [data-theme="light"] {
   color-scheme: light;
@@ -34,9 +34,9 @@
   --color-rule: oklch(88% 0.015 290); --color-rule-2: oklch(79% 0.02 292); --rule-blueprint: oklch(20% 0.03 290 / 0.06);
   --color-accent: oklch(50% 0.12 58); --color-accent-2: oklch(50% 0.17 12); --color-accent-ink: oklch(98.5% 0.005 290);
   --color-live: oklch(48% 0.11 155); --color-focus: oklch(50% 0.12 58); --color-error: oklch(50% 0.18 27);
-  --agent-gst: oklch(76% 0.08 195); --agent-shop: oklch(76% 0.08 250); --agent-rep: oklch(76% 0.08 300); --agent-hr: oklch(76% 0.08 340);
-  --agent-sand: oklch(76% 0.08 80); --agent-cyan: oklch(76% 0.08 215);
-  --av-head: oklch(29% 0.008 250);
+  --agent-gst: #3f7f77; --agent-shop: #4b5fa6; --agent-rep: #8b4f8f; --agent-hr: #a87a24;
+  --agent-sand: #b0533e; --agent-cyan: #5f7a2c;
+  --av-head: oklch(29% 0.008 250); --av-visor: #f9f8f7; --av-on-agent: #f9f8f7;
 }
 @media (prefers-color-scheme: light) {
 [data-theme="system"] {
@@ -46,9 +46,9 @@
   --color-rule: oklch(88% 0.015 290); --color-rule-2: oklch(79% 0.02 292); --rule-blueprint: oklch(20% 0.03 290 / 0.06);
   --color-accent: oklch(50% 0.12 58); --color-accent-2: oklch(50% 0.17 12); --color-accent-ink: oklch(98.5% 0.005 290);
   --color-live: oklch(48% 0.11 155); --color-focus: oklch(50% 0.12 58); --color-error: oklch(50% 0.18 27);
-  --agent-gst: oklch(76% 0.08 195); --agent-shop: oklch(76% 0.08 250); --agent-rep: oklch(76% 0.08 300); --agent-hr: oklch(76% 0.08 340);
-  --agent-sand: oklch(76% 0.08 80); --agent-cyan: oklch(76% 0.08 215);
-  --av-head: oklch(29% 0.008 250);
+  --agent-gst: #3f7f77; --agent-shop: #4b5fa6; --agent-rep: #8b4f8f; --agent-hr: #a87a24;
+  --agent-sand: #b0533e; --agent-cyan: #5f7a2c;
+  --av-head: oklch(29% 0.008 250); --av-visor: #f9f8f7; --av-on-agent: #f9f8f7;
 }
 }
 
@@ -175,20 +175,19 @@
 /* avatars (loop 6.3, SPEC-2 §3.1): mascot <img> in .av; subagent = .av-circle; state = .status-chip */
 :root {
   --agent-shopping: var(--agent-shop); --agent-reports: var(--agent-rep);
-  --av-on-agent: var(--color-accent-ink);
 }
 .av { position: relative; display: inline-block; flex-shrink: 0; line-height: 0; }
 .av > img { display: block; width: 100%; height: 100%; }
-.av-circle { display: inline-grid; place-items: center; flex-shrink: 0; border-radius: 50%; color: var(--av-on-agent); font-family: var(--font-outlier); font-weight: 600; letter-spacing: 0.02em; line-height: 1; text-transform: uppercase; }
+.av-circle { display: inline-grid; place-items: center; flex-shrink: 0; border-radius: 50%; color: var(--av-on-agent); font-family: var(--font-body); font-weight: 700; letter-spacing: 0; line-height: 1; text-transform: uppercase; }
 .status-chip { display: inline-flex; align-items: center; gap: var(--space-2xs); padding: var(--space-3xs) var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); font-size: var(--text-xs); color: var(--color-ink-2); white-space: nowrap; }
 .status-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-muted); }
 .status-chip.is-working .status-chip-dot { background: var(--color-live); }
 .status-chip.is-waiting .status-chip-dot { background: var(--color-accent); }
 .status-chip.is-blocked .status-chip-dot { background: var(--color-error); }
 .status-chip.is-done .status-chip-dot { background: var(--color-ink-2); }
-/* blink: an eyelid in the head colour closes over the eyes (eyes sit at x 19-40, y 33-42 of the 64 box). Only while working, never under reduced motion. */
+/* blink: an eyelid in the visor colour closes over the eyes (eyes sit at x 29.7-42.5, y 25.6-34.5 of the 64 box). Only while working, never under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
-  .av-blink::after { content: ""; position: absolute; left: 28%; top: 50%; width: 36%; height: 17%; background: var(--av-head); transform: scaleY(0); transform-origin: center; animation: av-blink 4s infinite; pointer-events: none; }
+  .av-blink::after { content: ""; position: absolute; left: 45.5%; top: 39%; width: 22%; height: 16%; background: var(--av-visor); border-radius: 2px; transform: scaleY(0); transform-origin: center; animation: av-blink 4s infinite; pointer-events: none; }
   @keyframes av-blink { 0%, 92%, 100% { transform: scaleY(0); } 95% { transform: scaleY(1); } }
   /* idle look (loop 8.2, from the Ask VCFO peek): the head glances left, then right, now and then */
   .av-look > img { transform-origin: 50% 85%; animation: av-look 9s ease-in-out infinite; }

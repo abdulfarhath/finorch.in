@@ -1,5 +1,11 @@
 /* Side panel on top of hallmark.css + screens.css (copied from fix-kit/design/css, same values; F-07, UI.md §1).
- * shortcut: no web fonts (the panel CSP allows no font origin), so Instrument Serif / Geist fall back to system serif / sans — upgrade: bundle the font files in the extension and add font-src 'self' */
+ * shortcut: no web fonts (the panel CSP allows no font origin), so the panel uses clean system stacks in place of
+ * Instrument Serif / Geist / Geist Mono — upgrade: bundle the font files in the extension and add font-src 'self' */
+:root {
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  --font-display: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif", "Times New Roman", serif;
+  --font-outlier: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+}
 .xp { width: 100%; height: auto; min-height: 100vh; border-left: 0; }
 .xp-head .end { margin-left: auto; }
 .xp-body { overflow: visible; }

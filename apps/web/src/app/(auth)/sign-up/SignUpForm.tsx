@@ -45,7 +45,7 @@ export function SignUpForm() {
 
   if (sentTo) {
     return (
-      <div className="flex flex-col gap-3">
+      <div className="form-col form-col--tight">
         <h1>Check your email</h1>
         <p role="status" className="small muted">
           We sent a link to <span className="auth-strong">{sentTo}</span>. Open it to verify your address and log in. In
@@ -59,7 +59,7 @@ export function SignUpForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+    <form onSubmit={onSubmit} noValidate className="form-col">
       <h1>{AUTH_TERMS.signUp}</h1>
       <FormMessage error={formError} />
       <Field id="name" label="Name" autoComplete="name" autoFocus required error={errors.name} />

@@ -31,7 +31,7 @@ export function ForgotPasswordForm() {
 
   if (sentTo) {
     return (
-      <div className="flex flex-col gap-3">
+      <div className="form-col form-col--tight">
         <h1>Check your email</h1>
         <p role="status" className="small muted">
           If an account exists for <span className="auth-strong">{sentTo}</span>, we sent a link to set a new password.
@@ -45,7 +45,7 @@ export function ForgotPasswordForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+    <form onSubmit={onSubmit} noValidate className="form-col">
       <div>
         <h1>{AUTH_TERMS.forgot}</h1>
         <p className="small muted auth-sub">Enter your email. We send a link to set a new password.</p>

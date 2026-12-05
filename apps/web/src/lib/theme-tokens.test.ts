@@ -6,7 +6,8 @@ import { test } from "node:test";
 // SPEC-2 §3.3 / §4.4: every colour token has a dark and a light value; listed pairs pass WCAG AA.
 const root = resolve(import.meta.dirname, "../../../..");
 const css = (p: string) => readFileSync(resolve(root, p), "utf8");
-const FILES = ["apps/web/src/app/hallmark.css", "apps/extension/static/hallmark.css", "apps/web/src/app/globals.css"];
+// globals.css no longer holds colour tokens of its own (the purple set was removed): it only maps Hallmark tokens.
+const FILES = ["apps/web/src/app/hallmark.css", "apps/extension/static/hallmark.css"];
 
 /** Custom properties of the first rule whose selector (or @media prelude + selector) matches. */
 function block(src: string, selector: RegExp): Map<string, string> {
