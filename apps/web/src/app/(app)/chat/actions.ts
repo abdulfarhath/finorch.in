@@ -17,7 +17,7 @@ import {
   saveRunFeedback, subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
 import {
-  DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput,
+  DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RunStatus,
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { TemplateCardValue } from "@/components/templates/parse";
@@ -27,7 +27,7 @@ import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
-import { siteRuleDecided } from "@/lib/engine/training";
+import { hintTraining, siteRuleDecided } from "@/lib/engine/training";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
@@ -85,7 +85,7 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
   const { text: raw, agentId, sessionId } = p.data;
   let out: {
     chatId: string; checking: string[]; site?: ChatResult; answer?: { userId: string; runId: string; saved: string[]; status: string };
-    dispatch?: DispatchInput; start?: ExtStart;
+    dispatch?: DispatchInput; start?: ExtStart; resumed?: { id: string; status: RunStatus };
   };
   try {
     out = await placeOrder(raw, agentId, sessionId);
@@ -94,6 +94,7 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
     // A refusal (a run is already going, a rule, a review) is an error card in the chat, not a crashed page.
     return refuse(e, undefined);
   }
+  if (out.resumed) runStatusChanged(out.resumed.id, out.resumed.status); // after commit: the training loop tries again
   if (out.site) return paths({ chatId: out.chatId, ...out.site, ...(out.dispatch ? { dispatch: out.dispatch } : {}) });
   const a = out.answer;
   if (a) {
@@ -132,11 +133,18 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
         return { chatId, checking: [] as string[], answer: { userId: user.id, runId: w.runId, ...r } };
       }
       // D-119: a run of this chat waits for the user's one step in the site tab. Plain words are not a new order
-      // (they were matched to an unrelated soldier) and are never sent to the AI as a hint (R2/R3: they can hold a value).
+      // (they were matched to an unrelated soldier). Changed 6 Dec 2026: a TRAINING run on a stuck step (not an R4
+      // gate) takes them as a hint and tries again, after scanPii and a session value check (hintTraining). Every
+      // other wait (a gate, a replay run) never sends them to the AI (R2/R3: they can hold a value).
       const waits = await waitingStep(tx, chatId);
       if (waits) {
         const pii = scanPii([raw]).length > 0;
         await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data.)" : raw), { chatId });
+        const resumed = !pii && waits.mode === zRunMode.enum.training ? await hintTraining(tx, waits.id, raw) : null;
+        if (resumed) {
+          await appendCard(tx, user.id, "assistant", textCard(HINT_TAKEN), { chatId });
+          return { chatId, checking: [] as string[], site: { status: HINT_TAKEN }, resumed: { id: resumed.id, status: resumed.status } };
+        }
         const msg = waitingStepWords(waits.name);
         const taskText = orderText(raw).slice(0, 200);
         // The button sends the order back (re-checked there); a message that looks like PII gets no button.
@@ -181,13 +189,16 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
 }
 
 /** D-119: the newest run of this chat that waits for a step only the user does (a gate, or a stuck training step). Its id and name, or null. */
-async function waitingStep(tx: Tx, chatId: string): Promise<{ id: string; name: string } | null> {
-  const [r] = await tx.select({ id: runs.id, goal: runs.goal }).from(runs)
+async function waitingStep(tx: Tx, chatId: string): Promise<{ id: string; name: string; mode: string } | null> {
+  const [r] = await tx.select({ id: runs.id, goal: runs.goal, mode: runs.mode }).from(runs)
     .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
     .where(and(eq(workSessions.chatId, chatId), eq(runs.status, zRunStatus.enum.waiting_human)))
     .orderBy(desc(runs.updatedAt)).limit(1);
-  return r ? { id: r.id, name: runName({ goal: r.goal }) } : null;
+  return r ? { id: r.id, name: runName({ goal: r.goal }), mode: r.mode } : null;
 }
+
+/** D-119: the reply when a stuck training step took the user's words as a hint. */
+const HINT_TAKEN = "Got it. Trying again with your hint.";
 
 const waitingStepWords = (name: string) =>
   `The run ${name} waits for one step from you in the site tab. Do the step there, then press “${TERMS.continueAfterGate}” on its card. `

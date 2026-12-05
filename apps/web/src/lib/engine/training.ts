@@ -22,7 +22,8 @@
  */
 import { AiError } from "@orchesh/ai-proxy";
 import {
-  and, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition, updateTraining, withUser,
+  and, bindHash, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, sessionValues, transition,
+  updateTraining, withUser, workSessions,
   type RunLoopState, type TrainingLoopState, type Tx,
 } from "@orchesh/db";
 import {
@@ -48,6 +49,7 @@ import {
   actionStep, actKey, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
+import { addHint, cleanHint, guideWithHints, hintHasValue, hintMayResume } from "./hints";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -299,7 +301,7 @@ async function advance(l: Live): Promise<void> {
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
-          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: tr.guide,
+          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: guideWithHints(tr.guide, tr.hints),
           done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
           note: tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
@@ -998,6 +1000,43 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
   });
   const cur = await current(l);
   if (cur) sendProgress(l, cur.tr);
+}
+
+/**
+ * D-119 (changed 6 Dec 2026): words typed in the chat while the run waits on a stuck step (not an R4 gate) become a
+ * hint. The caller ran scanPii on them. Here: the run may take a hint (hintMayResume), no word run in it is a session
+ * value (bind hash, case-blind), then the hint is saved, the stuck step's tries are reset and the hand-over is closed
+ * like "continue" (closeGate: the run goes running). Returns the run after the move, or null (nothing changed).
+ * The caller calls runStatusChanged after commit: the loop (onRunning) looks at the page again and asks the explorer.
+ * Never logs the hint.
+ */
+export async function hintTraining(tx: Tx, runId: string, words: string) {
+  const hint = cleanHint(words);
+  if (!hint) return null;
+  const [r] = await tx.select({ mode: runs.mode, sessionId: runs.sessionId, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
+  const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
+    .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+  if (!r || !hintMayResume({ mode: r.mode, phase: r.ls.training?.phase, openGate: open?.kind ?? null })) return null;
+  const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, r.sessionId));
+  const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
+    .where(eq(sessionValues.sessionId, r.sessionId))).map((v) => v.h));
+  if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)))) return null;
+  const ok = await updateTraining(tx, runId, (tr) => {
+    if (tr.phase !== "stuck") return false; // re-checked under the run lock
+    const intent = tr.stuck?.intent ?? "the step";
+    tr.hints = addHint(tr.hints, hint);
+    tr.phase = "explore";
+    tr.stuck = undefined;
+    tr.manual = undefined;
+    tr.tries = 0;
+    tr.idle = undefined;
+    tr.recent = [];
+    tr.repeatWarnedAt = undefined;
+    // Starts with the quoted intent (lastIntent reads it back if the AI is stuck again).
+    tr.lastError = `"${intent.slice(0, 80)}": you could not do this. The user gave a hint for it (see "Hints from the user" in the guide). Try this step again with the hint.`;
+    return true;
+  });
+  return ok ? closeGate(tx, runId) : null;
 }
 
 // ── Site rule (F-15) and pauses ────────────────────────────────────────────

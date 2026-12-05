@@ -89,7 +89,9 @@ export interface TrainingLoopState {
   startUrl?: string;
   /** Guide text (hints for the explorer, PII-scanned before it got here). */
   guide?: string;
-  phase: "explore" | "ask" | "stuck" | "gate" | "rule" | "away" | "review" | "finishing" | "done";
+  /** D-119: hints the user typed in the chat on a stuck step (max 5 x 200 chars; PII-scanned, no session value). */
+  hints?: string[];
+  phase:"explore" | "ask" | "stuck" | "gate" | "rule" | "away" | "review" | "finishing" | "done";
   /** Failed tries on the current step (R7: max 3). */
   tries: number;
   lastError?: string;

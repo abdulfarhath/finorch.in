@@ -1118,7 +1118,16 @@ setFrameHandler((msg, raw) => {
   }
   if (msg.t === "gate_closed") {
     // The user pressed "continue" in the app, not in the panel: the server's gate is closed, so is ours.
+    const { run_id } = msg;
     void queued(async () => {
+      // D-119: a hint typed in the chat ended a stuck step (the run is running again): drop the panel's human step,
+      // else every act is refused with "human_step".
+      const v = await getRunView();
+      if (v?.runId === run_id && v.phase === "stuck") {
+        await stopStuckRecorder();
+        await chrome.storage.session.remove(STUCK_STEP_KEY);
+        await updateRunView(run_id, (r) => ({ ...r, phase: "running", stuck: undefined }));
+      }
       if (!gateOpen && (await getGate()) === undefined) return;
       if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep };
       finalOpen = false;
