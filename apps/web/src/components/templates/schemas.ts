@@ -166,6 +166,8 @@ export const fieldReview = withFacts(
         check: z.strictObject({ ok: z.boolean(), word: z.string().max(40) }),
       }),
     ),
+    /** M10 I7: host of the run's tab; the sentence names the site and its button ("I pressed Send" on a message site). */
+    site: z.string().max(253).nullable().optional(),
   }),
 );
 

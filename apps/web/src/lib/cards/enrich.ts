@@ -229,8 +229,9 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
 
   field_review: async (tx, d: S.FieldReviewData): Promise<Facts<S.FieldReviewData> | null> => {
     if (!isUuid(d.runId)) return null;
-    const [r] = await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, d.runId)).limit(1);
-    return r ? fieldReviewFacts(tx, d.runId, r.sessionId, d.fields) : null;
+    const [r] = await tx.select({ sessionId: runs.sessionId, loopState: runs.loopState }).from(runs).where(eq(runs.id, d.runId)).limit(1);
+    // M10 I7: the site too (host only), so the review sentence says "Check it in WhatsApp, then press Send".
+    return r ? { ...(await fieldReviewFacts(tx, d.runId, r.sessionId, d.fields)), site: turnSite(r.loopState) } : null;
   },
 
   missing_data: async (tx, d: S.MissingDataData): Promise<Facts<S.MissingDataData>> => {
@@ -322,8 +323,11 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
 
 const TRAINING_LABEL = "training run";
 
-/** Templates whose facts change while the card is on screen; re-enriched when the thread is read. */
-export const LIVE_TEMPLATES: ReadonlySet<TemplateCardValue["t"]> = new Set(["run_progress", "your_turn"]);
+/**
+ * Templates whose facts change while the card is on screen; re-enriched when the thread is read. M10 I7: field_review
+ * too, so its sentence names the run's site (older cards were stored without it) and a field edit shows at once.
+ */
+export const LIVE_TEMPLATES: ReadonlySet<TemplateCardValue["t"]> = new Set(["run_progress", "your_turn", "field_review"]);
 
 /**
  * Adds DB facts to a checked card and checks the result with the stored schema. Any `facts` already on the card

@@ -132,8 +132,9 @@
 .msg-time{position:absolute;right:var(--space-sm);bottom:var(--space-xs);font-size:var(--text-sm);line-height:20px;color:var(--color-ink-2);white-space:nowrap}
 .msg-time-space{display:inline-block;visibility:hidden;margin-left:var(--space-xs);font-size:var(--text-sm);line-height:1;white-space:nowrap}
 .bubble--agent>.msg-time-space{margin-top:var(--space-2xs)}
-/* W2: a card in a bubble has no frame of its own (no border, fill or padding); the bubble is the frame */
-.bubble--agent>.card{padding:0;border:0;border-radius:0;background:none;gap:var(--space-xs)}
+/* W2: a card in a bubble has no frame of its own (no border, fill or padding); the bubble is the frame. M10 I7: at any
+ * depth (a card in a wrapper, e.g. the your-turn anchor, drew a box in a box) */
+.bubble--agent .card{padding:0;border:0;border-radius:0;background:none;gap:var(--space-xs)}
 /* M9 H4: a used card (your turn passed, other chat handled) is one quiet line in its bubble, no buttons */
 .msg-quiet{font-size:var(--text-sm);color:var(--color-ink-2)}
 .bubble--agent .card .line{gap:var(--space-xs)}
@@ -174,3 +175,18 @@
 .diff-same{font-size:var(--text-sm)}
 .diff-same summary{cursor:pointer;color:var(--color-ink-2)}
 .diff-same ul{margin-top:var(--space-2xs);padding-left:var(--space-md);display:flex;flex-direction:column;gap:var(--space-3xs)}
+/* M10 I7 (owner: "like Claude Code"): a run's steps are grey lines in the thread, not a bubble; the dots line up with
+ * the bubble text (12px). [pause] / [stop] show on hover or focus, always on a touch screen and on the newest message. */
+.msg--run{padding:0 var(--space-sm)}
+/* an older run block keeps no empty row for them: the row opens on hover or keyboard focus (focus-within) */
+.msg--run:not(.is-end) .tpl-run__acts{max-height:0;overflow:hidden;opacity:0;transition:opacity var(--dur-micro) var(--ease-out)}
+.msg--run:not(.is-end):hover .tpl-run__acts,.msg--run:not(.is-end):focus-within .tpl-run__acts{max-height:none;overflow:visible;opacity:1}
+@media (hover:none){.msg--run:not(.is-end) .tpl-run__acts{max-height:none;overflow:visible;opacity:1}}
+/* I7: "thinking..." while a chat action is on its way; shown after 200 ms so a fast answer does not flicker */
+.msg-thinking{margin:0;padding:0 var(--space-sm);font-size:var(--text-sm);line-height:20px;color:var(--color-ink-2);animation:msg-show 120ms var(--ease-out) 200ms both}
+.msg-dots>span{animation:msg-dot 1.2s ease-in-out infinite}
+.msg-dots>span:nth-child(2){animation-delay:200ms}
+.msg-dots>span:nth-child(3){animation-delay:400ms}
+@keyframes msg-show{from{opacity:0}to{opacity:1}}
+@keyframes msg-dot{0%,80%,100%{opacity:.25}40%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.msg-thinking,.msg-dots>span{animation:none}}

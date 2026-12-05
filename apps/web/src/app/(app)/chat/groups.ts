@@ -38,7 +38,7 @@ export function latestTurnsOnly<M extends { id: string; card: { t: string; data:
 }
 
 /** How a used card shows: "done" = a your_turn card the run has passed; "past" = an other-chat card that was used. */
-export type Quiet = "done" | "past" | "resumed";
+export type Quiet = "done" | "past" | "resumed" | "saved" | "closed";
 
 type CardMsg = { id: string; role: "user" | "assistant"; card: { t: string; data: unknown } };
 
@@ -60,7 +60,7 @@ const otherRunId = (m: CardMsg) => {
 export function cardRunIds(list: readonly CardMsg[]): string[] {
   const ids = new Set<string>();
   for (const m of list) {
-    const r = m.card.t === "your_turn" || m.card.t === "error" ? topRunId(m) : otherRunId(m);
+    const r = m.card.t === "your_turn" || m.card.t === "error" || m.card.t === "missing_data" ? topRunId(m) : otherRunId(m);
     if (r) ids.add(r);
   }
   return [...ids];
@@ -71,7 +71,8 @@ export function cardRunIds(list: readonly CardMsg[]): string[] {
  * line instead. A your_turn card is passed when its run no longer waits (`runStatus` is not waiting_human / paused) or
  * the run posted a later card of its own (a card whose `data.runId` is that run). A no-change question (`doneAsk`)
  * does not count: the run still waits on the same step. The other-chat card is used when anything came after it in the
- * chat, or when the other run ended. An unknown status keeps the buttons. Pure; the page reads the statuses (RLS).
+ * chat, or when the other run ended. M10 I4: a missing_data card is "saved" when its run went on or posted a later
+ * card, "closed" when the run ended. An unknown status keeps the buttons. Pure; the page reads the statuses (RLS).
  */
 export function quietCards(list: readonly CardMsg[], runStatus: Readonly<Record<string, string>>): Map<string, Quiet> {
   const out = new Map<string, Quiet>();
@@ -96,6 +97,16 @@ export function quietCards(list: readonly CardMsg[], runStatus: Readonly<Record<
       if (st !== "paused" || later) out.set(m.id, "resumed");
       return;
     }
+    if (m.card.t === "missing_data") {
+      // M10 I4: a value ask the run no longer waits on (it went on, asked again, or ended) shows one quiet line, no input.
+      const r = topRunId(m);
+      if (!r) return;
+      const st = runStatus[r];
+      const later = list.slice(i + 1).some((n) => n.role === "assistant" && topRunId(n) === r);
+      if (later || (st !== undefined && !STILL_WAITING.has(st) && !ENDED.has(st))) out.set(m.id, "saved");
+      else if (st !== undefined && ENDED.has(st)) out.set(m.id, "closed");
+      return;
+    }
     const o = otherRunId(m);
     if (!o) return;
     const st = runStatus[o];
@@ -109,6 +120,41 @@ export function quietCards(list: readonly CardMsg[], runStatus: Readonly<Record<
 export function quietLine(m: CardMsg, q: Quiet): string {
   if (q === "done") return "done ✓";
   if (q === "resumed") return "Paused for a moment, then went on.";
+  if (q === "saved") return "saved ✓";
+  if (q === "closed") return "not needed any more";
   const md = (m.card.data as { markdown?: unknown } | null)?.markdown;
   return typeof md === "string" && md.startsWith(OTHER_CHAT_BUSY) ? `Your other chat was busy: ${md.slice(OTHER_CHAT_BUSY.length)}` : "Your other chat was busy.";
+}
+
+/** Text card fields that carry buttons (other chat, page load, done ask, known subagent, a rule to keep, brain buttons). */
+const hasTextButtons = (d: Record<string, unknown>) =>
+  !!(d.otherChat || d.pageLoad || d.doneAsk || d.known)
+  || (d.memory as { ask?: unknown } | undefined)?.ask === "keep"
+  || (Array.isArray(d.buttons) && d.buttons.length > 0);
+
+/** Cards that always ask the user for something. */
+const ASKS = new Set(["your_turn", "field_review", "missing_data", "error", "rule_confirm"]);
+
+/**
+ * M10 I7 (owner: "like Claude Code", TASTE "one main button"): a card that may show a primary button. The run card
+ * never does (its stop / pause are text buttons); a result only when it carries the [Save] of a learning run.
+ */
+export function actionable(card: { t: string; data: unknown }): boolean {
+  const d = (card.data ?? {}) as Record<string, unknown>;
+  if (ASKS.has(card.t)) return true;
+  if (card.t === "result") return !!d.save;
+  if (card.t === "text") return hasTextButtons(d);
+  return false;
+}
+
+/**
+ * I7: the one card of the thread whose primary button stays primary: the newest actionable assistant card that is
+ * not quiet. Older actionable cards keep their buttons, drawn as secondary. null = no such card.
+ */
+export function newestActionable(list: readonly CardMsg[], quiet: ReadonlyMap<string, Quiet>): string | null {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i]!;
+    if (m.role === "assistant" && !quiet.has(m.id) && actionable(m.card)) return m.id;
+  }
+  return null;
 }

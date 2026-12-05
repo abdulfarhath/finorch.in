@@ -10,10 +10,11 @@ import { Text } from "./data";
 export function TextWithMemory({ data, onAction }: RendererProps<TextData>) {
   const m = data.memory;
   if (!m) return <Text data={data} onAction={onAction} />;
+  // M10 I7: no wrapper box: the sentence and its buttons sit straight in the chat bubble (a wrapper drew a nested box).
   return (
-    <div>
+    <>
       <Text data={data} onAction={onAction} />
-      <div className="btns">
+      <div className="btns tpl-acts">
         {m.ask === "keep" ? (
           <>
             <Btn primary onClick={() => onAction({ type: "memory_keep", memoryId: m.memoryId })}>keep this</Btn>
@@ -23,6 +24,6 @@ export function TextWithMemory({ data, onAction }: RendererProps<TextData>) {
           <Btn onClick={() => onAction({ type: "memory_forget", memoryId: m.memoryId })}>forget</Btn>
         )}
       </div>
-    </div>
+    </>
   );
 }

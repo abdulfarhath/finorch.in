@@ -19,6 +19,7 @@ import { settingsHref } from "../settings/sections";
 import { RunSubagentButton } from "../skills/[subagentId]/RunSubagentButton";
 import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
+import { PrimaryOk } from "@/components/templates/ui";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
 import type { ThreadMessage } from "@/lib/orchestrator-chat";
 import { pollWhileUsed } from "@/lib/poll";
@@ -27,7 +28,7 @@ import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
-import { groupBySide, latestTurnsOnly, quietCards, quietLine } from "./groups";
+import { groupBySide, latestTurnsOnly, newestActionable, quietCards, quietLine } from "./groups";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
 export type ChatWaiting = { runId: string; runName: string; count: number; label: string } | null;
@@ -84,6 +85,8 @@ export function Chat({
   const setStatus = (text: string, err = false) => { setStatusText(text); setStatusErr(err); };
   const [lines, setLines] = useState<readonly LiveLine[]>([]);
   const [pending, start] = useTransition();
+  // M10 I7: an order being sent from the input bar (OrderBox); with `pending` it shows the "thinking" line.
+  const [sending, setSending] = useState(false);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [dispatch, setDispatch] = useState<{ input: DispatchInput; key: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -227,6 +230,9 @@ export function Chat({
   const visible = latestTurnsOnly(thread.filter((m) => !hidden.has(m.id)));
   // M9 H4: a used your-turn card ("done ✓") or other-chat card (one past-tense line) shows no buttons.
   const quiet = quietCards(visible, runStatus);
+  // M10 I7 (TASTE: one main button): only the newest card that needs the user keeps a primary button.
+  const primaryId = newestActionable(visible, quiet);
+  const lastId = visible.at(-1)?.id;
   // M5 C4: the newest your_turn card of each run gets the anchor `turn-<runId>`; the side panel's your-turn row links to it.
   const turnAnchor = new Map<string, string>();
   for (const m of visible) {
@@ -257,13 +263,23 @@ export function Chat({
                     <MsgTime at={m.at} />
                   </p>
                 </div>
+              ) : m.card.t === "run_progress" ? (
+                // M10 I7 (owner: "like Claude Code"): a run's steps are small grey lines, not a bubble (tool calls).
+                <div key={m.id} className={`msg msg--run${m.id === lastId ? " is-end" : ""}`} data-msg={m.id}>
+                  <span className="tpl-sr-only">{TERMS.orchestrator}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>: </span>
+                  <TemplateCard card={m.card} onAction={onAction(m.id)} />
+                </div>
               ) : (
                 <div key={m.id} className="msg" data-msg={m.id} id={turnAnchor.has(m.id) ? `turn-${turnAnchor.get(m.id)}` : undefined}>
                   <div className="bubble bubble--agent">
                     <span className="tpl-sr-only">{TERMS.orchestrator}: </span>
                     {quiet.has(m.id)
                       ? <span className="msg-quiet">{quietLine(m, quiet.get(m.id)!)}</span>
-                      : <TemplateCard card={m.card} onAction={onAction(m.id)} />}
+                      : (
+                        <PrimaryOk.Provider value={m.id === primaryId}>
+                          <TemplateCard card={m.card} onAction={onAction(m.id)} />
+                        </PrimaryOk.Provider>
+                      )}
                     <MsgTime at={m.at} extra={m.by === "code" ? T.code : T.tok(m.tok)} />
                   </div>
                 </div>
@@ -271,6 +287,13 @@ export function Chat({
             )}
           </div>
         ))}
+        {/* M10 I7: while a chat action or an order is on its way, one "thinking" line with three dots (screen readers
+            hear the status line below instead). */}
+        {(pending || sending) && (
+          <div className="msg-group is-agent" aria-hidden="true">
+            <p className="msg-thinking">thinking<span className="msg-dots"><span>.</span><span>.</span><span>.</span></span></p>
+          </div>
+        )}
       </div>
 
       {/* M2 U1/U2: the pick of this order and its newest live line, in the right panel's "now" slot (inline here on a narrow screen). */}
@@ -290,6 +313,7 @@ export function Chat({
           ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runName))
           : empty ? T.newChatPlaceholder : T.replyPlaceholder}
         uploadRoute={uploadRoute}
+        onPending={setSending}
         onDone={(r) => {
           // loop 7.2: each order shows the router's pick (or none) above the live line; a new key replays the animation.
           setDispatch(r.dispatch ? { input: r.dispatch, key: (dispatch?.key ?? 0) + 1 } : null);
