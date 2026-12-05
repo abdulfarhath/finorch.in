@@ -3,13 +3,8 @@
 .app.shell { min-height: 100dvh; }
 .shell .side { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
 .shell .shell-aside { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
-.shell-brand { color: var(--color-ink); text-decoration: none; text-transform: lowercase; }
-.hm .shell-navgroup { font-family: var(--font-body); font-size: var(--text-sm); letter-spacing: 0; line-height: 1.5; }
 /* side panel heading: the calm card-title style, not the display serif */
 .hm .aside .section-head h2 { font-family: var(--font-body); font-size: var(--text-md); font-weight: 600; letter-spacing: normal; line-height: 1.4; }
-.shell-user-text { flex: 1; min-width: 0; }
-/* one line each: name, key-limit line ("…" when long) */
-.shell-user-text p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shell-rowlink { color: var(--color-ink); text-decoration: none; }
 .shell-rowlink:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mark.sand { background: var(--agent-sand); }
@@ -20,6 +15,63 @@
 .auth-form .auth-sub { margin-top: var(--space-2xs); }
 .auth-form .auth-strong { color: var(--color-ink); }
 .auth-form .auth-input[aria-invalid="true"] { border-color: var(--color-error); }
-@media (max-width: 80rem) { .shell .shell-aside { position: static; height: auto; } }
+@media (max-width: 60rem) { .shell .shell-aside { position: static; height: auto; } }
 @media (max-width: 60rem) { .shell .side { position: static; height: auto; } }
-.shell-ext-link { margin-top: var(--space-lg, 1.5rem); color: var(--color-muted); }
+
+/* M4 W3: 56px icon rail (owner, 6 Dec: "everything small, neat and simple, like WhatsApp"). Right panel 280px (W4). */
+.app.shell { --side: 56px; --aside: 280px; }
+.shell .side.rail { overflow: visible; z-index: 10; /* sticky = own stacking context: keep its menu and tooltips above main */ align-items: center; gap: var(--space-xs); padding: var(--space-sm) var(--space-xs); }
+.rail-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }
+.rail-btn { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; color: var(--color-ink-2); text-decoration: none; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out); }
+.rail-btn:hover { background: var(--color-paper-2); color: var(--color-ink); }
+.rail-btn:active { background: var(--color-paper-3); }
+.rail-btn[aria-current="page"] { background: var(--color-paper-3); color: var(--color-ink); }
+/* active also by shape, not colour only: a short bar on the rail edge */
+.rail-btn[aria-current="page"]::before { content: ""; position: absolute; left: -8px; top: 12px; bottom: 12px; width: 2px; border-radius: 2px; background: var(--color-ink); }
+.rail-brand { color: var(--color-ink); margin-bottom: var(--space-xs); }
+/* tooltip: the native title on hover; this one on keyboard focus */
+.rail-tip { display: none; position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); z-index: 20; padding: var(--space-2xs) var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: 8px; background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-sm); line-height: 1.4; white-space: nowrap; pointer-events: none; }
+.rail-btn:focus-visible .rail-tip { display: block; }
+.rail-end { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: var(--space-sm); }
+/* W6: extension fine = a plug with a small dot; broken = the banner on top of main */
+.rail-ext-mark { position: relative; display: grid; place-items: center; width: 24px; height: 24px; color: var(--color-muted); }
+.rail-ext-dot { position: absolute; right: 0; bottom: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-muted); box-shadow: 0 0 0 2px var(--color-paper); }
+.rail-ext-dot.is-ok { background: var(--color-live); }
+.rail-user { position: relative; }
+.rail-initials { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--color-paper-3); box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2); color: var(--color-ink); font: 500 var(--text-sm)/1 var(--font-body); cursor: pointer; }
+.rail-initials:hover { background: var(--color-rule); }
+.rail-initials.is-warn { box-shadow: inset 0 0 0 2px var(--color-accent); }
+.rail-menu { position: absolute; left: calc(100% + 12px); bottom: 0; z-index: 30; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-xs); min-width: 200px; max-width: 280px; padding: var(--space-sm); border: var(--rule-hair) solid var(--color-rule-2); border-radius: 12px; background: var(--color-paper-2); box-shadow: 0 1px 2px oklch(10% 0.03 290 / 0.25), 0 8px 24px oklch(10% 0.03 290 / 0.2); }
+.rail-menu[hidden] { display: none; }
+.rail-menu p { margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-menu-name { font-size: var(--text-md); color: var(--color-ink); }
+/* narrow: the rail is a top bar */
+@media (max-width: 60rem) {
+  .shell .side.rail { flex-direction: row; padding: var(--space-xs) var(--space-sm); }
+  .rail-list { flex-direction: row; }
+  .rail-brand { margin-bottom: 0; margin-right: var(--space-xs); }
+  .rail-btn[aria-current="page"]::before { left: 12px; right: 12px; top: auto; bottom: -8px; width: auto; height: 2px; }
+  .rail-tip { left: 50%; top: calc(100% + 8px); transform: translateX(-50%); }
+  .rail-end { margin-top: 0; margin-left: auto; flex-direction: row; }
+  .rail-menu { left: auto; right: 0; bottom: auto; top: calc(100% + 8px); }
+}
+
+/* W4: the panel stays a side column down to 60rem (it shows only when needed, so the main column keeps the space) */
+.shell .shell-aside { padding: var(--space-md); gap: var(--space-md); }
+@media (max-width: 80rem) and (min-width: 60.0625rem) {
+  .app.shell:not(.two) { grid-template-columns: var(--side) minmax(0, 1fr) var(--aside); }
+  .shell .shell-aside { grid-column: auto; border-top: 0; border-left: var(--rule-hair) solid var(--color-rule); }
+}
+.now-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }
+.now-row { display: flex; align-items: center; gap: var(--space-xs); min-height: 32px; padding: var(--space-2xs) var(--space-xs); border-radius: 8px; color: var(--color-ink); text-decoration: none; font-size: var(--text-sm); }
+.now-row:hover { background: var(--color-paper-2); }
+.now-row-step { margin-left: auto; white-space: nowrap; }
+
+/* W6: one line on top of the main column, only when the extension is broken */
+.shell-ext-banner { display: flex; align-items: flex-start; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm); border: var(--rule-hair) solid color-mix(in oklab, var(--color-error) 45%, transparent); border-radius: 8px; background: color-mix(in oklab, var(--color-error) 10%, transparent); color: var(--color-ink); font-size: var(--text-sm); }
+.shell-ext-banner p { margin: 0; }
+.shell-ext-banner svg { flex-shrink: 0; margin-top: 2px; color: var(--color-error); }
+
+/* settings, limit section: tokens this month (moved from the right panel) */
+.limit-used { display: flex; align-items: baseline; gap: var(--space-xs); margin: 0 0 var(--space-sm); }
+.limit-used .value { font-size: var(--text-md); font-weight: 600; color: var(--color-ink); }

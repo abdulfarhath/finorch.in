@@ -8,7 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { countShapes, dispatchLayout, dispatchShapes, dispatchStatus } from "@orchesh/shared";
 import { avatarSrc } from "./Avatar";
-import { DispatchDiagram, type DispatchDiagramProps } from "./DispatchDiagram";
+import { DispatchDiagram, DispatchNow, dispatchPick, type DispatchDiagramProps } from "./DispatchDiagram";
 
 // Compile-time: the props are exactly these keys. A new key (a value, the order text) fails typecheck.
 type Keys = keyof DispatchDiagramProps;
@@ -85,4 +85,32 @@ test("layout keeps the picked agent and subagent when lists are long", () => {
   assert.ok(l.subagents.length <= 6);
   assert.equal(l.agents.filter((a) => a.picked).map((a) => a.id).join(), "a11");
   assert.equal(l.subagents.filter((s) => s.picked).map((s) => s.id).join(), "s11");
+});
+
+// M2 U1/U2: the compact "now" form shows only this order's pick and one live line.
+const now = (p: Parameters<typeof DispatchNow>[0]) => renderToStaticMarkup(createElement(DispatchNow, p));
+
+test("compact form: only the picked subagent, no other subagents, no dashed bubble", () => {
+  const m = now({ dispatch: props, line: null });
+  assert.match(m, /LUT renewal/);
+  assert.doesNotMatch(m, /GSTR-3B|Refund/);
+  assert.doesNotMatch(m, /dd-new|dn-new|<svg[^>]*viewBox="0 0 620/);
+  assert.match(m, /GST agent picked subagent LUT renewal/);
+  assert.equal((m.match(/av-circle/g) ?? []).length, 1);
+});
+
+test("compact form: a new subagent gets a small new label", () => {
+  assert.deepEqual(dispatchPick({ ...props, subagentId: "new" }).isNew, true);
+  const m = now({ dispatch: { ...props, subagentId: "new" }, line: null });
+  assert.match(m, /class="dn-new"[^>]*>new</);
+  assert.match(m, /GST agent starts learning/);
+});
+
+test("compact form: one live line, the one passed in; no diagram without a pick", () => {
+  const m = now({ dispatch: null, line: { runId: "r1", status: "running", line: "Step 1 of about 10" } });
+  assert.doesNotMatch(m, /dn-pick/);
+  assert.equal((m.match(/class="dn-line"/g) ?? []).length, 1);
+  assert.match(m, /Step 1 of about 10/);
+  assert.match(m, /is-working/);
+  assert.match(now({ dispatch: null, line: { runId: "r1", status: "waiting_human", line: "x" } }), /is-waiting/);
 });

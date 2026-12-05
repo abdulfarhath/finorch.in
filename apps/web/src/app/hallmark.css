@@ -219,6 +219,14 @@
 .dd-ring { fill: none; stroke-width: 2.5; opacity: 0.9; }
 .dd-status { display: flex; align-items: center; gap: var(--space-xs); margin: 0; font-size: var(--text-sm); }
 .dd-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+/* M2 U1/U2: compact "now" form (right panel slot, or inline above the order box on a narrow screen): agent -> subagent
+   on one 48px row, then the newest live line. No animation. */
+.dn { display: flex; flex-direction: column; gap: var(--space-2xs); min-width: 0; }
+.dn-pick { display: flex; align-items: center; gap: var(--space-xs); min-height: 48px; margin: 0; min-width: 0; }
+.dn-arrow { flex-shrink: 0; color: var(--color-muted); }
+.dn-name { font-size: var(--text-md); font-weight: 500; color: var(--color-ink); }
+.dn-new { flex-shrink: 0; padding: 0 var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: 8px; font-size: var(--text-sm); line-height: 1.5; color: var(--color-ink-2); }
+.dn-line { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; margin: 0; font-size: var(--text-sm); color: var(--color-ink-2); }
 .dd-orch, .dd-agent, .dd-sub, .dd-ring { transform-box: fill-box; transform-origin: center; }
 .dd-chosen { transform: scale(1.1); }
 .dd-subpick { transform: scale(1.15); }

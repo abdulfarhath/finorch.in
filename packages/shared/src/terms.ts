@@ -64,6 +64,11 @@ export const SHELL_TERMS = {
   ruleNote: (proposed: string) => `The AI proposes ${proposed}. You confirm once.`,
   noneYourTurn: "Nothing needs you now.",
   noneOnMission: "No run is running.",
+  /** Right panel, top section: what the agent is doing now (M2 U1). */
+  now: "now",
+  /** Rail logo link and the initials button (M4 W3). */
+  brandHome: "orchesh, home",
+  accountMenu: (name: string) => `account menu, ${name}`,
   /** A run that waits for a value answered in the chat. */
   askTitle: (n: string) => `Answer a question for run ${n}`,
   answer: "answer",

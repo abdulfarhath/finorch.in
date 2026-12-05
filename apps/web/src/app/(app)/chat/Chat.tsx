@@ -10,7 +10,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DECK_TERMS as T, SETTINGS_TERMS, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
 import { Avatar, SubagentCircle } from "@/components/Avatar";
-import { DispatchDiagram } from "@/components/DispatchDiagram";
+import { DispatchNow } from "@/components/DispatchDiagram";
+import { NowPortal } from "@/components/shell/now-slot";
 import { OrderBox, type OrderBoxHandle, type OrderAgent } from "@/components/deck/OrderBox";
 import type { Suggestion } from "@/lib/home-suggestions";
 import type { SavedSubagentRow } from "@/lib/saved-subagents";
@@ -33,8 +34,6 @@ export type ChatWaiting = { runId: string; runName: string; count: number; label
 /** Cards that need the user now: scrolled into view and focused when they arrive. */
 const ATTENTION = new Set(["missing_data", "your_turn"]);
 const END = new Set(["done", "failed", "stopped"]);
-/** Run statuses whose live line shows the waiting (amber) dot; the words of the line say the rest. */
-const WAITING = new Set(["waiting_human", "paused", "ready_to_submit", "queued"]);
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -116,6 +115,15 @@ export function Chat({
     const keep = new Set(liveRunIds.split(","));
     setLines((l) => (l.every((x) => keep.has(x.runId)) ? l : l.filter((x) => keep.has(x.runId))));
   }, [liveRunIds]);
+  // M2 U1: the pick leaves the "now" panel when the run ends (the last live run of this chat is gone).
+  const wasLive = useRef(false);
+  useEffect(() => {
+    if (liveRunIds) wasLive.current = true;
+    else if (wasLive.current) {
+      wasLive.current = false;
+      setDispatch(null);
+    }
+  }, [liveRunIds]);
 
   /** Last attention card already brought into view (undefined = first render). */
   const seen = useRef<string | null | undefined>(undefined);
@@ -151,7 +159,10 @@ export function Chat({
       const s = await startInExtension(extensionId, r.start, r.dispatch ?? dispatch?.input);
       setStatus(s.said);
       // The extension did not take the run: it can never connect, so it ends now (no run left "live" forever).
-      if (!s.ok) await endUnstartedRun({ runId: r.start.run_id, why: whyNotStarted(s.said) });
+      if (!s.ok) {
+        setDispatch(null);
+        await endUnstartedRun({ runId: r.start.run_id, why: whyNotStarted(s.said) });
+      }
     }
     else setStatus(r.status ?? T.done);
     if (r.redirect) {
@@ -232,6 +243,12 @@ export function Chat({
         )}
       </div>
 
+      {/* M2 U1/U2: the pick of this order and its newest live line, in the right panel's "now" slot (inline here on a narrow screen). */}
+      {(dispatch || lines.length > 0) && (
+        <NowPortal>
+          <DispatchNow key={dispatch?.key} dispatch={dispatch?.input ?? null} line={lines.at(-1) ?? null} />
+        </NowPortal>
+      )}
       <UploadChips uploads={uploads} />
       <OrderBox
         ref={orderRef}
@@ -245,18 +262,6 @@ export function Chat({
           void after(r);
         }}
       />
-      {dispatch && <DispatchDiagram key={dispatch.key} {...dispatch.input} />}
-      {lines.length > 0 && (
-        <ul className="live-lines" aria-live="polite" aria-label={T.liveLines}>
-          {lines.map((l) => (
-            <li key={l.runId} className="live-line">
-              <span className={`agent-dot ${WAITING.has(l.status) ? "is-waiting" : "is-working"}`} aria-hidden="true" />
-              {/* One line on screen (owner, 2026-12-06): a long step name is cut with "…"; the full text stays in the DOM. */}
-              <span className="one-line" title={l.line}>{l.line}</span>
-            </li>
-          ))}
-        </ul>
-      )}
       {/* Status words: screen readers get all of them (aria-live); on screen only an error, wrapped in full. */}
       <p role="status" aria-live="polite" className={statusErr && !pending ? "small muted" : "tpl-sr-only"} title={pending ? undefined : status || undefined}>
         {pending ? T.working : status}
