@@ -33,7 +33,7 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
   const percent = f.totalSteps > 0 ? Math.round((done / f.totalSteps) * 100) : 0;
   return (
     <Shell
-      title={`${f.runLabel}, ${f.title}`}
+      title={f.title}
       tone={state.tone === "err" ? "err" : undefined}
       head={<Avatar role="subagent" palette={f.who} working={state.avatar === "working"} size={40} />}
       actions={
@@ -142,7 +142,7 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
       <div className="line">
         <StateWord icon={Hand} word={TERMS.stateLabel.waiting} tone="wait" />
         <span className="readout">
-          {f ? `${f.runLabel}, ${f.title}, ` : ""}step {data.stepNo}
+          {f ? `${f.title}, ` : ""}step {data.stepNo}
           {f && `, since ${fmtDateTime(f.openedAt)}`}
           {f?.deadlineAt && `, by ${fmtDateTime(f.deadlineAt)}`}
         </span>
@@ -331,7 +331,7 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
   const steps = f ? Object.values(f.stepsByMethod).reduce((a, b) => a + b, 0) : 0;
   return (
     <Shell
-      title={f ? `${f.runLabel}, ${f.title}` : TERMS.run}
+      title={f ? f.title : TERMS.run}
       head={<Avatar role="subagent" palette={f?.who} working={state.avatar === "working"} size={40} />}
       actions={
         <>

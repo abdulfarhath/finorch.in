@@ -12,6 +12,7 @@
  *
  * Runs inside the caller's withUser tx (RLS).
  */
+import { runName } from "../list-format";
 import {
   agents, aiUsage, and, asc, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
 } from "@orchesh/db";
@@ -25,7 +26,13 @@ type Palette = (typeof ENUMS.agentPalette)[number];
 type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const runLabel = (id: string) => `run ${id.replace(/-/g, "").slice(-4)}`;
+/** "run “<subagent or order>”" (never the id letters), as lib/cards/enrich.ts. */
+async function runLabel(tx: Tx, runId: string): Promise<string> {
+  const [r] = await tx.select({ goal: runs.goal, subagent: subagents.name }).from(runs)
+    .leftJoin(skills, eq(skills.id, runs.skillId)).leftJoin(subagents, eq(subagents.id, skills.subagentId))
+    .where(eq(runs.id, runId)).limit(1);
+  return `run ${runName(r ?? {})}`;
+}
 /** Fixed mask shown for a value the session holds (never derived from the value). */
 const MASK = "••••";
 // shortcut: same fixed estimate as lib/cards/enrich.ts REPLAY_TOKENS (other branch) — upgrade: average of the soldier's replay runs
@@ -114,7 +121,7 @@ export async function fieldReviewFacts(tx: Tx, runId: string, sessionId: string 
       ? { valueMasked: MASK, source: v.source, sourceNote: SOURCE_NOTE[v.source], check: { ok: v.valid, word: v.valid ? "ok" : "check failed" } }
       : { valueMasked: null, source: "you", sourceNote: "not given", check: { ok: false, word: "missing" } };
   }
-  return { runLabel: runLabel(runId), values };
+  return { runLabel: await runLabel(tx, runId), values };
 }
 
 export async function fieldReviewCard(tx: Tx, runId: string, sessionId: string | null, section: string, fields: ReviewField[]): Promise<TemplateCardValue | null> {
@@ -159,7 +166,7 @@ export async function resultFacts(tx: Tx, runId: string): Promise<Facts<T.Result
   const start = (r.startedAt ?? r.createdAt).getTime();
   const end = (r.endedAt ?? new Date()).getTime();
   return {
-    runLabel: runLabel(runId),
+    runLabel: await runLabel(tx, runId),
     title: clip(r.subagent ?? "training", 120),
     who: await paletteOf(tx, r.agentId),
     agent: r.agent ? clip(r.agent, 120) : null,
@@ -185,7 +192,7 @@ export async function saveSubagentFacts(tx: Tx, runId: string, agentId: string, 
   const n = await tx.select({ n: sql<number>`count(*)::int` }).from(agents);
   const p = ENUMS.agentPalette;
   return {
-    runLabel: runLabel(runId),
+    runLabel: await runLabel(tx, runId),
     agents: a ? { [agentId]: { name: clip(a.name, 120), palette: await paletteOf(tx, agentId) } } : {},
     nextPalette: p[(n[0]?.n ?? 0) % p.length]!,
     steps: recipe.steps.slice(0, 200).map((s, i) => ({

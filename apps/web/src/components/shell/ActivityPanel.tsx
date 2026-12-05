@@ -17,13 +17,13 @@ export function tokens(n: number): { value: string; unit: "" | "k" | "m" } {
 function YourTurnRow({ item }: { item: YourTurnItem }) {
   if (item.ask) {
     // A run waiting for a value is answered in its chat (the card is scrolled into view and focused there).
-    const title = T.askTitle(item.runNo);
+    const title = T.askTitle(item.runName);
     return (
       <li>
         <Avatar role="subagent" palette={item.who} size={48} decorative />
         <div className="row-text">
           <span className="row-title">{title}</span>
-          <span className="readout">{T.runReadout(item.runNo, item.subagentName)}</span>
+          <span className="readout">{T.runReadout(item.runName, item.subagentName)}</span>
         </div>
         <Link className="btn btn--secondary btn--sm" href="/" aria-label={`${T.answer}: ${title}`}>
           {T.answer}
@@ -38,12 +38,12 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
       <Avatar role="subagent" palette={item.who} size={48} decorative />
       <div className="row-text">
         <span className="row-title">{title}</span>
-        <span className="readout">{T.runReadout(item.runNo, item.subagentName)}</span>
+        <span className="readout">{T.runReadout(item.runName, item.subagentName)}</span>
       </div>
       <Link
         className="btn btn--secondary btn--sm"
         href={`/runs/${item.runId}`}
-        aria-label={`${review ? T.review : T.openRun}: ${title}, ${T.runReadout(item.runNo, item.subagentName)}`}
+        aria-label={`${review ? T.review : T.openRun}: ${title}, ${T.runReadout(item.runName, item.subagentName)}`}
       >
         {review ? T.review : T.openRun}
       </Link>

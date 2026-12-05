@@ -21,7 +21,7 @@ export default async function HomePage() {
     const thread = chatId ? await loadThread(tx, chatId) : [];
     const agentList = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.createdAt));
     const w = chatId ? await waitingAsk(tx, chatId) : null;
-    const waiting = w ? { runId: w.runId, runNo: w.runNo, count: w.items.length, label: w.label } : null;
+    const waiting = w ? { runId: w.runId, runName: w.runName, count: w.items.length, label: w.label } : null;
     // Saved list under the order box (loop 9.2); the empty state's cards (loop 8.4) only when the chat has no message yet.
     const saved = await loadSavedSubagents(tx);
     const suggestions: Suggestion[] = thread.length ? [] : pickSuggestions(saved, DECK_TERMS.exampleOrders);

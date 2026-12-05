@@ -756,13 +756,13 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
  * Values the order already gives ("order on myntra a pant" -> the search term "pant"): one extraction call for the
  * names not tried yet on this connection (lib/order-values.ts verifies every quote). Returns the items still missing.
  */
-async function fromOrder(l: Live, items: { name: string; label: string }[]) {
+async function fromOrder(l: Live, items: { name: string; label: string }[], why?: string) {
   const tried = (l.orderTried ??= new Set());
   const todo = items.filter((i) => i.name.startsWith("session.") && !tried.has(i.name));
   if (!todo.length || !l.goal.trim()) return items;
   for (const i of todo) tried.add(i.name);
   const got = await db(l, async (t) => {
-    const f = await fillFromOrder(t, { userId: l.userId, sessionId: l.sessionId, runId: l.runId, runTokenCap: await runTokenCap(t, l.userId) }, l.goal, todo);
+    const f = await fillFromOrder(t, { userId: l.userId, sessionId: l.sessionId, runId: l.runId, runTokenCap: await runTokenCap(t, l.userId) }, l.goal, todo.map((i) => ({ ...i, why })));
     for (const x of f) await appendRunCard(t, l.userId, l.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`));
     return f;
   });
@@ -777,8 +777,8 @@ const askLabel = (label: string, name: string) => {
 };
 
 /** ASK: values from the order first; the rest on a missing_data card (the run waits). True = the run waits. */
-async function askFor(l: Live, all: { name: string; label: string }[], _intent: string): Promise<boolean> {
-  const items = await fromOrder(l, all);
+async function askFor(l: Live, all: { name: string; label: string }[], intent: string): Promise<boolean> {
+  const items = await fromOrder(l, all, intent);
   if (!items.length) return false;
   await db(l, async (t) => {
     for (const it of items) if (it.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: it.name, label: it.label });

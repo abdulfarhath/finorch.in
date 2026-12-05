@@ -11,6 +11,7 @@ import {
 } from "@orchesh/db";
 import { ENUMS, type GateKind, type RunMode, type RunStatus, type StepMethod, TERMS } from "@orchesh/shared";
 import { AVATAR_WHO, avatarWhoFor, type AvatarState, type AvatarWho } from "../components/Avatar";
+import { runName } from "./list-format";
 import { requireUser, withRequestUser } from "./session";
 
 const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit"];
@@ -32,7 +33,7 @@ export type ShellAgent = {
 export type YourTurnItem = {
   runId: string;
   /** Short run number for readouts ("run 0f3a"). */
-  runNo: string;
+  runName: string;
   subagentName: string;
   who: AvatarWho;
   status: RunStatus;
@@ -54,7 +55,7 @@ export type PendingRule = { id: string; domain: string; action: string; proposed
 
 export type OnMissionItem = {
   runId: string;
-  runNo: string;
+  runName: string;
   subagentName: string;
   who: AvatarWho;
   status: RunStatus;
@@ -86,7 +87,6 @@ export type ShellData = {
 
 export type WelcomeStep = { key: "mfa" | "key" | "extension"; done: boolean };
 
-const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
 const isGate = (k: string | null): k is GateKind => !!k && (ENUMS.gateKind as readonly string[]).includes(k);
 const whoOf = (slug: string, index: number): AvatarWho =>
   (AVATAR_WHO as readonly string[]).includes(slug) ? (slug as AvatarWho) : avatarWhoFor(index);
@@ -126,7 +126,7 @@ const agentWho = (who: Map<string, AvatarWho>, agentId: string | null): AvatarWh
 export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<YourTurnItem[]> {
   const who = whoMap(agentList);
   const rows = await tx.select({
-    runId: runs.id, status: runs.status, updatedAt: runs.updatedAt, subagentName: subagents.name, agentId: subagents.agentId,
+    runId: runs.id, status: runs.status, updatedAt: runs.updatedAt, goal: runs.goal, subagentName: subagents.name, agentId: subagents.agentId,
     kind: gateEvents.kind, openedAt: gateEvents.openedAt, mode: runs.mode, sessionTitle: workSessions.title,
     sessionId: runs.sessionId, loopState: runs.loopState,
   })
@@ -139,7 +139,7 @@ export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<You
     .where(inArray(runs.status, WAITING))
     .orderBy(asc(sql`coalesce(${gateEvents.openedAt}, ${runs.updatedAt})`));
   return rows.map((r) => ({
-    runId: r.runId, runNo: runNo(r.runId), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
+    runId: r.runId, runName: runName({ goal: r.goal ?? r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
     gate: isGate(r.kind) ? r.kind : null, handover: !!r.kind && !isGate(r.kind),
     since: (r.openedAt ?? r.updatedAt).toISOString(),
     mode: r.mode, sessionTitle: r.sessionTitle, sessionId: r.sessionId,
@@ -160,7 +160,7 @@ export async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
 export async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<OnMissionItem[]> {
   const who = whoMap(agentList);
   const rows = await tx.select({
-    runId: runs.id, status: runs.status, tokens: runs.tokensTotal, subagentName: subagents.name, agentId: subagents.agentId,
+    runId: runs.id, status: runs.status, tokens: runs.tokensTotal, goal: runs.goal, subagentName: subagents.name, agentId: subagents.agentId,
     mode: runs.mode, sessionTitle: workSessions.title, skillId: runs.skillId, loopState: runs.loopState,
     stepsDone: sql<number>`(select count(*)::int from ${runSteps} where ${runSteps.runId} = ${runs.id} and ${runSteps.ok} = true)`,
     method: sql<StepMethod | null>`(select ${runSteps.method} from ${runSteps} where ${runSteps.runId} = ${runs.id} order by ${runSteps.updatedAt} desc limit 1)`,
@@ -172,7 +172,7 @@ export async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<On
     .where(inArray(runs.status, LIVE))
     .orderBy(asc(runs.createdAt));
   return rows.map((r) => ({
-    runId: r.runId, runNo: runNo(r.runId), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
+    runId: r.runId, runName: runName({ goal: r.goal ?? r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
     stepsDone: r.stepsDone, stepsTotal: r.skillId ? r.loopState.stepsTotal : undefined, method: r.method ?? undefined, tokens: r.tokens,
     mode: r.mode, sessionTitle: r.sessionTitle,
   }));

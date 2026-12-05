@@ -7,6 +7,7 @@
  * Runs inside the caller's withRequestUser tx. Templates with no enrichment here keep no facts and the renderer
  * shows its "pending" line (see the shortcut below).
  */
+import { runName } from "../list-format";
 import {
   agents, and, asc, desc, eq, gateEvents, isNotNull, isNull, rules, runSteps, runs, sessionFiles, skills, sql, subagents,
   workSessions, type Tx,
@@ -31,8 +32,8 @@ type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
 
 /** Short run number for readouts ("run #0f3a"). */
 export const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
-// "#" marks the number: "run aeea, open whatsapp ..." read as if "aeea" were a saved skill.
-const runLabel = (id: string) => `run #${runNo(id)}`;
+// Named by the run's order, never its id letters: "run aeea, open whatsapp ..." read as if "aeea" were a saved skill.
+const runLabel = (r: { subagent: string | null; goal: string | null }) => `run ${runName(r)}`;
 /** Replay token range shown before a soldier exists (TEMPLATES.md 3.4 / 3.9 "about 0–2k tokens"). */
 // shortcut: replay token range is the plan's fixed estimate — upgrade: average of the officer's replay runs (ai_usage) once there are some
 const REPLAY_TOKENS = { min: 0, max: 2000 };
@@ -217,13 +218,13 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
 
   missing_data: async (tx, d: S.MissingDataData): Promise<Facts<S.MissingDataData>> => {
     const r = await runHead(tx, d.runId);
-    return { runLabel: r ? runLabel(r.id) : null };
+    return { runLabel: r ? runLabel(r) : null };
   },
 
   error: async (tx, d: S.ErrorData): Promise<Facts<S.ErrorData>> => {
     const r = await runHead(tx, d.runId);
     return {
-      runLabel: r ? runLabel(r.id) : null,
+      runLabel: r ? runLabel(r) : null,
       stepNo: null,
       stepTitle: null,
       at: new Date().toISOString(),
@@ -243,7 +244,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
     const start = (r.startedAt ?? r.createdAt).getTime();
     const end = (r.endedAt ?? new Date()).getTime();
     return {
-      runLabel: runLabel(r.id),
+      runLabel: runLabel(r),
       title: runTitle(r),
       who: agentFacts(list, r.agentId)?.palette ?? ENUMS.agentPalette[0],
       mode: r.mode,
@@ -268,7 +269,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
     const [g] = await tx.select({ openedAt: gateEvents.openedAt }).from(gateEvents)
       .where(and(eq(gateEvents.runId, r.id), isNull(gateEvents.closedAt))).orderBy(desc(gateEvents.openedAt)).limit(1);
     return {
-      runLabel: runLabel(r.id),
+      runLabel: runLabel(r),
       title: runTitle(r),
       who: agentFacts(await agentList(tx), r.agentId)?.palette ?? ENUMS.agentPalette[0],
       openedAt: (g?.openedAt ?? new Date()).toISOString(),

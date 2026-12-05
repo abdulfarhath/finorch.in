@@ -9,13 +9,14 @@
 import { and, desc, eq, gateEvents, inArray, isNull, messages, runs, sql, workSessions, type Tx } from "@orchesh/db";
 import { labelOfName } from "@orchesh/shared";
 import type { MissingDataData } from "@/components/templates/schemas";
+import { runName } from "./list-format";
 import { appendCard, textCard } from "./orchestrator-chat";
 import { sessionValueRows } from "./sessions";
 import { submitMissingData } from "./sessions-api";
 
 export type WaitingAsk = {
   runId: string;
-  runNo: string;
+  runName: string;
   sessionId: string;
   /** The asked items (names, labels, types) as the card shows them; never a value. */
   items: MissingDataData["items"];
@@ -23,7 +24,6 @@ export type WaitingAsk = {
   label: string;
 };
 
-const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
 
 // shortcut: a reply is an answer unless it starts with "/", "order " or "new order" — upgrade: a visible "new order" switch on the order box
 /** A reply that starts like this is a new order, not an answer: "/…", "order …", "new order …". */
@@ -33,7 +33,7 @@ export const orderText = (text: string) => text.replace(/^\s*\/\s*/, "").replace
 
 /** The newest run of this chat that waits for a value, with what it asks. null when none waits. */
 export async function waitingAsk(tx: Tx, chatId: string): Promise<WaitingAsk | null> {
-  const rows = await tx.select({ id: runs.id, mode: runs.mode, status: runs.status, ls: runs.loopState, sessionId: runs.sessionId, gate: gateEvents.kind })
+  const rows = await tx.select({ id: runs.id, goal: runs.goal, mode: runs.mode, status: runs.status, ls: runs.loopState, sessionId: runs.sessionId, gate: gateEvents.kind })
     .from(runs)
     .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
     .leftJoin(gateEvents, and(eq(gateEvents.runId, runs.id), isNull(gateEvents.closedAt)))
@@ -56,7 +56,7 @@ export async function waitingAsk(tx: Tx, chatId: string): Promise<WaitingAsk | n
     const vals = await sessionValueRows(tx, r.sessionId);
     const one = items[0]!;
     const label = (vals.find((v) => v.name === one.key)?.label || one.label || labelOfName(one.key)).slice(0, 80);
-    return { runId: r.id, runNo: runNo(r.id), sessionId: r.sessionId, items, label };
+    return { runId: r.id, runName: runName({ goal: r.goal }), sessionId: r.sessionId, items, label };
   }
   return null;
 }
@@ -75,8 +75,8 @@ export async function answerWaiting(
   const one = w.items.length === 1 ? w.items[0]! : null;
   if (!one || one.type === "file" || one.type === "choice") {
     const n = w.items.length;
-    await appendCard(tx, user.id, "user", textCard(`(Reply not kept: run ${w.runNo} waits for ${n === 1 ? "a file or a choice" : `${n} values`}.)`), { chatId });
-    const msg = `Run ${w.runNo} waits for ${n} ${n === 1 ? "value" : "values"}. Fill the card below.`;
+    await appendCard(tx, user.id, "user", textCard(`(Reply not kept: run ${w.runName} waits for ${n === 1 ? "a file or a choice" : `${n} values`}.)`), { chatId });
+    const msg = `Run ${w.runName} waits for ${n} ${n === 1 ? "value" : "values"}. Fill the card below.`;
     await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
     await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { runId: w.runId, items: w.items } }, { chatId });
     return { saved: [], status: msg };
@@ -91,7 +91,7 @@ export async function answerWaiting(
   }
   const why = r.errors[0]?.error ?? "The value could not be saved.";
   await appendCard(tx, user.id, "user", textCard(`(answer for ${w.label} not kept)`), { chatId });
-  const msg = `Not saved as ${w.label}: ${why} Run ${w.runNo} still waits. Type the ${w.label} again, or fill the card above.`;
+  const msg = `Not saved as ${w.label}: ${why} Run ${w.runName} still waits. Type the ${w.label} again, or fill the card above.`;
   await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
   return { saved: [], status: msg };
 }

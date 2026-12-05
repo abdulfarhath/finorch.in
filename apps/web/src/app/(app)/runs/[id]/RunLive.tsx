@@ -530,7 +530,7 @@ function RunAside({ v, act, pending, said }: { v: RunView; act: Act; pending: bo
               const title = item.gate
                 ? SHELL_TERMS.gateTitle[item.gate]
                 : SHELL_TERMS.waitTitle[item.status as keyof typeof SHELL_TERMS.waitTitle] ?? SHELL_TERMS.waitTitle.waiting_human;
-              const readout = SHELL_TERMS.runReadout(item.runNo, item.subagentName);
+              const readout = SHELL_TERMS.runReadout(item.runName, item.subagentName);
               return (
                 <li key={item.runId}>
                   <Avatar role="subagent" palette={item.who} size={48} decorative />

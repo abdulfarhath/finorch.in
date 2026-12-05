@@ -28,7 +28,7 @@ import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
-export type ChatWaiting = { runId: string; runNo: string; count: number; label: string } | null;
+export type ChatWaiting = { runId: string; runName: string; count: number; label: string } | null;
 
 /** Cards that need the user now: scrolled into view and focused when they arrive. */
 const ATTENTION = new Set(["missing_data", "your_turn"]);
@@ -234,7 +234,7 @@ export function Chat({
         ref={orderRef}
         agents={agents}
         sessionId={sessionId}
-        placeholder={waiting ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runNo)) : T.replyPlaceholder}
+        placeholder={waiting ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runName)) : T.replyPlaceholder}
         uploadRoute={uploadRoute}
         onDone={(r) => {
           // loop 7.2: each order shows the router's pick (or none) above the live line; a new key replays the animation.

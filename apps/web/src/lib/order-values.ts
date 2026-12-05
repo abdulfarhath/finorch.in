@@ -98,14 +98,16 @@ export async function fillFromOrder(
   tx: Tx,
   ctx: { userId: string; sessionId: string; runId?: string; runTokenCap?: number },
   order: string,
-  items: { name: string; label: string }[],
+  items: { name: string; label: string; why?: string }[],
   opts: { replace?: boolean } = {},
 ): Promise<OrderFilled[]> {
   const text = order.replace(/\s+/g, " ").trim().slice(0, 500);
   if (!text) return [];
   const rows = new Map((await sessionValueRows(tx, ctx.sessionId)).map((r) => [r.name, r]));
   const seen = new Set<string>();
-  const todo = items.map((i) => ({ name: i.name, label: i.label.replace(FROM_ORDER, "").trim().slice(0, 100) || i.name })).filter((i) => {
+  const todo = items.map((i) => ({
+    name: i.name, label: i.label.replace(FROM_ORDER, "").trim().slice(0, 100) || i.name, why: i.why?.replace(/\s+/g, " ").trim().slice(0, 120),
+  })).filter((i) => {
     if (seen.has(i.name) || !isSessionValueName(i.name) || deniedName(i.name, i.label)) return false;
     seen.add(i.name);
     const r = rows.get(i.name);
@@ -118,7 +120,9 @@ export async function fillFromOrder(
     ({ output: out } = await call(
       {
         purpose: zAiPurpose.enum.route, prompt: "order-values", schema: zOut, tool,
-        vars: { order: text, values: todo.map((i) => `- ${i.name}: ${i.label}`).join("\n") },
+        // `why`: the explorer's step intent ("search the chat of the person to message"). A page label alone ("Search")
+        // did not tell the small model that "chinnu" in "message hi to chinnu on whatsapp" is the search term.
+        vars: { order: text, values: todo.map((i) => `- ${i.name}: ${i.label}${i.why ? ` (step: ${i.why})` : ""}`).join("\n") },
       },
       { tx, userId: ctx.userId, sessionId: ctx.sessionId, ...(ctx.runId ? { runId: ctx.runId } : {}), ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
     ));
