@@ -47,7 +47,8 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
 import {
-  actionStep, actKey, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
+  actionStep, actKey, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
+  manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { addHint, cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintMayResume, pageHasSecret } from "./hints";
@@ -943,7 +944,10 @@ async function onManualStep(l: Live, step: ManualStep) {
   const recorded = zSnapshot.safeParse(step.snapshot);
   const on = recorded.success ? recorded.data : undefined;
   const el = on?.els.find((e) => e.id === step.target_id) ?? { id: step.target_id, role: "button" as const };
-  const labels = labelsOf(on, el, step.target.label);
+  // R4: a label that is the text of a session value (the chat row "chinnu" the user clicked) is never saved, as in
+  // settleAct; the intent then names the role only (manualIntent).
+  const held = await db(l, (t) => sessionValueHashes(t, l.sessionId));
+  const { labels, echo } = manualLabels(on, el, step.target.label, (s) => held.has(textHash(s)));
   let value: string | undefined;
   let file: string | undefined;
   const ask: { name: string; label: string }[] = [];
@@ -965,7 +969,7 @@ async function onManualStep(l: Live, step: ManualStep) {
     for (const a of ask) if (a.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: a.name, label: a.label });
     await updateTraining(t, l.runId, (tr) => {
       tr.manual = {
-        op: step.op, role: step.target.role || el.role, label: labels, pageSig: step.page_sig,
+        op: step.op, role: step.target.role || el.role, label: labels, pageSig: step.page_sig, ...(echo ? { echo: true as const } : {}),
         ...(value ? { value } : {}), ...(step.option !== undefined ? { option: step.option } : {}), ...(file ? { file } : {}),
       };
     });
@@ -985,8 +989,8 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
       const m = tr.manual;
       if (!m) return;
       const step = actionStep({
-        id: stepIdOf(tr.nextNo), // What the user did ("click New Registration"), not the AI's stuck reason, which often describes a failure.
-        intent: m.label[0] && !/^[a-z]+ \d+$/.test(m.label[0]) ? `${m.op.toLowerCase()} ${m.label[0]}`.slice(0, 120) : (tr.stuck?.intent ?? m.op.toLowerCase()), page: m.pageSig, role: m.role,
+        id: stepIdOf(tr.nextNo), // What the user did ("click New Registration"); never a session value (R4).
+        intent: manualIntent(m, tr.stuck?.intent), page: m.pageSig, role: m.role,
         labels: m.label.length ? m.label : [`${m.role} 1`], op: m.op, value: m.value, option: m.option, file: m.file,
         // No `after` (the tab left the allowed sites right after the step): saved without an expect.
         expect: !after ? {} : m.op === "CLICK" ? (after.page_sig !== m.pageSig ? { next_page: after.page_sig } : {}) : expectOf(m.op, m.pageSig, after, undefined),

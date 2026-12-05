@@ -27,11 +27,14 @@ const strip = (t: string) => clean(t.replace(/[*:]+\s*$/, ""));
  */
 const POSITIONAL = new Set(["link", "button", "tab"]);
 
-export function labelsOf(snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "role" | "label" | "key"> | undefined, given: string[] = []): string[] {
+export function labelsOf(
+  snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "role" | "label" | "key"> | undefined, given: string[] = [],
+  drop?: (label: string) => boolean,
+): string[] {
   const out: string[] = [];
   const add = (t: string | undefined) => {
     const c = t ? clean(t).slice(0, 200) : "";
-    if (c && !out.includes(c) && out.length < 3) out.push(c);
+    if (c && !out.includes(c) && out.length < 3 && !drop?.(c)) out.push(c);
   };
   for (const g of given) { add(g); add(strip(g)); }
   if (el?.label) { add(el.label); add(strip(el.label)); }
@@ -52,6 +55,36 @@ export function labelsOf(snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "ro
     out.push(`${el.role} ${n}`); // shortcut: positional label for an unlabeled element — upgrade: keep a stable neighbour fingerprint
   }
   return out;
+}
+
+/**
+ * R4 (6 Dec 2026): labels of a step the USER recorded while stuck (manual_step). Like labelsOf, but a label whose
+ * text is a session value (`isValueText`, by textHash like the AI's steps in settleAct) is never kept: the chat row
+ * "chinnu" found by searching the typed name. The step then keeps the other labels, a heading, `#<key>` or its
+ * position. `echo` = a label was dropped (the intent then names no label: manualIntent).
+ */
+export function manualLabels(
+  snap: Snapshot | undefined, el: Pick<SnapEl, "id" | "role" | "label" | "key"> | undefined, given: string[],
+  isValueText: (text: string) => boolean,
+): { labels: string[]; echo: boolean } {
+  let echo = false;
+  const labels = labelsOf(snap, el, given, (t) => {
+    const hit = isValueText(t);
+    if (hit) echo = true;
+    return hit;
+  });
+  return { labels, echo };
+}
+
+/**
+ * Intent of a user-recorded step: what the user did ("click New Registration"), not the AI's stuck reason, which
+ * often describes a failure. A positional label ("button 3") gives the stuck reason instead. R4: when a label was a
+ * session value (`echo`), a neutral text with the role only, so the value never reaches the recipe.
+ */
+export function manualIntent(m: { op: string; role: string; label: string[]; echo?: boolean }, stuckIntent?: string): string {
+  const op = m.op.toLowerCase();
+  if (m.echo) return `${op} the ${m.role} that shows a session value`.slice(0, 120);
+  return m.label[0] && !/^[a-z]+ \d+$/.test(m.label[0]) ? `${op} ${m.label[0]}`.slice(0, 120) : (stuckIntent ?? op);
 }
 
 /**
