@@ -147,6 +147,20 @@ async function recipeIntents(tx: Tx, skillId: string | null): Promise<Map<string
   }
 }
 
+/**
+ * Plain step names by step id, for cards that list steps (lib/cards/enrich.ts run_progress): the explorer's saved
+ * intent (training, `runs.loop_state.stepInfo`), else the recipe intent (replay). Ids with no name are absent, so the
+ * caller falls back to the id. Intents are the AI's own words about a step; they never hold a session value (R2).
+ */
+export async function stepNames(tx: Tx, run: { skillId: string | null; loopState: unknown }): Promise<Map<string, string>> {
+  const parsed = zEngineKeys.safeParse(run.loopState ?? {});
+  const names = await recipeIntents(tx, run.skillId);
+  for (const [id, i] of Object.entries((parsed.success ? parsed.data.stepInfo : undefined) ?? {})) {
+    if (i.intent) names.set(id, i.intent);
+  }
+  return names;
+}
+
 async function loadReviewFields(
   tx: Tx, run: { id: string; skillId: string | null; sessionId: string }, keys: EngineLoopKeys,
 ): Promise<NonNullable<RunView["review"]>> {

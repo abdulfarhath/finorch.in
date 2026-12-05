@@ -20,7 +20,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
     const title = T.askTitle(item.runName);
     return (
       <li>
-        <Avatar role="subagent" palette={item.who} size={48} decorative />
+        <Avatar role="subagent" palette={item.who} size={32} decorative />
         <div className="row-text">
           <span className="row-title">{title}</span>
           <span className="readout">{T.runReadout(item.runName, item.subagentName)}</span>
@@ -35,7 +35,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
   const title = item.gate ? T.gateTitle[item.gate] : T.waitTitle[item.status as keyof typeof T.waitTitle] ?? T.waitTitle.waiting_human;
   return (
     <li>
-      <Avatar role="subagent" palette={item.who} size={48} decorative />
+      <Avatar role="subagent" palette={item.who} size={32} decorative />
       <div className="row-text">
         <span className="row-title">{title}</span>
         <span className="readout">{T.runReadout(item.runName, item.subagentName)}</span>

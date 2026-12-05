@@ -533,7 +533,7 @@ function RunAside({ v, act, pending, said }: { v: RunView; act: Act; pending: bo
               const readout = SHELL_TERMS.runReadout(item.runName, item.subagentName);
               return (
                 <li key={item.runId}>
-                  <Avatar role="subagent" palette={item.who} size={48} decorative />
+                  <Avatar role="subagent" palette={item.who} size={32} decorative />
                   <div className="row-text">
                     <span className="row-title">{title}</span>
                     <span className="readout">{readout}</span>
