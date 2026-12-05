@@ -5,7 +5,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  bigint, boolean, check, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
+  bigint, boolean, check, index, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
@@ -474,13 +474,14 @@ export const messages = pgTable("messages", {
 export const chatTaskState = pgTable("chat_task_state", {
   ...owned(),
   chatId: uuid("chat_id").notNull().unique().references(() => chats.id),
-  runId: uuid("run_id").references(() => runs.id),
+  // Review fix 1 (migration 0013): a deleted run (session delete, retention) leaves the chat's task without a run.
+  runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
   goal: text("goal").notNull(),
   site: text("site"),
   tabId: integer("tab_id"),
   summary: text("summary"),
   status: taskStateStatusEnum("status").notNull().default("open"),
-});
+}, (t) => [index("chat_task_state_run_id_idx").on(t.runId)]);
 
 // ── Audit ──────────────────────────────────────────────────────────────────
 
