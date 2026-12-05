@@ -4,6 +4,7 @@ import { apiKeys, asc, eq, users } from "@orchesh/db";
 import { requireUser, withRequestUser } from "@/lib/session";
 import { loadTokensThisMonth } from "@/lib/shell-data";
 import { KeysPanel } from "./KeysPanel";
+import { MemorySection } from "./memory/MemorySection";
 import { LimitCard } from "./LimitCard";
 import { SitesSection } from "./rules/SitesSection";
 import { zCheckSiteForm } from "./rules/schema";
@@ -36,6 +37,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <KeysPanel keys={keys} />
       <LimitCard monthlyTokenLimit={settings?.monthlyTokenLimit ?? 2_000_000} alertPct={settings?.alertPct ?? 80} used={used} />
       <SitesSection domain={domain} />
+      <MemorySection />
       <section className="panel" id="browser" aria-labelledby="browser-h">
         <div className="section-head"><h2 id="browser-h">{T.sections.browser}</h2></div>
         <div className="well card">

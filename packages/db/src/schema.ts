@@ -11,7 +11,7 @@ import type { HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, evidenceKindEnum, feedbackReasonEnum, feedbackVoteEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
-  taskStateStatusEnum,
+  taskStateStatusEnum, memoryScopeEnum, memorySourceEnum, memoryStatusEnum,
 } from "./gen/enums.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
@@ -385,6 +385,8 @@ export const runs = pgTable("runs", {
   tokensTotal: integer("tokens_total").notNull().default(0),
   activeHumanS: integer("active_human_s").notNull().default(0),
   loopState: jsonb("loop_state").$type<RunLoopState>().notNull().default({}), // engine/loop.ts, written with each pause
+  /** M5 D5: one line of what the run did, from step intents (never a value), <= 200 chars; written at its end. */
+  outcome: text("outcome"),
 }, (t) => [
   // One active run per work session.
   uniqueIndex("runs_one_active_per_session").on(t.sessionId).where(sql`${t.status} not in ('done', 'failed', 'stopped')`),
@@ -480,6 +482,20 @@ export const chatTaskState = pgTable("chat_task_state", {
   tabId: integer("tab_id"),
   summary: text("summary"),
   status: taskStateStatusEnum("status").notNull().default("open"),
+});
+
+/**
+ * M5 D3: rules the user taught ("remember …", "always …", "never …", or a hint kept with [keep this]). `scope_key`:
+ * the host for `site`, the subagent id for `subagent`, null for `me`. `text` <= 300 chars, refused before it gets here
+ * when it looks like PII, a secret or a session value (lib/memory). Approved rules go into the explorer prompt.
+ */
+export const memories = pgTable("memories", {
+  ...owned(),
+  scope: memoryScopeEnum("scope").notNull(),
+  scopeKey: text("scope_key"),
+  text: text("text").notNull(),
+  status: memoryStatusEnum("status").notNull(),
+  source: memorySourceEnum("source").notNull(),
 });
 
 // ── Audit ──────────────────────────────────────────────────────────────────

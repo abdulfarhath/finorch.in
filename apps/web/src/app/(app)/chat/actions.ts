@@ -13,7 +13,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  and, chatTaskStateOf, closeGate, createRun, desc, eq, inArray, isNotNull, loadVerifiedSkill, newOrderChat, putTaskState, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
+  and, approveMemory, chatTaskStateOf, closeGate, forgetMemory, MEMORY_TEXT_MAX, createRun, desc, eq, inArray, isNotNull, loadVerifiedSkill, newOrderChat, putTaskState, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
   saveRunFeedback, subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
 import {
@@ -29,7 +29,7 @@ import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, t
 import { missingDataSaved } from "@/lib/engine/loop";
 import { hintHasSecret } from "@/lib/engine/hints";
 import { pageLoadAgain, siteRuleDecided, turnTraining } from "@/lib/engine/training";
-import { chatTurn, followUpGuide, isNewTask, keptGoal, newTaskText, siteStartUrl } from "@/lib/chat-turn";
+import { chatTurn, isNewTask, keptGoal, newTaskText, siteStartUrl } from "@/lib/chat-turn";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
@@ -42,6 +42,8 @@ import { confirmRule, RuleError } from "@/lib/rules";
 import { controlRun, runStatusChanged } from "@/lib/runs";
 import { saveCardResult, saveDraft, SaveRefused, zSave } from "@/lib/save-subagent";
 import { withRequestUser } from "@/lib/session";
+import { chatContext, REFUSED_WORDS, rememberedWords, siteKey, teachingFrom } from "@/lib/memory/memory";
+import { keepRule, userTextsOf, valueCheck } from "@/lib/memory/server";
 import { SessionActionError, forgetOrderValues } from "@/lib/sessions";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
@@ -137,6 +139,9 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
       }
     }
     if (!fresh) {
+      // M5 D3: "remember …" / "always …" / "never …" is a rule for later runs (plain code, no AI), not an order or a turn.
+      const taught = await teach(tx, user, chatId, raw);
+      if (taught) return taught;
       // M3 C1 (changes loop 11.3 / D-119): one chat is one conversation. A message while the chat's run is open is a
       // turn of that run; soon after it ended, a follow-up on the same site (no routing, no site picker).
       const active = await activeRun(tx, chatId);
@@ -217,13 +222,23 @@ async function taskNow(tx: Tx, chatId: string, active: { id: string } | null) {
 async function takeTurn(tx: Tx, user: { id: string }, chatId: string, runId: string, raw: string) {
   const pii = scanPii([raw]).length > 0 || hintHasSecret(raw);
   await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data or a secret.)" : raw), { chatId });
-  const [r] = await tx.select({ goal: runs.goal, mode: runs.mode, status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
+  const [r] = await tx.select({ goal: runs.goal, mode: runs.mode, status: runs.status, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
   const order = orderText(raw).slice(0, 200);
   // The button sends the order back (re-checked there); a message that looks like PII gets no button.
   const card = (markdown: string): TemplateCardValue =>
     pii || !order ? textCard(markdown) : { t: "text", v: 1, data: { markdown, newOrder: { runId, taskText: order } } };
   const t = !pii && r?.mode === zRunMode.enum.training ? await turnTraining(tx, runId, raw) : null;
   if (t?.resumed) {
+    // M5 D3: the hint un-stuck a step: a PROPOSED rule for the run's site, kept only with [keep this].
+    const host = siteKey(r?.ls.site ?? r?.ls.training?.domains[0]);
+    const hint = raw.replace(/\s+/g, " ").trim().slice(0, MEMORY_TEXT_MAX);
+    const kept = host ? await keepRule(tx, user, { text: hint, scope: "site", scopeKey: host, status: "proposed", source: "correction" }, raw) : null;
+    if (kept && "id" in kept) {
+      const words = `${HINT_TAKEN} Keep this as a rule for ${host}?`;
+      const data = { markdown: words, memory: { memoryId: kept.id, ask: "keep" as const }, ...(order ? { newOrder: { runId, taskText: order } } : {}) };
+      await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data }, { chatId });
+      return { chatId, checking: [] as string[], site: { status: HINT_TAKEN }, resumed: { id: t.resumed.id, status: t.resumed.status } };
+    }
     // The words may have been a new order, not a hint: the button still lets the user run them as one.
     await appendCard(tx, user.id, "assistant", card(HINT_TAKEN), { chatId });
     return { chatId, checking: [] as string[], site: { status: HINT_TAKEN }, resumed: { id: t.resumed.id, status: t.resumed.status } };
@@ -245,6 +260,9 @@ async function takeTurn(tx: Tx, user: { id: string }, chatId: string, runId: str
  */
 async function followUp(tx: Tx, user: { id: string }, chatId: string, f: { raw: string; agentId?: string; startUrl: string; prevGoal: string }) {
   const text = orderText(f.raw);
+  // M5 C2: the chat so far (read before this message is added): summary + the last user messages, each checked.
+  const before = await userTextsOf(tx, chatId);
+  const summary = (await chatTaskStateOf(tx, chatId))?.summary ?? null;
   const pii = scanPii([text]).length > 0 || hintHasSecret(text);
   await appendCard(tx, user.id, "user", textCard(pii ? "(Order not kept: it looked like personal data.)" : text), { chatId, order: true });
   if (pii) {
@@ -254,8 +272,38 @@ async function followUp(tx: Tx, user: { id: string }, chatId: string, f: { raw: 
   const host = new URL(f.startUrl).host;
   const words = `Going on in this chat on ${host}. For a different task, type /new or press "new task".`;
   await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: words, newTask: true } }, { chatId });
-  const r = await startTraining(tx, user, chatId, { taskText: text, agentId: f.agentId, startUrl: f.startUrl, context: followUpGuide(f.prevGoal), followUp: true });
+  const context = chatContext({ prevGoal: f.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: text });
+  const r = await startTraining(tx, user, chatId, { taskText: text, agentId: f.agentId, startUrl: f.startUrl, context, followUp: true });
   return { chatId, checking: [] as string[], site: r };
+}
+
+/**
+ * M5 D3: a "remember …" / "always …" / "never …" message keeps an APPROVED rule (plain code, no AI). Scope: the chat's
+ * site unless the words name another (lib/memory teachingFrom). D6: PII, a secret or a session value in it -> nothing
+ * is stored, the words are not shown again. null: not a rule (the message goes on as an order or a turn).
+ */
+async function teach(tx: Tx, user: { id: string }, chatId: string, raw: string) {
+  const task = await chatTaskStateOf(tx, chatId);
+  const subagentId = task?.runId ? await replaySubagent(tx, task.runId) : null;
+  const t = teachingFrom(raw, { site: siteKey(task?.site), subagentId, namedHost: extractHosts(raw)[0] ?? null });
+  if (!t) return null;
+  const kept = await keepRule(tx, user, { ...t, status: "approved", source: "command" }, raw);
+  if (!("id" in kept)) {
+    await appendCard(tx, user.id, "user", textCard("(Message not kept: it looked like personal data or a secret.)"), { chatId });
+    await appendCard(tx, user.id, "assistant", textCard(REFUSED_WORDS), { chatId });
+    return { chatId, checking: [] as string[], site: { status: REFUSED_WORDS } };
+  }
+  await appendCard(tx, user.id, "user", textCard(raw.trim()), { chatId });
+  const words = rememberedWords(t.text);
+  await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: words, memory: { memoryId: kept.id, ask: "forget" } } }, { chatId });
+  return { chatId, checking: [] as string[], site: { status: words } };
+}
+
+/** The saved subagent a replay run runs (null: a training run, or none). */
+async function replaySubagent(tx: Tx, runId: string): Promise<string | null> {
+  const [r] = await tx.select({ subagentId: skills.subagentId }).from(runs).innerJoin(skills, eq(skills.id, runs.skillId))
+    .where(and(eq(runs.id, runId), eq(runs.mode, zRunMode.enum.replay))).limit(1);
+  return r?.subagentId ?? null;
 }
 
 /** D-119: the reply when a stuck training step took the user's words as a hint. */
@@ -362,7 +410,7 @@ type TrainInput = {
   taskText: string; agentId?: string; startUrl?: string; guide?: { text: string; fileName: string };
   /** "demo" = "i will show you" (F-03 b): the user does the task, the extension records it. Default training. */
   mode?: "training" | "demo";
-  /** M3 C1: explorer context of a follow-up (the earlier goal of this chat; lib/chat-turn.ts followUpGuide). */
+  /** M3 C1: explorer context of a follow-up (the earlier goal, summary and recent messages of this chat; lib/memory chatContext, M5 C2). */
   context?: string;
   /** M3 C1: a follow-up on the site the chat works on: the extension uses the open tab (no start_url, no second tab). */
   followUp?: boolean;
@@ -753,6 +801,19 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
         const c = await withRequestUser(async (tx, user) => newOrderChat(tx, { userId: user.id, sessionId }));
         await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant", textCard(NEW_TASK_WORDS), { chatId: c }));
         return paths({ chatId: c, status: NEW_TASK_WORDS });
+      }
+
+      case "memory_forget":
+      case "memory_keep": {
+        // M5 D3: the rule card's [forget] / [keep this]. RLS: only the caller's rule. Audit: id and scope only (D6).
+        const done = await withRequestUser(async (tx, user) => {
+          const m = a.type === "memory_forget" ? await forgetMemory(tx, a.memoryId) : await approveMemory(tx, a.memoryId);
+          if (m) await auditAs(tx, who(user), a.type === "memory_forget" ? "memory.forget" : "memory.approve", a.memoryId, m.scope);
+          return !!m;
+        });
+        if (!done) return { error: "That rule is not kept any more." };
+        revalidatePath("/settings");
+        return { status: a.type === "memory_forget" ? "Forgotten." : "Kept. I will follow it next time." };
       }
 
       case "load_retry":

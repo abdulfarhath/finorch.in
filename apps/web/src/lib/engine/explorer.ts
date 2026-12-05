@@ -13,11 +13,12 @@
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
  */
 import { call } from "@orchesh/ai-proxy";
-import { and, eq, isNotNull, rules, sessionValues, users, type Tx } from "@orchesh/db";
+import { and, eq, isNotNull, rules, rulesFor, sessionValues, users, type MemoryRow, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import { diffSnapshots, EXPLORER_TABLE_CHARS, textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
 import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { ASKED_HASH, sessionFileNames, sessionValueNames } from "../sessions";
+import { guideWithRules } from "../memory/memory";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
 export const TRAINING_TOKEN_CAP = 120_000;
@@ -52,6 +53,8 @@ export interface ExplorerInput {
   before?: Snapshot;
   /** Extra line for the explorer (e.g. "the site of the current tab is not known"). */
   note?: string;
+  /** M5 D3: host the run works on: the user's approved rules for it (and the `me` rules) go into the guide. */
+  site?: string;
 }
 
 const list = (rows: string[]) => (rows.length ? rows.join("\n") : "(none)");
@@ -114,6 +117,28 @@ async function sessionValueTags(tx: Tx, sessionId: string): Promise<Map<string, 
   return new Map(rows.filter((r) => r.h !== ASKED_HASH).map((r) => [r.h, r.name]));
 }
 
+/**
+ * The explorer prompt vars from what explore() read (pure; tested). M5 D3: the user's approved rules (site + me) go
+ * first in `guide` as "Rules the user taught you:" (lib/memory), before the hints and the guide.
+ */
+export function explorerVars(
+  input: Pick<ExplorerInput, "goal" | "guide" | "done" | "lastError" | "note" | "snap">,
+  got: { values: { name: string; label: string; filled: boolean }[]; files: { name: string; label: string }[]; sites: string[]; rules: Pick<MemoryRow, "text">[]; table?: string },
+) {
+  return {
+    goal: input.goal.slice(0, 500),
+    guide: (guideWithRules(input.guide, got.rules) ?? "").slice(0, 4000),
+    // Names + labels + whether the session has the value yet; never the value (R2). Then what a "[session.x]" tag means.
+    value_names: valueNamesBlock(got.values),
+    file_names: list(got.files.map((f) => `${f.name}: ${f.label}`)),
+    // D-101: the kit prompt says "OPEN: only a URL on an allowed site"; code adds how a new site works (prompt text unchanged).
+    allowed_sites: `${list(got.sites)}\n${NEW_SITE_NOTE}`,
+    done_steps: doneList(input.done),
+    last_error: [input.lastError, input.note].filter(Boolean).join("\n").slice(0, 500),
+    snapshot: got.table ?? "(no page is open yet: use OPEN with the https address of the site for this task)",
+  };
+}
+
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: ExploreAct; turns: number }> {
   const values = await sessionValueNames(tx, input.sessionId);
@@ -121,18 +146,10 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   const sites = await allowedHosts(tx);
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;
   const table = input.snap ? toBudgetTable(withoutSessionText(input.snap, await sessionValueTags(tx, input.sessionId)), EXPLORER_TABLE_CHARS, delta) : undefined;
-  const vars = {
-    goal: input.goal.slice(0, 500),
-    guide: (input.guide ?? "").slice(0, 4000),
-    // Names + labels + whether the session has the value yet; never the value (R2). Then what a "[session.x]" tag means.
-    value_names: valueNamesBlock(values),
-    file_names: list(files.map((f) => `${f.name}: ${f.label}`)),
-    // D-101: the kit prompt says "OPEN: only a URL on an allowed site"; code adds how a new site works (prompt text unchanged).
-    allowed_sites: `${list(sites)}\n${NEW_SITE_NOTE}`,
-    done_steps: doneList(input.done),
-    last_error: [input.lastError, input.note].filter(Boolean).join("\n").slice(0, 500),
-    snapshot: table?.text ?? "(no page is open yet: use OPEN with the https address of the site for this task)",
-  };
+  // M5 D3: read per call, so a rule taught while the run works applies at its next step. Checked when saved (D6).
+  // shortcut: only training runs call the explorer, so `subagent` rules are kept and listed but not read yet — upgrade: pass rulesFor({ subagentId }) to replay repair when it gets an AI step
+  const taught = await rulesFor(tx, { site: input.site ?? null });
+  const vars = explorerVars(input, { values, files, sites, rules: taught, table: table?.text });
   const out = await call(
     { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreAct },
     { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },

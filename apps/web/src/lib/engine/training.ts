@@ -306,7 +306,7 @@ async function advance(l: Live): Promise<void> {
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
-          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: guideWithHints(tr.guide, tr.hints),
+          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: guideWithHints(tr.guide, tr.hints), site: tr.domains[0],
           done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
           note: tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",

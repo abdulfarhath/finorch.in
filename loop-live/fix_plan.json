@@ -193,8 +193,8 @@
         {
           "id": "C2",
           "what": "Last user turns (privacy-checked) in the explorer prompt",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
         },
         {
           "id": "C4",
@@ -211,14 +211,14 @@
         {
           "id": "D2",
           "what": "Rolling summary <=1200 chars from step intents",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
         },
         {
           "id": "D3",
           "what": "Taught rules table memories + remember command + keep-this button + settings list",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
         },
         {
           "id": "D4",
@@ -229,14 +229,14 @@
         {
           "id": "D5",
           "what": "runs.outcome one line",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
         },
         {
           "id": "D6",
           "what": "Memory safety: scanPii + hintHasSecret, audit, delete all",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
         }
       ]
     }

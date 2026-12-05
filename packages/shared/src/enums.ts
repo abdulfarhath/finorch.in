@@ -38,6 +38,12 @@ export const ENUMS = {
   feedbackReason: ["wrong_value", "wrong_step", "stopped_early", "too_slow", "other"] as const,
   /** Working memory of a chat's task (M3 D1): open while its run works, done after it ends. */
   taskStateStatus: ["open", "done"] as const,
+  /** M5 D3: how far a taught rule reaches: the user everywhere, one site (host), one saved subagent. */
+  memoryScope: ["me", "site", "subagent"] as const,
+  /** M5 D3: a rule from a hint waits for [keep this] (proposed); a "remember …" message is approved at once. */
+  memoryStatus: ["proposed", "approved"] as const,
+  /** M5 D3: where a rule came from: a "remember / always / never" message, or a hint that un-stuck a step. */
+  memorySource: ["command", "correction"] as const,
 } as const;
 
 export type StepMethod = (typeof ENUMS.stepMethod)[number];
@@ -56,3 +62,6 @@ export type AgentPalette = (typeof ENUMS.agentPalette)[number];
 export type FeedbackVote = (typeof ENUMS.feedbackVote)[number];
 export type FeedbackReason = (typeof ENUMS.feedbackReason)[number];
 export type TaskStateStatus = (typeof ENUMS.taskStateStatus)[number];
+export type MemoryScope = (typeof ENUMS.memoryScope)[number];
+export type MemoryStatus = (typeof ENUMS.memoryStatus)[number];
+export type MemorySource = (typeof ENUMS.memorySource)[number];

@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
-import { SESSION_TAG_NOTE, valueNamesBlock, withoutSessionText } from "./explorer";
+import { explorerVars, SESSION_TAG_NOTE, valueNamesBlock, withoutSessionText } from "./explorer";
+import { RULES_HEADING } from "../memory/memory";
 
 test("the value names block explains the [session.x] tag and never holds a value", () => {
   const block = valueNamesBlock([
@@ -46,4 +47,13 @@ test("an option equal to a session value is dropped, not tagged: its place in an
   assert.equal(el.selected, "[session.state]");
   const table = toBudgetTable(out).text;
   assert.ok(!table.includes("Kerala"), "the value never reaches the AI (R2)");
+});
+
+test("M5 D3: approved rules for the run's site + me reach the explorer as the first lines of the guide var", () => {
+  const vars = explorerVars(
+    { goal: "send hi to chinnu", guide: "Hints from the user (newest last):\n- the chat list is on the left", done: [], snap: null },
+    { values: [], files: [], sites: ["web.whatsapp.com"], rules: [{ text: "Always press Escape to close pop-ups" }, { text: "Never click Archive" }] },
+  );
+  assert.ok(vars.guide.startsWith(`${RULES_HEADING}\n- Always press Escape to close pop-ups\n- Never click Archive\n\nHints from the user`));
+  assert.equal(explorerVars({ goal: "g", done: [], snap: null }, { values: [], files: [], sites: [], rules: [] }).guide, "");
 });

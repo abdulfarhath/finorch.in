@@ -35,6 +35,19 @@ export async function markTaskDone(tx: Tx, runId: string, site?: string | null):
 export async function chatTaskStateOf(tx: Tx, chatId: string) {
   const [r] = await tx.select({
     runId: chatTaskState.runId, goal: chatTaskState.goal, site: chatTaskState.site, status: chatTaskState.status, updatedAt: chatTaskState.updatedAt,
+    summary: chatTaskState.summary,
   }).from(chatTaskState).where(eq(chatTaskState.chatId, chatId)).limit(1);
   return r ?? null;
+}
+
+/** M5 D2: the rolling summary of the chat whose task ran `runId` (null: no row, or no summary yet). */
+export async function taskSummaryOfRun(tx: Tx, runId: string): Promise<{ chatId: string; summary: string | null } | null> {
+  const [r] = await tx.select({ chatId: chatTaskState.chatId, summary: chatTaskState.summary }).from(chatTaskState)
+    .where(eq(chatTaskState.runId, runId)).limit(1);
+  return r ?? null;
+}
+
+/** M5 D2: writes the chat's rolling summary (the caller built it from outcome lines: intents only, never a value). */
+export async function putTaskSummary(tx: Tx, chatId: string, summary: string): Promise<void> {
+  await tx.update(chatTaskState).set({ summary: summary.slice(0, 1200), updatedAt: sql`now()` }).where(eq(chatTaskState.chatId, chatId));
 }

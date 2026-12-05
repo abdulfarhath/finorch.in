@@ -362,6 +362,8 @@ export const text = withFacts(
     newTask: z.literal(true).optional(),
     /** M3 C3: the run cannot read its page yet: [try again] and [I opened it]. */
     pageLoad: z.strictObject({ runId: Id }).optional(),
+    /** M5 D3: a rule just kept: [forget] (approved) or [keep this] (proposed from a hint). */
+    memory: z.strictObject({ memoryId: Id, ask: z.enum(["forget", "keep"]) }).optional(),
   }),
   z.strictObject({}),
 );
