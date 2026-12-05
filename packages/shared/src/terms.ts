@@ -814,6 +814,66 @@ export const RUN_TERMS = {
   extensionHint: "Open the Orchesh extension side panel to follow the run.",
 } as const;
 
+/**
+ * D-run1 (owner, 6 Dec 2026: "Why is this page so ugly?"): the run page as ONE card in the chat style. Plain words,
+ * sentence case, one main button per state. Never a value, never a value name (`session.x`) above the details.
+ */
+export const RUN_CARD_TERMS = {
+  back: "back to chat",
+  status: {
+    queued: "starting", running: "working", waiting_human: "waiting for you", paused: "paused",
+    ready_to_submit: "waiting for you", done: "done", failed: "failed", stopped: "stopped",
+  },
+  working: {
+    title: "Working in the tab",
+    learnLead: "I do each step in your tab. Every step that works is saved.",
+    replayLead: "I do the saved steps in your tab.",
+    starting: "starting…",
+    stepsSaved: (n: number, m: number | null) => (m ? `${n} of about ${m} steps saved` : `${n} ${n === 1 ? "step" : "steps"} saved`),
+    stepsDone: (n: number, m: number | null) => (m ? `${n} of ${m} steps done` : `${n} ${n === 1 ? "step" : "steps"} done`),
+  },
+  paused: { title: "Paused", lead: "Nothing happens in the tab until you resume." },
+  yourTurn: {
+    title: (site: string) => `Your turn on ${site}`,
+    note: "I do not see what you type. Nothing is recorded during this step.",
+  },
+  review: {
+    titleSend: (site: string) => `Check, then press Send on ${site}`,
+    titleSubmit: (site: string) => `Check, then submit on ${site}`,
+    lead: "I typed these in the tab. I never saw them.",
+    fieldsLabel: "Fields I typed",
+    field: { filled: "filled", missing: "empty", fails: "check it", empty: "empty, optional" },
+    fixFirst: "Fill the empty fields in the tab first.",
+    error: "I could not read the fields of this run.",
+    none: "I typed nothing in this run.",
+    handBack: "The tab is yours. Press the button after you are done.",
+  },
+  done: {
+    title: "Done",
+    receipt: (ref: string) => `Receipt: ${ref}`,
+    learnt: "Every step is saved. Save the helper so next time it runs by itself.",
+    noLearn: "Every step worked.",
+  },
+  failed: { title: "Failed", at: (step: string) => `It stopped at: ${step}.`, lead: "Steps already saved stay saved." },
+  stopped: { title: "Stopped", lead: "Steps already saved stay saved." },
+  buttons: {
+    goToTab: "go to tab", stop: "stop", pause: "pause", resume: "resume", takeOver: "take over", runAgain: "run again",
+    tryAgain: "try again", save: "save the helper", proof: "see proof",
+  },
+  details: {
+    summary: "details",
+    site: "site",
+    browser: "browser",
+    extension: "extension",
+    steps: "steps",
+    values: "value names",
+    time: "time and tokens",
+    ext: { ok: "connected", connecting: "connecting…", broken: "not connected" },
+    noSteps: "No steps yet.",
+  },
+  stopConfirm: "Stop this run? Steps already saved stay saved.",
+} as const;
+
 /** loop 8.5: thumbs on the result card. Reason labels follow ENUMS.feedbackReason. */
 export const FEEDBACK_TERMS = {
   ask: "Did this run go well?",

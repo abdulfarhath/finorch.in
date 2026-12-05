@@ -275,6 +275,41 @@
           "notes": ""
         }
       ]
+    },
+    {
+      "id": "M7",
+      "title": "Run page redesign: one card like the chat (D-run1)",
+      "reviewed": false,
+      "items": [
+        {
+          "id": "G1",
+          "what": "One column max 640px: thin header (back to chat, name cut to 40, status dot + word), one card in the chat bubble style; no icon tile, serif headline, run id or right column",
+          "test": "apps/web/src/app/(app)/runs/[id]/run-card.test.ts",
+          "passes": true,
+          "notes": "headless screenshots 1280 + 390 of a static render; no sideways scroll"
+        },
+        {
+          "id": "G2",
+          "what": "Field review: label + icon + word per field; main button = handoffWords SUBMIT ('I pressed Send' / 'I submitted') doing the old confirm; go to tab and stop as text; one primary per state",
+          "test": "apps/web/src/app/(app)/runs/[id]/run-card.test.ts",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "G3",
+          "what": "Closed details: site (one line, ellipsis + title), browser, extension, steps with state, value names with source; no session.x above it",
+          "test": "apps/web/src/app/(app)/runs/[id]/run-card.test.ts",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "G4",
+          "what": "Extension row uses the rail dot's live state (ExtLinkContext from AppFrame); hidden when unknown",
+          "test": "apps/web/src/app/(app)/runs/[id]/run-card.test.ts",
+          "passes": true,
+          "notes": ""
+        }
+      ]
     }
   ],
   "owner_must": [
