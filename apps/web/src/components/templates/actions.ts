@@ -46,6 +46,8 @@ export const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("focus_tab"), ...runId }),
   z.strictObject({ type: z.literal("run_pause"), ...runId }),
   z.strictObject({ type: z.literal("run_stop"), ...runId }),
+  // text card with newOrder: stop the waiting run, then place the typed order
+  z.strictObject({ type: z.literal("stop_and_order"), ...runId, taskText: z.string().min(1).max(200) }),
   z.strictObject({ type: z.literal("gate_input_save"), ...runId, stepNo: z.number().int(), value: z.string().max(200) }),
   // field_review
   z.strictObject({ type: z.literal("vault_reveal"), ...runId, key: z.string().max(120) }),

@@ -20,6 +20,7 @@ import {
   DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput,
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
+import type { TemplateCardValue } from "@/components/templates/parse";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
 import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
@@ -29,6 +30,7 @@ import { missingDataSaved } from "@/lib/engine/loop";
 import { siteRuleDecided } from "@/lib/engine/training";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
+import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
 import { errorCard, route } from "@/lib/orchestrator";
 import { answerWaiting, looksLikeOrder, orderText, waitingAsk } from "@/lib/chat-answer";
@@ -135,8 +137,11 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
       if (waits) {
         const pii = scanPii([raw]).length > 0;
         await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data.)" : raw), { chatId });
-        const msg = waitingStepWords(waits);
-        await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
+        const msg = waitingStepWords(waits.name);
+        const taskText = orderText(raw).slice(0, 200);
+        // The button sends the order back (re-checked there); a message that looks like PII gets no button.
+        const card: TemplateCardValue = pii || !taskText ? textCard(msg) : { t: "text", v: 1, data: { markdown: msg, newOrder: { runId: waits.id, taskText } } };
+        await appendCard(tx, user.id, "assistant", card, { chatId });
         return { chatId, checking: [] as string[], site: { status: msg } };
       }
     }
@@ -175,18 +180,18 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
   });
 }
 
-/** D-119: the newest run of this chat that waits for a step only the user does (a gate, or a stuck training step). Its short number, or null. */
-async function waitingStep(tx: Tx, chatId: string): Promise<string | null> {
-  const [r] = await tx.select({ id: runs.id }).from(runs)
+/** D-119: the newest run of this chat that waits for a step only the user does (a gate, or a stuck training step). Its id and name, or null. */
+async function waitingStep(tx: Tx, chatId: string): Promise<{ id: string; name: string } | null> {
+  const [r] = await tx.select({ id: runs.id, goal: runs.goal }).from(runs)
     .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
     .where(and(eq(workSessions.chatId, chatId), eq(runs.status, zRunStatus.enum.waiting_human)))
     .orderBy(desc(runs.updatedAt)).limit(1);
-  return r ? r.id.replace(/-/g, "").slice(-4) : null;
+  return r ? { id: r.id, name: runName({ goal: r.goal }) } : null;
 }
 
-const waitingStepWords = (runNo: string) =>
-  `Run ${runNo} in this chat waits for one step from you in the site tab. Do the step there, then press “${TERMS.continueAfterGate}” on its card, or “stop ${TERMS.run}”. `
-  + "I did not use your message as an order, and I cannot pass words to the run. For a different order, start the message with “new order”.";
+const waitingStepWords = (name: string) =>
+  `The run ${name} waits for one step from you in the site tab. Do the step there, then press “${TERMS.continueAfterGate}” on its card. `
+  + "Or stop it and do your new order with the button below.";
 
 // ── refusals ───────────────────────────────────────────────────────────────
 
@@ -629,6 +634,13 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
         });
         runStatusChanged(run.id, run.status);
         return paths({ status: "Going on." });
+      }
+
+      case "stop_and_order": {
+        // D-119 card button: stop the waiting run, then the typed order goes the normal way (checked again there).
+        const run = await inChat((tx, user) => controlRun(tx, who(user), a.runId, "stop"));
+        runStatusChanged(run.id, run.status);
+        return giveOrder({ text: a.taskText, ...(sessionId ? { sessionId } : {}) });
       }
 
       case "run_pause":

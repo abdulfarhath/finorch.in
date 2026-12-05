@@ -352,7 +352,12 @@ export const fileCard = withFacts(
 );
 
 // ---- 3.17 text ----
-export const text = withFacts(z.strictObject({ markdown: z.string().max(1200) }), z.strictObject({}));
+// `newOrder`: a run of this chat waits for the user's step and the user typed an order (D-119). The card offers
+// "stop it and do my new order", so the order is not a dead end.
+export const text = withFacts(
+  z.strictObject({ markdown: z.string().max(1200), newOrder: z.strictObject({ runId: Id, taskText: z.string().min(1).max(200) }).optional() }),
+  z.strictObject({}),
+);
 
 export type AgentSuggestData = z.infer<typeof agentSuggest.data>;
 export type AgentCreateData = z.infer<typeof agentCreate.data>;

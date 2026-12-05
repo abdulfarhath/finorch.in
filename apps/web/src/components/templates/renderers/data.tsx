@@ -5,7 +5,7 @@ import { Fragment } from "react";
 import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
-import type { RendererProps } from "../ui";
+import { Btn, type RendererProps } from "../ui";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
 
@@ -22,7 +22,8 @@ function Line({ parts }: { parts: Inline[] }) {
 
 // ---- 3.17 text ----
 // Basic markdown (paragraphs, headings, bullets, numbered lists, bold, code; links as plain text): ../markdown.ts.
-export function Text({ data }: RendererProps<TextData>) {
+export function Text({ data, onAction }: RendererProps<TextData>) {
+  const next = data.newOrder;
   return (
     <article className="well card" aria-label={`${TERMS.orchestrator} answer`}>
       {parseMarkdown(data.markdown).map((b, i) => {
@@ -45,6 +46,13 @@ export function Text({ data }: RendererProps<TextData>) {
             );
         }
       })}
+      {next && (
+        <div className="btns">
+          <Btn primary onClick={() => onAction({ type: "stop_and_order", runId: next.runId, taskText: next.taskText })}>
+            stop it and do my new order
+          </Btn>
+        </div>
+      )}
     </article>
   );
 }
