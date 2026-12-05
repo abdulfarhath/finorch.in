@@ -386,6 +386,52 @@
           "passes": true
         }
       ]
+    },
+    {
+      "id": "M10",
+      "title": "A brain that talks (Claude Code feel), owner 6 Dec 04:46",
+      "items": [
+        {
+          "id": "I1",
+          "what": "The brain: lib/brain (brain.ts, tools.ts, context.ts) + fix-kit/prompts/system/brain.md, purpose chat, MODEL_SMALL; reply text + 0..2 tool calls; honest line on AI error",
+          "passes": false
+        },
+        {
+          "id": "I2",
+          "what": "Every chat message goes to the brain after code safety checks; no canned refusals; first message: plan then start(goal); flag ORCHESH_BRAIN",
+          "passes": false
+        },
+        {
+          "id": "I3",
+          "what": "Steer at any time: guidance accepted in every live run state, used from the next step",
+          "passes": false
+        },
+        {
+          "id": "I4",
+          "what": "Values like PAN/OTP: ask_value masked bubble, plain-chat value caught by scanPii and stored, masked in thread, never to the AI",
+          "passes": false
+        },
+        {
+          "id": "I5",
+          "what": "Human hand-offs: fill everything else first, one sentence + one button, auto-continue when the page shows the login finished",
+          "passes": false
+        },
+        {
+          "id": "I6",
+          "what": "Learns from corrections: brain asks to keep a working guidance as a rule (memories)",
+          "passes": false
+        },
+        {
+          "id": "I7",
+          "what": "Chat like Claude Code: brain bubbles, grey step lines grouped, one inline button row, cards become sentences, thinking line",
+          "passes": false
+        },
+        {
+          "id": "I8",
+          "what": "Narration without cost: step lines from intents; brain only for user messages and stuck/value/hand-off/done/failed events",
+          "passes": false
+        }
+      ]
     }
   ],
   "owner_must": [
