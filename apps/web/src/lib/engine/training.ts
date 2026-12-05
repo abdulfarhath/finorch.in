@@ -25,12 +25,13 @@ import {
   and, bindHash, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, sessionValues, transition,
   updateTraining, withUser, workSessions,
   type RunLoopState, type TrainingLoopState, type Tx,
+  sessionValueHashes,
 } from "@orchesh/db";
 import {
   labelOfName, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
 } from "@orchesh/shared";
-import { diffSnapshots, scanGates, urlPattern, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -722,7 +723,11 @@ async function settleAct(l: Live, after: Snapshot) {
         return;
       }
       if (inf.op !== "CLICK" && inf.op !== "TYPE" && inf.op !== "SELECT" && inf.op !== "UPLOAD") return; // SCROLL / WAIT: not saved
-      const el = before?.els.find((e) => e.id === inf.targetId);
+      const found = before?.els.find((e) => e.id === inf.targetId);
+      // R2: a label that is the text of a session value (the chat row "chinnu" found by searching the typed name) is
+      // never saved in the recipe; the step keeps its other labels (key / position).
+      const echo = found?.label !== undefined && (await sessionValueHashes(t, l.sessionId)).has(textHash(found.label));
+      const el = found && echo ? { ...found, label: undefined } : found;
       const id = stepIdOf(tr.nextNo);
       const step = actionStep({
         id, intent: inf.reason, page: inf.beforeSig ?? before?.page_sig ?? after.page_sig, role: el?.role ?? "button",
