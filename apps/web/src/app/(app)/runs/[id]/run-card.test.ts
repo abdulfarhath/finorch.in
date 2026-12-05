@@ -191,3 +191,9 @@ test("the internal '(from your order)' tag never shows in a field label", async 
   const { plain } = await import("./run-card");
   assert.equal(plain("Message to send (from your order)").replace(/\s*\(from your order\)\s*$/i, ""), "Message to send");
 });
+
+test("6 Dec: a run that waits for an answer says so, not 'Working in the tab'", () => {
+  const c = runCard(view({ run: { status: "waiting_human" } }), { state: "connected" } as never);
+  assert.equal(c.title, "Waiting for you");
+  assert.equal(c.primary?.words, "answer in chat");
+});

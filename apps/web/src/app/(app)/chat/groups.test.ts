@@ -89,3 +89,13 @@ test("H4: cardRunIds lists the runs of your_turn and other-chat cards once each"
   const list = [yt("a", "r1"), yt("b", "r1"), other("o", "r9"), card("p", "run_progress", { runId: "r2" })];
   assert.deepEqual(cardRunIds(list).sort(), ["r1", "r9"]);
 });
+
+test("6 Dec: a paused card goes quiet when its run went on; it stays while paused or after the run ended", () => {
+  const er = (id: string, runId: string) => card(id, "error", { code: "UNKNOWN", message: "x", runId, canRetry: true });
+  assert.equal(quietCards([er("e", "r1")], { r1: "paused" }).size, 0);
+  assert.equal(quietCards([er("e", "r1")], { r1: "failed" }).size, 0, "it says why the run stopped");
+  assert.equal(quietCards([er("e", "r1")], { r1: "waiting_human" }).get("e"), "resumed");
+  assert.equal(quietCards([er("e", "r1"), card("p", "run_progress", { runId: "r1" })], { r1: "paused" }).get("e"), "resumed");
+  assert.equal(quietLine(er("e", "r1"), "resumed"), "Paused for a moment, then went on.");
+  assert.deepEqual(cardRunIds([er("e", "r1")]), ["r1"]);
+});

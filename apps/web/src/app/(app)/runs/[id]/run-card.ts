@@ -159,6 +159,9 @@ function body(v: RunView): Pick<RunCard, "title" | "lines" | "fields" | "warn" |
     if (v.run.pauseReason) lines.unshift(plain(v.run.pauseReason));
     return { ...none, title: W.paused.title, lines, primary: c.resume ? act(B.resume, "resume") : tab, texts: [...(c.resume ? [tab] : []), ...stop] };
   }
+  if (v.run.status === "waiting_human") {
+    return { ...none, title: W.waiting.title, lines: [W.waiting.lead], primary: { words: W.waiting.button, do: { kind: "link", href: "/" } }, texts: stop };
+  }
   const training = v.run.mode === "training";
   const current = [...v.steps].reverse().find((s) => s.state === "working");
   // The live line first ("opening the chat with chinnu…"), the step count small under it.

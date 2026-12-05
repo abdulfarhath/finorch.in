@@ -843,6 +843,8 @@ export const RUN_CARD_TERMS = {
     stepsDone: (n: number, m: number | null) => (m ? `${n} of ${m} steps done` : `${n} ${n === 1 ? "step" : "steps"} done`),
   },
   paused: { title: "Paused", lead: "Nothing happens in the tab until you resume." },
+  // 6 Dec design check: a run that waits for an answer (a value) said "Working in the tab".
+  waiting: { title: "Waiting for you", lead: "Answer the question in the chat, then I go on.", button: "answer in chat" },
   yourTurn: {
     title: (site: string) => `Your turn on ${site}`,
     note: "I do not see what you type. Nothing is recorded during this step.",
