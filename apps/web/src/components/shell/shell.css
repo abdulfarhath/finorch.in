@@ -82,3 +82,6 @@ button.rail-btn:disabled { cursor: progress; opacity: 0.6; }
 /* settings, limit section: tokens this month (moved from the right panel) */
 .limit-used { display: flex; align-items: baseline; gap: var(--space-xs); margin: 0 0 var(--space-sm); }
 .limit-used .value { font-size: var(--text-md); font-weight: 600; color: var(--color-ink); }
+
+/* TASTE 6 Dec ("every page looks like the chat"): app headings use the body font, no serif display. */
+.app.shell main h1, .app.shell main h2, .app.shell main h3 { font-family: var(--font-body); font-weight: 600; letter-spacing: normal; line-height: 1.3; }

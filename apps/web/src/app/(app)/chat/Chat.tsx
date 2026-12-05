@@ -348,7 +348,7 @@ function SavedList({ saved, extensionId, onStarted }: { saved: SavedSubagentRow[
 function EmptyState({ suggestions, onPick }: { suggestions: Suggestion[]; onPick: (text: string, agentId?: string) => void }) {
   return (
     <section className="home-empty" aria-labelledby="home-empty-title">
-      <Avatar role="orchestrator" size={150} mood="idle" decorative />
+      <Avatar role="orchestrator" size={64} mood="idle" decorative />
       <h2 id="home-empty-title" className="home-empty-title">{T.emptyTitle}</h2>
       <p className="home-empty-lead">{T.lead}</p>
       {suggestions.length > 0 && (
@@ -363,7 +363,8 @@ function EmptyState({ suggestions, onPick }: { suggestions: Suggestion[]; onPick
                 {s.kind === "subagent" && <Avatar role="subagent" size={32} decorative />}
                 <span className="home-empty-card-text">
                   <span className="home-empty-card-name">{s.kind === "subagent" ? s.name : s.text}</span>
-                  <span className="readout">{s.kind === "subagent" ? T.suggestSaved(s.agentName) : T.suggestExample}</span>
+                  {/* Owner 6 Dec ("small, neat"): an example needs no label; a saved agent says whose it is, in plain small text. */}
+                  {s.kind === "subagent" && <span className="small muted">{T.suggestSaved(s.agentName)}</span>}
                 </span>
               </button>
             </li>
