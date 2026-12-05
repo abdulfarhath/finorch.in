@@ -19,7 +19,7 @@
 @media (max-width: 60rem) { .shell .side { position: static; height: auto; } }
 
 /* M4 W3: 56px icon rail (owner, 6 Dec: "everything small, neat and simple, like WhatsApp"). Right panel 280px (W4). */
-.app.shell { --side: 56px; --aside: 280px; }
+.app.shell { --side: 56px; --aside: 280px; max-width: none; } /* full-bleed: the rail sits on the window edge, like a messaging app */
 .shell .side.rail { overflow: visible; z-index: 10; /* sticky = own stacking context: keep its menu and tooltips above main */ align-items: center; gap: var(--space-xs); padding: var(--space-sm) var(--space-xs); }
 .rail-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }
 .rail-btn { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; color: var(--color-ink-2); text-decoration: none; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out); }
