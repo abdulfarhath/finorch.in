@@ -49,8 +49,8 @@
           "id": "R1",
           "title": "BLOCKER hint value check: punctuation, long values, passwords",
           "test": "hints.test.ts",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "f9fe260: all run lengths, 3 normalisations (as typed / run edges / word edges), hashes only; hintHasSecret; pageHasSecret on live snap. Open: chat/actions.ts stores the raw words as a user card before hintTraining refuses (chat lane)."
         },
         {
           "id": "R2",
@@ -63,15 +63,15 @@
           "id": "R3",
           "title": "Forget only task-only values (invert keep list)",
           "test": "order-leak.test.ts",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "69c1b9e: TASK_ONLY_WORDS replace KEPT_IDENTITY; D-values2."
         },
         {
           "id": "R4",
           "title": "User-recorded step labels/intent checked for value echo",
           "test": "training/step-saver test",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "114beac: manualLabels / manualIntent (step-saver.ts), textHash echo like settleAct."
         },
         {
           "id": "R5",
@@ -92,7 +92,7 @@
           "title": "Nits: one run name order, options stay dropped, hint keeps manual step, comment",
           "test": "tests",
           "passes": false,
-          "notes": ""
+          "notes": "Part done 69cfcba (lane/privacy): takeHint keeps a pending manual step. Other R7 nits open."
         }
       ]
     }
