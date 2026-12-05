@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addHint, cleanHint, guideWithHints, HINT_CHARS, hintHasValue, hintMayResume, isUserGate, MAX_HINTS } from "./hints";
+import { bindHash } from "@orchesh/db";
+import { addHint, cleanHint, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayResume, isUserGate, MAX_HINTS, pageHasSecret } from "./hints";
 
 test("cleanHint: one line, trimmed, control characters out", () => {
   assert.equal(cleanHint("  you didnt click\n\ton  chinnu chat \u0007 "), "you didnt click on chinnu chat");
@@ -77,4 +78,50 @@ test("hintHasValue: a value word run that is also in the order text does not blo
   assert.equal(hintHasValue("click on chinnu", isValue), true);
   assert.equal(hintHasValue("click on chinnu", isValue, ""), true);
   assert.equal(hintHasValue("click on chinnu", isValue, null), true);
+});
+
+// R1 (M1b review, 6 Dec 2026): the check runs on hashes (bindHash, like hintTraining) and must not miss a value
+// because of punctuation, quotes or length.
+test("hintHasValue R1: punctuation and quotes around a value do not hide it (real bindHash)", () => {
+  const salt = "s4lt";
+  const held = new Set(["Ravi Kumar", "chinnu", "Flat 4, MG Road"].map((v) => bindHash(salt, v)));
+  const isValue = (w: string) => held.has(bindHash(salt, w));
+  assert.equal(hintHasValue("type Ravi Kumar, then press next", isValue), true);
+  assert.equal(hintHasValue(`the name is "Ravi Kumar"`, isValue), true);
+  assert.equal(hintHasValue("the name is (ravi kumar).", isValue), true);
+  assert.equal(hintHasValue("click 'chinnu'!", isValue), true);
+  // A value with inner punctuation is found as typed, also with quotes around it.
+  assert.equal(hintHasValue(`address is "Flat 4, MG Road".`, isValue), true);
+  assert.equal(hintHasValue("click the search icon, then next", isValue), false);
+  // L1 still holds: the same value in the order text does not block.
+  assert.equal(hintHasValue(`click "chinnu".`, isValue, "message chinnu saying hi"), false);
+});
+
+test("hintHasValue R1: a value longer than 8 words (an address) is found", () => {
+  const salt = "s4lt";
+  const addr = "Flat 12 Second Floor Sri Sai Residency Near Old Bus Stand Kukatpally Hyderabad";
+  const held = new Set([bindHash(salt, addr)]);
+  const isValue = (w: string) => held.has(bindHash(salt, w));
+  assert.equal(hintHasValue(`type ${addr} in the address box`, isValue), true);
+  assert.equal(hintHasValue(`type ${addr.toUpperCase()}.`, isValue), true);
+  assert.equal(hintHasValue("type the address in the address box", isValue), false);
+});
+
+test("hintHasSecret R1: a password, PIN or OTP typed as a hint is refused", () => {
+  for (const h of [
+    "password is Tiger@123", "the password: hunter", "pwd=Tiger@123", "password:hunter2", "use pin 4321",
+    "otp is 482913", "PIN is 1234 then next", "my mpin is 9876", "login with Tiger@123", "type ab#12cd in the box",
+    "the passcode is sunflower",
+  ]) assert.equal(hintHasSecret(h), true, h);
+  for (const h of [
+    "click the pin icon", "enter the password then click login", "the password is wrong, click forgot password",
+    "otp is sent to the phone, wait", "click on chinnu just below the search box", "open services.gst.gov.in first",
+    "step 2: click next", "the pin code box is below", "click the password field",
+  ]) assert.equal(hintHasSecret(h), false, h);
+});
+
+test("pageHasSecret R1: a page with a password or secret field takes no hint; unknown page: no block", () => {
+  assert.equal(pageHasSecret({ els: [{ secret: true }, {}] }), true);
+  assert.equal(pageHasSecret({ els: [{}, { secret: false }] }), false);
+  assert.equal(pageHasSecret(undefined), false);
 });

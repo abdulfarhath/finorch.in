@@ -50,7 +50,7 @@ import {
   actionStep, actKey, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
-import { addHint, cleanHint, guideWithHints, hintHasValue, hintMayResume } from "./hints";
+import { addHint, cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintMayResume, pageHasSecret } from "./hints";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -1010,14 +1010,17 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
 /**
  * D-119 (changed 6 Dec 2026): words typed in the chat while the run waits on a stuck step (not an R4 gate) become a
  * hint. The caller ran scanPii on them. Here: the run may take a hint (hintMayResume), no word run in it is a session
- * value (bind hash, case-blind) unless that run is also in the order (runs.goal, which the explorer already sees; L1), then the hint is saved, the stuck step's tries are reset and the hand-over is closed
+ * value (bind hash, case-blind, any length, punctuation cut; R1) unless that run is also in the order (runs.goal, which
+ * the explorer already sees; L1), it holds no secret-looking token (hintHasSecret, R1) and the last snapshot of the run
+ * tab (in memory; skipped when this process has none) has no password / secret field (pageHasSecret, R1). Then the
+ * hint is saved, the stuck step's tries are reset and the hand-over is closed
  * like "continue" (closeGate: the run goes running). Returns the run after the move, or null (nothing changed).
  * The caller calls runStatusChanged after commit: the loop (onRunning) looks at the page again and asks the explorer.
  * Never logs the hint.
  */
 export async function hintTraining(tx: Tx, runId: string, words: string) {
   const hint = cleanHint(words);
-  if (!hint) return null;
+  if (!hint || hintHasSecret(hint) || pageHasSecret(lives.get(runId)?.snap)) return null;
   const [r] = await tx.select({ mode: runs.mode, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
   const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
