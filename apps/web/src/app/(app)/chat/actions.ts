@@ -27,6 +27,7 @@ import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
+import { hintHasSecret } from "@/lib/engine/hints";
 import { hintTraining, siteRuleDecided } from "@/lib/engine/training";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
@@ -138,8 +139,9 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
       // other wait (a gate, a replay run) never sends them to the AI (R2/R3: they can hold a value).
       const waits = await waitingStep(tx, chatId);
       if (waits) {
-        const pii = scanPii([raw]).length > 0;
-        await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data.)" : raw), { chatId });
+        // A password / PIN / OTP typed here (hintHasSecret) is treated like PII: not kept, not a hint, no button.
+        const pii = scanPii([raw]).length > 0 || hintHasSecret(raw);
+        await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data or a secret.)" : raw), { chatId });
         const resumed = !pii && waits.mode === zRunMode.enum.training ? await hintTraining(tx, waits.id, raw) : null;
         if (resumed) {
           // The words may have been a new order, not a hint: the button still lets the user run them as one.
