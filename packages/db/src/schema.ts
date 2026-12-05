@@ -127,6 +127,8 @@ export interface TrainingLoopState {
   manual?: {
     op: "CLICK" | "TYPE" | "SELECT" | "UPLOAD"; role: string; label: string[]; value?: string; option?: string; file?: string;
     pageSig: string; targetLeft?: boolean;
+    /** R4: a label was the text of a session value and was dropped; the saved intent names the role only. */
+    echo?: true;
   };
   /** Gate open: kind, page it opened on, the saved step id it becomes. */
   gate?: { kind: string; sig: string; stepId: string };

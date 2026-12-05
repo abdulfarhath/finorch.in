@@ -76,3 +76,19 @@ test("page text equal to a session value shows as the value name, not as a blank
   assert.equal(els[2]!.label, "Search");
   assert.ok(!JSON.stringify(out).includes("husn song"), "the value itself never reaches the AI (R2)");
 });
+
+test("R3: identity values a CA firm keeps stay; only task-only free text is wiped", () => {
+  const ask = (name: string, label = "x") => ({ name, label, source: "ai_ask" as const, filled: true });
+  const kept = [
+    "session.name", "session.applicant_name", "session.company_name", "session.business_name", "session.fathers_name",
+    "session.date_of_birth", "session.account_number", "session.username", "session.designation",
+  ].map((n) => ask(n));
+  const wiped = [
+    "session.search_query", "session.message_text", "session.contact_name", "session.recipient", "session.keyword",
+    "session.msg", "session.note", "session.comments", "session.send_to", "session.email_subject", "session.mail_body",
+    "session.chat", "session.search_term_2",
+  ].map((n) => ask(n));
+  assert.deepEqual(staleOrderNames([...kept, ...wiped]), wiped.map((r) => r.name));
+  // Whole words only: "contacted_by", "textile_unit", "notebook_id", "history" hold no task-only word.
+  assert.deepEqual(staleOrderNames(["session.contacted_by", "session.textile_unit", "session.notebook_id", "session.history"].map((n) => ask(n))), []);
+});

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Check } from "@orchesh/shared";
 import type { SnapEl, Snapshot } from "@orchesh/snapshot";
-import { clickEffect, expectPasses, labelsOf } from "./step-saver";
+import { textHash } from "@orchesh/snapshot";
+import { clickEffect, expectPasses, labelsOf, manualIntent, manualLabels } from "./step-saver";
 
 const snap = (page_sig: string, url_path: string, els: Omit<SnapEl, "id">[], text_hashes: string[] = []): Snapshot =>
   ({ page_sig, url_path, els: els.map((e, id) => ({ id, ...e })), text_hashes });
@@ -71,4 +72,35 @@ test("an unlabeled button with a stable key is saved as #<key>, not by its posit
 test("an unlabeled button with no key still gets the positional label", () => {
   const page = snap("ffff", "/form", [...FORM, { role: "button" }]);
   assert.deepEqual(labelsOf(page, page.els[2]), ["button 3"]);
+});
+
+// R4 (M1b review, 6 Dec 2026): a step the USER records while stuck must not save the text of a session value (the
+// chat row "chinnu" found by searching the typed name) in its labels or its intent.
+test("manualLabels R4: a label that is a session value is dropped; the step keeps a key or position", () => {
+  const values = new Set([textHash("chinnu")]);
+  const isValueText = (t: string) => values.has(textHash(t));
+  const chats = snap("eeee", "/", [
+    { role: "combobox", label: "Search", state: "filled" },
+    { role: "heading", label: "chinnu" },
+    { role: "button", label: "chinnu" },
+    { role: "button", label: "Ravi", key: "row-ravi" },
+  ]);
+  const row = chats.els[2]!;
+  const r = manualLabels(chats, row, ["chinnu"], isValueText);
+  assert.equal(r.echo, true);
+  assert.ok(!r.labels.some((l) => l.toLowerCase().includes("chinnu")), JSON.stringify(r.labels));
+  assert.deepEqual(r.labels, ["button 1"]);
+  // A label with a trailing "*" or ":" is the same value.
+  assert.equal(manualLabels(chats, row, ["chinnu:"], isValueText).echo, true);
+  // A label that is not a value is kept as before.
+  const plain = manualLabels(chats, chats.els[3]!, ["Ravi"], isValueText);
+  assert.deepEqual(plain, { labels: ["Ravi"], echo: false });
+  assert.deepEqual(plain.labels, labelsOf(chats, chats.els[3]!, ["Ravi"]));
+});
+
+test("manualIntent R4: an echoed label gives a neutral intent; else the old rule", () => {
+  assert.equal(manualIntent({ op: "CLICK", role: "button", label: ["button 1"], echo: true }, "open the chat"), "click the button that shows a session value");
+  assert.equal(manualIntent({ op: "CLICK", role: "button", label: ["New Registration"] }, "x"), "click New Registration");
+  assert.equal(manualIntent({ op: "CLICK", role: "button", label: ["button 3"] }, "open the chat"), "open the chat");
+  assert.equal(manualIntent({ op: "TYPE", role: "textbox", label: ["button 3"] }), "type");
 });

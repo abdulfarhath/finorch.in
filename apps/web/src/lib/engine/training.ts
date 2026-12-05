@@ -47,10 +47,11 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
 import {
-  actionStep, actKey, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
+  actionStep, actKey, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
+  manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
-import { addHint, cleanHint, guideWithHints, hintHasValue, hintMayResume } from "./hints";
+import { cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintMayResume, pageHasSecret, takeHint } from "./hints";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -943,7 +944,10 @@ async function onManualStep(l: Live, step: ManualStep) {
   const recorded = zSnapshot.safeParse(step.snapshot);
   const on = recorded.success ? recorded.data : undefined;
   const el = on?.els.find((e) => e.id === step.target_id) ?? { id: step.target_id, role: "button" as const };
-  const labels = labelsOf(on, el, step.target.label);
+  // R4: a label that is the text of a session value (the chat row "chinnu" the user clicked) is never saved, as in
+  // settleAct; the intent then names the role only (manualIntent).
+  const held = await db(l, (t) => sessionValueHashes(t, l.sessionId));
+  const { labels, echo } = manualLabels(on, el, step.target.label, (s) => held.has(textHash(s)));
   let value: string | undefined;
   let file: string | undefined;
   const ask: { name: string; label: string }[] = [];
@@ -965,7 +969,7 @@ async function onManualStep(l: Live, step: ManualStep) {
     for (const a of ask) if (a.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: a.name, label: a.label });
     await updateTraining(t, l.runId, (tr) => {
       tr.manual = {
-        op: step.op, role: step.target.role || el.role, label: labels, pageSig: step.page_sig,
+        op: step.op, role: step.target.role || el.role, label: labels, pageSig: step.page_sig, ...(echo ? { echo: true as const } : {}),
         ...(value ? { value } : {}), ...(step.option !== undefined ? { option: step.option } : {}), ...(file ? { file } : {}),
       };
     });
@@ -985,8 +989,8 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
       const m = tr.manual;
       if (!m) return;
       const step = actionStep({
-        id: stepIdOf(tr.nextNo), // What the user did ("click New Registration"), not the AI's stuck reason, which often describes a failure.
-        intent: m.label[0] && !/^[a-z]+ \d+$/.test(m.label[0]) ? `${m.op.toLowerCase()} ${m.label[0]}`.slice(0, 120) : (tr.stuck?.intent ?? m.op.toLowerCase()), page: m.pageSig, role: m.role,
+        id: stepIdOf(tr.nextNo), // What the user did ("click New Registration"); never a session value (R4).
+        intent: manualIntent(m, tr.stuck?.intent), page: m.pageSig, role: m.role,
         labels: m.label.length ? m.label : [`${m.role} 1`], op: m.op, value: m.value, option: m.option, file: m.file,
         // No `after` (the tab left the allowed sites right after the step): saved without an expect.
         expect: !after ? {} : m.op === "CLICK" ? (after.page_sig !== m.pageSig ? { next_page: after.page_sig } : {}) : expectOf(m.op, m.pageSig, after, undefined),
@@ -1010,14 +1014,17 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
 /**
  * D-119 (changed 6 Dec 2026): words typed in the chat while the run waits on a stuck step (not an R4 gate) become a
  * hint. The caller ran scanPii on them. Here: the run may take a hint (hintMayResume), no word run in it is a session
- * value (bind hash, case-blind) unless that run is also in the order (runs.goal, which the explorer already sees; L1), then the hint is saved, the stuck step's tries are reset and the hand-over is closed
+ * value (bind hash, case-blind, any length, punctuation cut; R1) unless that run is also in the order (runs.goal, which
+ * the explorer already sees; L1), it holds no secret-looking token (hintHasSecret, R1) and the last snapshot of the run
+ * tab (in memory; skipped when this process has none) has no password / secret field (pageHasSecret, R1). Then the
+ * hint is saved, the stuck step's tries are reset and the hand-over is closed
  * like "continue" (closeGate: the run goes running). Returns the run after the move, or null (nothing changed).
  * The caller calls runStatusChanged after commit: the loop (onRunning) looks at the page again and asks the explorer.
  * Never logs the hint.
  */
 export async function hintTraining(tx: Tx, runId: string, words: string) {
   const hint = cleanHint(words);
-  if (!hint) return null;
+  if (!hint || hintHasSecret(hint) || pageHasSecret(lives.get(runId)?.snap)) return null;
   const [r] = await tx.select({ mode: runs.mode, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
   const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
@@ -1026,21 +1033,8 @@ export async function hintTraining(tx: Tx, runId: string, words: string) {
   const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
     .where(eq(sessionValues.sessionId, r.sessionId))).map((v) => v.h));
   if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return null;
-  const ok = await updateTraining(tx, runId, (tr) => {
-    if (tr.phase !== "stuck") return false; // re-checked under the run lock
-    const intent = tr.stuck?.intent ?? "the step";
-    tr.hints = addHint(tr.hints, hint);
-    tr.phase = "explore";
-    tr.stuck = undefined;
-    tr.manual = undefined;
-    tr.tries = 0;
-    tr.idle = undefined;
-    tr.recent = [];
-    tr.repeatWarnedAt = undefined;
-    // Starts with the quoted intent (lastIntent reads it back if the AI is stuck again).
-    tr.lastError = `"${intent.slice(0, 80)}": you could not do this. The user gave a hint for it (see "Hints from the user" in the guide). Try this step again with the hint.`;
-    return true;
-  });
+  // Re-checked under the run lock (takeHint: only on a stuck step; a pending user-recorded step is kept, R7).
+  const ok = await updateTraining(tx, runId, (tr) => takeHint(tr, hint));
   return ok ? closeGate(tx, runId) : null;
 }
 
