@@ -40,31 +40,31 @@ const isFilled = (h: string) => h !== ASKED_HASH;
 export const FROM_ORDER = " (from your order)";
 
 /**
- * L2: personal identity a user expects the session to keep, though the name has no validator. A value name keeps its
- * value when one of these is a whole-word part of it (`session.signatory_full_name`, `session.address_city`).
- * Kept short on purpose: anything else free (a search term, a contact, a message) is for one task only.
+ * R3 (6 Dec 2026, replaces the L2 keep-list): words of a value name that mark free text for ONE task (a search term,
+ * a chat contact, a message). A value name is task-only when one of these is a whole word of it (`session.search_query`,
+ * `session.message_text`, `session.contact_name`, `session.send_to`). Everything else is kept: Orchesh serves CA firms,
+ * and names, company names, dates of birth, account numbers, user names and designations must not be asked again
+ * on every order.
  */
-export const KEPT_IDENTITY = [
-  "full_name", "first_name", "last_name", "legal_name", "trade_name", "father_name",
-  "address", "city", "state", "gender", "aadhaar", "bank_account",
+export const TASK_ONLY_WORDS = [
+  "search", "query", "keyword", "keywords", "term", "terms", "message", "messages", "msg", "text", "texts", "note",
+  "notes", "comment", "comments", "contact", "contacts", "recipient", "recipients", "to", "subject", "body", "chat",
+  "chats", "reply",
 ] as const;
-const isKeptIdentity = (name: string) => {
-  const words = name.replace(/^session\./, "").split("_");
-  while (words.length > 1 && /^[0-9]+$/.test(words.at(-1)!)) words.pop(); // session.full_name_2 = a second full name
-  const base = `_${words.join("_")}_`;
-  return KEPT_IDENTITY.some((k) => base.includes(`_${k}_`));
-};
+const TASK_ONLY = new Set<string>(TASK_ONLY_WORDS);
+const isTaskOnly = (name: string) => name.replace(/^session\./, "").split("_").some((w) => TASK_ONLY.has(w));
 
 /**
  * Names of values a new order must not reuse, that still hold a value:
  * - a value an earlier order gave (source ai_ask, label ends with FROM_ORDER);
- * - L2: free text the user typed on the AI's ASK (source ai_ask, no validator for the name, not KEPT_IDENTITY),
- *   e.g. "chinnu" for session.search_query.
- * Values with a validator (PAN, GSTIN, email, phone, IFSC, ...), source `you` and source `upload` stay.
+ * - L2 / R3: task-only free text the user typed on the AI's ASK (source ai_ask, no validator for the name, a
+ *   TASK_ONLY_WORDS word in the name), e.g. "chinnu" for session.search_query.
+ * Every other ASK answer stays (session.name, session.company_name, session.date_of_birth, ...), as do values with a
+ * validator (PAN, GSTIN, email, phone, IFSC, ...), source `you` and source `upload`.
  */
 export function staleOrderNames(rows: { name: string; label: string; source: SessionValueSource; filled: boolean }[]): string[] {
   return rows.filter((r) => r.filled && r.source === "ai_ask"
-    && (r.label.endsWith(FROM_ORDER) || (!validatorOfName(r.name) && !isKeptIdentity(r.name)))).map((r) => r.name);
+    && (r.label.endsWith(FROM_ORDER) || (!validatorOfName(r.name) && isTaskOnly(r.name)))).map((r) => r.name);
 }
 
 /**
@@ -82,10 +82,11 @@ export function askAnswerSource(old: { source: SessionValueSource; label: string
  * (empty): the old text is overwritten in the vault, the name and label stay. The new order then fills it again, or
  * the run asks. Before this, "play husn song on youtube" left session.search_query filled, and a later WhatsApp order
  * typed "husn song" in the chat search.
- * L2 (6 Dec 2026): the same for free text the user typed on the AI's ASK in an earlier run (a search term, a contact,
- * a message: no validator, not KEPT_IDENTITY). The user typed "chinnu" for "Search"; the next order "message ravi on
- * whatsapp" must not type it again. Values with a validator, KEPT_IDENTITY names, values typed outside an ASK (source
- * `you`) and file values are kept (CARRY_OVER §3). See staleOrderNames.
+ * L2 / R3 (6 Dec 2026): the same for task-only free text the user typed on the AI's ASK in an earlier run (a search
+ * term, a contact, a message: no validator, a TASK_ONLY_WORDS word in the name). The user typed "chinnu" for "Search";
+ * the next order "message ravi on whatsapp" must not type it again. Every other ASK answer (names, company name, date
+ * of birth, account number, ...), values with a validator, values typed outside an ASK (source `you`) and file values
+ * are kept (CARRY_OVER §3). See staleOrderNames.
  */
 export async function forgetOrderValues(tx: Tx, sessionId: string): Promise<string[]> {
   const names = staleOrderNames(await sessionValueRows(tx, sessionId));
