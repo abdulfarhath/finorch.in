@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bindHash, type TrainingLoopState } from "@orchesh/db";
-import { addHint, cleanHint, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayNote, hintMayResume, isUserGate, MAX_HINTS, pageHasSecret, ruleAskDue, takeHint } from "./hints";
+import {
+  addHint, cleanHint, GUIDANCE_HEADING, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayResume, hintOkOnSecretPage, isUserGate, keepHint,
+  MAX_HINTS, pageHasSecret, ruleAskDue, steerState, steerWay, steerWords, takeHint,
+} from "./hints";
 
 test("cleanHint: one line, trimmed, control characters out", () => {
   assert.equal(cleanHint("  you didnt click\n\ton  chinnu chat \u0007 "), "you didnt click on chinnu chat");
@@ -28,8 +31,8 @@ test("addHint: newest last, at most MAX_HINTS, a repeat moves to the end", () =>
 test("guideWithHints: no hints keeps the guide; hints go first", () => {
   assert.equal(guideWithHints("the guide", undefined), "the guide");
   assert.equal(guideWithHints(undefined, []), undefined);
-  assert.equal(guideWithHints(undefined, ["click chat"]), "Hints from the user (newest last):\n- click chat");
-  assert.equal(guideWithHints("the guide", ["x"]), "Hints from the user (newest last):\n- x\n\nthe guide");
+  assert.equal(guideWithHints(undefined, ["click chat"]), `${GUIDANCE_HEADING}\n- click chat`);
+  assert.equal(guideWithHints("the guide", ["x"]), `${GUIDANCE_HEADING}\n- x\n\nthe guide`);
 });
 
 test("isUserGate: every R4 gate kind is the user's; hand-over kinds and none are not", () => {
@@ -153,13 +156,82 @@ test("takeHint R7: the hint resumes the stuck step and keeps a pending manual st
   assert.equal(notStuck.hints, undefined);
 });
 
-// M3 C1: a chat message while a training run works (not only on a stuck step) is a turn of it: kept as a hint for the
-// next explorer call. Never on an R4 gate, a field review, a finishing run or a replay run.
-test("C1 hintMayNote: a working training run notes the user's turn; gates, review, finishing and replay do not", () => {
-  for (const phase of ["explore", "rule", "away", "ask"] as const) assert.equal(hintMayNote({ mode: "training", phase, openGate: null }), true, phase);
-  assert.equal(hintMayNote({ mode: "training", phase: "explore", openGate: "OTP" }), false);
-  for (const phase of ["gate", "review", "finishing", "done", "stuck", undefined] as const) assert.equal(hintMayNote({ mode: "training", phase, openGate: null }), false, String(phase));
-  assert.equal(hintMayNote({ mode: "replay", phase: "explore", openGate: null }), false);
+// M10 I3: guidance is taken in every live state. Stuck (no R4 gate): it resumes the step. Running, waiting at a gate,
+// a field review, a value ask, a site rule, an outside page, or paused: it is kept for the rest of the run. Ended,
+// finishing and replay runs: not live.
+test("I3 steerWay: resume on a stuck step, keep in every other live state, no when not live", () => {
+  const at = (phase: string | undefined, status = "running", openGate: string | null = null, mode = "training") => steerWay({ mode, status, phase, openGate });
+  assert.equal(at("stuck", "waiting_human"), "resume");
+  assert.equal(at("stuck", "waiting_human", "BLOCKED"), "resume");
+  assert.equal(at("stuck", "waiting_human", "OTP"), "keep", "an R4 gate is never resumed by words");
+  for (const phase of ["explore", "ask", "rule", "away"]) assert.equal(at(phase), "keep", phase);
+  assert.equal(at("explore", "queued"), "keep");
+  assert.equal(at("gate", "waiting_human", "LOGIN"), "keep", "at a login gate: kept for after it");
+  assert.equal(at("review", "ready_to_submit"), "keep", "field review: kept");
+  assert.equal(at("ask", "waiting_human"), "keep", "waiting for a value: kept");
+  assert.equal(at("explore", "paused"), "keep", "paused: kept, used on resume");
+  assert.equal(at("stuck", "paused"), "keep", "paused: never resumed by words");
+  for (const phase of ["finishing", "done", undefined]) assert.equal(at(phase), "no", String(phase));
+  for (const status of ["done", "failed", "stopped"]) assert.equal(at("explore", status), "no", status);
+  assert.equal(at("explore", "running", null, "replay"), "no");
+  assert.equal(at("stuck", "waiting_human", null, "prepare"), "no");
+});
+
+test("I3 steerState and steerWords: what the caller tells the user", () => {
+  assert.equal(steerState("running"), "running");
+  assert.equal(steerState("queued"), "running");
+  assert.equal(steerState("waiting_human"), "waiting");
+  assert.equal(steerState("ready_to_submit"), "waiting");
+  assert.equal(steerState("paused"), "paused");
+  assert.match(steerWords("running"), /next step/);
+  assert.match(steerWords("waiting"), /after your step/);
+  assert.match(steerWords("paused"), /resume/);
+});
+
+test("I3 keepHint: kept for the next explorer call, newest last, a fresh try budget while it explores", () => {
+  const tr: TrainingLoopState = { steps: [], domains: [], phase: "explore", tries: 2, acts: 7, nextNo: 3, idle: { n: 3, sig: "p", saved: 2 }, hints: ["old"] };
+  keepHint(tr, "open the chat below the search bar");
+  assert.deepEqual(tr.hints, ["old", "open the chat below the search bar"]);
+  assert.equal(tr.tries, 0);
+  assert.equal(tr.idle, undefined);
+  assert.equal(tr.ruleAsk, "open the chat below the search bar", "offered as a rule once a later step works");
+  assert.equal(tr.ruleAskFrom, 7, "only an act sent after the hint counts");
+  // At a gate: the hint is kept; the gate's state is not touched.
+  const g: TrainingLoopState = { steps: [], domains: [], phase: "gate", tries: 1, acts: 4, nextNo: 2, gate: { kind: "LOGIN", sig: "s", stepId: "s02" } };
+  keepHint(g, "after login open the inbox");
+  assert.equal(g.phase, "gate");
+  assert.equal(g.tries, 1);
+  assert.deepEqual(g.gate, { kind: "LOGIN", sig: "s", stepId: "s02" });
+  assert.deepEqual(g.hints, ["after login open the inbox"]);
+});
+
+test("I3 guideWithHints: the newest line is the user's latest instruction and outranks the plan", () => {
+  const g = guideWithHints(undefined, ["a", "b"])!;
+  assert.match(GUIDANCE_HEADING, /latest instruction/);
+  assert.match(GUIDANCE_HEADING, /outranks your own plan/);
+  assert.ok(g.endsWith("- a\n- b"));
+});
+
+test("I3 hintOkOnSecretPage: on a page with a password field, a one- or two-word message is not taken (it may be the password)", () => {
+  assert.equal(hintOkOnSecretPage("hunter22"), false);
+  assert.equal(hintOkOnSecretPage("Tiger 123"), false);
+  assert.equal(hintOkOnSecretPage("use the second account"), true);
+});
+
+test("I6 ruleAskDue: not for an act sent before the hint; each hint asked at most once per run (a forgotten one never again)", () => {
+  const tr: TrainingLoopState = { steps: [], domains: [], phase: "explore", tries: 0, acts: 3, nextNo: 2 };
+  keepHint(tr, "search the name first");
+  assert.equal(ruleAskDue(tr, 3), undefined, "act a3 was in flight before the hint");
+  assert.equal(tr.ruleAsk, "search the name first", "still waiting for a step after the hint");
+  assert.equal(ruleAskDue(tr, 4), "search the name first");
+  assert.equal(ruleAskDue(tr, 5), undefined);
+  // The user said [forget]; the same hint again in this run is kept but not asked about again.
+  keepHint(tr, "search the name first");
+  assert.equal(ruleAskDue(tr, 6), undefined);
+  assert.equal(tr.ruleAsk, undefined);
+  // A new hint is asked about.
+  keepHint(tr, "open the top result");
+  assert.equal(ruleAskDue(tr, 9), "open the top result");
 });
 
 // M8 F5: "Keep this as a rule?" is asked only after the hint led to a step that worked, not when the hint is taken.

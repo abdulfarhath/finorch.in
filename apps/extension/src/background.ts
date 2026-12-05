@@ -11,6 +11,7 @@ import {
   type RunMode,
   type ServerFrame,
   type TraceEvent,
+  mayAutoContinue,
   zDoExtra,
   zEvidenceKind,
   zHandoverKind,
@@ -50,6 +51,7 @@ import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
 import { scanGates } from "./page/gates.ts";
+import { type AutoWatch, autoContinueStep } from "./auto-continue.ts";
 import { ensureConnected, send, sendDurable, setFrameHandler, setOpenHandler, startRun, stop } from "./socket.ts";
 
 /** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
@@ -148,12 +150,69 @@ async function wake(): Promise<void> {
 
 /** Forget the active run locally (stop, run over). */
 async function endRunLocal(): Promise<void> {
+  stopAutoWatch();
   gateOpen = false;
   resetEvidence();
   stop();
   await chrome.storage.session.remove(["runId", "conn", STUCK_STEP_KEY]);
   await clearRunView();
   await clearGate();
+}
+
+/**
+ * The gate is done: the user pressed "i did it, continue" (`auto` false), or M10 I5 the auto-continue watch saw a
+ * LOGIN / OTP / CAPTCHA gate finished on the page (`auto` true, the same frame with `auto: true`).
+ */
+async function continueGate(runId: string, auto: boolean): Promise<void> {
+  stopAutoWatch();
+  if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep }; // FX7.4 receipt: the next gate-free new page is the result page
+  finalOpen = false;
+  gateOpen = false;
+  await clearGate();
+  await updateRunView(runId, (v) => ({ ...v, phase: v.phase === "paused" ? "running" : v.phase }));
+  await sendDurable(runId, auto ? { t: "continue", auto: true } : { t: "continue" });
+  void queued(() => sendFresh(runId)); // FX7.1: a fresh snapshot of the next page (the gate is over)
+}
+
+// ── M10 I5: auto-continue at a LOGIN / OTP / CAPTCHA gate (D-hands2) ──────────────────────────────────────────
+// While such a gate is open, look at the run tab every AUTO_LOOK_MS with a LOCAL snapshot (never sent: no snapshot
+// leaves during a gate; value-blind anyway). auto-continue.ts decides; on "fire" the run goes on exactly like the
+// user's button. The button stays as the fallback. Paused gate, other kinds, another run: no watch.
+// shortcut: the watch lives in worker memory; a worker restart drops it until the gate is announced again (reconnect) — upgrade: keep it in storage.session and resume it on wake
+const AUTO_LOOK_MS = 750;
+const AUTO_MAX_MS = 15 * 60_000;
+const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
+let autoWatch: { runId: string; timer: ReturnType<typeof setTimeout> } | undefined;
+
+function stopAutoWatch(): void {
+  if (autoWatch) clearTimeout(autoWatch.timer);
+  autoWatch = undefined;
+}
+
+function startAutoWatch(runId: string, kind: HandoverKind): void {
+  stopAutoWatch();
+  if (!mayAutoContinue(kind)) return;
+  const until = Date.now() + AUTO_MAX_MS;
+  let w: AutoWatch = { kind };
+  const tick = async (): Promise<void> => {
+    if (autoWatch?.runId !== runId) return;
+    const g = await getGate();
+    if ((await getSession()).runId !== runId || !g || g.kind !== kind || Date.now() > until) return stopAutoWatch();
+    if (!g.paused) {
+      const tabId = await findRunTab();
+      const snap = tabId === undefined ? null : await snapshotTab(tabId, null).catch(() => null);
+      const look = snap && {
+        path: snap.snapshot.url_path, sig: snap.snapshot.page_sig,
+        kinds: scanGates(snap.snapshot).gates.map((x) => x.kind),
+        controls: snap.snapshot.els.filter((e) => ACTIONABLE.has(e.role)).length,
+      };
+      const r = autoContinueStep(w, look, Date.now());
+      w = r.w;
+      if (r.fire && autoWatch?.runId === runId) return queued(() => continueGate(runId, true));
+    }
+    if (autoWatch?.runId === runId) autoWatch.timer = setTimeout(() => void tick(), AUTO_LOOK_MS);
+  };
+  autoWatch = { runId, timer: setTimeout(() => void tick(), AUTO_LOOK_MS) };
 }
 
 /** Exchange a one-time code for a device token: the side panel's typed code and the app's automatic `pair` (D-96). */
@@ -181,13 +240,7 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   const runId = s.runId;
   if (msg.t === "continue") {
     if (!runId) return { ok: true };
-    if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep }; // FX7.4 receipt: the next gate-free new page is the result page
-    finalOpen = false;
-    gateOpen = false;
-    await clearGate();
-    await updateRunView(runId, (v) => ({ ...v, phase: v.phase === "paused" ? "running" : v.phase }));
-    await sendDurable(runId, { t: "continue" });
-    void queued(() => sendFresh(runId)); // FX7.1: a fresh snapshot of the next page (the gate is over)
+    await continueGate(runId, false);
     return { ok: true };
   }
   if (msg.t === "pause") {
@@ -953,6 +1006,7 @@ async function openGate(runId: string, kinds: HandoverKind[], stepId: string | u
   gateOpen = true;
   if (announce) send({ t: "gate", gate: kind });
   await onGate(kind, p ? handOver(kind, p.snapshot, p.scan) : undefined);
+  startAutoWatch(runId, kind); // M10 I5: LOGIN / OTP / CAPTCHA only; a no-op for other kinds
 }
 
 // ── Evidence (FX7.4, DECISIONS F-18): exactly two captures per run, uploaded and dropped ─────────────────────
@@ -1137,6 +1191,7 @@ setFrameHandler((msg, raw) => {
         await updateRunView(run_id, (r) => ({ ...r, phase: "running", stuck: undefined }));
       }
       if (!gateOpen && (await getGate()) === undefined) return;
+      stopAutoWatch();
       if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep };
       finalOpen = false;
       gateOpen = false;
@@ -1163,7 +1218,11 @@ setFrameHandler((msg, raw) => {
 
 // Every (re)open: an open gate is announced again so the server and the panel agree (the server may have restarted).
 setOpenHandler((runId) => {
-  void getGate().then((g) => (g ? send({ t: "gate", gate: g.kind }) : undefined));
+  void getGate().then((g) => {
+    if (!g) return;
+    send({ t: "gate", gate: g.kind });
+    if (autoWatch?.runId !== runId) startAutoWatch(runId, g.kind); // M10 I5: the watch is lost on a worker restart
+  });
   void getRunView().then((v) => {
     if (v?.runId === runId && v.phase === "stuck" && !v.stuck?.seen) void startStuckRecorder(runId);
   });

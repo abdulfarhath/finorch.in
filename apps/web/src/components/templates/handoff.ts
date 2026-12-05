@@ -71,6 +71,17 @@ export function handoffChatLine(site: string | null | undefined, button: string)
   return `Do it in the ${name} tab, then press “${button}” here.`;
 }
 
+/**
+ * M10 I5: the chat line when the extension saw a LOGIN / OTP / CAPTCHA gate finished on the page and the run went on
+ * by itself (the gate's button stays as a fallback while it waits). Other kinds never go on by themselves.
+ */
+export function autoGoOnWords(kind: string): string {
+  if (kind === "LOGIN") return "I see you're signed in. Going on.";
+  if (kind === "OTP") return "I see the code went through. Going on.";
+  if (kind === "CAPTCHA") return "I see the captcha is done. Going on.";
+  return "Going on.";
+}
+
 const WORKING_MAX = 60;
 /** A session value name, with or without the explorer's [ ] tag. Dropped: the line names no value and no value name. */
 const SESSION_TAG = /\[?\b(session|file)\.[a-z0-9_]+\]?/gi;

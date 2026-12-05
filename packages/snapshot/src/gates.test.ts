@@ -1,0 +1,51 @@
+// M10 I5 (a): fill-first on a login page. The AI may type the user name (a session value, never the password) before
+// the LOGIN gate opens; once nothing fillable is left, the gate opens as before (R4: the password is the user's).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { SnapEl, Snapshot } from "./core.ts";
+import { scanGates } from "./gates.ts";
+
+const page = (els: Omit<SnapEl, "id">[]): Snapshot => ({ page_sig: "p", url_path: "/login", text_hashes: [], els: els.map((e, id) => ({ ...e, id })) });
+const user = (state: "empty" | "filled"): Omit<SnapEl, "id"> => ({ role: "textbox", label: "User name", state });
+const pass: Omit<SnapEl, "id"> = { role: "textbox", label: "Password", secret: true };
+const login: Omit<SnapEl, "id"> = { role: "button", label: "Login" };
+
+test("I5 login page with an empty user name: fill first, the user name box is not a gate control", () => {
+  const s = page([user("empty"), pass, login]);
+  const scan = scanGates(s);
+  assert.deepEqual(scan.gates.map((g) => g.kind), ["LOGIN"]);
+  assert.equal(scan.fillFirst, true);
+  assert.equal(scan.controls.has(0), false, "code may type the user name");
+  assert.equal(scan.controls.get(1), "LOGIN", "the password stays the user's");
+  assert.equal(scan.controls.get(2), "LOGIN", "the Login button stays the user's");
+});
+
+test("I5 login page with the user name filled: the gate opens (no fill-first)", () => {
+  const scan = scanGates(page([user("filled"), pass, login]));
+  assert.equal(scan.fillFirst, false);
+  assert.equal(scan.controls.get(0), "LOGIN");
+});
+
+test("I5 login with captcha (GST style): empty user name -> fill first; captcha box stays a control", () => {
+  const s = page([user("empty"), pass, { role: "textbox", label: "Type the characters shown in the image", state: "empty" }, login]);
+  const scan = scanGates(s);
+  assert.equal(scan.fillFirst, true);
+  assert.equal(scan.controls.has(0), false);
+  assert.equal(scan.controls.get(2), "CAPTCHA");
+});
+
+test("I5 a password-only page, or a login page with only a checkbox left, opens the gate at once", () => {
+  assert.equal(scanGates(page([pass, login])).fillFirst, false);
+  assert.equal(scanGates(page([pass, { role: "checkbox", label: "Remember me", state: "empty" }, login])).fillFirst, false);
+});
+
+test("I5 an OTP page is never fill-first, even with an empty ordinary box", () => {
+  const scan = scanGates(page([{ role: "textbox", label: "Enter OTP", state: "empty" }, { role: "textbox", label: "Nickname", state: "empty" }, { role: "button", label: "Verify" }]));
+  assert.deepEqual(scan.gates.map((g) => g.kind), ["OTP"]);
+  assert.equal(scan.fillFirst, false);
+});
+
+test("captcha-only page with ordinary fields stays fill-first (unchanged)", () => {
+  const scan = scanGates(page([{ role: "textbox", label: "PAN", state: "empty" }, { role: "textbox", label: "Enter captcha", state: "empty" }]));
+  assert.equal(scan.fillFirst, true);
+});

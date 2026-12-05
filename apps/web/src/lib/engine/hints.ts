@@ -1,6 +1,6 @@
 /**
- * D-119 (changed 6 Dec 2026): a hint typed in the chat while a training run waits for the user's step (stuck, not a
- * gate). Pure parts only: clean and cap the words, the R4 decision, the explorer guide text. The server parts (PII
+ * D-119 (changed 6 Dec 2026; M10 I3: every live state, D-hands1): a hint typed in the chat while a training run is
+ * live. A stuck step resumes with it; any other live state keeps it for the rest of the run. Pure parts only: clean and cap the words, the R4 decision, the explorer guide text. The server parts (PII
  * scan, session value check, the state change) are in chat/actions.ts and engine/training.ts (turnTraining).
  *
  * PRIVACY (R2, R3): a hint is the user's own words after scanPii and after a check that no word run in it equals a
@@ -27,10 +27,17 @@ export function addHint(hints: readonly string[] | undefined, hint: string): str
   return [...(hints ?? []).filter((h) => h !== hint), hint].slice(-MAX_HINTS);
 }
 
+/**
+ * M10 I3: the heading of the user's guidance in the explorer guide. The newest line is the user's latest instruction
+ * and outranks the explorer's own plan (the explorer prompt says so too).
+ */
+export const GUIDANCE_HEADING =
+  "The user's guidance for this run (newest last). The LAST line is the user's latest instruction: it outranks your own plan and the earlier lines; follow it from this step on:";
+
 /** Explorer `guide` var: the hints first (so the guide's 4000-char cut never drops them), then the guide. */
 export function guideWithHints(guide: string | undefined, hints: readonly string[] | undefined): string | undefined {
   if (!hints?.length) return guide;
-  const block = `Hints from the user (newest last):\n${hints.map((h) => `- ${h}`).join("\n")}`;
+  const block = `${GUIDANCE_HEADING}\n${hints.map((h) => `- ${h}`).join("\n")}`;
   return guide ? `${block}\n\n${guide}` : block;
 }
 
@@ -45,14 +52,56 @@ export function hintMayResume(r: { mode: string; phase: string | undefined; open
   return r.mode === "training" && r.phase === "stuck" && !isUserGate(r.openGate);
 }
 
+/** Run statuses in which the user may still steer the run. */
+const LIVE_STATUSES = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit"]);
+/** Training phases with an explorer call still to come. */
+const STEER_PHASES = new Set(["explore", "ask", "stuck", "gate", "rule", "away", "review"]);
+
 /**
- * M3 C1: may chat words be NOTED as a hint on a training run that is working (no hand-over to resume)? The next
- * explorer call sees them in the guide. Only phases where the AI acts or waits for the site / a value; never on an R4
- * gate, a field review, a finishing run, or a replay run. A stuck step uses hintMayResume (the hint also resumes it).
+ * M10 I3 (D-hands1, replaces M3 C1 `hintMayNote`): what chat guidance does to a run, in every live state.
+ * "resume": a stuck step with no R4 gate takes it as a hint and goes on (as before). "keep": every other live state of
+ * a training run (working, waiting at a gate or a field review, waiting for a value or a site rule, on an outside page,
+ * paused): the words are kept for the rest of the run and the next explorer call uses them. An R4 gate is never ended
+ * by words. "no": the run ended, is finishing, or is a replay / prepare run (no explorer to tell).
  */
-export function hintMayNote(r: { mode: string; phase: string | undefined; openGate: string | null }): boolean {
-  return r.mode === "training" && ["explore", "rule", "away", "ask"].includes(r.phase ?? "") && !isUserGate(r.openGate);
+export type SteerWay = "resume" | "keep" | "no";
+export function steerWay(r: { mode: string; status: string; phase: string | undefined; openGate: string | null }): SteerWay {
+  if (r.mode !== "training" || !LIVE_STATUSES.has(r.status) || !STEER_PHASES.has(r.phase ?? "")) return "no";
+  return r.status !== "paused" && hintMayResume(r) ? "resume" : "keep";
 }
+
+/** Where a kept hint waits: the run works now, waits for the user, or is paused. */
+export type SteerState = "running" | "waiting" | "paused";
+export const steerState = (status: string): SteerState =>
+  status === "paused" ? "paused" : status === "running" || status === "queued" ? "running" : "waiting";
+
+/** The chat reply when guidance was kept (the brain lane may answer in its own words instead). */
+export function steerWords(state: SteerState): string {
+  if (state === "paused") return "Got it. I will use this when you resume.";
+  if (state === "waiting") return "Got it. I will use this after your step.";
+  return "Got it. I will use this from the next step.";
+}
+
+/**
+ * M10 I3: the state change of guidance that is kept (not a stuck step). The hint is added (newest last); it is offered
+ * as a rule once a step sent AFTER it works (`ruleAskFrom` = acts sent so far, I6). While the run explores, the try
+ * and idle counters start again (new guidance = a fresh budget). Gates, reviews and asks are not touched.
+ */
+export function keepHint(tr: TrainingLoopState, hint: string): void {
+  tr.hints = addHint(tr.hints, hint);
+  tr.ruleAsk = hint;
+  tr.ruleAskFrom = tr.acts;
+  if (tr.phase === "explore") {
+    tr.tries = 0;
+    tr.idle = undefined;
+  }
+}
+
+/**
+ * M10 I3: on a page with a password / secret field (a login gate) a message of one or two words is not taken: it may
+ * be the password typed into the chat by mistake. A sentence of guidance is (after hintHasSecret / hintHasValue).
+ */
+export const hintOkOnSecretPage = (hint: string): boolean => hint.split(/\s+/).filter(Boolean).length >= 3;
 
 /** One word or run with punctuation cut at each edge ("Kumar," -> "Kumar", `"Flat 4, MG Road".` -> "Flat 4, MG Road"). */
 const cutEdges = (s: string) => s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
@@ -149,22 +198,34 @@ export function takeHint(tr: TrainingLoopState, hint: string): boolean {
   const intent = tr.stuck?.intent ?? "the step";
   tr.hints = addHint(tr.hints, hint);
   tr.ruleAsk = hint; // M8 F5: offered as a rule only when the next step works (ruleAskDue)
+  tr.ruleAskFrom = tr.acts;
   tr.phase = "explore";
   if (!tr.manual) tr.stuck = undefined;
   tr.tries = 0;
   tr.idle = undefined;
   tr.recent = [];
   tr.repeatWarnedAt = undefined;
-  tr.lastError = `"${intent.slice(0, 80)}": you could not do this. The user gave a hint for it (see "Hints from the user" in the guide). Try this step again with the hint.`;
+  tr.lastError = `"${intent.slice(0, 80)}": you could not do this. The user gave a hint for it (the last line of "The user's guidance" in the guide). Try this step again with the hint.`;
   return true;
 }
+
+/** Hints already offered as a rule in this run (I6: kept, forgotten or unanswered, never asked again). */
+const MAX_ASKED = 20;
 
 /**
  * M8 F5: the hint that un-stuck a step, once, when a step after it worked (the caller then asks "Keep this as a rule
  * for <host>?"). Cleared when read; a new stuck step clears it too (the hint did not help).
+ * M10 I6: `actNo` = the number of the act whose step was just saved (`a7` -> 7): an act sent before the hint was kept
+ * (`ruleAskFrom`) did not use it, so the question waits for a later one. A hint already asked in this run (the user
+ * said keep or forget) is never asked again.
  */
-export function ruleAskDue(tr: TrainingLoopState): string | undefined {
+export function ruleAskDue(tr: TrainingLoopState, actNo?: number): string | undefined {
   const h = tr.ruleAsk;
+  if (!h) return undefined;
+  if (actNo !== undefined && tr.ruleAskFrom !== undefined && actNo <= tr.ruleAskFrom) return undefined;
   tr.ruleAsk = undefined;
+  tr.ruleAskFrom = undefined;
+  if (tr.ruleAsked?.includes(h)) return undefined;
+  tr.ruleAsked = [...(tr.ruleAsked ?? []), h].slice(-MAX_ASKED);
   return h;
 }

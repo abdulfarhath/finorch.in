@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { handoffChatLine, handoffWords, siteName, workingLine } from "./handoff";
+import { autoGoOnWords, handoffChatLine, handoffWords, siteName, workingLine } from "./handoff";
 import { REGISTRY } from "./registry";
 
 const ID = "00000000-0000-4000-8000-000000000001";
@@ -162,4 +162,12 @@ test("H5: a value, a gate in the site's words, press Send on a message site, els
   assert.equal(waitingWhat({ review: true, site: "web.whatsapp.com" }), "check the fields");
   // a value ask wins over a gate kind (the order box answers it)
   assert.equal(waitingWhat({ ask: true, gate: "LOGIN" }), "a value");
+});
+
+// M10 I5: the chat line when the extension saw the gate finished and went on by itself.
+test("I5 autoGoOnWords: one line per gate kind the extension may finish by itself", () => {
+  assert.equal(autoGoOnWords("LOGIN"), "I see you're signed in. Going on.");
+  assert.equal(autoGoOnWords("OTP"), "I see the code went through. Going on.");
+  assert.equal(autoGoOnWords("CAPTCHA"), "I see the captcha is done. Going on.");
+  assert.equal(autoGoOnWords("SUBMIT"), "Going on.");
 });

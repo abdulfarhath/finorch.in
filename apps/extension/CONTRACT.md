@@ -123,7 +123,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`; an element inside an open dialog has `layer: true`, **X14**), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
 | `result` | `ok`, `failure?` (§5.3), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
 | `gate` | `gate` | The extension's gate detector fired, or an act hit a gate control, or the user's manual step hit one; also re-sent after every reconnect while a gate is open |
-| `continue` | — | User pressed **i did it, continue** |
+| `continue` | **EXT M10** `auto?: true` | User pressed **i did it, continue**; with `auto: true`: the extension saw a LOGIN / OTP / CAPTCHA gate finished and went on by itself (§6). Never `auto` on SUBMIT / PAYMENT; the server ignores an `auto` continue on any other gate kind |
 | `manual_step` | `step` (§7) | User pressed **i did it, continue** after doing the stuck step |
 | **EXT** `control` | `action`: `pause` \| `resume` \| `take_over` \| `skip` \| `stop` | Side panel buttons (§8) |
 
@@ -211,7 +211,8 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 ## 6. Gate flow (FX7.1, TRAINING_LOOP §4)
 
 A gate opens when (a) the detector (`scanGates`) finds one on a fresh snapshot (not on a fill-first page:
-captcha + ordinary fields), (b) an act hits a gate control (`result.failure = gate`, sent after the `gate` frame),
+captcha + ordinary fields, or **M10** a login page whose user name or another ordinary text box is still empty: the
+AI types the user name from a session value first; the password, captcha and buttons stay the user's), (b) an act hits a gate control (`result.failure = gate`, sent after the `gate` frame),
 (c) the user's manual step hits one, or (d) the server sends `gate`.
 
 While a gate is open: every `do` gets `result {ok:false, failure:"gate"}` **with no snapshot**; no snapshot, no
@@ -222,6 +223,13 @@ screenshot is taken or sent (the pre-submit evidence screenshot is captured just
 On continue: the extension sends `continue`, then takes a fresh snapshot of the run tab and sends `snapshot`.
 If that page still shows a gate (or a new one: OTP after login), it sends `gate` again. The server checks the new
 `page_sig`, saves the gate step (training: `{gate, by: "gate"}`) and goes on.
+
+**Auto-continue (M10 I5, D-hands2).** While a LOGIN, OTP or CAPTCHA gate is open and not paused, the extension looks
+at the run tab every 0.75 s with a **local** snapshot (never sent). When the gate's field was seen, is gone now, the
+URL path or `page_sig` differs from the gate's page, the page has 2+ controls, and that page stays the same for 1.5 s,
+it does exactly what the button does and sends `continue` with `auto: true`. The server closes the gate, says
+"I see you're signed in. Going on." in the chat, and checks the next snapshot as above. SUBMIT, PAYMENT, DSC, EVC,
+AADHAAR and GSK are never ended by code (D-108): the user's own press is the signal. The button stays as a fallback.
 
 ## 7. Human step (FX5.5, TRAINING_LOOP §5)
 

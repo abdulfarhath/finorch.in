@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { SkillContent } from "@orchesh/db";
 import type { Recipe } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
-import { addNote, applyNotes, targetNote } from "./repair-notes";
+import { addNote, applyNotes, skillContext, targetNote } from "./repair-notes";
 
 const recipe = {
   v: 3, name: "Sample message", domains: ["web.whatsapp.com"],
@@ -50,4 +50,11 @@ test("the draft version puts the new label first and keeps the old ones (max 3)"
     [{ kind: "target", before: "s01", role: "textbox", label: "d" }],
   );
   assert.deepEqual(many.recipe.steps[0]!.target!.label, ["d", "a", "b"]);
+});
+
+// M10 I6: the user's approved rules (site + this subagent) reach the replay repair's resolver prompt.
+test("I6 skillContext: the skill line, then the taught rules block; no rules -> the skill line only", () => {
+  assert.equal(skillContext(recipe, []), "Skill: Sample message. Steps: 2.");
+  const c = skillContext(recipe, [{ text: "Search the name first, never pick a chat by position" }]);
+  assert.equal(c, "Skill: Sample message. Steps: 2.\n\nRules the user taught you:\n- Search the name first, never pick a chat by position");
 });

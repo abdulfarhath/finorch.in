@@ -222,7 +222,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   const tags = input.snap ? await sessionValueTags(tx, input.sessionId) : undefined;
   const table = input.snap && tags ? toBudgetTable(withoutSessionText(input.snap, tags.exact, tags.prefix), EXPLORER_TABLE_CHARS, delta) : undefined;
   // M5 D3: read per call, so a rule taught while the run works applies at its next step. Checked when saved (D6).
-  // shortcut: only training runs call the explorer, so `subagent` rules are kept and listed but not read yet — upgrade: pass rulesFor({ subagentId }) to replay repair when it gets an AI step
+  // M10 I6: replay repair reads the site + subagent rules itself (loop.ts aiResolve, repair-notes skillContext).
   const taught = await rulesFor(tx, { site: input.site ?? null });
   const vars = explorerVars(input, { values, files, sites, rules: taught, table: table?.text });
   const out = await call(

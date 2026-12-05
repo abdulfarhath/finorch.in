@@ -90,7 +90,7 @@ export interface TrainingLoopState {
   startUrl?: string;
   /** Guide text (hints for the explorer, PII-scanned before it got here). */
   guide?: string;
-  /** D-119: hints the user typed in the chat on a stuck step (max 5 x 200 chars; PII-scanned, no session value). */
+  /** D-119 / M10 I3: hints the user typed in the chat in any live state (max 5 x 200 chars; PII-scanned, no session value). */
   hints?: string[];
   phase:"explore" | "ask" | "stuck" | "gate" | "rule" | "away" | "review" | "finishing" | "done";
   /** Failed tries on the current step (R7: max 3). */
@@ -139,6 +139,10 @@ export interface TrainingLoopState {
   };
   /** M8 F5: the hint that un-stuck the last step; "Keep this as a rule?" is asked when the next step works. */
   ruleAsk?: string;
+  /** M10 I6: acts sent when `ruleAsk` was given; only a step of a later act counts as "it worked". */
+  ruleAskFrom?: number;
+  /** M10 I6: hints already offered as a rule in this run (max 20): never asked again (kept or forgotten). */
+  ruleAsked?: string[];
   /** A manual step received; saved when the snapshot after it arrives. */
   manual?: {
     op: "CLICK" | "TYPE" | "SELECT" | "UPLOAD"; role: string; label: string[]; value?: string; option?: string; file?: string;

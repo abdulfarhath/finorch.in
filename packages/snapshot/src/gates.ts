@@ -18,7 +18,8 @@ export interface GateScan {
   controls: ReadonlyMap<number, GateKind>;
   /**
    * Captcha is the only gate and the page also has ordinary fields: code may fill those first, then the human
-   * does the captcha and submits the form. The gate controls stay refused the whole time.
+   * does the captcha and submits the form. The gate controls stay refused the whole time. M10 I5: also a login page
+   * with an empty user name (or other ordinary text box): code fills it, then the human signs in.
    */
   fillFirst: boolean;
 }
@@ -137,7 +138,14 @@ export function scanGates(snapshot: Snapshot): GateScan {
   }
 
   const gates = RULES.filter((r) => found.has(r.kind)).map((r) => ({ kind: r.kind, elementIds: found.get(r.kind)! }));
-  const fillFirst = gates.length > 0 && gates.every((g) => g.kind === K.CAPTCHA) &&
+  const captchaFill = gates.length > 0 && gates.every((g) => g.kind === K.CAPTCHA) &&
     live.some((e) => FIELDS.has(e.role) && !e.secret && !controls.has(e.id));
-  return { gates, controls, fillFirst };
+  // M10 I5 (D-hands2): a login page (LOGIN, maybe with a captcha) whose user name or another ordinary text box is still
+  // empty is filled first: the AI types the user name from a session value, then the gate opens (the password, the
+  // captcha and every button stay the user's). Once nothing like that is empty, the gate opens as before.
+  const typable = (e: SnapEl) => (e.role === "textbox" || e.role === "combobox") && !e.secret && e.state === "empty";
+  const loginFill = found.has(K.LOGIN) && gates.every((g) => g.kind === K.LOGIN || g.kind === K.CAPTCHA) &&
+    live.some((e) => typable(e) && (!controls.has(e.id) || users.includes(e)));
+  if (loginFill) for (const u of users) if (typable(u)) controls.delete(u.id);
+  return { gates, controls, fillFirst: captchaFill || loginFill };
 }

@@ -3,7 +3,8 @@
  * changes a replay met, noted while the run goes on and applied as ONE draft new version at the end. Pure: labels,
  * roles, page signatures and gate kinds only, never a value (R2/R3).
  */
-import type { RepairNote, SkillContent } from "@orchesh/db";
+import type { MemoryRow, RepairNote, SkillContent } from "@orchesh/db";
+import { rulesBlock } from "../memory/memory";
 import { ENUMS, SESSION_VALUE_RE, zActOp, type Recipe, type RecipeStep } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 
@@ -121,3 +122,13 @@ export function applyNotes(before: SkillContent, notes: RepairNote[]): SkillCont
   return { recipe, fieldmap, gates };
 }
 
+
+/**
+ * M10 I6 (D-hands3): the resolver's `skill_context` in replay repair: the skill line, then the user's approved rules
+ * for the recipe's site and this subagent ("Rules the user taught you:", lib/memory rulesBlock, checked when saved).
+ */
+export function skillContext(recipe: Pick<Recipe, "name" | "steps">, rules: readonly Pick<MemoryRow, "text">[]): string {
+  const head = `Skill: ${recipe.name}. Steps: ${recipe.steps.length}.`;
+  const block = rulesBlock(rules);
+  return block ? `${head}\n\n${block}` : head;
+}

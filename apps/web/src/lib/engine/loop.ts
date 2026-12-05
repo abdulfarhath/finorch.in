@@ -21,7 +21,7 @@
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules,
-  loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
+  loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
@@ -29,7 +29,7 @@ import {
 } from "@orchesh/resolver";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
-  zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
+  mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
 } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
@@ -39,6 +39,8 @@ import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
 import { isHumanDoneStep } from "./human-done";
+import { autoGoOnWords } from "@/components/templates/handoff";
+import { textCard } from "../orchestrator-chat";
 import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import { notePage, staticSetIfGrown } from "./pages";
@@ -47,6 +49,7 @@ import {
   type MissingItem, type ReviewField,
 } from "./replay-cards";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
+import { skillContext } from "./repair-notes";
 import { SwapInError, buildDo, sessionValueHashes, inactiveSteps, waitDo } from "./swapin";
 
 const S = zRunStatus.enum;
@@ -84,6 +87,8 @@ interface RunState {
   /** The run's work session: values are read from it at typing time (FX1.3). */
   sessionId: string | null;
   skillId: string;
+  /** M10 I6: the saved subagent this skill belongs to: its approved rules reach the AI repair. */
+  subagentId: string;
   recipe: Recipe;
   fieldmap: Fieldmap;
   /** gates.json: gate kind by step id (R1). */
@@ -758,8 +763,10 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
     binds: new Set(Object.keys(st.fieldmap)),
     execute: (act: Act) => execute(st, step, act),
     aiResolve: async (input: AiTurnInput) => {
+      // M10 I6: the user's approved rules for the site and this subagent, read per call (a rule kept during the run applies).
+      const taught = await tx(st, (t) => rulesFor(t, { site: st.recipe.domains[0] ?? null, subagentId: st.subagentId }));
       const vars = {
-        skill_context: `Skill: ${st.recipe.name}. Steps: ${st.recipe.steps.length}.`,
+        skill_context: skillContext(st.recipe, taught),
         // shortcut: no few-shots from past resolutions of this page — upgrade: up to 3 resolver_cache rows for page_sig (docs/06 §5)
         fewshots: "None.",
         step: JSON.stringify({
@@ -874,7 +881,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
   if ("failed" in res) { if (res.failed) notify(runId, res.failed); return null; }
   const { rp, skillId, sessionId, skill, valueHashes, off, ls } = res;
   return {
-    runId, userId, sessionId, skillId,
+    runId, userId, sessionId, skillId, subagentId: skill.skill.subagentId,
     recipe: skill.recipe, fieldmap: skill.fieldmap, gates: skill.gates,
     gateAt: new Map(skill.gates.map((x) => [x.where.step_id, x.kind])),
     branchOf: new Map((skill.recipe.branches ?? []).flatMap((b, n) => b.steps.map((id) => [id, n] as const))),
@@ -1029,13 +1036,18 @@ async function onGate(st: RunState, kind: HandoverKind) {
   await handToHuman(st, onPage ? own : kind, onPage ? step.id : null, { announce: false, ext: true });
 }
 
-async function onContinue(st: RunState) {
-  st.extGate = undefined;
-  const { run, stepId } = await tx(st, async (t) => {
-    const [open] = await t.select({ stepId: gateEvents.stepId }).from(gateEvents)
+async function onContinue(st: RunState, auto?: boolean) {
+  const got = await tx(st, async (t) => {
+    const [open] = await t.select({ stepId: gateEvents.stepId, kind: gateEvents.kind }).from(gateEvents)
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
+    // M10 I5 (D-hands2): the extension went on by itself: only a LOGIN / OTP / CAPTCHA gate (never SUBMIT / PAYMENT, D-108).
+    if (auto && !mayAutoContinue(open?.kind)) return null;
+    if (auto) await writeReplayCard(t, st.userId, st.sessionId, textCard(autoGoOnWords(open!.kind)));
     return { run: await closeGate(t, st.runId), stepId: open?.stepId };
   });
+  if (!got) return;
+  st.extGate = undefined;
+  const { run, stepId } = got;
   notify(st.runId, run.status);
   // The human may be on the next page already (the ARN page after the submit gate): ask with that page's set.
   const next = pageAfterGate(st, stepId ?? st.current?.id);
@@ -1055,7 +1067,8 @@ function onFrame(runId: string, msg: InFrame, raw: Record<string, unknown>) {
   // A Continue right behind a gate frame must close that gate, not race it.
   const kind = msg.t === "gate" ? msg.gate : undefined;
   if (!kind) st.stale = true; // at once: a decision the loop is making on the old snapshot must not open a gate
-  const turn = (st.human ?? Promise.resolve()).then(() => (kind ? onGate(st, kind) : onContinue(st)));
+  const auto = msg.t === "continue" && msg.auto === true;
+  const turn = (st.human ?? Promise.resolve()).then(() => (kind ? onGate(st, kind) : onContinue(st, auto)));
   st.human = turn.catch(() => undefined);
   return turn;
 }

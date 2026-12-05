@@ -27,7 +27,7 @@ import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
-import { hintHasSecret } from "@/lib/engine/hints";
+import { hintHasSecret, steerWords } from "@/lib/engine/hints";
 import { humanDone, pageLoadAgain, siteRuleDecided, turnTraining, waitsOnHumanStep } from "@/lib/engine/training";
 import { isDoneWords } from "@/lib/done-words";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
@@ -303,8 +303,9 @@ async function takeTurn(tx: Tx, user: { id: string }, chatId: string, runId: str
     return { chatId, checking: [] as string[], site: { status: HINT_TAKEN }, resumed: { id: t.resumed.id, status: t.resumed.status } };
   }
   if (t?.noted) {
-    await appendCard(tx, user.id, "assistant", textCard(TURN_NOTED), { chatId });
-    return { chatId, checking: [] as string[], site: { status: TURN_NOTED } };
+    const said = steerWords(t.state); // M10 I3: kept in every live state; the words say when it is used
+    await appendCard(tx, user.id, "assistant", textCard(said), { chatId });
+    return { chatId, checking: [] as string[], site: { status: said } };
   }
   const name = runName({ goal: r?.goal ?? null });
   let msg = notPassedWords(name);
@@ -375,7 +376,6 @@ async function replaySubagent(tx: Tx, runId: string): Promise<string | null> {
 const HINT_TAKEN = "Got it. Trying again with your hint.";
 
 /** M3 C1: the reply when a working training run kept the user's words for its next step. */
-const TURN_NOTED = "Got it. I will use this on the next step.";
 /** M3 C1 / M6 E3: a turn the open run could not take (a replay run, a gate, a value in the words). */
 const notPassedWords = (name: string) =>
   `The run ${name} is still working, so I did not pass your words on. Wait for it, or stop it on its card.`;

@@ -404,7 +404,7 @@
         {
           "id": "I3",
           "what": "Steer at any time: guidance accepted in every live run state, used from the next step",
-          "passes": false
+          "passes": true
         },
         {
           "id": "I4",
@@ -414,12 +414,12 @@
         {
           "id": "I5",
           "what": "Human hand-offs: fill everything else first, one sentence + one button, auto-continue when the page shows the login finished",
-          "passes": false
+          "passes": true
         },
         {
           "id": "I6",
           "what": "Learns from corrections: brain asks to keep a working guidance as a rule (memories)",
-          "passes": false
+          "passes": true
         },
         {
           "id": "I7",

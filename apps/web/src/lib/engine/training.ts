@@ -28,7 +28,7 @@ import {
   sessionValueHashes,
 } from "@orchesh/db";
 import {
-  labelOfName, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
+  labelOfName, mayAutoContinue, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
 } from "@orchesh/shared";
 import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
@@ -53,9 +53,12 @@ import {
 import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
-import { addHint, cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintMayNote, hintMayResume, pageHasSecret, ruleAskDue, takeHint } from "./hints";
+import {
+  cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, ruleAskDue, steerState, steerWay, takeHint,
+  type SteerState, type SteerWay,
+} from "./hints";
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
-import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
+import { autoGoOnWords, handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { sessionValueCheck } from "../session-value-check";
 import { failureClass, snapFailStep } from "./snap-fail";
@@ -313,7 +316,8 @@ async function advance(l: Live): Promise<void> {
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
-          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: guideWithHints(tr.guide, tr.hints), site: tr.domains[0],
+          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: guideWithHints(tr.guide, tr.hints),
+          site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
           note: tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
@@ -767,7 +771,7 @@ async function settleAct(l: Live, after: Snapshot) {
         expect: expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
       });
       await saveStep(t, l, tr, ls, step, "ai");
-      const hint = ruleAskDue(tr);
+      const hint = ruleAskDue(tr, Number(inf.id.slice(1)) || undefined); // I6: only an act sent after the hint
       const host = siteKey(ls.site ?? tr.domains[0]);
       if (hint && host) ask = { hint, host };
     });
@@ -919,8 +923,22 @@ async function onGateFrame(l: Live, kind: HandoverKind) {
   await openTrainingGate(l, kind, { announce: false });
 }
 
-async function onContinue(l: Live) {
+/**
+ * The user's "continue" (side panel or chat). M10 I5 (D-hands2): `auto` = the extension saw a LOGIN / OTP / CAPTCHA
+ * gate finished on the page and went on by itself: only an open gate of such a kind is closed (never a stuck step,
+ * never SUBMIT / PAYMENT: the user's own press is the signal there, D-108), and the chat says so in one line.
+ */
+async function onContinue(l: Live, auto?: boolean) {
   const cur = await current(l);
+  if (auto) {
+    if (!cur || cur.tr.phase !== "gate" || !mayAutoContinue(cur.openGate)) return;
+    const kind = cur.openGate!;
+    await db(l, async (t) => {
+      await closeGate(t, l.runId);
+      await appendRunCard(t, l.userId, l.sessionId, textCard(autoGoOnWords(kind)), l.runId);
+    });
+    return; // the extension sends a fresh snapshot next: gateChecked() checks the page and saves the gate step
+  }
   if (cur?.tr.phase === "stuck" && !cur.tr.stuck?.load) {
     // M8 F3: "i did it, continue" in the side panel with no recorded step: the same server path as "done" in the chat.
     const run = await db(l, (t) => humanDone(t, l.runId));
@@ -1153,39 +1171,62 @@ async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolea
 }
 
 /**
- * M3 C1: a chat message while a training run of the chat is open is a TURN of that run, never a new order. Same
- * privacy checks as a hint (the caller ran scanPii; here: hintHasSecret, a secret field on the page, no session value
- * unless it is in the order). A stuck step takes it as a hint and goes on (`resumed`; D-119: the hint's words, checked
- * as above, are saved, the stuck step's tries reset and the hand-over closed like "continue"). A run that
- * works (hintMayNote: explore, site rule, outside page, value ask; no R4 gate) keeps it as a hint for its next
- * explorer call (`noted`). null: not taken (gate, review, replay, a value or a secret in it). Never logs the words.
+ * M10 I3 (D-hands1): what `steerRun` did with the user's words. `resumed`: a stuck step took them as a hint and goes
+ * on (`run` = the run after its hand-over closed). `kept`: kept for the rest of the run; the next explorer call uses
+ * them (`state`: the run works now, waits for the user, or is paused). `no`: not taken: `not_live` (ended, finishing,
+ * a replay run) or `refused` (empty, a secret, a session value, or too short on a page with a password field).
  */
-export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}) {
+export type SteerResult =
+  | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>> }
+  | { took: "kept"; state: SteerState }
+  | { took: "no"; why: "not_live" | "refused" };
+
+/**
+ * M3 C1 + M10 I3: chat words while a training run of the chat is live steer that run, in every live state (steerWay):
+ * a stuck step takes them as a hint and goes on (D-119: tries reset, the hand-over closed like "continue"); any other
+ * live state keeps them (keepHint). Privacy as before (the caller ran scanPii): hintHasSecret, no session value
+ * unless it is in the order, and on a page with a password field only a sentence (hintOkOnSecretPage). Never logs the
+ * words. The brain's `steer` tool calls this (or turnTraining).
+ */
+export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}): Promise<SteerResult> {
   const hint = cleanHint(words);
-  if (!hint || hintHasSecret(hint) || pageHasSecret(lives.get(runId)?.snap)) return null;
+  if (!hint || hintHasSecret(hint)) return { took: "no", why: "refused" };
   const [r] = await tx.select({ mode: runs.mode, status: runs.status, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
   const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
-  if (!r || isTerminal(r.status)) return null;
-  const at = { mode: r.mode, phase: r.ls.training?.phase, openGate: open?.kind ?? null };
-  const resume = hintMayResume(at);
-  if (!resume && (o.resumeOnly || !hintMayNote(at))) return null;
+  if (!r || isTerminal(r.status)) return { took: "no", why: "not_live" };
+  const openGate = open?.kind ?? null;
+  const way = steerWay({ mode: r.mode, status: r.status, phase: r.ls.training?.phase, openGate });
+  if (way === "no" || (o.resumeOnly && way !== "resume")) return { took: "no", why: "not_live" };
+  if (pageHasSecret(lives.get(runId)?.snap) && !hintOkOnSecretPage(hint)) return { took: "no", why: "refused" };
   const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, r.sessionId));
   const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
     .where(eq(sessionValues.sessionId, r.sessionId))).map((v) => v.h));
-  if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return null;
-  if (resume) {
-    // Re-checked under the run lock (takeHint: only on a stuck step; a pending user-recorded step is kept, R7).
-    const ok = await updateTraining(tx, runId, (tr) => takeHint(tr, hint));
-    return ok ? { resumed: await closeGate(tx, runId) } : null;
-  }
-  // Re-checked under the run lock: the phase may have moved since the read above.
-  const noted = await updateTraining(tx, runId, (tr) => {
-    if (!hintMayNote({ mode: r.mode, phase: tr.phase, openGate: open?.kind ?? null })) return false;
-    tr.hints = addHint(tr.hints, hint);
-    return true;
+  if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return { took: "no", why: "refused" };
+  // Re-checked under the run lock: the phase may have moved since the read above (takeHint: only on a stuck step;
+  // a pending user-recorded step is kept, R7).
+  const done = await updateTraining(tx, runId, (tr): SteerWay => {
+    const now = steerWay({ mode: r.mode, status: r.status, phase: tr.phase, openGate });
+    if (now === "resume") return takeHint(tr, hint) ? "resume" : "no";
+    if (now === "keep" && !o.resumeOnly) { keepHint(tr, hint); return "keep"; }
+    return "no";
   });
-  return noted ? { noted: true as const } : null;
+  if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId) };
+  if (done === "keep") return { took: "kept", state: steerState(r.status) };
+  return { took: "no", why: "not_live" };
+}
+
+/**
+ * M3 C1: a chat message while a training run of the chat is open is a TURN of that run, never a new order. Kept for
+ * callers (chat/actions.ts takeTurn, the brain's steer tool): `{ resumed }` (stuck step resumed), `{ noted: true }`
+ * (kept; M10 I3: in every live state, `state` says where it waits), null: not taken. `took` (optional) names the case.
+ * steerRun gives the reason for a null too.
+ */
+export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}) {
+  const s = await steerRun(tx, runId, words, o);
+  if (s.took === "resumed") return { resumed: s.run, took: s.took };
+  if (s.took === "kept") return { noted: true as const, took: s.took, state: s.state };
+  return null;
 }
 
 /**
@@ -1605,7 +1646,7 @@ function onFrame(runId: string, msg: TrainingInFrame, raw: Record<string, unknow
     case "result": return enqueue(l, "result", () => onResult(l, msg));
     case "snapshot": return enqueue(l, "snapshot", () => onSnapshot(l, raw));
     case "gate": return enqueue(l, "gate", () => onGateFrame(l, msg.gate));
-    case "continue": return enqueue(l, "continue", () => onContinue(l));
+    case "continue": return enqueue(l, "continue", () => onContinue(l, msg.auto));
     case "manual_step": return enqueue(l, "manual step", () => onManualStep(l, msg.step));
   }
 }
