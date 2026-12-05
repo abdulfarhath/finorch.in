@@ -72,7 +72,10 @@ export function Chat({
 }) {
   const orderRef = useRef<OrderBoxHandle>(null);
   const router = useRouter();
-  const [status, setStatus] = useState("");
+  const [status, setStatusText] = useState("");
+  // Only an error shows on screen: other status words repeated the chat's last message under the order box.
+  const [statusErr, setStatusErr] = useState(false);
+  const setStatus = (text: string, err = false) => { setStatusText(text); setStatusErr(err); };
   const [lines, setLines] = useState<readonly LiveLine[]>([]);
   const [pending, start] = useTransition();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -142,7 +145,7 @@ export function Chat({
 
   /** Common handling of a server answer: extension start, site check, navigation, words for the live region. */
   async function after(r: ChatResult) {
-    if (r.error) setStatus(r.error);
+    if (r.error) setStatus(r.error, true);
     else if (r.start) {
       // loop 7.3: the pick of this order (or of the order the run comes from) goes to the side panel too.
       const s = await startInExtension(extensionId, r.start, r.dispatch ?? dispatch?.input);
@@ -158,7 +161,7 @@ export function Chat({
     router.refresh();
     if (r.checking?.length) {
       const ok = await checkSites(r.checking);
-      if (!ok) setStatus(`The site check did not run. Try again, or use Settings → ${SETTINGS_TERMS.sections.sites}.`);
+      if (!ok) setStatus(`The site check did not run. Try again, or use Settings → ${SETTINGS_TERMS.sections.sites}.`, true);
       router.refresh();
     }
   }
@@ -254,8 +257,8 @@ export function Chat({
           ))}
         </ul>
       )}
-      {/* Short status words, one line on screen; screen readers get the whole text (aria-live). */}
-      <p role="status" aria-live="polite" className="small muted one-line" title={pending ? undefined : status || undefined}>
+      {/* Status words: screen readers get all of them (aria-live); on screen only an error, on one line. */}
+      <p role="status" aria-live="polite" className={statusErr && !pending ? "small muted one-line" : "tpl-sr-only"} title={pending ? undefined : status || undefined}>
         {pending ? T.working : status}
       </p>
       <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
