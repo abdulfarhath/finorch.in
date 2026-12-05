@@ -68,6 +68,11 @@ export interface SnapEl {
    */
   icon?: true;
   /**
+   * A focusable list / grid row shown as a button (`SnapNode.row`: a WhatsApp chat row). Its label is the row's title,
+   * which is user content (a chat named "Amazon Pay"): a gate word in it guards the row but does not open a gate.
+   */
+  row?: true;
+  /**
    * A control with no kept label: its stable site-written id (`SnapNode.key`). The step saver stores it as `#<key>`
    * so replay does not depend on position. Never in the page signature, never in the AI's tables (D-150).
    */
@@ -198,6 +203,7 @@ interface Raw<R> {
   selected?: string;
   layer: boolean;
   icon?: boolean;
+  row?: boolean;
   key?: string;
   ref?: R;
 }
@@ -220,7 +226,8 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
     const state = secret ? undefined : field ? stateOf(n) : stateOf(n) === "disabled" ? "disabled" : undefined;
     const isLabel = role !== "link" || n.label !== undefined;
     const icon = n.iconName === true && !!n.label && name === n.label;
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, key: n.key, ref: n.ref });
+    const row = n.row === true && role === "button";
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, key: n.key, ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
     if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet, layer);
     return;
@@ -277,6 +284,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     const el: SnapEl = { id, role: r.role, ...keep(r.name, r.isLabel) };
     if (r.layer) el.layer = true;
     if (r.icon && el.label !== undefined) el.icon = true;
+    if (r.row) el.row = true;
     if (r.secret) return { ...el, secret: true };
     if (r.key && el.label === undefined && CONTROL_ROLES.has(r.role) && !looksLikeValue(r.key)) el.key = r.key;
     if (r.state) el.state = r.state;

@@ -86,6 +86,7 @@ export function valueNamesBlock(values: { name: string; label: string; filled: b
  * chosen option) is not sent to the AI. Exact match on the normalised text hash, no decrypt. The text is replaced by
  * the value's NAME in brackets ("[session.search_query]"), not deleted: with a blank, the AI could not see that a box
  * already holds a value (it typed an old search term in a chat search and could not tell why nothing matched).
+ * A list option equal to a value is dropped instead: its place in an ordered list (states, months) would show it.
  */
 // shortcut: exact text matches only; a session value inside a longer label ("Results for pant") still shows — upgrade: token n-gram hashes of session values matched against label n-grams
 export function withoutSessionText(snap: Snapshot, names: ReadonlyMap<string, string>): Snapshot {
@@ -101,7 +102,7 @@ export function withoutSessionText(snap: Snapshot, names: ReadonlyMap<string, st
       const el = { ...e };
       if (el.label !== undefined) el.label = tag(el.label);
       if (el.selected !== undefined) el.selected = tag(el.selected);
-      if (el.options) el.options = el.options.map((o) => tag(o) ?? o);
+      if (el.options) el.options = el.options.filter((o) => !names.has(textHash(o)));
       return el;
     }),
   };

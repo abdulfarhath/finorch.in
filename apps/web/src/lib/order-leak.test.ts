@@ -71,7 +71,8 @@ test("page text equal to a session value shows as the value name, not as a blank
   const els = out.els as unknown as { label?: string; selected?: string; options?: string[] }[];
   assert.equal(els[0]!.label, "[session.search_query]");
   assert.equal(els[1]!.selected, "[session.search_query]");
-  assert.deepEqual(els[1]!.options, ["Newest", "[session.search_query]"]);
+  // An option equal to the value is dropped, not tagged: its place in an ordered list would show it (R7 review nit).
+  assert.deepEqual(els[1]!.options, ["Newest"]);
   assert.equal(els[2]!.label, "Search");
   assert.ok(!JSON.stringify(out).includes("husn song"), "the value itself never reaches the AI (R2)");
 });
