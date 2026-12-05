@@ -101,13 +101,7 @@
 .counts { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-lg); }
 
 .well { background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
-.order { padding: var(--space-sm); display: flex; flex-direction: column; gap: var(--space-xs); }
-.order label { color: var(--color-muted); font-size: var(--text-sm); }
-.order textarea { width: 100%; resize: none; background: var(--color-paper); color: var(--color-ink); border: var(--rule-hair) solid var(--color-muted); border-radius: var(--radius-input); padding: var(--space-xs) var(--space-sm); font-size: var(--text-md); line-height: 1.5; }
-.order textarea::placeholder { color: var(--color-muted); }
-.order textarea:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.order-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
-.order-actions .btn--primary { margin-left: auto; }
+/* The order box moved to screens.css as the chat input bar (M4 W5: `.order-bar`). */
 /* Upload progress chips (SPEC-2 §3.4 f, components/deck/UploadChips.tsx). */
 .upload-chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin: 0; padding: 0; list-style: none; }
 .upload-chip { display: inline-flex; flex-direction: column; gap: var(--space-3xs); max-width: 100%; padding: var(--space-2xs) var(--space-sm); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-xs); }
@@ -178,7 +172,7 @@
 @media (max-width: 60rem) { .app { grid-template-columns: minmax(0, 1fr); } .aside { grid-column: 1; } .side { border-right: 0; border-bottom: var(--rule-hair) solid var(--color-rule); } .navlist { flex-direction: row; flex-wrap: wrap; } .user { display: none; } .main { padding: var(--space-lg) var(--space-md); } .route ol { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); } .route li::before { display: none; } }
 @media (max-width: 40rem) { .agent-tiles { grid-template-columns: minmax(0, 1fr); } }
 /* DR-INPUT: 16px text in fields on phones, or iOS zooms */
-@media (max-width: 40rem) { .order textarea, .input, .select { font-size: 1rem; } }
+@media (max-width: 40rem) { .input, .select { font-size: 1rem; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
 
 /* avatars (loop 6.3, SPEC-2 §3.1): mascot <img> in .av; subagent = .av-circle; state = .status-chip */

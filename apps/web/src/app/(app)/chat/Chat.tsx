@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Orchesh chat (FX4.4, loop 9.x): the thread of template cards and the order box. Every card is drawn by <TemplateCard>; every button goes through
+ * Orchesh chat (FX4.4, loop 9.x, M4): the thread of message bubbles and the input bar. Every card is drawn by <TemplateCard>; every button goes through
  * `onAction`: navigation here, everything else to the server action `runAction`. A started run is handed to the
  * extension with the v3 `start` message (lib/tell-extension.ts).
  */
@@ -27,6 +27,7 @@ import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
+import { groupBySide } from "./groups";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
 export type ChatWaiting = { runId: string; runName: string; count: number; label: string } | null;
@@ -55,18 +56,19 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, agents, sessionId, extensionId, uploadRoute, userInitials, waiting, suggestions = [], saved = [],
+  thread, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], saved = [],
 }: {
   thread: ThreadMessage[];
   agents: OrderAgent[];
   sessionId?: string;
   extensionId: string | null;
   uploadRoute: string | null;
+  /** Not drawn since M4 W1 (no avatar per message); kept so callers need no change. */
   userInitials: string;
   waiting: ChatWaiting;
   /** Home empty state cards (loop 8.4); shown only while the thread is empty. */
   suggestions?: Suggestion[];
-  /** Saved subagents under the order box (loop 9.2). */
+  /** Saved subagents (loop 9.2); above the input bar since M4 W5. */
   saved?: SavedSubagentRow[];
 }) {
   const orderRef = useRef<OrderBoxHandle>(null);
@@ -215,32 +217,32 @@ export function Chat({
     <div className="chat-col">
       <h1 className="tpl-sr-only">{T.chatTitle}</h1>
       {visible.length === 0 && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
-      <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" className="chat-col">
-        {visible.map((m) =>
-          m.role === "user" ? (
-            <div key={m.id} className="msg you">
-              <span className="initials" aria-hidden="true">{userInitials}</span>
-              <div className="body">
-                <span className="readout">
-                  {T.you}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>
-                </span>
-                <p className="bubble tpl-pre">{(m.card.data as { markdown?: string }).markdown ?? ""}</p>
-              </div>
-            </div>
-          ) : (
-            <div key={m.id} className="msg" data-msg={m.id}>
-              <Avatar role="orchestrator" size={32} decorative />
-              <div className="body">
-                <span className="readout">
-                  {TERMS.orchestrator}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>
-                  {", "}
-                  {m.by === "code" ? T.code : T.tok(m.tok)}
-                </span>
-                <TemplateCard card={m.card} onAction={onAction(m.id)} />
-              </div>
-            </div>
-          ),
-        )}
+      {/* M4 W1 (owner, 6 Dec 2026: "like WhatsApp"): your messages right in a tinted bubble, the agent's left in a neutral
+          one; no header line or avatar per message (who and time stay for screen readers); same-side messages grouped. */}
+      <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" className="chat-log">
+        {groupBySide(visible).map((g) => (
+          <div key={g.key} className={`msg-group is-${g.side}`}>
+            {g.items.map((m) =>
+              m.role === "user" ? (
+                <div key={m.id} className="msg you">
+                  <p className="bubble bubble--you tpl-pre">
+                    <span className="tpl-sr-only">{T.you}: </span>
+                    {(m.card.data as { markdown?: string }).markdown ?? ""}
+                    <MsgTime at={m.at} />
+                  </p>
+                </div>
+              ) : (
+                <div key={m.id} className="msg" data-msg={m.id}>
+                  <div className="bubble bubble--agent">
+                    <span className="tpl-sr-only">{TERMS.orchestrator}: </span>
+                    <TemplateCard card={m.card} onAction={onAction(m.id)} />
+                    <MsgTime at={m.at} extra={m.by === "code" ? T.code : T.tok(m.tok)} />
+                  </div>
+                </div>
+              ),
+            )}
+          </div>
+        ))}
       </div>
 
       {/* M2 U1/U2: the pick of this order and its newest live line, in the right panel's "now" slot (inline here on a narrow screen). */}
@@ -249,6 +251,7 @@ export function Chat({
           <DispatchNow key={dispatch?.key} dispatch={dispatch?.input ?? null} line={lines.at(-1) ?? null} />
         </NowPortal>
       )}
+      <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
       <UploadChips uploads={uploads} />
       <OrderBox
         ref={orderRef}
@@ -266,9 +269,25 @@ export function Chat({
       <p role="status" aria-live="polite" className={statusErr && !pending ? "small muted" : "tpl-sr-only"} title={pending ? undefined : status || undefined}>
         {pending ? T.working : status}
       </p>
-      <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
       <div ref={endRef} />
     </div>
+  );
+}
+
+/**
+ * Time inside a bubble, bottom right. A hidden copy of the same words ends the text line, so the time never covers the
+ * last words: it sits on the last line when there is room and wraps below it when there is not (screens.css).
+ */
+function MsgTime({ at, extra }: { at: string; extra?: string }) {
+  const t = time(at);
+  return (
+    <>
+      <span className="msg-time-space" aria-hidden="true" suppressHydrationWarning>{t}</span>
+      <span className="msg-time">
+        <time dateTime={at} suppressHydrationWarning>{t}</time>
+        {extra && <span className="tpl-sr-only">, {extra}</span>}
+      </span>
+    </>
   );
 }
 

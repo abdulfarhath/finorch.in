@@ -52,18 +52,20 @@ export function methodWord(m: StepMethod | null): string {
   return m === "human" ? "you" : m;
 }
 
-/** Card frame: Hallmark `.well.card`, labelled by its heading. */
+/**
+ * Card frame: Hallmark `.well.card`, labelled by its heading. M4 W2 (owner, 6 Dec 2026: "small, neat and simple"): in the
+ * chat the card sits in a bubble with no border of its own and no icon tile; the title is one line ("…" when long, the full
+ * text stays in the DOM and in the tooltip).
+ */
 export function Shell({
   title,
   tone,
-  head,
   children,
   actions,
   label,
 }: {
   title: ReactNode;
   tone?: "wait" | "err";
-  head?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
   /** Accessible name when the visible title is not a good one. */
@@ -76,20 +78,16 @@ export function Shell({
       aria-labelledby={label ? undefined : id}
       aria-label={label}
     >
-      <div className="line">
-        {head}
-        <div className="row-text">
-          <h3 id={id} className="row-title tpl-title">
-            {title}
-          </h3>
-        </div>
-      </div>
+      <h3 id={id} className="tpl-title tpl-one-line" title={typeof title === "string" ? title : undefined}>
+        {title}
+      </h3>
       {children}
       {actions && <div className="btns">{actions}</div>}
     </article>
   );
 }
 
+/** Card button (M4 W2): 28px tall, 13px text, 8px corners. One primary per card; the others are text (ghost) buttons. */
 export function Btn({
   primary,
   onClick,
@@ -97,6 +95,7 @@ export function Btn({
   type = "button",
   disabled,
   describedBy,
+  label,
 }: {
   primary?: boolean;
   onClick?: () => void;
@@ -104,14 +103,17 @@ export function Btn({
   type?: "button" | "submit";
   disabled?: boolean;
   describedBy?: string;
+  /** Accessible name when the visible words are short (e.g. "edit" in a table row). */
+  label?: string;
 }) {
   return (
     <button
       type={type}
-      className={primary ? "btn btn--primary" : "btn btn--secondary btn--sm"}
+      className={`btn tpl-btn ${primary ? "btn--primary" : "btn--ghost"}`}
       onClick={onClick}
       disabled={disabled}
       aria-describedby={describedBy}
+      aria-label={label}
     >
       {children}
     </button>

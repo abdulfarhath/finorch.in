@@ -65,3 +65,22 @@
 /* text card: inline code and wrapped paragraphs (renderers/data.tsx) */
 .tpl-wrap { overflow-wrap: anywhere; }
 .tpl-code { padding: 0 var(--space-3xs); border-radius: var(--radius-bar); background: var(--color-paper-3); font: 400 0.9em/1.4 var(--font-outlier); }
+/* M4 W2 (owner, 6 Dec 2026: "small, neat and simple"): one-line title, small card buttons, current step + "N steps" toggle */
+/* `.hm` beats `.hm .tpl-title` (its `text-wrap: pretty` would turn wrapping back on) */
+.hm .tpl-one-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-wrap: nowrap; }
+.btn.tpl-btn { min-height: var(--control-xs); padding-inline: var(--space-sm); border-radius: 8px; font-size: var(--text-sm); }
+.tpl-btn.btn--ghost { color: var(--color-ink); background: transparent; }
+.tpl-btn.btn--ghost:hover { background: color-mix(in oklab, var(--color-ink) 8%, transparent); }
+.tpl-btn.btn--ghost:active { background: color-mix(in oklab, var(--color-ink) 12%, transparent); }
+.tpl-now { font-size: var(--text-sm); color: var(--color-ink-2); }
+.tpl-more > summary {
+  display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 24px; padding-right: var(--space-2xs);
+  border-radius: 8px; color: var(--color-ink-2); font-size: var(--text-sm); cursor: pointer; list-style: none;
+}
+.tpl-more > summary::-webkit-details-marker { display: none; }
+.tpl-more > summary:hover { color: var(--color-ink); }
+.tpl-more > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.tpl-more__icon { transition: transform var(--dur-micro) var(--ease-out); }
+.tpl-more[open] .tpl-more__icon { transform: rotate(90deg); }
+.tpl-more[open] > summary { margin-bottom: var(--space-2xs); }
+@media (prefers-reduced-motion: reduce) { .tpl-more__icon { transition: none; } }
