@@ -19,6 +19,7 @@ import { isGovHost } from "../gov";
 import { extractHosts } from "../site-check";
 import { fieldReviewFacts, resultFacts, saveSubagentFacts } from "../engine/replay-cards";
 import { loadDraft } from "../save-subagent";
+import { stepNames } from "../run-view";
 
 /** The replay run whose repair notes made this draft (runs.loop_state.drafted), when no run has it as skill_id. */
 async function draftRun(tx: Tx, draftSkillId: string): Promise<string | null> {
@@ -241,6 +242,8 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
     const steps = await tx.select({ stepId: runSteps.stepId, method: runSteps.method, ok: runSteps.ok })
       .from(runSteps).where(eq(runSteps.runId, r.id))
       .orderBy(sql`${runSteps.position} asc nulls last`, asc(runSteps.createdAt)).limit(200);
+    const [ls] = await tx.select({ skillId: runs.skillId, loopState: runs.loopState }).from(runs).where(eq(runs.id, r.id)).limit(1);
+    const names = ls ? await stepNames(tx, ls) : new Map<string, string>();
     const start = (r.startedAt ?? r.createdAt).getTime();
     const end = (r.endedAt ?? new Date()).getTime();
     return {
@@ -249,10 +252,11 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
       who: agentFacts(list, r.agentId)?.palette ?? ENUMS.agentPalette[0],
       mode: r.mode,
       status: r.status,
-      // shortcut: step titles are the step ids and tokens per step are not split out — upgrade: join the saved step intent and per-step ai_usage
+      // Step title = the saved step intent (training: the explorer's words; replay: the recipe), else the step id (as the run page).
+      // shortcut: tokens per step are not split out — upgrade: join per-step ai_usage
       steps: steps.map((s, i) => ({
         no: i + 1,
-        title: clip(s.stepId, 120),
+        title: clip(names.get(s.stepId) || s.stepId, 120),
         method: s.method,
         status: s.ok === true ? ("done" as const) : s.ok === false ? ("failed" as const) : ("running" as const),
         tokens: null,

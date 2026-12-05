@@ -35,7 +35,7 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
     <Shell
       title={f.title}
       tone={state.tone === "err" ? "err" : undefined}
-      head={<Avatar role="subagent" palette={f.who} working={state.avatar === "working"} size={40} />}
+      head={<Avatar role="subagent" palette={f.who} working={state.avatar === "working"} size={32} />}
       actions={
         live && (
           <>
@@ -128,7 +128,7 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
     <Shell
       title={`${TERMS.gate}: ${CHECKPOINT_WORD[data.kind]}`}
       tone="wait"
-      head={<Avatar role="subagent" palette={f?.who} size={40} />}
+      head={<Avatar role="subagent" palette={f?.who} size={32} />}
       actions={
         <>
           <Btn primary onClick={() => onAction({ type: "continue", runId: data.runId })}>
@@ -332,7 +332,7 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
   return (
     <Shell
       title={f ? f.title : TERMS.run}
-      head={<Avatar role="subagent" palette={f?.who} working={state.avatar === "working"} size={40} />}
+      head={<Avatar role="subagent" palette={f?.who} working={state.avatar === "working"} size={32} />}
       actions={
         <>
           <Btn onClick={() => onAction({ type: "open_run", runId: data.runId })}>open {TERMS.run}</Btn>
@@ -477,7 +477,7 @@ export function ErrorTemplate({ data, onAction }: RendererProps<ErrorData>) {
     <Shell
       title={where}
       tone={f?.stopped ? "err" : undefined}
-      head={<Avatar role="subagent" size={40} />}
+      head={<Avatar role="subagent" size={32} />}
       actions={
         <>
           {data.code === "KEY_FAILED" && <Btn primary onClick={() => onAction({ type: "open_settings", page: "keys" })}>fix key</Btn>}

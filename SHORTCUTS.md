@@ -109,7 +109,7 @@ data-loss handling, accessibility.
 | 149 | FX4.4 | apps/web/src/components/deck/upload-client.ts | Order box "attach file" names the file `file.<base name>` instead of asking the user | Ask for the name (Session.html "name it") | low |
 | 150 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Replay token range is the plan's fixed estimate | Average of the officer's replay runs (ai_usage) | low |
 | 151 | FX4.2 | apps/web/src/lib/cards/enrich.ts | No "closest officer" score in agent_create facts | Score officers with the keyword router on taskText | low |
-| 153 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Step titles are step ids; tokens per step not split out | Join the saved step intent and per-step ai_usage | low |
+| 153 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Step titles use the saved step intent (2026-12-06); tokens per step not split out | Join per-step ai_usage | low |
 | 154 | FX4.2 | apps/web/src/lib/cards/enrich.ts | Named server queries for `table.source` not built; rows are what the producer sent | Whitelist of named queries filling rows | low |
 | 155 | FX4.2 | apps/web/src/lib/cards/enrich.ts | result, field_review and chart are not enriched here | Add their enrichers next to the others | low (result and field_review resolved at integration; chart still open) |
 | 162 | FX8.5 | apps/web/src/lib/files-list.ts | Files page: newest 200 of each source, merged in JS, no paging | One union query with keyset paging | low |

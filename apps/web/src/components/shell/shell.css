@@ -4,9 +4,12 @@
 .shell .side { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
 .shell .shell-aside { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
 .shell-brand { color: var(--color-ink); text-decoration: none; text-transform: lowercase; }
-.hm .shell-navgroup { font-family: var(--font-body); font-size: var(--text-sm); letter-spacing: 0; line-height: 1.55; }
+.hm .shell-navgroup { font-family: var(--font-body); font-size: var(--text-sm); letter-spacing: 0; line-height: 1.5; }
+/* side panel heading: the calm card-title style, not the display serif */
+.hm .aside .section-head h2 { font-family: var(--font-body); font-size: var(--text-md); font-weight: 600; letter-spacing: normal; line-height: 1.4; }
 .shell-user-text { flex: 1; min-width: 0; }
-.shell-user-text p { overflow-wrap: anywhere; }
+/* one line each: name, key-limit line ("…" when long) */
+.shell-user-text p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shell-rowlink { color: var(--color-ink); text-decoration: none; }
 .shell-rowlink:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mark.sand { background: var(--agent-sand); }

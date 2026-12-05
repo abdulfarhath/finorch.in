@@ -215,7 +215,7 @@ export function Chat({
             </div>
           ) : (
             <div key={m.id} className="msg" data-msg={m.id}>
-              <Avatar role="orchestrator" size={48} decorative />
+              <Avatar role="orchestrator" size={32} decorative />
               <div className="body">
                 <span className="readout">
                   {TERMS.orchestrator}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>
@@ -248,12 +248,14 @@ export function Chat({
           {lines.map((l) => (
             <li key={l.runId} className="live-line">
               <span className={`agent-dot ${WAITING.has(l.status) ? "is-waiting" : "is-working"}`} aria-hidden="true" />
-              {l.line}
+              {/* One line on screen (owner, 2026-12-06): a long step name is cut with "…"; the full text stays in the DOM. */}
+              <span className="one-line" title={l.line}>{l.line}</span>
             </li>
           ))}
         </ul>
       )}
-      <p role="status" aria-live="polite" className="small muted">
+      {/* Short status words, one line on screen; screen readers get the whole text (aria-live). */}
+      <p role="status" aria-live="polite" className="small muted one-line" title={pending ? undefined : status || undefined}>
         {pending ? T.working : status}
       </p>
       <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
