@@ -23,6 +23,11 @@ export interface SnapNode<R = unknown> {
   /** `label` is the name of an inner icon (alt / aria-label / title of a child node), not the control's own name. */
   iconName?: boolean;
   /**
+   * A focusable list / grid row (`role=listitem|row|gridcell`) with a markup name in `label` (adapter): a button when it
+   * holds no other control (a WhatsApp chat row in the chat list or the search results).
+   */
+  row?: boolean;
+  /**
    * First stable one of `data-testid`, `id`, `name` (stable.ts), set by the adapter only when the control has no label
    * of its own. Page markup, not a user value; the value guard still runs on it. Not part of the page signature.
    */
@@ -136,6 +141,7 @@ const SECRET = /password|passcode|otp|one-time|captcha/i;
 function roleOf(n: SnapNode<unknown>): Role | undefined {
   const aria = ARIA_ROLES[(n.attrs.role ?? "").trim().split(/\s+/)[0] ?? ""];
   if (aria) return aria;
+  if (n.row && n.label && !hasControl(n)) return "button";
   switch (n.tag) {
     case "input": {
       const t = (n.attrs.type ?? "text").toLowerCase();
