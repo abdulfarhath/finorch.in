@@ -63,8 +63,6 @@ export function Chat({
   sessionId?: string;
   extensionId: string | null;
   uploadRoute: string | null;
-  /** Not drawn since M4 W1 (no avatar per message); kept so callers need no change. */
-  userInitials: string;
   waiting: ChatWaiting;
   /** Home empty state cards (loop 8.4); shown only while the thread is empty. */
   suggestions?: Suggestion[];

@@ -7,7 +7,6 @@ import { loadSavedSubagents } from "@/lib/saved-subagents";
 import { loadThread } from "@/lib/orchestrator-chat";
 import { withRequestUser } from "@/lib/session";
 import { SESSION_UPLOAD_ROUTE } from "@/lib/sessions-api";
-import { initialsOf } from "@/lib/shell-data";
 import { Chat } from "./chat/Chat";
 
 /**
@@ -16,7 +15,7 @@ import { Chat } from "./chat/Chat";
  * is read from the DB on every request; nothing is written on GET.
  */
 export default async function HomePage() {
-  const data = await withRequestUser(async (tx, user) => {
+  const data = await withRequestUser(async (tx) => {
     const chatId = await currentChatId(tx); // loop 11.3: one thread per order; Home shows the newest order's thread
     const thread = chatId ? await loadThread(tx, chatId) : [];
     const agentList = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.createdAt));
@@ -25,7 +24,7 @@ export default async function HomePage() {
     // Saved list under the order box (loop 9.2); the empty state's cards (loop 8.4) only when the chat has no message yet.
     const saved = await loadSavedSubagents(tx);
     const suggestions: Suggestion[] = thread.length ? [] : pickSuggestions(saved, DECK_TERMS.exampleOrders);
-    return { thread, agents: agentList, waiting, suggestions, saved, initials: initialsOf(user.name || user.email) };
+    return { thread, agents: agentList, waiting, suggestions, saved };
   });
   return (
     <Chat
@@ -33,7 +32,6 @@ export default async function HomePage() {
       agents={data.agents}
       extensionId={extensionId()}
       uploadRoute={SESSION_UPLOAD_ROUTE}
-      userInitials={data.initials}
       waiting={data.waiting}
       suggestions={data.suggestions}
       saved={data.saved}

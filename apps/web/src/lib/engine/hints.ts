@@ -1,7 +1,7 @@
 /**
  * D-119 (changed 6 Dec 2026): a hint typed in the chat while a training run waits for the user's step (stuck, not a
  * gate). Pure parts only: clean and cap the words, the R4 decision, the explorer guide text. The server parts (PII
- * scan, session value check, the state change) are in chat/actions.ts and engine/training.ts (hintTraining).
+ * scan, session value check, the state change) are in chat/actions.ts and engine/training.ts (turnTraining).
  *
  * PRIVACY (R2, R3): a hint is the user's own words after scanPii and after a check that no word run in it equals a
  * session value that is not also in the order text (the order is the explorer's goal already). R1 (6 Dec 2026): it
@@ -61,7 +61,7 @@ const cutEdges = (s: string) => s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "
 const orderWords = (s: string): string[] => s.toLowerCase().split(/\s+/).map(cutEdges).filter(Boolean);
 
 /**
- * True when a run of words of the hint is a session value (`isValue` checks one text, by bind hash in hintTraining:
+ * True when a run of words of the hint is a session value (`isValue` checks one text, by bind hash in turnTraining:
  * case and spaces do not count there). Such a hint is not kept (R2: the AI never sees a value).
  * R1 (6 Dec 2026): every run length is checked (a value is never longer than the hint, so an address of 12 words is
  * found too), and each run is tried three ways, so punctuation on either side does not hide a value: as typed
@@ -138,7 +138,7 @@ export function hintHasSecret(hint: string): boolean {
 export const pageHasSecret = (snap: { els: readonly { secret?: boolean }[] } | undefined): boolean => !!snap?.els.some((e) => e.secret);
 
 /**
- * The state change of a hint that was taken (hintTraining runs it under the run lock). Only on a stuck step: the hint
+ * The state change of a hint that was taken (turnTraining runs it under the run lock). Only on a stuck step: the hint
  * is added, tries and the loop guards reset, the phase goes back to "explore", and `lastError` (it starts with the
  * quoted intent, so lastIntent reads it back if the AI is stuck again) tells the explorer to try with the hint.
  * R7 (6 Dec 2026): a step the user recorded that waits for its after-snapshot (`manual`) is kept, with the stuck
