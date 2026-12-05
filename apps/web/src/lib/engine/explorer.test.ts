@@ -33,3 +33,17 @@ test("a search result row named like the typed value reaches the AI as a clickab
   assert.match(table, /\[1\] button "\[session\.search_query\]"/);
   assert.ok(!table.includes("chinnu"), "the value itself never reaches the AI (R2)");
 });
+
+test("an option equal to a session value is dropped, not tagged: its place in an ordered list would show it (R2)", () => {
+  const snap: Snapshot = {
+    page_sig: "p", url_path: "/", text_hashes: [],
+    els: [{ id: 0, role: "combobox", label: "Kerala", opts: 4, options: ["Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra"], selected: "Kerala" }],
+  };
+  const out = withoutSessionText(snap, new Map([[textHash("Kerala"), "session.state"]]));
+  const el = out.els[0]!;
+  assert.deepEqual(el.options, ["Karnataka", "Madhya Pradesh", "Maharashtra"]);
+  assert.equal(el.label, "[session.state]");
+  assert.equal(el.selected, "[session.state]");
+  const table = toBudgetTable(out).text;
+  assert.ok(!table.includes("Kerala"), "the value never reaches the AI (R2)");
+});
