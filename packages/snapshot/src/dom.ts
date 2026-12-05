@@ -110,6 +110,27 @@ function innerName(n: DomLike, depth = 0): string | undefined {
   return undefined;
 }
 
+/**
+ * List / grid rows a site makes clickable with no control role (WhatsApp chat list and search results:
+ * `role=listitem|row|gridcell` with `tabindex` / `aria-selected`, the chat name in a `span[title]`).
+ */
+const ROW_ROLES = new Set(["row", "gridcell", "listitem"]);
+const ROW_DEPTH = 10;
+
+/** First inner `title` (page markup, e.g. a chat name), else the first inner `aria-label`, of a row. Never text content. */
+function rowName(n: DomLike): string | undefined {
+  const find = (c: DomLike, a: string, depth: number): string | undefined => {
+    if (depth > ROW_DEPTH) return undefined;
+    for (const k of kids(c)) {
+      if (k.nodeType !== ELEMENT || VALUE_TAGS.has((k.tagName ?? "").toLowerCase())) continue;
+      const got = k.getAttribute?.(a)?.trim() || find(k, a, depth + 1);
+      if (got) return got;
+    }
+    return undefined;
+  };
+  return find(n, "title", 0) ?? find(n, "aria-label", 0);
+}
+
 /** A text field with no label of its own: the short text of the element just before it ("Subject" <input>). */
 function siblingLabel(el: DomLike): string | undefined {
   const prev = el.previousElementSibling;
@@ -203,8 +224,12 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean | "self
       iconName = label !== undefined;
     }
   }
+  // A focusable list / grid row: a button named by its markup (core keeps it only when it holds no other control).
+  const focusable = el.getAttribute?.("tabindex") != null || el.getAttribute?.("aria-selected") != null;
+  const row = ROW_ROLES.has(role) && focusable && !!(label ??= rowName(el));
   const hid = isHidden?.(el);
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
+  if (row) node.row = true;
   if (hid === "self") node.hiddenSelf = true;
   if (iconName) node.iconName = true;
   if (!label) {

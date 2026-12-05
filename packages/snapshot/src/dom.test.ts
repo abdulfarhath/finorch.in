@@ -1,6 +1,7 @@
 // Tests for the DOM adapter's label fallbacks (FIX_DECISIONS_TAKEN D-109), on fake DomLike nodes: no browser needed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { snapshot } from "./core.ts";
 import { fromDom, type DomLike } from "./dom.ts";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
@@ -106,4 +107,40 @@ test("a control with no label of its own gets the first stable of data-testid, i
 test("a control with a label of its own gets no key", () => {
   assert.equal(fromDom(el("input", { "aria-label": "PAN", id: "pan-field" })).key, undefined);
   assert.equal(fromDom(el("button", { id: "compose" }, [el("img", { alt: "Compose" })])).key, undefined);
+});
+
+// ── Clickable list / grid rows (bug of 6 Dec 2026, WhatsApp "message hi to chinnu") ─────────────
+// WhatsApp Web's chat list and search results: listitem > row (tabindex, aria-selected) > gridcells, the chat name in
+// a span[title]. With no control role the row was only page text (shape-only, not in the explorer's table), so the
+// AI could not click the chat it had searched for.
+const chatRow = (name: string, preview: string, rowAttrs: Record<string, string> = { tabindex: "-1", "aria-selected": "false", role: "row" }, extra: DomLike[] = []) =>
+  el("div", { role: "listitem" }, [
+    el("div", rowAttrs, [
+      el("div", { role: "gridcell", "aria-colindex": "1" }, [el("img", { alt: "" })]),
+      el("div", { role: "gridcell", "aria-colindex": "2" }, [
+        el("div", {}, [el("div", {}, [el("span", { dir: "auto", title: name }, [txt(name)])])]),
+        el("div", {}, [el("span", { title: preview }, [txt(preview)])]),
+        el("div", {}, [txt("10:42")]),
+        ...extra,
+      ]),
+    ]),
+  ]);
+const page = (...rows: DomLike[]) => fromDom(el("body", {}, [el("div", { "aria-label": "Search results.", role: "grid" }, rows)]));
+
+test("a focusable chat row is one button named by its title, not by the message preview", () => {
+  const { snapshot: s } = snapshot(page(chatRow("chinnu", "see you"), chatRow("Chinna bottles", "ok")), { url: "https://web.whatsapp.com/" });
+  const buttons = s.els.filter((e) => e.role === "button");
+  assert.deepEqual(buttons.map((b) => b.label), ["chinnu", "Chinna bottles"]);
+  assert.ok(!s.els.some((e) => e.label === "see you" || e.label === "ok"), "the preview is not a label");
+});
+
+test("a row that is not focusable stays page text", () => {
+  const { snapshot: s } = snapshot(page(chatRow("chinnu", "see you", { role: "row" })), { url: "https://web.whatsapp.com/" });
+  assert.equal(s.els.filter((e) => e.role === "button").length, 0);
+});
+
+test("a row that holds its own control is not a button: the control inside is kept", () => {
+  const inner = el("button", { "aria-label": "Pin chat" });
+  const { snapshot: s } = snapshot(page(chatRow("chinnu", "see you", undefined, [inner])), { url: "https://web.whatsapp.com/" });
+  assert.deepEqual(s.els.filter((e) => e.role === "button").map((b) => b.label), ["Pin chat"]);
 });

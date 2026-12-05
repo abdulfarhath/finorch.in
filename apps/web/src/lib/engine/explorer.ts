@@ -68,6 +68,20 @@ const NEW_SITE_NOTE = "A site that is not in this list may still be the target: 
   + "Code then asks the user to allow that site once and opens it for you. Do not use STUCK only because a site is not in this list.";
 
 /**
+ * Code-built note after the value names (stable, cached): what a "[session.x]" tag in the page table means. Without it
+ * the AI could not tell that a search result row shown as "[session.search_query]" is the contact it searched for, and
+ * clicked a near-name row instead (WhatsApp run 01a247d2, 6 Dec 2026). The value itself is never sent (R2).
+ */
+export const SESSION_TAG_NOTE = 'In the page table, "[session.x]" means the page shows the text of value session.x there '
+  + "(you never see the value itself). For example, a search result or chat shown as [session.search_query] has exactly the "
+  + "text that was typed in the search: it is the item you searched for, so act on it.";
+
+/** The {{value_names}} block: names, labels and whether each is filled (never a value, R2), then SESSION_TAG_NOTE. */
+export function valueNamesBlock(values: { name: string; label: string; filled: boolean }[]): string {
+  return `${list(values.map((v) => `${v.name}: ${v.label}${v.filled ? "" : " (empty: use ASK)"}`))}\n${SESSION_TAG_NOTE}`;
+}
+
+/**
  * R2 backstop: page text that equals a value of this session (the search box's text echoed as "results for <x>", a
  * chosen option) is not sent to the AI. Exact match on the normalised text hash, no decrypt. The text is replaced by
  * the value's NAME in brackets ("[session.search_query]"), not deleted: with a blank, the AI could not see that a box
@@ -109,8 +123,8 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   const vars = {
     goal: input.goal.slice(0, 500),
     guide: (input.guide ?? "").slice(0, 4000),
-    // Names + labels + whether the session has the value yet; never the value (R2).
-    value_names: list(values.map((v) => `${v.name}: ${v.label}${v.filled ? "" : " (empty: use ASK)"}`)),
+    // Names + labels + whether the session has the value yet; never the value (R2). Then what a "[session.x]" tag means.
+    value_names: valueNamesBlock(values),
     file_names: list(files.map((f) => `${f.name}: ${f.label}`)),
     // D-101: the kit prompt says "OPEN: only a URL on an allowed site"; code adds how a new site works (prompt text unchanged).
     allowed_sites: `${list(sites)}\n${NEW_SITE_NOTE}`,
