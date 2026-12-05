@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { getTableColumns } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import * as schema from "./schema.ts";
-import { currentChatId, newOrderChat } from "./chats.ts";
+import { chatNameOf, currentChatId, NEW_CHAT_NAME, newOrderChat } from "./chats.ts";
 import type { Tx } from "./client.ts";
 
 const USER = "0190a000-0000-7000-8000-000000000031";
@@ -63,4 +63,23 @@ test("a new order opens a new thread; Home shows only that thread", async () => 
 
 test("no order yet: no current thread", async () => {
   assert.equal(await currentChatId(fakeDb().db), null);
+});
+
+test("M6 E1: the new chat button makes an empty chat that currentChatId returns (no message is written)", async () => {
+  const f = fakeDb(); // the fake throws on any other query, so a message insert would fail the test
+  const old = await newOrderChat(f.db, { userId: USER });
+  const fresh = await newOrderChat(f.db, { userId: USER });
+  assert.notEqual(fresh, old);
+  assert.equal(await currentChatId(f.db), fresh, "Home opens the new empty chat");
+  assert.equal(f.sessions[0]!.chat_id, fresh);
+});
+
+test("M6 E5: a chat's name: the saved subagent's name, else its first order cut to 40 chars, else New chat", () => {
+  assert.equal(chatNameOf("WhatsApp hi sender", "send hi to chinnu"), "WhatsApp hi sender");
+  assert.equal(chatNameOf(null, "send hi to chinnu on whatsapp"), "send hi to chinnu on whatsapp");
+  const long = chatNameOf(null, "search amazon for running shoes size 9 under 3000 rupees");
+  assert.equal(long.length, 40);
+  assert.ok(long.endsWith("…"));
+  assert.equal(chatNameOf(null, null), NEW_CHAT_NAME);
+  assert.equal(chatNameOf("  ", "(Order not kept: it looked like personal data.)"), NEW_CHAT_NAME);
 });

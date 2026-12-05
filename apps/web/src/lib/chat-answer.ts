@@ -6,7 +6,7 @@
  * (`submitMissingData` -> encrypted session value). It is not PII-scanned (it never reaches an AI call), not stored
  * in the chat (the user turn is a neutral "(answer saved for: <label>)") and never logged; audit rows carry names only.
  */
-import { and, desc, eq, gateEvents, inArray, isNull, messages, runs, sql, workSessions, type Tx } from "@orchesh/db";
+import { and, chatTaskState, desc, eq, gateEvents, inArray, isNull, messages, runs, sql, type Tx } from "@orchesh/db";
 import { labelOfName } from "@orchesh/shared";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { runName } from "./list-format";
@@ -25,19 +25,21 @@ export type WaitingAsk = {
 };
 
 
-// shortcut: a reply is an answer unless it starts with "/", "order " or "new order" — upgrade: a visible "new order" switch on the order box
-/** A reply that starts like this is a new order, not an answer: "/…", "order …", "new order …". */
+// shortcut: a reply is an answer unless it starts with "/", "order " or "new order" — upgrade: a visible "not an answer" switch on the order box
+/**
+ * A reply that starts like this is not an answer to the waiting value: "/…", "order …", "new order …". M6 (D-chat1):
+ * it then goes on as ordinary chat text (a turn of the chat's run), never as a new order: a new order is a new chat.
+ */
 export const looksLikeOrder = (text: string) => /^\s*(\/|new order\b|order\s)/i.test(text);
-/** The order text without the "/" or "new order" escape. */
-export const orderText = (text: string) => text.replace(/^\s*\/\s*/, "").replace(/^\s*new order\b[:\s]*/i, "").trim() || text.trim();
 
 /** The newest run of this chat that waits for a value, with what it asks. null when none waits. */
 export async function waitingAsk(tx: Tx, chatId: string): Promise<WaitingAsk | null> {
   const rows = await tx.select({ id: runs.id, goal: runs.goal, mode: runs.mode, status: runs.status, ls: runs.loopState, sessionId: runs.sessionId, gate: gateEvents.kind })
     .from(runs)
-    .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
+    // M6 E4: the run of THIS chat (its task's run), not the run of the chat the session points at now.
+    .innerJoin(chatTaskState, eq(chatTaskState.runId, runs.id))
     .leftJoin(gateEvents, and(eq(gateEvents.runId, runs.id), isNull(gateEvents.closedAt)))
-    .where(and(eq(workSessions.chatId, chatId), inArray(runs.status, ["waiting_human", "paused", "running", "queued"])))
+    .where(and(eq(chatTaskState.chatId, chatId), inArray(runs.status, ["waiting_human", "paused", "running", "queued"])))
     .orderBy(desc(runs.updatedAt)).limit(5);
   for (const r of rows) {
     const tr = r.ls.training;

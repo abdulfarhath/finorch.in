@@ -43,6 +43,9 @@ export function keywordPick(cat: RouteCatalog, message: string): RoutePick | nul
   return many.length >= 2 ? runOf(cat, many[0]!.s.id) : null;
 }
 
+/** Text card fields only server code may set (their buttons start or stop runs). */
+const CODE_ONLY = ["known", "otherChat"];
+
 /**
  * The AI's card checked against the catalog (A-40): unknown or not-yet-signed subagents never run; an unknown agent
  * id is dropped; a removed kind becomes a run or a learning start.
@@ -60,10 +63,9 @@ export function aiPick(cat: RouteCatalog, c: { t: string; v: number; data: unkno
   }
   if (c.t === "agent_create") return learnStart(task, agentId);
   if (c.t === "teach") return learnStart(task, known(d.agentId) ?? agentId, d.startUrl);
-  // M5 D4: the "I know this one" buttons are code-made only; an AI text card never carries them.
-  if (c.t === "text" && c.data && typeof c.data === "object" && "known" in c.data) {
-    const { known: _drop, ...rest } = c.data as Record<string, unknown>;
-    void _drop;
+  // M5 D4 / M6 E4: the "I know this one" and the other-chat buttons are code-made only; an AI text card never carries them.
+  if (c.t === "text" && c.data && typeof c.data === "object" && CODE_ONLY.some((k) => k in (c.data as object))) {
+    const rest = Object.fromEntries(Object.entries(c.data as Record<string, unknown>).filter(([k]) => !CODE_ONLY.includes(k)));
     return { card: { ...c, data: rest } as TemplateCardValue };
   }
   return { card: c as TemplateCardValue };

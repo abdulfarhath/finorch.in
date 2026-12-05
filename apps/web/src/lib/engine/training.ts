@@ -782,7 +782,7 @@ async function fromOrder(l: Live, items: { name: string; label: string }[], why?
   for (const i of todo) tried.add(i.name);
   const got = await db(l, async (t) => {
     const f = await fillFromOrder(t, { userId: l.userId, sessionId: l.sessionId, runId: l.runId, runTokenCap: await runTokenCap(t, l.userId) }, l.goal, todo.map((i) => ({ ...i, why })));
-    for (const x of f) await appendRunCard(t, l.userId, l.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`));
+    for (const x of f) await appendRunCard(t, l.userId, l.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`), l.runId);
     return f;
   });
   const done = new Set(got.map((x) => x.name));
@@ -1093,7 +1093,7 @@ async function ruleFlow(l: Live, host: string, url: string, intent: string) {
     await updateTraining(t, l.runId, (tr) => { tr.phase = "rule"; tr.rule = host; tr.ruleUrl = url.slice(0, 500); tr.lastError = undefined; });
     await moveTo(l, t, S.waiting_human);
     await appendRunCard(t, l.userId, l.sessionId, textCard(
-      `Orchesh wants to work on ${host} for this run (step ${plain(intent)}). I am checking its terms; choose on the ${host} card that follows. After you allow it, the run opens ${host} by itself.`.slice(0, 400)));
+      `Orchesh wants to work on ${host} for this run (step ${plain(intent)}). I am checking its terms; choose on the ${host} card that follows. After you allow it, the run opens ${host} by itself.`.slice(0, 400)), l.runId);
   });
   await notify(l);
   const cur = await current(l);

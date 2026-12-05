@@ -29,7 +29,7 @@ export function takeHeldStart(userId: string, host: string, chatId: string): Hel
   return h;
 }
 
-/** Review fix 8: "new task" closes the old chat: every start held there for this user is dropped (none resumes later). */
+/** Review fix 8 / M6 E1: "new chat" closes the old chat: every start held there for this user is dropped (none resumes later). */
 export function dropHeldStarts(userId: string, chatId: string): void {
   for (const [k, v] of pendingStarts) if (k.startsWith(`${userId}|`) && v.chatId === chatId) pendingStarts.delete(k);
 }

@@ -51,3 +51,12 @@ export async function taskSummaryOfRun(tx: Tx, runId: string): Promise<{ chatId:
 export async function putTaskSummary(tx: Tx, chatId: string, summary: string): Promise<void> {
   await tx.update(chatTaskState).set({ summary: summary.slice(0, 1200), updatedAt: sql`now()` }).where(eq(chatTaskState.chatId, chatId));
 }
+
+/**
+ * M6 E4: the chat a run belongs to (the chat whose task started it; RLS: the caller's own), or null (a run started
+ * outside a chat). Run cards go there, never to whichever chat is newest, so two chats never mix.
+ */
+export async function chatOfRun(tx: Tx, runId: string): Promise<string | null> {
+  const [r] = await tx.select({ chatId: chatTaskState.chatId }).from(chatTaskState).where(eq(chatTaskState.runId, runId)).limit(1);
+  return r?.chatId ?? null;
+}

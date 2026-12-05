@@ -27,7 +27,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
   }
   const review = item.status === "ready_to_submit" || item.gate === "SUBMIT";
   // A gate or a stuck / outside-page step has its your_turn card in the chat; a pause or field review has none.
-  // shortcut: the link opens Home (the newest chat); a card in an older chat is not found there — upgrade: open the run's own chat by id
+  // M6 E4: the link opens the run's own chat (`/?chat=<id>`); a run with no chat: Home.
   const inChat = item.status === "waiting_human";
   const word = inChat ? T.goToCard : review ? T.review : T.openRun;
   const title = item.gate ? T.gateTitle[item.gate] : T.waitTitle[item.status as keyof typeof T.waitTitle] ?? T.waitTitle.waiting_human;
@@ -41,7 +41,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
       {/* M5 C4: the card with the one named button sits in the chat; the row goes to it. Pause and field review stay on the run page. */}
       <Link
         className="btn btn--secondary btn--sm"
-        href={inChat ? `/#turn-${item.runId}` : `/runs/${item.runId}`}
+        href={inChat ? `/${item.chatId ? `?chat=${item.chatId}` : ""}#turn-${item.runId}` : `/runs/${item.runId}`}
         aria-label={`${word}: ${title}, ${T.runReadout(item.runName, item.subagentName)}`}
       >
         {word}

@@ -358,14 +358,16 @@ export const fileCard = withFacts(
 );
 
 // ---- 3.17 text ----
-// `newOrder`: a run of this chat waits for the user's step and the user typed an order (D-119). The card offers
-// "stop it and do my new order", so the order is not a dead end. `newTask` (M3 C1) / `pageLoad` (M3 C3): see below.
+// M6 E3: no guessing fields (`newOrder` "stop it and do my new order" and `newTask` "new task" are gone): a new
+// order is a new chat. `otherChat` (M6 E4) / `pageLoad` (M3 C3) / `memory` / `known`: see below.
 export const text = withFacts(
   z.strictObject({
     markdown: z.string().max(1200),
-    newOrder: z.strictObject({ runId: Id, taskText: z.string().min(1).max(200) }).optional(),
-    /** M3 C1: a follow-up in the same chat: a "new task" button (= "/new"). */
-    newTask: z.literal(true).optional(),
+    /**
+     * M6 E4: another chat of this user has an open run: [go to it] (that chat, or the run page when it has no chat)
+     * and [stop it] (stops only that run, then starts `taskText` in this chat). Code only.
+     */
+    otherChat: z.strictObject({ runId: Id, chatId: Id.optional(), taskText: z.string().min(1).max(400) }).optional(),
     /** M3 C3: the run cannot read its page yet: [try again] and [I opened it]. */
     pageLoad: z.strictObject({ runId: Id }).optional(),
     /** M5 D3: a rule just kept: [forget] (approved) or [keep this] (proposed from a hint). */

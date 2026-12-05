@@ -14,12 +14,14 @@ import { fileNameOf, uploadToSession } from "./upload-client";
 import { UploadChips, useUploads } from "./UploadChips";
 
 export type OrderAgent = { id: string; name: string };
-export type OrderBoxHandle = { fill: (text: string, agentId?: string) => void };
+export type OrderBoxHandle = { fill: (text: string, agentId?: string) => void; focus: () => void };
 
 type Props = {
   agents: OrderAgent[];
   /** Work session whose chat receives the order (chat page); none = the current chat. */
   sessionId?: string;
+  /** M6 E4: the chat open on Home (`/?chat=<id>`); none = the newest chat. */
+  chatId?: string;
   placeholder: string;
   /** Upload route for "attach file" (sessions stream); null shows the button disabled with a note. */
   uploadRoute: string | null;
@@ -28,7 +30,7 @@ type Props = {
 };
 
 export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
-  { agents, sessionId, placeholder, uploadRoute, onDone },
+  { agents, sessionId, chatId, placeholder, uploadRoute, onDone },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -48,6 +50,9 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
     fill(t, a) {
       setText(t);
       if (a !== undefined) setAgentId(a);
+      box.current?.focus();
+    },
+    focus() {
       box.current?.focus();
     },
   }));
@@ -99,7 +104,7 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
     }
     setStatus("");
     start(async () => {
-      const r = await giveOrder({ text: t, ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}) });
+      const r = await giveOrder({ text: t, ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(chatId ? { chatId } : {}) });
       if (r.error) {
         setStatus(r.error);
         return;

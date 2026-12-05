@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HOST_RE } from "@/app/(app)/settings/rules/schema";
+import { HOST_RE } from "../../app/(app)/settings/rules/schema"; // relative: node:test (tsx from the repo root) has no "@/" alias
 import { ENUMS } from "./shared-shim";
 import { Id } from "./schemas";
 
@@ -46,10 +46,9 @@ export const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("focus_tab"), ...runId }),
   z.strictObject({ type: z.literal("run_pause"), ...runId }),
   z.strictObject({ type: z.literal("run_stop"), ...runId }),
-  // text card with newOrder: stop the waiting run, then place the typed order
-  z.strictObject({ type: z.literal("stop_and_order"), ...runId, taskText: z.string().min(1).max(200) }),
-  // M3 C1: text card "new task" button (= "/new"): a fresh chat thread, the next message is a new order
-  z.strictObject({ type: z.literal("new_task") }),
+  // M6 E4: the other-chat card: [go to it] opens that chat (navigation), [stop it] stops only that run, then the order
+  z.strictObject({ type: z.literal("open_chat"), chatId: Id }),
+  z.strictObject({ type: z.literal("stop_other"), ...runId, taskText: z.string().min(1).max(400) }),
   // M3 C3: "I can't read this page yet" card: try again (start sent again + look) / I opened it (look again)
   z.strictObject({ type: z.literal("load_retry"), ...runId }),
   z.strictObject({ type: z.literal("load_opened"), ...runId }),

@@ -1,4 +1,5 @@
-import { agents, asc, currentChatId } from "@orchesh/db";
+import { z } from "zod";
+import { agents, asc, chatHead, currentChatId, NEW_CHAT_NAME } from "@orchesh/db";
 import { DECK_TERMS } from "@orchesh/shared";
 import { waitingAsk } from "@/lib/chat-answer";
 import { extensionId } from "@/lib/extension-id";
@@ -10,13 +11,16 @@ import { SESSION_UPLOAD_ROUTE } from "@/lib/sessions-api";
 import { Chat } from "./chat/Chat";
 
 /**
- * Home is the chat (loop 4.3, SPEC-2 brief §6 stage 1): the order box and the thread of the current order (`/chat`
- * redirects here). No session in the address any more (loop 11.2: one hidden default session per user). The thread
- * is read from the DB on every request; nothing is written on GET.
+ * Home is the chat (loop 4.3, SPEC-2 brief §6 stage 1): the order box and the thread of one chat (`/chat` redirects
+ * here). M6 (D-chat1): one chat = one agent. Home shows the newest chat, or the chat named by `?chat=<id>` (the agents
+ * list and the other-chat card's [go to it]; RLS: only the caller's own, else the newest). The whole chat is shown
+ * (its first order on), under a thin header with the agent's name. Nothing is written on GET.
  */
-export default async function HomePage() {
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ chat?: string | string[] }> }) {
+  const asked = z.uuid().safeParse((await searchParams).chat).data;
   const data = await withRequestUser(async (tx) => {
-    const chatId = await currentChatId(tx); // loop 11.3: one thread per order; Home shows the newest order's thread
+    const head = (asked ? await chatHead(tx, asked) : null) ?? await newestHead(tx);
+    const chatId = head?.id ?? null;
     const thread = chatId ? await loadThread(tx, chatId) : [];
     const agentList = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.createdAt));
     const w = chatId ? await waitingAsk(tx, chatId) : null;
@@ -24,7 +28,8 @@ export default async function HomePage() {
     // Saved list under the order box (loop 9.2); the empty state's cards (loop 8.4) only when the chat has no message yet.
     const saved = await loadSavedSubagents(tx);
     const suggestions: Suggestion[] = thread.length ? [] : pickSuggestions(saved, DECK_TERMS.exampleOrders);
-    return { thread, agents: agentList, waiting, suggestions, saved };
+    // `chatId` goes to the page only when it is not the newest chat (the default of every action).
+    return { thread, agents: agentList, waiting, suggestions, saved, chatId: asked && head?.id === asked ? asked : undefined, title: head?.name ?? NEW_CHAT_NAME };
   });
   return (
     <Chat
@@ -35,6 +40,14 @@ export default async function HomePage() {
       waiting={data.waiting}
       suggestions={data.suggestions}
       saved={data.saved}
+      chatId={data.chatId}
+      title={data.title}
     />
   );
+}
+
+/** The newest chat with its name (no chat yet: null). */
+async function newestHead(tx: Parameters<typeof currentChatId>[0]) {
+  const id = await currentChatId(tx);
+  return id ? chatHead(tx, id) : null;
 }

@@ -44,6 +44,8 @@ export const SHELL_TERMS = {
   sideLabel: "navigation",
   asideLabel: "activity",
   skipToContent: "skip to content",
+  /** M6 E1: the rail button that opens a new, empty chat (one chat = one agent). */
+  newChat: "new chat",
   nav: { home: TERMS.home, agents: TERMS.agents, runs: TERMS.runs, subagents: TERMS.subagents, files: "files", usage: "usage", settings: "settings" },
   agentsGroup: TERMS.agents,
   live: (n: number) => `${n} live`,
@@ -354,9 +356,11 @@ export const DECK_TERMS = {
   },
   orderPlaceholder: "Renew the LUT for ABC Traders",
   replyPlaceholder: `Reply to the ${TERMS.orchestrator}`,
+  /** M6 E1: the order box of an empty chat (a new chat = a new agent). */
+  newChatPlaceholder: "What should this agent do?",
   /** Order box while a run waits for one value: the reply is that value (lib/chat-answer.ts). */
   answerPlaceholder: (label: string) => `Answer: ${label}`,
-  answerCardPlaceholder: (runNo: string) => `Run ${runNo} waits: fill the card above, or start with / for a new order`,
+  answerCardPlaceholder: (runNo: string) => `Run ${runNo} waits: fill the card above`,
   answerNeeded: "A run waits for your answer. The card is at the end of the chat.",
   liveLines: "runs in progress",
   yourTurnNow: "Your turn. The card is at the end of the chat.",
@@ -482,6 +486,10 @@ export const AGENTS_TERMS = {
   helpersTitle: `Shared ${TERMS.helpers}`,
   helpersNote: `Every ${TERMS.agent} uses these. You do not give them orders.`,
   helpers: { explorer: "explorer", resolver: "resolver", "recipe-tidy": "recipe tidy", router: "router" },
+  /** M6 E5: the user's chats (one chat = one agent being built), newest first. */
+  chatsTitle: "Your chats",
+  chatsNote: "One chat builds one agent. Open one to go on.",
+  noOutcome: "No run yet.",
 } as const;
 
 /** Old agents list (FX8.2, Officers.html), now the per-agent subagent list behind /agents/[id]. */
