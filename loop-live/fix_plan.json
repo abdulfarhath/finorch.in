@@ -35,6 +35,62 @@
           "title": "Skeptical review of M1",
           "done_means": "A fresh reviewer agent checks the merged diff for R2/R3/R4 breaks, wrong logic and missing tests; findings become new items.",
           "test": "pnpm typecheck && pnpm test",
+          "passes": true,
+          "notes": "review done 6 Dec: 1 blocker, 6 should-fix, 4 nits -> M1b"
+        }
+      ]
+    },
+    {
+      "id": "M1b",
+      "title": "Review fixes",
+      "reviewed": false,
+      "items": [
+        {
+          "id": "R1",
+          "title": "BLOCKER hint value check: punctuation, long values, passwords",
+          "test": "hints.test.ts",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "R2",
+          "title": "Row buttons only guard, never open false R4 gates",
+          "test": "packages/snapshot gates/dom tests",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "R3",
+          "title": "Forget only task-only values (invert keep list)",
+          "test": "order-leak.test.ts",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "R4",
+          "title": "User-recorded step labels/intent checked for value echo",
+          "test": "training/step-saver test",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "R5",
+          "title": "stop_and_order on an old card: skip stop if run not waiting",
+          "test": "typecheck",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "R6",
+          "title": "Error status wraps (no ellipsis)",
+          "test": "typecheck",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "R7",
+          "title": "Nits: one run name order, options stay dropped, hint keeps manual step, comment",
+          "test": "tests",
           "passes": false,
           "notes": ""
         }
