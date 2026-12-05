@@ -2,13 +2,14 @@
 /** @jsxRuntime automatic */
 
 import { useId, useState, type FormEvent } from "react";
-import { ChevronRight, CircleCheck, CircleX, Hand, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleCheck, CircleX, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
 import { DECK_TERMS, FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
 import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
 } from "../schemas";
+import { handoffWords, workingLine } from "../handoff";
 import { ENUMS, TERMS, type RuleVerdict, type RunMode, type StepMethod } from "../shared-shim";
 import {
   Btn, fmtBytes, fmtDateTime, fmtDuration, fmtTokens, methodWord, Pending, RUN_STATE, Shell, StateWord, STEP_STATE,
@@ -31,6 +32,7 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
   const live = !["done", "failed", "stopped"].includes(f.status);
   const percent = f.totalSteps > 0 ? Math.round((done / f.totalSteps) * 100) : 0;
   const now = currentStep(f.steps);
+  const working = f.status === "running" && f.now ? workingLine(f.now) : null;
   return (
     <Shell
       title={f.title}
@@ -69,8 +71,10 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
       >
         <div className={`fill${state.tone === "wait" ? " wait" : ""}`} style={{ width: `${percent}%` }} />
       </div>
-      {/* M4 W2: only the current step on the card; the full list opens from the small "N steps" toggle. */}
-      {now && (
+      {/* M5 C6: while the run works, one short present-tense line from the step's intent ("searching chinnu…"). */}
+      {working ? (
+        <p className="tpl-now tpl-one-line" title={working}>{working}</p>
+      ) : /* M4 W2: only the current step on the card; the full list opens from the small "N steps" toggle. */ now && (
         <p className="tpl-now tpl-one-line" title={now.title}>
           <span className="tpl-sr-only">now, </span>step {now.no}: {now.title}
         </p>
@@ -139,60 +143,58 @@ const CHECKPOINT_WORD: Record<z.infer<typeof Checkpoint>, string> = {
   OTHER: "a step for you",
 };
 
+/**
+ * M5 C4 (owner: "when it needs me it shows ONE button saying 'sign in'; I click it after signing in, it continues"):
+ * one short line says what to do, ONE primary button names what the user did (handoffWords) and is the existing
+ * `continue`, plus a small "go to tab". `data-turn` lets the side panel's your-turn row point at the card.
+ */
 export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
   const f = data.facts;
   const [value, setValue] = useState("");
   const inputId = useId();
+  const words = handoffWords(data.kind, f?.site);
+  // A step handed over (stuck, outside page) keeps its own first line: it says which step it is.
+  const own = data.kind === "OTHER" ? data.instructions[0] : undefined;
   const save = (e: FormEvent) => {
     e.preventDefault();
     onAction({ type: "gate_input_save", runId: data.runId, stepNo: data.stepNo, value });
   };
   return (
-    <Shell
-      title={`${TERMS.gate}: ${CHECKPOINT_WORD[data.kind]}`}
-      tone="wait"
-      actions={
-        <>
-          <Btn primary onClick={() => onAction({ type: "continue", runId: data.runId })}>
-            {TERMS.continueAfterGate}
-          </Btn>
-          <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to site tab</Btn>
-          <Btn onClick={() => onAction({ type: "run_stop", runId: data.runId })}>stop {TERMS.run}</Btn>
-        </>
-      }
-    >
-      <div className="line">
-        <StateWord icon={Hand} word={TERMS.stateLabel.waiting} tone="wait" />
-        <span className="readout">
-          {f ? `${f.title}, ` : ""}step {data.stepNo}
-          {f && `, since ${fmtDateTime(f.openedAt)}`}
-          {f?.deadlineAt && `, by ${fmtDateTime(f.deadlineAt)}`}
-        </span>
-      </div>
-      <ol className="tpl-ol">
-        {data.instructions.map((s, i) => (
-          <li key={i}>{s}</li>
-        ))}
-      </ol>
-      <p className="note">I do not see what you type. Nothing is recorded during this step.</p>
-      {data.needsInput && (
-        <form className="field" onSubmit={save}>
-          <label htmlFor={inputId}>{data.needsInput.label}</label>
-          <div className="btns">
-            <input
-              id={inputId}
-              className="input"
-              value={value}
-              maxLength={200}
-              pattern={data.needsInput.pattern}
-              required
-              onChange={(e) => setValue(e.target.value)}
-            />
-            <Btn type="submit">save</Btn>
-          </div>
-        </form>
-      )}
-    </Shell>
+    <div data-turn={data.runId}>
+      <Shell
+        title={`${TERMS.gate}: ${CHECKPOINT_WORD[data.kind]}`}
+        tone="wait"
+        actions={
+          <>
+            <Btn primary onClick={() => onAction({ type: "continue", runId: data.runId })}>{words.button}</Btn>
+            <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to tab</Btn>
+          </>
+        }
+      >
+        <p className="tpl-wrap">
+          {own && <>{own} </>}
+          {words.line}
+        </p>
+        <p className="note">I do not see what you type. Nothing is recorded during this step.</p>
+        {data.needsInput && (
+          <form className="field" onSubmit={save}>
+            <label htmlFor={inputId}>{data.needsInput.label}</label>
+            <div className="btns">
+              <input
+                id={inputId}
+                className="input"
+                value={value}
+                maxLength={200}
+                pattern={data.needsInput.pattern}
+                required
+                onChange={(e) => setValue(e.target.value)}
+              />
+              <Btn type="submit">save</Btn>
+            </div>
+          </form>
+        )}
+      </Shell>
+    </div>
   );
 }
 

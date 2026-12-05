@@ -199,14 +199,14 @@
         {
           "id": "C4",
           "what": "Named one-button human steps in the chat card",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/handoff D-hand1: handoffWords + one named primary button, panel row links to the chat card"
         },
         {
           "id": "C6",
           "what": "Short working line from step intent",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/handoff D-hand1: workingLine from in-flight intent (run_progress facts.now)"
         },
         {
           "id": "D2",
@@ -223,8 +223,8 @@
         {
           "id": "D4",
           "what": "Full-text intent match offers saved subagent replay",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/handoff D-hand1: token-overlap intent match + 'I know this one' card; AI repair with a new label is noted as a draft version"
         },
         {
           "id": "D5",

@@ -1,0 +1,142 @@
+/**
+ * M5 C4 / C6 (owner, 6 Dec 2026: "like Claude Code: when it needs me it shows ONE button saying 'sign in' …"):
+ * the your_turn card has ONE primary button whose words name what the user did, one short line above it, and a
+ * small "go to tab"; the run card shows one short present-tense working line from the current step's intent.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { handoffWords, siteName, workingLine } from "./handoff";
+import { REGISTRY } from "./registry";
+
+const ID = "00000000-0000-4000-8000-000000000001";
+const noop = () => {};
+
+test("C4: the button names what the user did, from the gate kind", () => {
+  assert.equal(handoffWords("LOGIN", "web.whatsapp.com").button, "I signed in");
+  assert.equal(handoffWords("OTP", null).button, "I entered the code");
+  assert.equal(handoffWords("AADHAAR", null).button, "I entered the code");
+  assert.equal(handoffWords("AADHAAR_OTP", null).button, "I entered the code");
+  assert.equal(handoffWords("CAPTCHA", "services.gst.gov.in").button, "captcha done");
+  assert.equal(handoffWords("PAYMENT", "www.myntra.com").button, "I paid");
+  assert.equal(handoffWords("SUBMIT", "services.gst.gov.in").button, "I submitted");
+  assert.equal(handoffWords("OTHER", null).button, "done");
+  assert.equal(handoffWords("BLOCKED", null).button, "done");
+  assert.equal(handoffWords("anything new", null).button, "done");
+});
+
+test("C4: Send on a mail or message site is \"I pressed Send\"", () => {
+  assert.equal(handoffWords("SUBMIT", "web.whatsapp.com").button, "I pressed Send");
+  assert.equal(handoffWords("SUBMIT", "mail.google.com").button, "I pressed Send");
+  assert.equal(handoffWords("SUBMIT", "outlook.live.com").button, "I pressed Send");
+});
+
+test("C4: one short line says what to do, with the site's name", () => {
+  assert.equal(handoffWords("LOGIN", "web.whatsapp.com").line, "Sign in to WhatsApp in the tab, then press the button.");
+  assert.equal(handoffWords("CAPTCHA", "services.gst.gov.in").line, "Fill the captcha on the GST portal in the tab, then press the button.");
+  assert.equal(handoffWords("LOGIN", null).line, "Sign in to the site in the tab, then press the button.");
+  for (const k of ["LOGIN", "OTP", "CAPTCHA", "PAYMENT", "SUBMIT", "DSC", "EVC", "GSK", "REVIEW", "OTHER"]) {
+    const w = handoffWords(k, "web.whatsapp.com");
+    assert.ok(w.line.length <= 90, `${k}: ${w.line}`);
+    assert.match(w.line, /press the button\.$/, k);
+  }
+});
+
+test("C4: site names: known sites by name, else the host without www", () => {
+  assert.equal(siteName("web.whatsapp.com"), "WhatsApp");
+  assert.equal(siteName("mail.google.com"), "Gmail");
+  assert.equal(siteName("accounts.google.com"), "Google");
+  assert.equal(siteName("www.youtube.com"), "YouTube");
+  assert.equal(siteName("www.example.org"), "example.org");
+  assert.equal(siteName(null), "the site");
+  assert.equal(siteName(""), "the site");
+});
+
+test("C6: working line: present tense, \"…\" at the end", () => {
+  assert.equal(workingLine("search chinnu"), "searching chinnu…");
+  assert.equal(workingLine("Open the chat with chinnu"), "opening the chat with chinnu…");
+  assert.equal(workingLine("type hi in the message box"), "typing hi in the message box…");
+  assert.equal(workingLine("click Send"), "clicking Send…");
+  assert.equal(workingLine("submit the form"), "submitting the form…");
+  assert.equal(workingLine("stop the video"), "stopping the video…");
+  assert.equal(workingLine("choose the state"), "choosing the state…");
+  assert.equal(workingLine("visit the page"), "visiting the page…");
+  assert.equal(workingLine("see the list"), "seeing the list…");
+  assert.equal(workingLine("tie the knot"), "tying the knot…");
+  assert.equal(workingLine("waiting for the page"), "waiting for the page…");
+});
+
+test("C6: a session tag in the intent is dropped (no value, no value name)", () => {
+  assert.equal(workingLine("type [session.search_query] in the search box"), "typing in the search box…");
+  assert.equal(workingLine("search [session.contact_name]"), "searching…");
+  assert.equal(workingLine("fill session.pan in PAN"), "filling in PAN…");
+  assert.doesNotMatch(workingLine("type [session.msg] then [session.x_2]."), /session|\[|\]/);
+});
+
+test("C6: empty, long and odd intents", () => {
+  assert.equal(workingLine(""), "working…");
+  assert.equal(workingLine("   "), "working…");
+  assert.equal(workingLine("[session.x]"), "working…");
+  assert.equal(workingLine("search chinnu..."), "searching chinnu…");
+  assert.equal(workingLine("search chinnu."), "searching chinnu…");
+  const long = workingLine(`search ${"a".repeat(200)}`);
+  assert.ok(long.length <= 60, long);
+  assert.ok(long.endsWith("…"));
+});
+
+const buttons = (html: string) => [...html.matchAll(/<button[^>]*class="([^"]*)"[^>]*>([^<]*)<\/button>/g)].map((m) => ({ cls: m[1]!, text: m[2]! }));
+
+test("C4: the your_turn card has ONE primary button named for the gate, and a small go to tab", () => {
+  const data = {
+    runId: ID, stepNo: 2, kind: "LOGIN", instructions: ["Your turn in the site tab: login."],
+    facts: { runLabel: "run 0001", title: "whatsapp", who: "cyan", openedAt: "2026-12-06T10:00:00.000Z", deadlineAt: null, site: "web.whatsapp.com" },
+  };
+  const node = REGISTRY.your_turn.versions[1]!.render(data, noop);
+  assert.ok(node, "renders");
+  const html = renderToStaticMarkup(node);
+  const b = buttons(html);
+  const primary = b.filter((x) => x.cls.includes("btn--primary"));
+  assert.equal(primary.length, 1);
+  assert.equal(primary[0]!.text, "I signed in");
+  assert.ok(b.some((x) => x.text === "go to tab" && !x.cls.includes("btn--primary")));
+  assert.match(html, /Sign in to WhatsApp in the tab, then press the button\./);
+});
+
+test("C4: a stuck step keeps its own words and the button says done", () => {
+  const data = { runId: ID, stepNo: 3, kind: "OTHER", instructions: ["I could not do: open the chat.", "Do this one step yourself."] };
+  const html = renderToStaticMarkup(REGISTRY.your_turn.versions[1]!.render(data, noop)!);
+  const primary = buttons(html).filter((x) => x.cls.includes("btn--primary"));
+  assert.deepEqual(primary.map((x) => x.text), ["done"]);
+  assert.match(html, /I could not do: open the chat\./);
+});
+
+test("C4: the your_turn card has an anchor the side panel links to", () => {
+  const data = { runId: ID, stepNo: 1, kind: "CAPTCHA", instructions: ["x"] };
+  const html = renderToStaticMarkup(REGISTRY.your_turn.versions[1]!.render(data, noop)!);
+  assert.match(html, new RegExp(`data-turn="${ID}"`));
+});
+
+test("C6: a running run card shows the working line; a waiting one does not", () => {
+  const facts = (status: string, now?: string) => ({
+    runLabel: "run 0001", title: "whatsapp", who: "cyan", mode: "training", status,
+    steps: [{ no: 1, title: "open web.whatsapp.com", method: "ai", status: "done", tokens: null }],
+    totalSteps: 1, tokens: 10, elapsedSec: 5, ...(now !== undefined ? { now } : {}),
+  });
+  const running = renderToStaticMarkup(REGISTRY.run_progress.versions[1]!.render({ runId: ID, facts: facts("running", "search [session.contact]") }, noop)!);
+  assert.match(running, /searching…/);
+  assert.doesNotMatch(running, /session\./);
+  const waiting = renderToStaticMarkup(REGISTRY.run_progress.versions[1]!.render({ runId: ID, facts: facts("waiting_human", "search chinnu") }, noop)!);
+  assert.doesNotMatch(waiting, /searching chinnu…/);
+});
+
+test("D4: the \"I know this one\" card: [run it] is the one primary, [learn again] beside it", () => {
+  const data = { markdown: "I know this one: WhatsApp message.", known: { subagentId: ID, name: "WhatsApp message", taskText: "message chinnu" } };
+  const acts: unknown[] = [];
+  const node = REGISTRY.text.versions[1]!.render(data, (a) => acts.push(a));
+  assert.ok(node, "renders");
+  const html = renderToStaticMarkup(node);
+  const b = buttons(html);
+  assert.deepEqual(b.filter((x) => x.cls.includes("btn--primary")).map((x) => x.text), ["run it"]);
+  assert.ok(b.some((x) => x.text === "learn again" && !x.cls.includes("btn--primary")));
+  assert.match(html, /I know this one: WhatsApp message\./);
+});

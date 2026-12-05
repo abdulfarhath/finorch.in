@@ -60,5 +60,11 @@ export function aiPick(cat: RouteCatalog, c: { t: string; v: number; data: unkno
   }
   if (c.t === "agent_create") return learnStart(task, agentId);
   if (c.t === "teach") return learnStart(task, known(d.agentId) ?? agentId, d.startUrl);
+  // M5 D4: the "I know this one" buttons are code-made only; an AI text card never carries them.
+  if (c.t === "text" && c.data && typeof c.data === "object" && "known" in c.data) {
+    const { known: _drop, ...rest } = c.data as Record<string, unknown>;
+    void _drop;
+    return { card: { ...c, data: rest } as TemplateCardValue };
+  }
   return { card: c as TemplateCardValue };
 }

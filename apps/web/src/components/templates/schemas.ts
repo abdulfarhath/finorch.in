@@ -123,6 +123,8 @@ export const runProgress = withFacts(
     totalSteps: z.number().int().min(0),
     tokens: Tokens,
     elapsedSec: z.number().int().min(0),
+    /** M5 C6: the intent of the step the run works on now (running only); the card shows it as "searching …". */
+    now: Short.nullable().optional(),
   }),
 );
 
@@ -138,7 +140,11 @@ export const yourTurn = withFacts(
     instructions: z.array(z.string().max(120)).min(1).max(6),
     needsInput: z.strictObject({ label: z.string().max(80), pattern: z.string().max(200).optional() }).optional(),
   }),
-  z.strictObject({ runLabel: Short, title: Short, who: Palette, openedAt: IsoDate, deadlineAt: IsoDate.nullable() }),
+  z.strictObject({
+    runLabel: Short, title: Short, who: Palette, openedAt: IsoDate, deadlineAt: IsoDate.nullable(),
+    /** M5 C4: host of the run's tab (or the outside page it moved to); the card names the site ("Sign in to WhatsApp"). */
+    site: z.string().max(253).nullable().optional(),
+  }),
 );
 
 // ---- 3.7 field_review ----
@@ -362,6 +368,17 @@ export const text = withFacts(
     newTask: z.literal(true).optional(),
     /** M3 C3: the run cannot read its page yet: [try again] and [I opened it]. */
     pageLoad: z.strictObject({ runId: Id }).optional(),
+    /**
+     * M5 D4: a new order fits a saved subagent by intent: [run it] (run_start) and [learn again] (teach_start).
+     * Code only: the router drops it from an AI card (route-pick.ts aiPick).
+     */
+    known: z.strictObject({
+      subagentId: Id,
+      name: Short,
+      taskText: z.string().min(1).max(200),
+      agentId: Id.optional(),
+      startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+    }).optional(),
   }),
   z.strictObject({}),
 );
