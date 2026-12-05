@@ -362,6 +362,8 @@ export const DECK_TERMS = {
   attachSoon: "Attach files on the work page (not here yet).",
   attached: "attached to this work",
   attachFailed: "The file was not attached. Try again.",
+  /** M4 W5: the [+] button of the input bar and the small panel it opens. */
+  orderMore: "attach a file or choose the agent",
   working: "working",
   /** loop 9.4: a saved subagent fits the order, but one of its sites waits for the user's allow (the card above). */
   allowSiteFirst: `Allow the site on the card above first. Then press ${TERMS.run} on it in your saved list.`,

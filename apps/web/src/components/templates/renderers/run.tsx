@@ -2,10 +2,9 @@
 /** @jsxRuntime automatic */
 
 import { useId, useState, type FormEvent } from "react";
-import { CircleCheck, CircleX, Hand, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleCheck, CircleX, Hand, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
 import { DECK_TERMS, FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
-import { Avatar } from "../Avatar";
 import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
@@ -31,11 +30,11 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
   const done = f.steps.filter((s) => s.status === "done").length;
   const live = !["done", "failed", "stopped"].includes(f.status);
   const percent = f.totalSteps > 0 ? Math.round((done / f.totalSteps) * 100) : 0;
+  const now = currentStep(f.steps);
   return (
     <Shell
       title={f.title}
       tone={state.tone === "err" ? "err" : undefined}
-      head={<Avatar role="subagent" palette={f.who} working={state.avatar === "working"} size={32} />}
       actions={
         live && (
           <>
@@ -70,28 +69,52 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
       >
         <div className={`fill${state.tone === "wait" ? " wait" : ""}`} style={{ width: `${percent}%` }} />
       </div>
-      <ol className="tpl-steps" aria-label="steps">
-        {f.steps.map((s) => (
-          <li key={s.no} className={`tpl-step tpl-step--${s.status}`}>
-            <span className="tpl-step__no" aria-hidden="true">{s.no}</span>
-            <span className="tpl-step__text">
-              <span className="tpl-sr-only">step {s.no}: </span>
-              {s.title}
-              {s.note && <span className="small muted"> · {s.note}</span>}
-            </span>
-            <span className="tpl-step__meta">
-              <StateWord {...STEP_STATE[s.status]} />
-              {s.method && <span className="tpl-chip">{methodWord(s.method)}</span>}
-              {s.tokens !== null && <span className="tpl-chip">{fmtTokens(s.tokens)}</span>}
-            </span>
-          </li>
-        ))}
-      </ol>
-      <span className="readout">
-        tokens this {TERMS.run}: {fmtTokens(f.tokens)}, {fmtDuration(f.elapsedSec)}
-      </span>
+      {/* M4 W2: only the current step on the card; the full list opens from the small "N steps" toggle. */}
+      {now && (
+        <p className="tpl-now tpl-one-line" title={now.title}>
+          <span className="tpl-sr-only">now, </span>step {now.no}: {now.title}
+        </p>
+      )}
+      <details className="tpl-more">
+        <summary>
+          <ChevronRight aria-hidden="true" size={14} className="tpl-more__icon" />
+          {f.steps.length} {f.steps.length === 1 ? "step" : "steps"}
+        </summary>
+        <ol className="tpl-steps" aria-label="steps">
+          {f.steps.map((s) => (
+            <li key={s.no} className={`tpl-step tpl-step--${s.status}`}>
+              <span className="tpl-step__no" aria-hidden="true">{s.no}</span>
+              <span className="tpl-step__text">
+                <span className="tpl-sr-only">step {s.no}: </span>
+                {s.title}
+                {s.note && <span className="small muted"> · {s.note}</span>}
+              </span>
+              <span className="tpl-step__meta">
+                <StateWord {...STEP_STATE[s.status]} />
+                {s.method && <span className="tpl-chip">{methodWord(s.method)}</span>}
+                {s.tokens !== null && <span className="tpl-chip">{fmtTokens(s.tokens)}</span>}
+              </span>
+            </li>
+          ))}
+        </ol>
+        <span className="readout">
+          tokens this {TERMS.run}: {fmtTokens(f.tokens)}, {fmtDuration(f.elapsedSec)}
+        </span>
+      </details>
     </Shell>
   );
+}
+
+/**
+ * The step the run is on now (M4 W2): the one running or waiting for you, else the failed one, else the next to do,
+ * else the last done. null when the run has no steps yet.
+ */
+export function currentStep<S extends { status: string }>(steps: readonly S[]): S | null {
+  return steps.find((s) => s.status === "running" || s.status === "waiting")
+    ?? steps.find((s) => s.status === "failed")
+    ?? steps.find((s) => s.status === "todo")
+    ?? steps[steps.length - 1]
+    ?? null;
 }
 
 /** A run from a saved subagent vs a learning run; other modes get no badge. Text, not colour only. */
@@ -128,7 +151,6 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
     <Shell
       title={`${TERMS.gate}: ${CHECKPOINT_WORD[data.kind]}`}
       tone="wait"
-      head={<Avatar role="subagent" palette={f?.who} size={32} />}
       actions={
         <>
           <Btn primary onClick={() => onAction({ type: "continue", runId: data.runId })}>
@@ -231,23 +253,13 @@ export function FieldReview({ data, onAction }: RendererProps<FieldReviewData>) 
                       <td className="act">
                         <div className="btns tpl-nowrap">
                           {v?.valueMasked && (
-                            <button
-                              type="button"
-                              className="btn btn--secondary btn--sm"
-                              aria-label={`show value of ${x.label}`}
-                              onClick={() => onAction({ type: "vault_reveal", runId: data.runId, key: x.key })}
-                            >
+                            <Btn label={`show value of ${x.label}`} onClick={() => onAction({ type: "vault_reveal", runId: data.runId, key: x.key })}>
                               show
-                            </button>
+                            </Btn>
                           )}
-                          <button
-                            type="button"
-                            className="btn btn--secondary btn--sm"
-                            aria-label={`edit ${x.label}`}
-                            onClick={() => onAction({ type: "field_edit", runId: data.runId, key: x.key })}
-                          >
+                          <Btn label={`edit ${x.label}`} onClick={() => onAction({ type: "field_edit", runId: data.runId, key: x.key })}>
                             edit
-                          </button>
+                          </Btn>
                         </div>
                       </td>
                     </tr>
@@ -332,7 +344,6 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
   return (
     <Shell
       title={f ? f.title : TERMS.run}
-      head={<Avatar role="subagent" palette={f?.who} working={state.avatar === "working"} size={32} />}
       actions={
         <>
           <Btn onClick={() => onAction({ type: "open_run", runId: data.runId })}>open {TERMS.run}</Btn>
@@ -387,14 +398,9 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
                       <td>{e.label}</td>
                       <td className="num readout">{fmtBytes(e.sizeBytes)}</td>
                       <td className="act">
-                        <button
-                          type="button"
-                          className="btn btn--secondary btn--sm"
-                          aria-label={`open ${e.label}`}
-                          onClick={() => onAction({ type: "open_evidence", evidenceId: e.id })}
-                        >
+                        <Btn label={`open ${e.label}`} onClick={() => onAction({ type: "open_evidence", evidenceId: e.id })}>
                           open
-                        </button>
+                        </Btn>
                       </td>
                     </tr>
                   ))}
@@ -473,18 +479,19 @@ export function ErrorTemplate({ data, onAction }: RendererProps<ErrorData>) {
     ? `${f.runLabel} ${f.paused ? "paused" : f.stopped ? "stopped" : "failed"}${f.stepNo ? ` at step ${f.stepNo}` : ""}${f.stepTitle ? `, ${f.stepTitle}` : ""}`
     : "failed";
   const runId = data.runId;
+  // M4 W2: at most one primary button: the key fix, else resume, else try again.
+  const main = data.code === "KEY_FAILED" ? "key" : runId && f?.paused ? "open" : "retry";
   return (
     <Shell
       title={where}
       tone={f?.stopped ? "err" : undefined}
-      head={<Avatar role="subagent" size={32} />}
       actions={
         <>
           {data.code === "KEY_FAILED" && <Btn primary onClick={() => onAction({ type: "open_settings", page: "keys" })}>fix key</Btn>}
           {data.code === "RULE_STOP" && <Btn onClick={() => onAction({ type: "open_settings", page: "rules" })}>open site rules</Btn>}
-          {runId && f?.paused && <Btn primary onClick={() => onAction({ type: "open_run", runId })}>open run to resume</Btn>}
+          {runId && f?.paused && <Btn primary={main === "open"} onClick={() => onAction({ type: "open_run", runId })}>open run to resume</Btn>}
           {runId && data.canRetry && !f?.paused && (
-            <Btn primary={data.code !== "KEY_FAILED"} onClick={() => onAction({ type: "run_retry", runId, fromStep: f?.stepNo ?? undefined })}>
+            <Btn primary={main === "retry"} onClick={() => onAction({ type: "run_retry", runId, fromStep: f?.stepNo ?? undefined })}>
               try again
             </Btn>
           )}
