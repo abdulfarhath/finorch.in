@@ -15,7 +15,7 @@ const task = (o: Partial<{ status: "open" | "done"; site: string | null; goal: s
 
 test("C1: a message while the chat's run is open is a turn of that run, never a new order", () => {
   for (const status of ["queued", "running", "waiting_human", "paused", "ready_to_submit"] as const) {
-    assert.deepEqual(chatTurn({ text: "search chinnu now", active: { id: "r1", status }, task: task(), now }), { kind: "turn", runId: "r1" }, status);
+    assert.deepEqual(chatTurn({ text: "search chinnu now", active: { id: "r1", status }, task: { ...task(), runId: "r1" }, now }), { kind: "turn", runId: "r1" }, status);
   }
 });
 
@@ -65,4 +65,44 @@ test("C1: the follow-up's start page is the task's site (host or origin), https 
   assert.equal(siteStartUrl("http://web.whatsapp.com"), undefined);
   assert.equal(siteStartUrl("localhost"), undefined);
   assert.equal(siteStartUrl("not a host!"), undefined);
+});
+
+// ── review fixes 2, 4, 5, 6 ─────────────────────────────────────────────────
+
+const own = (o: Partial<{ status: "open" | "done"; site: string | null; goal: string; updatedAt: Date; runId: string | null }> = {}) =>
+  ({ ...task({ status: "open", updatedAt: ago(5_000) }), runId: "r1", ...o });
+
+test("fix 2: a queued run the extension never picked up is no turn: the message is a follow-up (or a new order)", () => {
+  const unstarted = { id: "r1", status: "queued", unstarted: true };
+  assert.deepEqual(chatTurn({ text: "hello", active: unstarted, task: own(), now }), { kind: "follow_up", site: "web.whatsapp.com", prevGoal: task().goal });
+  assert.equal(chatTurn({ text: "hello", active: unstarted, task: null, now }).kind, "new");
+  // A queued run that did start (or logged a step) is still a turn.
+  assert.deepEqual(chatTurn({ text: "hello", active: { id: "r1", status: "queued", unstarted: false }, task: own(), now }), { kind: "turn", runId: "r1" });
+});
+
+test("fix 4: an open run that is not this chat's task (after 'new task') is busy, never a turn of the old chat's run", () => {
+  const active = { id: "r1", status: "running" };
+  assert.deepEqual(chatTurn({ text: "search chinnu", active, task: own(), now }), { kind: "turn", runId: "r1" });
+  assert.deepEqual(chatTurn({ text: "search chinnu", active, task: null, now }), { kind: "busy", runId: "r1" });
+  assert.deepEqual(chatTurn({ text: "search chinnu", active, task: own({ runId: "r0" }), now }), { kind: "busy", runId: "r1" });
+  assert.deepEqual(chatTurn({ text: "search chinnu", active, task: own({ runId: null }), now }), { kind: "busy", runId: "r1" });
+});
+
+test("fix 5: a follow-up that names another site is a new order; the same site (or a subdomain of it) stays a follow-up", () => {
+  const t = task();
+  assert.equal(chatTurn({ text: "now search on amazon.in", hosts: ["amazon.in"], active: null, task: t, now }).kind, "new");
+  assert.equal(chatTurn({ text: "open whatsapp.com and search", hosts: ["whatsapp.com"], active: null, task: t, now }).kind, "follow_up");
+  assert.equal(chatTurn({ text: "go on", hosts: [], active: null, task: t, now }).kind, "follow_up");
+  const local = task({ site: "http://localhost:4000" });
+  assert.equal(chatTurn({ text: "x", hosts: ["localhost"], active: null, task: local, now }).kind, "follow_up");
+  assert.equal(chatTurn({ text: "x", hosts: ["gmail.com"], active: null, task: local, now }).kind, "new");
+});
+
+test("fix 6: the earlier goal is no follow-up context when a word run in it is a session value (R2)", () => {
+  const values = new Set(["ravi kumar"]);
+  const isValue = (w: string) => values.has(w.toLowerCase());
+  assert.equal(followUpGuide("send hi to Ravi Kumar on whatsapp", isValue, "search chinnu"), undefined);
+  // A value the new order names itself is the explorer's goal already (same rule as a hint, L1).
+  assert.ok(followUpGuide("send hi to Ravi Kumar", isValue, "now call Ravi Kumar"));
+  assert.ok(followUpGuide("send hi to chinnu", isValue, "search chinnu"));
 });

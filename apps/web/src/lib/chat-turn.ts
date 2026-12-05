@@ -7,6 +7,7 @@
  * PRIVACY (R2, R3): the kept goal is the user's own order words after the caller's PII + secret scan; a goal that
  * looked like PII is stored as NOT_KEPT and never given to the explorer as context. No session value is read here.
  */
+import { hintHasValue } from "./engine/hints";
 
 /** A follow-up is possible this long after the chat's last run ended. */
 export const FOLLOW_UP_MS = 30 * 60_000;
@@ -23,24 +24,43 @@ const NON_TERMINAL = new Set(["queued", "running", "waiting_human", "paused", "r
 
 export type ChatTurn =
   | { kind: "turn"; runId: string }
+  /** Review fix 4: a run is open that is not this chat's task (the default session moved to a new chat). */
+  | { kind: "busy"; runId: string }
   | { kind: "follow_up"; site: string; prevGoal: string }
   | { kind: "new" };
 
+/** The host of a task site (a host, or an origin for the dev simulator), lower case; null when it does not parse. */
+function siteHost(site: string): string | null {
+  const raw = /^[a-z]+:\/\//i.test(site) ? site : `https://${site}`;
+  return URL.canParse(raw) ? new URL(raw).hostname.toLowerCase() : null;
+}
+/** Same site: equal hosts, or one a subdomain of the other ("whatsapp.com" and "web.whatsapp.com"). */
+const sameSite = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+
 /**
- * What a chat message is. `active`: the newest run of the chat that has not ended. `task`: the chat's working memory
- * (updatedAt = the run's start or end). Order: "/new" -> new; an open run -> a turn of it; an open task, or a run that
- * ended less than FOLLOW_UP_MS ago, with a known site -> a follow-up there; else a new order.
+ * What a chat message is. `active`: the newest run of the chat's session that has not ended (`unstarted`: queued, the
+ * extension never took it, no step: the caller fails it, so it takes no turns). `task`: the chat's working memory
+ * (updatedAt = the run's start or end; runId = the run this chat started). `hosts`: the sites the message names
+ * (site-check extractHosts). Order: "/new" -> new; an open run of THIS chat's task -> a turn of it; another open run
+ * -> busy; an open task, or a run that ended less than FOLLOW_UP_MS ago, with a known site the message does not
+ * contradict -> a follow-up there; else a new order.
  */
 export function chatTurn(i: {
   text: string;
-  active: { id: string; status: string } | null;
-  task: { status: string; site: string | null; goal: string; updatedAt: Date } | null;
+  hosts?: readonly string[];
+  active: { id: string; status: string; unstarted?: boolean } | null;
+  task: { status: string; site: string | null; goal: string; updatedAt: Date; runId?: string | null } | null;
   now: Date;
 }): ChatTurn {
   if (isNewTask(i.text)) return { kind: "new" };
-  if (i.active && NON_TERMINAL.has(i.active.status)) return { kind: "turn", runId: i.active.id };
+  if (i.active && NON_TERMINAL.has(i.active.status) && !i.active.unstarted) {
+    return i.task?.runId === i.active.id ? { kind: "turn", runId: i.active.id } : { kind: "busy", runId: i.active.id };
+  }
   const t = i.task;
   if (!t?.site) return { kind: "new" };
+  // Review fix 5: "now search on amazon.in" after a WhatsApp task is a new order, not a follow-up on WhatsApp.
+  const host = siteHost(t.site);
+  if (host && (i.hosts ?? []).some((h) => !sameSite(h.toLowerCase(), host))) return { kind: "new" };
   const recent = i.now.getTime() - t.updatedAt.getTime() < FOLLOW_UP_MS;
   return t.status === "open" || recent ? { kind: "follow_up", site: t.site, prevGoal: t.goal } : { kind: "new" };
 }
@@ -51,10 +71,15 @@ export function keptGoal(text: string, piiOrSecret: boolean): string {
   return text.replace(/\s+/g, " ").trim().slice(0, 500) || NOT_KEPT;
 }
 
-/** The explorer guide line of a follow-up: the earlier task of this chat, as context only. */
-export function followUpGuide(prevGoal: string): string | undefined {
+/**
+ * The explorer guide line of a follow-up: the earlier task of this chat, as context only. Review fix 6: `isValue`
+ * (a bind-hash check against the session's values, as a turn gets) drops it when a word run in it is a session value
+ * that `order` (the new goal, which the explorer sees anyway) does not name (hintHasValue, R2).
+ */
+export function followUpGuide(prevGoal: string, isValue?: (words: string) => boolean, order?: string): string | undefined {
   const g = prevGoal.trim();
   if (!g || g === NOT_KEPT) return undefined;
+  if (isValue && hintHasValue(g, isValue, order)) return undefined;
   return `Context: this is a follow-up in the same chat. The earlier task here was: "${g.slice(0, 300)}". `
     + "The tab may still show where that task ended: go on from the page as it is; do not start over unless the new goal needs it.";
 }
