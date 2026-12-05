@@ -7,7 +7,7 @@ import { extensionId } from "@/lib/extension-id";
 import { loadRunView } from "@/lib/run-view";
 import { withRequestUser } from "@/lib/session";
 import { RunLive } from "./RunLive";
-import "@/components/templates/templates.css";
+
 import "./run.css";
 
 export const metadata: Metadata = { title: TERMS.run };
