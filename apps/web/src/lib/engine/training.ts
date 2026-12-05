@@ -51,7 +51,7 @@ import {
   manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
-import { addHint, cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintMayResume, pageHasSecret } from "./hints";
+import { cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintMayResume, pageHasSecret, takeHint } from "./hints";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -1033,21 +1033,8 @@ export async function hintTraining(tx: Tx, runId: string, words: string) {
   const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
     .where(eq(sessionValues.sessionId, r.sessionId))).map((v) => v.h));
   if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return null;
-  const ok = await updateTraining(tx, runId, (tr) => {
-    if (tr.phase !== "stuck") return false; // re-checked under the run lock
-    const intent = tr.stuck?.intent ?? "the step";
-    tr.hints = addHint(tr.hints, hint);
-    tr.phase = "explore";
-    tr.stuck = undefined;
-    tr.manual = undefined;
-    tr.tries = 0;
-    tr.idle = undefined;
-    tr.recent = [];
-    tr.repeatWarnedAt = undefined;
-    // Starts with the quoted intent (lastIntent reads it back if the AI is stuck again).
-    tr.lastError = `"${intent.slice(0, 80)}": you could not do this. The user gave a hint for it (see "Hints from the user" in the guide). Try this step again with the hint.`;
-    return true;
-  });
+  // Re-checked under the run lock (takeHint: only on a stuck step; a pending user-recorded step is kept, R7).
+  const ok = await updateTraining(tx, runId, (tr) => takeHint(tr, hint));
   return ok ? closeGate(tx, runId) : null;
 }
 

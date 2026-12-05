@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bindHash } from "@orchesh/db";
-import { addHint, cleanHint, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayResume, isUserGate, MAX_HINTS, pageHasSecret } from "./hints";
+import { bindHash, type TrainingLoopState } from "@orchesh/db";
+import { addHint, cleanHint, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayResume, isUserGate, MAX_HINTS, pageHasSecret, takeHint } from "./hints";
 
 test("cleanHint: one line, trimmed, control characters out", () => {
   assert.equal(cleanHint("  you didnt click\n\ton  chinnu chat \u0007 "), "you didnt click on chinnu chat");
@@ -124,4 +124,31 @@ test("pageHasSecret R1: a page with a password or secret field takes no hint; un
   assert.equal(pageHasSecret({ els: [{ secret: true }, {}] }), true);
   assert.equal(pageHasSecret({ els: [{}, { secret: false }] }), false);
   assert.equal(pageHasSecret(undefined), false);
+});
+
+// R7 part (M1b review, 6 Dec 2026): a hint must not drop a step the user recorded that waits for its after-snapshot.
+test("takeHint R7: the hint resumes the stuck step and keeps a pending manual step", () => {
+  const base = (): TrainingLoopState => ({
+    steps: [], domains: [], phase: "stuck", tries: 3, acts: 5, nextNo: 2, recent: [{ key: "k" }], idle: { n: 2, sig: "p", saved: 1 },
+    stuck: { intent: "open the chat", stepId: "s02", tries: 3 },
+  });
+  const tr = base();
+  assert.equal(takeHint(tr, "click the search icon"), true);
+  assert.equal(tr.phase, "explore");
+  assert.deepEqual(tr.hints, ["click the search icon"]);
+  assert.equal(tr.tries, 0);
+  assert.equal(tr.stuck, undefined);
+  assert.deepEqual(tr.recent, []);
+  assert.equal(tr.idle, undefined);
+  assert.match(tr.lastError!, /^"open the chat": /);
+
+  const manual = { op: "CLICK" as const, role: "button", label: ["Chats"], pageSig: "p" };
+  const pending = { ...base(), manual };
+  assert.equal(takeHint(pending, "then click send"), true);
+  assert.deepEqual(pending.manual, manual, "the recorded step is still saved when its snapshot arrives");
+  assert.equal(pending.stuck?.intent, "open the chat", "manualChecked still has the stuck intent");
+
+  const notStuck = { ...base(), phase: "explore" as const };
+  assert.equal(takeHint(notStuck, "x"), false);
+  assert.equal(notStuck.hints, undefined);
 });

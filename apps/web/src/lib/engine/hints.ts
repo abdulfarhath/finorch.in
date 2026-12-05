@@ -8,6 +8,7 @@
  * also holds no secret-looking token (hintHasSecret) and the stuck page has no password / secret field (pageHasSecret).
  * It is never logged.
  */
+import type { TrainingLoopState } from "@orchesh/db";
 import { ENUMS } from "@orchesh/shared";
 
 /** Hints kept per run (the newest win). */
@@ -126,3 +127,24 @@ export function hintHasSecret(hint: string): boolean {
 
 /** R1: the page holds a password / secret field (snapshot `secret`). A hint is then not taken. No page known: false. */
 export const pageHasSecret = (snap: { els: readonly { secret?: boolean }[] } | undefined): boolean => !!snap?.els.some((e) => e.secret);
+
+/**
+ * The state change of a hint that was taken (hintTraining runs it under the run lock). Only on a stuck step: the hint
+ * is added, tries and the loop guards reset, the phase goes back to "explore", and `lastError` (it starts with the
+ * quoted intent, so lastIntent reads it back if the AI is stuck again) tells the explorer to try with the hint.
+ * R7 (6 Dec 2026): a step the user recorded that waits for its after-snapshot (`manual`) is kept, with the stuck
+ * intent it uses; before, the hint dropped it silently. The next snapshot saves it (manualChecked). False: not stuck.
+ */
+export function takeHint(tr: TrainingLoopState, hint: string): boolean {
+  if (tr.phase !== "stuck") return false;
+  const intent = tr.stuck?.intent ?? "the step";
+  tr.hints = addHint(tr.hints, hint);
+  tr.phase = "explore";
+  if (!tr.manual) tr.stuck = undefined;
+  tr.tries = 0;
+  tr.idle = undefined;
+  tr.recent = [];
+  tr.repeatWarnedAt = undefined;
+  tr.lastError = `"${intent.slice(0, 80)}": you could not do this. The user gave a hint for it (see "Hints from the user" in the guide). Try this step again with the hint.`;
+  return true;
+}
