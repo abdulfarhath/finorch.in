@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { withoutSessionText } from "./engine/explorer";
-import { FROM_ORDER, staleOrderNames } from "./sessions";
+import { askAnswerSource, FROM_ORDER, staleOrderNames } from "./sessions";
 
 test("a value an earlier order gave is stale; typed, file and empty values are not", () => {
   const rows = [
@@ -20,6 +20,43 @@ test("a value an earlier order gave is stale; typed, file and empty values are n
     { name: "session.city", label: `City${FROM_ORDER}`, source: "ai_ask" as const, filled: false }, // already empty
   ];
   assert.deepEqual(staleOrderNames(rows), ["session.search_query"]);
+});
+
+test("L2: free text the user typed on an ASK is stale; validated, identity, typed-elsewhere and file values are not", () => {
+  const ask = (name: string, label = "x", filled = true) => ({ name, label, source: "ai_ask" as const, filled });
+  const stale = [
+    ask("session.search_query", "Search"), // the 6 Dec case: "chinnu" typed for "Search"
+    ask("session.contact_name", "Contact"),
+    ask("session.message", "Message"),
+    ask("session.chat_name_2", "Chat"),
+  ];
+  const kept = [
+    ask("session.query", "Query", false), // already empty
+    // a validator: PAN, GSTIN, email, phone, IFSC, PIN, date
+    ask("session.pan"), ask("session.promoter_gstin"), ask("session.email"), ask("session.phone"), ask("session.bank_ifsc"),
+    ask("session.address_pincode"), ask("session.dob"), ask("session.mobile_2"),
+    // personal identity a user expects to keep, also with a prefix or a number
+    ask("session.full_name"), ask("session.signatory_full_name"), ask("session.promoter2_first_name"), ask("session.last_name"),
+    ask("session.legal_name"), ask("session.trade_name"), ask("session.father_name"), ask("session.address"),
+    ask("session.address_line1"), ask("session.address_city"), ask("session.city"), ask("session.state"), ask("session.gender"),
+    ask("session.aadhaar"), ask("session.bank_account"), ask("session.full_name_2"),
+    // not an ASK answer
+    { name: "session.search_term", label: "Search", source: "you" as const, filled: true },
+    { name: "session.notes", label: "Notes", source: "upload" as const, filled: true },
+  ];
+  assert.deepEqual(staleOrderNames([...stale, ...kept]), stale.map((r) => r.name));
+  // A value from the order is stale even with a validator or an identity name (it belongs to that order only).
+  assert.deepEqual(staleOrderNames([ask("session.pan", `PAN${FROM_ORDER}`), ask("session.full_name", `Full name${FROM_ORDER}`)]),
+    ["session.pan", "session.full_name"]);
+});
+
+test("L2: an answer to the AI's ASK keeps source ai_ask (DATA_MODEL §3); any other typed value is 'you'", () => {
+  assert.deepEqual(askAnswerSource({ source: "ai_ask", label: "Search" }), { source: "ai_ask" });
+  // An order value the user types again is the user's answer now, not the order's: the label loses the order mark.
+  assert.deepEqual(askAnswerSource({ source: "ai_ask", label: `PAN${FROM_ORDER}` }), { source: "ai_ask", label: "PAN" });
+  assert.deepEqual(askAnswerSource({ source: "you", label: "Search" }), { source: "you" });
+  assert.deepEqual(askAnswerSource({ source: "upload", label: "PAN" }), { source: "you" });
+  assert.deepEqual(askAnswerSource(undefined), { source: "you" });
 });
 
 test("page text equal to a session value shows as the value name, not as a blank", () => {
