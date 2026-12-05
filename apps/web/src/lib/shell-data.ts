@@ -39,6 +39,8 @@ export type YourTurnItem = {
   status: RunStatus;
   /** A real gate (R4) when one is open; null when the run waits without one (stuck, paused, field review). */
   gate: GateKind | null;
+  /** M6 E4: the chat that runs it (its your_turn card is there); null: started outside a chat. */
+  chatId: string | null;
   /** True when the open hand-over is not a gate (BLOCKED / MISSING_DATA / PORTAL_DOWN, FIX_DECISIONS D-05). */
   handover: boolean;
   since: string;
@@ -129,6 +131,7 @@ export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<You
     runId: runs.id, status: runs.status, updatedAt: runs.updatedAt, goal: runs.goal, subagentName: subagents.name, agentId: subagents.agentId,
     kind: gateEvents.kind, openedAt: gateEvents.openedAt, mode: runs.mode, sessionTitle: workSessions.title,
     sessionId: runs.sessionId, loopState: runs.loopState,
+    chatId: sql<string | null>`(select c.chat_id from chat_task_state c where c.run_id = ${runs.id} limit 1)`,
   })
     .from(runs)
     .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
@@ -140,7 +143,7 @@ export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<You
     .orderBy(asc(sql`coalesce(${gateEvents.openedAt}, ${runs.updatedAt})`));
   return rows.map((r) => ({
     runId: r.runId, runName: runName({ goal: r.goal, subagent: r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
-    gate: isGate(r.kind) ? r.kind : null, handover: !!r.kind && !isGate(r.kind),
+    gate: isGate(r.kind) ? r.kind : null, handover: !!r.kind && !isGate(r.kind), chatId: r.chatId ?? null,
     since: (r.openedAt ?? r.updatedAt).toISOString(),
     mode: r.mode, sessionTitle: r.sessionTitle, sessionId: r.sessionId,
     ask: r.kind === "MISSING_DATA" || (r.mode === "training" && r.loopState.training?.phase === "ask"),

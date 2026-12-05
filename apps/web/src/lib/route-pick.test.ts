@@ -68,3 +68,10 @@ test("M5 D4: an AI text card never carries the code-only \"I know this one\" but
   assert.equal("known" in p.card.data, false);
   assert.equal(p.card.data.markdown, "hi");
 });
+
+test("M6 E4: an AI text card never carries the code-only other-chat buttons", () => {
+  const card = { t: "text", v: 1, data: { markdown: "hi", otherChat: { runId: "x", taskText: "t" } } };
+  const p = aiPick(cat, card, "hello") as { card: { data: Record<string, unknown> } };
+  assert.equal("otherChat" in p.card.data, false);
+  assert.equal(p.card.data.markdown, "hi");
+});

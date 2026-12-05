@@ -1,7 +1,8 @@
 /**
- * M3 C1: one chat is one conversation (changes loop 11.3 / D-119 "one thread per order"; FIX_DECISIONS_TAKEN).
- * Pure parts only: what a chat message is (a turn of the open run, a follow-up on the same site, or a new task), the
- * goal kept in the chat's working memory (D1, `chat_task_state`), and the context the explorer gets for a follow-up.
+ * M6 E2 (replaces D-core1's guessing; FIX_DECISIONS_TAKEN D-chat1): one chat is one conversation and one agent. A new
+ * order needs a new chat (the rail's "new chat" button); a message in a chat is never asked "new or same?".
+ * Pure parts only: what a chat message is (the first order, a turn of this chat's open run, or the next run of this
+ * chat's agent), the goal kept in the chat's working memory (D1, `chat_task_state`), and the next run's context.
  * The DB parts are in app/(app)/chat/actions.ts (placeOrder).
  *
  * PRIVACY (R2, R3): the kept goal is the user's own order words after the caller's PII + secret scan; a goal that
@@ -9,25 +10,16 @@
  */
 import { hintHasValue } from "./engine/hints";
 
-/** A follow-up is possible this long after the chat's last run ended. */
-export const FOLLOW_UP_MS = 30 * 60_000;
 /** The stored goal of an order that looked like personal data or a secret. */
 export const NOT_KEPT = "(not kept)";
-
-const NEW_TASK = /^\s*(\/new\b|new order\b)[:\s]*/i;
-/** "/new …" or "new order …": a fresh task, never a turn or a follow-up. */
-export const isNewTask = (text: string) => NEW_TASK.test(text);
-/** The order after "/new" / "new order" (may be empty: then only a new chat starts). */
-export const newTaskText = (text: string) => text.replace(NEW_TASK, "").trim();
 
 const NON_TERMINAL = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit"]);
 
 export type ChatTurn =
+  | { kind: "first" }
   | { kind: "turn"; runId: string }
-  /** Review fix 4: a run is open that is not this chat's task (the default session moved to a new chat). */
-  | { kind: "busy"; runId: string }
-  | { kind: "follow_up"; site: string; prevGoal: string }
-  | { kind: "new" };
+  /** `site`: where the next run starts (the task's site, or a host the message names: `newSite`). */
+  | { kind: "next"; site: string | null; prevGoal: string; newSite: boolean };
 
 /** The host of a task site (a host, or an origin for the dev simulator), lower case; null when it does not parse. */
 function siteHost(site: string): string | null {
@@ -38,31 +30,27 @@ function siteHost(site: string): string | null {
 const sameSite = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 
 /**
- * What a chat message is. `active`: the newest run of the chat's session that has not ended (`unstarted`: queued, the
- * extension never took it, no step: the caller fails it, so it takes no turns). `task`: the chat's working memory
- * (updatedAt = the run's start or end; runId = the run this chat started). `hosts`: the sites the message names
- * (site-check extractHosts). Order: "/new" -> new; an open run of THIS chat's task -> a turn of it; another open run
- * -> busy; an open task, or a run that ended less than FOLLOW_UP_MS ago, with a known site the message does not
- * contradict -> a follow-up there; else a new order.
+ * What a chat message is. `task`: the chat's working memory (no row = no run was ever started in this chat).
+ * `chatRun`: the run of THIS chat (task.runId) with its status (`unstarted`: queued, the extension never took it, no
+ * step: the caller fails it, so it takes no turn). `hosts`: the sites the message names (site-check extractHosts).
+ * No task -> first; this chat's run open -> turn; else next, on the task's site or on a host the message names.
+ * The text itself never decides ("/new hi" is ordinary text), and there is no time window.
  */
 export function chatTurn(i: {
   text: string;
   hosts?: readonly string[];
-  active: { id: string; status: string; unstarted?: boolean } | null;
-  task: { status: string; site: string | null; goal: string; updatedAt: Date; runId?: string | null } | null;
-  now: Date;
+  task: { site: string | null; goal: string; runId?: string | null } | null;
+  chatRun: { id: string; status: string; unstarted?: boolean } | null;
 }): ChatTurn {
-  if (isNewTask(i.text)) return { kind: "new" };
-  if (i.active && NON_TERMINAL.has(i.active.status) && !i.active.unstarted) {
-    return i.task?.runId === i.active.id ? { kind: "turn", runId: i.active.id } : { kind: "busy", runId: i.active.id };
-  }
   const t = i.task;
-  if (!t?.site) return { kind: "new" };
-  // Review fix 5: "now search on amazon.in" after a WhatsApp task is a new order, not a follow-up on WhatsApp.
-  const host = siteHost(t.site);
-  if (host && (i.hosts ?? []).some((h) => !sameSite(h.toLowerCase(), host))) return { kind: "new" };
-  const recent = i.now.getTime() - t.updatedAt.getTime() < FOLLOW_UP_MS;
-  return t.status === "open" || recent ? { kind: "follow_up", site: t.site, prevGoal: t.goal } : { kind: "new" };
+  if (!t) return { kind: "first" };
+  const r = i.chatRun;
+  if (r && NON_TERMINAL.has(r.status) && !r.unstarted) return { kind: "turn", runId: r.id };
+  const host = t.site ? siteHost(t.site) : null;
+  const other = (i.hosts ?? []).map((h) => h.toLowerCase()).find((h) => !host || !sameSite(h, host));
+  return other
+    ? { kind: "next", site: other, prevGoal: t.goal, newSite: true }
+    : { kind: "next", site: t.site, prevGoal: t.goal, newSite: false };
 }
 
 /** D1: the goal as kept in chat_task_state: one line, max 500 chars; NOT_KEPT when the caller's scan found PII / a secret. */
@@ -72,7 +60,7 @@ export function keptGoal(text: string, piiOrSecret: boolean): string {
 }
 
 /**
- * The explorer guide line of a follow-up: the earlier task of this chat, as context only. Review fix 6: `isValue`
+ * The explorer guide line of the next run in a chat: the earlier task of this chat, as context only. Review fix 6: `isValue`
  * (a bind-hash check against the session's values, as a turn gets) drops it when a word run in it is a session value
  * that `order` (the new goal, which the explorer sees anyway) does not name (hintHasValue, R2).
  */
@@ -84,7 +72,7 @@ export function followUpGuide(prevGoal: string, isValue?: (words: string) => boo
     + "The tab may still show where that task ended: go on from the page as it is; do not start over unless the new goal needs it.";
 }
 
-/** Start page of a follow-up from the task's site (a host, or an origin): https, or http on localhost (the dev simulator). */
+/** Start page of the next run from the task's site (a host, or an origin): https, or http on localhost (the dev simulator). */
 export function siteStartUrl(site: string): string | undefined {
   const raw = /^[a-z]+:\/\//i.test(site) ? site : `https://${site}`;
   if (!URL.canParse(raw)) return undefined;

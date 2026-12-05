@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { chatList } from "@orchesh/db";
 import { AGENTS_TERMS as T, TERMS } from "@orchesh/shared";
 import { Avatar, StatusChip, type HelperName } from "@/components/Avatar";
 import { ListEmpty } from "@/components/states";
@@ -20,10 +21,11 @@ function activityText(a: AgentActivity): string {
 /**
  * Agents page (loop 9.3, SPEC-2 §2, vcfo-export/Agents.dc.html): totals as chips, one card per agent (avatar,
  * subagent count, activity line with a status dot, chips), then the shared helpers. A card opens the agent's
- * subagent list (/agents/[id]).
+ * subagent list (/agents/[id]). M6 E5: first the user's chats (one chat = one agent being built), newest first, each
+ * with its name and the last run's outcome line; a row opens that chat on Home (`/?chat=<id>`).
  */
 export default async function AgentsPage() {
-  const { agents, totals } = await withRequestUser((tx) => loadAgentsPage(tx));
+  const { agents, totals, chats } = await withRequestUser(async (tx) => ({ ...(await loadAgentsPage(tx)), chats: await chatList(tx) }));
 
   return (
     <>
@@ -39,6 +41,25 @@ export default async function AgentsPage() {
       </div>
 
       <p className="note agents-rule"><strong>{T.rule}</strong> {T.ruleDetail}</p>
+
+      {chats.length > 0 && (
+        <section className="panel" aria-labelledby="agents-chats">
+          <div className="section-head">
+            <h2 id="agents-chats">{T.chatsTitle}</h2>
+            <span className="small muted">{T.chatsNote}</span>
+          </div>
+          <ul className="chat-list">
+            {chats.map((c) => (
+              <li key={c.id}>
+                <Link className="chat-list-row" href={`/?chat=${c.id}`}>
+                  <span className="chat-list-name">{c.name}</span>
+                  <span className="chat-list-outcome">{c.outcome ?? T.noOutcome}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {agents.length === 0 ? (
         <ListEmpty text={T.empty} action={{ label: TERMS.giveOrder, href: "/" }} />

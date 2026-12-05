@@ -14,7 +14,7 @@
  */
 import { runName } from "../list-format";
 import {
-  agents, aiUsage, and, asc, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
+  agents, aiUsage, and, asc, chatOfRun, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type HandoverKind, type Recipe, type StepMethod } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
@@ -41,6 +41,16 @@ const REPLAY_TOKENS = { min: 0, max: 2000 };
 // ── Writer ─────────────────────────────────────────────────────────────────
 
 /**
+ * M6 E4: the chat a run card goes to: the chat of its run (`runId`, else the card's `data.runId`; chat_task_state),
+ * so a run of an older chat never writes into the newest one. Fallback: the session's chat (a run with no chat).
+ */
+async function runCardChat(tx: Tx, userId: string, sessionId: string | null, card: TemplateCardValue, runId?: string): Promise<string> {
+  const id = runId ?? (card.data as { runId?: unknown } | undefined)?.runId;
+  const own = typeof id === "string" ? await chatOfRun(tx, id) : null;
+  return own ?? chatOf(tx, userId, sessionId);
+}
+
+/**
  * Validates, enriches and stores one assistant card in the chat of the run's work session (linked on first use),
  * through the shared chat writer (`appendCard` / `chatOf`, lib/orchestrator-chat.ts): `{t, v, data, by: "code"}`.
  * Never throws on a bad card: a card is a view, the run must go on; the bug is logged by template name only.
@@ -51,7 +61,7 @@ export async function writeReplayCard(tx: Tx, userId: string, sessionId: string 
     console.error(`replay-cards: invalid ${card.t} card`);
     return;
   }
-  const chatId = await chatOf(tx, userId, sessionId);
+  const chatId = await runCardChat(tx, userId, sessionId, card);
   await appendCard(tx, userId, "assistant", r.card, { by: "code", chatId });
 }
 
@@ -59,8 +69,8 @@ export async function writeReplayCard(tx: Tx, userId: string, sessionId: string 
  * Strict form for the training loop and the demo path: an invalid card is a server bug and throws (the caller's tx
  * rolls back). Same storage as writeReplayCard: the shared `appendCard` (with the enricher) in the session's chat.
  */
-export async function appendRunCard(tx: Tx, userId: string, sessionId: string, card: TemplateCardValue): Promise<void> {
-  const chatId = await chatOf(tx, userId, sessionId);
+export async function appendRunCard(tx: Tx, userId: string, sessionId: string, card: TemplateCardValue, runId?: string): Promise<void> {
+  const chatId = await runCardChat(tx, userId, sessionId, card, runId);
   await appendCard(tx, userId, "assistant", card, { by: "code", chatId });
 }
 

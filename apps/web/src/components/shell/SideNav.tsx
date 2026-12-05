@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { SHELL_TERMS as T } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ExtDot, type ExtLink } from "./ExtensionLink";
@@ -10,12 +10,13 @@ import { BrandMark, ICONS } from "./icons";
 import { focusLeft } from "./shell-rules";
 import { NAV } from "./nav";
 import { SignOutButton } from "./SignOutButton";
+import { newChat } from "@/app/(app)/chat/actions";
 
 /**
  * M4 W3: a 56px icon rail (owner, 6 Dec: "the side navigation bar has taken a lot of space"). Logo mark, the 3 menu
  * items (SPEC-2 §2) as icons with a name (aria-label, title, and a tooltip shown on keyboard focus), the extension
  * dot, and the user's initials, which open a small menu (name, key limit, sign out). On narrow screens the rail is a
- * top bar.
+ * top bar. M6 E1: a "new chat" button under the logo (one chat = one agent; a new order starts in a new chat).
  */
 export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   const pathname = usePathname();
@@ -26,6 +27,7 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
       <Link href="/" className="rail-btn rail-brand" aria-label={T.brandHome} title={T.brand}>
         <BrandMark />
       </Link>
+      <NewChatButton />
       <nav aria-label={T.navLabel}>
         <ul className="rail-list">
           {NAV.map((n) => (
@@ -43,6 +45,36 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
         <UserMenu data={data} />
       </div>
     </aside>
+  );
+}
+
+/**
+ * M6 E1: opens a new, empty chat (server action `newChat`), then Home shows it with the cursor in the order box. The
+ * chat open now (`?chat=`) is passed so its open site question is dropped; a run of it goes on there.
+ */
+function NewChatButton() {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  return (
+    <button
+      type="button"
+      className="rail-btn rail-new"
+      aria-label={T.newChat}
+      title={T.newChat}
+      disabled={pending}
+      aria-busy={pending}
+      onClick={() => start(async () => {
+        const open = new URLSearchParams(window.location.search).get("chat");
+        const r = await newChat(open ? { chatId: open } : {});
+        if (r.error) return;
+        router.push("/");
+        router.refresh();
+        requestAnimationFrame(() => document.getElementById("order")?.focus());
+      })}
+    >
+      {ICONS.newChat}
+      <span className="rail-tip" aria-hidden="true">{T.newChat}</span>
+    </button>
   );
 }
 

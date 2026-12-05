@@ -247,31 +247,31 @@
         {
           "id": "E1",
           "what": "New chat button in the rail (+ header on narrow screens), newChat action",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "E2",
           "what": "chatTurn: first / turn / next only; no /new, no 30-min window, no other-site new, no busy",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "E3",
           "what": "Remove stop_and_order, new_task, busyWords, newOrder/newTask card fields, '/new' line",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "E4",
           "what": "One open run at a time: other chat working -> [go to it] [stop it]",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "E5",
           "what": "Chat header shows the agent name; agents page lists chats with outcome",
-          "passes": false,
+          "passes": true,
           "notes": ""
         }
       ]

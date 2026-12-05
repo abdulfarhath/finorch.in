@@ -29,6 +29,10 @@
 /* active also by shape, not colour only: a short bar on the rail edge */
 .rail-btn[aria-current="page"]::before { content: ""; position: absolute; left: -8px; top: 12px; bottom: 12px; width: 2px; border-radius: 2px; background: var(--color-ink); }
 .rail-brand { color: var(--color-ink); margin-bottom: var(--space-xs); }
+/* M6 E1: "new chat" under the logo (a button, so its browser look is reset); on a narrow screen it stays in the top bar */
+button.rail-btn { padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; }
+button.rail-btn:disabled { cursor: progress; opacity: 0.6; }
+.rail-new { margin-bottom: var(--space-xs); }
 /* tooltip: the native title on hover; this one on keyboard focus */
 .rail-tip { display: none; position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); z-index: 20; padding: var(--space-2xs) var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: 8px; background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-sm); line-height: 1.4; white-space: nowrap; pointer-events: none; }
 .rail-btn:focus-visible .rail-tip { display: block; }
@@ -50,6 +54,7 @@
   .shell .side.rail { flex-direction: row; padding: var(--space-xs) var(--space-sm); }
   .rail-list { flex-direction: row; }
   .rail-brand { margin-bottom: 0; margin-right: var(--space-xs); }
+  .rail-new { margin-bottom: 0; margin-right: var(--space-xs); }
   .rail-btn[aria-current="page"]::before { left: 12px; right: 12px; top: auto; bottom: -8px; width: auto; height: 2px; }
   .rail-tip { left: 50%; top: calc(100% + 8px); transform: translateX(-50%); }
   .rail-end { margin-top: 0; margin-left: auto; flex-direction: row; }

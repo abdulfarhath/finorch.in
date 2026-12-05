@@ -47,6 +47,7 @@ function hrefOf(a: TemplateAction): string | null {
     case "open_settings": return settingsHref(a.page === "keys" ? "api-key" : "sites");
     case "check_site": return settingsHref("sites", a.domain);
     case "teach": return "/";
+    case "open_chat": return `/?chat=${encodeURIComponent(a.chatId)}`;
     case "file_open":
     case "file_download": return `/files?file=${encodeURIComponent(a.fileId)}`;
     case "open_draft":
@@ -56,7 +57,7 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], saved = [],
+  thread, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], saved = [], chatId, title,
 }: {
   thread: ThreadMessage[];
   agents: OrderAgent[];
@@ -68,6 +69,10 @@ export function Chat({
   suggestions?: Suggestion[];
   /** Saved subagents (loop 9.2); above the input bar since M4 W5. */
   saved?: SavedSubagentRow[];
+  /** M6 E4: the chat shown (`/?chat=<id>`); none = the newest chat. Every order and button goes to this chat. */
+  chatId?: string;
+  /** M6 E5: the chat's agent name (saved subagent name, else its first order, else "New chat"). */
+  title?: string;
 }) {
   const orderRef = useRef<OrderBoxHandle>(null);
   const router = useRouter();
@@ -81,7 +86,12 @@ export function Chat({
   const [dispatch, setDispatch] = useState<{ input: DispatchInput; key: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const { uploads, track, clear } = useUploads();
-  const where = sessionId ? { sessionId } : undefined;
+  const where = sessionId || chatId ? { ...(sessionId ? { sessionId } : {}), ...(chatId ? { chatId } : {}) } : undefined;
+  // M6 E1: an empty chat (a new one) puts the cursor in the order box.
+  const empty = thread.length === 0;
+  useEffect(() => {
+    if (empty) orderRef.current?.focus();
+  }, [empty, chatId]);
 
   // While a run of this chat is live, the thread is read again every 5 s, so a new missing_data / your_turn card shows.
   const live = !!waiting || thread.some((m) => {
@@ -222,7 +232,10 @@ export function Chat({
   }
   return (
     <div className="chat-col">
-      <h1 className="tpl-sr-only">{T.chatTitle}</h1>
+      {/* M6 E5: a thin header with the agent this chat builds; the page's h1 for screen readers too. */}
+      <header className="chat-head">
+        <h1 className="chat-head-name" title={title}>{title ?? T.chatTitle}</h1>
+      </header>
       {visible.length === 0 && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
       {/* M4 W1 (owner, 6 Dec 2026: "like WhatsApp"): your messages right in a tinted bubble, the agent's left in a neutral
           one; no header line or avatar per message (who and time stay for screen readers); same-side messages grouped. */}
@@ -264,7 +277,10 @@ export function Chat({
         ref={orderRef}
         agents={agents}
         sessionId={sessionId}
-        placeholder={waiting ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runName)) : T.replyPlaceholder}
+        chatId={chatId}
+        placeholder={waiting
+          ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runName))
+          : empty ? T.newChatPlaceholder : T.replyPlaceholder}
         uploadRoute={uploadRoute}
         onDone={(r) => {
           // loop 7.2: each order shows the router's pick (or none) above the live line; a new key replays the animation.
