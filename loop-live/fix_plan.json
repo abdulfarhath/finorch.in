@@ -95,6 +95,150 @@
           "notes": "orchestrator: run name order + run-view comment done; options drop -> lane/gates; manual step -> lane/privacy | options drop done in 2261cbb | manual step kept in 69cfcba"
         }
       ]
+    },
+    {
+      "id": "M4",
+      "title": "Small neat chat like a messaging app (Part C)",
+      "items": [
+        {
+          "id": "W1",
+          "what": "Bubbles: user right tinted, agent left neutral, time inside, no per-message header/avatar, grouped",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "W2",
+          "what": "Cards become small bubbles: no border/icon tile, one-line title, current step only, 28px buttons, one primary",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "W3",
+          "what": "Side nav becomes a 56px icon rail; user menu under initials",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "W4",
+          "what": "Right panel only when something needs you or a run is live; tokens move to settings",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "W5",
+          "what": "One input bar: [+] text [send]; no 'your order' box",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "W6",
+          "what": "Extension status: dot in rail when ok, one-line banner when broken",
+          "passes": false,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M2",
+      "title": "Diagram and live line in the right panel (Part A)",
+      "items": [
+        {
+          "id": "U1",
+          "what": "Compact horizontal dispatch diagram in the panel, only this order's subagent, hidden when run ends",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "U2",
+          "what": "Live step line in the panel, not in the chat",
+          "passes": false,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M3",
+      "title": "Conversational agent core (Part B + D1)",
+      "items": [
+        {
+          "id": "C1",
+          "what": "A message on an open/recent task is a turn of it; no re-route, no site picker; /new starts fresh",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "D1",
+          "what": "chat_task_state working memory table + RLS",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "C3",
+          "what": "Never silent: 0-controls after retries posts a card and leaves queued",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "C5",
+          "what": "Loop guard: repeat blocked but page changed -> act on new elements, one more try",
+          "passes": false,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M5",
+      "title": "Memory (Part D)",
+      "items": [
+        {
+          "id": "C2",
+          "what": "Last user turns (privacy-checked) in the explorer prompt",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "C4",
+          "what": "Named one-button human steps in the chat card",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "C6",
+          "what": "Short working line from step intent",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "D2",
+          "what": "Rolling summary <=1200 chars from step intents",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "D3",
+          "what": "Taught rules table memories + remember command + keep-this button + settings list",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "D4",
+          "what": "Full-text intent match offers saved subagent replay",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "D5",
+          "what": "runs.outcome one line",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "D6",
+          "what": "Memory safety: scanPii + hintHasSecret, audit, delete all",
+          "passes": false,
+          "notes": ""
+        }
+      ]
     }
   ],
   "owner_must": [
