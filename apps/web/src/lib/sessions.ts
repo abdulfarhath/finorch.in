@@ -39,16 +39,53 @@ const isFilled = (h: string) => h !== ASKED_HASH;
 // shortcut: "from the order" is the label suffix + source ai_ask, not its own source enum — upgrade: add source `order` in a migration
 export const FROM_ORDER = " (from your order)";
 
-/** Names of values an earlier order gave that still hold a value. A new order must not reuse them. */
+/**
+ * L2: personal identity a user expects the session to keep, though the name has no validator. A value name keeps its
+ * value when one of these is a whole-word part of it (`session.signatory_full_name`, `session.address_city`).
+ * Kept short on purpose: anything else free (a search term, a contact, a message) is for one task only.
+ */
+export const KEPT_IDENTITY = [
+  "full_name", "first_name", "last_name", "legal_name", "trade_name", "father_name",
+  "address", "city", "state", "gender", "aadhaar", "bank_account",
+] as const;
+const isKeptIdentity = (name: string) => {
+  const words = name.replace(/^session\./, "").split("_");
+  while (words.length > 1 && /^[0-9]+$/.test(words.at(-1)!)) words.pop(); // session.full_name_2 = a second full name
+  const base = `_${words.join("_")}_`;
+  return KEPT_IDENTITY.some((k) => base.includes(`_${k}_`));
+};
+
+/**
+ * Names of values a new order must not reuse, that still hold a value:
+ * - a value an earlier order gave (source ai_ask, label ends with FROM_ORDER);
+ * - L2: free text the user typed on the AI's ASK (source ai_ask, no validator for the name, not KEPT_IDENTITY),
+ *   e.g. "chinnu" for session.search_query.
+ * Values with a validator (PAN, GSTIN, email, phone, IFSC, ...), source `you` and source `upload` stay.
+ */
 export function staleOrderNames(rows: { name: string; label: string; source: SessionValueSource; filled: boolean }[]): string[] {
-  return rows.filter((r) => r.filled && r.source === "ai_ask" && r.label.endsWith(FROM_ORDER)).map((r) => r.name);
+  return rows.filter((r) => r.filled && r.source === "ai_ask"
+    && (r.label.endsWith(FROM_ORDER) || (!validatorOfName(r.name) && !isKeptIdentity(r.name)))).map((r) => r.name);
+}
+
+/**
+ * L2: source (and label) of a value the user types on a `missing_data` card. A value the AI asked for (row source
+ * ai_ask) stays `ai_ask` (DATA_MODEL §3 "asked by the AI": stored with source ai_ask), so staleOrderNames can find it;
+ * the order mark leaves its label (the user typed it, the order did not give it). Any other value is `you`.
+ */
+export function askAnswerSource(old: { source: SessionValueSource; label: string } | undefined): { source: SessionValueSource; label?: string } {
+  if (old?.source !== "ai_ask") return { source: "you" };
+  return old.label.endsWith(FROM_ORDER) ? { source: "ai_ask", label: old.label.slice(0, -FROM_ORDER.length) } : { source: "ai_ask" };
 }
 
 /**
  * A value taken from an order belongs to that order only. At the start of the next run it goes back to "asked"
  * (empty): the old text is overwritten in the vault, the name and label stay. The new order then fills it again, or
- * the run asks. Values the user typed or a file gave are kept (CARRY_OVER §3). Before this, "play husn song on
- * youtube" left session.search_query filled, and a later WhatsApp order typed "husn song" in the chat search.
+ * the run asks. Before this, "play husn song on youtube" left session.search_query filled, and a later WhatsApp order
+ * typed "husn song" in the chat search.
+ * L2 (6 Dec 2026): the same for free text the user typed on the AI's ASK in an earlier run (a search term, a contact,
+ * a message: no validator, not KEPT_IDENTITY). The user typed "chinnu" for "Search"; the next order "message ravi on
+ * whatsapp" must not type it again. Values with a validator, KEPT_IDENTITY names, values typed outside an ASK (source
+ * `you`) and file values are kept (CARRY_OVER §3). See staleOrderNames.
  */
 export async function forgetOrderValues(tx: Tx, sessionId: string): Promise<string[]> {
   const names = staleOrderNames(await sessionValueRows(tx, sessionId));
@@ -62,7 +99,7 @@ export async function forgetOrderValues(tx: Tx, sessionId: string): Promise<stri
     const sealed = await encrypt(kp, "", r.token);
     await vaultSetCiphertext(tx, r.token, sealed.ciphertext, sealed.dataKeyId);
     await tx.update(sessionValues).set({
-      label: r.label.slice(0, -FROM_ORDER.length) || labelOfName(name), valid: false, textHash: ASKED_HASH,
+      label: (r.label.endsWith(FROM_ORDER) ? r.label.slice(0, -FROM_ORDER.length) : r.label) || labelOfName(name), valid: false, textHash: ASKED_HASH,
       bindHash: `${ASKED_HASH}:${bindHash(ws.bindSalt, r.token)}`, // matches no typed value, as addAskedValue
     }).where(where);
   }
@@ -303,7 +340,7 @@ export interface MissingDataResult {
 
 /**
  * The `missing_data` card's values (FX4.5 e): each value checked again here, saved encrypted to the session with
- * source `you`; file keys are checked against the session's files (the page uploads them first through
+ * source `you`, or `ai_ask` when the AI asked for it (askAnswerSource, L2); file keys are checked against the session's files (the page uploads them first through
  * POST /api/sessions/:id/files). A runId must be a run of this session.
  */
 export async function saveMissingData(
@@ -322,7 +359,9 @@ export async function saveMissingData(
     if (!isSessionValueName(key)) { errors.push({ key, error: "Unknown value name." }); continue; }
     const c = checkValue(key, value);
     if ("error" in c) { errors.push({ key, error: c.error }); continue; }
-    await putSessionValue(tx, { userId: user.id, sessionId: s.sessionId, name: key, value: c.value, source: "you" });
+    const [old] = await tx.select({ source: sessionValues.source, label: sessionValues.label }).from(sessionValues)
+      .where(and(eq(sessionValues.sessionId, s.sessionId), eq(sessionValues.name, key))).limit(1);
+    await putSessionValue(tx, { userId: user.id, sessionId: s.sessionId, name: key, value: c.value, ...askAnswerSource(old) });
     filled.push(key);
   }
   const keys = s.fileKeys.filter(isSessionFileName);

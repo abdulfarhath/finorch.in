@@ -6,12 +6,43 @@
       "title": "WhatsApp message flow",
       "reviewed": false,
       "items": [
-        {"id": "L1", "title": "A hint may name a value that is already in the order", "done_means": "hintHasValue ignores word runs that also appear in the order text (the AI already sees the order). 'click on chinnu just below the search box' for order 'message chinnu saying hi on whatsapp' is taken as a hint.", "test": "apps/web/src/lib/engine/hints.test.ts", "passes": false, "notes": ""},
-        {"id": "L2", "title": "An answer typed for one task is not reused by the next task", "done_means": "Free-text values the user typed on an ASK (no validator: search term, contact name, message) are emptied at the next run start like order values. Values with a validator (PAN, GSTIN, email, phone, IFSC...) and file values stay. Decision row logged.", "test": "apps/web/src/lib/order-leak.test.ts", "passes": false, "notes": ""},
-        {"id": "L3", "title": "The AI sees and can type into a rich-text message box", "done_means": "The snapshot lists a contenteditable / role=textbox editor (WhatsApp 'Type a message') as a field with its aria-label. The extension types into it so the site's editor registers the text (insertText / InputEvent, not .value). Send by Enter or the send button works in a fixture.", "test": "packages/snapshot/src/dom.test.ts + extension typing test", "passes": true, "notes": "bdbb418. Send stays guarded by D-108 (a Send button is the user's, R4): the AI types the message; its click on Send becomes the user's turn. Ungating needs an owner change of D-108. No PRESS/Enter op exists."},
-        {"id": "L4", "title": "Skeptical review of M1", "done_means": "A fresh reviewer agent checks the merged diff for R2/R3/R4 breaks, wrong logic and missing tests; findings become new items.", "test": "pnpm typecheck && pnpm test", "passes": false, "notes": ""}
+        {
+          "id": "L1",
+          "title": "A hint may name a value that is already in the order",
+          "done_means": "hintHasValue ignores word runs that also appear in the order text (the AI already sees the order). 'click on chinnu just below the search box' for order 'message chinnu saying hi on whatsapp' is taken as a hint.",
+          "test": "apps/web/src/lib/engine/hints.test.ts",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "L2",
+          "title": "An answer typed for one task is not reused by the next task",
+          "done_means": "Free-text values the user typed on an ASK (no validator: search term, contact name, message) are emptied at the next run start like order values. Values with a validator (PAN, GSTIN, email, phone, IFSC...) and file values stay. Decision row logged.",
+          "test": "apps/web/src/lib/order-leak.test.ts",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "L3",
+          "title": "The AI sees and can type into a rich-text message box",
+          "done_means": "The snapshot lists a contenteditable / role=textbox editor (WhatsApp 'Type a message') as a field with its aria-label. The extension types into it so the site's editor registers the text (insertText / InputEvent, not .value). Send by Enter or the send button works in a fixture.",
+          "test": "packages/snapshot/src/dom.test.ts + extension typing test",
+          "passes": true,
+          "notes": "bdbb418. Send stays guarded by D-108 (a Send button is the user's, R4): the AI types the message; its click on Send becomes the user's turn. Ungating needs an owner change of D-108. No PRESS/Enter op exists."
+        },
+        {
+          "id": "L4",
+          "title": "Skeptical review of M1",
+          "done_means": "A fresh reviewer agent checks the merged diff for R2/R3/R4 breaks, wrong logic and missing tests; findings become new items.",
+          "test": "pnpm typecheck && pnpm test",
+          "passes": false,
+          "notes": ""
+        }
       ]
     }
   ],
-  "owner_must": ["Live test on real WhatsApp (sends a real message)", "Reload the extension after each extension change"]
+  "owner_must": [
+    "Live test on real WhatsApp (sends a real message)",
+    "Reload the extension after each extension change"
+  ]
 }

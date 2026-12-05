@@ -57,3 +57,24 @@ test("hintHasValue: any word run that is a value blocks the hint", () => {
   assert.equal(hintHasValue("click the search icon first", isValue), false);
   assert.equal(hintHasValue("", isValue), false);
 });
+
+test("hintHasValue: a value word run that is also in the order text does not block the hint (L1)", () => {
+  const values = new Set(["ravi kumar", "chinnu", "hi"]);
+  const isValue = (w: string) => values.has(w.toLowerCase());
+  const order = "message chinnu saying hi on whatsapp";
+  // The live case (6 Dec 02:02): "chinnu" is the search value, but the AI already sees it in the order.
+  assert.equal(hintHasValue("click on chinnu just below the search box", isValue, order), false);
+  // Case and spaces are normalised like bindHash; punctuation at a word edge does not count.
+  assert.equal(hintHasValue("click on Chinnu just below", isValue, "Message  CHINNU, saying hi on WhatsApp"), false);
+  assert.equal(hintHasValue("click on chinnu.", (w) => w === "chinnu.", order), false);
+  // A value NOT in the order still blocks the hint.
+  assert.equal(hintHasValue("click on chinnu then type Ravi Kumar", isValue, order), true);
+  // Whole words only: a value inside a longer order word is not in the order.
+  assert.equal(hintHasValue("type hi there", (w) => w === "hi", "message chinnu saying hiya"), true);
+  // Order runs must be contiguous words: "chinnu hi" is not a run of the order.
+  assert.equal(hintHasValue("type chinnu hi", (w) => w === "chinnu hi", order), true);
+  // No order (or an empty one): the old rule.
+  assert.equal(hintHasValue("click on chinnu", isValue), true);
+  assert.equal(hintHasValue("click on chinnu", isValue, ""), true);
+  assert.equal(hintHasValue("click on chinnu", isValue, null), true);
+});
