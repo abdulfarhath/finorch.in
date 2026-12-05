@@ -13,15 +13,39 @@ export function tokens(n: number): { value: string; unit: "" | "k" | "m" } {
   return { value: String(n), unit: "" };
 }
 
+/** Pages that may draw the right panel: not the pages in NO_PANEL, and not /runs/<id> (it draws its own right column). */
+export const pageHasPanel = (path: string): boolean =>
+  !NO_PANEL.some((x) => path === x || path.startsWith(`${x}/`)) && !/^\/runs\/[^/]+$/.test(path);
+
 /**
  * W4: the right panel shows only when something needs the user (your-turn items, site rules to confirm) or a run is
  * live (a live run on the server, or the chat on this page has just started one). Never on the pages in NO_PANEL,
  * and never on /runs/<id>, which draws its own right column.
+ * Review fix 7: the panel shows what ActivityPanel draws. While the chat on this page draws its live run
+ * (`localLive`), the server's live rows are hidden, and on a narrow screen (`wide` false) the chat draws inline, so
+ * then only your-turn items open the panel (no empty padded aside).
  */
-export function showPanel(p: { path: string; open: number; liveRuns: number; localLive: boolean }): boolean {
-  const pageHasPanel = !NO_PANEL.some((x) => p.path === x || p.path.startsWith(`${x}/`)) && !/^\/runs\/[^/]+$/.test(p.path);
-  return pageHasPanel && (p.open > 0 || p.liveRuns > 0 || p.localLive);
+export function showPanel(p: { path: string; open: number; liveRuns: number; localLive: boolean; wide: boolean }): boolean {
+  return pageHasPanel(p.path) && (p.open > 0 || (p.localLive ? p.wide : p.liveRuns > 0));
 }
+
+/**
+ * Review fix 11: where the chat's "now" content (NowPortal) draws. `wide` null = the width check has not run yet:
+ * draw nothing, so it does not mount inline and then move into the panel (its role="status" was read out twice). On a
+ * wide screen of a panel page it waits for the panel's slot too; else it draws inline.
+ */
+export function nowPlace(p: { wide: boolean | null; panelPage: boolean; slot: boolean }): "wait" | "slot" | "inline" {
+  if (p.wide === null) return "wait";
+  if (!p.wide || !p.panelPage) return "inline";
+  return p.slot ? "slot" : "wait";
+}
+
+/**
+ * Review fix 10: focus moved to something outside a menu (`next` = the focusout's relatedTarget). null (a click on
+ * plain text in the menu, or focus left the page) is not "left": the outside-click handler covers a click elsewhere.
+ */
+export const focusLeft = (box: { contains: (n: Node | null) => boolean }, next: EventTarget | null): boolean =>
+  !!next && !box.contains(next as Node);
 
 /**
  * W6: how loud the extension status is. "ok" = a small dot in the rail; "connecting" = a quiet dot too (it is not

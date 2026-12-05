@@ -1021,25 +1021,10 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
 }
 
 /**
- * D-119 (changed 6 Dec 2026): words typed in the chat while the run waits on a stuck step (not an R4 gate) become a
- * hint. The caller ran scanPii on them. Here: the run may take a hint (hintMayResume), no word run in it is a session
- * value (bind hash, case-blind, any length, punctuation cut; R1) unless that run is also in the order (runs.goal, which
- * the explorer already sees; L1), it holds no secret-looking token (hintHasSecret, R1) and the last snapshot of the run
- * tab (in memory; skipped when this process has none) has no password / secret field (pageHasSecret, R1). Then the
- * hint is saved, the stuck step's tries are reset and the hand-over is closed
- * like "continue" (closeGate: the run goes running). Returns the run after the move, or null (nothing changed).
- * The caller calls runStatusChanged after commit: the loop (onRunning) looks at the page again and asks the explorer.
- * Never logs the hint.
- */
-export async function hintTraining(tx: Tx, runId: string, words: string) {
-  const t = await turnTraining(tx, runId, words, { resumeOnly: true });
-  return t?.resumed ?? null;
-}
-
-/**
  * M3 C1: a chat message while a training run of the chat is open is a TURN of that run, never a new order. Same
  * privacy checks as a hint (the caller ran scanPii; here: hintHasSecret, a secret field on the page, no session value
- * unless it is in the order). A stuck step takes it as a hint and goes on (`resumed`, as hintTraining). A run that
+ * unless it is in the order). A stuck step takes it as a hint and goes on (`resumed`; D-119: the hint's words, checked
+ * as above, are saved, the stuck step's tries reset and the hand-over closed like "continue"). A run that
  * works (hintMayNote: explore, site rule, outside page, value ask; no R4 gate) keeps it as a hint for its next
  * explorer call (`noted`). null: not taken (gate, review, replay, a value or a secret in it). Never logs the words.
  */

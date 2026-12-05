@@ -15,7 +15,7 @@ import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Tx } from "./client.ts";
 import { audit } from "./audit.ts";
 import {
-  SESSION_RETENTION_DAYS, aiUsage, evidence, gateEvents, messages, piiVault, runFeedback, runSteps, runs, sessionFiles, sessionValues,
+  SESSION_RETENTION_DAYS, aiUsage, chatTaskState, evidence, gateEvents, messages, piiVault, runFeedback, runSteps, runs, sessionFiles, sessionValues,
   teachSessions, users, workSessions,
 } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
@@ -201,7 +201,7 @@ export interface SessionCascadeResult {
  * SessionError not_found (a caller may treat that as done); a LIVE run blocks it (SessionError live_run).
  * Order (children first, so no foreign key is hit): chat messages whose card names a run of the session, evidence,
  * gate events, run steps, `ai_usage` (session and run links set to null: the token rows stay for the monthly limit),
- * runs, teach sessions (session link set to null), session values, vault rows, files, the session, one audit row
+ * the chat task link (`chat_task_state.run_id` set to null), runs, teach sessions (session link set to null), session values, vault rows, files, the session, one audit row
  * (id and counts only).
  */
 export async function deleteSessionCascade(tx: Tx, user: { id: string }, sessionId: string): Promise<SessionCascadeResult> {
@@ -226,6 +226,8 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
     await tx.delete(runSteps).where(inArray(runSteps.runId, runIds));
     await tx.delete(runFeedback).where(inArray(runFeedback.runId, runIds));
     await tx.update(aiUsage).set({ runId: null }).where(inArray(aiUsage.runId, runIds));
+    // The chat's task keeps its goal and site; its run link goes (0013 sets it to null too, this is belt and braces).
+    await tx.update(chatTaskState).set({ runId: null }).where(inArray(chatTaskState.runId, runIds));
   }
   await tx.update(aiUsage).set({ sessionId: null }).where(eq(aiUsage.sessionId, sessionId));
   if (runIds.length) await tx.delete(runs).where(inArray(runs.id, runIds));

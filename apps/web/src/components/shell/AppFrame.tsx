@@ -7,7 +7,7 @@ import type { ShellData } from "@/lib/shell-data";
 import { ActivityPanel } from "./ActivityPanel";
 import { ExtBanner, useExtLink } from "./ExtensionLink";
 import { NowSlotContext } from "./now-slot";
-import { showPanel } from "./shell-rules";
+import { nowPlace, pageHasPanel, showPanel } from "./shell-rules";
 import { SideNav } from "./SideNav";
 
 const POLL_MS = 5000;
@@ -31,7 +31,8 @@ export function AppFrame({ initial, extensionId, children }: { initial: ShellDat
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [localCount, setLocalCount] = useState(0);
   const setLive = useCallback((d: 1 | -1) => setLocalCount((n) => Math.max(0, n + d)), []);
-  const [wide, setWide] = useState(false);
+  // null until the media query ran (review fix 11: the "now" content waits for it).
+  const [wide, setWide] = useState<boolean | null>(null);
   useEffect(() => {
     const mq = window.matchMedia(WIDE);
     const on = () => setWide(mq.matches);
@@ -97,9 +98,13 @@ export function AppFrame({ initial, extensionId, children }: { initial: ShellDat
     open: data.yourTurn.length + data.pendingRules.length,
     liveRuns: data.onMission.length,
     // On a narrow screen the chat draws its run inline, so it alone does not open the panel.
-    localLive: localLive && wide,
+    localLive,
+    wide: wide === true,
   });
-  const nowSlot = useMemo(() => ({ slot: panel && wide ? slot : null, setLive }), [panel, wide, slot, setLive]);
+  const nowSlot = useMemo(() => {
+    const s = panel && wide ? slot : null;
+    return { slot: s, setLive, place: nowPlace({ wide, panelPage: pageHasPanel(pathname), slot: !!s }) };
+  }, [panel, wide, slot, setLive, pathname]);
   return (
     <NowSlotContext.Provider value={nowSlot}>
       <div className="shell-scroll">
@@ -109,7 +114,7 @@ export function AppFrame({ initial, extensionId, children }: { initial: ShellDat
             <ExtBanner ext={ext} />
             {children}
           </main>
-          {panel && <ActivityPanel data={data} nowRef={setSlot} localLive={localLive} wide={wide} />}
+          {panel && <ActivityPanel data={data} nowRef={setSlot} localLive={localLive} wide={wide === true} />}
         </div>
         <div role="status" aria-live="polite" className="sr-only">{said}</div>
       </div>

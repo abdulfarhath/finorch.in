@@ -80,7 +80,7 @@ test("hintHasValue: a value word run that is also in the order text does not blo
   assert.equal(hintHasValue("click on chinnu", isValue, null), true);
 });
 
-// R1 (M1b review, 6 Dec 2026): the check runs on hashes (bindHash, like hintTraining) and must not miss a value
+// R1 (M1b review, 6 Dec 2026): the check runs on hashes (bindHash, like turnTraining) and must not miss a value
 // because of punctuation, quotes or length.
 test("hintHasValue R1: punctuation and quotes around a value do not hide it (real bindHash)", () => {
   const salt = "s4lt";

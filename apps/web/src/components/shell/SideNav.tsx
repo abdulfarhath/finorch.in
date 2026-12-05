@@ -7,6 +7,7 @@ import { SHELL_TERMS as T } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ExtDot, type ExtLink } from "./ExtensionLink";
 import { BrandMark, ICONS } from "./icons";
+import { focusLeft } from "./shell-rules";
 import { NAV } from "./nav";
 import { SignOutButton } from "./SignOutButton";
 
@@ -45,7 +46,10 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   );
 }
 
-/** Initials button + a small menu (disclosure: Tab goes on into it). Escape or a click outside closes it; Escape puts focus back on the button. */
+/**
+ * Initials button + a small menu (disclosure: Tab goes on into it). Escape, a click outside or focus leaving it closes
+ * it; Escape puts focus back on the button.
+ */
 function UserMenu({ data }: { data: ShellData }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -74,7 +78,11 @@ function UserMenu({ data }: { data: ShellData }) {
   }, [open]);
 
   return (
-    <div className="rail-user">
+    <div
+      className="rail-user"
+      // Review fix 10: Tab out of the menu (focus leaves the button and the menu) closes it.
+      onBlur={(e) => { if (open && focusLeft(e.currentTarget, e.relatedTarget)) setOpen(false); }}
+    >
       <button
         ref={btn}
         type="button"

@@ -37,9 +37,10 @@ test("D3 RLS: 0012 creates memories owned (user_id NOT NULL), caps text at 300 a
   assert.match(sql.trim(), /SELECT orchesh_secure_tables\(\);$/);
   const journal = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string; when: number }[] };
   journal.entries.forEach((e, i) => assert.equal(e.idx, i, `journal idx ${i}`));
-  const e = journal.entries.at(-1)!;
-  assert.equal(e.tag, "0012_memory");
-  assert.ok(e.when > journal.entries.at(-2)!.when);
+  // 0012 is followed by later migrations (0013 task-state FK): find it by tag; `when` must rise through the journal.
+  const i = journal.entries.findIndex((x) => x.tag === "0012_memory");
+  assert.ok(i > 0, "0012_memory is in the journal");
+  journal.entries.slice(1).forEach((x, k) => assert.ok(x.when > journal.entries[k]!.when, `journal when rises at ${x.tag}`));
 });
 
 /** A fake Postgres: records the SQL and the user of the tx; `select ... from "memories"` returns `rows`. */

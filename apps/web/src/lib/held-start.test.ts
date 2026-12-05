@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { REPEAT_MS, sameStartAgain } from "./held-start";
+import { dropHeldStarts, heldStart, holdStart, REPEAT_MS, sameStartAgain } from "./held-start";
 
 const held = { input: { taskText: "search cats on www.youtube.com" }, at: 1_000_000 };
 
@@ -18,4 +18,14 @@ test("same task after the window: not a repeat", () => {
 
 test("nothing held: not a repeat", () => {
   assert.equal(sameStartAgain(null, "search cats on www.youtube.com"), false);
+});
+
+test("review fix 8: 'new task' drops the starts held in the old chat only (this user)", () => {
+  holdStart("u1", "www.youtube.com", "c1", { taskText: "a" });
+  holdStart("u1", "mail.google.com", "c2", { taskText: "b" });
+  holdStart("u2", "www.amazon.in", "c1", { taskText: "c" });
+  dropHeldStarts("u1", "c1");
+  assert.equal(heldStart("u1", "www.youtube.com"), null);
+  assert.ok(heldStart("u1", "mail.google.com", "c2"));
+  assert.ok(heldStart("u2", "www.amazon.in", "c1"));
 });
