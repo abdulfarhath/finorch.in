@@ -348,17 +348,17 @@
         {
           "id": "H1",
           "what": "Partial value match tag: label word prefixes hashed vs value hashes -> [starts with session.x]; prompt says judge by tags",
-          "passes": false
+          "passes": true
         },
         {
           "id": "H2",
           "what": "No false 'page did not load': only no_page/snapshot_failed/exec_error count; HELD and gate re-look after 1 s; pause only running+explore; log failure class",
-          "passes": false
+          "passes": true
         },
         {
           "id": "H3",
           "what": "Message from the order: pattern pass before the AI (send X msg, msg X to, text X to, quoted)",
-          "passes": false
+          "passes": true
         },
         {
           "id": "H4",

@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
-import { explorerVars, SESSION_TAG_NOTE, valueNamesBlock, withoutSessionText } from "./explorer";
+import { bindHash } from "@orchesh/db";
+import { explorerVars, SESSION_TAG_NOTE, startsWithTags, valueNamesBlock, withoutSessionText } from "./explorer";
 import { RULES_HEADING } from "../memory/memory";
 
 test("the value names block explains the [session.x] tag and never holds a value", () => {
@@ -56,4 +57,56 @@ test("M5 D3: approved rules for the run's site + me reach the explorer as the fi
   );
   assert.ok(vars.guide.startsWith(`${RULES_HEADING}\n- Always press Escape to close pop-ups\n- Never click Archive\n\nHints from the user`));
   assert.equal(explorerVars({ goal: "g", done: [], snap: null }, { values: [], files: [], sites: [], rules: [] }).guide, "");
+});
+
+/**
+ * M9 H1 (run 01a2486c, "send finorch msg on whatsapp to chinnu"): the contact is "chinnuuuuuuu", the value "chinnu".
+ * No exact match, so no tag; the AI saw no sign of its search and went stuck. A lower-cased word prefix (>= 3 chars)
+ * that hashes like a value now shows as "[starts with session.x]". Hashes only (bindHash of the value, taken at write
+ * time); the value never reaches the AI.
+ */
+const SALT = "5a1t5a1t5a1t";
+const prefixOf = (...vals: [string, string][]) => ({ salt: SALT, hashes: new Map(vals.map(([v, n]) => [bindHash(SALT, v), n])) });
+
+test("H1: a label word that starts with a value shows as [starts with session.x]; exact match keeps [session.x]", () => {
+  const snap: Snapshot = {
+    page_sig: "p", url_path: "/", text_hashes: [],
+    els: [
+      { id: 0, role: "textbox", label: "Search or start a new chat", state: "filled" },
+      { id: 1, role: "button", label: "chinnuuuuuuu" },
+      { id: 2, role: "button", label: "Chinnuuuuuuu last seen today" },
+      { id: 3, role: "button", label: "chinnu" },
+      { id: 4, role: "button", label: "Amma" },
+    ],
+  };
+  const out = withoutSessionText(snap, new Map([[textHash("chinnu"), "session.contact_name"]]), prefixOf(["chinnu", "session.contact_name"]));
+  const labels = out.els.map((e) => e.label);
+  assert.deepEqual(labels, [
+    "Search or start a new chat",
+    "[starts with session.contact_name]",
+    "[starts with session.contact_name] last seen today",
+    "[session.contact_name]",
+    "Amma",
+  ]);
+  const table = toBudgetTable(out).text;
+  assert.ok(!table.toLowerCase().includes("chinnu"), "no tag or label holds the value (R2)");
+});
+
+test("H1: a value shorter than 3 characters never prefix-matches; a multi-word value matches from a word start", () => {
+  assert.equal(startsWithTags("chinnu", prefixOf(["ch", "session.x"])), "chinnu");
+  assert.equal(startsWithTags("Chinnu  Kumarr (you)", prefixOf(["chinnu kumar", "session.contact_name"])),
+    "[starts with session.contact_name] (you)");
+  assert.equal(startsWithTags("Hi Chinnuuu", prefixOf(["chinnu", "session.contact_name"])), "Hi [starts with session.contact_name]");
+  // Mid-word text is not a word start: "xchinnu" stays.
+  assert.equal(startsWithTags("xchinnu", prefixOf(["chinnu", "session.contact_name"])), "xchinnu");
+  // An option that starts with a value is dropped like an exact one (its place in a list would show it).
+  const out = withoutSessionText(
+    { page_sig: "p", url_path: "/", text_hashes: [], els: [{ id: 0, role: "combobox", label: "Pick", options: ["Chinnuuu", "Amma"] }] },
+    new Map(), prefixOf(["chinnu", "session.contact_name"]),
+  );
+  assert.deepEqual(out.els[0]!.options, ["Amma"]);
+});
+
+test("H1: the note tells the AI to judge by the tags, not by visible text", () => {
+  assert.match(SESSION_TAG_NOTE, /A field you typed shows as filled; you never see its text\. Judge by the \[session\.x\] \/ \[starts with session\.x\] tags, not by visible text\./);
 });

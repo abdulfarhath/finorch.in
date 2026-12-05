@@ -112,6 +112,39 @@ export function fnv64(s: string): string {
   return h.toString(16).padStart(16, "0");
 }
 
+/** 64-bit FNV-1a hash as two 32-bit halves (same bytes as fnv64; no BigInt). FNV prime = 2^40 + 0x1b3. */
+export const fnv64Hex = (hi: number, lo: number) => hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+
+/**
+ * Calls `each(hi, lo, k)` with fnv64(head + tail.slice(0, k)) as two 32-bit halves, for every k from `min` to
+ * min(tail.length, max), in one pass (M9 H1: the server hashes word prefixes of page labels to match them with
+ * value hashes, no decrypt). Numbers, not strings, so a caller can drop most prefixes by `hi` before it builds a hex.
+ */
+export function fnv64PrefixScan(head: string, tail: string, min: number, max: number, each: (hi: number, lo: number, k: number) => void): void {
+  let hi = 0xcbf29ce4, lo = 0x84222325;
+  const step = (byte: number) => {
+    lo = (lo ^ byte) >>> 0;
+    const l = lo * 0x1b3;
+    hi = (Math.imul(hi, 0x1b3) + Math.floor(l / 0x100000000) + ((lo << 8) >>> 0)) >>> 0;
+    lo = l >>> 0;
+  };
+  for (let i = 0; i < head.length; i++) { const c = head.charCodeAt(i); step(c & 0xff); step(c >> 8); }
+  const end = Math.min(tail.length, max);
+  for (let k = 1; k <= end; k++) {
+    const c = tail.charCodeAt(k - 1);
+    step(c & 0xff);
+    step(c >> 8);
+    if (k >= min) each(hi, lo, k);
+  }
+}
+
+/** fnv64(head + tail.slice(0, k)) for every k from `min` to min(tail.length, max), as hex (fnv64PrefixScan). */
+export function fnv64Prefixes(head: string, tail: string, min: number, max = Infinity): string[] {
+  const out: string[] = [];
+  fnv64PrefixScan(head, tail, min, max, (hi, lo) => out.push(fnv64Hex(hi, lo)));
+  return out;
+}
+
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** Hash used for the static text set. The server uses it to drop profile values from the set (docs/03 §4). */

@@ -13,9 +13,9 @@
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
  */
 import { call } from "@orchesh/ai-proxy";
-import { and, eq, isNotNull, rules, rulesFor, sessionValues, users, type MemoryRow, type Tx } from "@orchesh/db";
+import { and, eq, isNotNull, rules, rulesFor, sessionValues, users, workSessions, type MemoryRow, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
-import { diffSnapshots, EXPLORER_TABLE_CHARS, textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, EXPLORER_TABLE_CHARS, fnv64Hex, fnv64PrefixScan, textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
 import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { ASKED_HASH, sessionFileNames, sessionValueNames } from "../sessions";
 import { guideWithRules } from "../memory/memory";
@@ -77,11 +77,73 @@ const NEW_SITE_NOTE = "A site that is not in this list may still be the target: 
  */
 export const SESSION_TAG_NOTE = 'In the page table, "[session.x]" means the page shows the text of value session.x there '
   + "(you never see the value itself). For example, a search result or chat shown as [session.search_query] has exactly the "
-  + "text that was typed in the search: it is the item you searched for, so act on it.";
+  + "text that was typed in the search: it is the item you searched for, so act on it. "
+  + '"[starts with session.x]" means a word there starts with the value of session.x (a contact "chinnuuu" when the value '
+  + 'is "chinnu"): it is most likely the item you searched for. '
+  + "A field you typed shows as filled; you never see its text. Judge by the [session.x] / [starts with session.x] tags, not by visible text.";
 
 /** The {{value_names}} block: names, labels and whether each is filled (never a value, R2), then SESSION_TAG_NOTE. */
 export function valueNamesBlock(values: { name: string; label: string; filled: boolean }[]): string {
   return `${list(values.map((v) => `${v.name}: ${v.label}${v.filled ? "" : " (empty: use ASK)"}`))}\n${SESSION_TAG_NOTE}`;
+}
+
+/** M9 H1: bindHash (salted, lower-cased value hash taken at write time) -> value name, plus the session's salt. */
+export interface PrefixTags { salt: string; hashes: ReadonlyMap<string, string> }
+
+/** Shortest word prefix that may match a value (shorter ones would tag half the page), and the longest one hashed. */
+const PREFIX_MIN = 3;
+const PREFIX_MAX = 48;
+
+const HIGH_HALVES = new WeakMap<ReadonlyMap<string, string>, Set<number>>();
+/** High 32 bits of each value hash (cached per map): most prefixes are dropped on one number compare. */
+const highHalves = (m: ReadonlyMap<string, string>) => {
+  let s = HIGH_HALVES.get(m);
+  if (!s) HIGH_HALVES.set(m, (s = new Set([...m.keys()].map((h) => parseInt(h.slice(0, 8), 16)))));
+  return s;
+};
+
+/**
+ * M9 H1: every run of text that starts at a word start and, lower-cased, hashes like a session value (>= 3 chars)
+ * is replaced, up to the end of the word it ends in, by "[starts with session.x]" ("chinnuuuuuuu" with the value
+ * "chinnu"; "Chinnu Kumarr (you)" with "chinnu kumar"). The rest of the text stays. Hashes only (bindHash of the
+ * value, the same salt and normalising: lower case, one space), no decrypt; the longest match at a word start wins.
+ */
+export function startsWithTags(text: string, prefix: PrefixTags | undefined): string {
+  if (!prefix?.hashes.size || text.length < PREFIX_MIN) return text;
+  // One lower-cased, one-space copy of the text, with the source index of each char and its word starts.
+  let low = "";
+  const at: number[] = [];
+  const starts: number[] = [];
+  for (let j = 0; j < text.length; ) {
+    const cp = String.fromCodePoint(text.codePointAt(j)!);
+    if (/\s/.test(cp)) {
+      if (low && !low.endsWith(" ")) { low += " "; at.push(j); }
+    } else {
+      if (!low || low.endsWith(" ")) starts.push(low.length);
+      for (const c of cp.toLowerCase()) { low += c; at.push(j); }
+    }
+    j += cp.length;
+  }
+  const his = highHalves(prefix.hashes);
+  let out = "";
+  let from = 0; // source index copied up to
+  for (const w of starts) {
+    if (at[w]! < from) continue; // inside a span already tagged
+    let name: string | undefined;
+    let len = 0;
+    // The longest match wins; a hex is built only when the high half is one of a value's.
+    fnv64PrefixScan(prefix.salt, low.slice(w), PREFIX_MIN, PREFIX_MAX, (hi, lo, k) => {
+      if (!his.has(hi)) return;
+      const n = prefix.hashes.get(fnv64Hex(hi, lo));
+      if (n) { name = n; len = k; }
+    });
+    if (!name) continue;
+    let stop = at[w + len - 1]! + 1; // source index after the last matched char
+    while (stop < text.length && /\S/.test(text[stop]!)) stop++; // to the end of that word
+    out += `${text.slice(from, at[w])}[starts with ${name}]`;
+    from = stop;
+  }
+  return from ? out + text.slice(from) : text;
 }
 
 /**
@@ -89,15 +151,16 @@ export function valueNamesBlock(values: { name: string; label: string; filled: b
  * chosen option) is not sent to the AI. Exact match on the normalised text hash, no decrypt. The text is replaced by
  * the value's NAME in brackets ("[session.search_query]"), not deleted: with a blank, the AI could not see that a box
  * already holds a value (it typed an old search term in a chat search and could not tell why nothing matched).
- * A list option equal to a value is dropped instead: its place in an ordered list (states, months) would show it.
+ * M9 H1: a word that starts with a value shows as "[starts with session.x]" (startsWithTags).
+ * A list option equal to a value, or starting with one, is dropped instead: its place in an ordered list (states, months) would show it.
  */
-// shortcut: exact text matches only; a session value inside a longer label ("Results for pant") still shows — upgrade: token n-gram hashes of session values matched against label n-grams
-export function withoutSessionText(snap: Snapshot, names: ReadonlyMap<string, string>): Snapshot {
-  if (!names.size) return snap;
+// shortcut: word-start prefixes only; a value in the middle of a word ("xchinnu") still shows — upgrade: hash every substring start, not only word starts
+export function withoutSessionText(snap: Snapshot, names: ReadonlyMap<string, string>, prefix?: PrefixTags): Snapshot {
+  if (!names.size && !prefix?.hashes.size) return snap;
   const tag = (t: string | undefined) => {
     if (t === undefined) return undefined;
     const n = names.get(textHash(t));
-    return n ? `[${n}]` : t;
+    return n ? `[${n}]` : startsWithTags(t, prefix);
   };
   return {
     ...snap,
@@ -105,16 +168,25 @@ export function withoutSessionText(snap: Snapshot, names: ReadonlyMap<string, st
       const el = { ...e };
       if (el.label !== undefined) el.label = tag(el.label);
       if (el.selected !== undefined) el.selected = tag(el.selected);
-      if (el.options) el.options = el.options.filter((o) => !names.has(textHash(o)));
+      if (el.options) el.options = el.options.filter((o) => !names.has(textHash(o)) && startsWithTags(o, prefix) === o);
       return el;
     }),
   };
 }
 
-/** textHash -> value name of every filled value of the session (hashes only, no decrypt). */
-async function sessionValueTags(tx: Tx, sessionId: string): Promise<Map<string, string>> {
-  const rows = await tx.select({ name: sessionValues.name, h: sessionValues.textHash }).from(sessionValues).where(eq(sessionValues.sessionId, sessionId));
-  return new Map(rows.filter((r) => r.h !== ASKED_HASH).map((r) => [r.h, r.name]));
+/**
+ * textHash -> value name (exact tags) and bindHash -> value name with the session's salt (H1 starts-with tags) of
+ * every filled value of the session. Hashes taken at write time only, no decrypt.
+ */
+async function sessionValueTags(tx: Tx, sessionId: string): Promise<{ exact: Map<string, string>; prefix: PrefixTags }> {
+  const rows = await tx.select({ name: sessionValues.name, h: sessionValues.textHash, b: sessionValues.bindHash })
+    .from(sessionValues).where(eq(sessionValues.sessionId, sessionId));
+  const filled = rows.filter((r) => r.h !== ASKED_HASH);
+  const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, sessionId)).limit(1);
+  return {
+    exact: new Map(filled.map((r) => [r.h, r.name])),
+    prefix: { salt: s?.salt ?? "", hashes: s ? new Map(filled.map((r) => [r.b, r.name])) : new Map() },
+  };
 }
 
 /**
@@ -145,7 +217,8 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   const files = await sessionFileNames(tx, input.sessionId);
   const sites = await allowedHosts(tx);
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;
-  const table = input.snap ? toBudgetTable(withoutSessionText(input.snap, await sessionValueTags(tx, input.sessionId)), EXPLORER_TABLE_CHARS, delta) : undefined;
+  const tags = input.snap ? await sessionValueTags(tx, input.sessionId) : undefined;
+  const table = input.snap && tags ? toBudgetTable(withoutSessionText(input.snap, tags.exact, tags.prefix), EXPLORER_TABLE_CHARS, delta) : undefined;
   // M5 D3: read per call, so a rule taught while the run works applies at its next step. Checked when saved (D6).
   // shortcut: only training runs call the explorer, so `subagent` rules are kept and listed but not read yet — upgrade: pass rulesFor({ subagentId }) to replay repair when it gets an AI step
   const taught = await rulesFor(tx, { site: input.site ?? null });

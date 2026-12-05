@@ -58,6 +58,7 @@ import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } fro
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { sessionValueCheck } from "../session-value-check";
+import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { ruleAskWords, siteKey } from "../memory/memory";
 
@@ -648,17 +649,21 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
       await advance(l);
       return;
     }
-    if (!msg.ok && !l.snap && msg.failure !== "no_page") {
+    if (!msg.ok && !l.snap) {
       // The tab has no readable page (an error page, a site that refuses the browser): look again a few times, then
-      // tell the user in plain words instead of waiting in "queued" with no message.
-      l.snapFails = (l.snapFails ?? 0) + 1;
-      if (l.snapFails < 4) {
+      // tell the user in plain words instead of waiting in "queued" with no message. M9 H2: a held tab (human step,
+      // paused, taken over) or a gate is looked at again after 1 s and not counted; the card only while exploring.
+      const cur = await current(l);
+      const next = snapFailStep(msg.failure, l.snapFails ?? 0, cur ? { status: cur.status, phase: cur.tr.phase } : undefined);
+      // Codes only (a known exec failure code or "unknown"), never page text or a value.
+      console.log(`training: run ${l.runId} start page ${failureClass(msg.failure)} (${zExecFailure.safeParse(msg.failure).data ?? "unknown"}) -> ${next.do} ${next.fails}`);
+      l.snapFails = next.fails;
+      if (next.do === "relook" || next.do === "retry") {
         clearTimeout(l.timer);
-        l.timer = setTimeout(() => void enqueue(l, "start page retry", async () => { if (!l.snap) askSnapshot(l); }), 3000);
+        l.timer = setTimeout(() => void enqueue(l, "start page retry", async () => { if (!l.snap) askSnapshot(l); }), next.ms);
         return;
       }
-      l.snapFails = 0;
-      const cur = await current(l);
+      if (next.do === "quiet") return;
       const host = (cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null) ?? "the site";
       return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press resume.`, "UNKNOWN");
     }

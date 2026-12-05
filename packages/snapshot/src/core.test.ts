@@ -1,7 +1,7 @@
 // Tests for the stable key in the value-blind snapshot (loop 3.2, SPEC.md milestone 3).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { snapshot, toBudgetTable, toTable, type SnapNode } from "./core.ts";
+import { fnv64, fnv64Prefixes, snapshot, toBudgetTable, toTable, type SnapNode } from "./core.ts";
 
 const node = (tag: string, extra: Partial<SnapNode> = {}): SnapNode => ({ tag, attrs: {}, text: "", children: [], ...extra });
 const page = (...children: SnapNode[]): SnapNode => ({ tag: "body", attrs: {}, text: "", children });
@@ -47,4 +47,14 @@ test("over the budget, the message box at the end of the page is kept and chat b
   assert.ok(t.length <= 7_000 + 200, "the table stays near the budget");
   assert.match(t, /textbox "Type a message"/);
   assert.match(t, /more elements not shown/);
+});
+
+test("fnv64Prefixes gives the same hash as fnv64 for every prefix of head + tail (M9 H1)", () => {
+  const head = "0a1b2c3d4e5f";
+  const tail = "chinnu kumār 😀 ok";
+  const got = fnv64Prefixes(head, tail, 3);
+  assert.equal(got.length, tail.length - 2);
+  got.forEach((h, i) => assert.equal(h, fnv64(head + tail.slice(0, i + 3))));
+  assert.deepEqual(fnv64Prefixes(head, "ab", 3), []);
+  assert.deepEqual(fnv64Prefixes("", "abcd", 3, 3), [fnv64("abc")]);
 });

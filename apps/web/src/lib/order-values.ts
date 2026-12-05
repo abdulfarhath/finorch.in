@@ -86,10 +86,55 @@ export function withoutLabel(quote: string | null, label: string): string | null
   return rest || quote;
 }
 
+/** M9 H3: a value that holds the message to send (name or label word message / msg / text; a search text is not). */
+export const isMessageValue = (name: string, label: string) => {
+  const w = [...words(name), ...words(label)];
+  return w.some((x) => x === "message" || x === "msg" || x === "text") && !w.some((x) => x === "search" || x === "query");
+};
+
+/** First words that show X is not the message ("send a message", "msg to chinnu", "send whatsapp message"). */
+const NOT_MESSAGE = new Set([
+  "a", "an", "the", "my", "this", "that", "it", "them", "him", "her", "to", "for", "on", "in", "of", "with", "some",
+  "new", "quick", "short", "long", "voice", "whatsapp", "sms", "text", "email", "mail", "telegram", "instagram", "dm",
+  "direct", "message", "msg", "money", "rs", "file", "files", "photo", "photos", "image", "pic", "document", "pdf",
+  "report", "location", "contact", "payment", "link",
+]);
+/** Sites where "send X to <name> on <site>" means X is a message. */
+const CHAT_SITES = /^(?:whatsapp|telegram|instagram|insta|messenger|signal|slack|teams|sms|imessage)\b/i;
+const UNQUOTED_MAX_WORDS = 8;
+
+/**
+ * M9 H3: the message in the order, by pattern, before the AI call (pure; tested). Quoted text (“…”, "…", '…') wins
+ * and is returned as written. Else "send X msg|message …", "msg|message|text X to …", and "send X to <name> on
+ * <chat site>"; X must not start with a word that shows it is not the message (NOT_MESSAGE) and has at most
+ * UNQUOTED_MAX_WORDS words. The order's own characters are returned (the caller still checks the value). null: none.
+ */
+export function messageFromOrder(order: string): string | null {
+  const text = order.replace(/\s+/g, " ").trim();
+  const quoted = /“([^”]+)”|"([^"]+)"|(?:^|[\s(])'([^']+)'(?=$|[\s.,!?)])|‘([^’]+)’/.exec(text);
+  if (quoted) {
+    const q = (quoted[1] ?? quoted[2] ?? quoted[3] ?? quoted[4] ?? "").trim();
+    return q || null;
+  }
+  const ok = (x: string | undefined) => {
+    const v = (x ?? "").trim();
+    const w = v.split(" ");
+    return v && w.length <= UNQUOTED_MAX_WORDS && !NOT_MESSAGE.has(w[0]!.toLowerCase()) ? v : null;
+  };
+  const sendMsg = /\bsend\s+(.+?)\s+(?:msg|message)\b/i.exec(text);
+  if (sendMsg && ok(sendMsg[1])) return ok(sendMsg[1]);
+  const msgTo = /(?:^|\s)(?:msg|message|text)\s+(.+?)\s+to\s+\S/i.exec(text);
+  if (msgTo && ok(msgTo[1])) return ok(msgTo[1]);
+  const sendTo = /\bsend\s+(.+?)\s+to\s+\S+(?:\s+\S+)?\s+on\s+(\S+)/i.exec(text);
+  if (sendTo && CHAT_SITES.test(sendTo[2]!) && ok(sendTo[1])) return ok(sendTo[1]);
+  return null;
+}
+
 export type OrderFilled = { name: string; label: string; quote: string };
 
 /**
- * Tries to fill `items` (session value names + labels) from `order`. One AI call at most; none when the order is
+ * Tries to fill `items` (session value names + labels) from `order`. M9 H3: a message-like value is first taken by
+ * pattern (`messageFromOrder`, no AI). Then one AI call at most for the rest; none when the order is
  * empty or no item may be taken from an order. `replace`: also overwrite values that came from an earlier order
  * (replay with a new order); a value the user typed or a file gave is never overwritten. AiError -> [] (the
  * ai_usage row stays in the caller's tx). Returns what was saved (the quote is the user's own order text).
@@ -115,6 +160,20 @@ export async function fillFromOrder(
     return !!opts.replace && r.label.endsWith(FROM_ORDER); // only a value an earlier order gave; never one the user typed
   }).slice(0, 20);
   if (!todo.length) return [];
+  // M9 H3: the message by pattern first (no AI call); the AI gets only the rest.
+  const saved: OrderFilled[] = [];
+  const message = messageFromOrder(text);
+  if (message) {
+    for (const it of todo.filter((i) => isMessageValue(i.name, i.label))) {
+      const c = checkValue(it.name, message);
+      if ("error" in c) continue;
+      await putSessionValue(tx, { userId: ctx.userId, sessionId: ctx.sessionId, name: it.name, value: c.value, source: "ai_ask", label: `${it.label}${FROM_ORDER}`.slice(0, 120) });
+      saved.push({ name: it.name, label: it.label, quote: message });
+    }
+  }
+  const done = new Set(saved.map((f) => f.name));
+  const rest = todo.filter((i) => !done.has(i.name));
+  if (!rest.length) return saved;
   let out: z.output<typeof zOut>;
   try {
     ({ output: out } = await call(
@@ -122,16 +181,15 @@ export async function fillFromOrder(
         purpose: zAiPurpose.enum.route, prompt: "order-values", schema: zOut, tool,
         // `why`: the explorer's step intent ("search the chat of the person to message"). A page label alone ("Search")
         // did not tell the small model that "chinnu" in "message hi to chinnu on whatsapp" is the search term.
-        vars: { order: text, values: todo.map((i) => `- ${i.name}: ${i.label}${i.why ? ` (step: ${i.why})` : ""}`).join("\n") },
+        vars: { order: text, values: rest.map((i) => `- ${i.name}: ${i.label}${i.why ? ` (step: ${i.why})` : ""}`).join("\n") },
       },
       { tx, userId: ctx.userId, sessionId: ctx.sessionId, ...(ctx.runId ? { runId: ctx.runId } : {}), ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
     ));
   } catch (e) {
-    if (e instanceof AiError) return [];
+    if (e instanceof AiError) return saved;
     throw e;
   }
-  const want = new Map(todo.map((i) => [i.name, i]));
-  const saved: OrderFilled[] = [];
+  const want = new Map(rest.map((i) => [i.name, i]));
   for (const a of out.answers) {
     const it = want.get(a.name);
     if (!it) continue;
