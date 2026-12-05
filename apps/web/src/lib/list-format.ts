@@ -7,11 +7,11 @@ const TZ = "Asia/Kolkata";
 export const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
 
 /**
- * How a run is named in the chat, cards and side panel: its saved subagent, else its order, in quotes
+ * How a run is named in the chat, cards and side panel: its order, else its saved subagent, in quotes
  * ("run “message hi to chinnu…”"). Never the id letters: "run aeea" was read as the name of a skill.
  */
 export function runName(r: { subagent?: string | null; goal?: string | null }): string {
-  const s = (r.subagent ?? r.goal ?? "").replace(/\s+/g, " ").trim() || "training";
+  const s = (r.goal ?? r.subagent ?? "").replace(/\s+/g, " ").trim() || "training";
   return `“${s.length > 32 ? `${s.slice(0, 31)}…` : s}”`;
 }
 

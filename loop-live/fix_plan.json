@@ -77,14 +77,14 @@
           "id": "R5",
           "title": "stop_and_order on an old card: skip stop if run not waiting",
           "test": "typecheck",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "R6",
           "title": "Error status wraps (no ellipsis)",
           "test": "typecheck",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
@@ -92,7 +92,7 @@
           "title": "Nits: one run name order, options stay dropped, hint keeps manual step, comment",
           "test": "tests",
           "passes": false,
-          "notes": ""
+          "notes": "orchestrator: run name order + run-view comment done; options drop -> lane/gates; manual step -> lane/privacy"
         }
       ]
     }

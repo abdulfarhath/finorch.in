@@ -650,9 +650,14 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
       }
 
       case "stop_and_order": {
-        // D-119 card button: stop the waiting run, then the typed order goes the normal way (checked again there).
-        const run = await inChat((tx, user) => controlRun(tx, who(user), a.runId, "stop"));
-        runStatusChanged(run.id, run.status);
+        // D-119 card button: stop the run if it still waits, then the typed order goes the normal way (checked again
+        // there). An old card: a run that already ended is not stopped again, and one that went back to work (a hint,
+        // "continue") is left alone; the order then meets the normal "a run is still open" refusal.
+        const run = await inChat(async (tx, user) => {
+          const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, a.runId)).limit(1); // RLS: own runs only
+          return r?.status === zRunStatus.enum.waiting_human ? controlRun(tx, who(user), a.runId, "stop") : null;
+        });
+        if (run) runStatusChanged(run.id, run.status);
         return giveOrder({ text: a.taskText, ...(sessionId ? { sessionId } : {}) });
       }
 

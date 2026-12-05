@@ -150,7 +150,8 @@ async function recipeIntents(tx: Tx, skillId: string | null): Promise<Map<string
 /**
  * Plain step names by step id, for cards that list steps (lib/cards/enrich.ts run_progress): the explorer's saved
  * intent (training, `runs.loop_state.stepInfo`), else the recipe intent (replay). Ids with no name are absent, so the
- * caller falls back to the id. Intents are the AI's own words about a step; they never hold a session value (R2).
+ * caller falls back to the id. Intents are the AI's own words about a step. They may quote the order text (already in the chat), never a value the
+ * AI has not seen (R2).
  */
 export async function stepNames(tx: Tx, run: { skillId: string | null; loopState: unknown }): Promise<Map<string, string>> {
   const parsed = zEngineKeys.safeParse(run.loopState ?? {});

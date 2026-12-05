@@ -139,7 +139,7 @@ export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<You
     .where(inArray(runs.status, WAITING))
     .orderBy(asc(sql`coalesce(${gateEvents.openedAt}, ${runs.updatedAt})`));
   return rows.map((r) => ({
-    runId: r.runId, runName: runName({ goal: r.goal ?? r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
+    runId: r.runId, runName: runName({ goal: r.goal, subagent: r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
     gate: isGate(r.kind) ? r.kind : null, handover: !!r.kind && !isGate(r.kind),
     since: (r.openedAt ?? r.updatedAt).toISOString(),
     mode: r.mode, sessionTitle: r.sessionTitle, sessionId: r.sessionId,
@@ -172,7 +172,7 @@ export async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<On
     .where(inArray(runs.status, LIVE))
     .orderBy(asc(runs.createdAt));
   return rows.map((r) => ({
-    runId: r.runId, runName: runName({ goal: r.goal ?? r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
+    runId: r.runId, runName: runName({ goal: r.goal, subagent: r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
     stepsDone: r.stepsDone, stepsTotal: r.skillId ? r.loopState.stepsTotal : undefined, method: r.method ?? undefined, tokens: r.tokens,
     mode: r.mode, sessionTitle: r.sessionTitle,
   }));

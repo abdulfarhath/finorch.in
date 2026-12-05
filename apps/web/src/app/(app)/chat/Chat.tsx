@@ -257,8 +257,8 @@ export function Chat({
           ))}
         </ul>
       )}
-      {/* Status words: screen readers get all of them (aria-live); on screen only an error, on one line. */}
-      <p role="status" aria-live="polite" className={statusErr && !pending ? "small muted one-line" : "tpl-sr-only"} title={pending ? undefined : status || undefined}>
+      {/* Status words: screen readers get all of them (aria-live); on screen only an error, wrapped in full. */}
+      <p role="status" aria-live="polite" className={statusErr && !pending ? "small muted" : "tpl-sr-only"} title={pending ? undefined : status || undefined}>
         {pending ? T.working : status}
       </p>
       <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
