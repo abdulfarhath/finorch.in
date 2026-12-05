@@ -98,12 +98,19 @@ function labelOf(el: DomLike, tag: string): string | undefined {
 const NAMED_ROLES = new Set(["button", "link", "tab", "menuitem"]);
 const SIBLING_MAX = 60;
 
-/** Name of an icon-only button / link: the first inner `alt`, `aria-label` or `title` (page markup, not text content). */
+/** Icon name from `data-icon` markup: "send", "wds-ic-send-filled" -> "send" (WhatsApp's Send button, L3). */
+const iconWord = (v: string | null | undefined) =>
+  v?.trim().replace(/^(wds-)?ic-/, "").replace(/-(filled|outlined?|refreshed)$/, "").replace(/[-_]+/g, " ").trim() || undefined;
+
+/**
+ * Name of an icon-only button / link: the first inner `alt`, `aria-label`, `title` or `data-icon` name (page markup,
+ * not text content).
+ */
 function innerName(n: DomLike, depth = 0): string | undefined {
   if (depth > 4) return undefined;
   for (const c of kids(n)) {
     if (c.nodeType !== ELEMENT) continue;
-    const own = ["alt", "aria-label", "title"].map((a) => c.getAttribute?.(a)?.trim()).find(Boolean);
+    const own = ["alt", "aria-label", "title"].map((a) => c.getAttribute?.(a)?.trim()).find(Boolean) || iconWord(c.getAttribute?.("data-icon"));
     const got = own || innerName(c, depth + 1);
     if (got) return got;
   }

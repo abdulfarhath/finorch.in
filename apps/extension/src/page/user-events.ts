@@ -56,3 +56,25 @@ export function typeSteps(value: string): TypeStep[] {
   const core: TypeStep[] = [input("beforeinput"), { set: true }, input("input")];
   return value ? [key("keydown"), ...core, key("keyup")] : core;
 }
+
+/**
+ * Where the caret goes before a value is typed into a rich text box (contenteditable: Lexical, Draft, ProseMirror).
+ * An empty box keeps an empty line (`<p><br></p>`): the caret goes into it. A box with text gets all of it selected,
+ * so the value replaces it, as in a plain field.
+ */
+export const editableCaret = (hasText: boolean): "select_all" | "empty_line" => (hasText ? "select_all" : "empty_line");
+
+/**
+ * Ways to put a value into a rich text box, in order. Never `textContent =`: that replaces the editor's own nodes, so
+ * the editor's model does not have the text and its next render loses it or breaks.
+ *   exec_command  `document.execCommand("insertText")`: the browser's own editing, so the editor gets a real
+ *                 beforeinput / textInput / input. `took` = the command ran.
+ *   before_input  a cancelable beforeinput with the text. `took` = the page cancelled it (its editor inserted the text).
+ *   insert_node   a text node at the caret, then an input event (plain contenteditable with no editor). The last way.
+ */
+export type EditableWay = "exec_command" | "before_input" | "insert_node";
+export function nextEditableWay(tried: EditableWay | undefined, took: boolean): EditableWay | undefined {
+  if (tried === undefined) return "exec_command";
+  if (took || tried === "insert_node") return undefined;
+  return tried === "exec_command" ? "before_input" : "insert_node";
+}

@@ -8,7 +8,7 @@ import { gateOfControl } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
-import { pressEvents, typeSteps } from "./user-events.ts";
+import { editableCaret, nextEditableWay, pressEvents, typeSteps } from "./user-events.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
 
@@ -155,8 +155,10 @@ function click(el: Element): ExecReply {
 }
 
 /**
- * TYPE into a rich text box (`contenteditable`, e.g. a mail body, role=textbox): replace its content through the
- * editing command, so the page's editor sees a real input (beforeinput / input); plain text fallback when refused.
+ * TYPE into a rich text box (`contenteditable`, role=textbox: a mail body, WhatsApp's Lexical message box). The caret
+ * goes into the box (all its text selected, so the value replaces it), then the value goes in by the ways of
+ * `nextEditableWay`: the editing command first, so the page's editor sees a real input. The DOM is not read back
+ * here: an editor such as Lexical shows the text only after its own update (a microtask later).
  */
 function typeEditable(el: HTMLElement, req: ExecRequest): ExecReply {
   if (el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") return fail("no_match");
@@ -165,16 +167,34 @@ function typeEditable(el: HTMLElement, req: ExecRequest): ExecReply {
   el.focus();
   const sel = getSelection();
   const range = document.createRange();
-  range.selectNodeContents(el);
+  if (editableCaret((el.textContent ?? "").trim().length > 0) === "select_all") range.selectNodeContents(el);
+  else {
+    // The empty line: the innermost last block (<p> of <p><br></p>), caret at its start.
+    let line: Element = el;
+    while (line.lastElementChild && line.lastElementChild.tagName !== "BR") line = line.lastElementChild;
+    range.setStart(line, 0);
+    range.collapse(true);
+  }
   sel?.removeAllRanges();
   sel?.addRange(range);
-  let done = false;
-  try { done = document.execCommand("insertText", false, v.value); } catch { done = false; }
-  if (!done || (el.textContent ?? "").length === 0) {
-    el.textContent = v.value;
-    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText" }));
+  const init = { bubbles: true, composed: true, inputType: "insertText", data: v.value };
+  for (let way = nextEditableWay(undefined, false); way; ) {
+    let took = false;
+    if (way === "exec_command") {
+      try { took = document.execCommand("insertText", false, v.value); } catch { took = false; }
+    } else if (way === "before_input") {
+      took = !el.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: true }));
+    } else {
+      const at = sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.getRangeAt(0) : range;
+      at.deleteContents();
+      at.insertNode(document.createTextNode(v.value));
+      el.dispatchEvent(new InputEvent("input", init));
+      took = true;
+    }
+    way = nextEditableWay(way, took);
   }
   v.value = "";
+  init.data = "";
   sel?.removeAllRanges();
   el.dispatchEvent(new Event("change", { bubbles: true }));
   el.blur();

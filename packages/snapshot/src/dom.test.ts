@@ -1,7 +1,7 @@
 // Tests for the DOM adapter's label fallbacks (FIX_DECISIONS_TAKEN D-109), on fake DomLike nodes: no browser needed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { snapshot } from "./core.ts";
+import { snapshot, textHash, toBudgetTable, toTable } from "./core.ts";
 import { fromDom, type DomLike } from "./dom.ts";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
@@ -143,4 +143,46 @@ test("a row that holds its own control is not a button: the control inside is ke
   const inner = el("button", { "aria-label": "Pin chat" });
   const { snapshot: s } = snapshot(page(chatRow("chinnu", "see you", undefined, [inner])), { url: "https://web.whatsapp.com/" });
   assert.deepEqual(s.els.filter((e) => e.role === "button").map((b) => b.label), ["Pin chat"]);
+});
+
+// ── Rich-text message box (L3, bug of 6 Dec 2026: WhatsApp "No message input box visible") ─────────────
+// WhatsApp Web's composer: a Lexical editor (div contenteditable role=textbox aria-label="Type a message") in a
+// <footer>; the Send button (aria-label "Send", or only an inner span[data-icon=send]) appears after text is typed.
+const editor = (typed: string) => {
+  const box = el("div", { contenteditable: "true", role: "textbox", "aria-label": "Type a message", "data-lexical-editor": "true", "data-tab": "10" },
+    [el("p", {}, typed ? [el("span", { "data-lexical-text": "true" }, [txt(typed)])] : [el("br")])]);
+  box.isContentEditable = true;
+  box.textContent = typed;
+  return box;
+};
+const footer = (typed: string, send: DomLike[] = []) =>
+  fromDom(el("body", {}, [el("div", { id: "main" }, [el("footer", {}, [el("div", {}, [editor(typed)]), ...send])])]));
+
+test("a WhatsApp message box is a textbox named by its aria-label", () => {
+  const { snapshot: s } = snapshot(footer(""), { url: "https://web.whatsapp.com/" });
+  const box = s.els.find((e) => e.role === "textbox");
+  assert.equal(box?.label, "Type a message");
+  assert.equal(box?.state, "empty");
+});
+
+test("text typed into the message box is a value: only 'filled' shows, never the text (R2/R3)", () => {
+  const { snapshot: s } = snapshot(footer("hello chinnu 9876543210"), { url: "https://web.whatsapp.com/" });
+  const box = s.els.find((e) => e.role === "textbox");
+  assert.equal(box?.label, "Type a message");
+  assert.equal(box?.state, "filled");
+  const all = JSON.stringify(s) + toTable(s) + toBudgetTable(s).text;
+  assert.ok(!all.includes("hello") && !all.includes("chinnu") && !all.includes("9876543210"), "the typed text never reaches the AI");
+  assert.ok(!s.text_hashes.includes(textHash("hello chinnu 9876543210")), "no hash of the typed text either");
+});
+
+test("the Send button that appears after typing is a button named Send", () => {
+  const send = el("button", { "aria-label": "Send" }, [el("span", { "data-icon": "send" })]);
+  const { snapshot: s } = snapshot(footer("hi", [send]), { url: "https://web.whatsapp.com/" });
+  assert.ok(s.els.some((e) => e.role === "button" && e.label === "Send"));
+});
+
+test("a send button named only by its inner icon (span[data-icon=send]) is a button named send", () => {
+  const send = el("div", { role: "button", tabindex: "0" }, [el("span", { "data-icon": "send" })]);
+  const { snapshot: s } = snapshot(footer("hi", [send]), { url: "https://web.whatsapp.com/" });
+  assert.ok(s.els.some((e) => e.role === "button" && e.label === "send"), JSON.stringify(s.els));
 });

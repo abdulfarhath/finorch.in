@@ -371,8 +371,9 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): PageDelta {
  *   3. the same (role, label) again as link / text / button / tab: dropped after the first;
  *   4. a run of more than RUN_KEEP links / texts in a row (no field, button or heading between): the first RUN_KEEP
  *      + one "+K more like these" line;
- *   5. still over `maxChars`: texts from the end, then links from the end, then everything else from the end.
- * Fields, buttons, tabs, errors and headings are kept before anything else. Never text_hashes, never values.
+ *   5. still over `maxChars`: texts from the end, then links from the end, then buttons / tabs / headings / errors
+ *      from the end, then fields from the end.
+ * Fields, buttons, tabs, errors and headings are kept before anything else; fields longest. Never text_hashes, never values.
  *
  * PRIORITY rows = elements inside an open dialog / top layer (`layer`) and elements that are new since the last
  * action (`delta.fresh`). They are listed FIRST, are never part of (3) or (4) against the static page, and (5) cuts
@@ -414,15 +415,17 @@ export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delt
     rows.push({ id: el.id, role: el.role, line: lineOf(el), pri });
   }
   flush();
+  // (5) tiers: a field is cut last (a long list of row buttons before WhatsApp's message box must not push it out, L3).
+  const tierOf = (role: Role) => role === "text" || role === "link" ? role : FIELD_ROLES.has(role) ? "field" : "other";
   const head = `page_sig: ${s.page_sig}  url_path: ${s.url_path}`;
   let size = rows.reduce((n, r) => n + r.line.length + 1, head.length + 400);
   const drop = new Set<number>();
   let cut = 0;
   for (const pri of [false, true]) { // (5): the static page first, the dialog / new elements last
-    for (const tier of ["text", "link", null] as const) {
+    for (const tier of ["text", "link", "other", "field"] as const) {
       for (let i = rows.length - 1; i >= 0 && size > maxChars; i--) {
         const r = rows[i]!;
-        if (r.pri !== pri || drop.has(i) || (tier !== null && r.role !== tier)) continue;
+        if (r.pri !== pri || drop.has(i) || tierOf(r.role) !== tier) continue;
         drop.add(i);
         size -= r.line.length + 1;
         if (!r.note) cut++;

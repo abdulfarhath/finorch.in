@@ -36,3 +36,15 @@ test("the key is not in the AI's page tables", () => {
   assert.doesNotMatch(toTable(s), /submitBtn/);
   assert.doesNotMatch(toBudgetTable(s).text, /submitBtn/);
 });
+
+// L3 (6 Dec 2026, WhatsApp "No message input box visible"): a long chat list of row buttons comes before the message
+// box in the page. Over the size budget, the explorer's table must cut buttons before it cuts a field.
+test("over the budget, the message box at the end of the page is kept and chat buttons are cut first", () => {
+  const rows = Array.from({ length: 300 }, (_, i) => node("button", { label: `Chat contact number ${i}` }));
+  const box = node("div", { attrs: { contenteditable: "true", role: "textbox" }, label: "Type a message" });
+  const s = snapshot(page(...rows, box, node("button", { label: "Send" })), { url: "https://web.whatsapp.com/" }).snapshot;
+  const t = toBudgetTable(s).text;
+  assert.ok(t.length <= 7_000 + 200, "the table stays near the budget");
+  assert.match(t, /textbox "Type a message"/);
+  assert.match(t, /more elements not shown/);
+});
