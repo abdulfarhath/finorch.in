@@ -1010,7 +1010,7 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
 /**
  * D-119 (changed 6 Dec 2026): words typed in the chat while the run waits on a stuck step (not an R4 gate) become a
  * hint. The caller ran scanPii on them. Here: the run may take a hint (hintMayResume), no word run in it is a session
- * value (bind hash, case-blind), then the hint is saved, the stuck step's tries are reset and the hand-over is closed
+ * value (bind hash, case-blind) unless that run is also in the order (runs.goal, which the explorer already sees; L1), then the hint is saved, the stuck step's tries are reset and the hand-over is closed
  * like "continue" (closeGate: the run goes running). Returns the run after the move, or null (nothing changed).
  * The caller calls runStatusChanged after commit: the loop (onRunning) looks at the page again and asks the explorer.
  * Never logs the hint.
@@ -1018,14 +1018,14 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
 export async function hintTraining(tx: Tx, runId: string, words: string) {
   const hint = cleanHint(words);
   if (!hint) return null;
-  const [r] = await tx.select({ mode: runs.mode, sessionId: runs.sessionId, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
+  const [r] = await tx.select({ mode: runs.mode, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
   const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
   if (!r || !hintMayResume({ mode: r.mode, phase: r.ls.training?.phase, openGate: open?.kind ?? null })) return null;
   const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, r.sessionId));
   const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
     .where(eq(sessionValues.sessionId, r.sessionId))).map((v) => v.h));
-  if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)))) return null;
+  if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return null;
   const ok = await updateTraining(tx, runId, (tr) => {
     if (tr.phase !== "stuck") return false; // re-checked under the run lock
     const intent = tr.stuck?.intent ?? "the step";

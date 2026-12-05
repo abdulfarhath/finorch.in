@@ -4,7 +4,7 @@
  * scan, session value check, the state change) are in chat/actions.ts and engine/training.ts (hintTraining).
  *
  * PRIVACY (R2, R3): a hint is the user's own words after scanPii and after a check that no word run in it equals a
- * session value. It is never logged.
+ * session value that is not also in the order text (the order is the explorer's goal already). It is never logged.
  */
 import { ENUMS } from "@orchesh/shared";
 
@@ -45,15 +45,28 @@ export function hintMayResume(r: { mode: string; phase: string | undefined; open
   return r.mode === "training" && r.phase === "stuck" && !isUserGate(r.openGate);
 }
 
+/** Words of a text for the order compare: lower case (like bindHash), split on spaces, punctuation cut at each edge. */
+const orderWords = (s: string): string[] =>
+  s.toLowerCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
+
 /**
  * True when a run of 1..GRAM_WORDS words of the hint is a session value (`isValue` checks one word run, e.g. by
  * bind hash). Such a hint is not kept (R2: the AI never sees a value).
+ * L1 (6 Dec 2026): a run that is also a run of whole words in `order` (the run's goal, which the explorer already sees)
+ * does not count: "click on chinnu" for the order "message chinnu saying hi" is a hint. Case and edge punctuation
+ * are ignored for this compare. A value that is not in the order still blocks the hint.
  */
-export function hintHasValue(hint: string, isValue: (words: string) => boolean): boolean {
+export function hintHasValue(hint: string, isValue: (words: string) => boolean, order?: string | null): boolean {
   const words = hint.split(" ").filter(Boolean);
+  const inOrder = ` ${orderWords(order ?? "").join(" ")} `;
+  const seen = (run: string[]) => {
+    const w = orderWords(run.join(" "));
+    return w.length > 0 && inOrder.includes(` ${w.join(" ")} `);
+  };
   for (let i = 0; i < words.length; i++) {
     for (let n = 1; n <= GRAM_WORDS && i + n <= words.length; n++) {
-      if (isValue(words.slice(i, i + n).join(" "))) return true;
+      const run = words.slice(i, i + n);
+      if (isValue(run.join(" ")) && !seen(run)) return true;
     }
   }
   return false;
