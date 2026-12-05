@@ -222,7 +222,15 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
       void queued(() => sendFresh(runId));
       return { ok: true };
     }
-    if (!step) return { ok: false, error: "not_seen" };
+    if (!step) {
+      // M8 F3: the recorder saw no step (a click it could not map): the same server path as "done" in the chat. The
+      // server compares the page with the one before the hand-off, saves "you did: …" or asks "Continue anyway?" in
+      // the chat (then it sends `stuck` again). It asks for the snapshot itself (onRunning), so no sendFresh here.
+      await stopStuckRecorder();
+      await updateRunView(runId, (v) => ({ ...v, phase: "running", stuck: undefined }));
+      await sendDurable(runId, { t: "continue" });
+      return { ok: true };
+    }
     await chrome.storage.session.remove(STUCK_STEP_KEY);
     await updateRunView(runId, (v) => ({ ...v, phase: "running", stuck: undefined }));
     await sendDurable(runId, { t: "manual_step", step });

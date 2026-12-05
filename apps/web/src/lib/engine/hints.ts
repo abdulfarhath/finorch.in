@@ -148,6 +148,7 @@ export function takeHint(tr: TrainingLoopState, hint: string): boolean {
   if (tr.phase !== "stuck") return false;
   const intent = tr.stuck?.intent ?? "the step";
   tr.hints = addHint(tr.hints, hint);
+  tr.ruleAsk = hint; // M8 F5: offered as a rule only when the next step works (ruleAskDue)
   tr.phase = "explore";
   if (!tr.manual) tr.stuck = undefined;
   tr.tries = 0;
@@ -156,4 +157,14 @@ export function takeHint(tr: TrainingLoopState, hint: string): boolean {
   tr.repeatWarnedAt = undefined;
   tr.lastError = `"${intent.slice(0, 80)}": you could not do this. The user gave a hint for it (see "Hints from the user" in the guide). Try this step again with the hint.`;
   return true;
+}
+
+/**
+ * M8 F5: the hint that un-stuck a step, once, when a step after it worked (the caller then asks "Keep this as a rule
+ * for <host>?"). Cleared when read; a new stuck step clears it too (the hint did not help).
+ */
+export function ruleAskDue(tr: TrainingLoopState): string | undefined {
+  const h = tr.ruleAsk;
+  tr.ruleAsk = undefined;
+  return h;
 }

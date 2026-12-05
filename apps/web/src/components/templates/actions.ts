@@ -52,6 +52,8 @@ export const zTemplateOwnAction = [
   // M3 C3: "I can't read this page yet" card: try again (start sent again + look) / I opened it (look again)
   z.strictObject({ type: z.literal("load_retry"), ...runId }),
   z.strictObject({ type: z.literal("load_opened"), ...runId }),
+  // M8 F3: "I see no change on the page. Continue anyway?" [yes]: save the user's step as it is and go on
+  z.strictObject({ type: z.literal("done_anyway"), ...runId }),
   // M5 D3: text card of a taught rule: [forget] deletes it, [keep this] approves a rule proposed from a hint
   z.strictObject({ type: z.literal("memory_forget"), memoryId: Id }),
   z.strictObject({ type: z.literal("memory_keep"), memoryId: Id }),

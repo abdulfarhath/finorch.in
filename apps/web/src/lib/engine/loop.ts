@@ -38,6 +38,7 @@ import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "..
 import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
+import { isHumanDoneStep } from "./human-done";
 import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import { notePage, staticSetIfGrown } from "./pages";
@@ -180,7 +181,8 @@ const logErr = (what: string, runId: string, e: unknown) =>
   console.error(`engine: ${what} failed for run ${runId}:`, e instanceof Error ? e.name : "error");
 /** prepare_check wins over autofill (R11, fail closed). */
 const stricter = (a: RunMode, b: RunMode): RunMode => (a === M.replay && b === M.replay ? M.replay : M.prepare);
-const isAction = (s: RecipeStep) => !s.gate && s.op !== undefined && s.target !== undefined;
+// M8 F3: a step the user did with no recorded target ("you did: …", human-done.ts) is not acted on: it is handed to the user.
+const isAction = (s: RecipeStep) => !s.gate && s.op !== undefined && s.target !== undefined && !isHumanDoneStep(s);
 const gateOf = (st: RunState, s: RecipeStep): HandoverKind | undefined => s.gate ?? st.gateAt.get(s.id);
 const isFailure = (f: string): f is Failure => (FAILURES as readonly string[]).includes(f);
 

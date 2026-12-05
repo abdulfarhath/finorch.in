@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { MEMORY_CAPS, overCap } from "@orchesh/db";
 import {
   OUTCOME_MAX, REFUSED_WORDS, RULES_HEADING, SUMMARY_MAX, chatContext, guideWithRules, memoryRefused, outcomeLine, recentUserLines,
-  rememberedWords, rollSummary, rulesBlock, siteKey, teachingFrom,
+  rememberedWords, rollSummary, ruleAskWords, rulesBlock, siteKey, teachingFrom,
 } from "./memory";
 
 const ctx = { site: null as string | null, subagentId: null as string | null, namedHost: null as string | null };
@@ -131,4 +131,9 @@ test("D3: the site key is the host name (the dev simulator's origin too)", () =>
   assert.equal(siteKey("web.whatsapp.com"), "web.whatsapp.com");
   assert.equal(siteKey("http://localhost:3100"), "localhost");
   assert.equal(siteKey(null), null);
+});
+
+// M8 F5: the rule question comes after the hint worked, and says so.
+test("F5 ruleAskWords: asked after a step worked, names the host", () => {
+  assert.equal(ruleAskWords("web.whatsapp.com"), "That worked. Keep your hint as a rule for web.whatsapp.com?");
 });

@@ -20,6 +20,8 @@ export type IsValue = (words: string) => boolean;
 
 export const REFUSED_WORDS = "Not kept: it looked like personal data or a secret.";
 export const rememberedWords = (text: string) => `I'll remember: ${text}`;
+/** M8 F5: the question after a hint led to a step that worked (a PROPOSED site rule; [keep this] / [forget]). */
+export const ruleAskWords = (host: string) => `That worked. Keep your hint as a rule for ${host}?`;
 
 // ── D3: the remember command ───────────────────────────────────────────────
 

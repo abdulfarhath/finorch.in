@@ -99,7 +99,7 @@ export function yourTurnCard(runId: string, stepNo: number, kind: HandoverKind, 
     ? [SAY[kind]!]
     : [clip(`I could not do step ${stepNo}${intent ? ` (${intent})` : ""}. Do this one step yourself on the portal tab.`, 120)];
   if (why) lines.push(clip(why, 120));
-  lines.push("Then press “i did it, continue”.");
+  lines.push("Then press the button here."); // M8 F6: the card's own button (handoffWords), never the side panel
   return { t: "your_turn", v: 1, data: { runId, stepNo: Math.max(0, stepNo), kind: gate ?? "OTHER", instructions: lines } };
 }
 

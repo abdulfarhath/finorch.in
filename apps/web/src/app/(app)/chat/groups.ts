@@ -17,3 +17,20 @@ export function groupBySide<M extends { id: string; role: "user" | "assistant" }
   }
   return out;
 }
+
+/**
+ * M8 F5 (owner, 6 Dec 2026: each hint posted a new your-turn card): a run's newer your_turn card replaces its earlier
+ * ones, so the chat shows one hand-off per run, the newest. Other cards (the hint, the reply) stay as they are.
+ */
+export function latestTurnsOnly<M extends { id: string; card: { t: string; data: unknown } }>(list: readonly M[]): M[] {
+  const runOf = (m: M) => (m.card.t === "your_turn" ? (m.card.data as { runId?: unknown } | null)?.runId : undefined);
+  const newest = new Map<string, string>();
+  for (const m of list) {
+    const r = runOf(m);
+    if (typeof r === "string") newest.set(r, m.id);
+  }
+  return list.filter((m) => {
+    const r = runOf(m);
+    return typeof r !== "string" || newest.get(r) === m.id;
+  });
+}

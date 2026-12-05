@@ -370,6 +370,8 @@ export const text = withFacts(
     otherChat: z.strictObject({ runId: Id, chatId: Id.optional(), taskText: z.string().min(1).max(400) }).optional(),
     /** M3 C3: the run cannot read its page yet: [try again] and [I opened it]. */
     pageLoad: z.strictObject({ runId: Id }).optional(),
+    /** M8 F3: "done" but the page did not change: [yes] continues anyway (done_anyway), [no] keeps waiting. */
+    doneAsk: z.strictObject({ runId: Id }).optional(),
     /** M5 D3: a rule just kept: [forget] (approved) or [keep this] (proposed from a hint). */
     memory: z.strictObject({ memoryId: Id, ask: z.enum(["forget", "keep"]) }).optional(),
     /**

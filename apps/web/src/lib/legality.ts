@@ -379,7 +379,7 @@ export type CheckSiteResult = { ok: true; ruleId: string; proposed: RuleVerdict 
  * (the automatic check from chat): then a rule confirmed in the meantime is left as it is.
  */
 export async function checkSite(
-  tx: Tx, user: { id: string }, input: CheckSiteForm, opts: { keepConfirmed?: boolean } = {},
+  tx: Tx, user: { id: string }, input: CheckSiteForm, opts: { keepConfirmed?: boolean; chatId?: string } = {},
 ): Promise<CheckSiteResult> {
   const { domain, action, termsUrl } = input;
   if (isGovHost(domain)) return { ok: false, error: "Government portals are never fetched. Their rule stays “You do it” (R11)." };
@@ -447,7 +447,7 @@ export async function checkSite(
       // A5: a training start waits for this site: the card says that allow opens it.
       ...(heldStart(user.id, domain) ? { held: true } : {}),
     },
-  });
+  }, opts.chatId ? { chatId: opts.chatId } : {}); // M8: the chat the order came from (else the newest chat)
   await auditAs(tx, { userId: user.id, actor: "user" }, "rule.propose", row.id, `${domain} · ${action} · ${proposed}`);
   return { ok: true, ruleId: row.id, proposed };
 }
