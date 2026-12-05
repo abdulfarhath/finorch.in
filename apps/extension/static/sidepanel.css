@@ -30,3 +30,8 @@ form .btn { align-self: flex-start; }
 code { font: 400 var(--text-xs)/1.4 var(--font-outlier); color: var(--color-muted); }
 h3 { font-size: var(--text-md); margin: var(--space-sm) 0 var(--space-2xs); color: var(--color-ink-2); }
 .card > .rows > li { padding-inline: 0; }
+/* F7 small panel: the connection dot (decoration; the word carries the state) and the one step line. */
+.conn { display: inline-flex; align-items: center; gap: var(--space-2xs, 4px); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.step { font-size: var(--text-md); margin: 0 0 var(--space-xs); overflow-wrap: anywhere; }
+.xp-foot .btns { justify-content: space-between; }

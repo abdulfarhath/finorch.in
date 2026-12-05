@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { editableCaret, nextEditableWay, pressEvents, typeSteps, type EditableWay } from "./user-events.ts";
+import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, typeSteps, type EditableWay } from "./user-events.ts";
 
 test("a click is the full pointer sequence of a real mouse click, in order", () => {
   assert.deepEqual(pressEvents(10, 20).map((e) => e.type), [
@@ -36,6 +36,18 @@ test("pointer events (and the click, as in Chrome) are mouse pointer events", ()
     assert.equal(e.pointer, wantPointer, e.type);
     if (e.pointer) assert.deepEqual([e.init.pointerType, e.init.isPrimary, e.init.pointerId], ["mouse", true, 1], e.type);
   }
+});
+
+test("the hover part of a click ends before the button goes down", () => {
+  const { hover, press } = splitPress(pressEvents(1, 2));
+  assert.deepEqual(hover.map((e) => e.type), ["pointerover", "mouseover", "pointermove", "mousemove"]);
+  assert.deepEqual(press.map((e) => e.type), ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]);
+});
+
+test("a key press (the Enter / Space fallback of a click) is down, press, up, with the key's code", () => {
+  assert.deepEqual(keyEvents("Enter").map((e) => e.type), ["keydown", "keypress", "keyup"]);
+  for (const e of keyEvents("Enter")) assert.deepEqual([e.init.key, e.init.code, e.init.keyCode, e.init.bubbles, e.init.composed], ["Enter", "Enter", 13, true, true]);
+  for (const e of keyEvents(" ")) assert.deepEqual([e.init.key, e.init.code, e.init.keyCode], [" ", "Space", 32]);
 });
 
 test("a typed value: key down, beforeinput, the value is set, input, key up", () => {

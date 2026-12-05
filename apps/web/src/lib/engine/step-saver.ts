@@ -111,6 +111,7 @@ export function clickEffect(before: Snapshot | undefined, after: Snapshot, check
  * `effect` (CLICK, training): a click with no visible effect, or one looked at too early, is not proof that it worked.
  */
 export function expectPasses(op: string, ok: boolean, check: Check | undefined, failure?: string, effect?: ClickEffect): { pass: boolean; why?: string } {
+  if (!ok && failure === "no_effect") return { pass: false, why: "the page did not change after the click (tried a pointer click, a click on the element and the Enter key)" };
   if (!ok) return { pass: false, why: failure ? failure.replace(/_/g, " ") : "the action failed" };
   if (!check) return { pass: true };
   if (op === "TYPE" || op === "SELECT") {

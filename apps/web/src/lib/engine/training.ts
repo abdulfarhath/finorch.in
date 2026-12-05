@@ -707,7 +707,7 @@ async function settleAct(l: Live, after: Snapshot) {
       const verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
       // A click that ran but showed no effect is not saved (no proof it worked), and it is remembered like an act
       // that ran: the loop guard then stops the explorer from pressing the same control again and again.
-      const ran = !verdict.pass && (effect === "none" || effect === "unsettled");
+      const ran = !verdict.pass && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect");
       if (!verdict.pass) {
         tr.tries += 1;
         tr.lastError = `"${inf.reason}" did not work: ${verdict.why}.${ran ? " The click ran; clicking the same element again will not help. Check that what it needs is on the page, or choose another action." : ""}`.slice(0, 300);

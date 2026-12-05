@@ -1,15 +1,15 @@
-// Side panel in the Hallmark look (F-07; fix-kit/design/screens/Ext*.html). Run area: agent avatar, mode and
-// progress (ExtTraining / ExtReplay), "your turn" (ExtYourTurn), "i am stuck" (ExtStuck), "you have control" (take
-// over); controls pause / take over / stop in the footer. Also: connection state (automatic, D-96), allowed sites, evidence screenshot
-// state (B5.6) and the Prepare + check field sheet (B5.7).
+// Side panel (F7, D-click2): small. Header (logo, connection dot + word), the current step line, ONE button for the
+// user's step in the app's own words (handoff-words.ts, a copy of the app's table), stop, and a link to the app.
+// The step list, dispatch diagram, evidence, this browser and allowed sites live in the app (Settings). Two parts
+// stay because they work only here: the "allow" click for a site that still needs the browser's ok (site access
+// "ask": chrome.permissions.request needs a click in an extension page), and the Prepare + check copy sheet (B5.7).
 // Reads state from chrome.storage.session (never the token, never a value); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
-import { APP_ORIGIN, RULES_PAGE, SITE_ACCESS_ALL } from "./config.ts";
-import { type FieldState, type HandoverKind, TERMS, boxKey, liveLineText, slashFocuses, zFieldState, zHandoverKind } from "@orchesh/shared";
+import { APP_ORIGIN, SITE_ACCESS_ALL } from "./config.ts";
+import { type FieldState, boxKey, slashFocuses, zFieldState } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
-import { buildDispatch, panelAvatarSrc } from "./dispatch-ui.ts";
-import { type EvidenceView, getEvidence } from "./evidence-ui.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
+import { handoffWords, workingLine } from "./handoff-words.ts";
 import {
   PREPARE_CHECK,
   type PanelMessage,
@@ -27,69 +27,20 @@ function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+const conn = byId<HTMLSpanElement>("conn");
+const stepLine = byId<HTMLHeadingElement>("step");
+const live = byId<HTMLParagraphElement>("live");
+const sites = byId<HTMLElement>("sites");
 const list = byId<HTMLUListElement>("hosts");
 const status = byId<HTMLParagraphElement>("status");
-const deviceStatus = byId<HTMLParagraphElement>("device-status");
-const unpaired = byId<HTMLDivElement>("unpaired");
-const paired = byId<HTMLDivElement>("paired");
-const pairedAs = byId<HTMLParagraphElement>("paired-as");
-const conn = byId<HTMLSpanElement>("conn");
-const live = byId<HTMLParagraphElement>("live");
-const noRun = byId<HTMLElement>("no-run");
-const who = byId<HTMLDivElement>("who");
-const dispatchBox = byId<HTMLDivElement>("dispatch");
-const whoAv = byId<HTMLSpanElement>("who-av");
-const whoImg = byId<HTMLImageElement>("who-img");
-const runHeading = byId<HTMLHeadingElement>("run-h");
-const whoSub = byId<HTMLSpanElement>("who-sub");
-const progress = byId<HTMLUListElement>("progress");
-const progressTitle = byId<HTMLSpanElement>("progress-title");
-const progressBar = byId<HTMLDivElement>("progress-bar");
-const progressFill = byId<HTMLDivElement>("progress-fill");
-const progressReadout = byId<HTMLSpanElement>("progress-readout");
-const turn = byId<HTMLElement>("your-turn");
-const turnHeading = byId<HTMLHeadingElement>("turn-h");
-const turnTitle = byId<HTMLParagraphElement>("turn-title");
-const turnText = byId<HTMLParagraphElement>("turn-text");
-const turnKind = byId<HTMLSpanElement>("turn-kind");
-const stuck = byId<HTMLElement>("stuck");
-const stuckHeading = byId<HTMLHeadingElement>("stuck-h");
-const stuckTitle = byId<HTMLParagraphElement>("stuck-title");
-const stuckSeen = byId<HTMLSpanElement>("stuck-seen");
-const taken = byId<HTMLElement>("taken");
-const takenHeading = byId<HTMLHeadingElement>("taken-h");
-const steps = byId<HTMLElement>("steps");
-const stepsHeading = byId<HTMLHeadingElement>("steps-h");
-const stepsList = byId<HTMLUListElement>("steps-list");
-const foot = byId<HTMLElement>("foot");
 const primary = byId<HTMLButtonElement>("btn-primary");
-const pauseButton = byId<HTMLButtonElement>("btn-pause");
-const takeOverButton = byId<HTMLButtonElement>("btn-takeover");
-const redoButton = byId<HTMLButtonElement>("btn-redo");
-const skipButton = byId<HTMLButtonElement>("btn-skip");
 const stopButton = byId<HTMLButtonElement>("btn-stop");
-const evidenceSection = byId<HTMLElement>("evidence");
-const evidenceState = byId<HTMLParagraphElement>("evidence-state");
-const evidenceText = byId<HTMLParagraphElement>("evidence-text");
-const evidenceMissed = byId<HTMLParagraphElement>("evidence-missed");
+const openApp = byId<HTMLAnchorElement>("open-app");
 const sheetSection = byId<HTMLElement>("sheet");
 const sheetProgress = byId<HTMLParagraphElement>("sheet-progress");
 const sheetLive = byId<HTMLParagraphElement>("sheet-live");
 const sheetFields = byId<HTMLDivElement>("sheet-fields");
-byId<HTMLAnchorElement>("app-link").href = APP_ORIGIN;
-
-// D-96 site access `all`: the browser granted https sites at install, so there is no Allow click. The card is a
-// read-only list of the sites the server allows (from the user's site rules), with a link to change them there.
-if (SITE_ACCESS_ALL) {
-  const note = byId<HTMLParagraphElement>("sites-note");
-  const link = document.createElement("a");
-  link.href = RULES_PAGE;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  link.className = "link small";
-  link.textContent = "Settings › Sites I allow";
-  note.replaceChildren("Orchesh works only on the sites you allow in the app. A new site is added when you allow it there. Change them in ", link, ".");
-}
+openApp.href = APP_ORIGIN;
 
 type Tone = "ok" | "needs" | "error" | "dim";
 const ICON: Record<Tone, string> = { ok: "✓", needs: "!", error: "✕", dim: "–" };
@@ -109,95 +60,54 @@ function say(tone: Tone, text: string, el: HTMLElement = status): void {
   el.replaceChildren(badge(tone, text));
 }
 
+/** The header's connection readout: a coloured dot (decoration) and the word, which carries the state. */
+function connWord(tone: Tone, word: string): void {
+  const dot = document.createElement("span");
+  dot.className = `dot ${tone}`;
+  dot.setAttribute("aria-hidden", "true");
+  conn.className = `readout conn ${tone}`;
+  conn.replaceChildren(dot, word);
+}
+
 async function ask(msg: PanelMessage): Promise<PanelReply> {
   const reply = zPanelReply.safeParse(await chrome.runtime.sendMessage(msg).catch(() => null));
   return reply.success ? reply.data : { ok: false, error: "network" };
 }
 
-// ── allowed sites ──────────────────────────────────────────────────────────────────────────────────────────
+// ── a site that needs the browser's ok (site access "ask") ─────────────────────────────────────────────────
 
-async function row(host: string): Promise<HTMLLIElement> {
+function allowRow(host: string): HTMLLIElement {
   const origins = [originPattern(host)];
-  const granted = SITE_ACCESS_ALL || (await chrome.permissions.contains({ origins }));
   const li = document.createElement("li");
   const name = document.createElement("span");
   name.className = "host";
   name.textContent = host;
-  li.append(name, granted ? badge("ok", "allowed") : badge("needs", "needs your ok"));
-  if (!granted) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn btn--primary btn--sm";
-    button.textContent = "allow";
-    button.setAttribute("aria-label", `Allow Orchesh on ${host}`);
-    // permissions.request needs the click's user gesture: call it before any await.
-    button.addEventListener("click", () => {
-      void chrome.permissions.request({ origins }).then((ok) => {
-        say(ok ? "ok" : "dim", ok ? `Allowed on ${host}.` : `Not allowed on ${host}.`);
-        void render(false);
-        byId<HTMLHeadingElement>("sites-h").focus();
-      });
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn--primary btn--sm";
+  button.textContent = "allow";
+  button.setAttribute("aria-label", `Allow Orchesh on ${host}`);
+  // permissions.request needs the click's user gesture: call it before any await.
+  button.addEventListener("click", () => {
+    void chrome.permissions.request({ origins }).then((ok) => {
+      say(ok ? "ok" : "dim", ok ? `Allowed on ${host}.` : `Not allowed on ${host}.`);
+      void renderSites().then(() => stepLine.focus());
     });
-    li.append(button);
-  }
+  });
+  li.append(name, badge("needs", "needs your ok"), button);
   return li;
 }
 
-async function render(announce = true): Promise<void> {
-  if (!(await getSession()).device) {
-    list.replaceChildren();
-    say("dim", "Open the Orchesh app in this browser to connect.");
-    return;
-  }
-  if (announce) say("dim", "Loading allowed sites…");
-  const hosts = await fetchAllowlist();
-  if (hosts === null) {
-    list.replaceChildren();
-    say("error", "Could not reach Orchesh. No site is allowed.");
-    return;
-  }
-  list.replaceChildren(...(await Promise.all(hosts.map(row))));
-  if (hosts.length === 0) say("dim", "No sites are allowed yet.");
-  else if (announce) status.replaceChildren();
+/** Shows only the allowed sites the browser has not granted yet. Nothing in site access "all" (granted at install). */
+async function renderSites(): Promise<void> {
+  const hosts = SITE_ACCESS_ALL || !(await getSession()).device ? [] : ((await fetchAllowlist()) ?? []);
+  const needs: string[] = [];
+  for (const h of hosts) if (!(await chrome.permissions.contains({ origins: [originPattern(h)] }))) needs.push(h);
+  list.replaceChildren(...needs.map(allowRow));
+  sites.hidden = needs.length === 0 && status.childElementCount === 0;
 }
 
-function renderDevice(s: Session): void {
-  unpaired.hidden = s.device !== undefined;
-  paired.hidden = s.device === undefined;
-  if (s.device) pairedAs.replaceChildren(badge("ok", `connected as ${s.device.label}`));
-}
-
-// ── run area ───────────────────────────────────────────────────────────────────────────────────────────────
-
-// Plain, specific copy per gate kind (U6). Every kind is a human step (R1/R4); brass = needs you.
-const G = zHandoverKind.enum;
-const GATE_COPY: Record<HandoverKind, { word: string; title: string; text: string }> = {
-  [G.LOGIN]: { word: "login", title: "Log in on this page", text: "Type your user ID and password yourself." },
-  [G.CAPTCHA]: { word: "captcha", title: "Type the captcha on this page", text: "Type the characters shown in the captcha image." },
-  [G.OTP]: { word: "otp", title: "Enter the OTP in this page", text: "Type the one-time password sent to the registered mobile or email." },
-  [G.AADHAAR]: { word: "aadhaar", title: "Complete the Aadhaar check on this page", text: "Do the Aadhaar OTP or e-Sign on the page." },
-  [G.GSK]: { word: "gsk visit", title: "Book or attend the GSK visit", text: "Book or attend the GST Suvidha Kendra biometric visit, then come back." },
-  [G.DSC]: { word: "dsc", title: "Sign with your DSC on this page", text: "Plug in the DSC token and use it on the page." },
-  [G.EVC]: { word: "evc", title: "Enter the EVC on this page", text: "Generate the EVC and type it on the page." },
-  [G.PAYMENT]: { word: "payment", title: "Make the payment on this page", text: "Check the amount and pay on the page yourself." },
-  [G.SUBMIT]: { word: "final submit", title: "Check every field, then submit", text: "Press the page's submit button yourself." },
-  [G.BLOCKED]: { word: "blocked", title: "Orchesh could not do this step", text: "Do it on the page, or stop the run." },
-  [G.MISSING_DATA]: { word: "missing data", title: "A value is missing", text: "Enter it on the page, or add it in the app." },
-  [G.PORTAL_DOWN]: { word: "site down", title: "The site is not responding", text: "Wait until it works again, then continue." },
-};
-// A hand-over at a guarded control (A-67): the page shows no gate, but the next act is the human's.
-const GUARD_COPY: Record<NonNullable<GateView["guard"]>, { word: string; title: string; text: string }> = {
-  declaration: {
-    word: "declaration",
-    title: "Tick the declaration yourself",
-    text: "Read the declaration on the page and tick it, then press the page's save or continue button. Orchesh never ticks a declaration.",
-  },
-  nav: {
-    word: "next page",
-    title: "Open the next page yourself",
-    text: "Click the link or tab that opens the next step (for example the submit, signing or payment page). Orchesh never opens it for you.",
-  },
-};
+// ── run: the step line and the one button ──────────────────────────────────────────────────────────────────
 
 type Screen = "none" | "running" | "paused" | "turn" | "stuck" | "taken";
 
@@ -211,154 +121,66 @@ function screenOf(s: Session, g: GateView | undefined, v: RunView | undefined): 
   return "running";
 }
 
-const MODE_WORD: Record<NonNullable<RunView["mode"]>, string> = {
-  training: TERMS.training,
-  replay: TERMS.replay,
-  demo: TERMS.training,
-  prepare: "prepare + check",
+// A hand-over at a guarded control (A-67): the page shows no gate, but the next act is the human's.
+const GUARD_LINE: Record<NonNullable<GateView["guard"]>, string> = {
+  declaration: "Tick the declaration on the page yourself, then press the page's save or continue button. Orchesh never ticks a declaration.",
+  nav: "Open the next page yourself (its link or tab). Orchesh never opens it for you.",
 };
 
-function stepReadout(st: NonNullable<RunView["progress"]>["steps"][number]): { tone: Tone; text: string } {
-  const turns = st.turns ? `, ${st.turns} ${st.turns === 1 ? "turn" : "turns"}` : "";
-  if (st.state === "working") return { tone: "ok", text: st.method === "repair" ? `${TERMS.repair}${turns}` : `ai working${turns}` };
-  if (st.state === "saved") return { tone: "ok", text: "done, saved" };
-  if (st.state === "you") return { tone: "ok", text: "done by you, saved" };
-  if (st.state === "next_gate") return { tone: "needs", text: `next: ${TERMS.gate}` };
-  if (st.state === "failed") return { tone: "error", text: "failed" };
-  return { tone: "ok", text: st.method === "repair" ? `ai ${TERMS.repair}${turns}` : st.method === "human" ? "you" : (st.method ?? "done") };
+/** The run tab's host, for the site's name in the words ("Sign in to WhatsApp"). Undefined: "the site". */
+async function runHost(v: RunView | undefined): Promise<string | undefined> {
+  if (v?.tabId === undefined) return undefined;
+  const tab = await chrome.tabs.get(v.tabId).catch(() => undefined);
+  return tab?.url && URL.canParse(tab.url) ? new URL(tab.url).hostname : undefined;
+}
+
+/** The step line and the one button of a screen. `button` undefined: no button (the AI is working). */
+function wordsOf(screen: Screen, s: Session, g: GateView | undefined, v: RunView | undefined, host: string | undefined): { line: string; button?: string } {
+  if (screen === "none") return { line: s.device ? "No run. Give an order in the Orchesh app." : "Open the Orchesh app in this browser to connect." };
+  if (screen === "turn" && g) {
+    const w = handoffWords(g.kind, host);
+    return { line: g.guard ? GUARD_LINE[g.guard] : w.line, button: g.guard ? "done" : w.button };
+  }
+  if (screen === "stuck") {
+    const done = handoffWords("BLOCKED", host).button;
+    if (v?.stuck?.load) return { line: "The page did not load. Reload the tab or wait, then press the button.", button: done };
+    return { line: `I could not do ${v?.stuck?.intent ?? "this step"}. Do it in the tab, then press the button.`, button: done };
+  }
+  if (screen === "taken") return { line: "You have control. The AI is off.", button: "hand back to the ai" };
+  if (screen === "paused") return { line: "Paused.", button: "resume" };
+  const now = v?.progress?.steps.find((st) => st.state === "working" || st.state === "next_gate");
+  return { line: now ? workingLine(now.intent) : "working…" };
 }
 
 let shownScreen: Screen | undefined;
-/** Run id whose dispatch diagram is on screen. */
-let drawnPick: string | undefined;
 
-function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined): void {
+function renderRun(s: Session, g: GateView | undefined, v: RunView | undefined, host: string | undefined): void {
   const screen = screenOf(s, g, v);
   const view = v?.runId === s.runId ? v : undefined;
-  // connection readout in the header
-  if (!s.device) conn.replaceChildren(badge("dim", "not connected"));
-  else if (!s.runId) conn.replaceChildren(badge("dim", "ready"));
-  else if (s.conn === "open") conn.replaceChildren(badge("ok", "connected"));
-  else if (s.conn === "retrying") conn.replaceChildren(badge("needs", "reconnecting"));
-  else conn.replaceChildren(badge("dim", "connecting"));
+  if (!s.device) connWord("dim", "not connected");
+  else if (!s.runId || s.conn === "open") connWord("ok", "connected");
+  else if (s.conn === "retrying") connWord("needs", "reconnecting");
+  else connWord("dim", "connecting");
 
-  noRun.hidden = !s.device || screen !== "none";
-  const on = screen !== "none";
-  who.hidden = !on;
-  foot.hidden = !on;
-  if (on) {
-    const palette = view?.who ?? "gst";
-    // loop 10.2: the agent mascot of the run (same files as the dispatch diagram); the eyes blink only while it works.
-    whoImg.src = panelAvatarSrc("agent", palette);
-    whoAv.classList.toggle("av-blink", screen === "running");
-    const title = view?.title ?? (view?.mode === "training" ? `new ${TERMS.subagent}` : TERMS.subagent);
-    runHeading.textContent = title;
-    const mode = view?.mode ? MODE_WORD[view.mode] : TERMS.run;
-    const state = screen === "paused" ? "paused" : screen === "turn" || screen === "stuck" || screen === "taken" ? "needs you" : TERMS.stateLabel.working;
-    whoSub.textContent = `${mode}, ${state}`;
-  }
-  // loop 7.3: the router's pick, drawn once per run (a re-render must not replay the animation or the status line).
-  const pick = on ? view?.dispatch : undefined;
-  const pickKey = pick ? view?.runId : undefined;
-  if (pickKey !== drawnPick) {
-    drawnPick = pickKey;
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    dispatchBox.replaceChildren(...(pick ? [buildDispatch(document, pick, still)] : []));
-  }
-  dispatchBox.hidden = !pick;
-
-  // progress + steps (server `progress` frames)
-  const p = on ? view?.progress : undefined;
-  progress.hidden = !p;
-  steps.hidden = !p || p.steps.length === 0;
-  if (p) {
-    const training = view?.mode === "training";
-    progressTitle.textContent = `${training ? TERMS.training : TERMS.replay}: ${view?.title ?? TERMS.subagent}`;
-    progressBar.setAttribute("aria-label", progressTitle.textContent);
-    const pct = p.total ? Math.min(100, Math.round((p.saved / p.total) * 100)) : undefined;
-    progressBar.hidden = pct === undefined;
-    if (pct !== undefined) {
-      progressBar.setAttribute("aria-valuenow", String(pct));
-      progressFill.style.width = `${pct}%`;
-    }
-    const tok = p.tokens !== undefined ? `, ${p.tokens} tok` : "";
-    // loop 9.7 (brief 2.6): the same one live line as Home, updated in place.
-    const now = p.steps.find((st) => st.state === "working" || st.state === "next_gate");
-    progressReadout.textContent = `${liveLineText({ done: p.saved, expected: training ? null : p.total, step: now?.intent })}${tok}`;
-    stepsHeading.textContent = training ? "now" : "steps";
-    stepsList.replaceChildren(
-      ...p.steps.map((st) => {
-        const li = document.createElement("li");
-        const text = document.createElement("div");
-        text.className = "row-text";
-        const name = document.createElement("span");
-        name.className = "row-title";
-        name.textContent = st.intent;
-        const r = stepReadout(st);
-        text.append(name, badge(r.tone, r.text));
-        li.append(text);
-        return li;
-      }),
-    );
-  }
-
-  // state cards
-  turn.hidden = screen !== "turn";
-  stuck.hidden = screen !== "stuck";
-  taken.hidden = screen !== "taken";
-  if (g && screen === "turn") {
-    const copy = g.guard ? GUARD_COPY[g.guard] : GATE_COPY[g.kind];
-    turnTitle.textContent = copy.title;
-    turnText.textContent = copy.text;
-    turnKind.replaceChildren(badge("needs", g.paused ? `${TERMS.gate}, ${copy.word}, paused` : `${TERMS.gate}, ${copy.word}`));
-  }
-  if (screen === "stuck" && view?.stuck) {
-    const tries = view.stuck.tries ? ` after ${view.stuck.tries} ${view.stuck.tries === 1 ? "try" : "tries"}` : "";
-    stuckTitle.textContent = view.stuck.load
-      ? "The page did not load. Reload the tab or wait, then press i did it, continue."
-      : `I could not do ${view.stuck.intent}${tries}.`;
-    const seen = view.stuck.seen;
-    stuckSeen.replaceChildren(
-      seen ? badge("ok", `seen: ${seen.op.toLowerCase()}${seen.label ? `, ${seen.label}` : ""}`)
-        : badge("needs", view.stuck.load ? "waiting for the page" : "waiting for your step"),
-    );
-  }
-
-  // footer buttons per screen
-  primary.hidden = screen === "running";
-  primary.textContent =
-    screen === "turn" ? TERMS.continueAfterGate
-    : screen === "stuck" ? "i did it, continue"
-    : screen === "taken" ? "hand back to the ai"
-    : "resume";
-  pauseButton.hidden = !(screen === "running" || (screen === "turn" && !g?.paused));
-  takeOverButton.hidden = !(screen === "running" || screen === "paused") || view?.mode === "prepare";
-  redoButton.hidden = !(screen === "stuck" && view?.stuck?.seen);
-  skipButton.hidden = screen !== "stuck";
+  const w = wordsOf(screen, s, g, view, host);
+  stepLine.textContent = w.line;
+  primary.hidden = w.button === undefined;
+  primary.textContent = w.button ?? "";
+  stopButton.hidden = screen === "none";
 
   if (screen === shownScreen) return;
   const before = shownScreen;
   shownScreen = screen;
-  if (before === undefined && screen === "none") return;
-  // Move focus to the new state and say it once (screen readers).
-  if (screen === "turn" && g) {
-    const copy = g.guard ? GUARD_COPY[g.guard] : GATE_COPY[g.kind];
-    turnHeading.focus();
-    say("needs", `${TERMS.gate}: ${copy.title}. ${copy.text}`, live);
-  } else if (screen === "stuck" && view?.stuck) {
-    stuckHeading.focus();
-    say("needs", view.stuck.load ? "The page did not load. Reload the tab or wait, then press i did it, continue."
-      : `I could not do ${view.stuck.intent}. Do this one step yourself. I will save it.`, live);
-  } else if (screen === "taken") {
-    takenHeading.focus();
-    say("needs", "You have control. The AI is off.", live);
-  } else if (screen === "running" && before !== undefined && before !== "none") {
-    runHeading.focus();
-  }
+  if (before === undefined) return;
+  // A new state: focus moves to its line and it is said once (screen readers); a human step gets the button.
+  if (w.button !== undefined) {
+    primary.focus();
+    say("needs", w.line, live);
+  } else stepLine.focus();
 }
 
 function setBusy(busy: boolean): void {
-  for (const b of [primary, pauseButton, takeOverButton, redoButton, skipButton, stopButton]) b.disabled = busy;
+  for (const b of [primary, stopButton]) b.disabled = busy;
 }
 
 /** Sends a run control to the worker; the worker updates storage.session and the panel re-renders from it. */
@@ -368,7 +190,7 @@ function control(msg: PanelMessage, pending: string, done: string): void {
   void ask(msg).then((reply) => {
     setBusy(false);
     if (reply.ok) return say("ok", done, live);
-    if (reply.error === "not_seen") return say("needs", "Orchesh has not seen your step yet. Do the step on the page, then press continue.", live);
+    if (reply.error === "not_seen") return say("needs", "Orchesh has not seen your step yet. Do the step on the page, then press the button.", live);
     say("error", "Could not reach Orchesh. Try again.", live);
   });
 }
@@ -381,47 +203,10 @@ primary.addEventListener("click", () => {
     else control({ t: "resume" }, "Handing back…", "The AI goes on from the page as it is now.");
   });
 });
-pauseButton.addEventListener("click", () => control({ t: "pause" }, "Pausing…", "Paused after the current step. Press resume when you are ready."));
-takeOverButton.addEventListener("click", () => {
-  if (!confirm("Take over this run? The AI stops and you work in the page yourself.")) return takeOverButton.focus();
-  control({ t: "take_over" }, "Taking over…", "You have control.");
-});
-redoButton.addEventListener("click", () => control({ t: "stuck_redo" }, "Recording again…", "Do the step on the page again."));
-skipButton.addEventListener("click", () => control({ t: "skip" }, "Skipping…", "Step skipped. The AI goes on."));
 stopButton.addEventListener("click", () => {
   if (!confirm("Stop this run? Orchesh will not do any more steps in it.")) return stopButton.focus();
   control({ t: "stop" }, "Stopping…", "Run stopped.");
 });
-
-// ── evidence (B5.6) ────────────────────────────────────────────────────────────────────────────────────────
-// Masked screenshots need Chrome's per-tab grant, which only a toolbar click or its shortcut gives (not a click
-// in this panel). Without it nothing is captured, and this section says so.
-let shortcut = "";
-let shownEvidence = "";
-
-function renderEvidence(v: EvidenceView | undefined, s: Session): void {
-  const view = v && v.runId === s.runId ? v : undefined;
-  const key = JSON.stringify([view, shortcut]);
-  if (key === shownEvidence) return; // same text again would be announced again
-  shownEvidence = key;
-  evidenceSection.hidden = view === undefined;
-  if (!view) return;
-  const icon = `click the Orchesh toolbar icon${shortcut ? ` or press ${shortcut}` : ""}`;
-  if (view.state === "on") {
-    say("ok", "screenshots on", evidenceState);
-    evidenceText.textContent = "Orchesh covers every value field before it takes a screenshot.";
-  } else if (view.state === "no_grant") {
-    say("needs", "screenshots off, needs you", evidenceState);
-    evidenceText.textContent = `Orchesh cannot save masked screenshots of the site tab yet. Bring the site tab to the front, then ${icon}. The browser needs this again each time the tab moves to another site.`;
-  } else {
-    say("needs", "screenshots off, no site tab", evidenceState);
-    evidenceText.textContent = SITE_ACCESS_ALL
-      ? `Open the site in a tab. Then ${icon} on that tab.`
-      : `Open the site in a tab and allow it under allowed sites. Then ${icon} on that tab.`;
-  }
-  if (view.missed === 0) evidenceMissed.replaceChildren();
-  else say("error", `${view.missed} evidence ${view.missed === 1 ? "screenshot was" : "screenshots were"} not saved in this run.`, evidenceMissed);
-}
 
 // ── Prepare + check (B5.7) ─────────────────────────────────────────────────────────────────────────────────
 // The sheet holds labels and bind names only; values are fetched one per Copy click.
@@ -484,7 +269,7 @@ function buildSheet(): void {
   ticks.clear();
   const fields = sheet?.fields;
   if (!fields) {
-    if (sheetSection.contains(document.activeElement)) runHeading.focus();
+    if (sheetSection.contains(document.activeElement)) stepLine.focus();
     sheetSection.hidden = true;
     sheetFields.replaceChildren();
     return;
@@ -559,10 +344,11 @@ async function loadSheet(s: Session, v: RunView | undefined): Promise<void> {
   renderTicks(await getSheetState());
 }
 
-// ── connection ─────────────────────────────────────────────────────────────────────────────────────────────
-// No manual pairing: the open app tab connects this browser by itself (D-96, ExtensionLink). The button brings an
-// open app tab to the front (it checks again when shown) or opens a new one.
-byId<HTMLButtonElement>("open-app").addEventListener("click", () => {
+// ── open app ───────────────────────────────────────────────────────────────────────────────────────────────
+// No manual pairing: the open app tab connects this browser by itself (D-96, ExtensionLink). The link brings an open
+// app tab to the front, or opens a new one.
+openApp.addEventListener("click", (e) => {
+  e.preventDefault();
   void chrome.tabs.query({ url: `${APP_ORIGIN}/*` }).then((tabs) => {
     const t = tabs[0];
     if (t?.id !== undefined) {
@@ -595,26 +381,18 @@ document.addEventListener("keydown", (e) => {
 });
 
 async function renderAll(changes?: Record<string, chrome.storage.StorageChange>): Promise<void> {
-  const [s, g, e, v] = await Promise.all([getSession(), getGate(), getEvidence(), getRunView()]);
-  renderDevice(s);
-  renderRun(s, g, v);
-  renderEvidence(e, s);
+  const [s, g, v] = await Promise.all([getSession(), getGate(), getRunView()]);
+  const view = v?.runId === s.runId ? v : undefined;
+  renderRun(s, g, v, await runHost(view));
   void loadSheet(s, v);
   if (changes?.[SHEET_STATE_KEY]) void getSheetState().then(renderTicks);
-  if (!changes) return void render();
-  if (!changes.device) return;
-  if (!s.device && changes.device.oldValue !== undefined) say("dim", "Not connected. Open the Orchesh app in this browser and it connects again by itself.", deviceStatus);
-  else if (s.device) deviceStatus.replaceChildren(); // connected again by the app: drop the old "not connected" line
-  void render();
+  if (!changes || changes.device) void renderSites();
 }
 
 chrome.storage.session.onChanged.addListener((changes) => void renderAll(changes));
-chrome.permissions.onRemoved.addListener(() => void render());
+chrome.permissions.onRemoved.addListener(() => void renderSites());
 // A grant given outside this panel (Chrome's own Site access setting) shows here too.
-chrome.permissions.onAdded.addListener(() => void render(false));
+chrome.permissions.onAdded.addListener(() => void renderSites());
 
-void chrome.commands.getAll().catch(() => []).then((commands) => {
-  shortcut = commands.find((c) => c.name === "_execute_action")?.shortcut ?? "";
-  void renderAll();
-});
+void renderAll();
 activity(); // opening the panel counts as activity and wakes the worker to reconnect a run

@@ -63,6 +63,8 @@ export const zExecFailure = z.enum([
   "open_bad_url", "open_not_allowed", "open_not_granted", "human_step", "paused", "taken_over",
   // X13: the run tab is on a host outside the allow-list (sign-in, payment page); nothing ran, no snapshot.
   "away",
+  // D-click2: a click whose page fingerprint did not change after every way (pointer, element, Enter key) was tried.
+  "no_effect",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 

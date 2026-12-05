@@ -104,3 +104,12 @@ test("manualIntent R4: an echoed label gives a neutral intent; else the old rule
   assert.equal(manualIntent({ op: "CLICK", role: "button", label: ["button 3"] }, "open the chat"), "open the chat");
   assert.equal(manualIntent({ op: "TYPE", role: "textbox", label: ["button 3"] }), "type");
 });
+
+test("D-click2: the extension's no_effect failure fails the step with plain words and is a known failure", async () => {
+  const { expectPasses } = await import("./step-saver");
+  const { zExecFailure } = await import("./frames");
+  assert.equal(zExecFailure.safeParse("no_effect").success, true);
+  const v = expectPasses("CLICK", false, undefined, "no_effect");
+  assert.equal(v.pass, false);
+  assert.match(v.why ?? "", /did not change after the click/);
+});

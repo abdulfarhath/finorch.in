@@ -11,8 +11,11 @@ import ts from "typescript";
 const BANNED = ["commander", "officer", "officers", "soldier", "soldiers", "skill", "skills", "session", "sessions",
   "gate", "gates", "sign", "signed", "draft", "drafts", "version", "versions", "mission", "missions"];
 
-/** Plain meanings of "sign" kept by R4 (the user's own portal steps), as in terms.test.ts. */
-const ALLOWED = [/\bsign (in|out|up)\b/g, /\bsign with your dsc\b/g, /\be-sign\b/g];
+/**
+ * Plain meanings of "sign" kept by R4 (the user's own portal steps), as in terms.test.ts. "signed in" (F7): the
+ * app's hand-off button "I signed in" (handoff-words.ts), the plain account meaning, not "save and sign".
+ */
+const ALLOWED = [/\bsign (in|out|up)\b/g, /\bsigned in\b/g, /\bsign with your dsc\b/g, /\be-sign\b/g];
 
 function bannedIn(s: string): string[] {
   let t = s.toLowerCase();
@@ -46,7 +49,7 @@ function htmlStrings(file: string): string[] {
 
 test("no banned word in the side panel's strings", () => {
   const found = [
-    ...["./sidepanel.ts", "./dispatch-ui.ts"].flatMap((f) => scriptStrings(f).map((s) => [f, s] as const)),
+    ...["./sidepanel.ts", "./dispatch-ui.ts", "./handoff-words.ts"].flatMap((f) => scriptStrings(f).map((s) => [f, s] as const)),
     ...htmlStrings("../static/sidepanel.html").map((s) => ["sidepanel.html", s] as const),
   ];
   assert.ok(found.length > 150, "the scan reaches the strings");
@@ -59,4 +62,6 @@ test("the scan catches a banned word and lets the portal's own steps pass", () =
   assert.deepEqual(bannedIn("avatars/soldier-gst-idle.svg"), ["soldier"]);
   assert.deepEqual(bannedIn("Do the Aadhaar OTP or e-Sign on the page."), []);
   assert.deepEqual(bannedIn("Sign with your DSC on this page"), []);
+  assert.deepEqual(bannedIn("I signed in"), []);
+  assert.deepEqual(bannedIn("v2, signed"), ["signed"]);
 });
