@@ -83,12 +83,16 @@ export function useExtLink(extensionId: string | null): ExtLink {
  * region announces every change, broken ones too (the banner on top of main says how to fix it).
  */
 export function ExtDot({ ext }: { ext: ExtLink }) {
+  // Review 6 Dec: the status region stays outside the hidden wrapper, so it exists before its first text and screen
+  // readers announce that text (a region shown and filled at once is often not read).
   return (
-    <div className="nav-ext" title={ext.said || undefined} hidden={ext.level === "none"}>
-      <span className={`nav-ext-dot is-${ext.level}`} aria-hidden="true" />
-      <span className="nav-name" aria-hidden="true">{SHELL_TERMS.extension}</span>
+    <>
+      <div className="nav-ext" title={ext.said || undefined} hidden={ext.level === "none"}>
+        <span className={`nav-ext-dot is-${ext.level}`} aria-hidden="true" />
+        <span className="nav-name" aria-hidden="true">{SHELL_TERMS.extension}</span>
+      </div>
       <p role="status" className="sr-only">{ext.said}</p>
-    </div>
+    </>
   );
 }
 

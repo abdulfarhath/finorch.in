@@ -10,6 +10,8 @@
 import { HELD } from "./frames";
 
 export const RELOOK_MS = 1000;
+/** The run is working: it may look again and may get the "did not load" card. */
+const WORKING: ReadonlySet<string> = new Set(["queued", "running"]);
 /** A run in these states never looks again (a gone run too); same list as TERMINAL_RUN_STATUSES in @orchesh/db. */
 const ENDED: ReadonlySet<string> = new Set(["done", "failed", "stopped"]);
 /** Wait between counted looks. */
@@ -35,8 +37,13 @@ export function snapFailStep(
   fails: number,
   run: { status: string; phase?: string } | undefined,
 ): SnapFailStep {
-  if (failureClass(failure) === "held") return run && !ENDED.has(run.status) ? { do: "relook", fails, ms: RELOOK_MS } : { do: "quiet", fails: 0 };
+  // Review 6 Dec: look again only while the run works (queued / running); a paused or waiting run is looked at again
+  // by resume / continue (advance), so no 1 s polling all night.
+  if (failureClass(failure) === "held") {
+    return run && WORKING.has(run.status) ? { do: "relook", fails, ms: RELOOK_MS } : { do: "quiet", fails: 0 };
+  }
   const n = fails + 1;
   if (n < NO_PAGE_PAUSE_AT) return { do: "retry", fails: n, ms: RETRY_MS };
-  return run?.status === "running" && run.phase === "explore" ? { do: "pause", fails: 0 } : { do: "quiet", fails: 0 };
+  // Review 6 Dec: a new run is still `queued` while it waits for its first page: it must get the card too.
+  return run && WORKING.has(run.status) && run.phase === "explore" ? { do: "pause", fails: 0 } : { do: "quiet", fails: 0 };
 }

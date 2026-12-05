@@ -39,3 +39,12 @@ test("H3: only message-like value names or labels take the pattern answer", () =
   assert.ok(!isMessageValue("session.search_text", "Search text"));
   assert.ok(!isMessageValue("session.contact_name", "Contact"));
 });
+
+test("review 6 Dec: never a person or the wrong quote as the message", () => {
+  assert.equal(messageFromOrder("send chinnu a message saying hi"), null);
+  assert.equal(messageFromOrder("send mom a msg: running late"), null);
+  assert.equal(messageFromOrder("message mom to buy milk on whatsapp"), null);
+  assert.equal(messageFromOrder("text chinnu to call me"), null);
+  assert.equal(messageFromOrder('search "iphone 15" on amazon and send the link to chinnu on whatsapp with message hi'), null);
+  assert.equal(messageFromOrder('send chinnu a message saying "see you  at 5"'), "see you  at 5", "quote kept as typed");
+});

@@ -33,5 +33,11 @@ test("H2: the 'did not load' card is posted only while the run is running and ex
 test("H2: a held tab of a run that ended (or is gone) is not looked at again", () => {
   assert.deepEqual(snapFailStep("human_step", 2, { status: "stopped", phase: "explore" }), { do: "quiet", fails: 0 });
   assert.deepEqual(snapFailStep("paused", 2, undefined), { do: "quiet", fails: 0 });
-  assert.deepEqual(snapFailStep("paused", 2, { status: "paused", phase: "explore" }), { do: "relook", fails: 2, ms: RELOOK_MS });
+  // Review 6 Dec: a paused run is not polled (resume looks again).
+  assert.deepEqual(snapFailStep("paused", 2, { status: "paused", phase: "explore" }), { do: "quiet", fails: 0 });
+});
+
+test("review 6 Dec: a new run still queued gets the 'did not load' card after 4 failed looks", () => {
+  assert.deepEqual(snapFailStep("no_page", 3, { status: "queued", phase: "explore" }), { do: "pause", fails: 0 });
+  assert.deepEqual(snapFailStep("human_step", 0, { status: "waiting_human", phase: "stuck" }), { do: "quiet", fails: 0 }, "no polling while waiting");
 });

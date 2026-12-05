@@ -79,7 +79,9 @@ export const SESSION_TAG_NOTE = 'In the page table, "[session.x]" means the page
   + "(you never see the value itself). For example, a search result or chat shown as [session.search_query] has exactly the "
   + "text that was typed in the search: it is the item you searched for, so act on it. "
   + '"[starts with session.x]" means a word there starts with the value of session.x (a contact "chinnuuu" when the value '
-  + 'is "chinnu"): it is most likely the item you searched for. '
+  + 'is "chinnu"). Prefer an item tagged [session.x] (exact) over one tagged [starts with session.x]. If exactly one item '
+  + "has the [starts with session.x] tag, it is the item you searched for. If two or more items have it (\"Ram\" matches "
+  + '"Ramesh" and "Ramya"), do not guess: use STUCK and say which items match, so the user picks. '
   + "A field you typed shows as filled; you never see its text. Judge by the [session.x] / [starts with session.x] tags, not by visible text.";
 
 /** The {{value_names}} block: names, labels and whether each is filled (never a value, R2), then SESSION_TAG_NOTE. */

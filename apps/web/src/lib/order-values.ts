@@ -110,25 +110,40 @@ const UNQUOTED_MAX_WORDS = 8;
  * UNQUOTED_MAX_WORDS words. The order's own characters are returned (the caller still checks the value). null: none.
  */
 export function messageFromOrder(order: string): string | null {
-  const text = order.replace(/\s+/g, " ").trim();
-  const quoted = /“([^”]+)”|"([^"]+)"|(?:^|[\s(])'([^']+)'(?=$|[\s.,!?)])|‘([^’]+)’/.exec(text);
-  if (quoted) {
-    const q = (quoted[1] ?? quoted[2] ?? quoted[3] ?? quoted[4] ?? "").trim();
-    return q || null;
+  // Review 6 Dec: quotes are read on the raw order (kept as typed) and only next to a message word; the first quote
+  // anywhere ("search \"iphone 15\" … message hi") is not a message.
+  const quoteRe = /“([^”]+)”|"([^"]+)"|(?:^|[\s(:])'([^']+)'(?=$|[\s.,!?)])|‘([^’]+)’/g;
+  for (let m = quoteRe.exec(order); m; m = quoteRe.exec(order)) {
+    const before = order.slice(Math.max(0, m.index - 30), m.index);
+    if (!MESSAGE_WORD_BEFORE.test(before)) continue;
+    const q = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim();
+    if (q) return q;
   }
+  const text = order.replace(/\s+/g, " ").trim();
   const ok = (x: string | undefined) => {
     const v = (x ?? "").trim();
     const w = v.split(" ");
-    return v && w.length <= UNQUOTED_MAX_WORDS && !NOT_MESSAGE.has(w[0]!.toLowerCase()) ? v : null;
+    if (!v || w.length > UNQUOTED_MAX_WORDS || NOT_MESSAGE.has(w[0]!.toLowerCase())) return null;
+    // "send chinnu a message saying hi": "chinnu a" is a person plus an article, not a message.
+    if (ARTICLE.has(w[w.length - 1]!.toLowerCase())) return null;
+    return v;
   };
   const sendMsg = /\bsend\s+(.+?)\s+(?:msg|message)\b/i.exec(text);
   if (sendMsg && ok(sendMsg[1])) return ok(sendMsg[1]);
-  const msgTo = /(?:^|\s)(?:msg|message|text)\s+(.+?)\s+to\s+\S/i.exec(text);
-  if (msgTo && ok(msgTo[1])) return ok(msgTo[1]);
-  const sendTo = /\bsend\s+(.+?)\s+to\s+\S+(?:\s+\S+)?\s+on\s+(\S+)/i.exec(text);
-  if (sendTo && CHAT_SITES.test(sendTo[2]!) && ok(sendTo[1])) return ok(sendTo[1]);
+  // "msg|text X to <name> on <chat site>", and "send X to <name> on <chat site>"; never "message mom to buy milk".
+  const toOn = /(?:^|\s)(?:send|msg|message|text)\s+(.+?)\s+to\s+(\S+)(?:\s+\S+)?\s+on\s+(\S+)/i.exec(text);
+  if (toOn && CHAT_SITES.test(toOn[3]!) && !TO_VERB.has(toOn[2]!.toLowerCase()) && ok(toOn[1])) return ok(toOn[1]);
   return null;
 }
+
+/** A message word just before a quote ("send", "saying", "msg:"). */
+const MESSAGE_WORD_BEFORE = /\b(?:send|sending|msg|message|text|saying|say|says|write|reply|tell(?:\s+\S+)?)\W*$/i;
+const ARTICLE: ReadonlySet<string> = new Set(["a", "an", "the", "my", "this"]);
+/** "to <verb>" after X means X is the person ("message mom to buy milk"). */
+const TO_VERB: ReadonlySet<string> = new Set([
+  "buy", "call", "come", "bring", "pick", "get", "tell", "send", "pay", "check", "go", "take", "ask", "meet", "book",
+  "remind", "reply", "share", "see", "be", "do", "make", "join", "wait", "stop", "start",
+]);
 
 export type OrderFilled = { name: string; label: string; quote: string };
 
