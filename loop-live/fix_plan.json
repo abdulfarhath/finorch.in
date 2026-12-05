@@ -363,17 +363,17 @@
         {
           "id": "H4",
           "what": "Used cards go quiet: passed your_turn card shows done, no buttons; other-chat card after use shows one line",
-          "passes": false
+          "passes": true
         },
         {
           "id": "H5",
           "what": "Panel now: waiting run shows 'waiting for you: <what>'",
-          "passes": false
+          "passes": true
         },
         {
           "id": "H6",
           "what": "Run card calm: no mono, no boxed chip, one status line, step count same source as panel",
-          "passes": false
+          "passes": true
         },
         {
           "id": "H7",
@@ -383,7 +383,7 @@
         {
           "id": "H8",
           "what": "Side nav with names: 184px open nav, icon + name rows; phone tab bar with small names; TASTE.md correction",
-          "passes": false
+          "passes": true
         }
       ]
     }

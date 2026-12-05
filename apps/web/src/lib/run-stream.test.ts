@@ -66,3 +66,14 @@ test("live line without an expected count or a step", () => {
   assert.equal(liveLine(view({ stepsExpected: null })), "Step 2: fill the table");
   assert.equal(liveLine(view({ steps: [] , stepsDone: 0 })), "Step 1 of about 6");
 });
+
+// M9 H5: a run that waits for the user says what for, not "Step N of about M".
+test("H5: a waiting run's line says what it waits for", () => {
+  const wait = { run: { id: RUN, status: "waiting_human" as const, live: true } };
+  assert.equal(liveLine(view({ ...wait, gate: { kind: "SUBMIT" }, site: "web.whatsapp.com" })), "waiting for you: press Send on WhatsApp");
+  assert.equal(liveLine(view({ ...wait, yourTurn: [{ runId: RUN, ask: true }] })), "waiting for you: a value");
+  assert.equal(liveLine(view({ ...wait, yourTurn: [{ runId: "other", ask: true }] })), "waiting for you: a step");
+  assert.equal(liveLine(view(wait)), "waiting for you: a step");
+  assert.equal(liveLine(view({ run: { id: RUN, status: "ready_to_submit", live: true } })), "waiting for you: check the fields");
+  assert.equal(liveLine(view()), "Step 2 of about 6: fill the table");
+});

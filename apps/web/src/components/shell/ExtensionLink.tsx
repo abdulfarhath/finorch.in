@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
+import { SHELL_TERMS } from "@orchesh/shared";
 import { EXT_LINK_EVENT, EXT_LINK_TERMS, ensurePaired } from "@/lib/tell-extension";
 import { extLevel, type ExtLevel } from "./shell-rules";
 
@@ -11,7 +12,7 @@ import { extLevel, type ExtLevel } from "./shell-rules";
  * logout drops the device). When the extension answers and is not paired, it makes a one-time code for the
  * signed-in user and hands it over (never shown). After a failed try it waits 2 minutes before the next code, so the
  * server's limit of 5 codes per 10 minutes is not hit.
- * M4 W6: quiet when fine (a dot in the rail, <ExtDot>), loud only when broken (a one-line banner at the top of the
+ * M4 W6: quiet when fine (a dot in the side nav, <ExtDot>), loud only when broken (a one-line banner at the top of the
  * main column, <ExtBanner>). The words for screen readers stay in one role="status" region in the rail.
  */
 const CHECK_MS = 15_000;
@@ -77,21 +78,15 @@ export function useExtLink(extensionId: string | null): ExtLink {
 }
 
 /**
- * Rail item: a plug icon with a small dot (green = connected, grey = connecting), the words in the title and for
- * screen readers. Always mounted, so its role="status" region announces every change, broken ones too.
+ * Nav row (M9 H8, owner 6 Dec: "names as well"): a small dot (green = connected, grey = connecting, red = broken) and
+ * the word "extension"; the full words in the title and for screen readers. Always mounted, so its role="status"
+ * region announces every change, broken ones too (the banner on top of main says how to fix it).
  */
 export function ExtDot({ ext }: { ext: ExtLink }) {
-  const quiet = ext.level === "ok" || ext.level === "connecting";
   return (
-    <div className="rail-ext" title={quiet ? ext.said : undefined}>
-      {quiet && (
-        <span className="rail-ext-mark" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4" />
-          </svg>
-          <span className={`rail-ext-dot${ext.level === "ok" ? " is-ok" : ""}`} />
-        </span>
-      )}
+    <div className="nav-ext" title={ext.said || undefined} hidden={ext.level === "none"}>
+      <span className={`nav-ext-dot is-${ext.level}`} aria-hidden="true" />
+      <span className="nav-name" aria-hidden="true">{SHELL_TERMS.extension}</span>
       <p role="status" className="sr-only">{ext.said}</p>
     </div>
   );

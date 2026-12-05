@@ -146,3 +146,20 @@ test("F6: chat words send the user to the site tab and the button here, never to
   assert.equal(handoffChatLine(null, "I signed in"), "Do it in the site tab, then press “I signed in” here.");
   assert.doesNotMatch(handoffChatLine("mail.google.com", handoffWords("SUBMIT", "mail.google.com").button), /side panel|i did it, continue/i);
 });
+
+// M9 H5 (owner, 6 Dec: the panel said "Step 3 of about 10" while the run waited for him): what the run waits for.
+import { waitingWhat } from "./waiting";
+
+test("H5: a value, a gate in the site's words, press Send on a message site, else a step", () => {
+  assert.equal(waitingWhat({ ask: true }), "a value");
+  assert.equal(waitingWhat({ gate: "SUBMIT", site: "web.whatsapp.com" }), "press Send on WhatsApp");
+  assert.equal(waitingWhat({ gate: "SUBMIT", site: "services.gst.gov.in" }), "submit on the GST portal");
+  assert.equal(waitingWhat({ gate: "LOGIN", site: "web.whatsapp.com" }), "sign in to WhatsApp");
+  assert.equal(waitingWhat({ gate: "OTP", site: "example.org" }), "enter the code on example.org");
+  assert.equal(waitingWhat({ gate: "GSK" }), "finish the GSK visit step");
+  assert.equal(waitingWhat({ gate: null, site: "web.whatsapp.com" }), "a step");
+  assert.equal(waitingWhat({ gate: "OTHER", site: "web.whatsapp.com" }), "a step");
+  assert.equal(waitingWhat({ review: true, site: "web.whatsapp.com" }), "check the fields");
+  // a value ask wins over a gate kind (the order box answers it)
+  assert.equal(waitingWhat({ ask: true, gate: "LOGIN" }), "a value");
+});

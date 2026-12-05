@@ -13,34 +13,36 @@ import { SignOutButton } from "./SignOutButton";
 import { newChat } from "@/app/(app)/chat/actions";
 
 /**
- * M4 W3: a 56px icon rail (owner, 6 Dec: "the side navigation bar has taken a lot of space"). Logo mark, the 3 menu
- * items (SPEC-2 §2) as icons with a name (aria-label, title, and a tooltip shown on keyboard focus), the extension
- * dot, and the user's initials, which open a small menu (name, key limit, sign out). On narrow screens the rail is a
- * top bar. M6 E1: a "new chat" button under the logo (one chat = one agent; a new order starts in a new chat).
+ * M9 H8 (owner, 6 Dec: "the side navbar should be open. Not only icons, I need the names as well."; replaces the M4 W3
+ * 56px icon rail): an open nav, about 184px. Logo + name, then one 36px row per item, icon + name: new chat (M6 E1),
+ * home, agents, settings (SPEC-2 §2); the page open now is highlighted. At the bottom the extension (a dot + the word)
+ * and the user's initials + name, which open a small menu (name, key limit, sign out). Under 60rem it is a top bar
+ * of icons with a small name under each, like a tab bar.
  */
 export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   const pathname = usePathname();
   const current = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
 
   return (
-    <aside className="side rail" aria-label={T.sideLabel}>
-      <Link href="/" className="rail-btn rail-brand" aria-label={T.brandHome} title={T.brand}>
+    <aside className="side snav" aria-label={T.sideLabel}>
+      <Link href="/" className="snav-brand" aria-label={T.brandHome}>
         <BrandMark />
+        <span className="snav-brand-name" aria-hidden="true">{T.brand}</span>
       </Link>
-      <NewChatButton />
       <nav aria-label={T.navLabel}>
-        <ul className="rail-list">
+        <ul className="snav-list">
+          <li><NewChatButton /></li>
           {NAV.map((n) => (
             <li key={n.href}>
-              <Link className="rail-btn" href={n.href} aria-label={n.label} title={n.label} aria-current={current(n.href) ? "page" : undefined}>
+              <Link className="snav-row" href={n.href} aria-current={current(n.href) ? "page" : undefined}>
                 {ICONS[n.icon]}
-                <span className="rail-tip" aria-hidden="true">{n.label}</span>
+                <span className="nav-name">{n.label}</span>
               </Link>
             </li>
           ))}
         </ul>
       </nav>
-      <div className="rail-end">
+      <div className="snav-end">
         <ExtDot ext={ext} />
         <UserMenu data={data} />
       </div>
@@ -58,9 +60,7 @@ function NewChatButton() {
   return (
     <button
       type="button"
-      className="rail-btn rail-new"
-      aria-label={T.newChat}
-      title={T.newChat}
+      className="snav-row"
       disabled={pending}
       aria-busy={pending}
       onClick={() => start(async () => {
@@ -73,7 +73,7 @@ function NewChatButton() {
       })}
     >
       {ICONS.newChat}
-      <span className="rail-tip" aria-hidden="true">{T.newChat}</span>
+      <span className="nav-name">{T.newChat}</span>
     </button>
   );
 }
@@ -111,25 +111,26 @@ function UserMenu({ data }: { data: ShellData }) {
 
   return (
     <div
-      className="rail-user"
+      className="snav-user"
       // Review fix 10: Tab out of the menu (focus leaves the button and the menu) closes it.
       onBlur={(e) => { if (open && focusLeft(e.currentTarget, e.relatedTarget)) setOpen(false); }}
     >
       <button
         ref={btn}
         type="button"
-        className={`rail-initials${warn ? " is-warn" : ""}`}
+        className={`snav-row snav-me${warn ? " is-warn" : ""}`}
         aria-label={`${T.accountMenu(data.user.name)}, ${limit}`}
         title={data.user.name}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
       >
-        {data.user.initials}
+        <span className="snav-initials" aria-hidden="true">{data.user.initials}</span>
+        <span className="nav-name snav-me-name" aria-hidden="true">{data.user.name}</span>
       </button>
-      <div id={id} ref={box} className="rail-menu" hidden={!open}>
-        <p className="rail-menu-name">{data.user.name}</p>
-        <p className={`readout${warn ? " wait" : ""}`}>{limit}</p>
+      <div id={id} ref={box} className="snav-menu" hidden={!open}>
+        <p className="snav-menu-name">{data.user.name}</p>
+        <p className={`small ${warn ? "snav-warn" : "muted"}`}>{limit}</p>
         <SignOutButton />
       </div>
     </div>
