@@ -160,6 +160,8 @@ const zTraceSnapshot = z.strictObject({
         selected: zShortText.optional(),
         /** Stable site-written id of a control with no label (@orchesh/snapshot `SnapEl.key`, D-150). */
         key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+        /** A list / grid row shown as a button (@orchesh/snapshot `SnapEl.row`), same as engine/frames.ts (M3 C3). */
+        row: z.literal(true).optional(),
       }),
     )
     .max(5000),
