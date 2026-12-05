@@ -142,7 +142,9 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
         await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data.)" : raw), { chatId });
         const resumed = !pii && waits.mode === zRunMode.enum.training ? await hintTraining(tx, waits.id, raw) : null;
         if (resumed) {
-          await appendCard(tx, user.id, "assistant", textCard(HINT_TAKEN), { chatId });
+          // The words may have been a new order, not a hint: the button still lets the user run them as one.
+          const order = orderText(raw).slice(0, 200);
+          await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: HINT_TAKEN, ...(order ? { newOrder: { runId: waits.id, taskText: order } } : {}) } }, { chatId });
           return { chatId, checking: [] as string[], site: { status: HINT_TAKEN }, resumed: { id: resumed.id, status: resumed.status } };
         }
         const msg = waitingStepWords(waits.name);
