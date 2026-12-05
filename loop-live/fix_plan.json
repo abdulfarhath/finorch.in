@@ -340,6 +340,52 @@
           "notes": "handoff.ts handoffChatLine; ChatResult.inChat; site check cards go to the order's chat (chatId)"
         }
       ]
+    },
+    {
+      "id": "M9",
+      "title": "Live test 6 Dec 04:26 fixes + side nav with names",
+      "items": [
+        {
+          "id": "H1",
+          "what": "Partial value match tag: label word prefixes hashed vs value hashes -> [starts with session.x]; prompt says judge by tags",
+          "passes": false
+        },
+        {
+          "id": "H2",
+          "what": "No false 'page did not load': only no_page/snapshot_failed/exec_error count; HELD and gate re-look after 1 s; pause only running+explore; log failure class",
+          "passes": false
+        },
+        {
+          "id": "H3",
+          "what": "Message from the order: pattern pass before the AI (send X msg, msg X to, text X to, quoted)",
+          "passes": false
+        },
+        {
+          "id": "H4",
+          "what": "Used cards go quiet: passed your_turn card shows done, no buttons; other-chat card after use shows one line",
+          "passes": false
+        },
+        {
+          "id": "H5",
+          "what": "Panel now: waiting run shows 'waiting for you: <what>'",
+          "passes": false
+        },
+        {
+          "id": "H6",
+          "what": "Run card calm: no mono, no boxed chip, one status line, step count same source as panel",
+          "passes": false
+        },
+        {
+          "id": "H7",
+          "what": "Fix React conditional use() dev error on Home",
+          "passes": false
+        },
+        {
+          "id": "H8",
+          "what": "Side nav with names: 184px open nav, icon + name rows; phone tab bar with small names; TASTE.md correction",
+          "passes": false
+        }
+      ]
     }
   ],
   "owner_must": [
