@@ -16,3 +16,4 @@ export * from "./teach.ts";
 export * from "./work-sessions.ts";
 export * from "./chats.ts";
 export { listRunFeedback, saveRunFeedback } from "./feedback.ts";
+export { chatTaskStateOf, markTaskDone, putTaskState, type TaskStateInput } from "./task-state.ts";

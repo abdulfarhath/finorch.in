@@ -11,6 +11,7 @@ import type { HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, evidenceKindEnum, feedbackReasonEnum, feedbackVoteEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
+  taskStateStatusEnum,
 } from "./gen/enums.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
@@ -119,6 +120,10 @@ export interface TrainingLoopState {
   loadedSig?: string;
   /** Loop guard: `acts` count when the explorer was last told "you already did this". */
   repeatWarnedAt?: number;
+  /** M3 C5: `acts` count when a repeated act was reported as WORKED (the page changed): one STUCK then gets one more step. */
+  repeatWorkedAt?: number;
+  /** M3 C3: B1 loading waits done (durable: a socket reconnect must not restart the wait; it ends in a chat card). */
+  loadWaits?: number;
   /** ASK: value / file names the run waits for. */
   ask?: string[];
   /** Human step open (stuck frame sent). */
@@ -458,6 +463,23 @@ export const messages = pgTable("messages", {
   chatId: uuid("chat_id").notNull().references(() => chats.id),
   role: text("role").notNull(), // user | assistant
   card: jsonb("card").notNull(), // card JSON, validated by the card schemas in @orchesh/shared
+});
+
+/**
+ * M3 D1: working memory of a chat's task, one row per chat. A message in the same chat is a turn of the task (or its
+ * follow-up on the same site) instead of a new order. `goal`: the order as the user gave it, after the PII scan
+ * (a PII-looking order is stored as "(not kept)"). `site`: host the task works on. `tab_id` / `summary`: for later.
+ * Never a session value (R2).
+ */
+export const chatTaskState = pgTable("chat_task_state", {
+  ...owned(),
+  chatId: uuid("chat_id").notNull().unique().references(() => chats.id),
+  runId: uuid("run_id").references(() => runs.id),
+  goal: text("goal").notNull(),
+  site: text("site"),
+  tabId: integer("tab_id"),
+  summary: text("summary"),
+  status: taskStateStatusEnum("status").notNull().default("open"),
 });
 
 // ── Audit ──────────────────────────────────────────────────────────────────

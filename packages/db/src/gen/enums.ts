@@ -21,3 +21,4 @@ export const agentPaletteEnum = pgEnum("agent_palette", ENUMS.agentPalette);
 export const govAutomationEnum = pgEnum("gov_automation", ENUMS.govAutomation);
 export const feedbackVoteEnum = pgEnum("feedback_vote", ENUMS.feedbackVote);
 export const feedbackReasonEnum = pgEnum("feedback_reason", ENUMS.feedbackReason);
+export const taskStateStatusEnum = pgEnum("task_state_status", ENUMS.taskStateStatus);

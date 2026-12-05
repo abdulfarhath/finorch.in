@@ -51,7 +51,9 @@ import {
   manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
-import { cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintMayResume, pageHasSecret, takeHint } from "./hints";
+import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import "../task-end"; // M3 D1: a run that ends marks its chat's task done
+import { addHint, cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintMayNote, hintMayResume, pageHasSecret, takeHint } from "./hints";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -109,8 +111,6 @@ interface Live {
   // shortcut: the extraction guard is per connection, in memory — upgrade: keep the tried names in loop_state.training
   /** Value names already looked for in the order on this connection (one extraction call per ASK batch, F cost guard). */
   orderTried?: Set<string>;
-  /** B1: loading waits done on the current page (in memory: a restart starts the wait again, still with no AI call). */
-  loadWaits?: number;
   /** Host of the run tab from the last snapshot (B2: an OPEN of the page the tab is already on is not sent). */
   host?: string;
 }
@@ -269,21 +269,24 @@ async function advance(l: Live): Promise<void> {
     // B1: a page that is still loading (fewer than 2 controls) gets no AI call. Code waits and looks again (back-off);
     // still nothing after ~40 s -> the user loads it. A page that stays the same with 1 control (a one-button page)
     // goes to the explorer once the wait is over (loadedSig), so it is never stuck.
+    // M3 C3: the wait count is in loop_state (durable): a socket reconnect used to restart it, so run …4642 looked
+    // again every 2 s / 4 s forever and stayed queued with no message. At its end, 0 controls -> the chat card.
     if (snap) {
       const controls = actionableCount(snap);
-      if (controls >= LOAD_MIN_CONTROLS) l.loadWaits = undefined;
-      else if (tr.loadedSig !== snap.page_sig) {
-        const n = l.loadWaits ?? 0;
-        if (n < LOAD_BACKOFF_MS.length) {
-          l.loadWaits = n + 1;
-          console.log(`training: run ${l.runId} page loading (${controls} controls), look again in ${LOAD_BACKOFF_MS[n]! / 1000} s`);
-          l.snap = undefined; // a failed look goes to the "page did not load" retries in onResult
-          return askSnapshot(l, LOAD_BACKOFF_MS[n]);
-        }
-        l.loadWaits = undefined;
-        if (!controls) return humanStep(l, "load the page: it did not load", { load: true });
-        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadedSig = snap.page_sig; }));
+      const n = tr.loadWaits ?? 0;
+      const d = loadDecision({ waits: n, controls, loadedSig: tr.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS });
+      if (d === "go" && n) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadWaits = undefined; }));
+      if (d === "wait") {
+        await db(l, async (t) => {
+          await updateTraining(t, l.runId, (x) => { x.loadWaits = n + 1; });
+          await moveTo(l, t, S.running); // queued -> running: the run is working, not "not started"
+        });
+        console.log(`training: run ${l.runId} page loading (${controls} controls), look again in ${LOAD_BACKOFF_MS[n]! / 1000} s (${n + 1}/${LOAD_BACKOFF_MS.length})`);
+        l.snap = undefined; // a failed look goes to the "page did not load" retries in onResult
+        return askSnapshot(l, LOAD_BACKOFF_MS[n]);
       }
+      if (d === "cant_read") return humanStep(l, "load the page: I can't read it yet", { load: true });
+      if (d === "few_ok") await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadedSig = snap.page_sig; x.loadWaits = undefined; }));
     }
 
     // B3: progress cap. Explorer calls in a row on the same page with no new saved step (OPEN / WAIT / refused acts
@@ -360,11 +363,20 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       await finish(l);
       return "done";
     }
-    case "STUCK":
+    case "STUCK": {
       // State, not text: no page and no site yet -> the site flow, not a human step (D-101).
-      if (!snap) await noSite(l, intent);
-      else await humanStep(l, intent);
+      if (!snap) { await noSite(l, intent); return "done"; }
+      // M3 C5: STUCK right after "your act WORKED, the page changed" gets one more step (once), then the human step.
+      const graced = await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+        if (!stuckGrace(tr)) return false;
+        tr.repeatWorkedAt = undefined;
+        tr.lastError = STUCK_GRACE_NOTE;
+        return true;
+      }));
+      if (graced) return "again";
+      await humanStep(l, intent);
       return "done";
+    }
     case "GATE":
       await openTrainingGate(l, act.gate!, { announce: true, intent });
       return "done";
@@ -440,13 +452,12 @@ async function repeatGuard(l: Live, snap: Snapshot | undefined, act: ExploreAct,
   const warned = cur.tr.repeatWarnedAt !== undefined && cur.tr.acts - cur.tr.repeatWarnedAt <= RECENT_KEEP;
   if (!warned) {
     const d = snap && l.changedFrom ? diffSnapshots(l.changedFrom, snap) : undefined;
-    const effect = !d ? "Look at the page table again"
-      : d.fresh.size && !d.newPage ? `It worked: ${d.fresh.size} new element(s) appeared on the page after it (marked "new" in the page table; an open dialog is listed first). Act on those`
-      : d.newPage ? "The page changed after it. Act on the page as it is now"
-      : "The page did not change after it, so doing it again will not help";
+    // M3 C5: an act that changed the page is reported as WORKED (run …cc9d went STUCK after "it was NOT done again").
+    const note = repeatNote(intent, same.length, d ? { fresh: d.fresh.size, newPage: d.newPage } : undefined);
     await db(l, (t) => updateTraining(t, l.runId, (tr) => {
       tr.repeatWarnedAt = tr.acts;
-      tr.lastError = `You already did "${intent.slice(0, 80)}" on this element${same.length > 1 ? ` ${same.length} times` : ""}; it was NOT done again. ${effect}. Do not repeat it: choose another action, or STUCK if nothing fits.`.slice(0, 300);
+      tr.repeatWorkedAt = note.worked ? tr.acts : undefined;
+      tr.lastError = note.text;
     }));
     return "again";
   }
@@ -910,7 +921,6 @@ async function gateChecked(l: Live, snap: Snapshot) {
 async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
   const text = intent.slice(0, 120) || "the next step";
-  l.loadWaits = undefined;
   let tries = 0;
   let stepId = "";
   await db(l, async (t) => {
@@ -920,14 +930,13 @@ async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
       tr.phase = "stuck";
       tr.stuck = { intent: text, stepId, tries, ...(o.load ? { load: true as const } : {}) };
       tr.idle = undefined;
+      tr.loadWaits = undefined;
     });
     await moveTo(l, t, S.waiting_human);
+    // M3 C3: the page shows nothing readable: plain words and two buttons in the chat (the side panel shows the stuck step too).
+    if (o.load) return appendRunCard(t, l.userId, l.sessionId, cantReadCard(l.runId));
     const cur = (await t.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)))[0]!.ls;
-    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, (cur.training?.steps.length ?? 0) + 1, "OTHER", o.load ? [
-      "The page did not load in the site tab.",
-      "Reload the tab, or wait until the page shows.",
-      'Then press "i did it, continue" in the side panel.',
-    ] : [
+    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, (cur.training?.steps.length ?? 0) + 1, "OTHER", [
       `I could not do: ${text}.`,
       "Do this one step yourself in the site tab. I will save it.",
       'Then press "i did it, continue" in the side panel.',
@@ -1023,19 +1032,66 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
  * Never logs the hint.
  */
 export async function hintTraining(tx: Tx, runId: string, words: string) {
+  const t = await turnTraining(tx, runId, words, { resumeOnly: true });
+  return t?.resumed ?? null;
+}
+
+/**
+ * M3 C1: a chat message while a training run of the chat is open is a TURN of that run, never a new order. Same
+ * privacy checks as a hint (the caller ran scanPii; here: hintHasSecret, a secret field on the page, no session value
+ * unless it is in the order). A stuck step takes it as a hint and goes on (`resumed`, as hintTraining). A run that
+ * works (hintMayNote: explore, site rule, outside page, value ask; no R4 gate) keeps it as a hint for its next
+ * explorer call (`noted`). null: not taken (gate, review, replay, a value or a secret in it). Never logs the words.
+ */
+export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}) {
   const hint = cleanHint(words);
   if (!hint || hintHasSecret(hint) || pageHasSecret(lives.get(runId)?.snap)) return null;
-  const [r] = await tx.select({ mode: runs.mode, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
+  const [r] = await tx.select({ mode: runs.mode, status: runs.status, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
   const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
-  if (!r || !hintMayResume({ mode: r.mode, phase: r.ls.training?.phase, openGate: open?.kind ?? null })) return null;
+  if (!r || isTerminal(r.status)) return null;
+  const at = { mode: r.mode, phase: r.ls.training?.phase, openGate: open?.kind ?? null };
+  const resume = hintMayResume(at);
+  if (!resume && (o.resumeOnly || !hintMayNote(at))) return null;
   const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, r.sessionId));
   const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
     .where(eq(sessionValues.sessionId, r.sessionId))).map((v) => v.h));
   if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return null;
-  // Re-checked under the run lock (takeHint: only on a stuck step; a pending user-recorded step is kept, R7).
-  const ok = await updateTraining(tx, runId, (tr) => takeHint(tr, hint));
-  return ok ? closeGate(tx, runId) : null;
+  if (resume) {
+    // Re-checked under the run lock (takeHint: only on a stuck step; a pending user-recorded step is kept, R7).
+    const ok = await updateTraining(tx, runId, (tr) => takeHint(tr, hint));
+    return ok ? { resumed: await closeGate(tx, runId) } : null;
+  }
+  // Re-checked under the run lock: the phase may have moved since the read above.
+  const noted = await updateTraining(tx, runId, (tr) => {
+    if (!hintMayNote({ mode: r.mode, phase: tr.phase, openGate: open?.kind ?? null })) return false;
+    tr.hints = addHint(tr.hints, hint);
+    return true;
+  });
+  return noted ? { noted: true as const } : null;
+}
+
+/**
+ * M3 C3: a button on the "I can't read this page yet" card ([I opened it] / [try again]). Only a run on that stuck
+ * load step: the load wait starts again and the run goes running (the caller calls runStatusChanged after commit:
+ * onRunning looks at the page again). Returns the run, or null (the run is not waiting for its page).
+ */
+export async function pageLoadAgain(tx: Tx, runId: string) {
+  const [r] = await tx.select({ mode: runs.mode, status: runs.status }).from(runs).where(eq(runs.id, runId));
+  if (!r || r.mode !== "training" || r.status !== S.waiting_human) return null;
+  const ok = await updateTraining(tx, runId, (tr) => {
+    if (tr.phase !== "stuck" || !tr.stuck?.load) return false;
+    tr.phase = "explore";
+    tr.stuck = undefined;
+    tr.manual = undefined;
+    tr.tries = 0;
+    tr.idle = undefined;
+    tr.loadWaits = undefined;
+    tr.loadedSig = undefined;
+    tr.lastError = undefined;
+    return true;
+  });
+  return ok ? transition(tx, runId, S.running) : null;
 }
 
 // ── Site rule (F-15) and pauses ────────────────────────────────────────────
@@ -1373,7 +1429,12 @@ async function askFromOrderAgain(l: Live, names: string[]) {
 
 async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   const p = zSnapshotFrame.safeParse(raw);
-  if (!p.success) return;
+  if (!p.success) {
+    // M3 C3: never silent. Path and code of the first issue only (never a label or value); the next look asks again.
+    const i = p.error.issues[0];
+    console.warn(`training: run ${l.runId} snapshot refused (${i?.code ?? "invalid"} at ${(i?.path ?? []).join(".")})`);
+    return;
+  }
   l.snap = p.data.snapshot;
   l.epoch = p.data.epoch;
   l.noPage = false;

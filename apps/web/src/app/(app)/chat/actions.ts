@@ -13,7 +13,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  and, closeGate, createRun, desc, eq, isNotNull, loadVerifiedSkill, newOrderChat, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
+  and, chatTaskStateOf, closeGate, createRun, desc, eq, inArray, isNotNull, loadVerifiedSkill, newOrderChat, putTaskState, RunError, rules, runSteps, runs, SessionError, SkillIntegrityError, skills,
   saveRunFeedback, subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
 import {
@@ -28,7 +28,8 @@ import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
 import { hintHasSecret } from "@/lib/engine/hints";
-import { hintTraining, siteRuleDecided } from "@/lib/engine/training";
+import { pageLoadAgain, siteRuleDecided, turnTraining } from "@/lib/engine/training";
+import { chatTurn, followUpGuide, isNewTask, keptGoal, newTaskText, siteStartUrl } from "@/lib/chat-turn";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
@@ -122,6 +123,7 @@ async function dispatchFor(tx: Tx, pick: Parameters<typeof dispatchPick>[0]): Pr
 async function placeOrder(raw: string, agentId: string | undefined, sessionId: string | undefined) {
   return withRequestUser(async (tx, user) => {
     let chatId = await chatOf(tx, user.id, sessionId);
+    const fresh = isNewTask(raw); // "/new …", "new order …": a fresh task (M3 C1)
     // A run of this chat waits for a value: the reply is that value (lib/chat-answer.ts), not an order. It is not
     // PII-scanned: it goes to the session vault only, never to an AI call. "/…", "order …", "new order …" = an order.
     if (!looksLikeOrder(raw)) {
@@ -133,33 +135,23 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
         const r = await answerWaiting(tx, user, chatId, w, raw);
         return { chatId, checking: [] as string[], answer: { userId: user.id, runId: w.runId, ...r } };
       }
-      // D-119: a run of this chat waits for the user's one step in the site tab. Plain words are not a new order
-      // (they were matched to an unrelated soldier). Changed 6 Dec 2026: a TRAINING run on a stuck step (not an R4
-      // gate) takes them as a hint and tries again, after scanPii and a session value check (hintTraining). Every
-      // other wait (a gate, a replay run) never sends them to the AI (R2/R3: they can hold a value).
-      const waits = await waitingStep(tx, chatId);
-      if (waits) {
-        // A password / PIN / OTP typed here (hintHasSecret) is treated like PII: not kept, not a hint, no button.
-        const pii = scanPii([raw]).length > 0 || hintHasSecret(raw);
-        await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data or a secret.)" : raw), { chatId });
-        const resumed = !pii && waits.mode === zRunMode.enum.training ? await hintTraining(tx, waits.id, raw) : null;
-        if (resumed) {
-          // The words may have been a new order, not a hint: the button still lets the user run them as one.
-          const order = orderText(raw).slice(0, 200);
-          await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: HINT_TAKEN, ...(order ? { newOrder: { runId: waits.id, taskText: order } } : {}) } }, { chatId });
-          return { chatId, checking: [] as string[], site: { status: HINT_TAKEN }, resumed: { id: resumed.id, status: resumed.status } };
-        }
-        const msg = waitingStepWords(waits.name);
-        const taskText = orderText(raw).slice(0, 200);
-        // The button sends the order back (re-checked there); a message that looks like PII gets no button.
-        const card: TemplateCardValue = pii || !taskText ? textCard(msg) : { t: "text", v: 1, data: { markdown: msg, newOrder: { runId: waits.id, taskText } } };
-        await appendCard(tx, user.id, "assistant", card, { chatId });
-        return { chatId, checking: [] as string[], site: { status: msg } };
-      }
+    }
+    if (!fresh) {
+      // M3 C1 (changes loop 11.3 / D-119): one chat is one conversation. A message while the chat's run is open is a
+      // turn of that run; soon after it ended, a follow-up on the same site (no routing, no site picker).
+      const active = await activeRun(tx, chatId);
+      const turn = chatTurn({ text: raw, active, task: await taskNow(tx, chatId, active), now: new Date() });
+      if (turn.kind === "turn") return takeTurn(tx, user, chatId, turn.runId, raw);
+      const startUrl = turn.kind === "follow_up" ? siteStartUrl(turn.site) : undefined;
+      if (turn.kind === "follow_up" && startUrl) return followUp(tx, user, chatId, { raw, agentId, startUrl, prevGoal: turn.prevGoal });
     }
     siteAsks.delete(askKey(user.id, chatId)); // a new order closes an open site question of this chat
-    chatId = await newOrderChat(tx, { userId: user.id, sessionId }); // loop 11.3: one thread per order
-    const text = orderText(raw);
+    chatId = await newOrderChat(tx, { userId: user.id, sessionId }); // loop 11.3: a new task opens its own thread
+    const text = fresh ? newTaskText(raw) : orderText(raw);
+    if (!text) {
+      await appendCard(tx, user.id, "assistant", textCard(NEW_TASK_WORDS), { chatId });
+      return { chatId, checking: [] as string[], site: { status: NEW_TASK_WORDS } };
+    }
     const pii = scanPii([text]).length > 0;
     await appendCard(tx, user.id, "user", textCard(pii ? "(Order not kept: it looked like personal data.)" : text), { chatId, order: true });
     if (pii) {
@@ -192,17 +184,90 @@ async function placeOrder(raw: string, agentId: string | undefined, sessionId: s
   });
 }
 
-/** D-119: the newest run of this chat that waits for a step only the user does (a gate, or a stuck training step). Its id and name, or null. */
-async function waitingStep(tx: Tx, chatId: string): Promise<{ id: string; name: string; mode: string } | null> {
-  const [r] = await tx.select({ id: runs.id, goal: runs.goal, mode: runs.mode }).from(runs)
+/** M3 C1: run statuses that have not ended: a message then is a turn of that run. */
+const ACTIVE_STATUSES = ["queued", "running", "waiting_human", "paused", "ready_to_submit"] as const;
+
+/** M3 C1: the newest run of this chat that has not ended. Its id and status, or null. */
+async function activeRun(tx: Tx, chatId: string): Promise<{ id: string; status: string } | null> {
+  const [r] = await tx.select({ id: runs.id, status: runs.status }).from(runs)
     .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
-    .where(and(eq(workSessions.chatId, chatId), eq(runs.status, zRunStatus.enum.waiting_human)))
+    .where(and(eq(workSessions.chatId, chatId), inArray(runs.status, [...ACTIVE_STATUSES])))
     .orderBy(desc(runs.updatedAt)).limit(1);
-  return r ? { id: r.id, name: runName({ goal: r.goal }), mode: r.mode } : null;
+  return r ?? null;
+}
+
+/**
+ * M3 D1: the chat's task as chatTurn needs it. An "open" task whose run has ended (the end listener did not run: a
+ * restart) is read as done at the run's last change, so a stale row never makes every later message a follow-up.
+ */
+async function taskNow(tx: Tx, chatId: string, active: { id: string } | null) {
+  const t = await chatTaskStateOf(tx, chatId);
+  if (!t || t.status !== "open" || active || !t.runId) return t;
+  const [r] = await tx.select({ at: runs.updatedAt }).from(runs).where(eq(runs.id, t.runId)).limit(1);
+  return { ...t, status: "done" as const, updatedAt: r?.at ?? t.updatedAt };
+}
+
+/**
+ * M3 C1 (generalises D-119): a message while a run of this chat is open is a turn of that run, never a new order.
+ * PII / secret check first (not kept, not a hint, no button). A training run takes it (turnTraining): a stuck step as
+ * a hint that resumes it, a working run as a hint for its next step. Every other case (a gate, a replay run, a value
+ * in the words) never sends the words to the AI (R2/R3): the reply says what the run waits for, and its button stops
+ * the run and starts the words as a new task.
+ */
+async function takeTurn(tx: Tx, user: { id: string }, chatId: string, runId: string, raw: string) {
+  const pii = scanPii([raw]).length > 0 || hintHasSecret(raw);
+  await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data or a secret.)" : raw), { chatId });
+  const [r] = await tx.select({ goal: runs.goal, mode: runs.mode, status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
+  const order = orderText(raw).slice(0, 200);
+  // The button sends the order back (re-checked there); a message that looks like PII gets no button.
+  const card = (markdown: string): TemplateCardValue =>
+    pii || !order ? textCard(markdown) : { t: "text", v: 1, data: { markdown, newOrder: { runId, taskText: order } } };
+  const t = !pii && r?.mode === zRunMode.enum.training ? await turnTraining(tx, runId, raw) : null;
+  if (t?.resumed) {
+    // The words may have been a new order, not a hint: the button still lets the user run them as one.
+    await appendCard(tx, user.id, "assistant", card(HINT_TAKEN), { chatId });
+    return { chatId, checking: [] as string[], site: { status: HINT_TAKEN }, resumed: { id: t.resumed.id, status: t.resumed.status } };
+  }
+  if (t?.noted) {
+    await appendCard(tx, user.id, "assistant", card(TURN_NOTED), { chatId });
+    return { chatId, checking: [] as string[], site: { status: TURN_NOTED } };
+  }
+  const name = runName({ goal: r?.goal ?? null });
+  const msg = r?.status === zRunStatus.enum.waiting_human ? waitingStepWords(name) : busyWords(name);
+  await appendCard(tx, user.id, "assistant", card(msg), { chatId });
+  return { chatId, checking: [] as string[], site: { status: msg } };
+}
+
+/**
+ * M3 C1: a follow-up in the same chat soon after its task ended ("search chinnu now" after the WhatsApp run): a new
+ * training run on the same site with the message as its goal; no routing, no site picker. The earlier goal goes to
+ * the explorer as context (the kept goal: PII-checked, never a session value). The open tab of the site is used.
+ */
+async function followUp(tx: Tx, user: { id: string }, chatId: string, f: { raw: string; agentId?: string; startUrl: string; prevGoal: string }) {
+  const text = orderText(f.raw);
+  const pii = scanPii([text]).length > 0 || hintHasSecret(text);
+  await appendCard(tx, user.id, "user", textCard(pii ? "(Order not kept: it looked like personal data.)" : text), { chatId, order: true });
+  if (pii) {
+    await appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", "This looks like personal data. Do not type PAN, Aadhaar, OTP, passwords or bank numbers here; they come from your session."), { chatId });
+    return { chatId, checking: [] as string[] };
+  }
+  const host = new URL(f.startUrl).host;
+  const words = `Going on in this chat on ${host}. For a different task, type /new or press "new task".`;
+  await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: words, newTask: true } }, { chatId });
+  const r = await startTraining(tx, user, chatId, { taskText: text, agentId: f.agentId, startUrl: f.startUrl, context: followUpGuide(f.prevGoal), followUp: true });
+  return { chatId, checking: [] as string[], site: r };
 }
 
 /** D-119: the reply when a stuck training step took the user's words as a hint. */
 const HINT_TAKEN = "Got it. Trying again with your hint.";
+
+/** M3 C1: the reply when a working training run kept the user's words for its next step. */
+const TURN_NOTED = "Got it. I will use this on the next step.";
+/** M3 C1: "/new" with no order after it. */
+const NEW_TASK_WORDS = "New task. Tell me what to do.";
+/** M3 C1: a turn the open run could not take (a replay run, a gate, a value in the words). */
+const busyWords = (name: string) =>
+  `The run ${name} is still open, so I did not pass your words on. Wait for it, or stop it and do your new order with the button below.`;
 
 const waitingStepWords = (name: string) =>
   `The run ${name} waits for one step from you in the site tab. Do the step there, then press “${TERMS.continueAfterGate}” on its card. `
@@ -222,6 +287,16 @@ async function refuse(e: unknown, chatId: string | undefined): Promise<ChatResul
 }
 
 // ── runs ───────────────────────────────────────────────────────────────────
+
+/**
+ * M3 D1: the chat's working memory at a run start (open; the end is marked by lib/task-end.ts). The goal is the
+ * user's order words after the PII + secret scan ("(not kept)" otherwise); the site is a host (an origin for the dev
+ * simulator). A missing site keeps the one the chat had.
+ */
+async function rememberTask(tx: Tx, user: { id: string }, chatId: string, runId: string, goal: string, site: string | null) {
+  const risky = scanPii([goal]).length > 0 || hintHasSecret(goal);
+  await putTaskState(tx, { userId: user.id, chatId, runId, goal: keptGoal(goal, risky), site, status: "open" });
+}
 
 /**
  * Replay (or prepare, R11) run of a saved soldier in the user's default session (loop 11.2), with a run_progress card. `order`: the order
@@ -248,6 +323,7 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   }
   // The page the soldier's training started on: the extension opens it when no tab of the site is open.
   const startUrl = await subagentStartUrl(tx, subagentId);
+  await rememberTask(tx, user, chatId, created.id, goal ?? s.name, startUrl && URL.canParse(startUrl) ? new URL(startUrl).host : null);
   return { run_id: created.id, mode, title: clip(s.name, 80), who: await agentPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}) };
 }
 
@@ -286,6 +362,10 @@ type TrainInput = {
   taskText: string; agentId?: string; startUrl?: string; guide?: { text: string; fileName: string };
   /** "demo" = "i will show you" (F-03 b): the user does the task, the extension records it. Default training. */
   mode?: "training" | "demo";
+  /** M3 C1: explorer context of a follow-up (the earlier goal of this chat; lib/chat-turn.ts followUpGuide). */
+  context?: string;
+  /** M3 C1: a follow-up on the site the chat works on: the extension uses the open tab (no start_url, no second tab). */
+  followUp?: boolean;
 };
 
 /**
@@ -482,7 +562,9 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   }
   const session = await userSession(tx, user.id);
   const input = { sessionId: session.id, goal: t.taskText, agentId: t.agentId, startUrl: host ? startUrl : undefined };
-  const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText: t.guide?.text });
+  const guideText = [t.context, t.guide?.text].filter(Boolean).join("\n\n") || undefined;
+  const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText });
+  await rememberTask(tx, user, chatId, runId, t.taskText, local && startUrl ? new URL(startUrl).origin : host);
   // After the run exists (a start refused while another run is open changes nothing): a value an earlier order gave
   // (or free text typed on its ASK, L2) is not this order's. Training reads it from this order or asks; it never types the old one ("husn song" bug).
   await forgetOrderValues(tx, session.id);
@@ -492,7 +574,9 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   return {
     start: {
       run_id: runId, mode: demo ? "demo" : "training", title: clip(t.taskText, 80),
-      ...(host && startUrl ? { start_url: startUrl } : {}),
+      // M3 C1: a follow-up works in the site's open tab (WhatsApp in a second tab says "open in another window").
+      // shortcut: the follow-up tab is the extension's pick (last used allowed tab), not chat_task_state.tab_id — upgrade: send tab_id in `start` and keep it in chat_task_state
+      ...(host && startUrl && !t.followUp ? { start_url: startUrl } : {}),
       ...(t.agentId ? { who: await agentPalette(tx, t.agentId) } : {}),
     },
   };
@@ -660,7 +744,31 @@ export async function runAction(input: unknown, where?: unknown): Promise<ChatRe
           return r?.status === zRunStatus.enum.waiting_human ? controlRun(tx, who(user), a.runId, "stop") : null;
         });
         if (run) runStatusChanged(run.id, run.status);
-        return giveOrder({ text: a.taskText, ...(sessionId ? { sessionId } : {}) });
+        // M3 C1: "/new": the words start a fresh task, never a follow-up of the run just stopped.
+        return giveOrder({ text: `/new ${a.taskText}`, ...(sessionId ? { sessionId } : {}) });
+      }
+
+      case "new_task": {
+        // M3 C1: the "new task" button = "/new": a new chat thread; the next message is a new order.
+        const c = await withRequestUser(async (tx, user) => newOrderChat(tx, { userId: user.id, sessionId }));
+        await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant", textCard(NEW_TASK_WORDS), { chatId: c }));
+        return paths({ chatId: c, status: NEW_TASK_WORDS });
+      }
+
+      case "load_retry":
+      case "load_opened": {
+        // M3 C3: the "I can't read this page yet" card. "I opened it": look at the page again. "try again": the same,
+        // and the client sends the run's start to the extension again (same run id: it reconnects, no second tab).
+        const out = await inChat(async (tx) => {
+          const run = await pageLoadAgain(tx, a.runId);
+          if (!run || a.type === "load_opened") return { run, start: undefined };
+          const [n] = await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, a.runId)).limit(1);
+          const url = trainingStartUrl(n?.ls);
+          return { run, start: { run_id: a.runId, mode: zRunMode.enum.training, ...(url ? { start_url: url } : {}) } as ExtStart };
+        });
+        if (!out.run) return { error: "This run is not waiting for the page any more." };
+        runStatusChanged(out.run.id, out.run.status);
+        return paths({ status: "Looking at the page again.", ...(out.start ? { start: out.start } : {}) });
       }
 
       case "run_pause":

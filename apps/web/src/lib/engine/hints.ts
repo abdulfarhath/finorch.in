@@ -45,6 +45,15 @@ export function hintMayResume(r: { mode: string; phase: string | undefined; open
   return r.mode === "training" && r.phase === "stuck" && !isUserGate(r.openGate);
 }
 
+/**
+ * M3 C1: may chat words be NOTED as a hint on a training run that is working (no hand-over to resume)? The next
+ * explorer call sees them in the guide. Only phases where the AI acts or waits for the site / a value; never on an R4
+ * gate, a field review, a finishing run, or a replay run. A stuck step uses hintMayResume (the hint also resumes it).
+ */
+export function hintMayNote(r: { mode: string; phase: string | undefined; openGate: string | null }): boolean {
+  return r.mode === "training" && ["explore", "rule", "away", "ask"].includes(r.phase ?? "") && !isUserGate(r.openGate);
+}
+
 /** One word or run with punctuation cut at each edge ("Kumar," -> "Kumar", `"Flat 4, MG Road".` -> "Flat 4, MG Road"). */
 const cutEdges = (s: string) => s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 

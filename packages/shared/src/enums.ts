@@ -36,6 +36,8 @@ export const ENUMS = {
   feedbackVote: ["up", "down"] as const,
   /** Fixed reasons for a thumbs down; no free text (SPEC-2 §3.4 e). */
   feedbackReason: ["wrong_value", "wrong_step", "stopped_early", "too_slow", "other"] as const,
+  /** Working memory of a chat's task (M3 D1): open while its run works, done after it ends. */
+  taskStateStatus: ["open", "done"] as const,
 } as const;
 
 export type StepMethod = (typeof ENUMS.stepMethod)[number];
@@ -53,3 +55,4 @@ export type AvatarState = (typeof ENUMS.avatarState)[number];
 export type AgentPalette = (typeof ENUMS.agentPalette)[number];
 export type FeedbackVote = (typeof ENUMS.feedbackVote)[number];
 export type FeedbackReason = (typeof ENUMS.feedbackReason)[number];
+export type TaskStateStatus = (typeof ENUMS.taskStateStatus)[number];

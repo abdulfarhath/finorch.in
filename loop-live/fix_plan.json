@@ -163,26 +163,26 @@
         {
           "id": "C1",
           "what": "A message on an open/recent task is a turn of it; no re-route, no site picker; /new starts fresh",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "chatTurn in lib/chat-turn.ts; turn/follow-up/new in placeOrder; /new + new_task; D-core1"
         },
         {
           "id": "D1",
           "what": "chat_task_state working memory table + RLS",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "chat_task_state, migration 0011, RLS owner_only; written at run start, done at run end (lib/task-end.ts)"
         },
         {
           "id": "C3",
           "what": "Never silent: 0-controls after retries posts a card and leaves queued",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "durable loadWaits + 'I can't read this page yet.' card; root cause: frames.ts zEl had no `row` (WhatsApp chat rows), D-core2"
         },
         {
           "id": "C5",
           "what": "Loop guard: repeat blocked but page changed -> act on new elements, one more try",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "repeatNote WORKED + one STUCK grace, D-core3"
         }
       ]
     },
