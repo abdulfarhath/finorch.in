@@ -13,11 +13,9 @@ import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
 import { putSessionValue, type Tx } from "@orchesh/db";
 import { isSessionValueName, zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
-import { checkValue, sessionValueRows } from "./sessions";
+import { FROM_ORDER, checkValue, sessionValueRows } from "./sessions";
 
-/** Label suffix of a value taken from an order (no session_values source for it). */
-// shortcut: "from the order" is the label suffix + source ai_ask, not its own source enum — upgrade: add source `order` in a migration
-export const FROM_ORDER = " (from your order)";
+export { FROM_ORDER };
 const QUOTE_MAX = 200;
 const LONG_ORDER = 60;
 

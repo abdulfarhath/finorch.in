@@ -38,7 +38,7 @@ import { confirmRule, RuleError } from "@/lib/rules";
 import { controlRun, runStatusChanged } from "@/lib/runs";
 import { saveCardResult, saveDraft, SaveRefused, zSave } from "@/lib/save-subagent";
 import { withRequestUser } from "@/lib/session";
-import { SessionActionError } from "@/lib/sessions";
+import { SessionActionError, forgetOrderValues } from "@/lib/sessions";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
 import { guessStartUrl, subagentStartUrl, trainingStartUrl } from "@/lib/start-url";
@@ -215,6 +215,9 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
   const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.replay, subagentId, goal });
+  // After createRun (it refuses while another run is open, and that run may still need its order's values):
+  // a value an earlier order gave is not this order's. It is refilled from this order below, or asked.
+  await forgetOrderValues(tx, session.id);
   const mode = await applyRunMode(tx, created);
   await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });
@@ -460,6 +463,9 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   const session = await userSession(tx, user.id);
   const input = { sessionId: session.id, goal: t.taskText, agentId: t.agentId, startUrl: host ? startUrl : undefined };
   const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText: t.guide?.text });
+  // After the run exists (a start refused while another run is open changes nothing): a value an earlier order gave
+  // is not this order's. Training reads it from this order or asks; it never types the old one ("husn song" bug).
+  await forgetOrderValues(tx, session.id);
   if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
   await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · ${demo ? "demo" : "training"}${t.guide ? " · guide" : ""}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId } }, { chatId });

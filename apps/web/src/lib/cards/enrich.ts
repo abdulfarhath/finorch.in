@@ -29,9 +29,10 @@ async function draftRun(tx: Tx, draftSkillId: string): Promise<string | null> {
 type Palette = (typeof ENUMS.agentPalette)[number];
 type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
 
-/** Short run number for readouts ("run 0f3a"), same as the shell. */
+/** Short run number for readouts ("run #0f3a"). */
 export const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
-const runLabel = (id: string) => `run ${runNo(id)}`;
+// "#" marks the number: "run aeea, open whatsapp ..." read as if "aeea" were a saved skill.
+const runLabel = (id: string) => `run #${runNo(id)}`;
 /** Replay token range shown before a soldier exists (TEMPLATES.md 3.4 / 3.9 "about 0–2k tokens"). */
 // shortcut: replay token range is the plan's fixed estimate — upgrade: average of the officer's replay runs (ai_usage) once there are some
 const REPLAY_TOKENS = { min: 0, max: 2000 };

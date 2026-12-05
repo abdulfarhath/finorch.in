@@ -13,11 +13,11 @@
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
  */
 import { call } from "@orchesh/ai-proxy";
-import { and, eq, isNotNull, rules, sessionValueHashes, users, type Tx } from "@orchesh/db";
+import { and, eq, isNotNull, rules, sessionValues, users, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import { diffSnapshots, EXPLORER_TABLE_CHARS, textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
 import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
-import { sessionFileNames, sessionValueNames } from "../sessions";
+import { ASKED_HASH, sessionFileNames, sessionValueNames } from "../sessions";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
 export const TRAINING_TOKEN_CAP = 120_000;
@@ -69,22 +69,34 @@ const NEW_SITE_NOTE = "A site that is not in this list may still be the target: 
 
 /**
  * R2 backstop: page text that equals a value of this session (the search box's text echoed as "results for <x>", a
- * chosen option) is dropped before the table goes to the AI. Exact match on the normalised text hash, no decrypt.
+ * chosen option) is not sent to the AI. Exact match on the normalised text hash, no decrypt. The text is replaced by
+ * the value's NAME in brackets ("[session.search_query]"), not deleted: with a blank, the AI could not see that a box
+ * already holds a value (it typed an old search term in a chat search and could not tell why nothing matched).
  */
 // shortcut: exact text matches only; a session value inside a longer label ("Results for pant") still shows — upgrade: token n-gram hashes of session values matched against label n-grams
-export function withoutSessionText(snap: Snapshot, hashes: Set<string>): Snapshot {
-  if (!hashes.size) return snap;
-  const hit = (t: string | undefined) => t !== undefined && hashes.has(textHash(t));
+export function withoutSessionText(snap: Snapshot, names: ReadonlyMap<string, string>): Snapshot {
+  if (!names.size) return snap;
+  const tag = (t: string | undefined) => {
+    if (t === undefined) return undefined;
+    const n = names.get(textHash(t));
+    return n ? `[${n}]` : t;
+  };
   return {
     ...snap,
     els: snap.els.map((e) => {
       const el = { ...e };
-      if (hit(el.label)) delete el.label;
-      if (hit(el.selected)) delete el.selected;
-      if (el.options) el.options = el.options.filter((o) => !hit(o));
+      if (el.label !== undefined) el.label = tag(el.label);
+      if (el.selected !== undefined) el.selected = tag(el.selected);
+      if (el.options) el.options = el.options.map((o) => tag(o) ?? o);
       return el;
     }),
   };
+}
+
+/** textHash -> value name of every filled value of the session (hashes only, no decrypt). */
+async function sessionValueTags(tx: Tx, sessionId: string): Promise<Map<string, string>> {
+  const rows = await tx.select({ name: sessionValues.name, h: sessionValues.textHash }).from(sessionValues).where(eq(sessionValues.sessionId, sessionId));
+  return new Map(rows.filter((r) => r.h !== ASKED_HASH).map((r) => [r.h, r.name]));
 }
 
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
@@ -93,7 +105,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   const files = await sessionFileNames(tx, input.sessionId);
   const sites = await allowedHosts(tx);
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;
-  const table = input.snap ? toBudgetTable(withoutSessionText(input.snap, await sessionValueHashes(tx, input.sessionId)), EXPLORER_TABLE_CHARS, delta) : undefined;
+  const table = input.snap ? toBudgetTable(withoutSessionText(input.snap, await sessionValueTags(tx, input.sessionId)), EXPLORER_TABLE_CHARS, delta) : undefined;
   const vars = {
     goal: input.goal.slice(0, 500),
     guide: (input.guide ?? "").slice(0, 4000),

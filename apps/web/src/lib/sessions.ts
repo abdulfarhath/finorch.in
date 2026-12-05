@@ -8,7 +8,7 @@
  */
 import {
   deleteSessionCascade, and, asc, desc, eq, inArray, piiVault, putSessionValue, runs, sessionFiles, sessionValues, skills, sql, subagents,
-  workSessions, createWorkSession, getWorkSession, touchWorkSession, uuidv7, bindHash, type SessionValueSource, type Tx,
+  workSessions, createWorkSession, getWorkSession, touchWorkSession, uuidv7, bindHash, vaultSetCiphertext, type SessionValueSource, type Tx,
 } from "@orchesh/db";
 import {
   FIELD_VALIDATORS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName, type RunMode, type RunStatus,
@@ -34,6 +34,41 @@ export class SessionActionError extends Error {}
 // hash — upgrade: add a nullable vault_token (or a `filled` column) in a migration and drop the marker.
 export const ASKED_HASH = "asked";
 const isFilled = (h: string) => h !== ASKED_HASH;
+
+/** Label suffix of a value taken from an order (no session_values source for it). */
+// shortcut: "from the order" is the label suffix + source ai_ask, not its own source enum — upgrade: add source `order` in a migration
+export const FROM_ORDER = " (from your order)";
+
+/** Names of values an earlier order gave that still hold a value. A new order must not reuse them. */
+export function staleOrderNames(rows: { name: string; label: string; source: SessionValueSource; filled: boolean }[]): string[] {
+  return rows.filter((r) => r.filled && r.source === "ai_ask" && r.label.endsWith(FROM_ORDER)).map((r) => r.name);
+}
+
+/**
+ * A value taken from an order belongs to that order only. At the start of the next run it goes back to "asked"
+ * (empty): the old text is overwritten in the vault, the name and label stay. The new order then fills it again, or
+ * the run asks. Values the user typed or a file gave are kept (CARRY_OVER §3). Before this, "play husn song on
+ * youtube" left session.search_query filled, and a later WhatsApp order typed "husn song" in the chat search.
+ */
+export async function forgetOrderValues(tx: Tx, sessionId: string): Promise<string[]> {
+  const names = staleOrderNames(await sessionValueRows(tx, sessionId));
+  if (!names.length) return [];
+  const ws = await getWorkSession(tx, sessionId);
+  const kp = keyProviderFromEnv();
+  for (const name of names) {
+    const where = and(eq(sessionValues.sessionId, sessionId), eq(sessionValues.name, name));
+    const [r] = await tx.select({ token: sessionValues.vaultToken, label: sessionValues.label }).from(sessionValues).where(where).limit(1);
+    if (!r) continue;
+    const sealed = await encrypt(kp, "", r.token);
+    await vaultSetCiphertext(tx, r.token, sealed.ciphertext, sealed.dataKeyId);
+    await tx.update(sessionValues).set({
+      label: r.label.slice(0, -FROM_ORDER.length) || labelOfName(name), valid: false, textHash: ASKED_HASH,
+      bindHash: `${ASKED_HASH}:${bindHash(ws.bindSalt, r.token)}`, // matches no typed value, as addAskedValue
+    }).where(where);
+  }
+  await auditAs(tx, { userId: ws.userId, actor: "system" }, "session.value.forget", sessionId, names.join(", "));
+  return names;
+}
 
 /** Default title: "session, 23 nov 10:42" (India time). Structure only, no values. */
 export function newSessionTitle(now = new Date()): string {
