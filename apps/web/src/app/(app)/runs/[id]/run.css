@@ -1,16 +1,62 @@
-/* Run page (FX5.8, FX6.2): the page draws its own right column "this run / control / your turn" (RunTraining.html).
- * The shell hides its activity panel on /runs/<id>, so this grid fills the main area. Hallmark variables only. */
-.run-grid { display: grid; grid-template-columns: minmax(0, 1fr) var(--aside); margin: calc(-1 * var(--space-xl)) calc(-1 * var(--space-xl)) calc(-1 * var(--space-2xl)) 0; min-height: 100%; }
-.run-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-xl); padding: var(--space-xl) var(--space-xl) var(--space-2xl) 0; }
-.run-aside { align-self: stretch; }
-.run-mark { display: inline-flex; align-items: center; gap: var(--space-2xs); }
-.run-mark svg { flex: none; }
-.run-pad { padding: var(--space-sm) var(--space-md); font-size: var(--text-sm); }
-.run-body .errline { display: inline-flex; align-items: center; gap: var(--space-2xs); }
-.hm .run-body h1:focus { outline: none; }
-.hm .run-body h1:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-@media (max-width: 80rem) {
-  .run-grid { grid-template-columns: minmax(0, 1fr); margin: 0; }
-  .run-body { padding: 0; }
-  .run-aside { border-left: 0; border-top: var(--rule-hair) solid var(--color-rule); padding-inline: 0; }
+/* Run page, D-run1 (owner, 6 Dec 2026: "small and neat, like WhatsApp"; "every page looks like the chat"):
+ * one column of at most 640px: a thin header, ONE card in the chat's agent-bubble style (screens.css .bubble--agent:
+ * paper-3 fill, radius 12, 13-15px type, 4/8/12/16 spacing) and a closed "details". No side column (shell-rules.ts).
+ * Hallmark variables only. Separation by space and the bubble fill; no borders, no shadows. */
+.run-page { width: 100%; max-width: 640px; margin-inline: auto; display: flex; flex-direction: column; gap: var(--space-sm); }
+
+/* header: back to chat · name · status dot + word */
+.run-head { display: flex; align-items: center; gap: var(--space-sm); min-height: var(--control-xs); font-size: var(--text-sm); line-height: 20px; }
+.run-back { flex: none; display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: var(--control-xs); padding-right: var(--space-2xs); border-radius: 8px; color: var(--color-ink-2); text-decoration: none; }
+.run-back:hover { color: var(--color-ink); }
+.run-back:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.run-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--color-ink); }
+.run-state { flex: none; display: inline-flex; align-items: center; gap: var(--space-2xs); color: var(--color-ink-2); white-space: nowrap; }
+.run-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.run-state .run-dot { background: var(--color-muted); }
+.run-state.is-live .run-dot { background: var(--color-live); }
+.run-state.is-wait .run-dot { background: var(--color-accent); }
+.run-state.is-err .run-dot { background: var(--color-error); }
+
+/* the one card: the chat's agent bubble, a little roomier because it holds a whole step */
+.run-card { display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); border-radius: 12px; background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-md); line-height: 20px; }
+.run-card p { margin: 0; overflow-wrap: break-word; }
+/* `.hm` beats `.hm h1` (display serif, lowercase, line-height 1) */
+.hm .run-card h1 { margin: 0; font: 600 var(--text-md)/20px var(--font-body); letter-spacing: normal; text-transform: none; text-wrap: pretty; }
+.hm .run-card h1:focus { outline: none; }
+.hm .run-card h1:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.run-note { color: var(--color-ink-2); font-size: var(--text-sm); }
+.run-card .btns { gap: var(--space-2xs); margin-top: var(--space-2xs); }
+/* the button words keep their case: "I pressed Send" (`.hm button` lowercases every button) */
+.hm .run-card .btns .btn { text-transform: none; }
+.run-card a.btn { text-decoration: none; }
+.run-said { color: var(--color-ink-2); font-size: var(--text-sm); }
+.run-said:empty { margin-top: calc(-1 * var(--space-xs)); } /* the live region stays mounted but takes no room */
+
+/* field review: label left, "✓ filled" / "! empty" right (icon + word, never colour only) */
+.run-fields { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }
+.run-fields li, .run-steps li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+.run-field { min-width: 0; overflow-wrap: break-word; }
+.run-mark { display: inline-flex; align-items: center; gap: var(--space-2xs); flex: none; font-size: var(--text-sm); white-space: nowrap; }
+.run-mark > svg { flex: none; align-self: center; }
+.run-mark.is-live { color: var(--color-live); }
+.run-mark.is-wait { color: var(--color-accent); }
+.run-mark.is-err { color: var(--color-error); }
+.run-mark.is-muted { color: var(--color-ink-2); }
+.run-warn { white-space: normal; }
+
+/* details: closed; site, browser, extension, time, steps, value names */
+.run-details { font-size: var(--text-sm); line-height: 20px; }
+.run-details__body { display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-2xs) 0 0 var(--space-md); }
+.run-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2xs) var(--space-md); margin: 0; }
+.run-kv dt { color: var(--color-ink-2); white-space: nowrap; }
+.run-kv dd { margin: 0; min-width: 0; }
+/* a host stays on one line: cut with "…", the whole host in the title */
+.run-host { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm .run-sub { margin: var(--space-xs) 0 0; font: 500 var(--text-sm)/20px var(--font-body); letter-spacing: normal; text-transform: none; color: var(--color-ink-2); }
+.run-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }
+.run-step { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 40rem) {
+  .run-card { padding: var(--space-sm); }
+  .run-details__body { padding-left: 0; }
 }

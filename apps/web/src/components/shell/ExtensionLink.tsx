@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { EXT_LINK_EVENT, EXT_LINK_TERMS, ensurePaired } from "@/lib/tell-extension";
 import { extLevel, type ExtLevel } from "./shell-rules";
 
@@ -32,6 +32,13 @@ function check(extensionId: string | null): ReturnType<typeof ensurePaired> {
 }
 
 export type ExtLink = { said: string; level: ExtLevel };
+
+/**
+ * D-run1: the shell's live extension link for pages under it (the run page's "extension" row), so the page and the
+ * rail dot always say the same. null outside the signed-in shell.
+ */
+export const ExtLinkContext = createContext<ExtLink | null>(null);
+export const useLiveExt = (): ExtLink | null => useContext(ExtLinkContext);
 
 /** The extension status words and how loud they are. Mounted once, in AppFrame. */
 export function useExtLink(extensionId: string | null): ExtLink {

@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { SHELL_TERMS, slashFocuses } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ActivityPanel } from "./ActivityPanel";
-import { ExtBanner, useExtLink } from "./ExtensionLink";
+import { ExtBanner, ExtLinkContext, useExtLink } from "./ExtensionLink";
 import { NowSlotContext } from "./now-slot";
 import { nowPlace, pageHasPanel, showPanel } from "./shell-rules";
 import { SideNav } from "./SideNav";
@@ -112,7 +112,7 @@ export function AppFrame({ initial, extensionId, children }: { initial: ShellDat
           <SideNav data={data} ext={ext} />
           <main id="main" tabIndex={-1} className="main">
             <ExtBanner ext={ext} />
-            {children}
+            <ExtLinkContext.Provider value={ext}>{children}</ExtLinkContext.Provider>
           </main>
           {panel && <ActivityPanel data={data} nowRef={setSlot} localLive={localLive} wide={wide === true} />}
         </div>

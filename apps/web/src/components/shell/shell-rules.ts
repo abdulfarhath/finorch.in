@@ -13,14 +13,15 @@ export function tokens(n: number): { value: string; unit: "" | "k" | "m" } {
   return { value: String(n), unit: "" };
 }
 
-/** Pages that may draw the right panel: not the pages in NO_PANEL, and not /runs/<id> (it draws its own right column). */
+/** Pages that may draw the right panel: not the pages in NO_PANEL, and not /runs/<id> (D-run1: one
+ * column, one card; nothing repeats it at the side). */
 export const pageHasPanel = (path: string): boolean =>
   !NO_PANEL.some((x) => path === x || path.startsWith(`${x}/`)) && !/^\/runs\/[^/]+$/.test(path);
 
 /**
  * W4: the right panel shows only when something needs the user (your-turn items, site rules to confirm) or a run is
  * live (a live run on the server, or the chat on this page has just started one). Never on the pages in NO_PANEL,
- * and never on /runs/<id>, which draws its own right column.
+ * and never on /runs/<id> (D-run1: one column, no side column).
  * Review fix 7: the panel shows what ActivityPanel draws. While the chat on this page draws its live run
  * (`localLive`), the server's live rows are hidden, and on a narrow screen (`wide` false) the chat draws inline, so
  * then only your-turn items open the panel (no empty padded aside).
