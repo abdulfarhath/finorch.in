@@ -56,8 +56,8 @@
           "id": "R2",
           "title": "Row buttons only guard, never open false R4 gates",
           "test": "packages/snapshot gates/dom tests",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "19e50e1. SnapEl.row marker; scanGates: a row guards only (like an icon name), never opens a gate, never counts as a login button. Tests in packages/snapshot/src/dom.test.ts. R7 part 'options stay dropped' done in 2261cbb (explorer.ts withoutSessionText; order-leak.test.ts assertion updated to match). Other R7 nits still open."
         },
         {
           "id": "R3",
@@ -92,7 +92,7 @@
           "title": "Nits: one run name order, options stay dropped, hint keeps manual step, comment",
           "test": "tests",
           "passes": false,
-          "notes": ""
+          "notes": "options stay dropped: done in 2261cbb (lane/gates). Other nits open."
         }
       ]
     }
