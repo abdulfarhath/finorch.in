@@ -71,10 +71,10 @@ test("H6: run_progress shows no mode badge (no boxed \"learning\" or \"saved sub
   }
 });
 
-test("the step track carries no inline colour and every class is styled", () => {
+test("the step lines carry no inline colour and every class is styled", () => {
   const html = render(run("training"));
-  assert.match(html, /<ol class="tpl-steps"/);
-  assert.equal((html.match(/class="tpl-step tpl-step--/g) ?? []).length, 3);
+  assert.match(html, /<ol class="tpl-lines"/);
+  assert.equal((html.match(/class="tpl-line is-/g) ?? []).length, 2, "done + working; the step to do is not shown");
   assert.doesNotMatch(html, /class="tpl-chip"/);
   // an inline colour may only be a token with a dark and a light value (the subagent circle's agent colour)
   for (const [, style] of html.matchAll(/style="([^"]*)"/g)) {
@@ -85,7 +85,8 @@ test("the step track carries no inline colour and every class is styled", () => 
       assert.ok(token && DARK.has(token) && LIGHT.has(token), `hard-coded inline colour: ${decl}`);
     }
   }
-  for (const cls of ["tpl-steps", "tpl-step", "tpl-step--done", "tpl-step--running", "tpl-step--todo", "tpl-step__meta", "tpl-status"]) {
+  for (const cls of [...new Set([...html.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1]!.split(" ")))]) {
+    if (cls.startsWith("is-") || cls === "tpl-sr-only") continue;
     assert.match(tpl, new RegExp(`\\.${cls}\\b`), `.${cls} is not in templates.css`);
   }
 });

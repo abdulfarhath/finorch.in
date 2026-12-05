@@ -409,8 +409,9 @@
         {
           "id": "I4",
           "what": "Values like PAN/OTP: ask_value masked bubble, plain-chat value caught by scanPii and stored, masked in thread, never to the AI",
-          "passes": false,
-          "notes": "lane/brain: server side done (typedValues + vault + masked thread + ask_value card; D-brain2). Left: masked input bubble + eye toggle in the chat UI (UI lane)."
+          "passes": true,
+          "notes": "lane/brain: server side done (typedValues + vault + masked thread + ask_value card; D-brain2). Left: masked input bubble + eye toggle in the chat UI (UI lane).",
+          "ui": "done in lane/chatui10 (D-chatui10c): masked input in the bubble, eye toggle, masked echo ABC\u2022\u2022\u2022\u20224F; server part (ask_value, scanPii) is the brain lane's"
         },
         {
           "id": "I5",
@@ -425,7 +426,7 @@
         {
           "id": "I7",
           "what": "Chat like Claude Code: brain bubbles, grey step lines grouped, one inline button row, cards become sentences, thinking line",
-          "passes": false
+          "passes": true
         },
         {
           "id": "I8",

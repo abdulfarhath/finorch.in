@@ -99,3 +99,41 @@ test("6 Dec: a paused card goes quiet when its run went on; it stays while pause
   assert.equal(quietLine(er("e", "r1"), "resumed"), "Paused for a moment, then went on.");
   assert.deepEqual(cardRunIds([er("e", "r1")]), ["r1"]);
 });
+
+// M10 I7 (owner: "like Claude Code"): at most one primary button in the whole thread: the newest card that needs the user.
+import { actionable, newestActionable } from "./groups";
+
+test("I7: actionable: cards that ask the user for something; text only with buttons", () => {
+  for (const t of ["your_turn", "field_review", "missing_data", "error", "rule_confirm"]) assert.ok(actionable({ t, data: {} }), t);
+  assert.equal(actionable({ t: "run_progress", data: { runId: "r" } }), false);
+  assert.equal(actionable({ t: "text", data: { markdown: "hi" } }), false);
+  assert.ok(actionable({ t: "text", data: { markdown: "x", otherChat: { runId: "r" } } }));
+  assert.ok(actionable({ t: "text", data: { markdown: "x", pageLoad: { runId: "r" } } }));
+  assert.ok(actionable({ t: "text", data: { markdown: "x", doneAsk: { runId: "r" } } }));
+  assert.ok(actionable({ t: "text", data: { markdown: "x", known: { subagentId: "s" } } }));
+  assert.ok(actionable({ t: "text", data: { markdown: "x", memory: { memoryId: "m", ask: "keep" } } }));
+  assert.equal(actionable({ t: "text", data: { markdown: "x", memory: { memoryId: "m", ask: "forget" } } }), false);
+  assert.ok(actionable({ t: "text", data: { markdown: "x", buttons: [{ label: "yes", action: "yes" }] } }));
+  assert.equal(actionable({ t: "text", data: { markdown: "x", buttons: [] } }), false);
+  assert.ok(actionable({ t: "result", data: { runId: "r", summary: "s", save: { name: "n" } } }));
+  assert.equal(actionable({ t: "result", data: { runId: "r", summary: "s" } }), false);
+});
+
+test("I7: newestActionable: the last actionable assistant card that is not quiet", () => {
+  const list = [yt("a", "r1"), card("m", "missing_data", { runId: "r1" }), card("p", "run_progress", { runId: "r1" }), card("u", "text", { markdown: "ok" }, "user")];
+  assert.equal(newestActionable(list, new Map()), "m");
+  assert.equal(newestActionable(list, new Map([["m", "saved" as const]])), "a");
+  assert.equal(newestActionable([card("p", "run_progress", { runId: "r1" })], new Map()), null);
+});
+
+test("I4: a missing_data card goes quiet when its run went on, posted a later card, or ended", () => {
+  const md = (id: string, runId: string) => card(id, "missing_data", { runId, items: [{ key: "session.x", label: "X", type: "text" }] });
+  assert.equal(quietCards([md("m", "r1")], { r1: "waiting_human" }).size, 0);
+  assert.equal(quietCards([md("m", "r1")], {}).size, 0, "status unknown: keep the input");
+  assert.equal(quietCards([md("m", "r1")], { r1: "running" }).get("m"), "saved");
+  assert.equal(quietCards([md("m", "r1"), yt("y", "r1")], { r1: "waiting_human" }).get("m"), "saved");
+  assert.equal(quietCards([md("m", "r1")], { r1: "stopped" }).get("m"), "closed");
+  assert.equal(quietLine(md("m", "r1"), "saved"), "saved ✓");
+  assert.equal(quietLine(md("m", "r1"), "closed"), "not needed any more");
+  assert.deepEqual(cardRunIds([md("m", "r1")]), ["r1"]);
+});

@@ -27,10 +27,12 @@ type Props = {
   uploadRoute: string | null;
   /** Called after the order is stored (the deck opens the chat; the chat refreshes). */
   onDone: (r: ChatResult) => void;
+  /** M10 I7: told when an order starts and ends being sent (the chat shows a "thinking" line meanwhile). */
+  onPending?: (pending: boolean) => void;
 };
 
 export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
-  { agents, sessionId, chatId, placeholder, uploadRoute, onDone },
+  { agents, sessionId, chatId, placeholder, uploadRoute, onDone, onPending },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -38,6 +40,7 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
   const [status, setStatus] = useState("");
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
+  useEffect(() => onPending?.(pending), [pending, onPending]);
   const box = useRef<HTMLTextAreaElement>(null);
   const more = useRef<HTMLDivElement>(null);
   const plus = useRef<HTMLButtonElement>(null);

@@ -1,5 +1,5 @@
 /** @jsxRuntime automatic */
-import { useId, type ReactNode } from "react";
+import { createContext, useContext, useId, type ReactNode } from "react";
 import {
   CircleCheck, CircleDashed, CircleDot, CirclePause, CircleX, Hand, Loader, OctagonX, ShieldCheck, type LucideIcon,
 } from "lucide-react";
@@ -87,6 +87,27 @@ export function Shell({
   );
 }
 
+/**
+ * M10 I7 (owner: "like Claude Code"; TASTE: one main button): false inside every card but the newest one that needs
+ * the user (Chat.tsx, `newestActionable`). A primary button there is drawn as a secondary one. Default true, so a card
+ * rendered alone (tests, other pages) keeps its primary.
+ */
+export const PrimaryOk = createContext(true);
+
+/**
+ * M10 I7: an answer said as words: one sentence (or two) and an inline row of small buttons, no title bar, no frame
+ * of its own (the chat bubble is the frame). `label` names it for screen readers.
+ */
+export function Say({ label, children, actions, foot }: { label: string; children?: ReactNode; actions?: ReactNode; foot?: ReactNode }) {
+  return (
+    <article className="card tpl-say" aria-label={label}>
+      {children}
+      {actions && <div className="btns tpl-acts">{actions}</div>}
+      {foot}
+    </article>
+  );
+}
+
 /** Card button (M4 W2): 28px tall, 13px text, 8px corners. One primary per card; the others are text (ghost) buttons. */
 export function Btn({
   primary,
@@ -106,10 +127,11 @@ export function Btn({
   /** Accessible name when the visible words are short (e.g. "edit" in a table row). */
   label?: string;
 }) {
+  const ok = useContext(PrimaryOk);
   return (
     <button
       type={type}
-      className={`btn tpl-btn ${primary ? "btn--primary" : "btn--ghost"}`}
+      className={`btn tpl-btn ${primary ? (ok ? "btn--primary" : "btn--secondary") : "btn--ghost"}`}
       onClick={onClick}
       disabled={disabled}
       aria-describedby={describedBy}

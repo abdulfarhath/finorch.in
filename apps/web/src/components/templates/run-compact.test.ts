@@ -36,14 +36,16 @@ const data = {
   },
 } as RunProgressData;
 
-test("run card: current step line, steps behind a toggle, no icon tile, small ghost buttons", () => {
+// M10 I7 (owner: "exactly like running an agent in Claude Code"): steps as small lines like tool calls.
+test("I7: run card: done steps as past-tense lines with ✓, the working one with a spinner; no title, no primary", () => {
   const html = renderToStaticMarkup(createElement(RunProgress, { data, onAction: () => {} }));
-  assert.match(html, /class="tpl-status is-live">working · step 2<\/p>/);
-  assert.match(html, /class="tpl-now[^"]*"[^>]*>.*fill trade name<\/p>/);
-  assert.match(html, /<details class="tpl-more"><summary>.*3 steps<\/summary><ol class="tpl-steps"/);
-  assert.doesNotMatch(html, /<img|av-circle/, "no avatar or icon tile on the card");
+  assert.match(html, /<li class="tpl-line is-ok">.*opened the form.*✓/);
+  assert.match(html, /<li class="tpl-line is-work">.*filling trade name…/);
+  assert.doesNotMatch(html, /sign in/, "steps still to do are not shown");
+  assert.doesNotMatch(html, /<h3|<details|<img|av-circle/, "no title bar, no toggle, no icon tile");
   assert.doesNotMatch(html, /btn--primary/, "a running run has no primary button");
-  for (const b of html.match(/<button[^>]*>/g) ?? []) assert.match(b, /class="btn tpl-btn btn--ghost"/);
+  const b = [...html.matchAll(/<button[^>]*class="([^"]*)"[^>]*>([^<]*)<\/button>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(b, [["tpl-tiny", "pause"], ["tpl-tiny", "stop"]]);
 });
 
 test("error card: never two primary buttons", () => {
@@ -55,18 +57,26 @@ test("error card: never two primary buttons", () => {
   assert.equal((html.match(/btn--primary/g) ?? []).length, 1);
 });
 
-// M9 H6 (owner, 6 Dec: mono "your turn" chip, boxed "learning" chip, "2 of 2" next to the panel's "Step 3 of about 10").
-test("H6: run card has one plain status line, no mono readout, no chip, no badge, no progress bar", () => {
+// M9 H6 + M10 I7 (owner, 6 Dec: mono chips "your turn", boxed "learning", "2 of 2"): no chip, no count, no bar.
+test("I7: a waiting run shows its done lines only; an ended run says so on a last line and has no buttons", () => {
   const wait = { ...data, facts: { ...data.facts!, status: "waiting_human", steps: [
     { no: 1, title: "open the form", method: "rule", status: "done", tokens: 0 },
     { no: 2, title: "fill trade name", method: "ai", status: "done", tokens: 1200 },
   ], totalSteps: 2 } } as RunProgressData;
   const html = renderToStaticMarkup(createElement(RunProgress, { data: wait, onAction: () => {} }));
-  assert.equal((html.match(/class="tpl-status[^"]*"/g) ?? []).length, 1);
-  assert.match(html, />your turn · step 3<\/p>/, "the step number is done + 1, as the panel counts");
-  assert.doesNotMatch(html, /2 of 2/);
-  assert.doesNotMatch(html, /class="readout|tpl-chip|tpl-badge|role="progressbar"/);
-  assert.doesNotMatch(html, /class="tpl-now/, "no now line when the last row is a done one");
-  const ended = renderToStaticMarkup(createElement(RunProgress, { data: { ...wait, facts: { ...wait.facts!, status: "done" } } as RunProgressData, onAction: () => {} }));
-  assert.match(ended, /class="tpl-status is-live">done<\/p>/);
+  assert.equal((html.match(/class="tpl-line /g) ?? []).length, 2);
+  assert.doesNotMatch(html, /2 of 2|step 3/);
+  assert.doesNotMatch(html, /class="readout|tpl-chip|tpl-badge|role="progressbar"|tpl-status/);
+  const ended = renderToStaticMarkup(createElement(RunProgress, { data: { ...wait, facts: { ...wait.facts!, status: "stopped" } } as RunProgressData, onAction: () => {} }));
+  assert.match(ended, /<li class="tpl-line is-fail">.*stopped/);
+  assert.doesNotMatch(ended, /<button/);
+});
+
+test("I7: more than 4 lines: the last 3 show and '+N more' opens the rest", () => {
+  const many = { ...data, facts: { ...data.facts!, status: "done", steps: Array.from({ length: 6 }, (_, i) => (
+    { no: i + 1, title: `open page ${i + 1}`, method: "ai", status: "done", tokens: null })), totalSteps: 6 } } as RunProgressData;
+  const html = renderToStaticMarkup(createElement(RunProgress, { data: many, onAction: () => {} }));
+  assert.match(html, /aria-expanded="false"[^>]*>\+4 more<\/button>/, "6 steps + the end line = 7; 3 shown");
+  assert.equal((html.match(/class="tpl-line /g) ?? []).length, 3);
+  assert.doesNotMatch(html, /open page 3/);
 });
