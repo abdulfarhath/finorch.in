@@ -78,6 +78,13 @@
       "when": 1795500000000,
       "tag": "0010_run_feedback",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795600000000,
+      "tag": "0011_chat_task_state",
+      "breakpoints": true
     }
   ]
 }

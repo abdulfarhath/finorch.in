@@ -21,6 +21,11 @@ const zEl = z.strictObject({
   selected: zText.optional(),
   layer: z.literal(true).optional(),
   icon: z.literal(true).optional(),
+  /**
+   * A list / grid row shown as a button (@orchesh/snapshot `SnapEl.row`: a WhatsApp chat row). M3 C3: missing here,
+   * every WhatsApp snapshot with a chat row failed this strict schema and was dropped with no log (run …4642).
+   */
+  row: z.literal(true).optional(),
   /** Stable site-written id of a control with no label (@orchesh/snapshot `SnapEl.key`, D-150). */
   key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
 }).transform((el) => {

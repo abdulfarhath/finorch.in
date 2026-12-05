@@ -53,6 +53,17 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           </Btn>
         </div>
       )}
+      {data.pageLoad && (
+        <div className="btns">
+          <Btn primary onClick={() => onAction({ type: "load_opened", runId: data.pageLoad!.runId })}>I opened it</Btn>
+          <Btn onClick={() => onAction({ type: "load_retry", runId: data.pageLoad!.runId })}>try again</Btn>
+        </div>
+      )}
+      {data.newTask && !next && (
+        <div className="btns">
+          <Btn onClick={() => onAction({ type: "new_task" })}>new task</Btn>
+        </div>
+      )}
     </article>
   );
 }

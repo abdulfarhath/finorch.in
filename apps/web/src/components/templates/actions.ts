@@ -48,6 +48,11 @@ export const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("run_stop"), ...runId }),
   // text card with newOrder: stop the waiting run, then place the typed order
   z.strictObject({ type: z.literal("stop_and_order"), ...runId, taskText: z.string().min(1).max(200) }),
+  // M3 C1: text card "new task" button (= "/new"): a fresh chat thread, the next message is a new order
+  z.strictObject({ type: z.literal("new_task") }),
+  // M3 C3: "I can't read this page yet" card: try again (start sent again + look) / I opened it (look again)
+  z.strictObject({ type: z.literal("load_retry"), ...runId }),
+  z.strictObject({ type: z.literal("load_opened"), ...runId }),
   z.strictObject({ type: z.literal("gate_input_save"), ...runId, stepNo: z.number().int(), value: z.string().max(200) }),
   // field_review
   z.strictObject({ type: z.literal("vault_reveal"), ...runId, key: z.string().max(120) }),

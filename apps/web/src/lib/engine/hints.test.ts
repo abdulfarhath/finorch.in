@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bindHash, type TrainingLoopState } from "@orchesh/db";
-import { addHint, cleanHint, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayResume, isUserGate, MAX_HINTS, pageHasSecret, takeHint } from "./hints";
+import { addHint, cleanHint, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayNote, hintMayResume, isUserGate, MAX_HINTS, pageHasSecret, takeHint } from "./hints";
 
 test("cleanHint: one line, trimmed, control characters out", () => {
   assert.equal(cleanHint("  you didnt click\n\ton  chinnu chat \u0007 "), "you didnt click on chinnu chat");
@@ -151,4 +151,13 @@ test("takeHint R7: the hint resumes the stuck step and keeps a pending manual st
   const notStuck = { ...base(), phase: "explore" as const };
   assert.equal(takeHint(notStuck, "x"), false);
   assert.equal(notStuck.hints, undefined);
+});
+
+// M3 C1: a chat message while a training run works (not only on a stuck step) is a turn of it: kept as a hint for the
+// next explorer call. Never on an R4 gate, a field review, a finishing run or a replay run.
+test("C1 hintMayNote: a working training run notes the user's turn; gates, review, finishing and replay do not", () => {
+  for (const phase of ["explore", "rule", "away", "ask"] as const) assert.equal(hintMayNote({ mode: "training", phase, openGate: null }), true, phase);
+  assert.equal(hintMayNote({ mode: "training", phase: "explore", openGate: "OTP" }), false);
+  for (const phase of ["gate", "review", "finishing", "done", "stuck", undefined] as const) assert.equal(hintMayNote({ mode: "training", phase, openGate: null }), false, String(phase));
+  assert.equal(hintMayNote({ mode: "replay", phase: "explore", openGate: null }), false);
 });
