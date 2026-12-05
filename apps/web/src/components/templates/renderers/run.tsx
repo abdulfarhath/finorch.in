@@ -3,14 +3,14 @@
 
 import { useId, useState, type FormEvent } from "react";
 import { ChevronRight, CircleCheck, CircleX, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
-import { DECK_TERMS, FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
+import { DECK_TERMS, FEEDBACK_TERMS, runStatusLine, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
 import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
 } from "../schemas";
 import { handoffWords, workingLine } from "../handoff";
-import { ENUMS, TERMS, type RuleVerdict, type RunMode, type StepMethod } from "../shared-shim";
+import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
 import {
   Btn, fmtBytes, fmtDateTime, fmtDuration, fmtTokens, methodWord, Pending, RUN_STATE, Shell, StateWord, STEP_STATE,
   VERDICT, type RendererProps,
@@ -30,7 +30,6 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
   const state = RUN_STATE[f.status];
   const done = f.steps.filter((s) => s.status === "done").length;
   const live = !["done", "failed", "stopped"].includes(f.status);
-  const percent = f.totalSteps > 0 ? Math.round((done / f.totalSteps) * 100) : 0;
   const now = currentStep(f.steps);
   const working = f.status === "running" && f.now ? workingLine(f.now) : null;
   return (
@@ -54,29 +53,16 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
         )
       }
     >
-      <div className="line">
-        <StateWord {...state} />
-        <ModeBadge mode={f.mode} />
-        <span className="readout">
-          {done} of {f.totalSteps}
-        </span>
-      </div>
-      <div
-        className="track"
-        role="progressbar"
-        aria-label={`${f.runLabel} progress`}
-        aria-valuenow={percent}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div className={`fill${state.tone === "wait" ? " wait" : ""}`} style={{ width: `${percent}%` }} />
-      </div>
+      {/* M9 H6 (owner, 6 Dec: mono chips "your turn" and a boxed "learning"): ONE small status line in plain words. The
+          step number counts run_steps done + 1 (stepNoOf), as the panel's live line does, so the two never differ. */}
+      <p className={`tpl-status${state.tone ? ` is-${state.tone}` : ""}`}>{runStatusLine(f.status, done)}</p>
       {/* M5 C6: while the run works, one short present-tense line from the step's intent ("searching chinnu…"). */}
       {working ? (
         <p className="tpl-now tpl-one-line" title={working}>{working}</p>
-      ) : /* M4 W2: only the current step on the card; the full list opens from the small "N steps" toggle. */ now && (
+      ) : /* M4 W2: only the current step on the card; the full list opens from the small "N steps" toggle. M9 H6: its
+             name only (the number is on the status line), and none when the last row is a done one. */ now && now.status !== "done" && (
         <p className="tpl-now tpl-one-line" title={now.title}>
-          <span className="tpl-sr-only">now, </span>step {now.no}: {now.title}
+          <span className="tpl-sr-only">now: </span>{now.title}
         </p>
       )}
       <details className="tpl-more">
@@ -93,17 +79,16 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
                 {s.title}
                 {s.note && <span className="small muted"> · {s.note}</span>}
               </span>
-              <span className="tpl-step__meta">
-                <StateWord {...STEP_STATE[s.status]} />
-                {s.method && <span className="tpl-chip">{methodWord(s.method)}</span>}
-                {s.tokens !== null && <span className="tpl-chip">{fmtTokens(s.tokens)}</span>}
+              <span className={`tpl-step__meta${STEP_STATE[s.status].tone ? ` is-${STEP_STATE[s.status].tone}` : ""}`}>
+                {STEP_STATE[s.status].word}
+                {s.method && <> · {methodWord(s.method)}</>}
               </span>
             </li>
           ))}
         </ol>
-        <span className="readout">
+        <p className="small muted">
           tokens this {TERMS.run}: {fmtTokens(f.tokens)}, {fmtDuration(f.elapsedSec)}
-        </span>
+        </p>
       </details>
     </Shell>
   );
@@ -119,13 +104,6 @@ export function currentStep<S extends { status: string }>(steps: readonly S[]): 
     ?? steps.find((s) => s.status === "todo")
     ?? steps[steps.length - 1]
     ?? null;
-}
-
-/** A run from a saved subagent vs a learning run; other modes get no badge. Text, not colour only. */
-function ModeBadge({ mode }: { mode: RunMode }) {
-  if (mode === "replay") return <span className="tpl-badge tpl-badge--saved">saved {TERMS.subagent}</span>;
-  if (mode === "training") return <span className="tpl-badge tpl-badge--learning">{TERMS.training}</span>;
-  return null;
 }
 
 // ---- 3.6 your_turn ----

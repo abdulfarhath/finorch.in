@@ -44,8 +44,10 @@ export const SHELL_TERMS = {
   sideLabel: "navigation",
   asideLabel: "activity",
   skipToContent: "skip to content",
-  /** M6 E1: the rail button that opens a new, empty chat (one chat = one agent). */
+  /** M6 E1: the side nav button that opens a new, empty chat (one chat = one agent). */
   newChat: "new chat",
+  /** M9 H8: the side nav's extension row (a dot + this word). */
+  extension: "extension",
   nav: { home: TERMS.home, agents: TERMS.agents, runs: TERMS.runs, subagents: TERMS.subagents, files: "files", usage: "usage", settings: "settings" },
   agentsGroup: TERMS.agents,
   live: (n: number) => `${n} live`,

@@ -64,18 +64,18 @@ const run = (mode: "training" | "replay") =>
 
 const render = (d: RunProgressData) => renderToStaticMarkup(createElement(RunProgress, { data: d, onAction: () => {} }));
 
-test("run_progress shows a saved-subagent badge on a replay and a learning badge on training", () => {
-  const replay = render(run("replay"));
-  assert.match(replay, /class="tpl-badge tpl-badge--saved"[^>]*>saved subagent</);
-  const learning = render(run("training"));
-  assert.match(learning, /class="tpl-badge tpl-badge--learning"[^>]*>learning</);
+test("H6: run_progress shows no mode badge (no boxed \"learning\" or \"saved subagent\" chip)", () => {
+  for (const mode of ["training", "replay"] as const) {
+    const html = render(run(mode));
+    assert.doesNotMatch(html, /tpl-badge|>learning<|>saved subagent</);
+  }
 });
 
-test("the step track, chips and badge carry no inline colour and every class is styled", () => {
+test("the step track carries no inline colour and every class is styled", () => {
   const html = render(run("training"));
   assert.match(html, /<ol class="tpl-steps"/);
   assert.equal((html.match(/class="tpl-step tpl-step--/g) ?? []).length, 3);
-  assert.match(html, /class="tpl-chip"/);
+  assert.doesNotMatch(html, /class="tpl-chip"/);
   // an inline colour may only be a token with a dark and a light value (the subagent circle's agent colour)
   for (const [, style] of html.matchAll(/style="([^"]*)"/g)) {
     for (const decl of style!.split(";")) {
@@ -85,7 +85,7 @@ test("the step track, chips and badge carry no inline colour and every class is 
       assert.ok(token && DARK.has(token) && LIGHT.has(token), `hard-coded inline colour: ${decl}`);
     }
   }
-  for (const cls of ["tpl-steps", "tpl-step", "tpl-step--done", "tpl-step--running", "tpl-step--todo", "tpl-chip", "tpl-badge", "tpl-badge--saved", "tpl-badge--learning"]) {
+  for (const cls of ["tpl-steps", "tpl-step", "tpl-step--done", "tpl-step--running", "tpl-step--todo", "tpl-step__meta", "tpl-status"]) {
     assert.match(tpl, new RegExp(`\\.${cls}\\b`), `.${cls} is not in templates.css`);
   }
 });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agents, asc, chatHead, currentChatId, NEW_CHAT_NAME } from "@orchesh/db";
+import { agents, asc, chatHead, currentChatId, inArray, NEW_CHAT_NAME, runs } from "@orchesh/db";
 import { DECK_TERMS } from "@orchesh/shared";
 import { waitingAsk } from "@/lib/chat-answer";
 import { extensionId } from "@/lib/extension-id";
@@ -9,6 +9,7 @@ import { loadThread } from "@/lib/orchestrator-chat";
 import { withRequestUser } from "@/lib/session";
 import { SESSION_UPLOAD_ROUTE } from "@/lib/sessions-api";
 import { Chat } from "./chat/Chat";
+import { cardRunIds } from "./chat/groups";
 
 /**
  * Home is the chat (loop 4.3, SPEC-2 brief §6 stage 1): the order box and the thread of one chat (`/chat` redirects
@@ -22,6 +23,12 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     const head = (asked ? await chatHead(tx, asked) : null) ?? await newestHead(tx);
     const chatId = head?.id ?? null;
     const thread = chatId ? await loadThread(tx, chatId) : [];
+    // M9 H4: the status of the runs that your-turn and other-chat cards name (RLS: only the caller's runs), so a used
+    // card shows one quiet line instead of live buttons (chat/groups.ts quietCards).
+    const ids = cardRunIds(thread);
+    const runStatus: Record<string, string> = Object.fromEntries(ids.length
+      ? (await tx.select({ id: runs.id, status: runs.status }).from(runs).where(inArray(runs.id, ids))).map((r) => [r.id, r.status])
+      : []);
     const agentList = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.createdAt));
     const w = chatId ? await waitingAsk(tx, chatId) : null;
     const waiting = w ? { runId: w.runId, runName: w.runName, count: w.items.length, label: w.label } : null;
@@ -29,11 +36,12 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     const saved = await loadSavedSubagents(tx);
     const suggestions: Suggestion[] = thread.length ? [] : pickSuggestions(saved, DECK_TERMS.exampleOrders);
     // `chatId` goes to the page only when it is not the newest chat (the default of every action).
-    return { thread, agents: agentList, waiting, suggestions, saved, chatId: asked && head?.id === asked ? asked : undefined, title: head?.name ?? NEW_CHAT_NAME };
+    return { thread, runStatus, agents: agentList, waiting, suggestions, saved, chatId: asked && head?.id === asked ? asked : undefined, title: head?.name ?? NEW_CHAT_NAME };
   });
   return (
     <Chat
       thread={data.thread}
+      runStatus={data.runStatus}
       agents={data.agents}
       extensionId={extensionId()}
       uploadRoute={SESSION_UPLOAD_ROUTE}

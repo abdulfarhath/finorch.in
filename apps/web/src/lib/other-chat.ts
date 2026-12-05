@@ -14,7 +14,9 @@ export const OTHER_CHAT_STOP = "stop it";
 
 export type OtherRun = { runId: string; chatId: string | null; name: string };
 
-export const otherChatWords = (name: string) => `Your other chat is still working: ${name}.`;
+/** M9 H4: the busy words' start; the used card (chat/groups.ts quietLine) says the same name in the past tense. */
+export const OTHER_CHAT_BUSY = "Your other chat is still working: ";
+export const otherChatWords = (name: string) => `${OTHER_CHAT_BUSY}${name}.`;
 
 /** The busy card: names the other run; [go to it] / [stop it] (renderers/data.tsx). */
 export function otherChatCard(o: OtherRun, order: string): TemplateCardValue {

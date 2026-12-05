@@ -134,6 +134,8 @@
 .bubble--agent>.msg-time-space{margin-top:var(--space-2xs)}
 /* W2: a card in a bubble has no frame of its own (no border, fill or padding); the bubble is the frame */
 .bubble--agent>.card{padding:0;border:0;border-radius:0;background:none;gap:var(--space-xs)}
+/* M9 H4: a used card (your turn passed, other chat handled) is one quiet line in its bubble, no buttons */
+.msg-quiet{font-size:var(--text-sm);color:var(--color-ink-2)}
 .bubble--agent .card .line{gap:var(--space-xs)}
 /* a text button that starts the row lines its words up with the text above (optical alignment) */
 .bubble--agent .btns>.btn--ghost:first-child{margin-left:calc(-1 * var(--space-sm))}

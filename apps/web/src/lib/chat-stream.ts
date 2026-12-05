@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { liveLineText } from "@orchesh/shared";
+import { waitingWhat } from "../components/templates/waiting";
 import type { RunView } from "./run-view";
 import type { RunStreamEvent } from "./run-stream";
 
@@ -14,6 +15,10 @@ export type StreamView = {
   steps: Pick<RunView["steps"][number], "intent" | "state">[];
   stepsDone: number;
   stepsExpected: number | null;
+  /** M9 H5: the open gate, the run's host and its your-turn rows (a value ask): the waiting line's words. */
+  gate?: Pick<NonNullable<RunView["gate"]>, "kind"> | null;
+  site?: string | null;
+  yourTurn?: { runId: string; ask: boolean }[];
 };
 
 export type ChatStreamDeps = {
@@ -27,8 +32,15 @@ export type ChatStreamDeps = {
 
 const NO_STORE = { "cache-control": "no-store" };
 
-/** Brief 2.6: "Step 2 of about 6: <step name>". */
+/**
+ * Brief 2.6: "Step 2 of about 6: <step name>". M9 H5: a run that waits for the user says what for ("waiting for you:
+ * press Send on WhatsApp", "… a value", "… a step"), never a step count it is not working on.
+ */
 export function liveLine(v: StreamView): string {
+  if (v.run.status === "waiting_human" || v.run.status === "ready_to_submit") {
+    const ask = v.yourTurn?.some((y) => y.runId === v.run.id && y.ask) ?? false;
+    return `waiting for you: ${waitingWhat({ ask, gate: v.gate?.kind, site: v.site, review: v.run.status === "ready_to_submit" })}`;
+  }
   const step = v.steps.find((s) => s.state === "working" || s.state === "your_turn" || s.state === "next");
   return liveLineText({ done: v.stepsDone, expected: v.stepsExpected, step: step?.intent });
 }

@@ -27,7 +27,7 @@ import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
-import { groupBySide, latestTurnsOnly } from "./groups";
+import { groupBySide, latestTurnsOnly, quietCards, quietLine } from "./groups";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
 export type ChatWaiting = { runId: string; runName: string; count: number; label: string } | null;
@@ -57,9 +57,11 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], saved = [], chatId, title,
+  thread, runStatus = {}, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], saved = [], chatId, title,
 }: {
   thread: ThreadMessage[];
+  /** M9 H4: status of the runs named by your-turn and other-chat cards (page.tsx); a used card goes quiet. */
+  runStatus?: Readonly<Record<string, string>>;
   agents: OrderAgent[];
   sessionId?: string;
   extensionId: string | null;
@@ -223,6 +225,8 @@ export function Chat({
 
   // M8 F5: a run's newer your-turn card replaces its older ones (a hint no longer adds a second hand-off card).
   const visible = latestTurnsOnly(thread.filter((m) => !hidden.has(m.id)));
+  // M9 H4: a used your-turn card ("done ✓") or other-chat card (one past-tense line) shows no buttons.
+  const quiet = quietCards(visible, runStatus);
   // M5 C4: the newest your_turn card of each run gets the anchor `turn-<runId>`; the side panel's your-turn row links to it.
   const turnAnchor = new Map<string, string>();
   for (const m of visible) {
@@ -257,7 +261,9 @@ export function Chat({
                 <div key={m.id} className="msg" data-msg={m.id} id={turnAnchor.has(m.id) ? `turn-${turnAnchor.get(m.id)}` : undefined}>
                   <div className="bubble bubble--agent">
                     <span className="tpl-sr-only">{TERMS.orchestrator}: </span>
-                    <TemplateCard card={m.card} onAction={onAction(m.id)} />
+                    {quiet.has(m.id)
+                      ? <span className="msg-quiet">{quietLine(m, quiet.get(m.id)!)}</span>
+                      : <TemplateCard card={m.card} onAction={onAction(m.id)} />}
                     <MsgTime at={m.at} extra={m.by === "code" ? T.code : T.tok(m.tok)} />
                   </div>
                 </div>
