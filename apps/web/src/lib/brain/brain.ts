@@ -1,0 +1,147 @@
+/**
+ * M10 I1 + I2: the chat's brain (FIX_DECISIONS_TAKEN D-brain1). ONE small-model turn per user message: it reads the
+ * value-blind context (context.ts), answers in its own words and calls 0..2 tools (tools.ts). Before it, code keeps
+ * only what must be exact: done words on a waiting step, an answer to an open value / site ask, a "remember …"
+ * command; and a value typed in plain chat is saved and masked (I4) so the brain sees its NAME only.
+ *
+ * `brainChat` takes every DB / run action as `ChatDeps` (app/(app)/chat/actions.ts gives the real ones), so tests run
+ * it with a fake model. On an AI error the user gets one honest line, never a canned refusal.
+ */
+import { AiError, call, type CallCtx } from "@orchesh/ai-proxy";
+import { zAiPurpose } from "@orchesh/shared";
+import { isDoneWords } from "../done-words";
+import { hintHasSecret } from "../engine/hints";
+import { brainVars, runIsOpen, typedValues, type BrainFacts, type IsValue } from "./context";
+import { brainTool, runBrainTools, zBrainOut, type BrainButton, type BrainHands, type BrainOut, type ToolResult } from "./tools";
+
+/** One model turn: the prompt's vars in, the checked `brain_reply` out (+ tokens for the card's `tok`). */
+export type Think = (vars: Record<string, string>) => Promise<{ out: BrainOut; tok: number }>;
+
+/** Feature flag (D-brain1 undo): ORCHESH_BRAIN=0 keeps the code-only chat path. Default on. */
+export const brainOn = () => process.env.ORCHESH_BRAIN !== "0";
+
+/** The honest lines when the model gives no answer (no key, cap, network). */
+export const THINK_FAILED = "I could not think about that just now. Your run keeps going.";
+export const THINK_FAILED_IDLE = "I could not think about that just now. Please say it again in a moment.";
+export const THINK_FAILED_START = "I could not think about that just now, so I start your task as you wrote it.";
+
+/** The stored user message when it looked like a password or a code (never kept, never sent). */
+export const SECRET_NOT_KEPT = "(Message not kept: it looked like a password or a code.)";
+const SECRET_FOR_BRAIN = "(the user typed something that looked like a password or a code; it was not kept and you cannot see it)";
+
+/**
+ * The real model: prompts/system/brain.md, purpose `chat` (MODEL_SMALL by the prompt's class), forced tool, one
+ * ai_usage row per request (call.ts). No `runId` in ctx on purpose: chat words do not use the run's token cap.
+ */
+export function modelThink(ctx: CallCtx): Think {
+  return async (vars) => {
+    const { output, usage } = await call({ purpose: zAiPurpose.enum.chat, prompt: "brain", vars, schema: zBrainOut, tool: brainTool }, ctx);
+    return { out: output, tok: usage.input + usage.output + usage.cacheRead + usage.cacheWrite };
+  };
+}
+
+export interface ChatDeps<R> {
+  /** Done words while the run waits on a your-turn step = its main button. null: not such a step. */
+  done(): Promise<R | null>;
+  /** A reply to an open site question or value ask (training ASK, replay MISSING_DATA). null: nothing is open. */
+  answer(): Promise<R | null>;
+  /** "remember …" / "always …" / "never …": an approved rule (plain code). null: not a rule command. */
+  teach(): Promise<R | null>;
+  /** The brain's context, read BEFORE this message is stored. `first`: the chat has no task yet (order mark). */
+  facts(): Promise<{ facts: BrainFacts; isValue?: IsValue; first: boolean }>;
+  /** I4: keep typed values in the session vault (the missing_data path). Returns the names saved. */
+  saveValues(found: { name: string; value: string; label: string }[]): Promise<string[]>;
+  appendUser(text: string, o: { order: boolean }): Promise<void>;
+  /** The brain's reply: a text card, role assistant, `by: "ai"`. */
+  appendReply(text: string, o: { tok: number; buttons?: BrainButton[]; by: "ai" | "code" }): Promise<void>;
+  think: Think;
+  hands: BrainHands;
+}
+
+export type BrainChatResult<R> =
+  | { via: "code"; result: R }
+  | { via: "brain"; reply: string; tools: ToolResult[]; vars: Record<string, string>; gave: string[]; failed: boolean };
+
+/** Tools that post a card of their own (run card, value box, rule question): the reply goes above it. */
+const CARD_TOOLS: ReadonlySet<string> = new Set(["start", "ask_value", "remember"]);
+
+/** Reply text + the notes of tools that could not run (one card). */
+const withNotes = (reply: string, results: readonly ToolResult[]) =>
+  [reply, ...results.filter((r) => !r.ok && r.note).map((r) => r.note!)].join(" ").slice(0, 1200);
+
+/**
+ * One user chat message. Code-first (exact): done words, an open ask's answer, a rule command. Then: values typed in
+ * plain chat are saved and masked (I4), a secret is not kept, the message is stored, the brain answers ONCE and its
+ * tools run. With a tool that posts its own card (`start`, `ask_value`, `remember`) the reply (e.g. the one-line plan)
+ * is stored first and the card comes below it; otherwise the tools run first so the reply carries their notes and
+ * buttons.
+ */
+export async function brainChat<R>(raw: string, deps: ChatDeps<R>): Promise<BrainChatResult<R>> {
+  if (isDoneWords(raw)) {
+    const r = await deps.done();
+    if (r) return { via: "code", result: r };
+  }
+  const answered = await deps.answer();
+  if (answered) return { via: "code", result: answered };
+  const taught = await deps.teach();
+  if (taught) return { via: "code", result: taught };
+
+  const tv = typedValues(raw.trim());
+  const secret = hintHasSecret(tv.forBrain.replace(/\[session\.[a-z0-9_]+\]/g, " "));
+  const { facts, isValue, first } = await deps.facts();
+  const gave = !secret && tv.found.length ? await deps.saveValues(tv.found) : [];
+  await deps.appendUser(secret ? SECRET_NOT_KEPT : tv.forChat, { order: first });
+  const message = secret ? SECRET_FOR_BRAIN : tv.forBrain;
+  const vars = brainVars({ ...facts, gave }, message, isValue);
+  const runOpen = runIsOpen(facts.run);
+  // The first message of a chat is its order: `start` gets the user's own (masked) words, as today's first order did.
+  const hands: BrainHands = first && !secret ? { ...deps.hands, start: () => deps.hands.start(message) } : deps.hands;
+
+  let thought: { out: BrainOut; tok: number } | null = null;
+  try {
+    thought = await deps.think(vars);
+  } catch (e) {
+    if (!(e instanceof AiError)) throw e;
+  }
+  if (!thought) {
+    // No answer from the model: one honest line. A first order still starts (today's path), so the user is not stuck.
+    if (first && !secret && !runOpen) {
+      await deps.appendReply(THINK_FAILED_START, { tok: 0, by: "code" });
+      const tools = await runBrainTools([{ name: "start", goal: message }], hands, { runOpen });
+      if (tools.some((t) => !t.ok && t.note)) await deps.appendReply(withNotes("", tools).trim(), { tok: 0, by: "code" });
+      return { via: "brain", reply: THINK_FAILED_START, tools, vars, gave, failed: true };
+    }
+    const line = runOpen ? THINK_FAILED : THINK_FAILED_IDLE;
+    await deps.appendReply(line, { tok: 0, by: "code" });
+    return { via: "brain", reply: line, tools: [], vars, gave, failed: true };
+  }
+
+  const { out, tok } = thought;
+  if (out.tools.some((t) => CARD_TOOLS.has(t.name))) {
+    await deps.appendReply(out.reply, { tok, by: "ai" });
+    const tools = await runBrainTools(out.tools, hands, { runOpen });
+    const notes = withNotes("", tools).trim();
+    if (notes) await deps.appendReply(notes, { tok: 0, by: "code" });
+    return { via: "brain", reply: out.reply, tools, vars, gave, failed: false };
+  }
+  const tools = await runBrainTools(out.tools, hands, { runOpen });
+  const reply = withNotes(out.reply, tools);
+  const buttons = tools.flatMap((t) => t.buttons ?? []).slice(0, 3);
+  await deps.appendReply(reply, { tok, by: "ai", ...(buttons.length ? { buttons } : {}) });
+  return { via: "brain", reply, tools, vars, gave, failed: false };
+}
+
+/**
+ * I8: one sentence for a run event (stuck, needs a value, hand-off, done, failed). No tools run from an event (the
+ * card below already has its buttons). null: the model gave no answer (the card alone says what to do).
+ */
+export async function brainSentence(facts: BrainFacts, isValue: IsValue | undefined, think: Think): Promise<{ text: string; tok: number; vars: Record<string, string> } | null> {
+  const vars = brainVars(facts, "", isValue);
+  try {
+    const { out, tok } = await think(vars);
+    return { text: out.reply.slice(0, 400), tok, vars };
+  } catch (e) {
+    if (e instanceof AiError) return null;
+    throw e;
+  }
+}

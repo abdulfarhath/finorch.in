@@ -40,7 +40,11 @@ import { knownCard, knownSubagent } from "@/lib/known-subagent";
 import { errorCard, route } from "@/lib/orchestrator";
 import { answerWaiting, looksLikeOrder, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
-import { replyOtherChat, type OtherRun, type WriteCard } from "@/lib/other-chat";
+import { otherChatCard, replyOtherChat, type OtherRun, type WriteCard } from "@/lib/other-chat";
+import { brainChat, brainOn, modelThink, type ChatDeps } from "@/lib/brain/brain";
+import { runIsOpen } from "@/lib/brain/context";
+import { loadBrainFacts, type LoadedFacts } from "@/lib/brain/load";
+import type { BrainHands } from "@/lib/brain/tools";
 import { loadReview, ReviewError } from "@/lib/review";
 import { confirmRule, RuleError } from "@/lib/rules";
 import { controlRun, runStatusChanged } from "@/lib/runs";
@@ -48,7 +52,7 @@ import { saveCardResult, saveDraft, SaveRefused, zSave } from "@/lib/save-subage
 import { withRequestUser } from "@/lib/session";
 import { chatContext, REFUSED_WORDS, rememberedWords, siteKey, teachingFrom } from "@/lib/memory/memory";
 import { keepRule, userTextsOf, valueCheck } from "@/lib/memory/server";
-import { SessionActionError, forgetOrderValues } from "@/lib/sessions";
+import { SessionActionError, addAskedValue, forgetOrderValues } from "@/lib/sessions";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
 import { guessStartUrl, subagentStartUrl, trainingStartUrl } from "@/lib/start-url";
@@ -164,6 +168,9 @@ const PII_WORDS = "This looks like personal data. Do not type PAN, Aadhaar, OTP,
 async function placeOrder(raw: string, agentId: string | undefined, where: Where, ended: { id: string; status: RunStatus }[], again: boolean) {
   return withRequestUser(async (tx, user) => {
     const chatId = await chatFor(tx, user, where);
+    // M10 I2 (D-brain1): every message goes to the brain after the code checks (ORCHESH_BRAIN=0: the code path below).
+    // `again` (the other-chat card's [stop it]): the words are in the chat already and go on as the order.
+    if (brainOn() && !again) return brainOrder(tx, user, chatId, raw, agentId, where, ended);
     if (!again && isDoneWords(raw)) {
       // M8 F4: "done" / "did it" / "ok" while this chat's run waits on a your-turn step = the card's main button.
       const done = await doneTurn(tx, user, chatId, raw);
@@ -202,6 +209,121 @@ async function placeOrder(raw: string, agentId: string | undefined, where: Where
     if (turn.kind === "next") return nextRun(tx, user, chatId, { text, agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: !again });
     return firstOrder(tx, user, chatId, { text, agentId, sessionId: where.sessionId, echo: !again });
   });
+}
+
+type OrderOut = {
+  chatId: string; checking: string[]; site?: ChatResult; answer?: { userId: string; runId: string; saved: string[]; status: string };
+  dispatch?: DispatchInput; start?: ExtStart; resumed?: { id: string; status: RunStatus };
+};
+
+/** M10: honest notes when a hand could not do what the brain asked (added to its reply). */
+const STEER_NOT_TAKEN = "(The run could not take that right now.)";
+const CONTROL_FAILED = "(The run could not do that now.)";
+const RULE_REFUSED = "(I did not keep that rule: it looked like personal data or a secret.)";
+
+/**
+ * M10 I2 + I4 (D-brain1): the chat's message through the brain (lib/brain/brain.ts brainChat). Code first, exact:
+ * done words on a waiting step (doneTurn), an answer to an open site question or value ask, a "remember …" command.
+ * Then a value typed in plain chat is saved in the session (the missing_data path) and masked; the brain answers in
+ * its own words and its tools use the existing code: start = today's first order / next run; steer = turnTraining;
+ * ask_value = addAskedValue + the missing_data card; pause / resume / stop = controlRun; remember = a proposed rule.
+ * Status changes go to `ended` (runStatusChanged after commit).
+ */
+async function brainOrder(
+  tx: Tx, user: { id: string }, chatId: string, raw: string, agentId: string | undefined, where: Where,
+  ended: { id: string; status: RunStatus }[],
+): Promise<OrderOut> {
+  let loaded: LoadedFacts | null = null;
+  let started: OrderOut | null = null;
+  let answer: OrderOut["answer"];
+  const facts = async () => (loaded ??= await loadBrainFacts(tx, chatId));
+  const openRun = () => (loaded && runIsOpen(loaded.facts.run) ? loaded.runId : null);
+  const sessionOf = async () => (await facts()).sessionId ?? (await userSession(tx, user.id)).id;
+
+  const hands: BrainHands = {
+    start: async (goal) => {
+      const task = await chatTaskStateOf(tx, chatId);
+      const chatRun = task?.runId ? await runOfChat(tx, user, task.runId, ended) : null;
+      const turn = chatTurn({ text: goal, hosts: extractHosts(goal), task, chatRun });
+      if (turn.kind === "turn") return { ok: false, note: "(A task is already open in this chat.)" };
+      // E4: one open run per user: the other chat's card ([go to it] / [stop it] then this order).
+      const other = await otherOpenRun(tx, user, chatRun?.id ?? null, ended);
+      if (other) {
+        await appendCard(tx, user.id, "assistant", otherChatCard(other, goal), { chatId });
+        return { ok: false };
+      }
+      started = turn.kind === "next"
+        ? await nextRun(tx, user, chatId, { text: goal, agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: false })
+        : await firstOrder(tx, user, chatId, { text: goal, agentId, sessionId: where.sessionId, echo: false });
+      return { ok: true };
+    },
+    steer: async (guidance) => {
+      const runId = openRun();
+      if (!runId) return { ok: false, note: STEER_NOT_TAKEN };
+      const t = await turnTraining(tx, runId, guidance);
+      if (t?.resumed) ended.push({ id: t.resumed.id, status: t.resumed.status });
+      return t ? { ok: true } : { ok: false, note: STEER_NOT_TAKEN };
+    },
+    askValue: async (v) => {
+      const sessionId = await sessionOf();
+      await addAskedValue(tx, user, { sessionId, name: v.name, label: v.label.slice(0, 120) });
+      const runId = openRun();
+      const label = `${v.label}${v.why ? `: ${v.why}` : ""}`.slice(0, 120);
+      await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { ...(runId ? { runId } : {}), items: [{ key: v.name, label, type: "text" }] } }, { chatId });
+      return { ok: true };
+    },
+    control: async (action) => {
+      const runId = openRun();
+      if (!runId) return { ok: false, note: CONTROL_FAILED };
+      try {
+        const run = await tx.transaction((sp) => controlRun(sp, who(user), runId, action)); // savepoint: a refused move keeps the tx
+        ended.push({ id: run.id, status: run.status });
+        return action === "pause" ? { ok: true, buttons: [{ label: "stop", action: { type: "run_stop", runId } }] } : { ok: true };
+      } catch (e) {
+        if (e instanceof RunError) return { ok: false, note: CONTROL_FAILED };
+        throw e;
+      }
+    },
+    remember: async (rule) => {
+      const site = siteKey((await chatTaskStateOf(tx, chatId))?.site);
+      const kept = await keepRule(tx, user, { text: rule, scope: site ? "site" : "me", scopeKey: site, status: "proposed", source: "correction" }, rule);
+      if (!("id" in kept)) return { ok: false, note: RULE_REFUSED };
+      await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: `Keep this as a rule for next time? ${rule}`.slice(0, 1200), memory: { memoryId: kept.id, ask: "keep" } } }, { chatId });
+      return { ok: true };
+    },
+  };
+
+  const deps: ChatDeps<OrderOut> = {
+    done: () => doneTurn(tx, user, chatId, raw),
+    answer: async () => {
+      // "/…", "order …" = not an answer. A reply to the site question, then a value the run asks for (lib/chat-answer.ts).
+      if (looksLikeOrder(raw)) return null;
+      const site = await answerSite(tx, user, chatId, raw);
+      if (site) return { chatId, checking: [], site };
+      const w = await waitingAsk(tx, chatId);
+      if (!w) return null;
+      const r = await answerWaiting(tx, user, chatId, w, raw);
+      return { chatId, checking: [], answer: { userId: user.id, runId: w.runId, ...r } };
+    },
+    teach: () => teach(tx, user, chatId, raw),
+    facts,
+    // I4: a value typed in plain chat: the same vault path and checks as the missing_data card ("save and continue").
+    saveValues: async (found) => {
+      const runId = openRun() ?? undefined;
+      const r = await submitMissingData(tx, user, { sessionId: await sessionOf(), runId, values: found.map((f) => ({ key: f.name, value: f.value })), fileKeys: [] });
+      if (runId && r.filled.length) answer = { userId: user.id, runId, saved: r.filled, status: "Saved." };
+      return r.filled;
+    },
+    appendUser: (text, o) => appendCard(tx, user.id, "user", textCard(text), { chatId, ...(o.order ? { order: true as const } : {}) }),
+    appendReply: (text, o) => appendCard(tx, user.id, "assistant",
+      { t: "text", v: 1, data: { markdown: text.slice(0, 1200), ...(o.buttons ? { buttons: o.buttons } : {}) } }, { chatId, by: o.by, tok: o.tok }),
+    think: async (vars) => modelThink({ tx, userId: user.id, sessionId: await sessionOf() })(vars),
+    hands,
+  };
+  const r = await brainChat(raw, deps);
+  if (r.via === "code") return r.result;
+  const out: OrderOut = started ?? { chatId, checking: [] };
+  return answer ? { ...out, answer: { ...answer, status: r.reply.slice(0, 200) } } : out;
 }
 
 /** M6 E2: the chat's first order: the new-order path (router, "I know this one", site check, learning) in THIS chat. */
@@ -376,9 +498,8 @@ async function replaySubagent(tx: Tx, runId: string): Promise<string | null> {
 const HINT_TAKEN = "Got it. Trying again with your hint.";
 
 /** M3 C1: the reply when a working training run kept the user's words for its next step. */
-/** M3 C1 / M6 E3: a turn the open run could not take (a replay run, a gate, a value in the words). */
-const notPassedWords = (name: string) =>
-  `The run ${name} is still working, so I did not pass your words on. Wait for it, or stop it on its card.`;
+/** M3 C1 / M6 E3 (M10: the old "did not pass your words on" refusal is gone): a turn the open run could not take. */
+const notPassedWords = (name: string) => `The run ${name} goes on by itself. You can stop it on its card.`;
 
 /** M8 F6: never "in the side panel": the site's tab, and the card's own button here (or a done word, F4). */
 const waitingStepWords = (name: string, site: string | null | undefined, kind: string) =>

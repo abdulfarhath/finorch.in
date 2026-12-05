@@ -63,6 +63,7 @@ import type { TemplateCardValue } from "@/components/templates/parse";
 import { sessionValueCheck } from "../session-value-check";
 import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
+import { brainEventLater } from "../brain/events";
 import { ruleAskWords, siteKey } from "../memory/memory";
 
 const S = zRunStatus.enum;
@@ -852,6 +853,7 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
     });
   });
   await notify(l);
+  brainEventLater(l.userId, l.runId, "value", items.map((i) => i.name).join(",")); // M10 I8
   const cur = await current(l);
   if (cur) sendProgress(l, cur.tr); // side panel: "waiting for data in the chat" (no frame of its own, CONTRACT §8 c)
   return true;
@@ -898,6 +900,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     ]));
   });
   await notify(l);
+  brainEventLater(l.userId, l.runId, "gate", kind); // M10 I8
   if (!review && o.announce) {
     sendToRun(l.runId, { t: "gate", gate: kind });
     sendToRun(l.runId, { t: "focus_tab" });
@@ -1007,6 +1010,7 @@ async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
     ]));
   });
   await notify(l);
+  if (!o.load) brainEventLater(l.userId, l.runId, "stuck", stepId); // M10 I8
   sendToRun(l.runId, { t: "stuck", intent: text, step_id: stepId, tries: Math.min(10, tries), ...(o.load ? { load: true } : {}) });
 }
 
@@ -1351,6 +1355,7 @@ async function enterAway(l: Live, rawHost: string | undefined) {
     ]));
   });
   await notify(l);
+  brainEventLater(l.userId, l.runId, "gate", "away"); // M10 I8
   const now = await current(l);
   if (now) sendProgress(l, now.tr);
   l.snap = undefined;
@@ -1396,6 +1401,7 @@ async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_
     await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, message, code, true));
   });
   await notify(l);
+  brainEventLater(l.userId, l.runId, "failed"); // M10 I8
 }
 
 // ── Finish (FX5.6) ─────────────────────────────────────────────────────────
@@ -1412,6 +1418,7 @@ async function finish(l: Live, note?: string) {
       await transition(t, l.runId, S.failed);
       await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, "Training ended before any step was saved, so there is no subagent to save.", "UNKNOWN", true));
     });
+    brainEventLater(l.userId, l.runId, "failed"); // M10 I8
     return void runStatusChanged(l.runId, S.failed);
   }
   // A step the explorer repeated on the same page is saved once (the loop guard stops repeats; this covers old runs).
@@ -1464,6 +1471,7 @@ async function finish(l: Live, note?: string) {
   }
   lives.delete(l.runId);
   runStatusChanged(l.runId, S.done); // gateway closes the socket with 1000
+  brainEventLater(l.userId, l.runId, "done"); // M10 I8
 }
 
 // ── Controls (CONTRACT §8) ─────────────────────────────────────────────────
