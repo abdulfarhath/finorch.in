@@ -48,6 +48,7 @@ import {
 } from "./replay-cards";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { SwapInError, buildDo, sessionValueHashes, inactiveSteps, waitDo } from "./swapin";
+import { brainEventLater } from "../brain/events";
 
 const S = zRunStatus.enum;
 const M = zRunMode.enum;
@@ -315,6 +316,7 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
     return r;
   });
   notify(st.runId, run.status);
+  brainEventLater(st.userId, st.runId, "failed"); // M10 I8: one sentence below the error card
 }
 
 /**
@@ -351,6 +353,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   });
   if (!status) return;
   notify(st.runId, status);
+  brainEventLater(st.userId, st.runId, "gate", `${kind}|${stepId ?? ""}`); // M10 I8
   if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
 }
 
@@ -417,6 +420,7 @@ async function steps(st: RunState): Promise<void> {
         await writeReplayCard(t, st.userId, st.sessionId, await resultCard(t, st.runId, `${st.recipe.name}: all saved steps done.`));
         return r;
       });
+      brainEventLater(st.userId, st.runId, "done"); // M10 I8
       return notify(st.runId, run.status);
     }
     st.current = step;
@@ -695,6 +699,7 @@ async function askMissing(st: RunState, step: RecipeStep, known: boolean): Promi
   });
   if (!status) return false;
   notify(st.runId, status);
+  brainEventLater(st.userId, st.runId, "value", step.id); // M10 I8
   return true;
 }
 

@@ -86,6 +86,14 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           </Btn>
         </div>
       )}
+      {/* M10 I2: the brain's reply buttons (code-made template actions); one small row, the first primary. */}
+      {data.buttons && (
+        <div className="btns">
+          {data.buttons.map((b, i) => (
+            <Btn key={i} primary={i === 0} onClick={() => onAction(b.action)}>{b.label}</Btn>
+          ))}
+        </div>
+      )}
     </article>
   );
 }

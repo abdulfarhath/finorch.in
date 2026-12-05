@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { HOST_RE } from "../../app/(app)/settings/rules/schema"; // relative: node:test (tsx from the repo root) has no "@/" alias
 import { ENUMS } from "./shared-shim";
-import { Id } from "./schemas";
 
 const zUuid = z.uuid();
+/** Same as schemas.ts `Id` (kept here: schemas.ts imports this file for the text card's `buttons`, M10 I2). */
+const Id = z.string().min(1).max(128);
 
 /**
  * The v2.1 chat card actions (moved here from the removed components/cards in FX4.4). `start_run`,

@@ -12,7 +12,7 @@ import { z } from "zod";
 // the app uses orchestrator.md (was commander.md, FX4.4 / loop 10.3).
 export type PromptName =
   | "resolver" | "recipe-writer" | "legality" | "orchestrator" | "change-summary"
-  | "explorer" | "recipe-tidy" | "orchestrator-v21" | "order-values" | "order-site";
+  | "explorer" | "recipe-tidy" | "orchestrator-v21" | "order-values" | "order-site" | "brain";
 
 export interface Prompt {
   id: PromptName;

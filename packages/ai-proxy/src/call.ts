@@ -21,6 +21,8 @@ const MAX_TOKENS: Record<PromptName, number> = {
   // shortcut: max_tokens for the v3 prompts are guesses from TRAINING_LOOP §6 (200–600 tokens per step) — upgrade: set from measured ai_usage after the first training runs
   // explorer: one small `act` tool call (reason ≤ 120 chars); measured 97–369 output tokens per call (D-102).
   explorer: 600, "recipe-tidy": 2_000, "orchestrator-v21": 800, "order-values": 400, "order-site": 500,
+  // M10 I1: one short chat reply (<= 600 chars) + at most 2 small tool calls.
+  brain: 600,
 };
 /**
  * `output_config.effort` (SDK 1.8 OutputConfig) per prompt: the explorer picks one small act per turn, so low effort

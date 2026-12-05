@@ -47,3 +47,33 @@ export const scanPii = (texts: Iterable<string>): string[] => {
   }
   return [...hits];
 };
+
+/**
+ * M10 I4: where the PII shapes are in one text (kind + the matched text), for code that must store a value the user
+ * typed in plain chat and mask it. Same shapes as scanPii (machine ids cut out first, so their offsets stay).
+ * The caller never logs or sends the matched text anywhere but the session vault.
+ */
+export function findPii(text: string): { kind: string; match: string; index: number }[] {
+  const shapes = text.replace(MACHINE_IDS, (m) => " ".repeat(m.length));
+  const out: { kind: string; match: string; index: number }[] = [];
+  for (const [kind, re] of PII) {
+    const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+    for (const m of shapes.matchAll(g)) {
+      const index = m.index ?? 0;
+      if (out.some((o) => index < o.index + o.match.length && o.index < index + m[0].length)) continue; // first shape wins
+      out.push({ kind, match: text.slice(index, index + m[0].length), index });
+    }
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+
+/** M10 I1: the text with every PII shape replaced by `mask(kind)` (value-blind prompts). */
+export function maskPii(text: string, mask: (kind: string) => string): string {
+  let out = "";
+  let at = 0;
+  for (const f of findPii(text)) {
+    out += text.slice(at, f.index) + mask(f.kind);
+    at = f.index + f.match.length;
+  }
+  return out + text.slice(at);
+}

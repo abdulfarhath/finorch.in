@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ENUMS } from "./shared-shim";
+import { zTemplateAction } from "./actions";
 
 /**
  * The 17 answer templates (fix-kit/plan/TEMPLATES.md §3), v1.
@@ -360,7 +361,7 @@ export const fileCard = withFacts(
 // ---- 3.17 text ----
 // M6 E3: no guessing fields (`newOrder` "stop it and do my new order" and `newTask` "new task" are gone): a new
 // order is a new chat. `otherChat` (M6 E4) / `pageLoad` (M3 C3) / `memory` / `known`: see below.
-export const text = withFacts(
+const textBase = withFacts(
   z.strictObject({
     markdown: z.string().max(1200),
     /**
@@ -388,6 +389,14 @@ export const text = withFacts(
   }),
   z.strictObject({}),
 );
+
+/**
+ * M10 I2: up to 3 small buttons under the brain's reply, the first one primary. Each is an existing template action
+ * (T6: a button never runs AI text; runAction checks it again). Code only: in `data`, not in the `ai` schema, so the
+ * show_card tool never offers it and an AI card with it fails its check.
+ */
+export const textButtons = z.array(z.strictObject({ label: z.string().min(1).max(40), action: zTemplateAction })).min(1).max(3);
+export const text = { ...textBase, data: textBase.data.extend({ buttons: textButtons.optional() }) };
 
 export type AgentSuggestData = z.infer<typeof agentSuggest.data>;
 export type AgentCreateData = z.infer<typeof agentCreate.data>;

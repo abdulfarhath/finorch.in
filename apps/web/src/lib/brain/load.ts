@@ -1,0 +1,73 @@
+/**
+ * M10 I1: the DB side of the brain's context (pure part: context.ts). Runs in the caller's RLS tx. Reads words,
+ * card kinds, step intents, value NAMES and labels only: no session value is selected or decrypted (the value check
+ * is by bind hash, lib/memory/server valueCheck).
+ */
+import { and, chatTaskStateOf, desc, eq, gateEvents, isNull, messages, rulesFor, runs, type Tx } from "@orchesh/db";
+import { labelOfName } from "@orchesh/shared";
+import { NOT_KEPT } from "../chat-turn";
+import { siteKey } from "../memory/memory";
+import { valueCheck } from "../memory/server";
+import { BRAIN_TURNS, cardLine, type BrainFacts, type BrainRun, type BrainTurn, type IsValue } from "./context";
+
+export type LoadedFacts = {
+  facts: BrainFacts;
+  isValue: IsValue;
+  /** The chat has no task yet: the next run start is its first order. */
+  first: boolean;
+  runId: string | null;
+  sessionId: string | null;
+};
+
+/** The run of a chat task as the brain sees it (status, steps done, what it waits for). */
+export async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId: string }) | null> {
+  const [r] = await tx.select({ status: runs.status, mode: runs.mode, ls: runs.loopState, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (!r) return null;
+  const [g] = await tx.select({ kind: gateEvents.kind }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+  const tr = r.ls.training;
+  const done = tr
+    ? tr.steps.map((s) => s.intent).filter((s): s is string => !!s)
+    : Object.values(r.ls.stepInfo ?? {}).map((i) => i.intent).filter((s): s is string => !!s);
+  let waitingFor: BrainRun["waitingFor"];
+  if (g && g.kind !== "MISSING_DATA") waitingFor = { kind: "gate", gate: g.kind };
+  else if (tr?.phase === "ask" && tr.ask?.length) waitingFor = { kind: "value", items: tr.ask.map((n) => ({ name: n, label: labelOfName(n) })) };
+  else if (g?.kind === "MISSING_DATA") waitingFor = { kind: "gate", gate: "MISSING_DATA" };
+  else if (tr?.phase === "stuck" && tr.stuck) waitingFor = { kind: "stuck", intent: tr.stuck.intent };
+  else if (tr?.phase === "review" || r.status === "ready_to_submit") waitingFor = { kind: "review" };
+  else if (tr?.phase === "away" && tr.away) waitingFor = { kind: "away", host: tr.away.host };
+  else if (tr?.phase === "rule" && tr.rule) waitingFor = { kind: "rule", host: tr.rule };
+  const current = tr?.inFlight?.reason;
+  return {
+    status: r.status, mode: r.mode, sessionId: r.sessionId,
+    ...(tr?.phase ? { phase: tr.phase } : {}),
+    done: done.slice(-8),
+    ...(current ? { current } : {}),
+    ...(tr?.lastError ? { lastError: tr.lastError } : {}),
+    ...(waitingFor ? { waitingFor } : {}),
+    ...(tr?.hints?.length ? { hints: tr.hints } : {}),
+  };
+}
+
+/** Everything the brain reads for one chat: the last turns, the task, its run, the taught rules. */
+export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFacts> {
+  const isValue = await valueCheck(tx);
+  const rows = await tx.select({ role: messages.role, card: messages.card }).from(messages)
+    .where(eq(messages.chatId, chatId)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(BRAIN_TURNS);
+  const turns: BrainTurn[] = rows.reverse().map((m) => {
+    const c = (m.card ?? {}) as { t?: unknown; data?: { markdown?: unknown } };
+    if (m.role === "user") return { role: "user", text: c.t === "text" && typeof c.data?.markdown === "string" ? c.data.markdown : cardLine(c, isValue) };
+    return { role: "assistant", text: cardLine(c, isValue) };
+  });
+  const task = await chatTaskStateOf(tx, chatId);
+  const run = task?.runId ? await brainRun(tx, task.runId) : null;
+  const site = siteKey(task?.site);
+  const rules = (await rulesFor(tx, { site })).map((m) => m.text).slice(0, 12);
+  const goal = task?.goal && task.goal !== NOT_KEPT ? task.goal : null;
+  const facts: BrainFacts = { turns, goal, site: task?.site ?? null, run: run ? stripSession(run) : null, rules };
+  return { facts, isValue, first: !task, runId: task?.runId ?? null, sessionId: run?.sessionId ?? null };
+}
+
+function stripSession(r: BrainRun & { sessionId: string }): BrainRun {
+  const { sessionId: _s, ...rest } = r;
+  return rest;
+}
