@@ -1070,13 +1070,16 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
  * null: not a stuck step of a training run (the caller closes a gate instead), or the page-load card's step.
  */
 // shortcut: from the chat, a step the recorder saw but the panel did not send yet is dropped (gate_closed) and the page compare saves "you did: …" — upgrade: a server -> extension "send your recorded step" frame before the compare
-export async function humanDone(tx: Tx, runId: string, o: { force?: boolean } = {}) {
+export async function humanDone(tx: Tx, runId: string, o: { force?: boolean; stepId?: string } = {}) {
   const [r] = await tx.select({ mode: runs.mode, status: runs.status }).from(runs).where(eq(runs.id, runId));
   if (!r || r.mode !== "training" || isTerminal(r.status)) return null;
   const ok = await updateTraining(tx, runId, (tr) => {
     if (tr.phase !== "stuck" || !tr.stuck || tr.stuck.load) return false;
     if (tr.manual) return true; // the recorded step is saved when its snapshot arrives
-    tr.stuck.done = o.force ? "force" : "check";
+    // Review 6 Dec: "force" only answers the no-change question of THIS step; an old [yes] in the chat (another
+    // step) only gets the page check.
+    const forceOk = !!o.force && !!tr.stuck.noChange && !!o.stepId && o.stepId === tr.stuck.stepId;
+    tr.stuck.done = forceOk ? "force" : "check";
     tr.stuck.noChange = undefined;
     return true;
   });
@@ -1092,7 +1095,7 @@ export async function waitsOnHumanStep(tx: Tx, runId: string): Promise<{ noChang
 }
 
 /** The no-change question: [yes] = continue anyway (humanDone force), [no] = keep waiting. */
-const noChangeCard = (runId: string): TemplateCardValue => ({ t: "text", v: 1, data: { markdown: NO_CHANGE_WORDS, doneAsk: { runId } } });
+const noChangeCard = (runId: string, stepId: string): TemplateCardValue => ({ t: "text", v: 1, data: { markdown: NO_CHANGE_WORDS, doneAsk: { runId, stepId } } });
 
 /**
  * M8 F3: the snapshot after "done" with no recorded step (`after` undefined: no page could be had). Page changed, no
@@ -1113,7 +1116,7 @@ async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolea
         }
       });
       await moveTo(l, t, S.waiting_human);
-      await appendRunCard(t, l.userId, l.sessionId, noChangeCard(l.runId), l.runId);
+      await appendRunCard(t, l.userId, l.sessionId, noChangeCard(l.runId, st.stepId), l.runId);
     });
     await notify(l);
     sendToRun(l.runId, { t: "stuck", intent: st.intent, step_id: st.stepId, tries: Math.min(10, st.tries) });

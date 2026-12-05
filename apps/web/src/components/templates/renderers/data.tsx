@@ -66,7 +66,7 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
       )}
       {data.doneAsk && (
         <div className="btns">
-          <Btn primary onClick={() => onAction({ type: "done_anyway", runId: data.doneAsk!.runId })}>yes</Btn>
+          <Btn primary onClick={() => onAction({ type: "done_anyway", runId: data.doneAsk!.runId, ...(data.doneAsk!.stepId ? { stepId: data.doneAsk!.stepId } : {}) })}>yes</Btn>
           <Btn onClick={() => onAction({ type: "dismiss" })}>no</Btn>
         </div>
       )}

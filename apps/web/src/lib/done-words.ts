@@ -11,7 +11,8 @@ export const DONE_MAX_WORDS = 4;
 /** The phrases, after normalising (lower case, punctuation and emoji removed, one space between words). */
 const DONE_PHRASES: ReadonlySet<string> = new Set([
   "done", "did it", "i did it", "ok done", "okay done", "done it", "opened it", "i opened it", "clicked it", "i clicked it",
-  "finished", "finished it", "ok", "okay", "yes done", "all done", "i am done", "im done", "i'm done", "its done", "it's done",
+  // Review 6 Dec: not "ok", "okay", "finished", "i am done", "i'm done": those are also "I read it" or "I give up".
+  "finished it", "yes done", "all done", "its done", "it's done",
   "ok i did it", "done thanks", "done now", "i have done it", "i've done it", "ive done it",
 ]);
 

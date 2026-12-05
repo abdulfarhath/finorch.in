@@ -390,8 +390,8 @@ const GOING_ON = "Going on.";
  * M8 F3 / F4: the main button of the card a run waits on. A stuck training step: humanDone ("done" always works: the
  * page is compared, the step saved); `force` = "Continue anyway?" answered yes. Else the open gate is closed (R1).
  */
-async function continueRun(tx: Tx, user: { id: string }, runId: string, force = false) {
-  const r = (await humanDone(tx, runId, { force })) ?? (await closeGate(tx, runId));
+async function continueRun(tx: Tx, user: { id: string }, runId: string, force = false, stepId?: string) {
+  const r = (await humanDone(tx, runId, { force, stepId })) ?? (await closeGate(tx, runId));
   await auditAs(tx, who(user), "run.continue", r.id, r.status);
   return r;
 }
@@ -410,6 +410,8 @@ async function doneTurn(tx: Tx, user: { id: string }, chatId: string, raw: strin
   const gate = stuck ? null : (await tx.select({ kind: gateEvents.kind }).from(gateEvents)
     .where(and(eq(gateEvents.runId, task.runId), isNull(gateEvents.closedAt))).limit(1))[0];
   if (!stuck && !gate) return null;
+  // Review 6 Dec: a run that waits for a value (MISSING_DATA) takes the reply as that value (waitingAsk), never as "done".
+  if (gate?.kind === "MISSING_DATA") return null;
   await appendCard(tx, user.id, "user", textCard(raw.trim()), { chatId });
   const run = await continueRun(tx, user, task.runId, stuck?.noChange ?? false);
   return { chatId, checking: [] as string[], site: { status: GOING_ON }, resumed: { id: run.id, status: run.status } };
@@ -911,7 +913,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "done_anyway": {
         // R1: the human finished the gate. Close it; the run loop hears the status change and takes a fresh snapshot.
         // M8 F3: on a stuck training step "done" always works (humanDone); `done_anyway` = "Continue anyway?" yes.
-        const run = await inChat((tx, user) => continueRun(tx, user, a.runId, a.type === "done_anyway"));
+        const run = await inChat((tx, user) => continueRun(tx, user, a.runId, a.type === "done_anyway", a.type === "done_anyway" ? a.stepId : undefined));
         runStatusChanged(run.id, run.status);
         return paths({ status: GOING_ON });
       }

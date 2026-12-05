@@ -244,16 +244,21 @@ function labelAt(el: Element, hit: Element | null): Element | undefined {
   return Array.from(labels ?? []).find((l) => l.contains(hit)) ? hit : undefined;
 }
 
+const GUARD_SEL = "form, dialog, [role=dialog], [role=alertdialog]";
+
 function retryInfo(el: Element, row: Element | null): Parameters<typeof mayRetry>[0] {
+  const rowName = row && row !== el ? `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}` : "";
+  const guarded = [el, row].some((n) => !!n && !!n.closest(GUARD_SEL)) || (!!row && row !== el && looksLikeGate(row));
   const own = el instanceof HTMLInputElement ? (["submit", "button", "reset", "image"].includes(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
   const isBox = (n: Element | null) => !!n && (n.matches(TEXT_BOX_SEL) || !!n.closest(TEXT_BOX_SEL) || !!n.querySelector(TEXT_BOX_SEL));
   return {
     tag: el.tagName,
     type: el instanceof HTMLButtonElement || el instanceof HTMLInputElement ? el.type : null,
     role: roleOf(el),
-    name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`,
+    name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own} ${rowName}`,
     inForm: el instanceof HTMLButtonElement && el.form !== null,
     editable: isBox(el) || isBox(row),
+    guarded,
   };
 }
 
@@ -294,7 +299,9 @@ async function click(el: Element): Promise<ExecReply> {
         for (const k of keyEvents(way === "enter_key" ? "Enter" : " ")) row.dispatchEvent(new KeyboardEvent(k.type, k.init));
       }
       first ??= before;
-      await leave.wait(EFFECT_MS);
+      // Review 6 Dec: the first way gets the long look (EFFECT_MS + LATE_MS), so a slow page that reacts after a
+      // network call is not pressed a second time.
+      await leave.wait(way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS);
       if (leave.left() || pageReacted(before, markPage(self, root))) return { ok: true, way };
       if (!el.isConnected) return { ok: true, way }; // the clicked element left the page: it did something
     }

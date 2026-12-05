@@ -141,7 +141,7 @@ test("no retry: the pointer click only (a send or submit control, a message box)
 });
 
 const ctl = (c: Partial<Parameters<typeof mayRetry>[0]> = {}) =>
-  ({ tag: "DIV", type: null, role: "row", name: "chinnu", inForm: false, editable: false, ...c });
+  ({ tag: "DIV", type: null, role: "row", name: "chinnu", inForm: false, editable: false, guarded: false, ...c });
 
 test("a chat row may be clicked again and get Enter", () => {
   assert.equal(mayRetry(ctl()), true);
@@ -155,7 +155,14 @@ test("never a second press on a send or submit control (D-108), or in a message 
   assert.equal(mayRetry(ctl({ tag: "INPUT", type: "submit", role: "", name: "Go" })), false);
   assert.equal(mayRetry(ctl({ tag: "INPUT", type: "image", role: "", name: "" })), false);
   assert.equal(mayRetry(ctl({ editable: true })), false, "inside or around a message box");
-  // A plain button outside a form (type submit by default, but nothing to submit) is fine.
-  assert.equal(mayRetry(ctl({ tag: "BUTTON", type: "submit", role: "", name: "More", inForm: false })), true);
+  // Review 6 Dec: a native button is never pressed a second time ("Add item" twice); its handler got the first click.
+  assert.equal(mayRetry(ctl({ tag: "BUTTON", type: "submit", role: "", name: "More", inForm: false })), false);
   assert.equal(mayRetry(ctl({ name: "Sender details" })), true, "a word that only starts with send");
+});
+
+test("review 6 Dec: no Enter / second press inside a form or dialog, or on a native control (R4)", () => {
+  assert.equal(mayRetry(ctl({ guarded: true })), false, "row inside a form or dialog: Enter could submit or confirm");
+  assert.equal(mayRetry(ctl({ tag: "A", role: "link", name: "Next" })), false);
+  assert.equal(mayRetry(ctl({ tag: "button", role: "button", name: "Add item" })), false);
+  assert.equal(mayRetry(ctl({ tag: "LI", role: "option", name: "chinnu" })), true, "a div-like row still gets the other ways");
 });

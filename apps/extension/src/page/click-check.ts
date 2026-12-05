@@ -105,17 +105,30 @@ export interface RetryInfo {
   inForm: boolean;
   /** The control is, is inside, or holds a text box or message box (input, textarea, contenteditable). */
   editable: boolean;
+  /**
+   * Review 6 Dec: the control or the row that gets the key is inside a form, a dialog or an alert dialog, or the row
+   * looks like a gate. Enter there can reach the page's own "Enter = submit / confirm" handler (R4).
+   */
+  guarded: boolean;
 }
+
+/** Native controls (button, link, input, select, summary, label) get a synthetic click right the first time. */
+const NATIVE_TAGS = new Set(["BUTTON", "A", "INPUT", "SELECT", "SUMMARY", "LABEL", "TEXTAREA", "OPTION"]);
 
 const SEND_WORD = /\b(send|submit)\b/i;
 
 /**
  * May the click be tried again in another way (a second dispatch, Enter, Space)? Never on a send or submit control
- * (D-108: the user presses Send; a repeat could send twice) and never in or around a message box (Enter there sends).
+ * (D-108: the user presses Send; a repeat could send twice), never in or around a message box (Enter there sends),
+ * never inside a form or dialog (Enter there submits or confirms), and never on a native control.
  */
 export function mayRetry(c: RetryInfo): boolean {
-  if (c.editable || SEND_WORD.test(c.name)) return false;
+  if (c.editable || c.guarded || SEND_WORD.test(c.name)) return false;
   const tag = c.tag.toUpperCase();
+  // Review 6 Dec: a native control's handler always gets the synthetic click, so "no change in time" means a slow
+  // page, not a missed handler. A second way would press "Add item", "Delete" or "Next" twice. Only div-like rows
+  // (the WhatsApp chat list) get the other ways.
+  if (NATIVE_TAGS.has(tag)) return false;
   if (tag === "INPUT" && (c.type === "submit" || c.type === "image")) return false;
   if (tag === "BUTTON" && c.type === "submit" && c.inForm) return false;
   return true;

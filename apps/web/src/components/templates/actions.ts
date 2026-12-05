@@ -53,7 +53,8 @@ export const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("load_retry"), ...runId }),
   z.strictObject({ type: z.literal("load_opened"), ...runId }),
   // M8 F3: "I see no change on the page. Continue anyway?" [yes]: save the user's step as it is and go on
-  z.strictObject({ type: z.literal("done_anyway"), ...runId }),
+  // Review 6 Dec: `stepId` ties [yes] to the step it asked about; an old [yes] for another step only checks the page.
+  z.strictObject({ type: z.literal("done_anyway"), ...runId, stepId: z.string().min(1).max(64).optional() }),
   // M5 D3: text card of a taught rule: [forget] deletes it, [keep this] approves a rule proposed from a hint
   z.strictObject({ type: z.literal("memory_forget"), memoryId: Id }),
   z.strictObject({ type: z.literal("memory_keep"), memoryId: Id }),
