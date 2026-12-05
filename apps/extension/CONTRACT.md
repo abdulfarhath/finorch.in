@@ -197,6 +197,7 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 | `value_expired` | The value came too late (older than `value_ttl_ms`) |
 | `file_unavailable` | The file route failed, the type is not allowed, or it is too big |
 | `exec_error` | The page threw while acting |
+| `no_effect` | (D-click2) A CLICK was sent in every allowed way (pointer at the point, the other target, Enter, Space) and the page did not react (no change of address, focus, controls, aria state, message box, element count, text length). A snapshot follows. The server does not know this code yet: it reads it as `exec_error` (a failed try), the same outcome as D-121 "no effect" |
 | `no_page` | No run tab (closed, left the allowed sites), or the content script did not answer |
 | `snapshot_failed` | The page did not settle in 15 s, left the allow-list, or the snapshot failed (the act may have run: do not retype blindly) |
 | `open_bad_url` | OPEN url is not http(s), http off localhost, or has credentials |

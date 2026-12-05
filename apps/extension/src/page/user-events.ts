@@ -35,6 +35,26 @@ export function pressEvents(clientX: number, clientY: number): PressEvent[] {
   ];
 }
 
+/** The pointer is over the element (the first part) and the button press (the rest, from pointerdown). */
+export function splitPress(events: PressEvent[]): { hover: PressEvent[]; press: PressEvent[] } {
+  const at = events.findIndex((e) => e.type === "pointerdown");
+  return at < 0 ? { hover: [], press: events } : { hover: events.slice(0, at), press: events.slice(at) };
+}
+
+export interface KeyPress {
+  type: "keydown" | "keypress" | "keyup";
+  init: { bubbles: true; cancelable: true; composed: true; key: "Enter" | " "; code: "Enter" | "Space"; keyCode: 13 | 32; which: 13 | 32 };
+}
+
+/** One key press of Enter or Space (a click's keyboard way, F2): down, press, up. Old pages read keyCode / which. */
+export function keyEvents(key: "Enter" | " "): KeyPress[] {
+  const code = key === "Enter" ? "Enter" : "Space";
+  const keyCode = key === "Enter" ? 13 : 32;
+  return (["keydown", "keypress", "keyup"] as const).map((type) => ({
+    type, init: { bubbles: true, cancelable: true, composed: true, key, code, keyCode, which: keyCode },
+  }));
+}
+
 export type TypeStep =
   | { set: true } // put the value into the field here (native setter)
   | { kind: "key"; type: "keydown" | "keyup"; init: { bubbles: true; cancelable: true; composed: true; key: string } }
