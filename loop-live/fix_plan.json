@@ -103,37 +103,37 @@
         {
           "id": "W1",
           "what": "Bubbles: user right tinted, agent left neutral, time inside, no per-message header/avatar, grouped",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "W2",
           "what": "Cards become small bubbles: no border/icon tile, one-line title, current step only, 28px buttons, one primary",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "W3",
           "what": "Side nav becomes a 56px icon rail; user menu under initials",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "W4",
           "what": "Right panel only when something needs you or a run is live; tokens move to settings",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "W5",
           "what": "One input bar: [+] text [send]; no 'your order' box",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "W6",
           "what": "Extension status: dot in rail when ok, one-line banner when broken",
-          "passes": false,
+          "passes": true,
           "notes": ""
         }
       ]
@@ -145,13 +145,13 @@
         {
           "id": "U1",
           "what": "Compact horizontal dispatch diagram in the panel, only this order's subagent, hidden when run ends",
-          "passes": false,
+          "passes": true,
           "notes": ""
         },
         {
           "id": "U2",
           "what": "Live step line in the panel, not in the chat",
-          "passes": false,
+          "passes": true,
           "notes": ""
         }
       ]
