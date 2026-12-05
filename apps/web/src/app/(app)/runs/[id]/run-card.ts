@@ -108,7 +108,7 @@ function body(v: RunView): Pick<RunCard, "title" | "lines" | "fields" | "warn" |
     const r = v.review;
     const words = submitWords(v.site);
     const fields = r && !r.error
-      ? r.fields.map((f) => ({ label: upperFirst(plain(f.label || f.name)), state: f.state, word: W.review.field[f.state] }))
+      ? r.fields.map((f) => ({ label: upperFirst(plain(f.label || f.name).replace(/\s*\(from your order\)\s*$/i, "")), state: f.state, word: W.review.field[f.state] }))
       : null;
     const warn = !r || r.error ? W.review.error : r.blocking > 0 ? W.review.fixFirst : null;
     return {

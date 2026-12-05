@@ -51,6 +51,8 @@ button.rail-btn:disabled { cursor: progress; opacity: 0.6; }
 .rail-menu-name { font-size: var(--text-md); color: var(--color-ink); }
 /* narrow: the rail is a top bar */
 @media (max-width: 60rem) {
+  /* Rows hug their content: with the frame's min-height the rows stretched and the top bar grew ~290px tall. */
+  .app.shell { align-content: start; min-height: 100dvh; }
   .shell .side.rail { flex-direction: row; padding: var(--space-xs) var(--space-sm); }
   .rail-list { flex-direction: row; }
   .rail-brand { margin-bottom: 0; margin-right: var(--space-xs); }

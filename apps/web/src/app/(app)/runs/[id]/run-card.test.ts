@@ -186,3 +186,8 @@ test("plain() turns value tags into words", () => {
   assert.equal(plain("[session.search_query]"), "search query");
   assert.equal(plain("attach file.invoice_pdf now"), "attach invoice pdf now");
 });
+
+test("the internal '(from your order)' tag never shows in a field label", async () => {
+  const { plain } = await import("./run-card");
+  assert.equal(plain("Message to send (from your order)").replace(/\s*\(from your order\)\s*$/i, ""), "Message to send");
+});

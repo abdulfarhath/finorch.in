@@ -3,7 +3,6 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { SHELL_TERMS as T } from "@orchesh/shared";
-import { Avatar } from "@/components/Avatar";
 import type { OnMissionItem, PendingRule, ShellData, YourTurnItem } from "@/lib/shell-data";
 import { answerRule } from "./actions";
 import { tokens } from "./shell-rules";
@@ -14,10 +13,9 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
     const title = T.askTitle(item.runName);
     return (
       <li>
-        <Avatar role="subagent" palette={item.who} size={32} decorative />
-        <div className="row-text">
+          <div className="row-text">
           <span className="row-title">{title}</span>
-          <span className="readout">{T.runReadout(item.runName, item.subagentName)}</span>
+          <span className="small muted one-line">{T.runReadout(item.runName, item.subagentName)}</span>
         </div>
         <Link className="btn btn--secondary btn--sm" href="/" aria-label={`${T.answer}: ${title}`}>
           {T.answer}
@@ -33,10 +31,9 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
   const title = item.gate ? T.gateTitle[item.gate] : T.waitTitle[item.status as keyof typeof T.waitTitle] ?? T.waitTitle.waiting_human;
   return (
     <li>
-      <Avatar role="subagent" palette={item.who} size={32} decorative />
       <div className="row-text">
         <span className="row-title">{title}</span>
-        <span className="readout">{T.runReadout(item.runName, item.subagentName)}</span>
+        <span className="small muted one-line">{T.runReadout(item.runName, item.subagentName)}</span>
       </div>
       {/* M5 C4: the card with the one named button sits in the chat; the row goes to it. Pause and field review stay on the run page. */}
       <Link
