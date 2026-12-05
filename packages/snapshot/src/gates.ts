@@ -99,8 +99,9 @@ export function scanGates(snapshot: Snapshot): GateScan {
   for (const el of live) {
     const g = gateOfControl(el.role, el.label ?? "", el.secret);
     // An icon-only control named by an inner icon's alt / title guards only (R4 still: code never acts on it; a
-    // click on it by the AI opens the gate). Gmail and other apps carry such tooltips on plain pages.
-    if (g?.opens && !el.icon) open(g.kind, el);
+    // click on it by the AI opens the gate). Gmail and other apps carry such tooltips on plain pages. A list row
+    // (a WhatsApp chat "Amazon Pay") is named by user content: it guards only too.
+    if (g?.opens && !el.icon && !el.row) open(g.kind, el);
     else if (g) {
       controls.set(el.id, g.kind);
       declaration ||= el.role === "checkbox" && !g.opens;
@@ -108,7 +109,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
   }
   // Login: a password field (above), or a user name field together with a login button. A link is never enough.
   const users = live.filter((e) => e.role === "textbox" && !e.secret && USERNAME.test(e.label ?? ""));
-  const logins = live.filter((e) => e.role === "button" && kindOf(e.label ?? "") === K.LOGIN);
+  const logins = live.filter((e) => e.role === "button" && !e.row && kindOf(e.label ?? "") === K.LOGIN);
   if (found.has(K.LOGIN) || (users.length > 0 && logins.length > 0)) for (const el of [...users, ...logins]) open(K.LOGIN, el);
 
   // On a page with a gate signal the rest of the gate is the human's too: every button ("Proceed", "Verify",

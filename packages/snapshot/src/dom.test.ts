@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { snapshot, textHash, toBudgetTable, toTable } from "./core.ts";
 import { fromDom, type DomLike } from "./dom.ts";
+import { scanGates } from "./gates.ts";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
 
@@ -143,6 +144,43 @@ test("a row that holds its own control is not a button: the control inside is ke
   const inner = el("button", { "aria-label": "Pin chat" });
   const { snapshot: s } = snapshot(page(chatRow("chinnu", "see you", undefined, [inner])), { url: "https://web.whatsapp.com/" });
   assert.deepEqual(s.els.filter((e) => e.role === "button").map((b) => b.label), ["Pin chat"]);
+});
+
+// ── Row buttons only guard (R2 review fix, 6 Dec 2026) ─────────────
+// A chat row is named by the chat's title. Chat names are user content: "Amazon Pay" or "Login help" in the chat list
+// opened a PAYMENT / LOGIN gate, every button on the page became the user's turn, and the WhatsApp flow stalled.
+const chatList = (...extra: DomLike[]) => fromDom(el("body", {}, [
+  el("input", { type: "text", "aria-label": "User name" }),
+  el("button", { "aria-label": "New chat" }),
+  ...extra,
+  el("div", { "aria-label": "Chat list", role: "grid" }, [chatRow("chinnu", "hi"), chatRow("Amazon Pay", "Your payment of Rs 499 is done"), chatRow("Login help", "ok")]),
+]));
+
+test("a chat row carries the row marker into the snapshot", () => {
+  const { snapshot: s } = snapshot(chatList(), { url: "https://web.whatsapp.com/" });
+  const rows = s.els.filter((e) => e.row);
+  assert.deepEqual(rows.map((e) => [e.role, e.label]), [["button", "chinnu"], ["button", "Amazon Pay"], ["button", "Login help"]]);
+  assert.equal(s.els.find((e) => e.label === "New chat")?.row, undefined);
+});
+
+test("chat rows named with gate words open no gate: the page's other buttons stay the AI's", () => {
+  const { snapshot: s } = snapshot(chatList(), { url: "https://web.whatsapp.com/" });
+  const scan = scanGates(s);
+  assert.deepEqual(scan.gates, []);
+  const id = (label: string) => s.els.find((e) => e.label === label)!.id;
+  assert.equal(scan.controls.get(id("Amazon Pay")), "PAYMENT", "a click on the Amazon Pay row itself is still guarded (R4)");
+  assert.equal(scan.controls.has(id("New chat")), false);
+  assert.equal(scan.controls.has(id("chinnu")), false);
+  assert.equal(scan.controls.has(id("User name")), false);
+});
+
+test("a real Pay now button next to the chat rows still opens PAYMENT", () => {
+  const { snapshot: s } = snapshot(chatList(el("button", {}, [txt("Pay now")])), { url: "https://web.whatsapp.com/" });
+  const scan = scanGates(s);
+  const pay = s.els.find((e) => e.label === "Pay now")!;
+  assert.deepEqual(scan.gates.map((g) => g.kind), ["PAYMENT"]);
+  assert.ok(scan.gates[0]!.elementIds.includes(pay.id));
+  assert.equal(scan.controls.get(pay.id), "PAYMENT");
 });
 
 // ── Rich-text message box (L3, bug of 6 Dec 2026: WhatsApp "No message input box visible") ─────────────
