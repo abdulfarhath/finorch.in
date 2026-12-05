@@ -64,6 +64,12 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           <Btn onClick={() => onAction({ type: "load_retry", runId: data.pageLoad!.runId })}>try again</Btn>
         </div>
       )}
+      {data.doneAsk && (
+        <div className="btns">
+          <Btn primary onClick={() => onAction({ type: "done_anyway", runId: data.doneAsk!.runId })}>yes</Btn>
+          <Btn onClick={() => onAction({ type: "dismiss" })}>no</Btn>
+        </div>
+      )}
       {data.known && (
         <div className="btns">
           <Btn primary onClick={() => onAction({ type: "run_start", subagentId: data.known!.subagentId, taskText: data.known!.taskText })}>

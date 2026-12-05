@@ -155,7 +155,8 @@ const formCard = (_host: string, message: string, _label: string): TemplateCardV
  * (user, host) lets one check run at a time, and the rule lookup is repeated under it, so a second message
  * naming the same host never makes a second AI call. `keepConfirmed` keeps a rule confirmed meanwhile untouched.
  */
-export async function autoCheckSite(tx: Tx, user: { id: string }, host: string): Promise<void> {
+export async function autoCheckSite(tx: Tx, user: { id: string }, host: string, chatId?: string): Promise<void> {
+  const where = chatId ? { chatId } : {}; // M8: the chat the order came from (checked by the route); else the newest
   if (isGovHost(host)) return; // no fetch of any kind (R11); sendMessage already showed the text card
   const { rows: [lock] } = await tx.execute<{ ok: boolean }>(
     sql`select pg_try_advisory_xact_lock(hashtext('orchesh.site_check'), hashtext(${`${user.id} ${host}`})) as ok`,
@@ -163,12 +164,12 @@ export async function autoCheckSite(tx: Tx, user: { id: string }, host: string):
   if (!lock?.ok) return; // the same check is already running; it appends the card
   if ((await lookup(tx, host)).kind !== "none") return;
   const termsUrl = await discoverTermsUrl(host);
-  if (!termsUrl) return decideYourself(tx, user, host, `Could not read the terms of ${host}.`);
-  const res = await checkSite(tx, user, { domain: host, action: "*", termsUrl }, { keepConfirmed: true });
+  if (!termsUrl) return decideYourself(tx, user, host, `Could not read the terms of ${host}.`, chatId);
+  const res = await checkSite(tx, user, { domain: host, action: "*", termsUrl }, { keepConfirmed: true, chatId });
   // The tx still commits, so checkSite's ai_usage row stays (R14). The owner can still decide on the card.
   if (!res.ok) {
-    if ((await lookup(tx, host)).kind === "none") return decideYourself(tx, user, host, `Could not read the terms of ${host} (${res.error.slice(0, 80)}).`);
-    await appendCard(tx, user.id, "assistant", formCard(host, `Site check of ${host}: ${res.error}`, "Check site terms"));
+    if ((await lookup(tx, host)).kind === "none") return decideYourself(tx, user, host, `Could not read the terms of ${host} (${res.error.slice(0, 80)}).`, chatId);
+    await appendCard(tx, user.id, "assistant", formCard(host, `Site check of ${host}: ${res.error}`, "Check site terms"), where);
   }
 }
 
@@ -181,7 +182,7 @@ export const NO_TERMS_TEXT = "decided by the owner without a terms text";
  * picks allow / you do it / stop right on the card. Nothing is quoted or invented; confirming records
  * "decided by the owner without a terms text" (lib/rules.ts).
  */
-async function decideYourself(tx: Tx, user: { id: string }, host: string, why: string): Promise<void> {
+async function decideYourself(tx: Tx, user: { id: string }, host: string, why: string, chatId?: string): Promise<void> {
   const [row] = await tx.insert(rules)
     .values({ userId: user.id, domain: host, action: "*", verdict: "human", excerpts: [], termsHash: null, approvedAt: null, approvedBy: null, reviewNeeded: false })
     .onConflictDoNothing().returning();
@@ -190,7 +191,7 @@ async function decideYourself(tx: Tx, user: { id: string }, host: string, why: s
   const card = ruleConfirmCard(row);
   const data = card.data as RuleConfirmData;
   data.reason = `${why} Paste the terms link in Settings → Site rules, or decide yourself here: your choice is saved as ${NO_TERMS_TEXT}.`.slice(0, 200);
-  await appendCard(tx, user.id, "assistant", card);
+  await appendCard(tx, user.id, "assistant", card, chatId ? { chatId } : {});
 }
 
 /** Rule state of a host for opening it: confirmed allow / human / stop, an open proposal, or nothing yet. */

@@ -33,7 +33,7 @@ export function DeckOrders({
         uploadRoute={uploadRoute}
         onDone={(r) => {
           // The terms check runs on (fetch survives the client navigation); its rule card lands in the chat.
-          if (r.checking?.length) void checkSites(r.checking).then(() => router.refresh());
+          if (r.checking?.length) void checkSites(r.checking, r.chatId).then(() => router.refresh());
           router.push("/chat");
         }}
       />

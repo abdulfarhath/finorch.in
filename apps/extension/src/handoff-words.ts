@@ -63,6 +63,15 @@ export function handoffWords(kind: string, site: string | null | undefined): Han
   }
 }
 
+/**
+ * M8 F6: chat words for a hand-off. They never send the user to the extension side panel: the step is done in the
+ * site's tab and the button is the one on the card in this chat ("Do it in the WhatsApp tab, then press “done” here.").
+ */
+export function handoffChatLine(site: string | null | undefined, button: string): string {
+  const name = siteName(site).replace(/^the /, "");
+  return `Do it in the ${name} tab, then press “${button}” here.`;
+}
+
 const WORKING_MAX = 60;
 /** A session value name, with or without the explorer's [ ] tag. Dropped: the line names no value and no value name. */
 const SESSION_TAG = /\[?\b(session|file)\.[a-z0-9_]+\]?/gi;

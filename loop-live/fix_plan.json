@@ -310,6 +310,36 @@
           "notes": ""
         }
       ]
+    },
+    {
+      "id": "M8",
+      "title": "Hand-off works (Part F)",
+      "items": [
+        {
+          "id": "F3",
+          "what": "\"done\" always works: recorded step as before; else page compare -> \"you did: \u2026\" step (replay hands it to the user) or \"I see no change on the page. Continue anyway?\" [yes] [no]; side panel continue takes the same server path",
+          "passes": true,
+          "notes": "lane/handoff2 D-hand2: humanDone/doneChecked (training.ts), human-done.ts, background.ts stuck_done -> continue frame"
+        },
+        {
+          "id": "F4",
+          "what": "Done words in the chat = the waiting card's main button (max 4 words, fixed list)",
+          "passes": true,
+          "notes": "lib/done-words.ts isDoneWords; placeOrder doneTurn"
+        },
+        {
+          "id": "F5",
+          "what": "Less noise: one your-turn card per run; rule question only after the hint led to a working step",
+          "passes": true,
+          "notes": "groups.ts latestTurnsOnly; hints.ts ruleAsk/ruleAskDue; training.ts askKeepRule"
+        },
+        {
+          "id": "F6",
+          "what": "Chat words never send the user to the side panel; no duplicate status line under the chat",
+          "passes": true,
+          "notes": "handoff.ts handoffChatLine; ChatResult.inChat; site check cards go to the order's chat (chatId)"
+        }
+      ]
     }
   ],
   "owner_must": [

@@ -27,7 +27,7 @@ import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
-import { groupBySide } from "./groups";
+import { groupBySide, latestTurnsOnly } from "./groups";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
 export type ChatWaiting = { runId: string; runName: string; count: number; label: string } | null;
@@ -163,7 +163,8 @@ export function Chat({
 
   /** Common handling of a server answer: extension start, site check, navigation, words for the live region. */
   async function after(r: ChatResult) {
-    if (r.error) setStatus(r.error, true);
+    // M8 F6: an error that is already a card in the chat is not shown again under it (screen readers still hear it).
+    if (r.error) setStatus(r.error, !r.inChat);
     else if (r.start) {
       // loop 7.3: the pick of this order (or of the order the run comes from) goes to the side panel too.
       const s = await startInExtension(extensionId, r.start, r.dispatch ?? dispatch?.input);
@@ -181,7 +182,7 @@ export function Chat({
     }
     router.refresh();
     if (r.checking?.length) {
-      const ok = await checkSites(r.checking);
+      const ok = await checkSites(r.checking, r.chatId ?? chatId); // the rule card goes to this chat, not the newest
       if (!ok) setStatus(`The site check did not run. Try again, or use Settings → ${SETTINGS_TERMS.sections.sites}.`, true);
       router.refresh();
     }
@@ -220,7 +221,8 @@ export function Chat({
     });
   };
 
-  const visible = thread.filter((m) => !hidden.has(m.id));
+  // M8 F5: a run's newer your-turn card replaces its older ones (a hint no longer adds a second hand-off card).
+  const visible = latestTurnsOnly(thread.filter((m) => !hidden.has(m.id)));
   // M5 C4: the newest your_turn card of each run gets the anchor `turn-<runId>`; the side panel's your-turn row links to it.
   const turnAnchor = new Map<string, string>();
   for (const m of visible) {

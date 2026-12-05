@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bindHash, type TrainingLoopState } from "@orchesh/db";
-import { addHint, cleanHint, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayNote, hintMayResume, isUserGate, MAX_HINTS, pageHasSecret, takeHint } from "./hints";
+import { addHint, cleanHint, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayNote, hintMayResume, isUserGate, MAX_HINTS, pageHasSecret, ruleAskDue, takeHint } from "./hints";
 
 test("cleanHint: one line, trimmed, control characters out", () => {
   assert.equal(cleanHint("  you didnt click\n\ton  chinnu chat \u0007 "), "you didnt click on chinnu chat");
@@ -160,4 +160,22 @@ test("C1 hintMayNote: a working training run notes the user's turn; gates, revie
   assert.equal(hintMayNote({ mode: "training", phase: "explore", openGate: "OTP" }), false);
   for (const phase of ["gate", "review", "finishing", "done", "stuck", undefined] as const) assert.equal(hintMayNote({ mode: "training", phase, openGate: null }), false, String(phase));
   assert.equal(hintMayNote({ mode: "replay", phase: "explore", openGate: null }), false);
+});
+
+// M8 F5: "Keep this as a rule?" is asked only after the hint led to a step that worked, not when the hint is taken.
+test("F5 takeHint keeps the hint as a rule question for later; ruleAskDue gives it once", () => {
+  const tr: TrainingLoopState = {
+    steps: [], domains: [], phase: "stuck", tries: 3, acts: 5, nextNo: 2, stuck: { intent: "open the chat", stepId: "s02", tries: 3 },
+  };
+  assert.equal(takeHint(tr, "click the chat row under the search box"), true);
+  assert.equal(tr.ruleAsk, "click the chat row under the search box");
+  assert.equal(ruleAskDue(tr), "click the chat row under the search box");
+  assert.equal(tr.ruleAsk, undefined, "asked once");
+  assert.equal(ruleAskDue(tr), undefined);
+  // A second hint before any step worked: the newest hint is the one asked about.
+  tr.phase = "stuck";
+  takeHint(tr, "first");
+  tr.phase = "stuck";
+  takeHint(tr, "second");
+  assert.equal(tr.ruleAsk, "second");
 });

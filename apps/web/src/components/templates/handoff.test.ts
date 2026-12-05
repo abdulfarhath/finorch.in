@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { handoffWords, siteName, workingLine } from "./handoff";
+import { handoffChatLine, handoffWords, siteName, workingLine } from "./handoff";
 import { REGISTRY } from "./registry";
 
 const ID = "00000000-0000-4000-8000-000000000001";
@@ -139,4 +139,10 @@ test("D4: the \"I know this one\" card: [run it] is the one primary, [learn agai
   assert.deepEqual(b.filter((x) => x.cls.includes("btn--primary")).map((x) => x.text), ["run it"]);
   assert.ok(b.some((x) => x.text === "learn again" && !x.cls.includes("btn--primary")));
   assert.match(html, /I know this one: WhatsApp message\./);
+});
+
+test("F6: chat words send the user to the site tab and the button here, never to the side panel", () => {
+  assert.equal(handoffChatLine("web.whatsapp.com", "done"), "Do it in the WhatsApp tab, then press “done” here.");
+  assert.equal(handoffChatLine(null, "I signed in"), "Do it in the site tab, then press “I signed in” here.");
+  assert.doesNotMatch(handoffChatLine("mail.google.com", handoffWords("SUBMIT", "mail.google.com").button), /side panel|i did it, continue/i);
 });

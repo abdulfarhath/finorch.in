@@ -126,8 +126,19 @@ export interface TrainingLoopState {
   loadWaits?: number;
   /** ASK: value / file names the run waits for. */
   ask?: string[];
-  /** Human step open (stuck frame sent). */
-  stuck?: { intent: string; stepId: string; tries: number; load?: true };
+  /**
+   * Human step open (stuck frame sent). M8 F3: `before` = the page when it opened (hashes and counts only, no label);
+   * `done` = the user pressed done with no recorded step: "check" compares the next snapshot with `before`, "force"
+   * (the user said continue anyway) saves it as is; `noChange` = the "Continue anyway?" question is open.
+   */
+  stuck?: {
+    intent: string; stepId: string; tries: number; load?: true;
+    before?: { sig: string; path: string; count: number; keys: string[] };
+    done?: "check" | "force";
+    noChange?: true;
+  };
+  /** M8 F5: the hint that un-stuck the last step; "Keep this as a rule?" is asked when the next step works. */
+  ruleAsk?: string;
   /** A manual step received; saved when the snapshot after it arrives. */
   manual?: {
     op: "CLICK" | "TYPE" | "SELECT" | "UPLOAD"; role: string; label: string[]; value?: string; option?: string; file?: string;

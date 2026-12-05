@@ -14,14 +14,13 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  and, approveMemory, chatHead, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, inArray, isNotNull, isTerminal, loadVerifiedSkill, MEMORY_TEXT_MAX, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
+  and, approveMemory, chatHead, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, gateEvents, inArray, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
   saveRunFeedback, subagents, transition, workSessions, type Tx,
 } from "@orchesh/db";
 import {
-  DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RunStatus,
+  DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RunStatus,
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
-import type { TemplateCardValue } from "@/components/templates/parse";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
 import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
@@ -29,7 +28,9 @@ import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
 import { hintHasSecret } from "@/lib/engine/hints";
-import { pageLoadAgain, siteRuleDecided, turnTraining } from "@/lib/engine/training";
+import { humanDone, pageLoadAgain, siteRuleDecided, turnTraining, waitsOnHumanStep } from "@/lib/engine/training";
+import { isDoneWords } from "@/lib/done-words";
+import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { chatTurn, keptGoal, siteStartUrl } from "@/lib/chat-turn";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
@@ -60,7 +61,8 @@ import { settingsHref } from "../settings/sections";
  * `start`: the client sends the extension this v3 `start` message. `redirect`: the page to open.
  */
 export type ChatResult = {
-  error?: string; status?: string; redirect?: string; start?: ExtStart; checking?: string[]; chatId?: string;
+  /** `inChat`: the error is already a card in the chat (refuse), so the page does not show it a second time (M8 F6). */
+  error?: string; inChat?: true; status?: string; redirect?: string; start?: ExtStart; checking?: string[]; chatId?: string;
   /** loop 7.2: the router's pick for this order (ids and names only), drawn above the live line on Home. */
   dispatch?: DispatchInput;
 };
@@ -162,6 +164,11 @@ const PII_WORDS = "This looks like personal data. Do not type PAN, Aadhaar, OTP,
 async function placeOrder(raw: string, agentId: string | undefined, where: Where, ended: { id: string; status: RunStatus }[], again: boolean) {
   return withRequestUser(async (tx, user) => {
     const chatId = await chatFor(tx, user, where);
+    if (!again && isDoneWords(raw)) {
+      // M8 F4: "done" / "did it" / "ok" while this chat's run waits on a your-turn step = the card's main button.
+      const done = await doneTurn(tx, user, chatId, raw);
+      if (done) return done;
+    }
     if (!again) {
       // A run of this chat waits for a value: the reply is that value (lib/chat-answer.ts), not an order. It is not
       // PII-scanned: it goes to the session vault only, never to an AI call. "/…", "order …" = not an answer.
@@ -290,14 +297,9 @@ async function takeTurn(tx: Tx, user: { id: string }, chatId: string, runId: str
   const [r] = await tx.select({ goal: runs.goal, mode: runs.mode, status: runs.status, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
   const t = !pii && r?.mode === zRunMode.enum.training ? await turnTraining(tx, runId, raw) : null;
   if (t?.resumed) {
-    // M5 D3: the hint un-stuck a step: a PROPOSED rule for the run's site, kept only with [keep this].
-    const host = siteKey(r?.ls.site ?? r?.ls.training?.domains[0]);
-    const hint = raw.replace(/\s+/g, " ").trim().slice(0, MEMORY_TEXT_MAX);
-    const kept = host ? await keepRule(tx, user, { text: hint, scope: "site", scopeKey: host, status: "proposed", source: "correction" }, raw) : null;
-    const card: TemplateCardValue = kept && "id" in kept
-      ? { t: "text", v: 1, data: { markdown: `${HINT_TAKEN} Keep this as a rule for ${host}?`, memory: { memoryId: kept.id, ask: "keep" } } }
-      : textCard(HINT_TAKEN);
-    await appendCard(tx, user.id, "assistant", card, { chatId });
+    // M8 F5: "Keep this as a rule?" (M5 D3, a PROPOSED site rule) is asked only when the hint led to a step that
+    // worked: training.ts askKeepRule, from `ruleAsk` that takeHint set. The new hand-off card replaces the old one.
+    await appendCard(tx, user.id, "assistant", textCard(HINT_TAKEN), { chatId });
     return { chatId, checking: [] as string[], site: { status: HINT_TAKEN }, resumed: { id: t.resumed.id, status: t.resumed.status } };
   }
   if (t?.noted) {
@@ -305,7 +307,11 @@ async function takeTurn(tx: Tx, user: { id: string }, chatId: string, runId: str
     return { chatId, checking: [] as string[], site: { status: TURN_NOTED } };
   }
   const name = runName({ goal: r?.goal ?? null });
-  const msg = r?.status === zRunStatus.enum.waiting_human ? waitingStepWords(name) : notPassedWords(name);
+  let msg = notPassedWords(name);
+  if (r?.status === zRunStatus.enum.waiting_human) {
+    const [g] = await tx.select({ kind: gateEvents.kind }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+    msg = waitingStepWords(name, r.ls.site ?? r.ls.training?.domains[0], g?.kind ?? "OTHER");
+  }
   await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
   return { chatId, checking: [] as string[], site: { status: msg } };
 }
@@ -374,8 +380,40 @@ const TURN_NOTED = "Got it. I will use this on the next step.";
 const notPassedWords = (name: string) =>
   `The run ${name} is still working, so I did not pass your words on. Wait for it, or stop it on its card.`;
 
-const waitingStepWords = (name: string) =>
-  `The run ${name} waits for one step from you in the site tab. Do the step there, then press “${TERMS.continueAfterGate}” on its card.`;
+/** M8 F6: never "in the side panel": the site's tab, and the card's own button here (or a done word, F4). */
+const waitingStepWords = (name: string, site: string | null | undefined, kind: string) =>
+  `The run ${name} waits for one step from you. ${handoffChatLine(site, handoffWords(kind, site).button)}`;
+
+const GOING_ON = "Going on.";
+
+/**
+ * M8 F3 / F4: the main button of the card a run waits on. A stuck training step: humanDone ("done" always works: the
+ * page is compared, the step saved); `force` = "Continue anyway?" answered yes. Else the open gate is closed (R1).
+ */
+async function continueRun(tx: Tx, user: { id: string }, runId: string, force = false) {
+  const r = (await humanDone(tx, runId, { force })) ?? (await closeGate(tx, runId));
+  await auditAs(tx, who(user), "run.continue", r.id, r.status);
+  return r;
+}
+
+/**
+ * M8 F4: a done word ("done", "did it", "ok") while this chat's run waits on a your-turn step (an open gate, or a
+ * stuck training step) is that card's main button. After "I see no change. Continue anyway?" it means yes. null:
+ * the run does not wait on such a step (the message goes on as an answer, a hint or a turn).
+ */
+async function doneTurn(tx: Tx, user: { id: string }, chatId: string, raw: string) {
+  const task = await chatTaskStateOf(tx, chatId);
+  if (!task?.runId) return null;
+  const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, task.runId)).limit(1);
+  if (r?.status !== zRunStatus.enum.waiting_human) return null;
+  const stuck = await waitsOnHumanStep(tx, task.runId);
+  const gate = stuck ? null : (await tx.select({ kind: gateEvents.kind }).from(gateEvents)
+    .where(and(eq(gateEvents.runId, task.runId), isNull(gateEvents.closedAt))).limit(1))[0];
+  if (!stuck && !gate) return null;
+  await appendCard(tx, user.id, "user", textCard(raw.trim()), { chatId });
+  const run = await continueRun(tx, user, task.runId, stuck?.noChange ?? false);
+  return { chatId, checking: [] as string[], site: { status: GOING_ON }, resumed: { id: run.id, status: run.status } };
+}
 
 // ── new chat ───────────────────────────────────────────────────────────────
 
@@ -410,7 +448,7 @@ async function refuse(e: unknown, chatId: string | undefined): Promise<ChatResul
   const message = (e as Error).message;
   // A refusal is not a run failure: the error card titled it "run <no> failed, unknown" while the run went on.
   await withRequestUser((tx, user) => appendCard(tx, user.id, "assistant", textCard(message), { chatId }));
-  return paths({ error: message });
+  return paths({ error: message, inChat: true });
 }
 
 // ── runs ───────────────────────────────────────────────────────────────────
@@ -869,15 +907,13 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         return paths({ start });
       }
 
-      case "continue": {
+      case "continue":
+      case "done_anyway": {
         // R1: the human finished the gate. Close it; the run loop hears the status change and takes a fresh snapshot.
-        const run = await inChat(async (tx, user) => {
-          const r = await closeGate(tx, a.runId);
-          await auditAs(tx, who(user), "run.continue", r.id, r.status);
-          return r;
-        });
+        // M8 F3: on a stuck training step "done" always works (humanDone); `done_anyway` = "Continue anyway?" yes.
+        const run = await inChat((tx, user) => continueRun(tx, user, a.runId, a.type === "done_anyway"));
         runStatusChanged(run.id, run.status);
-        return paths({ status: "Going on." });
+        return paths({ status: GOING_ON });
       }
 
       case "open_chat": return { redirect: `/?chat=${a.chatId}` };
