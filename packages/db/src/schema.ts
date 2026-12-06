@@ -106,6 +106,8 @@ export interface TrainingLoopState {
   pageOf?: Record<string, { url_pattern: string; landmarks: { role: string; name: string }[] }>;
   /** CORE2-3 (RC-4): the start page was reloaded once before the first act (learning starts from `start`). */
   reset?: boolean;
+  /** CORE2-3 follow-up: text hashes of the list rows code already typed a search for before a click (once per row per run). */
+  searched?: string[];
   /** Hosts the run opened (start URL, OPEN acts): the recipe's domains. */
   domains: string[];
   startUrl?: string;

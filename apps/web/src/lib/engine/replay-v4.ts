@@ -78,6 +78,9 @@ export interface HealContext {
   aiError(e: AiError): void;
 }
 
+/** RC-8: AI re-inferences per step miss in a format 4 replay: one look, then the user. */
+export const HEAL_TURNS = 1;
+
 const FIELD_OPS: readonly string[] = [zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD];
 
 /**
@@ -123,6 +126,7 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
     strict: (st, s) => strictMatch(st, s, hashes),
     cacheKey: targetHasParam(step) ? undefined : { page: step.page, key: stepCacheKey(step) },
     check: v4Check(v4, c.host),
+    aiTurnsMax: HEAL_TURNS,
     aiResolve: async (input) => {
       if (!c.sessionId || !input.snapshot) return { op: zActOp.enum.BLOCKED, reason: "no page to look at" };
       const sessionId = c.sessionId;

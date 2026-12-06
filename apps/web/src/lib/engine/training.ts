@@ -479,7 +479,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
  * position in an unfiltered list is the wrong chat on the next load). A row whose text is not yet a value of the run
  * but is a quote of the order is first looked up in the order (the name the plan searches for).
  */
-async function searchBefore(l: Live, snap: Snapshot, el: SnapEl): Promise<"done" | undefined> {
+async function searchBefore(l: Live, snap: Snapshot, el: SnapEl): Promise<"done" | "again" | undefined> {
   const cur = await current(l);
   if (!cur || !el.label) return undefined;
   let tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
@@ -490,10 +490,16 @@ async function searchBefore(l: Live, snap: Snapshot, el: SnapEl): Promise<"done"
     tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
     if (isValueOf(el.label, want, tagOf)) name = want;
   }
-  const first = searchFirst(snap, el, name, cur.tr.steps);
+  const first = searchFirst(snap, el, name, cur.tr.steps, cur.tr.searched);
   if (!first) return undefined;
   const words = labelOfName(first.name).toLowerCase();
-  await send(l, snap, { op: "TYPE", target_id: first.boxId, value: first.name, reason: `search the ${words}` }, `search the ${words}`);
+  const act: ExploreAct = { op: "TYPE", target_id: first.boxId, value: first.name, reason: `search the ${words}` };
+  // The loop guard covers code's own search too (it never reached repeatGuard): once per name, and never a repeat.
+  const guard = await repeatGuard(l, snap, act, snap.els.find((e) => e.id === first.boxId), act.reason);
+  if (guard !== "go") return guard;
+  const row = textHash(el.label);
+  await db(l, (t) => updateTraining(t, l.runId, (x) => { x.searched = [...(x.searched ?? []), row].slice(-20); }));
+  await send(l, snap, act, act.reason);
   return "done";
 }
 

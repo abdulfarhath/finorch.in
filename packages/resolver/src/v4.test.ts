@@ -129,3 +129,24 @@ test("resolve with strict deps: the format 4 check replaces the page-left rule (
   assert.equal(r.ok, true);
   assert.deepEqual(writes, [`yt.home|${stepCacheKey(step)}`], "cached under the page id and the RC-7 key");
 });
+
+test("RC-8: aiTurnsMax 1 asks the AI once per step miss, then the user (a wrong look is not asked twice more)", async () => {
+  const page = snap([{ role: "textbox", label: "Find a chat" }]);
+  const step: RecipeStep = { id: "s01", intent: "search the contact", page: "wa.list", op: "TYPE", target: { role: "textbox", label: ["Search"], name: "Search" }, value: "session.contact", expect: { state: "filled" } };
+  const run = async (aiTurnsMax?: number) => {
+    let asked = 0;
+    const deps: ResolveDeps = {
+      cache: noCache, binds: new Set(["session.contact"]), sessionTags: async () => ({ names: new Map() }),
+      strict: (s, sn) => strictMatch(s, sn, values({})),
+      execute: async () => page,
+      // An element that is not on the page: the try fails, the tier would go on.
+      aiResolve: async () => { asked++; return { op: "CLICK", target_id: 99, reason: "the box" }; },
+      check: () => ({ ok: false, failure: "expect_failed", detail: "not filled" }),
+      ...(aiTurnsMax !== undefined ? { aiTurnsMax } : {}),
+    };
+    const r = await resolve(step, page, deps);
+    return { ok: r.ok, asked };
+  };
+  assert.deepEqual(await run(1), { ok: false, asked: 1 }, "format 4 self-heal: one look");
+  assert.deepEqual(await run(), { ok: false, asked: 3 }, "format 3 repair keeps R7's 3 tries");
+});

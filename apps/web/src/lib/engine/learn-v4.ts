@@ -12,9 +12,11 @@
  * | RC-10 | nothing here holds a value: hashes in, templates and names out. |
  */
 import { landmarksOf, pagePattern, templateOf, type TagOf } from "@orchesh/resolver";
-import { paramsIn, validatorOfName, type Landmark, type Recipe, type RecipePage, type RecipeParam, type RecipeStep, type StepKind } from "@orchesh/shared";
+import {
+  paramsIn, validatorOfName, type Landmark, type Recipe, type RecipePage, type RecipeParam, type RecipeStep, type StepKind, type Trace, type TraceEvent,
+} from "@orchesh/shared";
 import { textHash, type SnapEl, type Snapshot } from "@orchesh/snapshot";
-import type { Tx } from "@orchesh/db";
+import { eq, profileValues, sessionNameOf, type Tx } from "@orchesh/db";
 import { sessionValueTags } from "./explorer";
 
 /** What a page signature looked like while learning: its URL pattern and landmark candidates (re-checked at the end). */
@@ -29,6 +31,17 @@ export const PAGES_MAX = 40;
 export async function tagsOfRun(tx: Tx, runId: string): Promise<TagOf> {
   const { exact } = await sessionValueTags(tx, runId);
   return (h) => exact.get(h);
+}
+
+/**
+ * textHash -> tag of the user's profile values (`session.<name>`), for a save with no run values (a Teach session:
+ * a recording has no run, CORE2-1). Hashes only.
+ */
+export async function tagsOfProfile(tx: Tx, userId: string): Promise<TagOf> {
+  const rows = await tx.select({ name: profileValues.name, h: profileValues.textHash }).from(profileValues).where(eq(profileValues.userId, userId));
+  const m = new Map<string, string>();
+  for (const r of rows) if (r.h && !m.has(r.h)) m.set(r.h, sessionNameOf(r.name));
+  return (h) => m.get(h);
 }
 
 export function pageSeen(host: string, snap: Snapshot, tagOf: TagOf): PageSeen {
@@ -93,6 +106,9 @@ export function toFormat4(i: {
   steps: readonly RecipeStep[]; startUrl?: string; host?: string; pageOf: Readonly<Record<string, PageSeen>>; tagOf: TagOf;
 }): Pick<Recipe, "format" | "params" | "start" | "pages" | "steps"> | null {
   const start = startOf(i.startUrl, i.host);
+  // RC-3 / RC-10 first (idempotent: a template holds no value): every path that saves a recipe (learning, demo, Teach,
+  // Recorder import, the format 3 upgrade) goes through this one function, so none can save a value label.
+  const normalised = normaliseSteps(i.steps, i.tagOf);
   if (!start) return null;
   const pages: Record<string, RecipePage> = {};
   const idOf = new Map<string, string>();
@@ -119,7 +135,7 @@ export function toFormat4(i: {
     pages[id] = { url_pattern: start.url_pattern, landmarks: [] };
     return id;
   };
-  const steps = i.steps.map((s0): RecipeStep => {
+  const steps = normalised.map((s0): RecipeStep => {
     const page = idForSig(s0.page) ?? fallback();
     const s: RecipeStep = { ...s0, page };
     if (s.target && !s.gate) {
@@ -172,10 +188,14 @@ export function searchBoxOf(snap: Snapshot): SnapEl | undefined {
  * value in the search box before the row is clicked (the filtered list is the one the replay finds again).
  */
 export function searchFirst(
-  snap: Snapshot, el: SnapEl | undefined, name: string | undefined, saved: readonly RecipeStep[],
+  snap: Snapshot, el: SnapEl | undefined, name: string | undefined, saved: readonly RecipeStep[], tried: readonly string[] = [],
 ): { boxId: number; name: string } | undefined {
   if (!el?.row || !name || !/^session\.[a-z0-9_]+$/.test(name)) return undefined;
   if (saved.some((s) => s.op === "TYPE" && s.value === name)) return undefined;
+  // Code types the search for a row once per run (`tried`: text hashes of the rows searched for, whatever value name
+  // the row read as then): a search that did not stick (a box that takes nothing) is not typed again and again until
+  // the act limit; the row click then goes on to the explorer's own loop guard.
+  if (el.label !== undefined && tried.includes(textHash(el.label))) return undefined;
   const box = searchBoxOf(snap);
   return box ? { boxId: box.id, name } : undefined;
 }
@@ -192,3 +212,68 @@ export function searchNameFrom(plan: readonly string[] | undefined): string {
 
 /** True when `label` is the text of value `name` of this run (by hash). */
 export const isValueOf = (label: string | undefined, name: string, tagOf: TagOf) => label !== undefined && tagOf(textHash(label)) === name;
+
+/** The host of each recorded event: the newest NAVIGATE host before it, else `fallback`. */
+function hostsOf(events: readonly TraceEvent[], fallback: string | undefined): (string | undefined)[] {
+  let host = fallback;
+  return events.map((e) => {
+    if (e.type === "NAVIGATE") host = e.host.replace(/:\d+$/, "");
+    return host;
+  });
+}
+
+/**
+ * RC-5 for a recording (demo, Teach): what each page signature of the trace looked like (URL pattern + landmark
+ * candidates), from the value-blind snapshots the recorder uploaded. `toFormat4` turns them into page ids.
+ */
+export function pageOfTrace(trace: Pick<Trace, "events">, fallbackHost: string | undefined, tagOf: TagOf): Record<string, PageSeen> {
+  const out: Record<string, PageSeen> = {};
+  const hosts = hostsOf(trace.events, fallbackHost);
+  trace.events.forEach((e, i) => {
+    const host = hosts[i];
+    if (!host || out[e.page_sig] || Object.keys(out).length >= PAGES_MAX) return;
+    out[e.page_sig] = pageSeen(host, e.snapshot as Snapshot, tagOf);
+  });
+  return out;
+}
+
+/**
+ * CORE2-3 follow-up (shortcut 284): a format 3 recipe as format 4, after a replay that did every step. `acted`: the
+ * label of the element each step acted on in that replay (a value of the run becomes `{param}`, so an old skill that
+ * found "chinnu" by a position or a literal label now finds the row of the order's own contact); `pageOf`: what each
+ * step's page looked like then. The same `toFormat4` as a learning run. Null when it is format 4 already or has no
+ * start (no site).
+ */
+export function upgradeFormat3(recipe: Recipe, i: {
+  startUrl?: string; host?: string; pageOf: Readonly<Record<string, PageSeen>>; acted: Readonly<Record<string, string>>; tagOf: TagOf;
+  /** step id -> the element acted on was a list row. */
+  rows?: Readonly<Record<string, boolean>>;
+}): Recipe | null {
+  if (recipe.format === 4) return null;
+  let pinned = false;
+  const steps = recipe.steps.map((s): RecipeStep => {
+    const seen = i.acted[s.id];
+    if (!s.target || s.gate || !seen) return s;
+    const label = savedLabel(seen.replace(/\s+/g, " ").trim(), i.tagOf);
+    // Review fix (R2, RC-3): a list row whose text is no value of this order (a person's name the old skill found by
+    // position, maybe the wrong one) is never saved as the step's fixed name: no upgrade, the skill stays format 3.
+    if (i.rows?.[s.id] && (!label || !paramsIn(label).length)) pinned = true;
+    if (!label || label.length > 200) return s;
+    const rest = s.target.label.filter((l) => l !== label && l !== seen);
+    const { name: _old, ...target } = s.target;
+    return { ...s, target: { ...target, label: [label, ...rest].slice(0, 3), name: label } };
+  });
+  if (pinned) return null;
+  const v4 = toFormat4({ steps, startUrl: i.startUrl, host: i.host ?? recipe.domains[0], pageOf: i.pageOf, tagOf: i.tagOf });
+  if (!v4) return null;
+  return { ...recipe, ...v4 };
+}
+
+/**
+ * Review fix: the steps a draft saves. Format 4 when it has a start; else (no site: no start URL, no domain) the steps
+ * are still normalised, so a format 3 fallback save never holds a value label either (RC-3 / RC-10).
+ */
+export function draftSteps(i: Parameters<typeof toFormat4>[0]): { v4: ReturnType<typeof toFormat4>; steps: RecipeStep[] } {
+  const v4 = toFormat4(i);
+  return { v4, steps: v4?.steps ?? normaliseSteps(i.steps, i.tagOf) };
+}
