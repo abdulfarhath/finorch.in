@@ -256,8 +256,10 @@ function waitLine(w: BrainWait, isValue?: IsValue): string {
 const STATUS_WORDS: Record<string, string> = {
   queued: "starting", running: "working", waiting_human: "waiting for the user", paused: "paused",
   ready_to_submit: "waiting for the user's check before submit", done: "done", failed: "failed", stopped: "stopped by the user",
+  // CORE2-2 / A1: a replay that could not do a step on a changed page; it waits for a hint, one more try or the user's step.
+  needs_repair: "stopped at a step that needs repair (the page changed)",
 };
-const OPEN = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit"]);
+const OPEN = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit", "needs_repair"]);
 
 /** True when the run can still take steer / pause / resume / stop. */
 export const runIsOpen = (r: BrainRun | null | undefined) => !!r && OPEN.has(r.status);

@@ -6,7 +6,7 @@
  * retry and the training confirm go through the adapter lib/run-controls.ts.
  */
 import { SKILL_MSG_TERMS } from "@orchesh/shared";
-import { revalidatePath } from "next/cache";
+import { revalidate as revalidatePath } from "@/lib/revalidate";
 import { z } from "zod";
 import { closeGate, RunError, SkillIntegrityError } from "@orchesh/db";
 import { auditAs } from "@/lib/audit";
@@ -15,6 +15,7 @@ import { loadRunView } from "@/lib/run-view";
 import { controlRun, runStatusChanged } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
 import { approveReview } from "./review/actions";
+import { runControlEvent } from "../../chat/actions";
 
 const zAction = z.enum(["pause", "resume", "take_over", "stop", "continue", "confirm", "retry"]);
 export type RunPageAction = z.infer<typeof zAction>;
@@ -37,6 +38,15 @@ export async function runPageAction(input: unknown): Promise<RunActionResult> {
         if (r.error) return r;
         revalidatePath(`/runs/${runId}`);
         return {};
+      }
+    }
+    // CORE2-2 phase 2: a run that is its chat's current run goes through the one controller (same path as the chat).
+    const asIntent = { pause: "pause", resume: "resume", stop: "stop", continue: "confirm_done", confirm: "approve" } as const;
+    if (action in asIntent) {
+      const c = await runControlEvent({ runId, intent: asIntent[action as keyof typeof asIntent] });
+      if (!c.notCurrent) {
+        revalidatePath(`/runs/${runId}`);
+        return c.error ? { error: c.error } : {};
       }
     }
     const out = await withRequestUser<{ run?: ControlledRun; next?: string }>(async (tx, user) => {

@@ -11,9 +11,12 @@ import { CONTROL_TERMS } from "@orchesh/shared";
 import { SIM } from "../../../../simulator/src/pages";
 import { intentReply, intentsOf } from "../harness/brain-policy";
 import { q } from "../harness/checks";
-import { approveSend, lastRun, runSkill, savedSubagent } from "../harness/flows";
+import { approveSend, lastCard, lastRun, runSkill, savedSubagent } from "../harness/flows";
 import { scenario } from "../harness/scenario";
+import { runPageAction } from "@/app/(app)/runs/[id]/actions";
+import { POST as apiPause } from "@/app/api/runs/[id]/pause/route";
 import { newCards, textOf, WA } from "../harness/states";
+import { whatsappScript, type ExplorerScript } from "../harness/explorer-policy";
 import type { World } from "../harness/world";
 
 const LITE_VALUES = {
@@ -130,4 +133,133 @@ scenario("needs-repair:row-try-again-and-stop", { invariants: false, timeout: 12
   assert.notEqual((await w.allRuns()).find((r) => r.id === run.id)!.status, "needs_repair", "one more try: the run goes on");
   await w.human.say("stop");
   assert.ok(["stopped", "done"].includes((await w.allRuns()).find((r) => r.id === run.id)!.status), "stop stops (or the try finished it)");
+});
+
+// D-core2-2b: the run page's buttons are controller events too (one path with the chat): each is claimed once in
+// controller_events, the chat gets the one reply, and pause / resume / stop do what the chat's words do.
+scenario("run-page:pause-resume-stop-through-the-controller", { invariants: false }, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  const claimed = async () => Number((await q<{ n: string }>(w, `select count(*) as n from controller_events`))[0]!.n);
+  const status = async () => (await w.allRuns()).find((r) => r.id === run.id)!.status;
+  const asUser = <T>(fn: () => Promise<T>) => w.as(fn);
+  let before = await claimed();
+  assert.deepEqual(await asUser(() => runPageAction({ runId: run.id, action: "pause" })), {});
+  assert.equal(await status(), "paused");
+  assert.equal(await claimed(), before + 1, "the pause is one controller event");
+  before = await claimed();
+  assert.deepEqual(await asUser(() => runPageAction({ runId: run.id, action: "resume" })), {});
+  assert.notEqual(await status(), "paused");
+  assert.equal(await claimed(), before + 1);
+  // The web app's /api/runs/:id/pause is the same controller event.
+  before = await claimed();
+  const res = await asUser(() => apiPause(new Request("http://bench.test/api"), { params: Promise.resolve({ id: run.id }) }));
+  assert.deepEqual(await res.json(), { status: "paused" });
+  assert.equal(await claimed(), before + 1, "the API pause is one controller event");
+  assert.deepEqual(await asUser(() => runPageAction({ runId: run.id, action: "stop" })), {});
+  assert.equal(await status(), "stopped");
+});
+
+// D-core2-2a (aligned): a side task parks the run in the SAME chat; the "Back to …?" [resume] is the controller's
+// `resume` at parked; a second side task while a run is parked opens a NEW chat (one parked run per chat, RN-4).
+scenario("parked:side-task-resume-and-second-side-task-new-chat", { invariants: false, timeout: 120_000 }, async (w) => {
+  await w.human.say(WA);
+  const wa = (await lastRun(w))!;
+  const chat = w.human.chatId;
+  // The side task waits too (at its own Send), so it is still the chat's live task when the next side task comes.
+  await w.human.say("meanwhile message ammu saying hello on whatsapp");
+  const runs1 = await w.allRuns();
+  const yt = runs1.find((r) => r.id !== wa.id)!;
+  assert.ok(yt, "the side task started");
+  assert.equal(w.human.chatId, chat, "the side task runs in the same chat");
+  const parked = async () => (await q<{ parked_run_id: string | null }>(w, `select parked_run_id from chat_task_state where chat_id = '${chat}'`))[0]?.parked_run_id;
+  assert.equal(await parked(), wa.id, "the WhatsApp run is parked");
+  // A second side task while one run is parked: a new chat, nothing more parked here.
+  const before = (await w.allRuns()).length;
+  await w.human.say("meanwhile play husn song on youtube");
+  assert.notEqual(w.human.chatId, chat, "the second side task opens a new chat");
+  assert.equal(await parked(), wa.id, "the parked run stays the one parked run");
+  assert.equal((await w.allRuns()).length, before + 1);
+  // Back in the first chat: the side task ends; [resume] on "Back to …?" goes back to the parked run.
+  await w.human.action({ type: "run_stop", runId: yt.id }, chat);
+  const back = await w.human.button(/^resume$/i, chat);
+  assert.ok(back, "the side task ended with a [resume] for the parked run");
+  await w.human.click(back.label, { chatId: chat });
+  assert.equal(await parked(), null, "the run is not parked any more");
+  assert.ok(!["stopped", "failed", "paused"].includes((await w.allRuns()).find((r) => r.id === wa.id)!.status), "the WhatsApp run goes on");
+});
+
+// D-core2-2a (aligned, D-119): at a stuck step (wait:stuck) the user's guidance is a hint AND a new try: the run goes
+// on with it, never "hint kept" while it waits. While the run works (WORKING), guidance is a hint for the next step.
+const stuckUntilHint: ExplorerScript = (v) =>
+  v.noPage || /search for chinnu/i.test(v.guide ?? "") ? whatsappScript()(v) : { op: "STUCK", reason: "I cannot find the chat" };
+const steerWords = (msg: string, _state: string, req: Parameters<typeof intentReply>[0]) =>
+  /^search for/i.test(msg) ? intentReply(req, { intent: "steer", hint: msg }) : null;
+
+scenario("stuck:steer-is-a-hint-and-a-new-try", { invariants: false, world: { explorer: { wa: stuckUntilHint }, brainWords: steerWords } }, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  const stuck = await q<{ phase: string }>(w, `select loop_state->'training'->>'phase' as phase from runs where id = '${run.id}'`);
+  assert.equal(stuck[0]?.phase, "stuck", "the run waits for the user at a stuck step");
+  const asked = w.model.log.length;
+  const from = (await w.human.cards()).length;
+  await w.human.say("search for chinnu in the search box first");
+  assert.ok(offered(w, asked).includes("steer"), "steer is allowed at wait:stuck");
+  // One reply to the message; the run's own cards ("Used …" lines, a run event's sentence) are not replies (I8).
+  const events = w.model.log.slice(asked).filter((r) => r.tool === "brain_reply" && /<message>\(none\)<\/message>/.test(r.text)).length;
+  const own = (await repliesAfter(w, from)).filter((t) => !/^Used “/.test(t) && !/Click \*\*Send\*\*/.test(t));
+  assert.equal(own.length - events, 1, `one reply: ${JSON.stringify(own)}`);
+  const now = (await w.allRuns()).find((r) => r.id === run.id)!;
+  assert.equal(now.status, "ready_to_submit", "the run tried again with the hint and reached Send");
+  assert.ok(await lastCard(w, "field_review"), "it stops before Send with the values to check (D-152)");
+  await approveSend(w);
+  assert.deepEqual(w.sent().map((s) => [s.contact, s.text]), [["chinnu", "hi"]]);
+});
+
+// The demo and prepare modes (D-rev19 4, MODE_CELLS): the same words, the mode's own action. The run's mode is set
+// in the database (a demo records with no socket; a prepare run is a government copy sheet, R12), so the facts
+// loader, the brain's list and the action are the live ones.
+async function workingAs(w: World, mode: "demo" | "prepare") {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  await w.db.owner.execute(`update gate_events set closed_at = now() where run_id = '${run.id}' and closed_at is null` as never);
+  await w.db.owner.execute(`update runs set mode = '${mode}', status = 'running', loop_state = loop_state - 'training' where id = '${run.id}'` as never);
+  return run;
+}
+
+scenario("mode:demo-done-ends-the-recording", { invariants: false }, async (w) => {
+  const run = await workingAs(w, "demo");
+  const asked = w.model.log.length;
+  await w.human.say("its done");
+  const list = offered(w, asked);
+  assert.ok(list.includes("confirm_done") && !list.includes("approve"), `the demo list: ${list.join(",")}`);
+  assert.ok(["done", "stopped"].includes((await w.allRuns()).find((r) => r.id === run.id)!.status), "done = end the recording");
+});
+
+scenario("mode:prepare-done-is-the-users-step-and-never-a-click", { invariants: false }, async (w) => {
+  const run = await workingAs(w, "prepare");
+  const asked = w.model.log.length;
+  const from = (await w.human.cards()).length;
+  await w.human.say("its done");
+  const list = offered(w, asked);
+  assert.ok(list.includes("confirm_done") && !list.includes("approve") && !list.includes("decline"), `the prepare list: ${list.join(",")}`);
+  assert.ok((await repliesAfter(w, from)).length >= 1, "a reply");
+  assert.equal(w.sent().length, 0, "nothing is clicked or sent in prepare mode");
+  assert.notEqual((await w.allRuns()).find((r) => r.id === run.id)!.status, "failed");
+});
+
+// WORKING (running): the brain's list is the running row; "wait" pauses with one reply and a [stop] under it.
+scenario("working:row-and-pause-keeps-stop", { invariants: false }, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  await w.db.owner.execute(`update gate_events set closed_at = now() where run_id = '${run.id}' and closed_at is null` as never);
+  await w.db.owner.execute(`update runs set status = 'running', loop_state = jsonb_set(loop_state, '{training,phase}', '"explore"') where id = '${run.id}'` as never);
+  const asked = w.model.log.length;
+  await w.human.say("what are you doing?");
+  assert.deepEqual(offered(w, asked), ["confirm_done", "new_order", "pause", "question", "retry_step", "rule", "side_task", "steer", "stop"], "the WORKING row");
+  const from = (await w.human.cards()).length;
+  await w.human.say("wait");
+  assert.equal((await w.allRuns()).find((r) => r.id === run.id)!.status, "paused");
+  assert.equal((await repliesAfter(w, from)).length, 1, "one reply");
+  assert.ok(await w.human.button(CONTROL_TERMS.buttons.stop), "the reply keeps [stop]");
 });

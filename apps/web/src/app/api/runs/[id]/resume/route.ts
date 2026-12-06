@@ -1,4 +1,4 @@
 /** POST /api/runs/:id/resume — from the web app. */
-import { userRunControl } from "@/lib/runs";
+import { controlledRunControl } from "../control";
 
-export const POST = userRunControl("resume");
+export const POST = controlledRunControl("resume");

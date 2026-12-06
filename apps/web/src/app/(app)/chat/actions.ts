@@ -56,7 +56,7 @@ import { loadBrainFacts, type LoadedFacts } from "@/lib/brain/load";
 import { choiceCard, type BrainButton, type BrainHands } from "@/lib/brain/tools";
 import { controllerText } from "@/lib/controller/brain-context";
 import { claimVia, handleUserEvent, type EffectOut, type Effects, type Handled, type HandleDeps, type ReplyButton, type UserEvent } from "@/lib/controller/handle";
-import type { Intent } from "@/lib/controller/intent";
+import { bare, type Intent } from "@/lib/controller/intent";
 import { loadControllerFacts } from "@/lib/controller/load";
 import { loadReview, ReviewError } from "@/lib/review";
 import { confirmRule, RuleError } from "@/lib/rules";
@@ -1245,6 +1245,30 @@ async function runButton(runId: string, where: Where, intent: Intent, o: { id?: 
   return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? `b:${randomUUID()}`, intent }));
 }
 
+/**
+ * CORE2-2 phase 2: the run page's buttons (pause, resume, stop, "I did it", confirm the values) as controller events.
+ * The run must be its chat's current run; otherwise `notCurrent` and the run page keeps its own path (an old run, or a
+ * run with no chat). The intent decides nothing alone: the controller checks it against the chat's state.
+ */
+const zRunControl = z.strictObject({ runId: zId, intent: z.enum(["pause", "resume", "stop", "confirm_done", "approve"]) });
+export async function runControlEvent(input: unknown): Promise<ChatResult & { notCurrent?: true }> {
+  const p = zRunControl.safeParse(input);
+  if (!p.success) return { error: "Invalid action." };
+  const { runId, intent } = p.data;
+  const mine = await withRequestUser(async (tx) => {
+    const chatId = await chatOfRun(tx, runId);
+    const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
+    return chatId && r ? r.status : null;
+  });
+  if (!mine) return { notCurrent: true };
+  // The run page's confirm is the field review only; never a click on Send from here (D-cc2: the chat's [Yes]).
+  if (intent === "approve" && mine !== zRunStatus.enum.ready_to_submit) return { notCurrent: true };
+  // approve here = the field-review confirm (wait:review): no gate id, so the oldCard check cannot hold an open gate.
+  return runButton(runId, {}, { intent } as Intent, {
+    other: async () => ({ notCurrent: true }) as ChatResult,
+  });
+}
+
 export async function runAction(input: unknown, place?: unknown): Promise<ChatResult> {
   const p = zTemplateAction.safeParse(input);
   const w = zWhere.safeParse(place);
@@ -1414,8 +1438,9 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
 
       case "run_retry": {
         // M12 J7: [resume] on "Back to …?": the chat's parked run goes on in this chat (no run page).
-        const back = await inChat(async (tx, user, c) => ((await chatTaskStateOf(tx, c))?.parkedRunId === a.runId ? unparkRun(tx, user, c, a.runId) : null));
-        if (back) return paths({ start: back, status: "Going back to it." });
+        // CORE2-2 phase 2: the [resume] is the controller's `resume` at "parked" (unparkRun is its bound effect).
+        const parked = await inChat(async (tx, _user, c) => (await chatTaskStateOf(tx, c))?.parkedRunId === a.runId);
+        if (parked && chatId) return controlChat({ ...where, chatId }, () => ({ via: "button", id: `b:${randomUUID()}`, intent: bare("resume") }));
         const start = await inChat(async (tx, user, c): Promise<ExtStart> => {
           const { runId } = await retryRun(tx, user, { runId: a.runId, fromStep: a.fromStep });
           // Review fix 4: a message is a turn only of the chat task's run, so the new run of a retry becomes that run.

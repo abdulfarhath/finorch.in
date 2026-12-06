@@ -13,7 +13,7 @@ import { deriveState } from "../controller/state";
 import { allowedIntents } from "../controller/table";
 import { brainSentence, brainTurn, SECRET_NOT_KEPT, THINK_FAILED_START, type BrainPick, type Think, type TurnDeps } from "./brain";
 import {
-  asksForSecret, blind, brainVars, cardLine, claimsValue, HIDDEN_SECRET, looksLikeSecretReply, PAGE_DATA_MAX, secretWaitOpen, typedValues,
+  asksForSecret, blind, brainVars, cardLine, claimsValue, HIDDEN_SECRET, looksLikeSecretReply, PAGE_DATA_MAX, runIsOpen, secretWaitOpen, stateText, typedValues,
   type BrainFacts, type BrainRun,
 } from "./context";
 import { brainEventFlow, eventAfterPause, type EventSteps } from "./event-flow";
@@ -544,4 +544,12 @@ test("bug 6: a token-limit or key pause gets no brain event call", () => {
   assert.equal(eventAfterPause("UNKNOWN"), true);
   assert.equal(eventAfterPause("PAGE_CHANGED"), true);
   assert.equal(eventAfterPause(undefined), true);
+});
+
+test("CORE2-2 / A1: a needs_repair run is open for the brain and its state says so", () => {
+  const run = { status: "needs_repair", mode: "replay", done: [] } as unknown as NonNullable<BrainFacts["run"]>;
+  assert.equal(runIsOpen(run), true);
+  const text = stateText({ turns: [], goal: "message chinnu", site: null, run, rules: [], summary: null, parked: null, connectors: [] } as unknown as BrainFacts);
+  assert.match(text, /needs repair/);
+  assert.doesNotMatch(text, /It has ended/);
 });
