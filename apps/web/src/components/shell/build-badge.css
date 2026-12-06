@@ -1,0 +1,13 @@
+/* CORE2-6 (D-live1): BuildBadge. Muted build id under the user block; the stale line floats at the top centre. */
+.build-badge { margin: 0; padding-inline: var(--space-xs); font-size: var(--text-xs); line-height: 1.4; color: var(--color-muted); font-family: var(--font-outlier); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.build-badge-old { display: block; color: var(--color-accent); }
+@media (max-width: 60rem) { .build-badge { display: none; } }
+
+.build-stale {
+  position: fixed; top: var(--space-xs); left: 50%; transform: translateX(-50%); z-index: 40;
+  display: flex; align-items: center; gap: var(--space-xs); max-width: calc(100vw - var(--space-md));
+  padding: var(--space-2xs) var(--space-2xs) var(--space-2xs) var(--space-sm);
+  border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill);
+  background: var(--color-paper-2); color: var(--color-ink); font-size: var(--text-sm);
+  box-shadow: 0 1px 2px oklch(10% 0.03 290 / 0.2), 0 8px 24px oklch(10% 0.03 290 / 0.2);
+}
