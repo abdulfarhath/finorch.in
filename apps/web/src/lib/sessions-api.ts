@@ -38,14 +38,32 @@ export async function putSessionText(
   user: SessionsUser,
   input: { sessionId: string; name: string; fileName: string; text: string },
 ): Promise<void> {
-  const bytes = Buffer.from(input.text, "utf8");
+  await putSessionBytes(tx, user, { sessionId: input.sessionId, name: input.name, fileName: input.fileName, mime: "text/plain", bytes: Buffer.from(input.text, "utf8") });
+}
+
+/**
+ * D-160: stores checked bytes (the caller checked size and type, `checkFileBytes`) as the session file `name`
+ * (`file.x`), in the same BlobStore and `session_files` row as the upload route. Same name again replaces the file.
+ */
+export async function putSessionBytes(
+  tx: Tx,
+  user: SessionsUser,
+  input: { sessionId: string; name: string; fileName: string; mime: string; bytes: Buffer },
+): Promise<void> {
+  const bytes = input.bytes;
   const key = sessionFileKey(user.id, input.sessionId, randomUUID());
   const store = blobStoreFromEnv();
-  await store.put(key, bytes, "text/plain");
-  const { replacedKey } = await putSessionFile(tx, {
-    userId: user.id, sessionId: input.sessionId, name: input.name, fileName: input.fileName.slice(0, 200),
-    s3Key: key, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length, mime: "text/plain",
-  });
+  await store.put(key, bytes, input.mime);
+  let replacedKey: string | null = null;
+  try {
+    ({ replacedKey } = await putSessionFile(tx, {
+      userId: user.id, sessionId: input.sessionId, name: input.name, fileName: input.fileName.slice(0, 200),
+      s3Key: key, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length, mime: input.mime,
+    }));
+  } catch (e) {
+    await store.delete(key).catch(() => undefined);
+    throw e;
+  }
   // shortcut: the old blob is deleted at once, not through the blob_deletes outbox — upgrade: queue it in blob_deletes after commit
   if (replacedKey) await store.delete(replacedKey).catch(() => undefined);
 }

@@ -5,3 +5,7 @@
 import "./demo";
 // C4 (D-conn4): custom MCP servers are not a registered provider: their tools come from each connection row.
 import "../mcp";
+import "./gmail";
+import "./google-drive";
+import "./google-calendar";
+import "./google-contacts";
