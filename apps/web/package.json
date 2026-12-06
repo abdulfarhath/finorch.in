@@ -18,7 +18,6 @@
     "@orchesh/snapshot": "workspace:*",
     "@orchesh/vault": "workspace:*",
     "better-auth": "1.7.22",
-    "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "drizzle-orm": "0.45.4",
     "jose": "6.2.17",
