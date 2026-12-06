@@ -201,9 +201,6 @@ export const routeSkillPolicy: Policy = (req) => {
     : /\bsms\b/.test(head) ? "other"
     : /^(message|send|text|write|tell|ping)\b/.test(head) ? "send_message" : "other";
   const action = actionOf(head);
-  // D-rev26: the chat's last order's action (the same reading).
-  const prev = tagOf(req.text, "previous").toLowerCase().trim();
-  const previous = !prev || prev === "none" ? "other" : actionOf(prev.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!);
   const skills = tagOf(req.text, "skills").split("\n").map((l) => /^- id=(\S+) .* sites: ([^;]*); params: (.*)$/.exec(l.trim()))
     .filter((m): m is RegExpExecArray => !!m)
     .map((m) => {
@@ -213,7 +210,10 @@ export const routeSkillPolicy: Policy = (req) => {
         : /session\.search_query|session\.song/.test(params) ? (sites.some((x) => /youtube/.test(x)) ? "play" : "search") : "fill_form";
       return { id: m[1]!, sites, kind };
     });
+  // D-rev27: the prompt's rule 3, read literally: with no site named, the ONE skill of the same action on any site
+  // (only while the prompt says so; an older prompt without the rule picks none).
+  const anySite = /The order names no site: pick the ONE skill that does the same action, on any site\./.test(req.text);
   const pick = action === "other" ? undefined
-    : skills.find((s) => s.kind === action && (site === "none" || s.sites.some((x) => x === site || x.endsWith(`.${site}`))));
-  return { skill_id: pick?.id ?? "none", site, order_action: action, skill_action: pick?.kind ?? "other", previous_action: previous };
+    : skills.find((s) => s.kind === action && ((site === "none" && anySite) || s.sites.some((x) => x === site || x.endsWith(`.${site}`))));
+  return { skill_id: pick?.id ?? "none", site, order_action: action, skill_action: pick?.kind ?? "other" };
 };

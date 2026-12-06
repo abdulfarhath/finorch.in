@@ -5,7 +5,7 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { approveAndSign, loadVerifiedSkill, withUser, writeSkillVersion } from "@orchesh/db";
+import { approveAndSign, loadVerifiedSkill, sql, withUser, writeSkillVersion } from "@orchesh/db";
 import type { Recipe } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { q } from "../harness/checks";
@@ -199,19 +199,22 @@ scenario("recipes:relearn-retried-then-saved-is-a-new-version", { invariants: fa
 });
 
 scenario("recipes:relearn-guide-and-start-hold-no-value", { invariants: false }, async (w) => {
-  // D-rev26 (4): the live version a re-learn reads has a start page with the learned order's value in its query and
-  // a format 3 style literal intent. Neither the guide nor the new run's start page holds a value.
-  const sub = await twoFailedReplays(w, async (id) => {
-    const [k] = await q<{ id: string }>(w, `select id from skills where subagent_id = '${id}' order by version desc limit 1`);
-    await withUser(appDb(), w.user.id, async (tx) => {
-      const live = await loadVerifiedSkill(tx, k!.id);
-      const r = live.recipe as Recipe;
-      const steps = r.steps.map((x, i) => (i === 1 ? { ...x, intent: "open chinnu's chat" } : x));
-      const recipe = { ...r, start: { ...r.start!, url: `${new URL(r.start!.url).origin}/?search_query=husn+song` }, steps };
-      const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId: id, files: { "recipe.json": recipe, "fieldmap.json": live.fieldmap, "gates.json": live.gates } });
-      await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
-    });
+  // D-rev26/27 (4, E): the live version a re-learn reads has a start page with the learned order's value in its path and
+  // query (/results?search_query=husn+song) and a format 3 style literal intent. Neither the guide nor the new run's
+  // start page holds a value. (Fixture: the crafted version is written after the two failed replays and those replays
+  // are put on it, so a replay's self-heal of the odd start page cannot write a newer version first.)
+  const sub = await twoFailedReplays(w);
+  const [k] = await q<{ id: string }>(w, `select id from skills where subagent_id = '${sub.id}' order by version desc limit 1`);
+  const crafted = await withUser(appDb(), w.user.id, async (tx) => {
+    const live = await loadVerifiedSkill(tx, k!.id);
+    const r = live.recipe as Recipe;
+    const steps = r.steps.map((x, i) => (i === 1 ? { ...x, intent: "open chinnu's chat" } : x));
+    const recipe = { ...r, start: { ...r.start!, url: `${new URL(r.start!.url).origin}/results?search_query=husn+song` }, steps };
+    const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId: sub.id, files: { "recipe.json": recipe, "fieldmap.json": live.fieldmap, "gates.json": live.gates } });
+    await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
+    return v.id;
   });
+  await w.db.owner.execute(sql`update runs set skill_id = ${crafted} where mode = 'replay' and skill_id = ${k!.id}`);
   await w.human.say(WA2);
   const next = (await lastRun(w))!;
   assert.equal(next.mode, "training");
@@ -221,7 +224,8 @@ scenario("recipes:relearn-guide-and-start-hold-no-value", { invariants: false },
   const old = (tr?.guide ?? "").slice((tr?.guide ?? "").indexOf("The saved steps"));
   assert.match(old, /^The saved steps of this task no longer work/);
   assert.match(old, /Start from https:\/\/whatsapp\.test\/\./);
-  for (const v of [/chinnu/i, /husn/i, /search_query/i, /\bhello\b/i, /\bhi\b/i]) assert.doesNotMatch(old, v);
+  for (const v of [/chinnu/i, /husn/i, /search_query/i, /results/i, /\bhello\b/i, /\bhi\b/i]) assert.doesNotMatch(old, v);
+  assert.doesNotMatch(tr?.startUrl ?? "", /results|husn|\?/, "the start page holds no path or query of the old order");
 });
 
 scenario("youtube:play-right-result-past-sponsored-row", {}, async (w) => {

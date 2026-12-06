@@ -656,3 +656,17 @@ test("D-rev24 (3): [run it] on \"I know this one\" is new_order for that skill; 
   assert.deepEqual(busy.calls, [], "no second run while a task is open in this chat");
   assert.equal(h.ok, false);
 });
+
+test("D-rev27 (F): an order with another action than the live run's is never a steer of that run", async () => {
+  const steerBrain = () => ({ intent: "steer", hint: "message chinnu saying hi" }) as Intent;
+  const live = world(ROWS.running!, steerBrain);
+  live.deps.steerIsOrder = async (_c, text) => text === "message chinnu saying hi";
+  await handleUserEvent("chat-1", say("message chinnu saying hi"), live.deps);
+  assert.ok(!names(live.calls).includes("steerRun"), "not handed to the running run");
+  assert.deepEqual(names(live.calls), ["newChat"], "a new order: its own chat (A7)");
+  // A real steer of the same task stays a steer.
+  const same = world(ROWS.running!, steerBrain);
+  same.deps.steerIsOrder = async () => false;
+  await handleUserEvent("chat-1", say("search the name first"), same.deps);
+  assert.deepEqual(names(same.calls), ["steerRun"]);
+});

@@ -47,6 +47,7 @@ import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
 import { knownCard } from "@/lib/known-subagent";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
+import { orderHost, ROUTE_ACTIONS, sameHost, type RouteAction } from "@/lib/route-skill-check";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -308,6 +309,17 @@ function liveDeps(out: ControlOut): HandleDeps {
       return { intent: pick.intent, reply: pick.reply, tools: pick.tools };
     }),
     appendUser: (chatId, text) => withRequestUser((tx, user) => appendCard(tx, user.id, "user", textCard(text), { chatId, ...(out.msgId ? { id: out.msgId } : {}) })),
+    // D-rev27 (F): a steer that is an order of another task action than the live run's stored one (send, pay, play,
+    // fill a form; never "search ..." or an unclear hint) or of a skill on another site is a new order.
+    steerIsOrder: (chatId, text) => withRequestUser(async (tx, user) => {
+      const prev = await chatOrderAction(tx, chatId);
+      if (!prev) return false;
+      const task = await chatTaskStateOf(tx, chatId);
+      const pick = await routeSkill(tx, { userId: user.id }, text, { needSite: true, chatSite: task?.site ?? null, prev });
+      if (pick.failed || !pick.action || pick.action === "other" || pick.action === "search") return false;
+      const here = task?.site ? orderHost(siteStartUrl(task.site) ?? task.site) : null;
+      return pick.action !== prev || (pick.site !== null && !(here && sameHost(pick.site, here)));
+    }),
     reply: (chatId, text, buttons) => withRequestUser(async (tx, user) => {
       const bs = (buttons ?? []).map((b) => replyAction(b, out.runId)).filter((b): b is BrainButton => !!b);
       const tok = out.tok;
@@ -725,7 +737,34 @@ async function answerValue(tx: Tx, user: { id: string }, w: NonNullable<Awaited<
 }
 
 /** M6 E2: the chat's first order: the new-order path (router, "I know this one", site check, learning) in THIS chat. */
+/**
+ * D-rev27 (B): the order's action (route_skill's reading) is kept with the run it starts (runs.loop_state.orderAction,
+ * no migration): the chat's next site-less order is compared with it in code (checkRoutePick `prev`), never with a
+ * second model guess, and a steer of a live run is checked against it (handle.ts `steerIsOrder`).
+ */
+async function noteOrderAction(tx: Tx, out: { start?: { run_id?: string }; site?: ChatResult }, action: RouteAction | undefined) {
+  const runId = out.start?.run_id ?? out.site?.start?.run_id;
+  if (!runId || !action) return;
+  await tx.update(runs).set({ loopState: sql`coalesce(${runs.loopState}, '{}'::jsonb) || ${JSON.stringify({ orderAction: action })}::jsonb` }).where(eq(runs.id, runId));
+}
+
+/** The chat's stored order action (its current run's), or null. */
+async function chatOrderAction(tx: Tx, chatId: string): Promise<RouteAction | null> {
+  const runId = (await chatTaskStateOf(tx, chatId))?.runId;
+  if (!runId) return null;
+  const [r] = await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
+  const a = (r?.ls as { orderAction?: string } | null)?.orderAction;
+  return a && (ROUTE_ACTIONS as readonly string[]).includes(a) ? (a as RouteAction) : null;
+}
+
 async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { text: string; agentId?: string; sessionId?: string; echo: boolean }) {
+  const noted: { action?: RouteAction } = {};
+  const out = await firstOrderRouted(tx, user, chatId, o, noted);
+  await noteOrderAction(tx, out as never, noted.action);
+  return out;
+}
+
+async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o: { text: string; agentId?: string; sessionId?: string; echo: boolean }, noted: { action?: RouteAction }) {
   const { text, agentId, sessionId } = o;
   siteAsks.delete(askKey(user.id, chatId)); // a new order closes an open site question of this chat
   const pii = scanPii([text]).length > 0;
@@ -740,7 +779,9 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
   // is only offered ("I know this one": [run it] [learn again], D-rev20); it never runs unasked. A learning start goes
   // under the chat's agent (RN-2).
   const chatAgent = (await chatAgentSkill(tx, chatId))?.agentId ?? null;
-  const pick = await routeSkill(tx, { userId: user.id, sessionId: session.id }, text);
+  // D-rev27 (B): read even with no saved skill (needSite), so the order's action is kept with the run it starts.
+  const pick = await routeSkill(tx, { userId: user.id, sessionId: session.id }, text, { needSite: true });
+  noted.action = pick.action;
   if (pick.skill) {
     // D-rev25 (1, RC-9): a due skill is learned again here too (a new chat), never offered with [run it].
     const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: text, agentId: agentId ?? chatAgent ?? undefined, site: pick.site });
@@ -748,7 +789,7 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
   }
   if (pick.skill) {
     const k = { subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 };
-    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }), { chatId });
+    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }, pick.site ?? pick.skill.sites[0]), { chatId });
     return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: k.subagentId }) };
   }
   const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? chatAgent ?? undefined });
@@ -775,7 +816,7 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
   if (due) return { chatId, checking, dispatch, site: due };
   const [sub] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, reply.run.subagentId)).limit(1);
   const k = { subagentId: reply.run.subagentId, agentId: reply.run.agentId, name: sub?.name ?? "a saved skill", score: 0 };
-  await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }), { chatId });
+  await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }, (await savedSkillHosts(tx, k.subagentId))[0]), { chatId });
   return { chatId, checking, dispatch };
 }
 
@@ -814,6 +855,17 @@ async function nextRun(
   tx: Tx, user: { id: string }, chatId: string,
   n: { text: string; agentId?: string; site: string | null; newSite: boolean; prevGoal: string; echo: boolean },
 ) {
+  const noted: { action?: RouteAction } = {};
+  const out = await nextRunRouted(tx, user, chatId, n, noted);
+  await noteOrderAction(tx, out as never, noted.action);
+  return out;
+}
+
+async function nextRunRouted(
+  tx: Tx, user: { id: string }, chatId: string,
+  n: { text: string; agentId?: string; site: string | null; newSite: boolean; prevGoal: string; echo: boolean },
+  noted: { action?: RouteAction },
+) {
   // M5 C2: the chat so far (read before this message is added): summary + the last user messages, each checked.
   const before = await userTextsOf(tx, chatId);
   const summary = (await chatTaskStateOf(tx, chatId))?.summary ?? null;
@@ -829,10 +881,11 @@ async function nextRun(
   // real id, the skill's site, same action) and the order's site. The site is where the order says the task is done,
   // never a word of the message body ("message ravi saying check amazon" stays in the chat's site).
   const chat = await chatAgentSkill(tx, chatId);
-  const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site, previous: n.prevGoal });
-  if (pick.askApp && !n.newSite) {
-    // D-rev26: no site named, no saved skill does it, and it is not what this chat did ("message chinnu saying hi"
-    // after a song): one question with code-built options; never typed into this chat's site.
+  const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site, prev: await chatOrderAction(tx, chatId) });
+  noted.action = pick.action;
+  if ((pick.askApp || (pick.failed && n.site)) && !n.newSite) {
+    // D-rev26/27: no site named, no saved skill does it, and it is not this chat's stored action (or the route failed,
+    // or the action is unclear): one question with code-built options; never typed into this chat's site.
     await appendCard(tx, user.id, "assistant", await whichAppCard(tx, n.text, n.site), { chatId });
     return { chatId, checking: [] as string[] };
   }
@@ -856,16 +909,11 @@ async function nextRun(
   if (pick.skill) {
     // D-rev20: a skill this chat does not own is offered ("I know this one"), never replayed unasked.
     const learn = { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}) };
-    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 }, learn), { chatId });
+    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 }, learn, pick.site ?? pick.skill.sites[0]), { chatId });
     return { chatId, checking: [] as string[] };
   }
-  if (chat?.subagentId && !n.newSite) {
-    // D-rev26: route_skill did not pick the chat's own skill, but a learning run here is that task again: a due skill
-    // is re-learned (its old steps as the guide, a save is its next version), never a plain second skill.
-    const context = chatContext({ prevGoal: n.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: n.text });
-    const r = await relearnRoute(tx, user, chatId, chat.subagentId, { taskText: n.text, agentId: n.agentId ?? chat.agentId ?? undefined, site: n.site, context });
-    if (r) return { chatId, checking: [] as string[], site: r };
-  }
+  // D-rev27 (A): route_skill picked no skill, so the order is not the chat's skill's action: a plain learning run
+  // (never a re-learn of the chat's skill, which would save another task as its next version).
   const routed = { agentId: chat?.agentId ?? null };
   const startUrl = n.site ? siteStartUrl(n.site) : undefined;
   const context = chatContext({ prevGoal: n.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: n.text });

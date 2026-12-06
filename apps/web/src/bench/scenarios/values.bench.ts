@@ -8,6 +8,7 @@ import { textHash } from "@orchesh/snapshot";
 import { profileTable, q, runValuesProblems, subagentOf } from "../harness/checks";
 import { approveSend, lastCard, lastRun, runSkill, typedOn, waOrder, ytOrder } from "../harness/flows";
 import { i1, i9 } from "../harness/invariants";
+import { intentReply } from "../harness/brain-policy";
 import { scenario } from "../harness/scenario";
 import { HOSTS } from "../harness/world";
 import { POST as createRunRoute } from "@/app/api/runs/route";
@@ -167,6 +168,13 @@ scenario("values:yt-chat-message-no-site-goes-to-whatsapp-skill", {}, async (w) 
   const offer = [...(await w.human.cards())].reverse().find((c) => (c.data as { known?: unknown }).known);
   const known = (offer?.data as { known?: { subagentId: string; taskText: string } } | undefined)?.known;
   assert.ok(known, "the WhatsApp skill is offered for it (I know this one)");
+  // D-rev27 (G): the offer names the site it runs on.
+  assert.match(String((offer!.data as { markdown?: string }).markdown), /on whatsapp\.test/);
+  // D-rev27 (C): the prompt's rule 3 (no site named: the ONE skill of the same action, on any site) was sent, and the
+  // answer followed it (the bench model picks across sites only while the prompt says so).
+  const routed = w.model.byTool("route_skill").at(-1)!;
+  assert.match(routed.text, /The order names no site: pick the ONE skill that does the same action, on any site\./);
+  assert.doesNotMatch(routed.text, /husn song/, "the chat's earlier order is not sent to the route model (R2)");
   await w.human.action({ type: "run_start", subagentId: known.subagentId, taskText: known.taskText }); // [run it]
   await approveSend(w);
   assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"], "nothing typed on YouTube");
@@ -187,6 +195,37 @@ scenario("values:yt-chat-message-no-site-no-skill-asks-which-app", {}, async (w)
   assert.ok(opts.every((b) => b.action.type === "say" && /^message chinnu saying hi on /.test(b.action.text)), JSON.stringify(opts));
   assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"], "nothing typed on YouTube");
   assert.deepEqual(w.sent(), []);
+});
+
+scenario("values:yt-chat-route-fails-asks-which-app", {}, async (w) => {
+  // D-rev27 (B): the route model fails: a site-less order is asked about, never continued in the YouTube tab.
+  await ytOrder(w, YT);
+  const runs = (await w.allRuns()).length;
+  w.model.use({ route_skill: () => { throw new Error("bench: route model down"); } });
+  await w.human.say("message chinnu saying hi");
+  assert.equal((await w.allRuns()).length, runs, "no run started");
+  assert.ok((await w.human.cards()).some((c) => /which app should i use/i.test(String((c.data as { markdown?: string }).markdown ?? ""))), "asked which app");
+  assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"], "nothing typed on YouTube");
+});
+
+scenario("values:yt-run-live-message-is-not-a-steer", { invariants: false }, async (w) => {
+  // D-rev27 (F): the YouTube run is live (it waits for the user); the brain reads "message chinnu saying hi" as a steer
+  // of it. Its action (send a message) is not the run's (play): a new order, never handed to the YouTube run.
+  const good = w.model.policy("explore_act")!;
+  w.model.use({ explore_act: () => ({ op: "STUCK", reason: "two videos could fit" }) });
+  await w.human.say(YT);
+  const yt = (await lastRun(w))!;
+  assert.ok(["waiting_human", "running"].includes(yt.status), `the YouTube run is live: ${yt.status}`);
+  w.model.use({ explore_act: good, brain_reply: (req) => {
+    const msg = req.text.slice(req.text.lastIndexOf("<message>"));
+    return /message chinnu saying hi/.test(msg) ? intentReply(req, { intent: "steer", hint: "message chinnu saying hi" }) : intentReply(req, { intent: "question" });
+  } });
+  const hints = JSON.stringify(((await w.allRuns()).find((r) => r.id === yt.id)!.loopState as { training?: { hints?: unknown } }).training?.hints ?? []);
+  await w.human.say("message chinnu saying hi");
+  const after = (await w.allRuns()).find((r) => r.id === yt.id)!;
+  assert.equal(JSON.stringify((after.loopState as { training?: { hints?: unknown } }).training?.hints ?? []), hints, "no hint given to the YouTube run");
+  assert.ok(!typedOn(w, HOSTS.yt).some((t) => /chinnu|^hi$/i.test(t)), "nothing of it typed on YouTube");
+  assert.equal((await w.chats()).length, 2, "a new order: its own chat (A7)");
 });
 
 scenario("values:api-runs-start-same-path", { world: STABLE }, async (w) => {

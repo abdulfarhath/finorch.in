@@ -9,7 +9,7 @@ import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
 import { agents, and, desc, eq, isNotNull, loadVerifiedSkill, rules, skills, subagents, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
-import { checkRoutePick, ROUTE_ACTIONS, type RouteSkillEntry } from "./route-skill-check";
+import { checkRoutePick, ROUTE_ACTIONS, type RouteAction, type RouteSkillEntry } from "./route-skill-check";
 import { cleanHost } from "./site-check";
 
 /** Saved skills listed at most (the newest first). */
@@ -21,19 +21,17 @@ const tool = (ids: string[]): CodeTool => ({
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["skill_id", "site", "order_action", "skill_action", "previous_action"],
+    required: ["skill_id", "site", "order_action", "skill_action"],
     properties: {
       skill_id: { type: "string", enum: [...ids, "none"] },
       site: { type: "string", maxLength: 253 },
       order_action: { type: "string", enum: [...ROUTE_ACTIONS] },
       skill_action: { type: "string", enum: [...ROUTE_ACTIONS] },
-      previous_action: { type: "string", enum: [...ROUTE_ACTIONS] },
     },
   },
 });
 const zOut = z.object({
   skill_id: z.string().max(80), site: z.string().max(253), order_action: z.enum(ROUTE_ACTIONS), skill_action: z.enum(ROUTE_ACTIONS),
-  previous_action: z.enum(ROUTE_ACTIONS),
 });
 
 /** The user's saved (approved, signed, verified) skills: id, name, agent, sites, param names. RLS: the caller's own. */
@@ -55,11 +53,12 @@ export async function savedSkillList(tx: Tx): Promise<RouteSkillEntry[]> {
   return out;
 }
 
-export type RouteSkillResult = { skill: RouteSkillEntry | null; site: string | null; askApp?: boolean };
+/** `failed`: the model call failed (D-rev27: a site-less order is then asked about, never continued on a guess). */
+export type RouteSkillResult = { skill: RouteSkillEntry | null; site: string | null; action?: RouteAction; askApp?: boolean; failed?: true };
 
 /** One call. No skill and `needSite` false: no call (nothing to pick). An AI failure: no pick, no site. */
 export async function routeSkill(
-  tx: Tx, ctx: { userId: string; sessionId?: string }, order: string, o: { needSite?: boolean; chatSite?: string | null; previous?: string | null } = {},
+  tx: Tx, ctx: { userId: string; sessionId?: string }, order: string, o: { needSite?: boolean; chatSite?: string | null; prev?: RouteAction | null } = {},
 ): Promise<RouteSkillResult> {
   const text = order.replace(/\s+/g, " ").trim().slice(0, 500);
   const list = await savedSkillList(tx);
@@ -70,13 +69,13 @@ export async function routeSkill(
   try {
     const { output } = await call(
       { purpose: zAiPurpose.enum.route, prompt: "route-skill", schema: zOut, tool: tool(list.map((s) => s.id)), vars: {
-        order: text, previous: (o.previous ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || "none", skills: skillsVar, sites: allowed.map((r) => r.domain).slice(0, 40).join(", ") || "(none)",
+        order: text, skills: skillsVar, sites: allowed.map((r) => r.domain).slice(0, 40).join(", ") || "(none)",
       } },
       { tx, userId: ctx.userId, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) },
     );
-    return checkRoutePick(output, list, o.chatSite);
+    return checkRoutePick(output, list, o.chatSite, o.prev); // D-rev27: the chat's stored action, never sent to the model
   } catch (e) {
-    if (e instanceof AiError) return { skill: null, site: null }; // the ai_usage row stays in the caller's tx
+    if (e instanceof AiError) return { skill: null, site: null, failed: true }; // the ai_usage row stays in the caller's tx
     throw e;
   }
 }
