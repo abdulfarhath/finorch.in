@@ -16,6 +16,8 @@ const EXT = join(import.meta.dirname, "..", "..", "..", "extension", "src");
 const NOT_ON_SCREEN = new Set([
   // the router prompt to the AI (not shown to the user)
   "web:lib/orchestrator-keywords.ts",
+  // the bench's scripted brain finds the "Agents and sub-agents" heading of the orchestrator prompt (test code, CORE2-0)
+  "web:bench/harness/brain-policy.ts",
 ]);
 
 function files(dir: string): string[] {

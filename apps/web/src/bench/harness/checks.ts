@@ -48,6 +48,6 @@ export async function runValuesProblems(w: World): Promise<string[]> {
 /** The subagent of a skill version. */
 export async function subagentOf(w: World, skillId: string): Promise<{ id: string; agentId: string; name: string }> {
   const [r] = await q<{ id: string; agent_id: string; name: string }>(w, `select s.id, s.agent_id, s.name from skills k join subagents s on s.id = k.subagent_id where k.id = '${skillId.replace(/[^0-9a-f-]/g, "")}'`);
-  if (!r) throw new Error(`bench: no subagent for skill ${skillId}`);
+  if (!r) throw new Error(`bench: no saved skill row for ${skillId}`);
   return { id: r.id, agentId: r.agent_id, name: r.name };
 }
