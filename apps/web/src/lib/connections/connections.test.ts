@@ -336,6 +336,38 @@ test("D-rev13: the approve card says what goes and to whom (the brain never sees
   assert.match(closedWords("changed"), /values changed.*Ask again/);
 });
 
+test("D-secret1: a tool call that names session.mail_1 (input or summary) is not refused; a real secret still is", async () => {
+  const reg = await import("./index");
+  const { useConnector, safeSummary } = await import("./run-tool");
+  const store = memStore();
+  await store.saveTokens("demo", { access_token: "AT-x" }, { scopes: [], accountLabel: null });
+  const vault = new Map([
+    ["session.mail_1", { label: "Mail 1", value: "ca@client.example" }],
+    ["session.demo_invoices_2", { label: "Invoices 2", value: "[{\"no\":\"INV-9002\"}]" }],
+  ]);
+  const deps = {
+    store, userId: USER, sessionId: "s1", chatId: CHAT, env,
+    available: async () => reg.toolsFor(["demo"]).map((tool) => ({ tool, provider: "demo", app: "Demo", apiHosts: [] })),
+    putValue: async (name: string) => name,
+    getValue: async (name: string) => vault.get(name)?.value ?? null,
+    stamps: async (names: readonly string[]) => new Map(names.flatMap((n) => {
+      const v = vault.get(n);
+      return v ? [[n, { label: v.label, stamp: createHash("sha256").update(v.value).digest("hex") }] as const] : [];
+    })),
+    createCall: async () => "0190a000-0000-7000-8000-0000000000e3",
+  };
+  const r = await useConnector(deps, { tool: "demo.send_note", input: { note: "session.demo_invoices_2", to: "session.mail_1" } });
+  assert.ok(r.ok, r.ok ? "" : r.note);
+  assert.match((r.card.data as { markdown: string }).markdown, /It sends: Invoices 2, Mail 1\./);
+  assert.equal(safeSummary("Sent to session.mail_1, session.mail_2 and session.mail_3.", [], 0), "Sent to session.mail_1, session.mail_2 and session.mail_3.");
+  // A real secret is still refused, in the input and in the summary (made-up values).
+  for (const note of ["password is Tiger@123", "pwd=Tiger@123", "otp is 482913", "key ghp_ABCDEFGHIJKLMNOPQRSTuvwx1234"]) {
+    const bad = await useConnector(deps, { tool: "demo.send_note", input: { note, to: "session.mail_1" } });
+    assert.equal(bad.ok, false, note);
+  }
+  assert.equal(safeSummary("Sent to session.mail_1 with password Tiger@123", [], 0), "Done.");
+});
+
 test("D-rev13: refresh under a lock (one refresh for two callers); only invalid_grant ends the link; a 401 gets one retry", async () => {
   const db = await import("@orchesh/db");
   const reg = await import("./index");
