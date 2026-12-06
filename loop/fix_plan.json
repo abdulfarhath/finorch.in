@@ -799,8 +799,9 @@
             "live:prompt-and-schema-reload-without-restart"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-live1, D-rev15 (main f2f3c0b)"
         },
         {
           "id": "CORE2-7",
@@ -822,8 +823,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-165, D-rev18 (main 23c7eb8)"
         },
         {
           "id": "CORE2-UI-2",
@@ -834,8 +836,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-165, D-rev18 (main 23c7eb8)"
         },
         {
           "id": "CORE2-UI-3",
@@ -845,8 +848,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-165 (main 23c7eb8)"
         },
         {
           "id": "CORE2-UI-4",
@@ -857,8 +861,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-165, D-rev18 (main 23c7eb8)"
         },
         {
           "id": "CORE2-UI-5",
@@ -869,8 +874,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-166, D-rev16 (main e993364)"
         },
         {
           "id": "CORE2-UI-6",
@@ -882,8 +888,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-166 (main e993364)"
         },
         {
           "id": "CORE2-UI-7",
@@ -893,8 +900,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-167, D-rev16 (main e993364)"
         },
         {
           "id": "CORE2-UI-8",
@@ -905,8 +913,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-169 (main 4ba1227)"
         },
         {
           "id": "CORE2-UI-9",
@@ -917,8 +926,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "audit table in chat; removals in D-165/D-166 (main 23c7eb8, e993364)"
         },
         {
           "id": "CORE2-UI-10",
@@ -929,8 +939,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-168, D-rev18 (main 23c7eb8)"
         },
         {
           "id": "CORE2-UI-11",
@@ -941,8 +952,9 @@
             "headless screenshots light + dark, wide + phone"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "",
+          "evidence": "D-170, D-rev17 (main 0395ea7); package D-171 (main 05ff5a4)"
         }
       ]
     }
