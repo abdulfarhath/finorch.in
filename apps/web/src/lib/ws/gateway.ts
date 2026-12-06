@@ -8,6 +8,10 @@
  * close 4400); every outbound frame passes zServerFrame. The first frame after every (re)connect is
  * `start {mode, title?, who?, start_url?}` (X2), then the run's handler takes over (progress, stuck, WAIT ...).
  * One live socket per run: a new one closes the old with 1000, so a second device forgets the run.
+ * D-rev20: frames of one run are handled in arrival order (frame-queue.ts). A run whose socket closes and stays closed
+ * for BROWSER_GRACE_MS (another chat's run took the browser) waits for the user (gate SETUP, "waiting for the
+ * browser"); its reconnect ends that wait (socket-gone.ts, browser-hold.ts). A pinned run whose tab is gone
+ * (`tab_gone` result, a snapshot from another tab) waits the same way ("the tab closed").
  *
  * Two handlers: `training` runs go to engine/training.ts, every other mode to the replay loop (engine/loop.ts).
  * `control` frames (pause / resume / take_over / skip / stop; idempotent, may arrive late from the outbox) go to the
@@ -27,7 +31,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { RawData, WebSocket, WebSocketServer } from "ws";
 import {
-  agents, eq, isTerminal, runs, skills, subagents, withUser, type Db,
+  agents, eq, isTerminal, runs, setRunTab, skills, subagents, withUser, type Db,
 } from "@orchesh/db";
 import {
   ENUMS, zClientFrame, zServerFrame, type ClientFrame, type ControlAction, type RunMode, type ServerFrame,
@@ -37,6 +41,10 @@ import { isDeviceActive, onDeviceRevoked } from "../device";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { subagentStartUrl, trainingStartUrl } from "../start-url";
 import { type RunClaims, verifyRunJwt } from "./jwt";
+import { tabCheck } from "./tab-check";
+import { frameQueue, type FrameQueue } from "./frame-queue";
+import { BROWSER_GRACE_MS, heldResult } from "./socket-gone";
+import { holdRun, resumeFromHold } from "./browser-hold";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
 
@@ -57,7 +65,13 @@ interface RunHandler<F = InFrame> {
   onControl?(runId: string, action: ControlAction): void | Promise<void>;
 }
 
-type Conn = { ws: WebSocket; runId: string; userId: string; deviceId: string; training: boolean; inSeq: number; outSeq: number };
+type Conn = {
+  ws: WebSocket; runId: string; userId: string; deviceId: string; training: boolean; inSeq: number; outSeq: number;
+  /** CORE2-5 A4: the run's pinned tab once read or written (runs.tab_id; null = none yet); undefined = not read yet. */
+  pin?: number | null;
+  /** D-rev20 (review 6): this connection's frames, handled one after another in arrival order. */
+  queue: FrameQueue;
+};
 
 // shortcut: connections live in this process only (one app process in v1; a second one is refused per run by the advisory lock below) — upgrade: sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket.
 type GatewayState = {
@@ -142,11 +156,24 @@ export function closeRun(runId: string, code: number): void {
   state.conns.get(runId)?.ws.close(code);
 }
 
+/** Handler calls still running (S4 `gatewayIdle`). */
+const pending = new Set<Promise<void>>();
+
 /** Runs a handler call without letting a throw or rejection reach the socket. Logs the run id only. */
 function call(runId: string, fn: () => void | Promise<void>): void {
-  Promise.resolve()
+  const p: Promise<void> = Promise.resolve()
     .then(fn)
-    .catch((e: unknown) => console.error(`ws: run handler failed for run ${runId}:`, e instanceof Error ? e.name : "error"));
+    .catch((e: unknown) => console.error(`ws: run handler failed for run ${runId}:`, e instanceof Error ? e.name : "error"))
+    .finally(() => pending.delete(p));
+  pending.add(p);
+}
+
+/**
+ * S4 (SPEC-5 §7, CORE2-0 bench): resolves when no handler call of this gateway is running (new calls that start
+ * meanwhile are waited for too). The bench uses it to know the server side is idle; the app does not call it.
+ */
+export async function gatewayIdle(): Promise<void> {
+  while (pending.size) await Promise.allSettled([...pending]);
 }
 
 /** A control the run's handler does not take: applied as a run status move (idempotent: same status = no-op). */
@@ -176,6 +203,38 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
   if (m.seq <= c.inSeq) return c.ws.close(CLOSE.protocol, "seq");
   c.inSeq = m.seq;
   const r = raw as Record<string, unknown>;
+  // D-rev20 (review 6): queued, so a frame handled at once (a gate) never overtakes the first snapshot's pin write.
+  void c.queue(() => handle(c, m, r));
+}
+
+/** One checked frame, in arrival order: the tab pin (A4), the held tab (D-rev20), then the run's loop. */
+async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Promise<void> {
+  // CORE2-5 A4: the first snapshot pins the run to its tab (runs.tab_id + its host, runs.tab_origin, written once); a
+  // snapshot from another tab is dropped, so the loop never acts on a page the run does not own.
+  if (m.t === "snapshot" && m.tab_id !== undefined) {
+    const tab = m.tab_id;
+    if (c.pin === undefined || c.pin === null) {
+      // A DB error leaves the run unpinned for now (the next snapshot tries again); the frame still goes on.
+      c.pin = await withUser(appDb(), c.userId, (tx) => setRunTab(tx, c.runId, tab, m.host?.split(":")[0] ?? null)).then((p) => p.tabId, () => null);
+    }
+    if (tabCheck(c.pin, tab) === "wrong_tab") {
+      // D-rev20 (review 2): not dropped in silence: the run waits for the user ("the tab closed").
+      console.warn(`ws: run ${c.runId}: snapshot from another tab dropped (wrong_tab)`);
+      return holdRun(c.userId, c.runId, "tab");
+    }
+  }
+  // D-rev20 (review 2): the pinned tab is gone. The run waits ("the tab closed"); its loop reads the act as held (it
+  // did not run), so it never retries in another tab.
+  const held = m.t === "result" ? heldResult(m) : null;
+  if (m.t === "result" && held) {
+    await holdRun(c.userId, c.runId, "tab");
+    return dispatch(c, { ...m, ...held }, { ...r, ...held });
+  }
+  dispatch(c, m, r);
+}
+
+/** Hands a checked frame to the run's loop (training or replay) or applies a side panel control. */
+function dispatch(c: Conn, m: ClientFrame, r: Record<string, unknown>): void {
   if (c.training) {
     const h = state.training;
     if (!h) return;
@@ -199,12 +258,17 @@ type Palette = (typeof ENUMS.agentPalette)[number];
  */
 async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
   return withUser(appDb(), c.userId, async (tx): Promise<OutFrame> => {
-    const [run] = await tx.select({ skillId: runs.skillId, loopState: runs.loopState, status: runs.status }).from(runs).where(eq(runs.id, c.runId));
+    const [run] = await tx.select({ skillId: runs.skillId, loopState: runs.loopState, status: runs.status, tabId: runs.tabId, tabOrigin: runs.tabOrigin }).from(runs).where(eq(runs.id, c.runId));
+    // CORE2-5 A4: the pinned tab goes with every (re)connect's `start`, so the worker acts only there.
+    const pin = run?.tabId ?? null;
+    c.pin = pin;
+    // D-rev20 (review 3): with the pin's host: after a browser restart a tab id may belong to another tab.
+    const pinned = pin !== null ? { tab_id: pin, ...(run?.tabOrigin ? { tab_origin: run.tabOrigin } : {}) } : {};
     // A4: a start page only for a run that is queued or running. A paused / waiting run that reconnects (worker
     // restart, browser start) never opens its site again; the extension also opens it once per run only.
     const live = run?.status === "queued" || run?.status === "running";
     const own = live ? trainingStartUrl(run?.loopState) : undefined;
-    if (mode === "training" || !run?.skillId) return { t: "start", mode, title: "Training", ...(own ? { start_url: own } : {}) };
+    if (mode === "training" || !run?.skillId) return { t: "start", mode, title: "Training", ...(own ? { start_url: own } : {}), ...pinned };
     const [sk] = await tx.select({ name: subagents.name, colour: agents.colour, subagentId: subagents.id }).from(skills)
       .innerJoin(subagents, eq(subagents.id, skills.subagentId)).innerJoin(agents, eq(agents.id, subagents.agentId))
       .where(eq(skills.id, run.skillId)).limit(1);
@@ -213,13 +277,21 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
       t: "start", mode, title: (sk?.name ?? "Run").slice(0, 80),
       ...(sk && PALETTES.includes(sk.colour) ? { who: sk.colour as Palette } : {}),
       ...(startUrl ? { start_url: startUrl } : {}),
+      ...pinned,
     };
   }).catch((): OutFrame => ({ t: "start", mode }));
 }
 
-function attach(ws: WebSocket, claims: RunClaims, mode: RunMode): void {
+/**
+ * S4 (SPEC-5 §7, CORE2-0 bench): attaches an already admitted socket. The upgrade path below calls it after the
+ * Origin, JWT, device and advisory-lock checks; the bench calls it with a fake socket (`ws`-like: on, send, close,
+ * readyState, OPEN, terminate) and the run's claims, so every frame still goes through `receive` (zod + seq) and
+ * `startFrame`.
+ */
+export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): void {
   const c: Conn = {
     ws, runId: claims.run_id, userId: claims.user_id, deviceId: claims.ext_session_id, training: mode === "training", inSeq: 0, outSeq: 0,
+    queue: frameQueue((e: unknown) => console.error(`ws: frame failed for run ${claims.run_id}:`, e instanceof Error ? e.name : "error")),
   };
   state.conns.get(c.runId)?.ws.close(CLOSE.done, "replaced");
   state.conns.set(c.runId, c);
@@ -229,11 +301,18 @@ function attach(ws: WebSocket, claims: RunClaims, mode: RunMode): void {
     if (state.conns.get(c.runId) !== c) return; // replaced: the new socket keeps the lock
     state.conns.delete(c.runId);
     unlockRun(c.runId);
+    // D-rev20 (review 1): another chat's run took the browser (or the socket dropped). After a grace time without a
+    // new socket, the run waits for the user ("waiting for the browser") instead of being lost.
+    setTimeout(() => {
+      if (!hasSocket(c.runId)) call(c.runId, () => holdRun(c.userId, c.runId, "browser"));
+    }, BROWSER_GRACE_MS).unref?.();
   });
   // shortcut: no server ping; a dead TCP socket stays in the map until the extension reconnects and replaces it — upgrade: ws.ping() every 30 s and terminate on a missed pong.
   call(c.runId, async () => {
     // CONTRACT X2: `start` is the first frame after every (re)connect, then the handler's frames.
     sendToRun(c.runId, await startFrame(c, mode));
+    // D-rev20 (review 1): the browser is back: a "waiting for the browser" hold ends and the run goes on.
+    await resumeFromHold(c.userId, c.runId).catch(() => undefined);
     const handler = c.training ? state.training : state.handler;
     if (handler && state.conns.get(c.runId) === c) await handler.onOpen(c.runId);
   });
@@ -262,7 +341,7 @@ async function upgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duple
   const result = await admit(token);
   wss.handleUpgrade(req, socket, head, (ws) => {
     if (typeof result === "number") ws.close(result);
-    else attach(ws, result.claims, result.mode);
+    else attachSocket(ws, result.claims, result.mode);
   });
 }
 

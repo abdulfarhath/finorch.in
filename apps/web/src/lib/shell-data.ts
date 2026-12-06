@@ -17,7 +17,7 @@ import { withRequestUser } from "./session";
 /** D-165: how many recent chats the chat list (beside the menu, and the chat header popover) shows before "all chats". */
 const MENU_CHATS = 12;
 
-const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit"];
+const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit", "needs_repair"];
 const LIVE: RunStatus[] = ["queued", "running"];
 /** Same window as the monthly cap in packages/ai-proxy (1st of the month, 00:00 UTC). */
 const MONTH_START = sql`date_trunc('month', now(), 'UTC')`;

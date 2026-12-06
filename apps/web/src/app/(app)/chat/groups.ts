@@ -175,10 +175,10 @@ export function newestActionable(list: readonly CardMsg[], quiet: ReadonlyMap<st
 }
 
 /** Run statuses whose live line shows the waiting (amber) dot: the run needs the user (or waits in the queue). */
-export const WAITING_LINE: ReadonlySet<string> = new Set(["waiting_human", "paused", "ready_to_submit", "queued"]);
+export const WAITING_LINE: ReadonlySet<string> = new Set(["waiting_human", "paused", "ready_to_submit", "needs_repair", "queued"]);
 
 /** Statuses where the run waits for the user (not "queued": that waits for the extension). */
-const NEEDS_YOU: ReadonlySet<string> = new Set(["waiting_human", "paused", "ready_to_submit"]);
+const NEEDS_YOU: ReadonlySet<string> = new Set(["waiting_human", "paused", "ready_to_submit", "needs_repair"]);
 
 /**
  * D-rev18: the one live line the chat shows. The newest line of a run that waits for the user wins, so a newer

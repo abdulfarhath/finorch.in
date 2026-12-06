@@ -34,9 +34,9 @@ export async function importRecorder(text: unknown): Promise<{ ok?: true; error?
 
   try {
     await withRequestUser(async (tx, user) => {
-      await newOrderChat(tx, { userId: user.id });
+      const chatId = await newOrderChat(tx, { userId: user.id });
       const session = await userSession(tx, user.id);
-      const input = { sessionId: session.id, goal };
+      const input = { sessionId: session.id, chatId, goal }; // CORE2-5: the run belongs to its new chat (runs.chat_id)
       let runId: string;
       try {
         // The start page only when its site already has a confirmed allow rule (checkStart); else the run has none.

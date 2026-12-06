@@ -31,8 +31,10 @@ export class TrainingRefusedError extends RunError {
 export type EngineUser = { id: string };
 
 export type StartTrainingInput = {
-  /** Work session of the chat (every run belongs to one; one active run per session). */
+  /** Work session of the chat (every run belongs to one: its values). */
   sessionId: string;
+  /** CORE2-5: the chat the run belongs to (runs.chat_id); its slot holds one active run. None = a run outside a chat. */
+  chatId?: string;
   /** The user's order, as typed (TRAINING_LOOP §2). Free-text items ("a pant") stay here; never a saved value. */
   goal: string;
   /** Officer the new soldier will likely go under (placement hint only). */
@@ -68,7 +70,7 @@ export async function startTrainingRun(tx: Tx, user: EngineUser, input: StartTra
   if (!goal) throw new TrainingRefusedError("Say what the task is, then start training.");
   const host = await checkStart(tx, input.startUrl);
   const run = await createRun(tx, {
-    userId: user.id, sessionId: input.sessionId, mode: "training", goal,
+    userId: user.id, sessionId: input.sessionId, chatId: input.chatId, mode: "training", goal,
     loopState: {
       training: newTrainingState({
         startUrl: input.startUrl, guide: input.guideText?.slice(0, 4000), agentId: input.agentId, domains: host ? [host] : [],
@@ -89,7 +91,7 @@ export async function startDemoRun(tx: Tx, user: EngineUser, input: Omit<StartTr
   const goal = input.goal.replace(/\s+/g, " ").trim().slice(0, 500) || "Demonstration";
   const host = await checkStart(tx, input.startUrl, true);
   const run = await createRun(tx, {
-    userId: user.id, sessionId: input.sessionId, mode: "demo", goal,
+    userId: user.id, sessionId: input.sessionId, chatId: input.chatId, mode: "demo", goal,
     loopState: { training: newTrainingState({ startUrl: input.startUrl, agentId: input.agentId, domains: host ? [host] : [] }), ...(host ? { site: host } : {}) },
   });
   await auditAs(tx, { userId: user.id, actor: "user" }, "run.demo.start", run.id, host ?? "no start page");
@@ -135,7 +137,8 @@ export async function saveGateInput(tx: Tx, user: EngineUser, input: { runId: st
 // shortcut: `fromStep` is ignored (a retry starts from the beginning of the task) — upgrade: replay resumes at fromStep via confirmed_step_id
 export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string; fromStep?: number }): Promise<{ runId: string }> {
   const r = await runOf(tx, input.runId);
-  if (r.status === "paused") {
+  // CORE2-5: a run that needs repair (A1) resumes in place too: the loop looks at the page again (one more self-heal).
+  if (r.status === "paused" || r.status === "needs_repair") {
     const run = await controlRun(tx, { userId: user.id, actor: "user" }, input.runId, "resume");
     setTimeout(() => runStatusChanged(run.id, run.status), 300); // after commit: the loop looks at the page again
     return { runId: run.id };
@@ -145,7 +148,7 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
     const old = r.loopState.training;
     const host = await checkStart(tx, old?.startUrl, r.mode === "demo");
     const run = await createRun(tx, {
-      userId: user.id, sessionId: r.sessionId, mode: r.mode, goal: r.goal,
+      userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: r.mode, goal: r.goal,
       loopState: {
         training: newTrainingState({ startUrl: old?.startUrl, guide: old?.guide, agentId: old?.agentId, domains: host ? [host] : old?.domains ?? [] }),
         ...(host ? { site: host } : {}),
@@ -156,7 +159,7 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
   }
   if (!r.skillId) throw new TrainingRefusedError(SKILL_MSG_TERMS.noRetry);
   const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId));
-  const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, mode: "prepare", subagentId: sk!.subagentId });
+  const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: "prepare", subagentId: sk!.subagentId });
   await applyRunMode(tx, { id: run.id, skillId: run.skillId });
   await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
   return { runId: run.id };

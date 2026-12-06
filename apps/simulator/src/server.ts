@@ -5,7 +5,7 @@
 // and books the biometric visit on its own site); they say so on the page.
 // Built, never run by the builder (R15, B3). Run: `pnpm sim`.
 import { randomUUID } from "node:crypto";
-import { chatFixture, mailFixture } from "./fixtures.ts";
+import { chatFixture, mailFixture } from "./fixtures/index.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { prefillAll, promoterCount, simClient } from "./clients.ts";

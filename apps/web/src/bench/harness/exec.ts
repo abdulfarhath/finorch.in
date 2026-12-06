@@ -1,0 +1,285 @@
+/**
+ * CORE2-0 bench: the act executor on jsdom (the fake extension's content script). jsdom cannot run the real
+ * `apps/extension/src/page/execute.ts` (no isContentEditable, execCommand, DataTransfer, elementFromPoint, layout), so
+ * this executor does the same acts the same way where jsdom allows, and reuses the extension's PURE rules:
+ *   - click-check.ts: aimTarget (F1), clickWays / mayRetry (F2 ways: pointer, other target, Enter, Space), pageReacted;
+ *   - hands.ts: approveTargetIn / secretBoxIn (J3 approved click, J4 secret fill);
+ *   - @orchesh/snapshot: fromDom + snapshot + scanGates (the real value-blind snapshot and gate rules).
+ * CLICK: pointer events on the deepest element at the "point" (the first-child chain: jsdom has no layout), then the
+ * other ways while the page does not react; `no_effect` when none worked. TYPE: an <input> gets its value + input
+ * events and is READ BACK (D-147); a contenteditable box gets `beforeinput` insertText (then a raw text node) and is
+ * read back after the page settled: `not_typed` when the text is not there. SELECT: a native <select> by option text.
+ * Drift guard: contract.bench.ts checks every frame this fake sends against `zClientFrame` and the failure codes
+ * against CONTRACT.md §5.3.
+ */
+import { gateOfControl, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
+import type { ApproveTarget, Check } from "@orchesh/shared";
+import { aimTarget, clickWays, mayApprovedClick, mayRetry, pageReacted, SELF_FOCUS, type PageMark } from "../../../../extension/src/page/click-check";
+import { approveTargetIn, secretBoxIn } from "../../../../extension/src/hands";
+import type { Tab } from "./browser";
+
+export interface Look {
+  tabId: number;
+  snapshot: Snapshot;
+  refs: (Element | undefined)[];
+  epoch: number;
+  scan: GateScan;
+  url: string;
+}
+
+export type ExecReply = { ok: true } | { ok: false; failure: string };
+
+let epochs = 0;
+
+/** The value-blind snapshot of the tab's page (the real snapshotter, with jsdom hidden / pointer predicates). */
+export function look(tab: Tab, staticSet?: ReadonlySet<string>): Look {
+  const w = tab.window;
+  // jsdom: `hidden` and aria-hidden are read by the snapshotter itself; the fixtures hide with those, not CSS. The
+  // pointer cursor is read from inline style (getComputedStyle per node is too slow for the bench).
+  const inlinePointer = (e: Element | null) => !!e && (e as HTMLElement).style?.cursor === "pointer";
+  const pointer = (n: DomLike) => {
+    const e = n as unknown as Element;
+    return e instanceof w.Element && inlinePointer(e) && !inlinePointer(e.parentElement);
+  };
+  const r = snapshot(fromDom(w.document.body as unknown as DomLike, undefined, pointer), {
+    url: tab.url,
+    ...(staticSet ? { staticSet: () => staticSet } : {}),
+  });
+  return { tabId: tab.id, snapshot: r.snapshot, refs: r.refs.map((x) => x as unknown as Element | undefined), epoch: ++epochs, scan: scanGates(r.snapshot), url: tab.url };
+}
+
+/** CONTRACT §5.2 `check` from the before / after looks (same rules as background.ts `expectCheck`). */
+export function expectCheck(before: Look | undefined, after: Look, actedEl: Element | undefined, targetId: number | undefined): Check {
+  const errs = (s: Snapshot | undefined) => (s?.els ?? []).filter((e) => e.role === "error");
+  const was = new Set(errs(before?.snapshot).map((e) => e.label ?? ""));
+  const now = errs(after.snapshot);
+  const tb = before && targetId !== undefined ? before.snapshot.els[targetId] : undefined;
+  const actedId = actedEl ? after.refs.indexOf(actedEl) : -1;
+  const ta = actedId >= 0 ? after.snapshot.els[actedId] : undefined;
+  const check: Check = {
+    before_epoch: before ? before.epoch : null,
+    page_changed: !before || before.snapshot.page_sig !== after.snapshot.page_sig,
+    url_changed: !before || before.snapshot.url_path !== after.snapshot.url_path,
+    target_after: actedId >= 0 ? actedId : null,
+    errors_before: errs(before?.snapshot).length,
+    errors_after: now.length,
+    new_error: now.some((e) => !was.has(e.label ?? "")) || ta?.state === "error",
+  };
+  if (tb?.state) check.state_before = tb.state;
+  if (ta?.state) check.state_after = ta.state;
+  return check;
+}
+
+// ── page marks (click-check.ts PageMark) ──────────────────────────────────────────────────────────────────────
+
+const ids = new WeakMap<Element, number>();
+let nextMark = 1;
+const markId = (e: Element) => {
+  let n = ids.get(e);
+  if (!n) ids.set(e, (n = nextMark++));
+  return n;
+};
+
+function markPage(tab: Tab, self: Element[]): PageMark {
+  const d = tab.document;
+  const all = Array.from(d.querySelectorAll("*"));
+  const active = d.activeElement && d.activeElement !== d.body ? d.activeElement : null;
+  const focus = !active ? 0 : self.some((s) => s === active || s.contains(active)) ? SELF_FOCUS : markId(active);
+  const controls = d.querySelectorAll("a[href],button,input,select,textarea,[role],[tabindex]").length;
+  const states = Array.from(d.querySelectorAll('[aria-selected="true"],[aria-current],[aria-expanded],[aria-pressed],[aria-checked],input:checked'))
+    .map((e) => `${markId(e)}:${e.getAttribute("aria-selected")}|${e.getAttribute("aria-expanded")}|${(e as HTMLInputElement).checked ?? ""}`).join(",");
+  return {
+    href: tab.url, focus, controls, states,
+    editables: d.querySelectorAll('[contenteditable="true"],[contenteditable=""]').length,
+    nodes: all.length, text: (d.body?.textContent ?? "").length,
+    busy: d.querySelectorAll('[aria-busy="true"],:disabled').length,
+  };
+}
+
+// ── CLICK ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const roleOf = (e: Element) => (e.getAttribute("role") ?? "").trim().split(/\s+/)[0] ?? "";
+/** jsdom has no layout: the "point" is the deepest element down the first-child chain (a row's name span). */
+function hitOf(el: Element): Element {
+  let n = el;
+  while (n.firstElementChild && !["INPUT", "BUTTON", "SELECT", "TEXTAREA"].includes(n.tagName)) {
+    const kids = Array.from(n.children).filter((c) => c.getAttribute("aria-hidden") !== "true");
+    if (!kids[0]) break;
+    n = kids[0];
+  }
+  return n;
+}
+
+function pressOn(tab: Tab, target: Element): void {
+  const w = tab.window;
+  const init = { bubbles: true, cancelable: true, composed: true, button: 0 };
+  for (const t of ["pointerover", "pointerenter", "mouseover", "pointerdown", "mousedown"]) {
+    target.dispatchEvent(t.startsWith("pointer") ? new w.PointerEvent(t, init) : new w.MouseEvent(t, init));
+  }
+  if (target instanceof w.HTMLElement) target.focus();
+  for (const t of ["pointerup", "mouseup", "click"]) {
+    target.dispatchEvent(t.startsWith("pointer") ? new w.PointerEvent(t, init) : new w.MouseEvent(t, init));
+  }
+}
+
+function looksLikeGate(tab: Tab, el: Element): boolean {
+  const w = tab.window;
+  const role = el instanceof w.HTMLAnchorElement ? "link" : el instanceof w.HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.type : "button";
+  const own = el instanceof w.HTMLInputElement ? el.value : (el.textContent ?? "").slice(0, 200);
+  return !!gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`);
+}
+
+async function click(tab: Tab, el: Element): Promise<ExecReply> {
+  const w = tab.window;
+  if ((el as HTMLButtonElement).disabled) return { ok: false, failure: "no_match" };
+  const a = aimTarget(el, hitOf(el));
+  const row = (el.closest("[tabindex]") as HTMLElement | null) ?? null;
+  const editable = !!el.closest('[contenteditable="true"]') || !!el.querySelector('input,textarea,[contenteditable="true"]');
+  const retry = mayRetry({
+    tag: el.tagName, type: el.getAttribute("type"), role: roleOf(el),
+    name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${(el.textContent ?? "").slice(0, 200)}`.trim(),
+    inForm: !!el.closest("form"), editable, guarded: !!el.closest("form,[role=dialog],[role=alertdialog]") || looksLikeGate(tab, el),
+  });
+  const ways = clickWays({ retry, otherTarget: a.usedHit, space: [el, row].some((n) => n && (roleOf(n) === "button" || roleOf(n) === "checkbox")) });
+  const self = [el, ...(row ? [row] : [])];
+  const startUrl = tab.url;
+  const startDom = tab.dom;
+  for (const way of ways) {
+    const before = markPage(tab, self);
+    if (way === "pointer") pressOn(tab, a.target);
+    else if (way === "other_target") pressOn(tab, el);
+    else {
+      if (!row?.isConnected) continue;
+      row.focus();
+      const key = way === "enter_key" ? "Enter" : " ";
+      for (const t of ["keydown", "keypress", "keyup"]) row.dispatchEvent(new w.KeyboardEvent(t, { key, code: key === "Enter" ? "Enter" : "Space", bubbles: true, cancelable: true }));
+    }
+    await tab.settle();
+    if (tab.dom !== startDom || tab.url !== startUrl) return { ok: true }; // the page left (navigation)
+    if (pageReacted(before, markPage(tab, self))) return { ok: true };
+    if (!el.isConnected) return { ok: true };
+  }
+  return { ok: false, failure: "no_effect" };
+}
+
+// ── TYPE / SELECT ────────────────────────────────────────────────────────────────────────────────────────────
+
+const TEXT_TYPES = new Set(["text", "search", "email", "tel", "url", "number", "date", "month", "time", "datetime-local", ""]);
+const squash = (s: string) => s.replace(/[\s\u200b]+/g, " ").trim();
+const holds = (shown: string, value: string) => squash(shown).includes(squash(value));
+
+async function typeEditable(tab: Tab, el: HTMLElement, value: string): Promise<ExecReply> {
+  const w = tab.window;
+  const caret = () => {
+    el.focus();
+    const sel = w.getSelection();
+    const range = w.document.createRange();
+    range.selectNodeContents(el);
+    if (!(el.textContent ?? "").trim()) range.collapse(true);
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    return range;
+  };
+  // Way 1: beforeinput insertText (Lexical, Slate, ProseMirror take this). Way 2: a raw text node + input.
+  caret();
+  el.dispatchEvent(new w.InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: value }));
+  await tab.settle();
+  if (el.isConnected && holds(el.textContent ?? "", value)) return { ok: true };
+  const range = caret();
+  range.deleteContents();
+  range.insertNode(w.document.createTextNode(value));
+  el.dispatchEvent(new w.InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: value }));
+  await tab.settle();
+  return el.isConnected && holds(el.textContent ?? "", value) ? { ok: true } : { ok: false, failure: "not_typed" };
+}
+
+async function type(tab: Tab, el: Element, value: string | undefined): Promise<ExecReply> {
+  const w = tab.window;
+  if (value === undefined) return { ok: false, failure: "invalid_act" };
+  if (el instanceof w.HTMLInputElement && el.type === "password") return { ok: false, failure: "gate" };
+  const ce = el.getAttribute("contenteditable");
+  if (el instanceof w.HTMLElement && (ce === "" || ce === "true")) return typeEditable(tab, el, value);
+  if (!(el instanceof w.HTMLTextAreaElement || (el instanceof w.HTMLInputElement && TEXT_TYPES.has(el.type)))) return { ok: false, failure: "no_match" };
+  if (el.disabled || el.readOnly) return { ok: false, failure: "no_match" };
+  el.focus();
+  el.select();
+  el.value = value;
+  el.dispatchEvent(new w.InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+  await tab.settle();
+  if (!el.isConnected || !holds(el.value, value)) return { ok: false, failure: "not_typed" };
+  el.dispatchEvent(new w.Event("change", { bubbles: true }));
+  el.blur();
+  await tab.settle();
+  return { ok: true };
+}
+
+function select(tab: Tab, el: Element, value: string | undefined, option: string | undefined): ExecReply {
+  const w = tab.window;
+  if (!(el instanceof w.HTMLSelectElement) || el.disabled) return { ok: false, failure: "no_match" };
+  const want = squash(option ?? value ?? "").toLowerCase();
+  const i = Array.from(el.options).findIndex((o) => squash(o.text).toLowerCase() === want || o.value.toLowerCase() === want);
+  if (i < 0) return { ok: false, failure: "no_match" };
+  el.selectedIndex = i;
+  el.dispatchEvent(new w.Event("input", { bubbles: true }));
+  el.dispatchEvent(new w.Event("change", { bubbles: true }));
+  return { ok: true };
+}
+
+export interface ActIn {
+  op: string;
+  target_id?: number;
+  option?: string;
+}
+
+/** One act on the look it was resolved on (`epoch` checked by the caller). */
+export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | undefined): Promise<{ reply: ExecReply; el?: Element }> {
+  if (act.op === "SCROLL" && act.target_id === undefined) return { reply: { ok: true } };
+  if (act.target_id === undefined) return { reply: { ok: false, failure: "invalid_act" } };
+  const el = at.refs[act.target_id];
+  if (!el?.isConnected) return { reply: { ok: false, failure: "stale_target" } };
+  if (act.op === "SCROLL") return { reply: { ok: true }, el };
+  // R1: a gate control of this look (secret field, captcha / OTP box, login field, gate button).
+  if (at.scan.controls.has(act.target_id)) return { reply: { ok: false, failure: "gate" }, el };
+  if (act.op === "CLICK") {
+    if (looksLikeGate(tab, el)) return { reply: { ok: false, failure: "gate" }, el };
+    return { reply: await click(tab, el), el };
+  }
+  if (act.op === "TYPE") return { reply: await type(tab, el, value), el };
+  if (act.op === "SELECT") return { reply: select(tab, el, value, act.option), el };
+  return { reply: { ok: false, failure: "invalid_act" }, el };
+}
+
+/** J3: the one approved click (pointer way only, never a second way). */
+export async function approvedClick(tab: Tab, target: ApproveTarget, pageSig: string): Promise<{ ok: true } | { ok: false; failure: string }> {
+  const at = look(tab);
+  const m = approveTargetIn(at.snapshot, at.scan, target, pageSig);
+  if (!("id" in m)) return { ok: false, failure: m.failure };
+  const el = at.refs[m.id];
+  if (!el) return { ok: false, failure: "not_found" };
+  const w = tab.window;
+  const own = el instanceof w.HTMLInputElement ? el.value : (el.textContent ?? "").slice(0, 200);
+  const role = el instanceof w.HTMLAnchorElement ? "link" : "button";
+  const kind = gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`)?.kind;
+  if (!mayApprovedClick(kind)) return { ok: false, failure: "refused" };
+  pressOn(tab, el);
+  await tab.settle();
+  return { ok: true };
+}
+
+/** J4: the saved password into the login page's one password box (top frame of `host` only). */
+export async function secretFill(tab: Tab, host: string, pageSig: string, value: string): Promise<boolean> {
+  if (new URL(tab.url).hostname !== host) return false;
+  const at = look(tab);
+  const m = secretBoxIn(at.snapshot, at.scan, pageSig);
+  if (!("id" in m)) return false;
+  const el = at.refs[m.id];
+  const w = tab.window;
+  if (!(el instanceof w.HTMLInputElement) || el.type !== "password") return false;
+  el.focus();
+  el.value = value;
+  el.dispatchEvent(new w.InputEvent("input", { bubbles: true }));
+  el.dispatchEvent(new w.Event("change", { bubbles: true }));
+  el.blur();
+  await tab.settle();
+  return true;
+}

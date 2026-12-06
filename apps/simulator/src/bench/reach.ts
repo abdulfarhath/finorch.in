@@ -40,7 +40,7 @@ const describe = (el: Element) => {
 /**
  * Every control of the page with its kind, and `found` = the snapshot has a control (field, button, link, tab) at it or
  * inside it (a click on an inner control bubbles up to it). A control the snapshot finds only around it does not count:
- * a click on the outer element never reaches an inner click handler (the WhatsApp chat cell, `fixtures.ts`).
+ * a click on the outer element never reaches an inner click handler (the WhatsApp chat cell, `fixtures/chat.ts`).
  * Page scripts run (only to record click handlers), so pass trusted local simulator HTML only.
  */
 export function reach(html: string, url: string): Reach[] {

@@ -49,6 +49,12 @@ export const zAppMessage = z.discriminatedUnion("t", [
     title: z.string().trim().max(80).optional(),
     /** loop 7.3: the router's pick, drawn as the dispatch diagram in the panel. Ids and names only. */
     dispatch: zDispatchInput.optional(),
+    /** CORE2-5 A4: the run's pinned tab (a reconnect on demand of an open run): that tab only, else `tab_gone`. */
+    tab_id: z.int().min(0).optional(),
+    /** D-rev20: the pin's host (runs.tab_origin): the pinned tab must still be on that site (tab ids are reused). */
+    tab_origin: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).optional(),
+    /** CORE2-5 A4: the chat's kept tab for its next run (chat_task_state.tab_id): preferred over "the tab used last". */
+    tab_hint: z.int().min(0).optional(),
   }),
   /** v2.1 start (mode learned from the sheet route). Kept until the app sends `start`. */
   z.strictObject({ t: z.literal("run"), run_id: z.uuid() }),
@@ -95,7 +101,8 @@ export type StartError =
   | "bad_url"
   | "not_allowed_url"
   | "not_granted"
-  | "open_failed";
+  | "open_failed"
+  | "tab_gone";
 
 /** `GET /api/extension/teach/:sessionId/binds`: per-session salt + bind hashes (hash = fnv64(salt + normalised value)). */
 export const zSalt = z.string().regex(/^[0-9a-f]{16,64}$/);

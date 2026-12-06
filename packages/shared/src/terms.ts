@@ -253,6 +253,8 @@ export const EXT_START_TERMS = {
   no_recorder: "Not started: the recorder did not start in the tab.",
   binds_failed: "Not started: the extension could not read the value names.",
   failed: "Not started: the extension did not pick it up. Open the side panel and try again.",
+  // CORE2-5 A4: the run is pinned to a tab that is closed (or on another site now); it never moves to another tab.
+  tab_gone: "Not started: the tab this task works in was closed. Stop the task, then give the order again.",
 } as const;
 
 /** Home (Main.html) and Orchesh chat (Commander.html, Train.html) words (FX4.3, FX4.4). */
@@ -351,6 +353,7 @@ export const RUNS_TERMS = {
     waiting_human: TERMS.gate,
     paused: "paused",
     ready_to_submit: "your turn, submit",
+    needs_repair: "needs repair",
     done: "done",
     failed: "failed",
     stopped: "stopped",
@@ -555,6 +558,7 @@ export const RUN_TERMS = {
     LOGIN: "log in", CAPTCHA: "solve the captcha", OTP: "enter the otp", AADHAAR: "do the aadhaar check",
     GSK: "visit the service centre", DSC: "sign with your dsc", EVC: "enter the evc", PAYMENT: "review and pay",
     SUBMIT: "submit", BLOCKED: "do one step", MISSING_DATA: "add a missing value", PORTAL_DOWN: "wait for the site",
+    SETUP: "bring the browser back",
   },
   gateDo: {
     LOGIN: "Log in on the site in your tab.",
@@ -569,6 +573,7 @@ export const RUN_TERMS = {
     BLOCKED: "The AI could not do this step. Do this one step yourself in your tab; it is saved.",
     MISSING_DATA: "A value is missing. Add it, then continue.",
     PORTAL_DOWN: "The site is not answering. Continue when it is back.",
+    SETUP: "This task is waiting for the browser or its tab. Write in its chat or press continue to go on.",
   },
   waitingLead: "The run waits for one step from you in your tab.",
   gateOff: "The AI is off for this step. Nothing is captured while it is your turn: no page snapshot, no screenshot.",
@@ -627,7 +632,7 @@ export const RUN_TERMS = {
   saveSubagentLead: `Learning is done. Save the ${TERMS.subagent} so the next run does these steps.`,
   status: {
     queued: "queued", running: "working", waiting_human: "your turn", paused: "paused",
-    ready_to_submit: "check fields", done: "done", failed: "failed", stopped: "stopped",
+    ready_to_submit: "check fields", needs_repair: "needs repair", done: "done", failed: "failed", stopped: "stopped",
   },
   /** Polite live region: said when the status or a step changes, never on every poll. */
   announceStatus: (status: string) => `Run is ${status}.`,
@@ -654,7 +659,7 @@ export const RUN_CARD_TERMS = {
   back: "back to chat",
   status: {
     queued: "starting", running: "working", waiting_human: "waiting for you", paused: "paused",
-    ready_to_submit: "waiting for you", done: "done", failed: "failed", stopped: "stopped",
+    ready_to_submit: "waiting for you", needs_repair: "needs repair", done: "done", failed: "failed", stopped: "stopped",
   },
   working: {
     title: "Working in the tab",

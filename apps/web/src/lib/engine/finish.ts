@@ -5,13 +5,13 @@
  *
  * Draft form (the save page reads it with versionFiles + loadDraft): a `skills` row written by `writeSkillVersion`
  * (canonical recipe.json / fieldmap.json / gates.json bytes in the BlobStore, sha256 per file, content hash) under a
- * `subagents` row placed under the best-matching officer (keyword + site overlap, `suggestPlacement`), and
+ * `subagents` row placed under the chat's agent, else the agent of the site (CORE2-5 RN-2, `suggestPlacement`), and
  * `runs.skill_id` = the draft (written in the same tx that ends the run, so the replay loop never loads it).
  */
-import { agents, eq, runs, subagents, transition, writeSkillVersion, type Tx } from "@orchesh/db";
+import { agents, chatAgentSkill, eq, runs, setChatAgentSkill, subagents, transition, writeSkillVersion, type Tx } from "@orchesh/db";
 import { ENUMS, type Recipe, type RecipeStep, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { keywordTokens } from "../teach-check";
-import { suggestPlacement } from "../teach";
+import { draftPlace } from "../teach";
 import { appendRunCard, resultCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
 
@@ -54,10 +54,16 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const recipe: Recipe = { name, domains: d.domains, steps: d.steps, questions: [] };
   const { fieldmap, gates } = skillFilesOf(d.steps, d.labels);
 
-  // Placement: the chat's hint, else the best keyword + site overlap, else a new officer named after the task.
-  const best = await suggestPlacement(tx, recipe);
-  let agentId = d.agentId && (await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, d.agentId)))[0]?.id;
-  agentId ??= best.agentId ?? undefined;
+  // CORE2-5 RN-2: the chat's agent (chats.agent_id of the run's chat; else the order's hint), else the agent of the
+  // site. D-rev20 (review 8): else the draft waits under a candidate and the result card asks once (no new officer per
+  // learning run; a new officer only when the user has none). No word-overlap guess.
+  const [own] = await tx.select({ chatId: runs.chatId }).from(runs).where(eq(runs.id, d.runId)).limit(1);
+  const chat = own?.chatId ? await chatAgentSkill(tx, own.chatId) : null;
+  const hint = chat?.agentId ?? d.agentId;
+  const chatAgent = hint ? (await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, hint)))[0]?.id : undefined;
+  const place = await draftPlace(tx, recipe, chatAgent ?? null);
+  const ask = "create" in place ? null : place.ask;
+  let agentId = "create" in place ? undefined : place.agentId;
   if (!agentId) {
     // shortcut: with no officer at all the soldier goes under a new officer named after the task (no " officer" suffix: the UI adds the word) (the save page can move it) — upgrade: a draft placement with no officer row until [save and sign]
     const all = await tx.select({ slug: agents.slug }).from(agents);
@@ -67,6 +73,8 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
     }).returning({ id: agents.id });
     agentId = a!.id;
   }
+  // R-6: the chat now works under this agent (its skill is set on [Save]). Not while the user is still asked.
+  if (own?.chatId && !chat?.agentId && !ask) await setChatAgentSkill(tx, own.chatId, { agentId });
   const taken = (await tx.select({ slug: subagents.slug }).from(subagents).where(eq(subagents.agentId, agentId))).map((x) => x.slug);
   const keywords = [...new Set([...(d.keywords ?? []), ...keywordTokens([name])])].map((k) => k.toLowerCase().slice(0, 40)).slice(0, 10);
   const [sub] = await tx.insert(subagents).values({
@@ -87,7 +95,7 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const description = [`${d.steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
   // loop 9.6: the learning run's result card carries the name field and [Save] (no save_subagent card).
   const card = await resultCard(tx, d.runId, description);
-  const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : SKILL_MSG_TERMS.nameWithWord(name), agentId };
+  const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : SKILL_MSG_TERMS.nameWithWord(name), agentId, ...(ask ? { choices: ask } : {}) };
   await appendRunCard(tx, d.userId, d.sessionId, { ...card, data: { ...(card.data as object), save } });
   return skill.id;
 }

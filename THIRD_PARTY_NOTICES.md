@@ -4,6 +4,8 @@ Code or patterns adapted from other projects. Each row names what was taken, whe
 
 | Project | What was taken | Where in this repo | Licence |
 |---|---|---|---|
+| [electric-sql/pglite](https://github.com/electric-sql/pglite) 0.3.16 | Dependency only (no code copied): Postgres in WASM for the CORE2-0 scenario bench, devDependency of apps/web, never in the app bundle (D-bench1) | `apps/web/src/bench/harness/db.ts` | Apache-2.0 (PGlite) and the PostgreSQL License (Postgres) |
+| [jsdom/jsdom](https://github.com/jsdom/jsdom) 29.1.1 | Dependency only (no code copied): the bench's pages; already a devDependency of apps/simulator (D-bench1) | `apps/web/src/bench/harness/browser.ts` | MIT |
 | [microsoft/presidio](https://github.com/microsoft/presidio) (presidio-analyzer, `InPanRecognizer`, `InAadhaarRecognizer`) | Context word lists for Indian PAN and Aadhaar (a failing check next to these words still counts as an id) | `packages/ai-proxy/src/scan.ts` (`PAN_CONTEXT`, `AADHAAR_CONTEXT`) | MIT (below) |
 
 ## MIT License (microsoft/presidio)

@@ -77,3 +77,10 @@ test("H5: a waiting run's line says what it waits for", () => {
   assert.equal(liveLine(view({ run: { id: RUN, status: "ready_to_submit", live: true } })), "waiting for you: check the fields");
   assert.equal(liveLine(view()), "Step 2 of about 6: fill the table");
 });
+
+// CORE2-5 RN-5: "needs repair: step n" is its own line, never "waiting for you" and never only "paused".
+test("RN-5: a run that needs repair says which step", () => {
+  const repair = { run: { id: RUN, status: "needs_repair" as const, live: false } };
+  assert.equal(liveLine(view({ ...repair, stepsDone: 3 })), "needs repair: step 4");
+  assert.doesNotMatch(liveLine(view(repair)), /waiting for you|paused/);
+});
