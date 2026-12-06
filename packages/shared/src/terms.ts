@@ -862,3 +862,59 @@ export const BUILD_TERMS = {
   appUnreachable: "app not reachable",
   updateExt: (min: string) => `update the extension (the app needs ${min} or newer)`,
 } as const;
+
+/**
+ * CORE2-2 (D-core2-2a): the controller's one reply per user message (apps/web/src/lib/controller/handle.ts). `done`:
+ * the line after an action worked (the brain's own words replace it when the model gave some). Plain words, no code
+ * words; a reply never promises what did not happen.
+ */
+export const CONTROL_TERMS = {
+  done: {
+    start: "On it.",
+    new_chat: "I started it in a new chat. This task goes on here.",
+    park_and_start: "I paused this task and started the new one. I ask you to go back to it after.",
+    check_step: "I checked the page. Going on.",
+    check_wait: "I checked the page. Going on.",
+    redo_step: "I do the last step again.",
+    refill_login: "I filled the login again. Type the captcha and press Login in the tab.",
+    reask: "Here is the question again.",
+    start_again: "I start it again.",
+    steer: "Got it. I use this from the next step.",
+    keep_hint: "Got it. I use this after your step.",
+    hint_retry: "Got it. I try again with your words.",
+    stop: "Stopped.",
+    pause: "Paused. Say resume when you want me to go on.",
+    resume: "Going on.",
+    resume_check: "Going on. I check the page first.",
+    resume_retry: "Going on. I do the last step again.",
+    approve_click: "Clicking it.",
+    decline: "OK, I will not click it.",
+    answer: "Thanks. Going on.",
+    say: "OK.",
+    summary: "This task has ended.",
+    run_again: "I run it again with the same details.",
+    heal: "I try that step again.",
+    repair_note: "Thanks. I keep how you did it for next time.",
+    keep_rule: "Keep this as a rule for next time? Press keep this on the card.",
+    save_skill: "Saved.",
+    end_recording: "I stopped watching. I make the steps from what you did.",
+    record_again: "Show me again. I watch from the start.",
+    step_by_you: "Marked as done by you. Next step.",
+    show_copy_card: "Here are the values to copy again.",
+  },
+  /** An action that could not run now (the effect said no and gave no words). */
+  failed: "I could not do that now.",
+  /** The model gave no answer (no key, cap, network). */
+  noThink: "I could not think about that just now. Please say it again in a moment.",
+  /** A disallowed intent: what the user can do now instead (`can` = the allowed intents in plain words). */
+  notNow: (can: string) => `I cannot do that now. You can ${can}.`,
+  /** No model (ORCHESH_BRAIN=0) and no command: the buttons are the way. */
+  useButtons: "Use the buttons on the card, or type a command that starts with /, for example /done or /stop.",
+  /** The allowed intents in plain words (for notNow). */
+  intent: {
+    answer: "answer the question", steer: "tell me how to do a step", confirm_done: "tell me you did it",
+    retry_step: "ask me to do it again", approve: "say yes", decline: "say no", new_order: "give a new task",
+    side_task: "give a task to do first", stop: "stop", pause: "pause", resume: "resume", rule: "teach me a rule",
+    save: "save it", question: "ask me something",
+  },
+} as const;

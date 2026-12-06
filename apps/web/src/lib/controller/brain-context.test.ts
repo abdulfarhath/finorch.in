@@ -1,0 +1,69 @@
+// CORE2-2 (SPEC-5 §6, A9; D-core2-2a): the brain gets the controller state + the allowed intents, and its tool enum IS
+// the allowed list, in every state and mode. brain.md follows D-cc2 (the user approves, FINORCH clicks Send / Submit).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { loadPrompt, scanPii } from "@orchesh/ai-proxy";
+import { ENUMS, type RunMode } from "@orchesh/shared";
+import { brainTool } from "../brain/tools";
+import { controllerText, intentTool, parseIntentOut } from "./brain-context";
+import { INTENT_NAMES } from "./intent";
+import { deriveState, STATE_KEYS, type ControllerFacts, type ControllerState, type StateKey } from "./state";
+import { allowedIntents } from "./table";
+
+function stateFor(key: StateKey, mode: RunMode | null): ControllerState {
+  const wait = key.startsWith("wait:") ? (key.slice(5) as ControllerState["wait"]) : null;
+  return {
+    name: wait ? "waiting_user" : (key as ControllerState["name"]), wait, mode, runId: "6f1c2a4e-run", gateId: "g-77", gateKind: null,
+    stuckLoad: false, parkKind: null, parkedRunId: null, chatSkill: true,
+  };
+}
+
+type Schema = { properties: { intent: { properties: { intent: { enum: string[] } } } } };
+const enumOf = (allowed: readonly string[]) => (intentTool(allowed as never).input_schema as unknown as Schema).properties.intent.properties.intent.enum;
+
+test("the tool enum is exactly allowedIntents, in every state x mode", () => {
+  for (const mode of [null, ...ENUMS.runMode]) {
+    for (const key of STATE_KEYS) {
+      const s = stateFor(key, mode);
+      const allowed = allowedIntents(s);
+      assert.deepEqual(enumOf(allowed), allowed, `${mode} ${key}`);
+      const text = controllerText(s, allowed);
+      // the text lists the allowed intents and no other
+      for (const i of INTENT_NAMES) assert.equal(text.includes(`- ${i}:`), allowed.includes(i), `${mode} ${key} ${i}`);
+      assert.ok(text.startsWith(`State: ${key}.`));
+      assert.ok(!text.includes("6f1c2a4e") && !text.includes("g-77"), "no ids for the model");
+      assert.deepEqual(scanPii([text]), []);
+      assert.doesNotMatch(text, /session\./);
+    }
+  }
+});
+
+test("parseIntentOut: a disallowed or broken pick is refused (nothing runs)", () => {
+  const s = deriveState({ run: { id: "r", status: "running", mode: "training" }, parkedRunId: null } satisfies ControllerFacts);
+  const allowed = allowedIntents(s);
+  assert.ok(!allowed.includes("approve"));
+  assert.equal(parseIntentOut({ reply: "Sending now.", intent: { intent: "approve" } }, allowed), null, "no approve while working");
+  assert.deepEqual(parseIntentOut({ reply: "I stop it.", intent: { intent: "stop" } }, allowed), { reply: "I stop it.", intent: { intent: "stop" } });
+  assert.equal(parseIntentOut({ reply: "ok", intent: { intent: "steer" } }, allowed), null, "steer needs a hint");
+  assert.equal(parseIntentOut({ reply: "", intent: { intent: "stop" } }, allowed), null);
+  assert.equal(parseIntentOut("stop", allowed), null);
+});
+
+test("the tool is a forced-tool schema the prompt loader takes", () => {
+  const p = loadPrompt("brain", intentTool(INTENT_NAMES));
+  assert.equal(p.tool.name, "brain_intent");
+  assert.equal(loadPrompt("brain", brainTool).tool.name, "brain_reply", "phase 1: the live brain keeps brain_reply");
+});
+
+test("A9: brain.md follows D-cc2: the user says Yes, FINORCH clicks Send / Submit; login per D-cc1", () => {
+  const md = readFileSync(new URL("../../../../../prompts/system/brain.md", import.meta.url), "utf8");
+  const section = md.slice(md.indexOf("# What is always the user's"), md.indexOf("# Tools"));
+  assert.doesNotMatch(section, /final submit \/ send button\. The hands fill everything/i, "the old line 58 is gone");
+  assert.doesNotMatch(section, /^Login, captcha/m, "login is not wholly the user's (D-cc1)");
+  assert.match(section, /clicks only after the user presses\s+Yes/);
+  assert.match(section, /fills the user name and the saved password/);
+  assert.match(section, /Captcha, OTP, Aadhaar OTP, DSC, EVC and payment/);
+  assert.doesNotMatch(md, /"You press Send"/, "no plan step says the user presses Send");
+  assert.doesNotMatch(md, /or type "done"/, "no done words taught to the user");
+});

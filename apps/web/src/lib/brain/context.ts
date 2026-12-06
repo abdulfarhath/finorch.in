@@ -224,7 +224,7 @@ export function cardLine(card: { t?: unknown; data?: unknown }, isValue?: IsValu
 const GATE_WORDS: Record<string, string> = {
   LOGIN: "the user to log in", CAPTCHA: "the user to type the captcha", OTP: "the user to enter the OTP",
   AADHAAR: "the user to enter the Aadhaar OTP", DSC: "the user to sign with DSC", EVC: "the user to verify with EVC",
-  PAYMENT: "the user to pay", SUBMIT: "the user to press the final submit / send", MISSING_DATA: "a value from the user",
+  PAYMENT: "the user to pay", SUBMIT: "the user's Yes on the approve card; then the app clicks the final submit / send", MISSING_DATA: "a value from the user",
 };
 
 function waitLine(w: BrainWait, isValue?: IsValue): string {
