@@ -1,35 +1,77 @@
-/** D-156: the connectors page: search, card letters, one card per connector, state as a word, notify only where useful. */
+/** D-156, D-169: the connectors page: app accounts only, search, card letters, one control per card, no notify me. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CONNECTORS, canConnect, canNotify } from "@orchesh/shared";
+import { CONNECTORS } from "@orchesh/shared";
 import { NAV } from "../../../components/shell/nav";
 import { readFileSync } from "node:fs";
-import { ConnectorsGrid, markOf, matchConnectors, type LocalLink } from "./ConnectorsGrid";
+import { ConnectorsGrid, cardControl, markOf, matchConnectors, type LinkState, type LocalLink } from "./ConnectorsGrid";
+
+type GridProps = Parameters<typeof ConnectorsGrid>[0];
+const draw = (p: Partial<GridProps> = {}) => renderToStaticMarkup(createElement(ConnectorsGrid, { shown: CONNECTORS, pending: false, ...p }));
+/** The cards of the page, by connector id (the HTML of each <li>). */
+const cards = (html: string) => Object.fromEntries([...html.matchAll(/<li class="conn-card well" data-id="([a-z0-9-]+)"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => [m[1]!, m[2]!]));
+/** The controls of one card: a button, a [connect] link, or the muted "not set up". */
+const controls = (card: string) => (card.match(/<button|<a class="btn|class="small muted conn-off"/g) ?? []).length;
 
 test("search: every word must match; empty search shows all", () => {
   assert.equal(matchConnectors(CONNECTORS, "").length, CONNECTORS.length);
   assert.deepEqual(matchConnectors(CONNECTORS, "tally").map((x) => x.id), ["tally"]);
-  assert.ok(matchConnectors(CONNECTORS, "GST partner").every((x) => /gst/i.test(`${x.name} ${x.how}`)));
-  assert.ok(matchConnectors(CONNECTORS, "coming soon").every((x) => x.state === "soon"));
+  assert.ok(matchConnectors(CONNECTORS, "team chat").some((x) => x.id === "slack"), "group names match");
   assert.deepEqual(matchConnectors(CONNECTORS, "zzz-nothing"), []);
+});
+
+test("D-169: more than 12 cards, so the page keeps its search box", () => {
+  assert.ok(CONNECTORS.length > 12);
+  const view = readFileSync(new URL("./ConnectorsView.tsx", import.meta.url), "utf8");
+  assert.match(view, /type="search"/);
 });
 
 test("card letters: first letters of the first two words", () => {
   assert.equal(markOf("Google Drive"), "GD");
   assert.equal(markOf("TallyPrime"), "T");
-  assert.equal(markOf("e-Way Bill"), "EW");
+  assert.equal(markOf("Zoho CRM"), "ZC");
 });
 
-test("the page shows every connector once, its state as a word, and notify me only where it helps", () => {
-  const html = renderToStaticMarkup(createElement(ConnectorsGrid, { shown: CONNECTORS, on: new Set(["gmail"]), pending: false, onToggle: () => {} }));
-  assert.equal((html.match(/class="conn-card well"/g) ?? []).length, CONNECTORS.length);
-  assert.equal((html.match(/<button/g) ?? []).length, CONNECTORS.filter(canNotify).length, "no connect button without onConnectLocal");
-  assert.match(html, /aria-pressed="true" aria-label="stop the note for Gmail"/);
-  assert.match(html, /aria-label="notify me when Slack is ready"/);
-  assert.match(html, /<span class="conn-chip is-connected">connected<\/span>/);
-  assert.match(renderToStaticMarkup(createElement(ConnectorsGrid, { shown: [], on: new Set<string>(), pending: false, onToggle: () => {} })), /No connector matches/);
+test("D-169: every card has a letter, a name, one line and exactly one control; no state chips, no notify me", () => {
+  const html = draw({ onConnectLocal: () => {}, links: { mcp: { ready: true, href: "#conn-mcp" } } });
+  const all = cards(html);
+  assert.deepEqual(Object.keys(all).sort(), CONNECTORS.map((x) => x.id).sort());
+  for (const [id, card] of Object.entries(all)) {
+    assert.equal(controls(card), 1, `${id}: one control`);
+    assert.match(card, /class="conn-mark"/);
+    assert.match(card, /class="conn-name"/);
+  }
+  assert.doesNotMatch(html, /conn-chip|notify|coming soon|needs a partner|works in your tab/i);
+  assert.match(all.gmail!, /class="small muted conn-off">not set up</);
+  assert.match(all.mcp!, /<a class="btn btn--primary btn--sm conn-btn" href="#conn-mcp" aria-label="connect Custom MCP server">connect<\/a>/);
+  assert.match(renderToStaticMarkup(createElement(ConnectorsGrid, { shown: [], pending: false })), /No connector matches/);
+});
+
+test("D-169: the one control follows the state: connected, set up, not set up, local", () => {
+  const by = (id: string) => CONNECTORS.find((x) => x.id === id)!;
+  const links: Record<string, LinkState> = {
+    gmail: { connected: { label: "ca@firm.example", status: "connected" }, ready: true },
+    slack: { ready: true },
+    outlook: { connected: { label: null, status: "expired" } },
+  };
+  assert.equal(cardControl(by("gmail"), links.gmail, true), "disconnect");
+  assert.equal(cardControl(by("outlook"), links.outlook, true), "disconnect");
+  assert.equal(cardControl(by("slack"), links.slack, true), "connect");
+  assert.equal(cardControl(by("notion"), undefined, true), "not-set-up");
+  assert.equal(cardControl(by("tally"), undefined, true), "local");
+  assert.equal(cardControl(by("tally"), undefined, false), "not-set-up", "no local [connect] without the extension call");
+
+  const all = cards(draw({ links, onConnectLocal: () => {} }));
+  for (const [id, card] of Object.entries(all)) assert.equal(controls(card), 1, `${id}: one control`);
+  assert.match(all.gmail!, /connected as ca@firm\.example/);
+  assert.match(all.gmail!, /aria-label="disconnect Gmail"/);
+  assert.doesNotMatch(all.gmail!, /not set up|>connect</);
+  assert.match(all.slack!, /<a class="btn btn--primary btn--sm conn-btn" href="\/api\/connect\/slack\/start" aria-label="connect Slack">connect<\/a>/);
+  assert.match(all.outlook!, /the link ended: connect again/);
+  assert.match(all.outlook!, /aria-label="disconnect Outlook"/);
+  assert.match(all.notion!, /not set up/);
 });
 
 test("the menu has a connectors row with its own icon", () => {
@@ -41,39 +83,30 @@ test("the menu has a connectors row with its own icon", () => {
   assert.match(icons, new RegExp(`\\n  ${row.icon}: <svg`));
 });
 
-test("C1: a connected app shows its account and [disconnect]; a set-up app shows [connect]; others keep notify me", () => {
-  const html = renderToStaticMarkup(createElement(ConnectorsGrid, {
-    shown: CONNECTORS, on: new Set<string>(), pending: false, onToggle: () => {},
-    links: { gmail: { connected: { label: "ca@firm.example", status: "connected" } }, slack: { ready: true }, outlook: { connected: { label: null, status: "expired" } } },
-  }));
-  assert.match(html, /connected as ca@firm\.example/);
-  assert.match(html, /aria-label="disconnect Gmail"/);
-  assert.match(html, /<a class="btn btn--primary btn--sm conn-btn" href="\/api\/connect\/slack\/start" aria-label="connect Slack">connect<\/a>/);
-  assert.match(html, /the link ended: connect again/);
-  assert.doesNotMatch(html, /notify me when Gmail/);
-  assert.match(html, /aria-label="notify me when Notion is ready"/);
-});
-
 test("C3a: TallyPrime has ONE button, connect; it shows working, connected or the error in plain words", () => {
   const tally = CONNECTORS.filter((x) => x.id === "tally");
-  const draw = (local: Record<string, LocalLink>) =>
-    renderToStaticMarkup(createElement(ConnectorsGrid, { shown: tally, on: new Set<string>(), pending: false, onToggle: () => {}, local, onConnectLocal: () => {} }));
-  const idle = draw({});
+  const one = (local: Record<string, LocalLink>) => draw({ shown: tally, local, onConnectLocal: () => {} });
+  const idle = one({});
   assert.equal((idle.match(/<button/g) ?? []).length, 1, "one button per card");
   assert.match(idle, /aria-label="connect TallyPrime on this computer"[^>]*>connect<\/button>/);
-  assert.match(idle, /<span class="conn-chip is-local">on your computer<\/span>/);
-  const working = draw({ tally: { at: "working" } });
+  assert.doesNotMatch(idle, /conn-chip/);
+  const working = one({ tally: { at: "working" } });
   assert.match(working, /disabled=""[^>]*>connecting…<\/button>/);
   assert.match(working, /press allow in it/);
-  const ok = draw({ tally: { at: "ok", line: "Connected to TallyPrime. Open companies: 2." } });
-  assert.match(ok, /<span class="conn-chip is-connected">connected<\/span>/);
+  const ok = one({ tally: { at: "ok", line: "Connected to TallyPrime. Open companies: 2." } });
   assert.match(ok, /role="status" class="small muted">Connected to TallyPrime/);
   assert.match(ok, />test again<\/button>/);
-  const bad = draw({ tally: { at: "error", line: "Tally is not open." } });
+  assert.equal((ok.match(/<button/g) ?? []).length, 1);
+  const bad = one({ tally: { at: "error", line: "Tally is not open." } });
   assert.match(bad, /role="status" class="small conn-err">Tally is not open.<\/span>/);
   assert.match(bad, />connect<\/button>/);
-  const all = renderToStaticMarkup(createElement(ConnectorsGrid, { shown: CONNECTORS, on: new Set<string>(), pending: false, onToggle: () => {}, onConnectLocal: () => {} }));
-  assert.equal((all.match(/<button/g) ?? []).length, CONNECTORS.filter((x) => canNotify(x) || canConnect(x)).length);
+});
+
+test("D-169: the notify me action is gone from the page and its server actions", () => {
+  for (const f of ["./actions.ts", "./ConnectorsView.tsx", "./page.tsx", "./McpPanel.tsx"]) {
+    const src = readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.doesNotMatch(src, /notify|ConnectorInterest/i, f);
+  }
 });
 
 test("C4: a custom MCP server shows its tools with allow / ask-first marks; server text is plain text", async () => {
@@ -86,6 +119,7 @@ test("C4: a custom MCP server shows its tools with allow / ask-first marks; serv
     pending: false, onMark: () => {}, onDisconnect: () => {},
   }));
   assert.match(html, /tools\.example\.com/);
+  assert.doesNotMatch(html, /conn-chip/, "no state chips");
   assert.match(html, /aria-label="disconnect tools\.example\.com"/);
   assert.match(html, /aria-label="allow search_ledger" checked=""/);
   assert.match(html, /aria-label="ask me before it runs: post_entry" disabled="" checked=""/, "ask-first cannot change while the tool is not allowed");

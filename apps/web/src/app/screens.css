@@ -219,7 +219,4 @@
 .conn-mark { width: 36px; height: 36px; border-radius: var(--radius-input); display: grid; place-items: center; font-size: var(--text-xs); font-weight: 600; background: var(--color-paper-3); color: var(--color-ink); }
 .conn-text { display: flex; flex-direction: column; gap: var(--space-3xs); min-width: 0; }
 .conn-name { font-weight: 600; font-size: var(--text-sm); }
-.conn-chip { align-self: flex-start; margin-top: var(--space-2xs); padding: 1px var(--space-xs); border-radius: var(--radius-pill); font-size: var(--text-xs); border: var(--rule-hair) solid var(--color-rule-2); color: var(--color-ink-2); }
-.conn-chip.is-connected { color: var(--color-live); border-color: var(--color-live); }
-.conn-chip.is-soon { color: var(--color-accent); border-color: var(--color-accent); }
-.conn-btn { grid-column: 2; justify-self: start; }
+.conn-btn, .conn-off { grid-column: 2; justify-self: start; }

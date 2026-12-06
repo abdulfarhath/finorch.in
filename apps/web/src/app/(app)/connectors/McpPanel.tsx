@@ -32,7 +32,7 @@ export function McpPanel({ servers }: { servers: McpServerView[] }) {
   };
   const mark = (provider: string, tool: string, marks: { allowed: boolean; ask: boolean }) => start(async () => {
     const r = await markMcpTool({ provider, tool, ...marks });
-    if ("error" in r) return setMsg(T.notifyFailed);
+    if ("error" in r) return setMsg(T.saveFailed);
     setList((l) => l.map((s) => (s.provider !== provider ? s : { ...s, tools: s.tools.map((t) => (t.name === tool ? { ...t, ...marks } : t)) })));
   });
   const unlink = (provider: string) => start(async () => {
