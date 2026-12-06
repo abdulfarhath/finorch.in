@@ -8,9 +8,14 @@ export type ChatRow = { id: string; name: string };
 /**
  * D-165 / U2 + U4: the recent chats as plain links (one line each, the chat open now marked), then "all chats". Used
  * by the chat list beside the menu and by the "previous chats" popover in the chat header. Hook-free, so it renders in
- * a unit test.
+ * a unit test. `all` false: no "all chats" link (the /chats page itself).
  */
-export function ChatList({ chats, current, onPick }: { chats: readonly ChatRow[]; current?: string; onPick?: (href: string) => void }) {
+export function ChatList({ chats, current, onPick, all = true }: {
+  chats: readonly ChatRow[];
+  current?: string;
+  onPick?: (href: string) => void;
+  all?: boolean;
+}) {
   return (
     <>
       {chats.length === 0 && <p className="chat-mini-empty small muted">{T.noChats}</p>}
@@ -25,9 +30,9 @@ export function ChatList({ chats, current, onPick }: { chats: readonly ChatRow[]
             </li>
           );
         })}
-        <li>
+        {all && <li>
           <Link className="chat-mini-row chat-mini-all" href={ALL_CHATS_HREF} onClick={() => onPick?.(ALL_CHATS_HREF)}>{T.allChats}</Link>
-        </li>
+        </li>}
       </ul>
     </>
   );

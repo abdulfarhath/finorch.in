@@ -60,6 +60,14 @@ export const SHELL_TERMS = {
   chatsHead: "chats",
   allChats: "all chats",
   noChats: "No chat yet. Type an order to start one.",
+  /** D-165: the /chats page ("all chats"): every chat, newest first, with a search. */
+  chatsPage: {
+    title: "chats",
+    note: "Every chat, newest first. One chat is one agent.",
+    search: "search chats",
+    searchButton: "search",
+    noMatch: (q: string) => `No chat name has “${q}” in it.`,
+  },
   open: (n: number) => `${n} open`,
   tokensThisMonth: "tokens this month",
   /** "m tok", "k tok", "tok". */
@@ -850,4 +858,19 @@ export const DOWNLOADS_TERMS = {
       file_unread: "The downloaded file could not be read again from the site",
     },
   },
+} as const;
+
+/** CORE2-6 (D-live1): which build runs. App BuildBadge and the extension side panel footer. */
+export const BUILD_TERMS = {
+  build: "build",
+  noGit: "no git",
+  started: (time: string) => `started ${time}`,
+  restartNeeded: "server runs older code: restart needed",
+  restartShort: "restart needed",
+  newer: "A newer FINORCH is running.",
+  reload: "reload",
+  ext: "extension",
+  app: "app",
+  appUnreachable: "app not reachable",
+  updateExt: (min: string) => `update the extension (the app needs ${min} or newer)`,
 } as const;

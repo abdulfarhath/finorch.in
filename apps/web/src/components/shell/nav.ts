@@ -28,8 +28,8 @@ export const BOTTOM_LINKS = [
 /** The profile section of settings (the avatar + name at the bottom of the menu). */
 export const PROFILE_HREF = "/settings";
 
-/** "all chats": the agents page lists every chat (M6 E5). One constant, so the target moves in one place. */
-export const ALL_CHATS_HREF = "/agents";
+/** "all chats": the /chats page lists every chat, with a search (D-165). One constant, one place. */
+export const ALL_CHATS_HREF = "/chats";
 
 /** A chat opens on home (home is the chat). */
 export const chatHref = (id: string) => `/?chat=${encodeURIComponent(id)}`;

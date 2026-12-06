@@ -21,7 +21,7 @@ export async function MemorySection({ q = "" }: { q?: string }) {
     <section className="panel" id="memory" aria-labelledby="memory-h">
       <div className="section-head"><h2 id="memory-h">What FINORCH remembers</h2></div>
       {all.length > 0 && (
-        <form role="search" method="get" action="/settings/memory" className="memory-search">
+        <form role="search" method="get" action="/settings/memory" className="list-search">
           <label className="sr-only" htmlFor="memory-q">{S.memorySearch}</label>
           <input id="memory-q" name="q" type="search" className="input" defaultValue={q} maxLength={100} placeholder={S.memorySearch} />
           <button type="submit" className="btn btn--secondary btn--sm">{S.memorySearchButton}</button>

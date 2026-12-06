@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { SHELL_TERMS as T } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ChatsPanel, type ChatRow } from "./ChatsPanel";
+import { BuildBadge } from "./BuildBadge";
 import { ExtDot, type ExtLink } from "./ExtensionLink";
 import { BrandMark, BrandWordmark, ICONS } from "./icons";
 import { BOTTOM_LINKS, CHATS_PANEL_ID, NAV, PROFILE_HREF } from "./nav";
@@ -21,7 +22,7 @@ const HOVER = "(hover: hover) and (min-width: 60.0625rem)";
  * D-165 (owner, 6 Dec night): home is the chat; "chats" shrinks the menu to an icon rail and opens the chat list beside
  * it; hovering or focusing the rail shows the open menu over the list (rail.ts). Esc closes the overlay, then the list.
  * D-168: at the bottom the extension (a dot + the word), the user's avatar + name (profile), a settings icon and a help
- * icon. Under 60rem the menu is a top bar of icons with a small name under each; the chat list is then full width.
+ * icon, then the build badge (D-live1). Under 60rem the menu is a top bar of icons with a small name under each; the chat list is then full width.
  */
 export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   const pathname = usePathname();
@@ -89,6 +90,8 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
         <div className="snav-end">
           <ExtDot ext={ext} />
           <UserBlock data={data} onPick={(href) => send({ type: "pick", href })} current={current} />
+          {/* CORE2-6 (D-live1): which build runs, muted, under the avatar + name */}
+          <BuildBadge />
         </div>
       </div>
       {rail.panel && (

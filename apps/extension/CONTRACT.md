@@ -52,6 +52,7 @@ Rules that hold everywhere:
 | `GET /api/extension/runs/:runId/sheet`, `POST …/sheet/copy` | — / `{ bind }` | Unchanged (B5.7). For a v3 run the side panel fetches it only when `mode = prepare`; it shows the rows when `mode` in the reply is `prepare_check` **or** the run's `start` said `prepare`. |
 | `GET /api/extension/teach/:sessionId/binds`, `POST …/trace` | | v2.1 Teach session (kept while the old recorder page exists). Same shapes as the run routes. |
 | `POST /api/extension/logout` | `{ reason: "unpair" \| "idle" }` | Unchanged. |
+| **CORE2-6** `GET /api/build` (no auth, no user data; D-live1) | — | 200 `zBuildInfo` (`@orchesh/shared` build-info.ts), `no-store`: `{ id: "<sha7>[+dirty]@<MMDD-HHMMSS>" \| "nogit@…", sha: 7–12 hex \| null, dirty, started_at: ISO, min_ext_version: string \| null, head_moved?: boolean (dev only) }`. The side panel reads it when it opens and when it is shown again; it shows "extension <manifest version> · app build <sha>[+]", or "update the extension (the app needs <min> or newer)" when `versionBelow(manifest, min_ext_version)`. A bad or missing answer = "app not reachable" (nothing else changes). Display only: the 426 on pair / device calls stays the gate. |
 
 `POST /api/extension/runs/:runId/pause` is **no longer called**: pause, resume, take over and skip go over the
 WebSocket (`control`, §4). Keep the route if the app uses it.

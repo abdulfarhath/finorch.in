@@ -103,6 +103,9 @@
 .chat-mini-row:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .chat-mini-all { color: var(--color-muted); }
 .chat-mini-empty { margin: 0; padding: 0 var(--space-xs); }
+/* /chats: the same rows, a bit taller, in a readable column */
+.chats-page-list { max-width: 40rem; }
+.chats-page-list .chat-mini-row { padding: var(--space-xs); font-size: 0.875rem; }
 @media (min-width: 60.0625rem) {
   .app.shell:has(.snav.is-rail), .app.shell:has(.snav.is-peek) { --side: 320px; }
   .snav.is-rail .snav-main, .snav.is-peek .snav-main { flex: none; width: 56px; border-right: var(--rule-hair) solid var(--color-rule); background: var(--color-paper); }
@@ -114,6 +117,7 @@
   .snav.is-rail .snav-user { flex-direction: column; }
   .snav.is-rail .snav-me { width: 40px; padding: 0; justify-content: center; }
   .snav.is-rail .nav-ext { justify-content: center; padding: 0; }
+  .snav.is-rail .build-badge { display: none; } /* no room in the 56px rail; the open menu (hover) shows it */
   .snav.is-peek .snav-main { position: relative; z-index: 2; width: 184px; margin-right: -128px; box-shadow: 0 1px 2px oklch(10% 0.03 290 / 0.12), 0 8px 24px oklch(10% 0.03 290 / 0.16); }
   .shell .snav .chats-panel { flex: 1; padding: var(--space-sm) var(--space-xs); overflow-y: auto; height: 100dvh; }
 }
@@ -134,13 +138,13 @@
 .app.shell main .settings-title h1 { font-size: var(--text-lg); }
 .app.shell main .settings-body h2 { font-size: var(--text-md); }
 .settings-kv { margin: 0; }
-.memory-search { display: flex; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-sm); }
-.memory-search .input { flex: 1; min-width: 0; max-width: 320px; }
+.list-search { display: flex; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-sm); }
+.list-search .input { flex: 1; min-width: 0; max-width: 320px; }
 @media (prefers-reduced-motion: reduce) { .settings-nav-row, .chat-mini-row { transition: none; } }
 @media (max-width: 60rem) {
   .settings-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
   .settings-nav { position: static; margin-inline: calc(-1 * var(--space-md)); padding-inline: var(--space-md); overflow-x: auto; }
   .settings-nav-list { flex-direction: row; gap: var(--space-2xs); }
   .settings-nav-help { margin: 0 0 0 var(--space-xs); padding: 0 0 0 var(--space-xs); border-top: 0; border-left: var(--rule-hair) solid var(--color-rule); }
-  .memory-search .input { font-size: 16px; } /* DR-INPUT: no iOS zoom */
+  .list-search .input { font-size: 16px; } /* DR-INPUT: no iOS zoom */
 }

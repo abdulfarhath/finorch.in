@@ -5,6 +5,14 @@ Nothing is pushed or deployed. The plan is one list: `loop/fix_plan.json` (`MODE
 Older state (fix kit, round 3 tests, plan v2.1): git tag `pre-cleanup-2026-12-06` (`archive/`), copy in
 `~/Documents/_archive/orchesh-repo-archive-2026-12-06/`.
 
+## How to see what runs
+
+Build id (CORE2-6, D-live1) = `<git sha>[+dirty]@<MMDD-HHMMSS UTC server start>`: small under the user name in the side
+menu, in the server log (`> FINORCH ready ... build <id>`), at `GET /api/build`, and in the extension side panel footer
+(extension version + app build). Server restarted while a page is open: the page shows "A newer FINORCH is running.
+[reload]". Dev: "restart needed" under the id = HEAD moved since the server started (TS engine code needs a restart);
+prompt files (`prompts/system/*.md`) and their schema files (`prompts/schemas/*.json`) load on the next call without one.
+
 ## What works
 
 ```
