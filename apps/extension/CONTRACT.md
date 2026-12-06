@@ -17,7 +17,8 @@ Rules that hold everywhere:
   The extension sends no cookies. Every Bearer route takes the optional header `x-ext-version` and may answer 426.
 - The extension acts only on hosts that are on the **fresh server allow-list** (read at every start), only in the
   run tab (or the demo tab), only in the top frame and same-origin child frames. No `<all_urls>`. Manifest
-  permissions: `sidePanel`, `scripting`, `storage`, `alarms`, `activeTab`. Hosts `https://*/*`, `http://localhost/*`
+  permissions: `sidePanel`, `scripting`, `storage`, `alarms`, `activeTab`; **optional** `downloads` (D-158: asked for
+  only when the user turns "Keep files the site downloads as evidence" on, §10; never at install). Hosts `https://*/*`, `http://localhost/*`
   by build option `ORCHESH_EXT_SITE_ACCESS` (D-96): `ask` = optional, the user grants each host in the side panel
   (**allow**) and the extension also checks that grant; `all` (default for a localhost `APP_URL`) = granted at
   install, no Allow click, and the allow-list is the only limit.
@@ -30,7 +31,7 @@ Rules that hold everywhere:
 
 | Channel | Direction | Used for |
 |---|---|---|
-| `chrome.runtime.sendMessage(extId, msg)` from an app page (`externally_connectable`) | app page → extension, with a reply | pairing `status` / `pair`, start a run (`start`), v2.1 `run`, Teach `teach` / `teach_stop` (§3) |
+| `chrome.runtime.sendMessage(extId, msg)` from an app page (`externally_connectable`) | app page → extension, with a reply | pairing `status` / `pair`, start a run (`start`), v2.1 `run`, Teach `teach` / `teach_stop`, keep downloads `downloads` / `downloads_status` (§3) |
 | HTTP, `Authorization: Bearer <deviceToken>` | extension → server | pairing, allow-list, run token, files, binds, evidence, sheet, trace, stop (§2) |
 | WebSocket `/ws?token=<jwt>` (one per run) | both | every run frame (§4–§8) |
 
@@ -46,7 +47,8 @@ Rules that hold everywhere:
 | **NEW** `POST /api/extension/runs/:runId/trace` | `{ events }` = `zTrace` (`@orchesh/shared`) | 2xx. The `demo` run's recording, sent once at stop (§9). |
 | `POST /api/extension/runs/:runId/stop` | — | Run → `stopped`; close the socket with 1000. Sent on **stop** together with the WS `control` `stop` (both idempotent). |
 | `POST /api/extension/runs/:runId/evidence` | PNG body; `x-evidence-kind` `screenshot` \| `receipt`; optional `x-step-id` | 201. Unchanged (B5.6). |
-| `POST /api/extension/runs/:runId/evidence/missing` | `{ kind, reason, step_id? }` (`zEvidenceMissing`) | 2xx. Unchanged (B5.6). |
+| `POST /api/extension/runs/:runId/evidence/missing` | `{ kind, reason, step_id? }` (`zEvidenceMissing`) | 2xx. B5.6. **D-158**: kind `download` with reason `file_type` \| `file_size` \| `file_unread` (a downloaded file that was not kept) or `upload_failed`; a training run's explorer gets one line (no name, no content). |
+| **D-158** `POST /api/extension/runs/:runId/evidence/download` | File bytes; `content-type` = the type's mime; `x-download-type` `pdf`\|`png`\|`jpeg`\|`csv`\|`xlsx`\|`zip`; `x-file-name` = the cleaned base name, percent-encoded (≤ 100); optional `x-step-id` (`zDownloadHeaders` in `@orchesh/shared`: type, name extension and mime must agree) | 201 `{ id }`: evidence row kind `download`, not masked, file name kept in the blob key. 400 bad header / empty; 411 no length; 413 > 10 MB; 415 type (header, or bytes that are not that type: `bytesMatchType`); 404 no run; 409 the run holds 10 files; 410 run finished (2 min grace after done). |
 | `GET /api/extension/runs/:runId/sheet`, `POST …/sheet/copy` | — / `{ bind }` | Unchanged (B5.7). For a v3 run the side panel fetches it only when `mode = prepare`; it shows the rows when `mode` in the reply is `prepare_check` **or** the run's `start` said `prepare`. |
 | `GET /api/extension/teach/:sessionId/binds`, `POST …/trace` | | v2.1 Teach session (kept while the old recorder page exists). Same shapes as the run routes. |
 | `POST /api/extension/logout` | `{ reason: "unpair" \| "idle" }` | Unchanged. |
@@ -62,6 +64,8 @@ WebSocket (`control`, §4). Keep the route if the app uses it.
 | `{ t: "run", run_id }` (v2.1) | as above; mode then comes from the sheet route (unknown mode → only `WAIT` runs) |
 | `{ t: "teach", session_id }` / `{ t: "teach_stop", session_id }` (v2.1) | as above |
 | **D-96** `{ t: "status" }` | `{ paired: boolean, version: string, device?: string }` (device = its label; never the token). Idle-expired counts as not paired (and logs out) |
+| **D-158** `{ t: "downloads_status" }` | `{ ok: true, on: boolean }` (`on` = the browser holds the optional `downloads` permission) or `{ ok: false, error: "failed" }`. No pairing needed |
+| **D-158** `{ t: "downloads", on: boolean }` | Off: `chrome.permissions.remove` (no prompt), reply `{ ok: true, on: false }`. On, not held yet: the worker opens a small extension window (`grant.html`, 420×300 popup) with **allow** / **not now**, because `chrome.permissions.request` must run on a click in an extension page; the browser then shows its own prompt; the reply `{ ok: true, on }` comes when the window closes (≤ 2 min). `{ ok: false, error: "no_window" }` = the window could not open. Shapes: `zAppDownloadsMessage`, `zDownloadsReply` (`@orchesh/shared`) |
 | **D-96** `{ t: "pair", code: /^[A-Z0-9]{8}$/ }` | `{ ok: true, paired: true }` or `{ ok: false, error: "bad_code" \| "not_allowed" \| "too_old" \| "rate_limited" \| "network" }`. Same exchange as a code typed in the side panel (`POST /api/extension/pair`, token in `storage.session`, device label = the browser name). Already paired: the code is not used, reply `ok` |
 | **C3a** `{ t: "tally_test" }` | `{ ok: true, companies: 1–1000 }` (a count, never a name) or `{ ok: false, error }` (`zTallyError`, §12). Asks for the Tally permission first when it is missing. No pairing needed |
 | **C3a** `{ t: "tally_export", kind: "companies"\|"ledgers"\|"daybook", from?, to? }` (`YYYY-MM-DD`; day book only, both, ≤ 366 days) | `{ ok: true, file: { name: "file.tally_<kind>", file_name, csv, rows, columns } }` or `{ ok: false, error }`. Never asks for the permission (`no_permission`) |
@@ -348,6 +352,20 @@ A recording and a run never overlap (`busy`). v2.1 `{t:"teach", session_id}` kee
 Evidence (FX7.4, F-18): exactly two captures per run: ONE masked screenshot just before the first final-submit gate
 (SUBMIT / DSC / EVC) opens, and ONE receipt (the result page after Continue on that gate); nothing else, and
 never during a gate; needs the toolbar-click `activeTab` grant; failures go to `/evidence/missing`.
+**Downloads (D-158, P5b), only while the user has turned it on** (Settings › this browser; the browser's
+`downloads` permission is the only record of the choice). While a run is active and the run tab is on an allowed
+host, `chrome.downloads.onCreated` notes a download (in `storage.session`, with the step id of the last `do`) when
+its referrer or its own URL (a page-made `blob:` counts by its origin) is on the run tab's host and no extension
+started it. On `complete`: (1) filter on the browser's record: type by name extension (else mime) in pdf, png, jpeg,
+csv, xlsx, zip and size ≤ 10 MB, else `/evidence/missing` `file_type` / `file_size`, nothing read; (2) read the file
+again (an extension cannot open the Downloads folder): `data:` decoded; a URL of the run tab's origin or a page
+`blob:` fetched in the run tab's top frame with the page's cookies (`scripting.executeScript`); another https URL
+fetched by the worker with cookies **only when its host is on the allow-list** (`isAllowedUrl`: never another site, never the app; else `file_unread`), read up to 10 MB at most (`readCapped`); failure, > 10 MB, or bytes not of the type (an error page) = `file_unread`;
+(3) `POST /evidence/download`. The AI never gets the bytes: a training run's explorer sees one note line, e.g.
+`receipt.pdf (PDF) saved as evidence for step 4.` (only code-chosen document words of the name stay, `AI_FILE_WORDS`; every other part becomes `#`).
+The pending entry keeps the run tab and its origin, so a file that finishes just after the run is done is still read and
+sent (the server keeps it within its 2-minute grace; 410 after that).
+
 Prepare (`mode = prepare` or sheet `prepare_check`): the extension refuses every act except `WAIT`
 (`invalid_act`) and ticks the sheet rows from snapshots. Idle logout after 30 min without user activity (panel
 use, continue, recording events, two polls showing the user changed the page).

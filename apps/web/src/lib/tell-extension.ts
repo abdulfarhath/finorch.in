@@ -4,7 +4,7 @@
  * and as the fallback when an older extension does not know `start`.
  */
 import { z } from "zod";
-import { EXT_START_TERMS, type DispatchInput } from "@orchesh/shared";
+import { EXT_START_TERMS, zDownloadsReply, type DispatchInput } from "@orchesh/shared";
 import { autoPairCode } from "@/app/(app)/settings/actions";
 
 /** Extension reply (apps/extension CONTRACT.md §3). Untrusted: checked with zod. */
@@ -182,4 +182,26 @@ export const whyNotStarted = (said: string) =>
 /** v2.1 run message. No extension or no id → a hint, never an error. */
 export async function tellExtension(extensionId: string | null, runId: string): Promise<string> {
   return words(await send(extensionId, { t: "run", run_id: runId }));
+}
+
+// ── D-158 (P5b): keep files the site downloads as evidence ────────────────────────────────────────────────
+
+/** The toggle's state: `none` = no extension answered (not installed, other browser, older build). */
+export type DownloadsState = { kind: "on" } | { kind: "off" } | { kind: "none" } | { kind: "failed" };
+
+/**
+ * Ask the extension (`downloads_status`) or change it (`downloads {on}`). Turning on opens the extension's small
+ * window; the browser shows its own prompt there; the answer comes when that window closes. Reply checked with zod.
+ */
+export async function extDownloads(extensionId: string | null, want?: boolean): Promise<DownloadsState> {
+  const rt = runtime();
+  if (!extensionId || !rt?.sendMessage) return { kind: "none" };
+  const msg = want === undefined ? { t: "downloads_status" } : { t: "downloads", on: want };
+  try {
+    const r = zDownloadsReply.safeParse(await rt.sendMessage(extensionId, msg));
+    if (!r.success) return { kind: "none" }; // an older build does not know the message
+    return r.data.ok ? { kind: r.data.on ? "on" : "off" } : { kind: "failed" };
+  } catch {
+    return { kind: "none" };
+  }
 }
