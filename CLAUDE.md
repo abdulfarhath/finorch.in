@@ -63,7 +63,7 @@ See `plan/PLAN.md` §5, R1–R12. The two most important:
 ```
 
 The user must NOT have to do the whole task by hand. "i will show you" and "upload a guide" are no
-longer on screen (DECISIONS F-21). UI words: Orchesh / agent / subagent / helper; code names stay
+longer on screen (DECISIONS F-21). UI words: FINORCH / agent / subagent / helper; code names stay
 `orchestrator` / `agent` / `subagent`.
 
 ## 5. End
