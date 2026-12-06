@@ -1,6 +1,6 @@
 "use client";
 /**
- * List states (FX8.6, design/screens/States.html): loading, empty, error, offline, no api key.
+ * List states (FX8.6, archive/design-old/screens/States.html): loading, empty, error, offline, no api key.
  * Reuse these on every list page. Server pages pass plain props (`action` with an href); client pages may
  * pass `onRetry`. Avatars per plan/UI.md §3: Orchesh (empty, no key), a subagent (error, offline).
  */

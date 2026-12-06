@@ -5,7 +5,7 @@ Read before any design, UI, copy or product decision. The owner's own words come
 ## Rules (confirmed)
 
 - **The mascot is the round visor head (owner, 2026-12-06).** The owner validated the VCFO export screenshots
-  (`docs/avatar-refactor/screenshots/Main.png`) and chose the final logo whose O is this head (F-22, F-23).
+  (`archive/history/avatar-refactor/screenshots/Main.png`) and chose the final logo whose O is this head (F-22, F-23).
   Do: round dark head, white oval visor, two dark pill eyes, two slanted stripes in the agent colour; agent =
   round colour badge, helper = square slate badge, subagent = flat circle with white letters. Don't: tab or
   shield heads, caps, uniforms, angry brows. (Replaces the 2026-12-02 rule "no visors, small smile".)

@@ -466,7 +466,7 @@ export const gateEvents = pgTable("gate_events", {
   ...owned(),
   runId: uuid("run_id").notNull().references(() => runs.id),
   stepId: text("step_id"),
-  // shortcut: kind is text so it also holds the v2.1 hand-over kinds (BLOCKED, MISSING_DATA, PORTAL_DOWN; AUDIT.md X4) — upgrade: FX7.1 stores real gates only and makes this column gate_kind again
+  // shortcut: kind is text so it also holds the v2.1 hand-over kinds (BLOCKED, MISSING_DATA, PORTAL_DOWN; archive/history/AUDIT.md X4) — upgrade: FX7.1 stores real gates only and makes this column gate_kind again
   kind: text("kind").$type<HandoverKind>().notNull(),
   openedAt: ts("opened_at").notNull().defaultNow(),
   closedAt: ts("closed_at"),

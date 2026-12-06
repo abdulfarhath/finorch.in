@@ -151,7 +151,7 @@ All UI words live in `packages/shared/src/terms.ts`.
 | R11 | Every AI call writes one `ai_usage` row (per run and session). No billing. |
 | R12 | Government portals follow `ORCHESH_GOV_AUTOMATION` (`off` = copy buttons only; `fill` = AI fills, you do every gate and submit). |
 
-## 6. Screens (see `docs/product/UI.md` and `design/screens/`)
+## 6. Screens (see `docs/product/UI.md` and `archive/design-old/screens/`)
 
 | Screen | File |
 |---|---|

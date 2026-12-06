@@ -7,8 +7,8 @@ description: Add a table or column with Drizzle including RLS, retention default
 
 | Step | Action |
 |---|---|
-| 1 | Table in `packages/db/schema/<table>.ts` with the common columns (docs/10 §0): `id` uuid v7, `org_id`, `user_id`, `retention_class` with a per-table default, `delete_after`, timestamps. |
+| 1 | Table in `packages/db/schema/<table>.ts` with the common columns (`archive/history/plan-v2.1/10-data-model.md` §0): `id` uuid v7, `org_id`, `user_id`, `retention_class` with a per-table default, `delete_after`, timestamps. |
 | 2 | Enums come from the generated pg enums (`pnpm gen:enums`). No hand-written enum literals. |
 | 3 | Generate the migration; add `ENABLE` + `FORCE ROW LEVEL SECURITY` and the policy `user_id = current_setting('app.user_id')::uuid`. |
 | 4 | PII goes only in `pii_vault` as ciphertext. Other tables hold `vault_token`. |
-| 5 | A schema change that is not in docs/10 is a major decision → `log-decision`. |
+| 5 | A schema change that is not in `docs/product/DATA_MODEL.md` is a major decision → `log-decision`. |

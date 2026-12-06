@@ -2,7 +2,7 @@
 """Orchesh avatar generator: the round visor mascot (owner pick 2026-12-06, F-22).
 
 The head, visor, eyes, stripes and badge geometry are copied from the VCFO Agent Icons
-export (docs/avatar-refactor/vcfo-export/Main.dc.html, screenshots/Main.png), which the
+export (archive/history/avatar-refactor/vcfo-export/Main.dc.html, screenshots/Main.png), which the
 owner validated as the planned look. Replaces the tab head of option b (F-21).
 
   orchestrator.svg       mascot, no badge, brand accent

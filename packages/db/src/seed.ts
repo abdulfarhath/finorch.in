@@ -2,7 +2,7 @@
  * pnpm db:seed — demo data for local dev (FX1.4). Canary values only (packages/shared/src/canary.ts), never real data.
  *
  * - demo user (CANARY.CANARY_DEMO_USER_EMAIL, used by the dev login bypass), monthly token limit 2,000,000;
- * - officers gst, shopping, reports, hr with the soldiers of design/screens/Officers.html;
+ * - officers gst, shopping, reports, hr with the soldiers of archive/design-old/screens/Officers.html;
  * - GST › Registration with the REG-01 saved steps in the v3 format (`value: "session.x"`, `by`), approved and
  *   signed for the demo user (dev only);
  * - one demo work session holding canary client 1's values as session values (encrypted in pii_vault);
@@ -45,7 +45,7 @@ async function hashPassword(password: string): Promise<string> {
 const REG01 = Object.fromEntries(["recipe.json", "fieldmap.json", "gates.json"].map((f) =>
   [f, JSON.parse(readFileSync(new URL(`../seed/reg01/${f}`, import.meta.url), "utf8")) as unknown]));
 
-// Officers and soldiers as in design/screens/Officers.html (4 officers, 8 soldiers). Colour = officer palette.
+// Officers and soldiers as in archive/design-old/screens/Officers.html (4 officers, 8 soldiers). Colour = officer palette.
 // Examples go to the AI: no canary value in them (a canary blocks the call).
 const AGENTS = [
   {
