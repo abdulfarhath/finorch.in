@@ -61,7 +61,7 @@ test("D-169: groups by kind of app", () => {
 });
 
 test("D-169: no 'notify me' and no state words except 'not set up'", () => {
-  const all = JSON.stringify(Object.values(CONNECTOR_TERMS).map((v) => (typeof v === "function" ? v("x", "y") : v)));
+  const all = JSON.stringify(Object.values(CONNECTOR_TERMS).map((v) => (typeof v === "function" ? (v as (...a: unknown[]) => string)("x", "y") : v)));
   assert.doesNotMatch(all, /notify/i);
   assert.equal(CONNECTOR_TERMS.notSetUp, "not set up");
   assert.ok(!("state" in CONNECTOR_TERMS), "no state chip words");
@@ -74,7 +74,7 @@ test("connector words are plain screen words (no banned word)", () => {
   const words = [
     ...CONNECTORS.flatMap((x) => [x.name, x.how]),
     ...CONNECTOR_GROUPS.map((g) => g.name),
-    ...Object.values(CONNECTOR_TERMS).map((v) => (typeof v === "function" ? v("x") : v)),
+    ...Object.values(CONNECTOR_TERMS).map((v) => (typeof v === "function" ? (v as (...a: unknown[]) => string)("x") : v)),
     ...Object.values(TALLY_TERMS).flatMap((v) => (typeof v === "string" ? [v] : typeof v === "function" ? [] : Object.values(v))),
     TALLY_TERMS.ok(2), TALLY_TERMS.saved("file.tally_ledgers", 3, ["name", "group"]),
   ];

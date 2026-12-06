@@ -6,7 +6,6 @@ import { appName } from "@/lib/connections/server";
 import { extensionId } from "@/lib/extension-id";
 import { withRequestUser } from "@/lib/session";
 import type { LinkState } from "./ConnectorsGrid";
-import { McpPanel } from "./McpPanel";
 import type { McpServerView } from "./McpServers";
 import { ConnectorsView } from "./ConnectorsView";
 
@@ -22,8 +21,7 @@ export default async function ConnectorsPage({ searchParams }: { searchParams: P
   const links: Record<string, LinkState> = {};
   for (const x of CONNECTORS) if (providerReady(x.id)) links[x.id] = { ready: true };
   for (const c of linked) if (!c.provider.startsWith("mcp:")) links[c.provider] = { ...links[c.provider], connected: { label: c.accountLabel, status: c.status } };
-  // C4 (D-conn4): the catalog's "Custom MCP server" card points to the MCP panel below.
-  links.mcp = { ready: true, href: "#conn-mcp" };
+  // C4 (D-conn4) / D-169: the Custom MCP card opens these servers and the add form inline.
   const mcp: McpServerView[] = linked.filter((c) => c.provider.startsWith("mcp:")).map((c) => ({
     provider: c.provider, host: c.provider.slice(4), status: c.status,
     tools: Array.isArray((c.config as { tools?: unknown } | null)?.tools) ? (c.config as { tools: McpServerView["tools"] }).tools : [],
@@ -35,8 +33,7 @@ export default async function ConnectorsPage({ searchParams }: { searchParams: P
     <>
       <div className="section-head"><h1>{T.title}</h1></div>
       <p className="note">{T.lead}</p>
-      <ConnectorsView links={links} notice={notice} extensionId={extensionId()} />
-      <McpPanel servers={mcp} />
+      <ConnectorsView links={links} notice={notice} extensionId={extensionId()} mcpServers={mcp} />
     </>
   );
 }

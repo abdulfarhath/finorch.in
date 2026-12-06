@@ -5,19 +5,24 @@ import { CONNECTOR_TERMS as T, CONNECTORS, type Connector } from "@orchesh/share
 import { connectTally, tallyConnectLine } from "@/lib/tally-link";
 import { disconnect } from "./actions";
 import { ConnectorsGrid, matchConnectors, type LinkState, type LocalLink } from "./ConnectorsGrid";
+import { McpPanel } from "./McpPanel";
+import type { McpServerView } from "./McpServers";
 
 /**
  * D-156, D-169: the search box and the cards (app accounts only; one control per card). C3a (D-157):
  * "connect" on TallyPrime asks the extension (permission window, then a test) and shows the answer in plain words.
  * C1 (D-conn1): OAuth apps show [connect] (a link to /api/connect/<id>/start) or "connected as" + [disconnect].
+ * C4 / D-169: the Custom MCP card's button opens the MCP form and servers inline under the Custom cards.
  */
-export function ConnectorsView({ links = {}, notice = "", extensionId }: {
+export function ConnectorsView({ links = {}, notice = "", extensionId, mcpServers = [] }: {
   /** C1 (D-conn1): link state per connector id. */
   links?: Record<string, LinkState>;
   /** C1: one line after a connect ("Gmail is connected.") or a failed one. */
   notice?: string;
   /** C3a: the extension to ask for TallyPrime; null when not set. */
   extensionId: string | null;
+  /** C4: the user's custom MCP servers (no token, no secret). */
+  mcpServers?: McpServerView[];
 }) {
   const [q, setQ] = useState("");
   const [linked, setLinked] = useState(links);
@@ -25,6 +30,8 @@ export function ConnectorsView({ links = {}, notice = "", extensionId }: {
   const [pending, start] = useTransition();
   const searchId = useId();
   const [local, setLocal] = useState<Record<string, LocalLink>>({});
+  const [mcpList, setMcpList] = useState(mcpServers);
+  const [mcpOpen, setMcpOpen] = useState(false);
 
   // Only TallyPrime has a local [connect] today (canConnect = state "local").
   const connectLocal = (x: Connector) => {
@@ -54,6 +61,8 @@ export function ConnectorsView({ links = {}, notice = "", extensionId }: {
         onDisconnect={unlink}
         local={local}
         onConnectLocal={connectLocal}
+        mcp={{ count: mcpList.length, open: mcpOpen, onToggle: () => setMcpOpen((o) => !o) }}
+        mcpPanel={<McpPanel list={mcpList} setList={setMcpList} onClose={() => setMcpOpen(false)} />}
       />
     </div>
   );

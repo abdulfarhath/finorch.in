@@ -221,7 +221,7 @@
 .conn-name { font-weight: 600; font-size: var(--text-sm); }
 .conn-btn, .conn-off { grid-column: 2; justify-self: start; }
 /* C4 custom MCP panel (D-169 tidy): inner padding, a narrow form, the button at its own width. */
-.conn-mcp { padding: var(--space-md); }
+.conn-mcp { padding: var(--space-md); max-width: 40rem; }
 .conn-mcp .tpl-form { max-width: 28rem; gap: var(--space-2xs); }
 .conn-mcp .tpl-form .input + label, .conn-mcp .tpl-form .input + .btn { margin-top: var(--space-xs); }
 .conn-mcp .tpl-form .btn { align-self: flex-start; }

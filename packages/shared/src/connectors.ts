@@ -114,6 +114,10 @@ export const CONNECTOR_TERMS = {
   mcpNoTools: "This server has no tools.",
   mcpBadUrl: "Use an https link to an MCP server.",
   mcpFailed: "The server did not answer as an MCP server.",
+  /** D-169: the Custom MCP card when servers are added, and its button. */
+  mcpCount: (n: number) => (n === 1 ? "1 server" : `${n} servers`),
+  mcpManage: "manage",
+  mcpManageLabel: "manage your MCP servers",
   saveFailed: "That did not save. Try again.",
 } as const;
 

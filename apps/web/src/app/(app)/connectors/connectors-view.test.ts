@@ -35,7 +35,7 @@ test("card letters: first letters of the first two words", () => {
 });
 
 test("D-169: every card has a letter, a name, one line and exactly one control; no state chips, no notify me", () => {
-  const html = draw({ onConnectLocal: () => {}, links: { mcp: { ready: true, href: "#conn-mcp" } } });
+  const html = draw({ onConnectLocal: () => {}, mcp: { count: 0, open: false, onToggle: () => {} } });
   const all = cards(html);
   assert.deepEqual(Object.keys(all).sort(), CONNECTORS.map((x) => x.id).sort());
   for (const [id, card] of Object.entries(all)) {
@@ -45,7 +45,7 @@ test("D-169: every card has a letter, a name, one line and exactly one control; 
   }
   assert.doesNotMatch(html, /conn-chip|notify|coming soon|needs a partner|works in your tab/i);
   assert.match(all.gmail!, /class="small muted conn-off">not set up</);
-  assert.match(all.mcp!, /<a class="btn btn--secondary btn--sm conn-btn" href="#conn-mcp" aria-label="connect Custom MCP server">connect<\/a>/);
+  assert.match(all.mcp!, /<button type="button" id="conn-mcp-toggle" class="btn btn--secondary btn--sm conn-btn" aria-label="connect Custom MCP server" aria-expanded="false" aria-controls="conn-mcp">connect<\/button>/);
   assert.match(renderToStaticMarkup(createElement(ConnectorsGrid, { shown: [], pending: false })), /No connector matches/);
 });
 
@@ -72,6 +72,28 @@ test("D-169: the one control follows the state: connected, set up, not set up, l
   assert.match(all.outlook!, /the link ended: connect again/);
   assert.match(all.outlook!, /aria-label="disconnect Outlook"/);
   assert.match(all.notion!, /not set up/);
+});
+
+test("D-169: the Custom MCP card opens its form inline (a disclosure); no standalone panel", () => {
+  const mcp = CONNECTORS.filter((x) => x.id === "mcp");
+  const panel = createElement("section", { id: "conn-mcp" }, "FORM");
+  const closed = draw({ shown: mcp, mcp: { count: 0, open: false, onToggle: () => {} }, mcpPanel: panel });
+  assert.match(closed, /aria-expanded="false" aria-controls="conn-mcp">connect</);
+  assert.doesNotMatch(closed, /FORM/, "collapsed: no form");
+  assert.equal(controls(cards(closed).mcp!), 1);
+  const open = draw({ shown: mcp, mcp: { count: 0, open: true, onToggle: () => {} }, mcpPanel: panel });
+  assert.match(open, /aria-expanded="true" aria-controls="conn-mcp">connect</);
+  assert.match(open, /<\/ul><section id="conn-mcp">FORM<\/section>/, "expanded: the form sits right under the cards of its group");
+  const some = draw({ shown: mcp, mcp: { count: 2, open: false, onToggle: () => {} }, mcpPanel: panel });
+  assert.match(cards(some).mcp!, /2 servers/);
+  assert.match(cards(some).mcp!, /aria-expanded="false" aria-controls="conn-mcp">manage</);
+  assert.equal(controls(cards(some).mcp!), 1);
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /McpPanel/, "the page has no standalone MCP panel");
+  const view = readFileSync(new URL("./McpPanel.tsx", import.meta.url), "utf8");
+  assert.match(view, /Escape/, "Esc closes the form");
+  assert.match(view, /\.focus\(\)/, "focus moves to the link field");
+  assert.doesNotMatch(view, /<h2/, "no second heading for the same thing");
 });
 
 test("the menu has a connectors row with its own icon", () => {
