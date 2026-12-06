@@ -129,13 +129,24 @@ export function i6(w: World): string[] {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** The page table's row lines `[id] role "label" state` with the quoted label blanked (R3: labels are visible to the explorer). */
+function withoutRowLabels(text: string): string {
+  const i = text.lastIndexOf("<page>");
+  if (i < 0) return text;
+  const page = text.slice(i).split("\n").map((l) => l.replace(/^(\[\d+\] \w+) "(?:[^"\\]|\\.)*"/, "$1")).join("\n");
+  return text.slice(0, i) + page;
+}
+
 /**
  * I9: no model request holds a value (an order's values, a session or profile value, a PAN, an OTP) once code knows it
  * as a value. Not counted: the user's own words (an order is the user's text and is the run's goal), the static prompt
  * text (system prompt, code notes with made-up examples), and page text in a request made before the value was stored
  * (the page shows a contact name; code masks it from the moment the value exists, D-143).
+ * Owner decision 7 Dec 2026 (R3): the explorer may SEE the quoted labels of the page-table rows of its snapshot (a chat
+ * row named after a contact). Only those quoted labels are allowed (`allowPageLabels`, on by default, explore_act only);
+ * the row's role and state, the goal, done steps, last error, and every other tool's request stay checked.
  */
-export function i9(w: World, runs: RunRow[], extra: string[] = []): string[] {
+export function i9(w: World, runs: RunRow[], extra: string[] = [], allowPageLabels = true): string[] {
   const bad: string[] = [];
   const values = new Set<string>([...runs.flatMap((r) => Object.values(orderValues(r.goal))), ...extra].filter((v) => v.length >= 4));
   const own = [...new Set(w.human.said)].sort((a, b) => b.length - a.length);
@@ -149,6 +160,7 @@ export function i9(w: World, runs: RunRow[], extra: string[] = []): string[] {
     let text = req.text.split(req.system).join(" ");
     for (const s of statics) text = text.split(s).join(" ");
     for (const s of own) text = text.split(s).join(" ");
+    if (allowPageLabels && req.tool === "explore_act") text = withoutRowLabels(text);
     for (const r of runs) if (r.goal) text = text.split(r.goal).join(" ");
     for (const v of values) {
       if (req.at <= known(v)) continue;
