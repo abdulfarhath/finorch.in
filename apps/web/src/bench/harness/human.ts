@@ -21,6 +21,8 @@ export class Human {
   readonly results: { what: string; r: ChatResult | { chatId?: string; error?: string } }[] = [];
   /** Clock ticks of the user's own go-aheads for a Send / Submit: [Yes] on a card, or a press of the site's button. */
   readonly goAheads: number[] = [];
+  /** D-rev21: the user's [use this tab] presses (run id, time): the user moves the run's pin (I4 allows that only). */
+  readonly rePins: { runId: string; at: number }[] = [];
   /** Every text the user said in a chat (the invariants strip the user's own words from model requests, I9). */
   readonly said: string[] = [];
   /** Every extension start reply. */
@@ -98,6 +100,7 @@ export class Human {
 
   /** Any card action (what a card's button sends); `messageId`: the card's message (a press of a real card). */
   async action(action: Record<string, unknown>, chatId = this.chatId, messageId?: string): Promise<ChatResult> {
+    if (action.type === "use_tab") this.rePins.push({ runId: String(action.runId), at: tick() });
     const r = await this.w.as(() => runAction(action, { ...(chatId ? { chatId } : {}), ...(messageId ? { messageId } : {}) }));
     return this.after(`action ${String(action.type)}`, r);
   }

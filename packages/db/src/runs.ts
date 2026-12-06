@@ -214,7 +214,11 @@ async function closeOpenGates(tx: Tx, runId: string, now: Date): Promise<boolean
  * Opens a human gate and moves the run to waiting_human (a paused run stays paused).
  * Idempotent: the same kind already open → that row. A different open kind is closed first (one open gate per run).
  */
-export async function openGate(tx: Tx, runId: string, g: { kind: HandoverKind; stepId?: string | null }) {
+/**
+ * `hold` (CORE2-5 phase 2, RN-5): the status the run waits in. Default waiting_human ("waiting for you"); a replay
+ * step that could not be done is `needs_repair` (the gate row names the step). A paused run stays paused.
+ */
+export async function openGate(tx: Tx, runId: string, g: { kind: HandoverKind; stepId?: string | null; hold?: typeof S.waiting_human | typeof S.needs_repair }) {
   const run = await lockRun(tx, runId);
   if (isTerminal(run.status)) throw new RunError("conflict", `The run is ${run.status}.`);
   const [open] = await tx.select().from(gateEvents)
@@ -223,7 +227,8 @@ export async function openGate(tx: Tx, runId: string, g: { kind: HandoverKind; s
   if (open) await closeOpenGates(tx, runId, new Date());
   const [row] = await tx.insert(gateEvents)
     .values({ userId: run.userId, runId, kind: g.kind, stepId: g.stepId ?? null }).returning();
-  if (run.status !== S.paused) await transition(tx, runId, S.waiting_human);
+  const hold = g.hold ?? S.waiting_human;
+  if (run.status !== S.paused && (hold === S.waiting_human || run.status !== S.waiting_human)) await transition(tx, runId, hold);
   return row!;
 }
 
@@ -236,7 +241,8 @@ export async function closeGate(tx: Tx, runId: string) {
   if ((run.loopState as { training?: { phase?: string } } | null)?.training?.phase === "stuck")
     throw new RunError("conflict", "Do the step in the site tab, then press “done” on its card in the chat.");
   await closeOpenGates(tx, runId, new Date());
-  return run.status === S.waiting_human ? transition(tx, runId, S.running) : run;
+  // CORE2-5 phase 2: continue on a needs_repair step (done by hand) goes on like a gate.
+  return run.status === S.waiting_human || run.status === S.needs_repair ? transition(tx, runId, S.running) : run;
 }
 
 /** Run + steps + gates for the run page. */

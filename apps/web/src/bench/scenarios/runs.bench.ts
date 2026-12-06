@@ -37,7 +37,7 @@ scenario("runs:paused-run-in-chat-a-does-not-block-chat-b", { knownRed: "CORE2-5
   void chatA;
 });
 
-scenario("runs:waiting-vs-needs-repair-shown-apart", { knownRed: "CORE2-5", world: { values: LITE_VALUES }, invariants: { secrets: [SIM.password] } }, async (w) => {
+scenario("runs:waiting-vs-needs-repair-shown-apart", { world: { values: LITE_VALUES }, invariants: { secrets: [SIM.password] } }, async (w) => {
   // A gate wait says "waiting for you"; a replay that cannot do a step says "needs repair: step n". Never only "paused".
   // The gate: the /lite portal's login (code fills the user name and the saved password; the captcha is the user's).
   await w.human.say("register my business on the portal");
@@ -89,14 +89,23 @@ scenario("runs:skill-saved-under-chat-agent", { knownRed: "CORE2-5" }, async (w)
   assert.ok(await hasColumn(w, "chats", "agent_id"), "the chat owns its agent (chats.agent_id)");
 });
 
-scenario("runs:known-skill-routed-first", { knownRed: "CORE2-5", world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+scenario("runs:known-skill-routed-first", { world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   // The same task in other words (the owner does not repeat the first order word for word).
   await waOrder(w, WA, { save: "message a contact" });
   await w.human.newChat();
   const asked = w.model.byTool("explore_act").length;
+  const before = (await lastRun(w))!.id;
   await w.human.say("send hello to husn on whatsapp");
+  // D-rev21: the model picks the known skill (route_skill, code-checked). A new chat owns no skill, so it is offered
+  // ("I know this one", D-rev20) and runs only on [run it]: no run and no learning before the user's answer.
+  const card = [...(await w.human.cards())].reverse().find((c) => c.data.known);
+  const known = card?.data.known as { subagentId: string; taskText: string } | undefined;
+  assert.ok(known, "a new chat with a known order offers the known skill");
+  assert.equal((await lastRun(w))!.id, before, "nothing runs before [run it]");
+  assert.equal(w.model.byTool("explore_act").length, asked, "no learning (no explorer call)");
+  await w.human.action({ type: "run_start", subagentId: known.subagentId, taskText: known.taskText });
   const run = (await lastRun(w))!;
-  assert.equal(run.mode, "replay", "a new chat with a known order replays the known skill");
+  assert.equal(run.mode, "replay", "[run it] replays the known skill");
   assert.equal(w.model.byTool("explore_act").length, asked, "no learning (no explorer call)");
 });
 

@@ -31,8 +31,9 @@ import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
-  SKILL_MSG_TERMS
+  SKILL_MSG_TERMS, NEEDS_REPAIR_LINE,
 } from "@orchesh/shared";
+import { setupLines, waitKind } from "./wait-kind";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "../gov";
@@ -47,7 +48,7 @@ import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import { notePage, staticSetIfGrown } from "./pages";
 import {
-  errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, writeReplayCard, yourTurnCard,
+  errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, sameTurnCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
 import { approveCard, clickedWords, reaskWords } from "./hands-cards";
@@ -326,6 +327,7 @@ const stepWords = (st: RunState, stepId: string | null | undefined) => {
  * `needs_repair` ("needs repair: step n", RN-5) when its status allows it (from running), else it pauses as before.
  */
 async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>, code: "PAGE_CHANGED" | "LIMIT_REACHED" | "RULE_STOP" | "UNKNOWN" = "UNKNOWN") {
+  if (waitKind(code) === "setup") return setupWait(st, reason, extra, code);
   const run = await tx(st, async (t) => {
     if (extra) await extra(t);
     const [cur] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)).for("update");
@@ -339,6 +341,26 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
   });
   notify(st.runId, run.status);
   brainEventLater(st.userId, st.runId, "failed", undefined, { pause: code }); // M10 I8: one sentence below the error card (D-rev10: not for LIMIT_REACHED)
+}
+
+/**
+ * CORE2-5 phase 2 (SPEC-5 A1): token cap and site rule are not a pause: the run waits for the user (waiting_human,
+ * gate SETUP) and its chat says what to fix; continue on the card goes on (the step is tried again).
+ */
+async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promise<unknown>) | undefined, code: string) {
+  const status = await tx(st, async (t) => {
+    if (extra) await extra(t);
+    await openGate(t, st.runId, { kind: G.SETUP, stepId: null }); // no step: continue does not mark a step done
+    await audit(t, { userId: st.userId, actor: "system", action: "run.wait_setup", target: st.runId, detail: `${code}: ${reason}`.slice(0, 200) });
+    // D-rev21: one card while the cause stays the same (pressing done again does not add a card).
+    if (!(await sameTurnCard(t, st.runId, setupLines(reason)))) await writeReplayCard(t, st.userId, st.sessionId, {
+      t: "your_turn", v: 1, data: { runId: st.runId, stepNo: 0, kind: "OTHER", instructions: setupLines(reason) },
+    });
+    const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
+    return r!.status;
+  });
+  notify(st.runId, status);
+  brainEventLater(st.userId, st.runId, "failed", undefined, { pause: code }); // M10 I8 (as pauseRun)
 }
 
 /**
@@ -364,7 +386,10 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     }
     const [prev] = await t.select({ kind: gateEvents.kind }).from(gateEvents)
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
-    const gate = await openGate(t, st.runId, { kind, stepId });
+    // CORE2-5 phase 2 (RN-5, A1): a saved replay step the run could not do is `needs_repair` ("needs repair: step n"),
+    // not "waiting for you". The gate row names the step; continue (done by hand) goes on.
+    const repair = st.mode === M.replay && kind === G.BLOCKED && !!stepId && !opts.ext;
+    const gate = await openGate(t, st.runId, { kind, stepId, ...(repair ? { hold: S.needs_repair } : {}) });
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
@@ -372,7 +397,9 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
     else if (prev?.kind !== kind) {
       const intent = st.recipe.steps.find((s) => s.id === stepId)?.intent;
-      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, stepNoOf(st, stepId), kind, intent, opts.why));
+      const n = stepNoOf(st, stepId);
+      const why = repair ? [`${NEEDS_REPAIR_LINE(n)}.`, opts.why].filter(Boolean).join(" ") : opts.why;
+      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, n, kind, intent, why));
     }
     const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
     return r!.status;

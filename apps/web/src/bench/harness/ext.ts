@@ -9,7 +9,10 @@
  *   - `do`: refused with `gate` / `human_step` / `paused` while held (no snapshot); OPEN checks the allow-list;
  *     every act answers `result` (+ `check`) and then a fresh `snapshot`; a refused gate control opens the gate;
  *   - the gate detector on every snapshot (training: not SUBMIT, the server asks "Click Send?");
- *   - approve_click (J3), secret_fill (J4), stuck, gate, gate_closed, focus_tab, progress.
+ *   - approve_click (J3), secret_fill (J4), stuck, gate, gate_closed, focus_tab, progress;
+ *   - CORE2-5 A4 / D-rev20 tab pin (the worker's pure tab-pin.ts): the app start's `tab_id` (pin) / `tab_origin` /
+ *     `tab_hint`, the WS start's `tab_id` / `tab_origin`; every snapshot carries its `tab_id`; a pinned run acts only
+ *     in its pinned tab and answers `tab_gone` when it has none (never another tab).
  * Every frame in and out is logged; each `progress` frame is logged WITH the page state at that moment (the
  * invariant I3 reads it). Every outgoing frame is checked against `zClientFrame` first (contract.bench.ts).
  */
@@ -19,13 +22,18 @@ import { zClientFrame, zServerFrame, type ApproveTarget, type ClientFrame, type 
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
+import { needsNavigate, noTabFailure, pinnedTab, startTab, useThisTab } from "../../../../extension/src/tab-pin";
 
 /** Every `result.failure` this fake can send (contract.bench.ts checks them against CONTRACT.md §5.3). */
 export const FAILURE_CODES = [
   "gate", "human_step", "paused", "invalid_act", "open_bad_url", "open_not_allowed", "no_page", "stale_target", "no_match", "no_effect", "not_typed",
+  "tab_gone",
 ] as const;
 
-export type ExtStartMsg = { run_id: string; mode: "training" | "replay" | "demo" | "prepare"; start_url?: string; title?: string; who?: string };
+export type ExtStartMsg = {
+  run_id: string; mode: "training" | "replay" | "demo" | "prepare"; start_url?: string; title?: string; who?: string;
+  tab_id?: number; tab_origin?: string; tab_hint?: number; use_tab?: true;
+};
 type Phase = "running" | "stuck" | "paused";
 
 export interface ActLog { runId: string; tabId: number | undefined; url: string; op: string; label?: string; role?: string; reply: string; at: number }
@@ -76,6 +84,9 @@ export class FakeExtension {
   private inSeq = 0;
   private outSeq = 0;
   private runTab: number | undefined;
+  /** CORE2-5 A4: the run is pinned to `runTab` (the server's runs.tab_id); `pinOrigin` = its site (D-rev20). */
+  private pinned = false;
+  private pinOrigin: string | undefined;
   private lastLook: Look | undefined;
   gate: HandoverKind | null = null;
   phase: Phase = "running";
@@ -94,12 +105,43 @@ export class FakeExtension {
   /** The app's `start` message. Returns the extension's reply. */
   async start(m: ExtStartMsg): Promise<{ ok: true } | { ok: false; error: string; detail?: string }> {
     return this.queued(async () => {
-      if (this.runId === m.run_id && this.socket?.readyState === 1) return { ok: true as const };
       const hosts = await this.allowed();
+      // CORE2-5 phase 2 [use this tab] (background.ts startV3): re-pin to the allowed tab in front, then a fresh snapshot.
+      if (m.use_tab) {
+        const p = useThisTab(this.browser.liveTabs().map((t) => ({ id: t.id, url: t.url, lastAccessed: t.lastAccessed })), (u) => this.isAllowed(u, hosts), m.tab_origin);
+        if (!p) return { ok: false as const, error: "no_tab", detail: hosts.join(", ") };
+        const t = this.browser.tab(p.tab)!;
+        if (m.start_url && needsNavigate(t.url, m.start_url)) await this.browser.load(t, m.start_url, "GET", new URLSearchParams());
+        const open = this.runId === m.run_id && this.socket?.readyState === 1;
+        if (open) { this.runTab = p.tab; this.runTabs.set(m.run_id, p.tab); } else this.switchTo(m.run_id, m.mode, p.tab);
+        this.pinned = true;
+        this.pinOrigin = p.origin;
+        if (open) await this.sendFresh();
+        return { ok: true as const };
+      }
+      if (this.runId === m.run_id && this.socket?.readyState === 1) return { ok: true as const };
       let tab: number | undefined;
+      // CORE2-5 A4 (background.ts startV3 + tab-pin.ts startTab): the pin (that tab only, else tab_gone), else the
+      // chat's kept tab (hint), else the old way.
+      const pick = m.tab_id !== undefined || m.tab_hint !== undefined
+        ? startTab({
+          pin: m.tab_id, origin: m.tab_origin, hint: m.tab_hint, hasStartUrl: !!m.start_url, allowed: (u) => this.isAllowed(u, hosts),
+          tabs: this.browser.liveTabs().map((t) => ({ id: t.id, url: t.url, lastAccessed: t.lastAccessed })),
+        })
+        : null;
+      if (pick && "gone" in pick) return { ok: false as const, error: "tab_gone" };
       // A4: this run's start page was opened before (a retry, a resume of a parked run): the allowed tab used last.
-      const reuse = m.start_url && this.startOpened.has(m.run_id) ? this.pickTab(undefined, hosts) : undefined;
-      if (reuse !== undefined) tab = reuse;
+      const reuse = pick && "tab" in pick ? undefined : m.start_url && this.startOpened.has(m.run_id) ? this.pickTab(undefined, hosts) : undefined;
+      if (pick && "tab" in pick) {
+        tab = pick.tab;
+        const t = this.browser.tab(tab)!;
+        if (pick.navigate && m.start_url && needsNavigate(t.url, m.start_url)) {
+          const u = this.checkUrl(m.start_url, hosts);
+          if (!u.ok) return { ok: false as const, error: u.failure === "open_not_allowed" ? "not_allowed_url" : "bad_url", detail: u.host };
+          this.startOpened.add(m.run_id);
+          await this.browser.load(t, m.start_url, "GET", new URLSearchParams());
+        }
+      } else if (reuse !== undefined) tab = reuse;
       else if (m.start_url) {
         const u = this.checkUrl(m.start_url, hosts);
         if (!u.ok) return { ok: false as const, error: u.failure === "open_not_allowed" ? "not_allowed_url" : "bad_url", detail: u.host };
@@ -110,6 +152,10 @@ export class FakeExtension {
         if (tab === undefined && m.mode !== "training") return { ok: false as const, error: "no_tab", detail: hosts.join(", ") };
       }
       this.switchTo(m.run_id, m.mode, tab);
+      if (m.tab_id !== undefined) {
+        this.pinned = true;
+        this.pinOrigin = m.tab_origin;
+      }
       return { ok: true as const };
     });
   }
@@ -120,6 +166,8 @@ export class FakeExtension {
       this.gate = null;
       this.phase = "running";
       this.lastLook = undefined;
+      this.pinned = false;
+      this.pinOrigin = undefined;
     }
     this.runId = runId;
     this.mode = mode;
@@ -204,6 +252,14 @@ export class FakeExtension {
     switch (f.t) {
       case "start": {
         this.mode = f.mode;
+        // CORE2-5 A4: the server's pin wins; a pinned run never opens its start page in another tab (D-rev20).
+        if (f.tab_id !== undefined) {
+          this.runTab = f.tab_id;
+          this.pinned = true;
+          this.pinOrigin = f.tab_origin;
+          if (!(await this.findRunTab())) this.send({ t: "result", ok: false, failure: "tab_gone" });
+          return;
+        }
         if (f.start_url && this.tabOf() === undefined && !this.startOpened.has(runId)) {
           this.startOpened.add(runId);
           const hosts = await this.allowed();
@@ -264,6 +320,10 @@ export class FakeExtension {
     return { ok: true };
   }
 
+  private isAllowed(url: string | undefined, hosts: string[]): boolean {
+    return !!url && URL.canParse(url) && hosts.includes(new URL(url).hostname);
+  }
+
   /** background.ts pickTab: the run's own tab while it is on an allowed host, else the allowed tab used last. */
   private pickTab(prefer: number | undefined, hosts: string[]): number | undefined {
     const ok = (t: Tab) => URL.canParse(t.url) && hosts.includes(new URL(t.url).hostname);
@@ -273,7 +333,14 @@ export class FakeExtension {
   }
 
   private async findRunTab(): Promise<Tab | undefined> {
-    const id = this.pickTab(this.runTab, await this.allowed());
+    const hosts = await this.allowed();
+    if (this.pinned && this.runTab !== undefined) {
+      // CORE2-5 A4: a pinned run acts only in its pinned tab (closed or left the site = no tab, never re-picked).
+      const t = this.browser.tab(this.runTab);
+      const id = pinnedTab(this.runTab, t ? { id: t.id, url: t.url } : null, (u) => this.isAllowed(u, hosts), this.pinOrigin);
+      return id === undefined ? undefined : this.browser.tab(id);
+    }
+    const id = this.pickTab(this.runTab, hosts);
     this.runTab = id;
     if (id !== undefined && this.runId) this.runTabs.set(this.runId, id);
     return id === undefined ? undefined : this.browser.tab(id);
@@ -298,6 +365,10 @@ export class FakeExtension {
     const before = tab && this.lastLook?.tabId === tab.id && this.lastLook.epoch === raw.epoch ? this.lastLook : undefined;
     let failure: string | undefined;
     let acted: Element | undefined;
+    // D-rev20 (background.ts noTabFailure): a pinned run with no tab never opens or picks another one.
+    if (!tab && this.pinned && noTabFailure({ pinned: true, away: undefined, open: act.op === "OPEN" }) === "tab_gone") {
+      return this.send({ t: "result", ok: false, failure: "tab_gone" });
+    }
     if (act.op === "OPEN") {
       const hosts = await this.allowed();
       const u = this.checkUrl(act.url ?? "", hosts);
@@ -342,7 +413,7 @@ export class FakeExtension {
 
   private afterSnapshot(tab: Tab, at: Look): void {
     this.lastLook = at;
-    this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, host: tab.host });
+    this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, host: tab.host, tab_id: tab.id });
     const gates = this.mode === "training" ? at.scan.gates.filter((g) => g.kind !== "SUBMIT") : at.scan.gates;
     if (gates[0] && !this.gate && !at.scan.fillFirst) {
       this.gate = gates[0].kind;

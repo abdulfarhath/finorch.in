@@ -52,7 +52,7 @@ import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
-import { noTabFailure, pinnedTab, startKind, startTab, type TabSeen } from "./tab-pin.ts";
+import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
@@ -615,6 +615,26 @@ async function startV3(m: StartMsg): Promise<AppReply> {
     }
     return startTeach(m.run_id, teachPaths(m.run_id, true));
   }
+  // CORE2-5 phase 2 [use this tab]: a run held for its closed tab (or after a browser restart: tab ids are new) re-pins
+  // to the allowed tab in front. The server cleared runs.tab_id; the first snapshot pins this tab and ends the hold.
+  if (m.use_tab) {
+    const pick = useThisTab(await tabsSeen(), (u) => isAllowedUrl(u, hosts), m.tab_origin);
+    if (!pick) return { ok: false, error: "no_tab", detail: hosts.join(", ").slice(0, 300) };
+    runTabId = pick.tab;
+    const view: RunView = { runId: m.run_id, mode: m.mode, phase: "running", tabId: pick.tab, pinned: true, pinOrigin: pick.origin };
+    if (m.who) view.who = m.who;
+    if (m.title) view.title = m.title;
+    // D-rev21: a replay restarts from its start page (the server sends it): load it unless the tab shows it already.
+    if (m.start_url && !(await onStartPage(pick.tab, m.start_url))) {
+      const c = await checkUrl(m.start_url);
+      if (!c.ok) return { ok: false, error: START_ERROR[c.failure], ...(c.host ? { detail: c.host } : {}) };
+      if ((await openUrl(c.url, pick.tab)) === undefined) return { ok: false, error: "open_failed" };
+    }
+    await beginRun(m.run_id, view);
+    await chrome.tabs.update(pick.tab, { active: true }).catch(() => undefined);
+    await sendFresh(m.run_id).catch(() => undefined);
+    return { ok: true };
+  }
   // D-rev20 busy rule (tab-pin.ts startKind): another run's start always takes the browser; the server holds the old
   // run ("waiting for the browser") when its socket closes. The same run's start only reconnects (retry, second click).
   if (startKind((await getSession()).runId, m.run_id) === "same") {
@@ -635,7 +655,7 @@ async function startV3(m: StartMsg): Promise<AppReply> {
   const reuse = pinPick && "tab" in pinPick ? undefined : m.start_url && (await startOpened(m.run_id)) ? await pickTab(undefined) : undefined;
   if (pinPick && "tab" in pinPick) {
     tabId = pinPick.tab;
-    if (pinPick.navigate && m.start_url && !(await sameOrigin(tabId, m.start_url))) {
+    if (pinPick.navigate && m.start_url && !(await onStartPage(tabId, m.start_url))) {
       const c = await checkUrl(m.start_url);
       if (!c.ok) return { ok: false, error: START_ERROR[c.failure], ...(c.host ? { detail: c.host } : {}) };
       await markStartOpened(m.run_id);
@@ -673,11 +693,13 @@ async function tabsSeen(): Promise<TabSeen[]> {
     .map((t) => ({ id: t.id!, url: t.pendingUrl ?? t.url, lastAccessed: t.lastAccessed ?? 0 }));
 }
 
-/** True when the tab is already on the start page's origin (then it is not loaded again: WhatsApp keeps its state). */
-async function sameOrigin(tabId: number, url: string): Promise<boolean> {
+/**
+ * True when the tab already shows the start page (same origin and path, tab-pin.ts needsNavigate): it is not loaded
+ * again (WhatsApp keeps its state). CORE2-5 phase 2: a tab on another page of the same site goes to the start page.
+ */
+async function onStartPage(tabId: number, url: string): Promise<boolean> {
   const t = await chrome.tabs.get(tabId).catch(() => null);
-  const cur = t?.pendingUrl ?? t?.url;
-  return !!cur && URL.canParse(cur) && URL.canParse(url) && new URL(cur).origin === new URL(url).origin;
+  return !needsNavigate(t?.pendingUrl ?? t?.url, url);
 }
 
 /**

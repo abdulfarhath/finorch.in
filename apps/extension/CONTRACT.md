@@ -61,7 +61,7 @@ WebSocket (`control`, §4). Keep the route if the app uses it.
 
 | Message | Reply |
 |---|---|
-| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: agent palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId }, tab_id?: int ≥ 0, tab_hint?: int ≥ 0, tab_origin?: host }` (dispatch = the router's pick, ids and names only, loop 7.3; **CORE2-5** `tab_id` = the run's pin, `tab_hint` = the chat's kept tab, below) | `{ ok: true }` or `{ ok: false, error, detail? }` |
+| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: agent palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId }, tab_id?: int ≥ 0, tab_hint?: int ≥ 0, tab_origin?: host, use_tab?: true }` (dispatch = the router's pick, ids and names only, loop 7.3; **CORE2-5** `tab_id` = the run's pin, `tab_hint` = the chat's kept tab, below) | `{ ok: true }` or `{ ok: false, error, detail? }` |
 | `{ t: "run", run_id }` (v2.1) | as above; mode then comes from the sheet route (unknown mode → only `WAIT` runs) |
 | `{ t: "teach", session_id }` / `{ t: "teach_stop", session_id }` (v2.1) | as above |
 | **D-96** `{ t: "status" }` | `{ paired: boolean, version: string, device?: string }` (device = its label; never the token). Idle-expired counts as not paired (and logs out) |
@@ -106,7 +106,7 @@ host, a sub-host, or the same base domain), else `tab_gone`. A pinned run with n
 OPEN included (also an OPEN while its tab is on a sign-in page), with `result {ok:false, failure: "tab_gone"}` and
 never opens or picks another tab; a WS `start` of a pinned run whose tab is gone sends the same result. The server
 then holds the run ("the tab closed"; a snapshot from another tab is held the same way) and hands the act to the
-loop as held (`paused`: it did not run). Not built yet: a [use this tab] button that re-pins the run.
+loop as held (`paused`: it did not run). CORE2-5 phase 2: the hold card offers [use this tab]: the server clears the pin and the app sends `start` with `use_tab: true`; the start carries the run's site (`tab_origin`, kept on the server) and, for a replay, its `start_url`; the worker pins the allowed tab used last ON THAT SITE only (`useThisTab`; no such tab: `no_tab`), loads the start page in it when it shows another page (the replay restarts from its start, D-rev21), and sends a fresh snapshot; the first snapshot from it pins it (`runs.tab_id`; the server pins only a tab on the kept site) and ends the hold. Only a tab hold offers the button (a run waiting for the browser goes on by its own `start`).
 
 | `error` | Plain meaning |
 |---|---|
@@ -239,6 +239,7 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 | `no_effect` | (D-click2) A CLICK was sent in every allowed way (pointer at the point, the other target, Enter, Space) and the page did not react (no change of address, focus, controls, aria state, message box, element count, text length). A snapshot follows. The server does not know this code yet: it reads it as `exec_error` (a failed try), the same outcome as D-121 "no effect" |
 | `not_typed` | (D-147) A TYPE whose text is not in the box when the content script reads it back (a rich editor that took none of the ways). A snapshot follows. A failed try, never a saved step |
 | `no_page` | No run tab (closed, left the allowed sites), or the content script did not answer |
+| `tab_gone` | **D-rev20** a PINNED run has no usable tab: its pinned tab is closed, the tab id now shows another site (`tab_origin`), or an OPEN while the tab is on a sign-in page. Nothing ran, no other tab was used, no snapshot follows; the server holds the run ("the tab closed") |
 | `snapshot_failed` | The page did not settle in 15 s, left the allow-list, or the snapshot failed (the act may have run: do not retype blindly) |
 | `open_bad_url` | OPEN url is not http(s), http off localhost, or has credentials |
 | `open_not_allowed` | OPEN host has no confirmed site rule → `rule_confirm` |

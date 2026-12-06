@@ -144,6 +144,8 @@ export const yourTurn = withFacts(
     kind: Checkpoint,
     instructions: z.array(z.string().max(120)).min(1).max(6),
     needsInput: z.strictObject({ label: z.string().max(80), pattern: z.string().max(200).optional() }).optional(),
+    /** CORE2-5 phase 2: a run held for its tab or browser: the card offers [use this tab] (re-pin to the tab in front). */
+    useTab: z.literal(true).optional(),
   }),
   z.strictObject({
     runLabel: Short, title: Short, who: Palette, openedAt: IsoDate, deadlineAt: IsoDate.nullable(),

@@ -44,7 +44,7 @@ import { type RunClaims, verifyRunJwt } from "./jwt";
 import { tabCheck } from "./tab-check";
 import { frameQueue, type FrameQueue } from "./frame-queue";
 import { BROWSER_GRACE_MS, heldResult } from "./socket-gone";
-import { holdRun, resumeFromHold } from "./browser-hold";
+import { holdRun, resumeFromHold, tellNextInQueue } from "./browser-hold";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
 
@@ -133,6 +133,21 @@ export function setTrainingHandler(handler: RunHandler<TrainingInFrame>): void {
 }
 
 /** True when the run has an open socket in this process. */
+/** CORE2-5 phase 2 [use this tab]: the run's pin was cleared (unpinRun): its next snapshot pins the new tab. */
+export function forgetPin(runId: string): void {
+  const c = state.conns.get(runId);
+  if (c) c.pin = undefined;
+}
+
+/** D-rev21: true when a run of this user has a socket now (the browser is in use). */
+export const browserBusy = (userId: string) => [...state.conns.values()].some((c) => c.userId === userId);
+
+/** D-rev21: a run ended (stopped, done, failed): when the browser is free, the next run in the queue is told. */
+async function tellAfterEnd(runId: string): Promise<void> {
+  const [owner] = await dbFor("JOBS_DATABASE_URL").select({ userId: runs.userId }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (owner && !browserBusy(owner.userId)) await tellNextInQueue(owner.userId);
+}
+
 export const hasSocket = (runId: string) => {
   const c = state.conns.get(runId);
   return !!c && c.ws.readyState === c.ws.OPEN;
@@ -215,12 +230,17 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
     const tab = m.tab_id;
     if (c.pin === undefined || c.pin === null) {
       // A DB error leaves the run unpinned for now (the next snapshot tries again); the frame still goes on.
-      c.pin = await withUser(appDb(), c.userId, (tx) => setRunTab(tx, c.runId, tab, m.host?.split(":")[0] ?? null)).then((p) => p.tabId, () => null);
+      const p = await withUser(appDb(), c.userId, (tx) => setRunTab(tx, c.runId, tab, m.host?.split(":")[0] ?? null)).catch(() => null);
+      c.pin = p?.tabId ?? null;
+      // D-rev21: the run kept its site and this tab is on another one: not pinned, not used; the run keeps waiting.
+      if (p && !p.pinnedNow && p.tabId === null && p.origin) return void (await holdRun(c.userId, c.runId, "tab"));
+      // CORE2-5 phase 2 [use this tab]: a held run re-pinned to the tab in front goes on (its hold gate closes).
+      if (p?.pinnedNow) await resumeFromHold(c.userId, c.runId).catch(() => undefined);
     }
     if (tabCheck(c.pin, tab) === "wrong_tab") {
       // D-rev20 (review 2): not dropped in silence: the run waits for the user ("the tab closed").
       console.warn(`ws: run ${c.runId}: snapshot from another tab dropped (wrong_tab)`);
-      return holdRun(c.userId, c.runId, "tab");
+      return void (await holdRun(c.userId, c.runId, "tab"));
     }
   }
   // D-rev20 (review 2): the pinned tab is gone. The run waits ("the tab closed"); its loop reads the act as held (it
@@ -304,7 +324,11 @@ export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): v
     // D-rev20 (review 1): another chat's run took the browser (or the socket dropped). After a grace time without a
     // new socket, the run waits for the user ("waiting for the browser") instead of being lost.
     setTimeout(() => {
-      if (!hasSocket(c.runId)) call(c.runId, () => holdRun(c.userId, c.runId, "browser"));
+      if (!hasSocket(c.runId)) call(c.runId, async () => {
+        // CORE2-5 phase 2 (the browser queue): an ended run frees the browser: the next waiting run is told. D-rev21:
+        // only when, after the grace time, no run of this user holds the browser.
+        if ((await holdRun(c.userId, c.runId, "browser")) === "ended" && !browserBusy(c.userId)) await tellNextInQueue(c.userId);
+      });
     }, BROWSER_GRACE_MS).unref?.();
   });
   // shortcut: no server ping; a dead TCP socket stays in the map until the extension reconnects and replaces it — upgrade: ws.ping() every 30 s and terminate on a missed pong.
@@ -354,7 +378,12 @@ export function startGateway(wss: WebSocketServer): (req: IncomingMessage, socke
     for (const c of state.conns.values()) if (c.deviceId === deviceId) c.ws.close(CLOSE.revoked);
   });
   onRunStatus((runId, status) => {
-    if (isTerminal(status)) closeRun(runId, CLOSE.done);
+    if (isTerminal(status)) {
+      closeRun(runId, CLOSE.done);
+      // D-rev21: stopping or ending a run (a told one too) passes the browser on.
+      // A plain timer like the close grace below (not `later`: the bench does not wait 8 s after every run).
+      setTimeout(() => void tellAfterEnd(runId).catch(() => undefined), BROWSER_GRACE_MS).unref?.();
+    }
     // Running = no gate open on the server (closeGate, resume). A gate closed in the app must close in the side panel
     // too, else the extension refuses every act with "gate" and the run stalls (e2e B18).
     else if (status === "running") sendToRun(runId, { t: "gate_closed" });

@@ -2,7 +2,7 @@
  * CORE2-5 (SPEC-5 §5.4, R-5 / R-6, A4): a chat's run slot, the chat's own agent and skill, and the run's tab pin.
  * Every function runs inside the caller's transaction (withUser: RLS, the caller's own rows only).
  */
-import { and, eq, isNull, notInArray } from "drizzle-orm";
+import { and, eq, isNull, notInArray, or } from "drizzle-orm";
 import type { RunMode, RunStatus } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
 import { RunError, SLOT_FREE_STATUSES } from "./runs.ts";
@@ -54,7 +54,9 @@ export async function setChatAgentSkill(tx: Tx, chatId: string, s: { agentId?: s
 export async function setRunTab(
   tx: Tx, runId: string, tabId: number, origin: string | null,
 ): Promise<{ tabId: number | null; origin: string | null; pinnedNow: boolean }> {
-  const [set] = await tx.update(runs).set({ tabId, tabOrigin: origin }).where(and(eq(runs.id, runId), isNull(runs.tabId)))
+  // D-rev21: a run that kept its site (re-pin after [use this tab]) takes only a tab on that site.
+  const site = origin ? or(isNull(runs.tabOrigin), eq(runs.tabOrigin, origin)) : isNull(runs.tabOrigin);
+  const [set] = await tx.update(runs).set({ tabId, tabOrigin: origin }).where(and(eq(runs.id, runId), isNull(runs.tabId), site))
     .returning({ tabId: runs.tabId, origin: runs.tabOrigin, chatId: runs.chatId });
   if (set) {
     if (set.chatId) await tx.update(chatTaskState).set({ tabId }).where(eq(chatTaskState.chatId, set.chatId));
@@ -62,6 +64,18 @@ export async function setRunTab(
   }
   const [r] = await tx.select({ tabId: runs.tabId, origin: runs.tabOrigin }).from(runs).where(eq(runs.id, runId)).limit(1);
   return { tabId: r?.tabId ?? null, origin: r?.origin ?? null, pinnedNow: false };
+}
+
+/**
+ * CORE2-5 phase 2 [use this tab]: clears an open run's pin (runs.tab_id; tab_origin stays), so the next snapshot pins the
+ * tab the user chose (setRunTab). The only way a pin changes; the user asks for it. RLS: only the caller's run.
+ * Returns false when the run is not found or has ended.
+ */
+export async function unpinRun(tx: Tx, runId: string): Promise<boolean> {
+  // D-rev21: the site (tab_origin) stays: only a tab on it may take the run (setRunTab checks it).
+  const rows = await tx.update(runs).set({ tabId: null })
+    .where(and(eq(runs.id, runId), notInArray(runs.status, ["done", "failed", "stopped"]))).returning({ id: runs.id });
+  return rows.length > 0;
 }
 
 /**

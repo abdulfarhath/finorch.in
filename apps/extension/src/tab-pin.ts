@@ -83,3 +83,27 @@ export function startTab(o: {
   const last = o.tabs.filter((t) => o.allowed(t.url)).sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
   return last ? { tab: last.id } : { none: true };
 }
+
+/**
+ * CORE2-5 phase 2: the chat's kept tab (hint) goes to the run's start page unless it shows that page already (same
+ * origin and path; a query or hash is the same page), so WhatsApp Web is never reloaded but a portal tab left on its
+ * result page goes back to the start page.
+ */
+export function needsNavigate(tabUrl: string | undefined, startUrl: string): boolean {
+  if (!tabUrl || !URL.canParse(tabUrl) || !URL.canParse(startUrl)) return true;
+  const a = new URL(tabUrl), b = new URL(startUrl);
+  return a.origin !== b.origin || a.pathname !== b.pathname;
+}
+
+/**
+ * CORE2-5 phase 2 [use this tab]: the tab a held run re-pins to: the allowed tab the user used last (the one in front),
+ * with its host for the pin's origin. `origin` (D-rev21): the run's site; only a tab on it. undefined: none is open.
+ */
+export function useThisTab(
+  tabs: readonly TabSeen[], allowed: (url?: string) => boolean, origin?: string,
+): { tab: number; origin: string } | undefined {
+  // D-rev21: only a tab on the run's own site (runs.tab_origin): a GST tab never takes a WhatsApp run.
+  const t = tabs.filter((x) => allowed(x.url) && x.url && URL.canParse(x.url) && (!origin || sameSite(new URL(x.url).hostname, origin.split(":")[0]!)))
+    .sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
+  return t ? { tab: t.id, origin: new URL(t.url!).host } : undefined;
+}
