@@ -65,13 +65,15 @@ export const zExecFailure = z.enum([
   "away",
   // D-click2: a click whose page fingerprint did not change after every way (pointer, element, Enter key) was tried.
   "no_effect",
+  // M12 J6: the user steered or said stop (abort_step): the act stopped; no snapshot follows.
+  "aborted",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 
 /** v3: failures after which the extension sends NO snapshot (CONTRACT.md §5.3, §8 b). */
 export const NO_SNAPSHOT: ReadonlySet<string> = new Set<ExecFailure>([
   "no_page", "snapshot_failed", "gate", "open_bad_url", "open_not_allowed", "open_not_granted", "human_step", "paused", "taken_over",
-  "away",
+  "away", "aborted",
 ]);
 /** v3: the extension holds the run (pause, take over, human step): the act did not run. The loop stops quietly. */
 export const HELD: ReadonlySet<string> = new Set<ExecFailure>(["human_step", "paused", "taken_over"]);

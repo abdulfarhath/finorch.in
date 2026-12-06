@@ -28,10 +28,10 @@ import {
   sessionValueHashes,
 } from "@orchesh/db";
 import {
-  labelOfName, mayAutoContinue, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
+  isSecretName, labelOfName, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
 } from "@orchesh/shared";
-import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -47,7 +47,7 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
 import {
-  actionStep, actKey, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
+  actionStep, actKey, approveStep, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
@@ -66,6 +66,7 @@ import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { brainEventLater } from "../brain/events";
 import { ruleAskWords, siteKey } from "../memory/memory";
+import { approveCard, clickedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -231,6 +232,7 @@ const yourTurnCard = (runId: string, stepNo: number, kind: string, instructions:
 /** missing_data item type from a name (`file.x` -> file; validator word -> its type; else text). */
 function missingType(name: string): string {
   if (name.startsWith("file.")) return "file";
+  if (isSecretName(name)) return "password"; // M12 J4: masked input, never shown back
   const last = name.split(/[._]/).pop() ?? "";
   const map: Record<string, string> = { pan: "pan", gstin: "gstin", ifsc: "ifsc", tan: "tan", cin: "cin", din: "din", pin: "pincode", pincode: "pincode", email: "email", mobile: "phone", phone: "phone", date: "date", dob: "date" };
   return map[last] ?? "text";
@@ -269,9 +271,11 @@ async function advance(l: Live): Promise<void> {
 
     // Gate detector on every fresh snapshot (R4). A captcha-only page with ordinary fields is filled first.
     const scan = snap ? scanGates(snap) : undefined;
-    if (snap && scan?.gates.length && !scan.fillFirst) {
-      logGate(l.runId, snap, scan.gates[0]!);
-      return openTrainingGate(l, scan.gates[0]!.kind, { announce: true });
+    // M12 J3: after "No, do this instead" the SUBMIT gate of that page waits until the AI asks to click it again.
+    const shownGate = scan?.gates[0];
+    if (snap && shownGate && !scan.fillFirst && !(shownGate.kind === "SUBMIT" && tr.declinedSig === snap.page_sig)) {
+      logGate(l.runId, snap, shownGate);
+      return openTrainingGate(l, shownGate.kind, { announce: true, ...(shownGate.kind === "SUBMIT" ? { target: submitControl(snap, scan) } : {}) });
     }
 
     // No page and no site yet: the site flow (find the site, allow it once, open it), never "do this step yourself" (D-101).
@@ -396,6 +400,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     case "ASK": {
       const a = act.ask!;
       const name = a.name.startsWith("file.") ? nameFrom("file", a.name) : nameFrom("session", a.name);
+      if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: code fills it at the gate
       // Filled from the order: the explorer looks again and now sees the name as filled.
       return (await askFor(l, [{ name, label: a.label || labelOfName(name) }], intent)) ? "done" : "again";
     }
@@ -426,11 +431,13 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   if (act.target_id !== undefined && !el) { await failTry(l, `"${intent}": element ${act.target_id} is not on this page.`); return "again"; }
   if (el) {
     const kind = scanGates(snap).controls.get(el.id) ?? (el.secret ? "LOGIN" : undefined);
-    if (kind) { await openTrainingGate(l, kind, { announce: true, intent }); return "done"; } // R4: never act on a gate control
+    // R4: never act on a gate control. M12 J3: a SUBMIT control becomes the approve gate on this very element.
+    if (kind) { await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) }); return "done"; }
   }
   let file: string | undefined;
   if (act.op === "TYPE" || (act.op === "SELECT" && act.value)) {
     const name = nameFrom("session", act.value!);
+    if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: never typed by the AI
     const known = (await db(l, (t) => sessionValueNames(t, l.sessionId))).find((v) => v.name === name);
     // A value the session does not have is an ASK, never a block (CARRY_OVER §3).
     if (!known?.filled && (await askFor(l, [{ name, label: known?.label ?? el?.label ?? labelOfName(name) }], intent))) return "done";
@@ -685,6 +692,12 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   // No snapshot follows (CONTRACT §5.3): decide now.
   if (failure === "gate") return clearInFlight(l, undefined, false); // the act did not run; the `gate` frame opens the gate
   if (failure === "paused" || failure === "taken_over" || failure === "human_step") return clearInFlight(l, undefined, false);
+  if (failure === "aborted") {
+    // M12 J6: the user stopped this step (abort_step): not a failed try. Look again; the explorer gets the guidance.
+    await clearInFlight(l, `"${inf.reason}" was stopped by the user before it finished. Look at the page and follow the user's latest guidance.`, false);
+    l.snap = undefined;
+    return askSnapshot(l);
+  }
   if (failure === "open_not_allowed") {
     await clearInFlight(l, undefined, false);
     const host = openHost(inf.url ?? "");
@@ -817,7 +830,7 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
  */
 async function fromOrder(l: Live, items: { name: string; label: string }[], why?: string) {
   const tried = (l.orderTried ??= new Set());
-  const todo = items.filter((i) => i.name.startsWith("session.") && !tried.has(i.name));
+  const todo = items.filter((i) => i.name.startsWith("session.") && !isSecretName(i.name) && !tried.has(i.name)); // J4: a password never goes to the extraction model
   if (!todo.length || !l.goal.trim()) return items;
   for (const i of todo) tried.add(i.name);
   const got = await db(l, async (t) => {
@@ -867,17 +880,29 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
  * a your_turn card goes to the chat. A SUBMIT gate is preceded by field review (ready_to_submit, F-09) when the run
  * typed values. `announce`: the server found it (explorer GATE, a gate control, the detector) and tells the extension.
  */
-async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: boolean; intent?: string; reviewed?: boolean }) {
+async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: boolean; intent?: string; reviewed?: boolean; target?: SnapEl }) {
   await clearInFlight(l, undefined, false);
   if (!isStepGate(kind)) return humanStep(l, o.intent ?? "the next step"); // BLOCKED / MISSING_DATA / PORTAL_DOWN: not a gate
   const snap = l.snap;
+  const scan = snap ? scanGates(snap) : undefined;
+  // M12 J4 (D-cc1): a login page's one password box is filled by code from the vault before the user signs in.
+  const pw = snap && scan && (kind === "LOGIN" || kind === "CAPTCHA") && scan.gates.some((g) => g.kind === "LOGIN") ? passwordBox(snap, scan) : undefined;
   let review = false;
+  let secret: string | null = null; // M12 J4: in memory only until the one secret_fill frame leaves
   await db(l, async (t) => {
     await updateTraining(t, l.runId, (tr, ls) => {
       tr.stuck = undefined;
       tr.manual = undefined;
-      tr.gate = { kind, sig: snap?.page_sig ?? tr.gate?.sig ?? "", stepId: stepIdOf(tr.nextNo) };
-      review = kind === "SUBMIT" && !o.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0;
+      const sig = snap?.page_sig ?? tr.gate?.sig ?? "";
+      const same = tr.gate?.kind === kind && tr.gate.sig === sig ? tr.gate : undefined;
+      // M12 J3: the element a Yes clicks: the one the AI or the detector named, else the one named before review.
+      const target = kind === "SUBMIT" ? (o.target ? approveTarget(o.target) : same?.target) : undefined;
+      tr.gate = {
+        kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}),
+        ...(same?.filled ? { filled: same.filled } : {}), ...(same?.captcha ? { captcha: true as const } : {}),
+      };
+      if (kind === "SUBMIT") tr.declinedSig = undefined;
+      review = kind === "SUBMIT" && !o.reviewed && !tr.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0;
       tr.phase = review ? "review" : "gate";
     });
     const cur = (await t.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)))[0]!.ls;
@@ -892,13 +917,37 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       });
       return;
     }
-    await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null });
+    const gate = await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null });
     const site = cur.site ?? cur.training?.domains[0];
-    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, stepNo, kind, [
-      `Your turn in the site tab: ${kind.toLowerCase().replace(/_/g, " ")}.`,
-      "Orchesh does not see or type this step.",
-      handoffChatLine(site, handoffWords(kind, site).button), // M8 F6: never "in the side panel"
-    ]));
+    const g = cur.training?.gate;
+    // M12 J3 (D-cc2): SUBMIT asks "Click <label> on <site>?" [Yes] [No, do this instead]. The user may still press it
+    // in the site and say so (the continue / done words): the gate stays an ordinary SUBMIT gate on the server.
+    if (mayApprove(kind) && g?.target) {
+      await appendRunCard(t, l.userId, l.sessionId, approveCard(l.runId, gate.id, g.target, site), l.runId);
+      return;
+    }
+    if (pw && g && !g.filled) {
+      const name = secretNameFor(site);
+      secret = await valueToType(t, l.sessionId, name);
+      const captcha = !!scan?.gates.some((x) => x.kind === "CAPTCHA");
+      if (secret !== null) {
+        await updateTraining(t, l.runId, (tr) => { if (tr.gate) { tr.gate.filled = "sent"; if (captcha) tr.gate.captcha = true; } });
+        return; // the card follows the extension's answer (onSecretFilled)
+      }
+      // No saved password: ask ONCE in this run (masked input, "save for next time"); the user may also sign in
+      // without it (the gate is open, auto-continue watches).
+      const asked = await updateTraining(t, l.runId, (tr) => {
+        if (tr.secretAsked?.includes(name)) return true;
+        tr.secretAsked = [...(tr.secretAsked ?? []), name].slice(-20);
+        return false;
+      });
+      if (!asked) {
+        await appendRunCard(t, l.userId, l.sessionId, {
+          t: "missing_data", v: 1, data: { runId: l.runId, items: [{ key: name, label: passwordLabel(site), type: "password" }] },
+        });
+      }
+    }
+    await appendRunCard(t, l.userId, l.sessionId, gateTurnCard(l.runId, stepNo, kind, site));
   });
   await notify(l);
   brainEventLater(l.userId, l.runId, "gate", kind); // M10 I8
@@ -906,13 +955,187 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     sendToRun(l.runId, { t: "gate", gate: kind });
     sendToRun(l.runId, { t: "focus_tab" });
   }
+  if (secret !== null && snap) {
+    const value = secret;
+    secret = null;
+    await sendSecret(l, snap.page_sig, value);
+  }
+}
+
+/** The your_turn card of an open gate (one short line per kind, M8 F6: never "in the side panel"). */
+const gateTurnCard = (runId: string, stepNo: number, kind: string, site: string | null | undefined) => yourTurnCard(runId, stepNo, kind, [
+  `Your turn in the site tab: ${kind.toLowerCase().replace(/_/g, " ")}.`,
+  "Orchesh does not see or type this step.",
+  handoffChatLine(site, handoffWords(kind, site).button),
+]);
+
+/** M12 J4: the explorer's note when it named a password (ASK or TYPE): code fills it at the login gate. */
+const SECRET_NOTE = (intent: string) =>
+  `"${intent.slice(0, 60)}": a password is never asked for or typed by the AI. Use GATE LOGIN: code fills the saved password and the user signs in.`;
+
+/** M12 J4: the login page's ONE password box (a secret LOGIN control); two (sign up) = none. */
+function passwordBox(snap: Snapshot, scan: GateScan): SnapEl | undefined {
+  const boxes = snap.els.filter((e) => e.secret && e.role === "textbox" && scan.controls.get(e.id) === "LOGIN");
+  return boxes.length === 1 ? boxes[0] : undefined;
+}
+
+/** M12 J3: the element the approve gate clicks on Yes: role + label (static interface text) or the site key. */
+function approveTarget(el: SnapEl): { role: string; label?: string; key?: string } | undefined {
+  if (el.secret || (el.label === undefined && el.key === undefined)) return undefined;
+  return { role: el.role, ...(el.label !== undefined ? { label: el.label.slice(0, 200) } : { key: el.key }) };
+}
+
+/** M12 J3: the SUBMIT control the detector saw (first button / link of the gate that is a SUBMIT control). */
+function submitControl(snap: Snapshot, scan: GateScan): SnapEl | undefined {
+  const ids = scan.gates.find((g) => g.kind === "SUBMIT")?.elementIds ?? [];
+  return ids.map((id) => snap.els[id]).find((e): e is SnapEl => !!e && (e.role === "button" || e.role === "link") && scan.controls.get(e.id) === "SUBMIT");
+}
+
+/**
+ * M12 J4: the one `secret_fill` frame: the value is its top-level extra (never in the schema, never logged) and is
+ * dropped right after. No socket: the gate card says the user signs in as usual.
+ */
+async function sendSecret(l: Live, pageSig: string, value: string) {
+  const extra: { value?: string } = { value };
+  const sent = sendToRun(l.runId, { t: "secret_fill", page_sig: pageSig, value_ttl_ms: VALUE_TTL_MS }, extra);
+  extra.value = undefined;
+  if (!sent) await onSecretFilled(l, false);
+}
+
+/** M12 J4: the extension's answer to `secret_fill`: the card "I filled your login …" or the usual your-turn card. */
+async function onSecretFilled(l: Live, ok: boolean) {
+  const cur = await current(l);
+  const g = cur?.tr.gate;
+  if (!cur || !g || g.filled !== "sent" || !cur.openGate) return;
+  const site = cur.ls.site ?? cur.tr.domains[0];
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, (tr) => { if (tr.gate) tr.gate.filled = ok ? "ok" : "failed"; });
+    await appendRunCard(t, l.userId, l.sessionId,
+      ok ? filledLoginCard(l.runId, site, !!g.captcha) : gateTurnCard(l.runId, cur.tr.steps.length + 1, cur.openGate!, site), l.runId);
+  });
+}
+
+/**
+ * M12 J4: the user just saved the password (missing_data card) while the run waits at its login gate: fill it now.
+ * Only on the gate's own page and only once per gate.
+ */
+async function fillOpenLogin(l: Live) {
+  const cur = await current(l);
+  const g = cur?.tr.gate;
+  if (!cur || cur.tr.phase !== "gate" || !g || g.filled || (cur.openGate !== "LOGIN" && cur.openGate !== "CAPTCHA")) return;
+  const snap = l.snap;
+  if (!snap || snap.page_sig !== g.sig) return;
+  const scan = scanGates(snap);
+  if (!passwordBox(snap, scan)) return;
+  const site = cur.ls.site ?? cur.tr.domains[0];
+  let secret = await db(l, (t) => valueToType(t, l.sessionId, secretNameFor(site)));
+  if (secret === null) return;
+  const captcha = scan.gates.some((x) => x.kind === "CAPTCHA");
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { if (tr.gate) { tr.gate.filled = "sent"; if (captcha) tr.gate.captcha = true; } }));
+  const value = secret;
+  secret = null;
+  await sendSecret(l, snap.page_sig, value);
+}
+
+/**
+ * M12 J4: secrets the user saved on the missing_data card. `keep` false (the default): only for this run: the names
+ * are cleared from the session when the run ends (task-end.ts). Then the open login gate is filled.
+ */
+export async function secretsGiven(tx: Tx, runId: string, names: string[], keep: boolean): Promise<void> {
+  const secrets = names.filter(isSecretName);
+  if (!secrets.length) return;
+  const [r] = await tx.select({ mode: runs.mode, status: runs.status }).from(runs).where(eq(runs.id, runId));
+  if (!r || r.mode !== "training" || isTerminal(r.status)) return;
+  await updateTraining(tx, runId, (tr) => {
+    const drop = new Set(tr.dropSecrets ?? []);
+    for (const n of secrets) { if (keep) drop.delete(n); else drop.add(n); }
+    tr.dropSecrets = drop.size ? [...drop].slice(0, 20) : undefined;
+  });
+}
+
+/** M12 J4: after the save committed: fill the open login gate of this run (no-op when it is not waiting there). */
+export function fillLoginNow(runId: string) {
+  const l = lives.get(runId);
+  if (l) setTimeout(() => void enqueue(l, "secret fill", () => fillOpenLogin(l)), 300); // the caller's tx commits first
+}
+
+// ── M12 J3: the approve gate (D-cc2) ───────────────────────────────────────
+
+/**
+ * The extension's answer to `approve_click`. ok: it clicked; a `continue` follows (gateChecked saves the approve step).
+ * Not ok: nothing was clicked (the page changed): the gate closes without a step and the run looks again, so the
+ * detector or the AI asks once more on the page as it is now.
+ */
+async function onApproved(l: Live, ok: boolean) {
+  const cur = await current(l);
+  const g = cur?.tr.gate;
+  if (!cur || cur.tr.phase !== "gate" || !mayApprove(cur.openGate) || !g?.target) return;
+  const target = g.target;
+  if (ok) {
+    await db(l, async (t) => {
+      await updateTraining(t, l.runId, (tr) => { if (tr.gate) tr.gate.clicked = true; });
+      await appendRunCard(t, l.userId, l.sessionId, textCard(clickedWords(target)), l.runId);
+    });
+    return;
+  }
+  const run = await db(l, async (t) => {
+    await updateTraining(t, l.runId, (tr) => {
+      tr.gate = undefined;
+      tr.phase = "explore";
+      tr.tries = 0;
+      tr.idle = undefined;
+      tr.lastError = undefined;
+    });
+    const r = await closeGate(t, l.runId);
+    await appendRunCard(t, l.userId, l.sessionId, textCard(reaskWords(target)), l.runId);
+    return r;
+  });
+  sendToRun(l.runId, { t: "gate_closed" });
+  runStatusChanged(run.id, run.status); // running: onRunning looks at the page again
+}
+
+/**
+ * "No, do this instead" on the approve card (server action; the caller checked the gate id). The words steer the
+ * run (steerRun: privacy checks as for any chat guidance); the SUBMIT gate closes WITHOUT a step and is not opened
+ * again on this page until the AI asks to click it. Returns the run (the caller sends gate_closed and tells the
+ * listeners after commit) and whether the words were taken.
+ */
+export async function declineSubmit(tx: Tx, runId: string, words: string | undefined): Promise<{ run: Awaited<ReturnType<typeof closeGate>>; steered: boolean } | null> {
+  const [r] = await tx.select({ mode: runs.mode }).from(runs).where(eq(runs.id, runId));
+  if (r?.mode !== "training") return null;
+  const steered = words?.trim() ? (await steerRun(tx, runId, words)).took !== "no" : false;
+  const ok = await updateTraining(tx, runId, (tr) => {
+    if (tr.phase !== "gate" || tr.gate?.kind !== "SUBMIT") return false;
+    tr.declinedSig = tr.gate.sig;
+    tr.gate = undefined;
+    tr.phase = "explore";
+    tr.tries = 0;
+    tr.idle = undefined;
+    tr.lastError = "The user did not want to press submit now. Follow the user's latest guidance first.";
+    return true;
+  });
+  if (!ok) return null;
+  return { run: await closeGate(tx, runId), steered };
+}
+
+// ── M12 J6: interrupt now (D-cc6) ──────────────────────────────────────────
+
+/**
+ * The user steered or said stop while a step runs: cut the act in flight now (`abort_step`). The extension replies
+ * `aborted` (no snapshot); onResult then looks again and the explorer's next call has the guidance. True = sent.
+ * For the brain lane ("stop that") and steerRun.
+ */
+export async function abortCurrentStep(tx: Tx, runId: string): Promise<boolean> {
+  const [r] = await tx.select({ mode: runs.mode, status: runs.status, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
+  if (!r || r.mode !== "training" || isTerminal(r.status) || !r.ls.training?.inFlight) return false;
+  return sendToRun(runId, { t: "abort_step" });
 }
 
 /** Field review confirmed (the run page resumes the run): open the SUBMIT gate that waited for it. */
 async function afterReview(l: Live) {
   const cur = await current(l);
   if (!cur || cur.tr.phase !== "review" || !cur.tr.gate) return;
-  await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.phase = "gate"; }));
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.phase = "gate"; tr.reviewed = true; }));
   await openTrainingGate(l, cur.tr.gate.kind as GateKind, { announce: true, reviewed: true });
 }
 
@@ -969,7 +1192,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
   const still = after.next;
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
-      if (isStepGate(g0.kind)) await saveStep(t, l, tr, ls, gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), "gate");
+      if (isStepGate(g0.kind)) await saveStep(t, l, tr, ls, approveStep(gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), g0), "gate");
       tr.gate = undefined;
       tr.phase = "explore";
       tr.tries = 0;
@@ -1221,7 +1444,10 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
     return "no";
   });
   if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId) };
-  if (done === "keep") return { took: "kept", state: steerState(r.status) };
+  if (done === "keep") {
+    await abortCurrentStep(tx, runId); // M12 J6: the step that runs now is cut; the next one follows the words
+    return { took: "kept", state: steerState(r.status) };
+  }
   return { took: "no", why: "not_live" };
 }
 
@@ -1661,6 +1887,8 @@ function onFrame(runId: string, msg: TrainingInFrame, raw: Record<string, unknow
     case "gate": return enqueue(l, "gate", () => onGateFrame(l, msg.gate));
     case "continue": return enqueue(l, "continue", () => onContinue(l, msg.auto));
     case "manual_step": return enqueue(l, "manual step", () => onManualStep(l, msg.step));
+    case "approved": return enqueue(l, "approved", () => onApproved(l, msg.ok));
+    case "secret_filled": return enqueue(l, "secret filled", () => onSecretFilled(l, msg.ok));
   }
 }
 
@@ -1681,7 +1909,10 @@ if (!hooked.orcheshTrainingHooked) {
   onRunStatus((runId, status) => {
     const l = lives.get(runId);
     if (!l) return;
-    if (isTerminal(status)) { clearTimeout(l.timer); clearTimeout(l.awayTimer); lives.delete(runId); return; }
+    if (isTerminal(status)) {
+      sendToRun(runId, { t: "abort_step" }); // M12 J6: "stop" also cuts the act that runs now (no-op when the socket is gone)
+      clearTimeout(l.timer); clearTimeout(l.awayTimer); lives.delete(runId); return;
+    }
     if (status === S.running) void enqueue(l, "resume", () => onRunning(l));
   });
 }

@@ -29,7 +29,7 @@ import {
 } from "@orchesh/resolver";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
-  mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
+  mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
 } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
@@ -48,6 +48,8 @@ import {
   errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
+import { approveCard, clickedWords, reaskWords } from "./hands-cards";
+import { approveTargetOf } from "./step-saver";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { skillContext } from "./repair-notes";
 import { SwapInError, buildDo, sessionValueHashes, inactiveSteps, waitDo } from "./swapin";
@@ -347,9 +349,13 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     }
     const [prev] = await t.select({ kind: gateEvents.kind }).from(gateEvents)
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
-    await openGate(t, st.runId, { kind, stepId });
+    const gate = await openGate(t, st.runId, { kind, stepId });
+    // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
+    // clicks it without the user's Yes. One card per gate opened.
+    const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
+    if (prev?.kind !== kind && approve) await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0]));
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
-    if (prev?.kind !== kind) {
+    else if (prev?.kind !== kind) {
       const intent = st.recipe.steps.find((s) => s.id === stepId)?.intent;
       await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, stepNoOf(st, stepId), kind, intent, opts.why));
     }
@@ -1065,12 +1071,29 @@ async function onContinue(st: RunState, auto?: boolean) {
   poll(st, 0, next); // CONTRACT: at least one `do` after Continue (the receipt capture, FX7.4), and a fresh snapshot to verify the page
 }
 
+/**
+ * M12 J3: the extension's answer to an approved click on a replay. ok: one line (its own `continue` follows and
+ * confirms the gate step). Not ok: nothing was clicked: the gate stays open and the same question is asked again.
+ */
+async function onApproved(st: RunState, ok: boolean) {
+  await tx(st, async (t) => {
+    const [g] = await t.select({ id: gateEvents.id, kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
+      .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
+    const target = g && mayApprove(g.kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === g.stepId)) : undefined;
+    if (!g || !target) return;
+    if (ok) return writeReplayCard(t, st.userId, st.sessionId, textCard(clickedWords(target)));
+    await writeReplayCard(t, st.userId, st.sessionId, textCard(reaskWords(target)));
+    await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, g.id, target, st.host ?? st.recipe.domains[0]));
+  }).catch((e: unknown) => logErr("approved", st.runId, e));
+}
+
 function onFrame(runId: string, msg: InFrame, raw: Record<string, unknown>) {
   const st = states.get(runId);
   if (!st) return;
   // result / snapshot touch the reply queue synchronously, so frame order is kept.
   if (msg.t === "result") return onResult(st, msg);
   if (msg.t === "snapshot") return onSnapshot(st, raw);
+  if (msg.t === "approved") return onApproved(st, msg.ok); // M12 J3: never a continue (the extension sends that itself)
   // A Continue right behind a gate frame must close that gate, not race it.
   const kind = msg.t === "gate" ? msg.gate : undefined;
   if (!kind) st.stale = true; // at once: a decision the loop is making on the old snapshot must not open a gate

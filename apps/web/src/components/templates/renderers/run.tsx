@@ -415,6 +415,9 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
   const [shown, setShown] = useState<Record<string, boolean>>({});
   /** I4: what was just saved, kept on this screen only to show it back masked; gone on reload. */
   const [sent, setSent] = useState<Record<string, string> | null>(null);
+  /** M12 J4: a password item: "save for next time" (off = only this run); after save it is never shown back. */
+  const [keep, setKeep] = useState(false);
+  const [secretSent, setSecretSent] = useState(false);
   const base = useId();
 
   // Site / option buttons: a card whose first item is a choice of at most 4 and whose other items are text ("another
@@ -430,6 +433,7 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
       : check(it.type, values[it.key] ?? "");
   }
   const valid = Object.values(errors).every((e) => e === null);
+  const hasSecret = formItems.some((i) => i.type === "password");
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -447,9 +451,11 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
             return { key: i.key, value: UPPER.has(i.type) ? v.toUpperCase() : v };
           }),
         fileKeys,
+        ...(hasSecret ? { keep } : {}),
       },
       { files },
     );
+    if (hasSecret) setSecretSent(true);
     // shortcut: "Saved" is shown when the save is sent; a server error shows under the input bar — upgrade: await the action result
     const typed = formItems.filter((i) => MASKABLE.has(i.type) && (values[i.key] ?? "").trim());
     if (!pick && typed.length) setSent(Object.fromEntries(typed.map((i) => [fieldName(i.label), (values[i.key] ?? "").trim()])));
@@ -478,7 +484,9 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
           </div>
         </fieldset>
       )}
-      {sent ? (
+      {secretSent ? (
+        <p className="tpl-fine" role="status">Saved. I type it into the password box only; the AI never sees it.</p>
+      ) : sent ? (
         <p className="tpl-fine" role="status">
           Saved: {Object.entries(sent).map(([k, v], i) => (
             <span key={k}>{i > 0 && ", "}{shownFor(`sent:${k}`) ? v : maskValue(v)}</span>
@@ -497,7 +505,7 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
             "aria-invalid": err ? true : undefined,
             "aria-describedby": err ? errId : undefined,
           } as const;
-          const masked = !pick && MASKABLE.has(it.type);
+          const masked = !pick && (MASKABLE.has(it.type) || it.type === "password");
           return (
             <div className="tpl-ask" key={it.key}>
               <label htmlFor={id} className={one || pick ? "tpl-sr-only" : "tpl-fine"}>{name}</label>
@@ -566,6 +574,11 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
           <div className="btns">
             <Btn primary={!pick} type="submit">{pick ? "use this site" : "save"}</Btn>
           </div>
+        )}
+        {hasSecret && (
+          <label className="tpl-fine">
+            <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> save for next time
+          </label>
         )}
         {!pick && <p className="tpl-fine">Only you see it. The AI never does.</p>}
       </form>

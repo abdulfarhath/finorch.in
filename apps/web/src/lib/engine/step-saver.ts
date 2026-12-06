@@ -194,6 +194,24 @@ export const isStepGate = (k: string): k is GateKind => (ENUMS.gateKind as reado
 export const gateStep = (id: string, kind: GateKind, page: string): RecipeStep =>
   ({ id, intent: `you: ${kind.toLowerCase()}`, page, gate: kind, by: "gate" });
 
+/**
+ * M12 J3 (D-cc2): a SUBMIT gate step that was an approve gate keeps the control it asked about (role + label, or
+ * `#<key>`), so a replay asks "Click <label> on <site>?" again; a replay never clicks it without a Yes.
+ */
+export function approveStep(step: RecipeStep, g: { kind: string; target?: { role: string; label?: string; key?: string } }): RecipeStep {
+  const t = g.target;
+  const label = t?.label ?? (t?.key ? `#${t.key}` : undefined);
+  if (g.kind !== "SUBMIT" || !t || !label) return step;
+  return { ...step, intent: `approve: click ${label}`.slice(0, 80), target: { role: t.role, label: [label.slice(0, 200)] } };
+}
+
+/** M12 J3: the control a saved approve step asks about (replay), or undefined for any other step. */
+export function approveTargetOf(step: RecipeStep | undefined): { role: string; label?: string; key?: string } | undefined {
+  const l = step?.gate === "SUBMIT" ? step.target?.label[0] : undefined;
+  if (!step?.target || !l) return undefined;
+  return l.startsWith("#") ? { role: step.target.role, key: l.slice(1) } : { role: step.target.role, label: l };
+}
+
 /** fieldmap.json + gates.json for the saved steps (the same cross-file rules writeSkillVersion checks). */
 export function skillFilesOf(steps: RecipeStep[], labels: Map<string, string>): { fieldmap: Fieldmap; gates: Gates } {
   const fieldmap: Fieldmap = {};

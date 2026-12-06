@@ -53,6 +53,8 @@ import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
 import { scanGates } from "./page/gates.ts";
 import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
+import { approveTargetIn, secretBoxIn } from "./hands.ts";
+import { stepAbort } from "./page/abort.ts";
 import { ensureConnected, send, sendDurable, setFrameHandler, setOpenHandler, startRun, stop } from "./socket.ts";
 
 /** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
@@ -748,7 +750,7 @@ function route(tabId: number, act: RunAct, epoch: number | undefined): { frameId
 const GUARDED_OPS = new Set<string>(["CLICK", "TYPE", "SELECT", "UPLOAD"]);
 
 async function perform(tabId: number, runId: string, act: RunAct, x: DoExtra, deadline: number): Promise<ExecFailure | undefined> {
-  if (act.op === "WAIT") return void (await sleep(x.wait_ms ?? WAIT_DEFAULT_MS));
+  if (act.op === "WAIT") return (await workerAbort.wait(x.wait_ms ?? WAIT_DEFAULT_MS)) === "aborted" ? "aborted" : undefined; // J6
   // R1 on the whole page: a frame's own scan cannot see a gate signal in another frame (an OTP box in an iframe
   // makes the top frame's "Verify" a gate control), so the worker checks the merged snapshot too.
   if (GUARDED_OPS.has(act.op) && act.target_id !== undefined && page?.tabId === tabId && page.epoch === x.epoch && page.scan.controls.has(act.target_id))
@@ -884,6 +886,7 @@ async function heldBy(v: RunView | undefined): Promise<ExecFailure | undefined> 
 
 /** Run one `do`, then send `result` (+ expect-check data) and, unless no snapshot may or can be taken, a fresh `snapshot`. */
 async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promise<void> {
+  workerAbort.reset(); // M12 J6: an abort from before this act does not count
   const act = zRunAct.safeParse(frame.act);
   const view = await getRunView();
   const mode: RunMode | undefined = view?.runId === frame.run_id ? view.mode : undefined;
@@ -926,6 +929,8 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     }
   }
   if (x) x.value = undefined;
+  // M12 J6: the user stopped this step: no snapshot; the server asks for a fresh look with the user's guidance.
+  if (failure === "aborted") return void send({ t: "result", ok: false, failure });
   // An OPEN refused by the guard did not touch the page: no snapshot needed, the server sees the reason.
   if (failure?.startsWith("open_")) return void send({ t: "result", ok: false, failure });
   const snap = tabId === undefined ? null : await snapshotTab(tabId, x);
@@ -959,9 +964,13 @@ async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExt
   // B5.5: a gate on the fresh page hands control to the human (R1). The snapshot comes from our own content script.
   // Not on a fill-first page (captcha + ordinary fields): code fills the other fields, the executor refuses the
   // captcha box and the form's buttons, and the gate opens on the server's `gate` frame or on such a refusal.
-  const { gates, fillFirst } = scan;
+  const { fillFirst } = scan;
+  // M12 J3 (D-cc2): in a training run a SUBMIT gate is the server's approve gate ("Click Submit on <site>?"): the
+  // server opens it (or not, after "No, do this instead"). The executor still refuses every SUBMIT control (R4).
+  const training = (await getRunView())?.mode === "training";
+  const gates = training ? scan.gates.filter((g) => g.kind !== zHandoverKind.enum.SUBMIT) : scan.gates;
   if (gates[0] && !gateOpen && !fillFirst) await openGate(runId, gates.map((g) => g.kind), x?.step_id ?? lastStep, true);
-  else if (!gates[0] && receipt && !receiptTaken && shown.page_sig !== receipt.sig) {
+  else if (!scan.gates[0] && receipt && !receiptTaken && shown.page_sig !== receipt.sig) {
     const step = receipt.step;
     receipt = undefined;
     receiptTaken = true;
@@ -1179,6 +1188,18 @@ setFrameHandler((msg, raw) => {
     return;
   }
   if (msg.t === "start") return void queued(() => onStartFrame(msg));
+  // M12 J6: not queued: it must reach the act that is running now (the queue waits for it).
+  if (msg.t === "abort_step") return void abortStep(msg.run_id);
+  if (msg.t === "approve_click") return void queued(() => onApproveClick(msg));
+  if (msg.t === "secret_fill") {
+    // The value is a top-level extra (as in `do`): taken out of the raw frame at once, used once, dropped.
+    const value = typeof raw.value === "string" && raw.value.length > 0 && raw.value.length <= 4096 ? raw.value : undefined;
+    delete raw.value;
+    const deadline = Date.now() + Math.min(msg.value_ttl_ms ?? VALUE_TTL_MS, VALUE_TTL_MS);
+    const box = { value };
+    void queued(() => onSecretFill(msg, box, deadline)).finally(() => { box.value = undefined; });
+    return;
+  }
   if (msg.t === "progress") {
     const { run_id, saved, total, tokens, steps } = msg;
     void updateRunView(run_id, (v) => ({
@@ -1245,6 +1266,80 @@ setFrameHandler((msg, raw) => {
   const x = extra.success ? extra.data : null;
   void queued(() => runDo(msg, x, deadline));
 });
+
+// ── M12 J3 / J4 / J6 (D-cc2, D-cc1, D-cc6) ────────────────────────────────────────────────────────────────────
+
+/** J6: the worker's own wait (a `do WAIT`) of the act in flight. */
+const workerAbort = stepAbort();
+
+/** J6: cut the act in flight in the run tab (every frame) and the worker's WAIT; the act replies `aborted`. */
+async function abortStep(runId: string): Promise<void> {
+  if ((await getSession()).runId !== runId) return;
+  workerAbort.abort();
+  const tabId = await findRunTab();
+  if (tabId !== undefined) await chrome.tabs.sendMessage(tabId, { type: "abort" }).catch(() => undefined);
+}
+
+/** A fresh LOCAL look at the run tab (never sent: a gate is open) and the frame part an element id belongs to. */
+async function localLook(): Promise<{ tabId: number; snap: Taken; scan: GateScan } | null> {
+  const tabId = await findRunTab();
+  const snap = tabId === undefined ? null : await snapshotTab(tabId, null).catch(() => null);
+  return tabId === undefined || !snap ? null : { tabId, snap, scan: scanGates(snap.snapshot) };
+}
+const partOf = (t: Taken, id: number) => t.parts.find((p) => id >= p.start && id < p.start + p.count);
+
+/**
+ * J3: the user said Yes in the app (server action): click exactly the recorded element. Only while our own SUBMIT
+ * gate is open, only on the same page with one matching SUBMIT control (hands.ts). Then the run goes on as after the
+ * user's own button (continue + fresh snapshot). Anything else: nothing is clicked, the server asks again.
+ */
+async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): Promise<void> {
+  const runId = f.run_id;
+  const g = await getGate();
+  if ((await getSession()).runId !== runId || !g || g.kind !== zHandoverKind.enum.SUBMIT) return void send({ t: "approved", ok: false, failure: "no_gate" });
+  const look = await localLook();
+  if (!look) return void send({ t: "approved", ok: false, failure: "no_page" });
+  const m = approveTargetIn(look.snap.snapshot, look.scan, f.target, f.page_sig);
+  const part = "id" in m ? partOf(look.snap, m.id) : undefined;
+  if (!("id" in m) || !part) return void send({ t: "approved", ok: false, failure: "id" in m ? "not_found" : m.failure });
+  let failure: string | undefined;
+  try {
+    const r = zExecReply.safeParse(await chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch }, { frameId: part.frameId }));
+    failure = !r.success ? "no_page" : r.data.ok ? undefined : r.data.failure;
+  } catch {
+    failure = "no_page";
+  }
+  if (failure) return void send({ t: "approved", ok: false, failure });
+  send({ t: "approved", ok: true });
+  await continueGate(runId, false); // the gate is done: continue, then a fresh snapshot of the next page
+}
+
+/**
+ * J4: type the saved password into the login page's one password box while our LOGIN / CAPTCHA gate is open (the
+ * user then types the captcha and presses Login). The value lives in `box` until this ends, never stored or logged.
+ */
+async function onSecretFill(f: Extract<ServerFrame, { t: "secret_fill" }>, box: { value: string | undefined }, deadline: number): Promise<void> {
+  const g = await getGate();
+  const kindOk = g?.kind === zHandoverKind.enum.LOGIN || g?.kind === zHandoverKind.enum.CAPTCHA;
+  const look = box.value && kindOk && (await getSession()).runId === f.run_id ? await localLook() : null;
+  const m = look ? secretBoxIn(look.snap.snapshot, look.scan, f.page_sig) : null;
+  const part = look && m && "id" in m ? partOf(look.snap, m.id) : undefined;
+  let ok = false;
+  if (look && m && "id" in m && part) {
+    const req = { type: "secret", target_id: m.id - part.start, epoch: part.epoch, value: box.value, deadline };
+    box.value = undefined;
+    try {
+      const r = zExecReply.safeParse(await chrome.tabs.sendMessage(look.tabId, req, { frameId: part.frameId }));
+      ok = r.success && r.data.ok;
+    } catch {
+      ok = false;
+    } finally {
+      req.value = undefined;
+    }
+  }
+  box.value = undefined;
+  send({ t: "secret_filled", ok });
+}
 
 // Every (re)open: an open gate is announced again so the server and the panel agree (the server may have restarted).
 setOpenHandler((runId) => {

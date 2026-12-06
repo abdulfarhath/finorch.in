@@ -12,6 +12,7 @@ import {
 } from "@orchesh/db";
 import {
   FIELD_VALIDATORS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName, type RunMode, type RunStatus,
+  isSecretName,
 } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
 import { encrypt, keyProviderFromEnv } from "@orchesh/vault";
@@ -89,7 +90,18 @@ export function askAnswerSource(old: { source: SessionValueSource; label: string
  * are kept (CARRY_OVER §3). See staleOrderNames.
  */
 export async function forgetOrderValues(tx: Tx, sessionId: string): Promise<string[]> {
-  const names = staleOrderNames(await sessionValueRows(tx, sessionId));
+  return clearValues(tx, sessionId, staleOrderNames(await sessionValueRows(tx, sessionId)), "session.value.forget");
+}
+
+/**
+ * M12 J4 (D-cc1): a password given "only for this run" is cleared when the run ends (task-end.ts): the vault row is
+ * overwritten with nothing and the name stays as an empty asked value, so the next run asks again.
+ */
+export async function forgetSecrets(tx: Tx, sessionId: string, names: string[]): Promise<string[]> {
+  return clearValues(tx, sessionId, names.filter(isSecretName), "session.secret.forget");
+}
+
+async function clearValues(tx: Tx, sessionId: string, names: string[], what: string): Promise<string[]> {
   if (!names.length) return [];
   const ws = await getWorkSession(tx, sessionId);
   const kp = keyProviderFromEnv();
@@ -104,7 +116,7 @@ export async function forgetOrderValues(tx: Tx, sessionId: string): Promise<stri
       bindHash: `${ASKED_HASH}:${bindHash(ws.bindSalt, r.token)}`, // matches no typed value, as addAskedValue
     }).where(where);
   }
-  await auditAs(tx, { userId: ws.userId, actor: "system" }, "session.value.forget", sessionId, names.join(", "));
+  await auditAs(tx, { userId: ws.userId, actor: "system" }, what, sessionId, names.join(", "));
   return names;
 }
 

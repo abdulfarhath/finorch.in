@@ -33,3 +33,17 @@ export function validatorOfName(name: string): FieldValidator | undefined {
   if (Object.hasOwn(VALIDATOR_ALIAS, last)) return VALIDATOR_ALIAS[last];
   return Object.hasOwn(FIELD_VALIDATORS, last) ? (last as FieldValidator) : undefined;
 }
+
+/**
+ * M12 J4 (D-cc1): a SECRET value: a password the code types into a password field at a login gate. Its value is
+ * never decrypted into a prompt, a log, an ai_usage row, a card, a memory or the brain's context; only into the
+ * extension's `secret_fill` frame. The AI never sees the name either (it is left out of every name list).
+ */
+const SECRET_RE = /^session\.([a-z0-9_]*_)?(password|passcode|passwd|pwd)(_[a-z0-9_]+)?$/;
+export const isSecretName = (n: string) => SESSION_VALUE_RE.test(n) && SECRET_RE.test(n);
+
+/** The secret's name for one site ("services.gst.gov.in" -> `session.password_services_gst_gov_in`), max 60 chars. */
+export function secretNameFor(host: string | null | undefined): string {
+  const key = (host ?? "").toLowerCase().replace(/:\d+$/, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return key ? `session.password_${key}`.slice(0, 68).replace(/_+$/, "") : "session.password";
+}

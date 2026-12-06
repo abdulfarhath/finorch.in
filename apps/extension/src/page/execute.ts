@@ -8,7 +8,8 @@ import { gateOfControl } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
-import { type ClickWay, type PageMark, SELF_FOCUS, aimTarget, clickWays, mayRetry, pageReacted } from "./click-check.ts";
+import { type ClickWay, type PageMark, SELF_FOCUS, aimTarget, clickWays, mayApprovedClick, mayRetry, pageReacted } from "./click-check.ts";
+import { stepAbort } from "./abort.ts";
 import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, typeSteps, type PressEvent } from "./user-events.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
@@ -36,6 +37,8 @@ export const zExecFailure = z.enum([
   // D-click2: a CLICK was dispatched in every allowed way (click-check.ts `clickWays`) and the page did not react.
   // Same meaning as the server's D-121 "no effect" (`clickEffect` none): a failed try, the snapshot follows.
   "no_effect",
+  // M12 J6: the user steered or said stop (`abort_step`): the act stopped at its next wait. No snapshot follows.
+  "aborted",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 /** `way`: how a CLICK took effect (F2, for logs only; the worker does not forward it). */
@@ -59,6 +62,11 @@ export const zExecRequest = z.strictObject({
     .optional(),
 });
 export type ExecRequest = z.infer<typeof zExecRequest>;
+
+/** M12 J6: the act in flight; `abort_step` (worker message `{type:"abort"}`) cuts its waits and retry ways. */
+const inFlight = stepAbort();
+/** A wait of the click's effect check that ends early when the page leaves or the step is aborted. */
+const waitOr = (leave: { wait: (ms: number) => Promise<void> }, ms: number) => Promise.race([leave.wait(ms), inFlight.wait(ms)]);
 
 const OK: ExecReply = { ok: true };
 const fail = (failure: ExecFailure): ExecReply => ({ ok: false, failure });
@@ -285,7 +293,8 @@ async function click(el: Element): Promise<ExecReply> {
         const target = way === "pointer" ? a.target : other!;
         const { hover, press: down } = splitPress(pressEvents(a.x, a.y));
         dispatchPress(target, el, hover);
-        await leave.wait(HOVER_MS);
+        await waitOr(leave, HOVER_MS);
+        if (inFlight.aborted) return fail("aborted");
         if (leave.left()) return { ok: true, way };
         before = markPage(self, root);
         dispatchPress(target, el, down);
@@ -301,11 +310,13 @@ async function click(el: Element): Promise<ExecReply> {
       first ??= before;
       // Review 6 Dec: the first way gets the long look (EFFECT_MS + LATE_MS), so a slow page that reacts after a
       // network call is not pressed a second time.
-      await leave.wait(way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS);
+      await waitOr(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS);
       if (leave.left() || pageReacted(before, markPage(self, root))) return { ok: true, way };
+      if (inFlight.aborted) return fail("aborted"); // J6: no next way after the user's stop
       if (!el.isConnected) return { ok: true, way }; // the clicked element left the page: it did something
     }
-    await leave.wait(LATE_MS);
+    await waitOr(leave, LATE_MS);
+    if (inFlight.aborted) return fail("aborted");
     if (leave.left() || (first && pageReacted(first, markPage(self, root)))) return { ok: true, way: "late" };
     return fail("no_effect");
   } finally {
@@ -523,6 +534,85 @@ function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
   return fail("invalid_act");
 }
 
+// ── M12: approved click (J3), secret fill (J4), abort (J6). Worker messages only (sender check below). ──────────
+
+/** J3 / J4 worker -> content script: the element is the fresh LOCAL look's id at `epoch` (the worker matched it). */
+export const zApprovedClick = z.strictObject({ type: z.literal("approved_click"), target_id: z.int().min(0), epoch: z.int().min(0) });
+export const zSecretFill = z.strictObject({
+  type: z.literal("secret"),
+  target_id: z.int().min(0),
+  epoch: z.int().min(0),
+  value: z.string().min(1).max(4096),
+  deadline: z.number(),
+});
+
+/**
+ * J3 (D-cc2): ONE click the user approved in the app ("Click Submit on <site>?" Yes). Only a SUBMIT control or a
+ * plain button by its own label (never PAYMENT / OTP / LOGIN / signing, never a password box), the pointer way only:
+ * no second way, no Enter (a repeat could send twice, D-108).
+ */
+function approvedClick(req: z.infer<typeof zApprovedClick>): ExecReply {
+  if (req.epoch !== epoch) return fail("stale_target");
+  const el = refs[req.target_id];
+  if (!el?.isConnected) return fail("stale_target");
+  if (el instanceof HTMLInputElement && !BUTTON_TYPES.has(el.type)) return fail("gate");
+  const own = el instanceof HTMLInputElement ? el.value : (el.textContent ?? "").slice(0, 200);
+  const role = el instanceof HTMLAnchorElement ? "link" : "button";
+  const kind = gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`)?.kind;
+  if (!mayApprovedClick(kind)) return fail("gate");
+  if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return fail("no_match");
+  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  if (isOccluded(el)) return fail("occluded");
+  press(el);
+  return OK;
+}
+
+/**
+ * J4 (D-cc1): type the saved password into the login form's password box. Only an `<input type=password>` of the
+ * look the worker matched; the value is taken out of the request and dropped right after (never read back, logged
+ * or stored). No other field ever gets a secret.
+ */
+function secretFill(req: z.infer<typeof zSecretFill>): ExecReply {
+  const value = req.value;
+  req.value = "";
+  if (Date.now() > req.deadline) return fail("value_expired");
+  if (req.epoch !== epoch) return fail("stale_target");
+  const el = refs[req.target_id];
+  if (!(el instanceof HTMLInputElement) || !el.isConnected || el.type !== "password") return fail("no_match");
+  if (el.disabled || el.readOnly) return fail("no_match");
+  el.focus();
+  el.select();
+  for (const s of typeSteps(value)) {
+    if ("set" in s) setNativeValue(el, value);
+    else el.dispatchEvent(s.kind === "key" ? new KeyboardEvent(s.type, s.init) : new InputEvent(s.type, s.init));
+  }
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  el.blur();
+  return OK;
+}
+
+/** Worker messages beside `do`: abort (J6), approved click (J3), secret fill (J4). True = handled. */
+function onHandsMessage(msg: { type?: unknown }, sendResponse: (r: ExecReply) => void): boolean {
+  if (msg.type === "abort") {
+    inFlight.abort();
+    sendResponse(OK);
+    return true;
+  }
+  if (msg.type === "approved_click") {
+    const p = zApprovedClick.safeParse(msg);
+    try { sendResponse(p.success ? approvedClick(p.data) : fail("invalid_act")); } catch { sendResponse(fail("exec_error")); }
+    return true;
+  }
+  if (msg.type === "secret") {
+    const p = zSecretFill.safeParse(msg);
+    delete (msg as { value?: unknown }).value; // only `p.data` holds it now, until secretFill takes it
+    try { sendResponse(p.success ? secretFill(p.data) : fail("invalid_act")); } catch { sendResponse(fail("exec_error")); }
+    if (p.success) p.data.value = "";
+    return true;
+  }
+  return false;
+}
+
 /** Runtime message handler for `{type:"do"}` from the service worker. Other messages are ignored. */
 export function onExecuteMessage(
   msg: unknown,
@@ -530,7 +620,9 @@ export function onExecuteMessage(
   sendResponse: (r: ExecReply) => void,
 ): boolean {
   if (sender.id !== chrome.runtime.id || sender.tab) return false; // only our own service worker
-  if (typeof msg !== "object" || msg === null || (msg as { type?: unknown }).type !== "do") return false;
+  if (typeof msg !== "object" || msg === null) return false;
+  if (onHandsMessage(msg as { type?: unknown }, sendResponse)) return false;
+  if ((msg as { type?: unknown }).type !== "do") return false;
   const parsed = zExecRequest.safeParse(msg);
   // Drop the value and bytes from the incoming message: from here on only `req` holds them, until use.
   delete (msg as { value?: unknown }).value;
@@ -542,6 +634,7 @@ export function onExecuteMessage(
   const req = parsed.data;
   let reply: ExecReply | Promise<ExecReply>;
   try {
+    inFlight.reset(); // J6: a new act; an abort from before does not count
     armSettle(); // watch the DOM from the moment of the act: the snapshot after it waits for the page to go quiet
     reply = exec(req); // an ARIA select takes the value out of `req` before its first await
   } catch {

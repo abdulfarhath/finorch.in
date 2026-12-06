@@ -28,7 +28,10 @@ import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
 import { hintHasSecret, steerWords } from "@/lib/engine/hints";
-import { humanDone, pageLoadAgain, siteRuleDecided, turnTraining, waitsOnHumanStep } from "@/lib/engine/training";
+import { declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, turnTraining, waitsOnHumanStep } from "@/lib/engine/training";
+import { approveCheck } from "@/lib/engine/approve";
+import { declinedWords } from "@/lib/engine/hands-cards";
+import { sendToRun } from "@/lib/ws/gateway";
 import { isDoneWords } from "@/lib/done-words";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { chatTurn, keptGoal, siteStartUrl } from "@/lib/chat-turn";
@@ -1190,6 +1193,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           const sid = run?.sessionId ?? sessionId ?? (await userSession(tx, user.id)).id;
           const runId = run ? a.runId : undefined;
           const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values: a.values, fileKeys: a.fileKeys });
+          if (runId) await secretsGiven(tx, runId, saved.filled, a.keep === true); // M12 J4: only this run unless kept
           return { saved, runId, userId: user.id };
         });
         const n = r.saved.filled.length;
@@ -1197,12 +1201,49 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         if (r.runId && n) {
           // Replay run waiting on a MISSING_DATA hold: close it so the step runs again (no-op without a hold).
           await missingDataSaved(r.userId, r.runId);
+          fillLoginNow(r.runId); // M12 J4: a password saved while the run waits at its login gate is filled now
           // Training run waiting on an ASK: goes on once every asked name has a value (no-op for other modes).
           await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: r.runId!, names: r.saved.filled }));
           if (!refused) return paths({ status: `Saved ${n} ${n === 1 ? "item" : "items"} to the session. The run goes on.` });
         }
         if (!n && refused) return { error: refused };
         return paths({ status: `Saved ${n} ${n === 1 ? "item" : "items"} to the session.${refused ? ` Not saved: ${refused}` : ""}` });
+      }
+
+      // ── M12 hands lane (J3, D-cc2): the approve gate ──
+      case "approve_click": {
+        // Yes: only from this server action (signed-in user, RLS on the run): the gate must still be this open SUBMIT
+        // gate. The extension then clicks the recorded control only if the page and the control still match.
+        const c = await withRequestUser(async (tx, user) => {
+          const r = await approveCheck(tx, a.runId, a.gateId);
+          if (r.ok) await auditAs(tx, who(user), "run.approve_click", a.runId, a.gateId);
+          return r;
+        });
+        if (!c.ok) return { error: c.why === "closed" ? "This question is closed." : "I don't know which button to press here. Press it yourself in the tab." };
+        if (!sendToRun(a.runId, c.frame)) return { error: "The Orchesh extension is not connected. Open the run's tab, or press the button yourself." };
+        return { status: "Clicking it." };
+      }
+      case "reject_click": {
+        // No, do this instead: the words steer the run (same privacy checks as any guidance); the gate closes unclicked.
+        const out = await inChat(async (tx, user, c) => {
+          const [g] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents)
+            .where(and(eq(gateEvents.runId, a.runId), isNull(gateEvents.closedAt))).limit(1);
+          if (!g || g.id !== a.gateId || g.kind !== "SUBMIT") return null;
+          const pii = !!a.words && (scanPii([a.words]).length > 0 || hintHasSecret(a.words));
+          const d = await declineSubmit(tx, a.runId, pii ? undefined : a.words);
+          if (!d) return { run: null, said: "OK, I will not click it. Press it yourself in the tab when you want, or stop the run." };
+          if (a.words) await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data or a secret.)" : a.words), { chatId: c });
+          const said = declinedWords(d.steered);
+          await appendCard(tx, user.id, "assistant", textCard(said), { chatId: c });
+          await auditAs(tx, who(user), "run.reject_click", a.runId, a.gateId);
+          return { run: d.run, said };
+        });
+        if (!out) return { error: "This question is closed." };
+        if (out.run) {
+          sendToRun(out.run.id, { t: "gate_closed" });
+          runStatusChanged(out.run.id, out.run.status);
+        }
+        return paths({ status: out.said });
       }
 
       case "teach_start": {

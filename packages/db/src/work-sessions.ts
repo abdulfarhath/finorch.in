@@ -7,7 +7,7 @@
  * Nothing here logs a value or puts one in an error.
  */
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { FIELD_VALIDATORS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName, type ENUMS } from "@orchesh/shared";
+import { FIELD_VALIDATORS, isSecretName, isSessionFileName, isSessionValueName, labelOfName, validatorOfName, type ENUMS } from "@orchesh/shared";
 
 export type SessionValueSource = (typeof ENUMS.sessionValueSource)[number];
 import { textHash } from "@orchesh/snapshot";
@@ -159,7 +159,7 @@ export async function sessionBindHashes(tx: Tx, sessionId: string | null): Promi
   const s = await getWorkSession(tx, sessionId);
   const rows = await tx.select({ bind: sessionValues.name, hash: sessionValues.bindHash }).from(sessionValues)
     .where(eq(sessionValues.sessionId, sessionId));
-  return { salt: s.bindSalt, binds: rows };
+  return { salt: s.bindSalt, binds: rows.filter((r) => !isSecretName(r.bind)) }; // M12 J4: no password hash leaves
 }
 
 /** Records a file the caller already stored at `s3Key`. Replaces a file of the same name (the old key is returned for deletion). */

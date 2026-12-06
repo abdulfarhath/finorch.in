@@ -1,0 +1,46 @@
+// M12 J3 / J4: the worker's match of the approved element and the password box on a fresh local look.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { scanGates, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { approveTargetIn, secretBoxIn } from "./hands.ts";
+import { mayApprovedClick } from "./page/click-check.ts";
+
+const page = (els: Omit<SnapEl, "id">[], sig = "0123456789abcdef"): Snapshot => ({ page_sig: sig, url_path: "/", els: els.map((e, id) => ({ id, ...e })), text_hashes: [] });
+
+test("J3: the approved Submit is clicked only on the same page, by its role + label", () => {
+  const s = page([{ role: "textbox", label: "Name", state: "filled" }, { role: "button", label: "Submit" }]);
+  const scan = scanGates(s);
+  assert.deepEqual(approveTargetIn(s, scan, { role: "button", label: "Submit" }, s.page_sig), { id: 1 });
+  assert.deepEqual(approveTargetIn(s, scan, { role: "button", label: "Submit" }, "fedcba9876543210"), { failure: "page_changed" });
+  assert.deepEqual(approveTargetIn(s, scan, { role: "button", label: "Send" }, s.page_sig), { failure: "not_found" });
+});
+
+test("J3: two matching elements, or a PAYMENT control under the same words, are never clicked", () => {
+  const two = page([{ role: "button", label: "Submit" }, { role: "button", label: "Submit" }]);
+  assert.deepEqual(approveTargetIn(two, scanGates(two), { role: "button", label: "Submit" }, two.page_sig), { failure: "not_found" });
+  const pay = page([{ role: "button", label: "Pay now" }]);
+  assert.deepEqual(approveTargetIn(pay, scanGates(pay), { role: "button", label: "Pay now" }, pay.page_sig), { failure: "refused" });
+  const plain = page([{ role: "button", label: "Next" }]);
+  assert.deepEqual(approveTargetIn(plain, scanGates(plain), { role: "button", label: "Next" }, plain.page_sig), { failure: "refused" }, "not a SUBMIT control");
+});
+
+test("J3: a message site's Send (guarded SUBMIT) is approvable", () => {
+  const s = page([{ role: "textbox", label: "Message", state: "filled" }, { role: "button", label: "Send" }]);
+  assert.deepEqual(approveTargetIn(s, scanGates(s), { role: "button", label: "Send" }, s.page_sig), { id: 1 });
+});
+
+test("J3: the content script's own label check refuses every gate kind but SUBMIT", () => {
+  assert.equal(mayApprovedClick("SUBMIT"), true);
+  assert.equal(mayApprovedClick(undefined), true);
+  for (const k of ["PAYMENT", "OTP", "CAPTCHA", "LOGIN", "DSC", "EVC", "AADHAAR", "GSK"]) assert.equal(mayApprovedClick(k), false, k);
+});
+
+test("J4: the one password box of a login page is found; an OTP box or two password boxes are not filled", () => {
+  const login = page([{ role: "textbox", label: "User name", state: "filled" }, { role: "textbox", label: "Password", secret: true }, { role: "button", label: "Login" }]);
+  assert.deepEqual(secretBoxIn(login, scanGates(login), login.page_sig), { id: 1 });
+  assert.deepEqual(secretBoxIn(login, scanGates(login), "fedcba9876543210"), { failure: "page_changed" });
+  const otp = page([{ role: "textbox", label: "Enter OTP", secret: true }, { role: "button", label: "Verify" }]);
+  assert.deepEqual(secretBoxIn(otp, scanGates(otp), otp.page_sig), { failure: "not_found" });
+  const signup = page([{ role: "textbox", label: "Password", secret: true }, { role: "textbox", label: "Confirm password", secret: true }, { role: "button", label: "Sign up" }]);
+  assert.deepEqual(secretBoxIn(signup, scanGates(signup), signup.page_sig), { failure: "not_found" });
+});
