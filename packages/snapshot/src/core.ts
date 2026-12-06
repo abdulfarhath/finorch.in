@@ -88,14 +88,14 @@ export interface Snapshot {
   text_hashes: string[];
 }
 
-export interface SnapshotOptions {
+interface SnapshotOptions {
   url: string;
   /** Static text set (text hashes) for a page signature, as the server last sent it. */
   staticSet?: (pageSig: string) => ReadonlySet<string> | undefined;
 }
 
 /** `refs[id]` is the source node's ref for element `id`. */
-export interface SnapshotResult<R> {
+interface SnapshotResult<R> {
   snapshot: Snapshot;
   refs: (R | undefined)[];
 }

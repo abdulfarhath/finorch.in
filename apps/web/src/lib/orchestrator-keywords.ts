@@ -5,14 +5,14 @@
  */
 
 /** Lower case, NFKC, punctuation → space. "GST REG-01" → "gst reg 01". */
-export const normalise = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const normalise = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 const STOP = new Set(["a", "an", "the", "for", "of", "to", "do", "please", "my", "me", "i", "and", "in", "on", "with", "is", "it", "this", "that", "can", "you", "we", "our"]);
 export const tokens = (s: string) => normalise(s).split(" ").filter((t) => t.length > 1 && !STOP.has(t));
 
 export interface Text { norm: string; toks: Set<string> }
 export const text = (s: string): Text => ({ norm: ` ${normalise(s)} `, toks: new Set(tokens(s)) });
-export const containsPhrase = (t: Text, phrase: string) => {
+const containsPhrase = (t: Text, phrase: string) => {
   const p = normalise(phrase);
   return p.length > 0 && t.norm.includes(` ${p} `);
 };
@@ -32,8 +32,8 @@ const phraseScore = (t: Text, phrase: string): number => {
   return (OVERLAP_MAX * pt.filter((x) => t.toks.has(x)).length) / pt.length;
 };
 
-export interface KeywordAgent { id: string; name: string; keywords: string[] }
-export interface KeywordSubagent { id: string; agentId: string; name: string; keywords: string[]; examples: string[] }
+interface KeywordAgent { id: string; name: string; keywords: string[] }
+interface KeywordSubagent { id: string; agentId: string; name: string; keywords: string[]; examples: string[] }
 /** The agent / sub-agent catalog the router and `{{agents}}` read. */
 export interface KeywordCatalog<S extends KeywordSubagent = KeywordSubagent> { agents: KeywordAgent[]; subagents: S[] }
 

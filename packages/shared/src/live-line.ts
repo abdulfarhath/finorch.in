@@ -7,7 +7,7 @@
 export type LiveLine = { runId: string; status: string; line: string };
 
 /** The stream events the reducer reads (a structural subset of the web's RunStreamEvent). */
-export type LiveLineEvent =
+type LiveLineEvent =
   | { type: "status"; runId: string; status: string; line: string }
   | { type: "end"; runId: string }
   | { type: "dispatch" | "error"; runId?: string };

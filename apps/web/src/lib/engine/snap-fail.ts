@@ -13,17 +13,17 @@ export const RELOOK_MS = 1000;
 /** The run is working: it may look again and may get the "did not load" card. */
 const WORKING: ReadonlySet<string> = new Set(["queued", "running"]);
 /** Wait between counted looks. */
-export const RETRY_MS = 3000;
+const RETRY_MS = 3000;
 /** The look that posts the "did not load" card (the first three only look again). */
 export const NO_PAGE_PAUSE_AT = 4;
 
-export type FailureClass = "held" | "no_page";
+type FailureClass = "held" | "no_page";
 
 /** `held`: the tab is the user's for now (or a gate is open); `no_page`: the page really did not answer. */
 export const failureClass = (failure: string | undefined): FailureClass =>
   failure !== undefined && (HELD.has(failure) || failure === "gate") ? "held" : "no_page";
 
-export type SnapFailStep =
+type SnapFailStep =
   | { do: "relook"; fails: number; ms: number }
   | { do: "retry"; fails: number; ms: number }
   | { do: "pause"; fails: 0 }

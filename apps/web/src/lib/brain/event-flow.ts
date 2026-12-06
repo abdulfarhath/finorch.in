@@ -16,7 +16,7 @@ const NO_EVENT_PAUSES: ReadonlySet<string> = new Set(["LIMIT_REACHED", "KEY_FAIL
 export const eventAfterPause = (code: string | undefined) => !code || !NO_EVENT_PAUSES.has(code);
 
 /** What the first short tx reads for an event. */
-export type EventFacts = { userId: string; sessionId: string; chatId: string; mode: string; facts: BrainFacts; isValue: IsValue };
+type EventFacts = { userId: string; sessionId: string; chatId: string; mode: string; facts: BrainFacts; isValue: IsValue };
 
 /** The three steps of an event, each with its own short tx (fakes in tests). */
 export interface EventSteps {

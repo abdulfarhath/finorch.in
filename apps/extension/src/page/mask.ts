@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { epoch, refs } from "./snapshot.ts";
 
-export const zMaskRequest = z.discriminatedUnion("op", [
+const zMaskRequest = z.discriminatedUnion("op", [
   z.strictObject({
     type: z.literal("mask"),
     op: z.literal("on"),
@@ -19,7 +19,7 @@ export const zMaskRequest = z.discriminatedUnion("op", [
   z.strictObject({ type: z.literal("mask"), op: z.literal("off") }),
 ]);
 export type MaskRequest = z.infer<typeof zMaskRequest>;
-export type MaskReply = { ok: boolean };
+type MaskReply = { ok: boolean };
 
 // Same patterns as VALUE_RE in packages/snapshot/src/core.ts (not exported there).
 // shortcut: value regex copied from packages/snapshot — upgrade: export VALUE_RE / looksLikeValue from @orchesh/snapshot and import it

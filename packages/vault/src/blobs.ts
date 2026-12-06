@@ -18,7 +18,7 @@ const checkKey = (key: string) => {
   return key;
 };
 
-export class LocalBlobStore implements BlobStore {
+class LocalBlobStore implements BlobStore {
   readonly #root: string;
   constructor(dir: string) { this.#root = resolve(dir); }
   #path(key: string) {
@@ -46,7 +46,7 @@ export class LocalBlobStore implements BlobStore {
   }
 }
 
-export class S3BlobStore implements BlobStore {
+class S3BlobStore implements BlobStore {
   readonly #s3: S3Client;
   constructor(private readonly bucket: string, private readonly kmsKeyId: string, region: string) {
     this.#s3 = new S3Client({ region });

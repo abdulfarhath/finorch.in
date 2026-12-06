@@ -25,7 +25,7 @@ export const gcmOpen = (key: Buffer, sealed: Buffer, aad?: Buffer) => {
   return Buffer.concat([d.update(sealed.subarray(28)), d.final()]);
 };
 
-export class LocalKeyProvider implements KeyProvider {
+class LocalKeyProvider implements KeyProvider {
   readonly #wrapKey: Buffer;
   readonly #signKey: Buffer;
   constructor(masterKeyB64: string) {

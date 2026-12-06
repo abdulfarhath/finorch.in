@@ -2,7 +2,7 @@
 // wait (a click's effect look, a retry way, the worker's WAIT) and replies `aborted`. Pure: no DOM, no chrome.*, so
 // root `tsx --test` runs it. One instance per act: `reset()` when an act starts, `abort()` from the abort message.
 
-export interface StepAbort {
+interface StepAbort {
   /** True after `abort()` until the next `reset()`. */
   readonly aborted: boolean;
   /** Stop the act in flight: every pending `wait` resolves at once with "aborted". */

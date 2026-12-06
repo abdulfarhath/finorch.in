@@ -6,7 +6,7 @@ import { OTHER_CHAT_BUSY } from "../../../lib/other-chat";
  */
 export type Side = "you" | "agent";
 
-export type MessageGroup<M> = { side: Side; key: string; items: M[] };
+type MessageGroup<M> = { side: Side; key: string; items: M[] };
 
 /** Groups a thread in order: a new group starts each time the side changes. The key is the first message id. */
 export function groupBySide<M extends { id: string; role: "user" | "assistant" }>(list: readonly M[]): MessageGroup<M>[] {
@@ -38,7 +38,7 @@ export function latestTurnsOnly<M extends { id: string; card: { t: string; data:
 }
 
 /** How a used card shows: "done" = a your_turn card the run has passed; "past" = an other-chat card that was used. */
-export type Quiet = "done" | "past" | "resumed" | "saved" | "closed" | "answered";
+type Quiet = "done" | "past" | "resumed" | "saved" | "closed" | "answered";
 
 type CardMsg = { id: string; role: "user" | "assistant"; card: { t: string; data: unknown } };
 

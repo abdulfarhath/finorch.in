@@ -12,9 +12,9 @@ import { loadPrompt, render, type CodeTool, type PromptName } from "./prompts.ts
 import { scanPii, strings } from "./scan.ts";
 
 /** R4 / L2. */
-export const MAX_TURNS_PER_STEP = 3;
+const MAX_TURNS_PER_STEP = 3;
 // shortcut: per-run token cap is one constant (docs/06 L2 default), not a per-skill setting — upgrade: add a run token cap column to skills and pass it in CallCtx
-export const RUN_TOKEN_CAP = 30_000;
+const RUN_TOKEN_CAP = 30_000;
 /** docs/06 §4. change-summary is not listed there; a short JSON answer. */
 const MAX_TOKENS: Record<PromptName, number> = {
   resolver: 300, orchestrator: 800, "recipe-writer": 8_000, legality: 2_000, "change-summary": 800,
@@ -60,7 +60,7 @@ export interface CallCtx {
   runTokenCap?: number;
 }
 
-export interface CallReq<S extends z.ZodType> {
+interface CallReq<S extends z.ZodType> {
   purpose: AiPurpose;
   prompt: PromptName;
   /** Values for the prompt's `{{slots}}`. Structure only (R3); the scan blocks anything that looks like PII. */
@@ -201,7 +201,7 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
  * Note: ai_usage rows live in ctx.tx. A caller that rolls back on AiError also drops those rows.
  */
 /** Tokens of one call(), summed over its requests (for the caller's one-line log; ai_usage has the rows). */
-export type CallUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };
+type CallUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
 export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage }> {
   const p = loadPrompt(req.prompt, req.tool);

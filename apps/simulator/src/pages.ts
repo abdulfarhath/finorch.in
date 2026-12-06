@@ -33,7 +33,7 @@ export interface Field {
   /** Promoter row fields: the per-person profile key; row n binds `promoter<n>.<person>` (promoterRows). */
   person?: PersonKey;
 }
-export type ProfileKey = Exclude<keyof CanaryClient, "ref">;
+type ProfileKey = Exclude<keyof CanaryClient, "ref">;
 
 const req = (name: string, label: string, more: Partial<Field> = {}): Field => ({ name, label, required: true, ...more });
 const opt = (name: string, label: string, more: Partial<Field> = {}): Field => ({ name, label, ...more });

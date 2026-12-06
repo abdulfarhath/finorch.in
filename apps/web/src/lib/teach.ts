@@ -15,7 +15,7 @@ import { auditAs } from "./audit";
 import { appDb } from "./db";
 import { alignSteps, checkRecipe, dryRun, fieldmapVar, keywordTokens, recipeTexts, traceVar } from "./teach-check";
 
-export class TeachError extends Error {}
+class TeachError extends Error {}
 
 export const traceBlobKey = (userId: string, sessionId: string) => `u/${userId}/teach/${sessionId}/trace.json`;
 

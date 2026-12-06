@@ -22,7 +22,7 @@ export type LoadedFacts = {
 };
 
 /** The run of a chat task as the brain sees it (status, steps done, what it waits for). */
-export async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId: string }) | null> {
+async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId: string }) | null> {
   const [r] = await tx.select({ status: runs.status, mode: runs.mode, ls: runs.loopState, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
   if (!r) return null;
   const [g] = await tx.select({ kind: gateEvents.kind }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);

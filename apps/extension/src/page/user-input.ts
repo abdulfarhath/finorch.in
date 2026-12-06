@@ -5,12 +5,12 @@
 import type { UserInput } from "../auto-continue.ts";
 
 /** The parts of an input / textarea the check reads. Structural, so a test needs no DOM. */
-export interface FieldLike {
+interface FieldLike {
   tagName?: string;
   value?: string;
   getAttribute?(name: string): string | null;
 }
-export interface InputEventLike {
+interface InputEventLike {
   type: string;
   isTrusted: boolean;
   target: FieldLike | EventTarget | null;

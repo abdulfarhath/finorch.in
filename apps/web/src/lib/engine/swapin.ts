@@ -43,7 +43,7 @@ export type DoExtra = {
   page_sig?: string;
 };
 
-export interface DoContext {
+interface DoContext {
   sessionId: string | null;
   step?: RecipeStep;
   /** Epoch of the snapshot `act.target_id` was resolved on. */

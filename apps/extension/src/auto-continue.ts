@@ -19,7 +19,7 @@ export const AUTO_STABLE_MS = 1500;
 /** Fewer actionable controls than this = a blank or loading page: not proof of anything. */
 const MIN_CONTROLS = 2;
 /** A proof that arrives this long after the first look without the field still counts (the message races the look). */
-export const PROOF_SLACK_MS = 750;
+const PROOF_SLACK_MS = 750;
 
 /** The content script's trusted-input signal (D-rev11): a key / pointer press, typing into a secret field, a submit. */
 export type UserInput = "press" | "secret" | "submit";

@@ -10,7 +10,7 @@ import { fromDom, snapshot, type DomLike } from "@orchesh/snapshot";
 export const KINDS = ["label-wrapped", "native", "contenteditable", "role-button", "tabindex", "pointer"] as const;
 export type ReachKind = (typeof KINDS)[number];
 
-export const KIND_MEANING: Record<ReachKind, string> = {
+const KIND_MEANING: Record<ReachKind, string> = {
   "label-wrapped": "input, select or textarea inside a `<label>`",
   native: "input (not hidden), select, textarea, button, `a[href]`",
   contenteditable: "element with `contenteditable` (not false)",
@@ -19,7 +19,7 @@ export const KIND_MEANING: Record<ReachKind, string> = {
   pointer: "other element with its own `cursor:pointer` and a click handler (on it or above it)",
 };
 
-export interface Reach {
+interface Reach {
   kind: ReachKind;
   found: boolean;
   /** `tag[role].class`: page markup only. */

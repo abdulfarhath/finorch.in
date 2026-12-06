@@ -30,7 +30,7 @@ function deleteOrder(names: string[], fks: Fk[]) {
   return out;
 }
 
-export type DeleteSummary = { deleted: number; blobs: number };
+type DeleteSummary = { deleted: number; blobs: number };
 
 /** Deletes the account in one transaction. Throws AccountError, and deletes nothing, while a run is still live. */
 export async function deleteAccount(userId: string): Promise<DeleteSummary> {

@@ -1,7 +1,7 @@
 import type { Tx } from "./client.ts";
 import { auditLog } from "./schema.ts";
 
-export interface AuditEntry {
+interface AuditEntry {
   userId: string;
   actor: string;
   action: string;

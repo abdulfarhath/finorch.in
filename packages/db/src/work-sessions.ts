@@ -189,7 +189,7 @@ export async function sessionFile(tx: Tx, sessionId: string | null, name: string
 /** Blob key of a session file. Under `u/<user>/` so account deletion and the retention sweep find it. */
 export const sessionFileKey = (userId: string, sessionId: string, fileId: string) => `u/${userId}/s/${sessionId}/${fileId}`;
 
-export interface SessionCascadeResult {
+interface SessionCascadeResult {
   /** Blob keys (session files, evidence) to delete AFTER the commit; the retention job's outbox / orphan sweep covers a failure. */
   keys: string[];
   counts: { values: number; files: number; runs: number; evidence: number; messages: number };

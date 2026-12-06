@@ -15,9 +15,9 @@ const zHash = z.string().regex(/^[0-9a-f]{16}$/);
 const obj = z.record(z.string(), z.unknown());
 
 /** Value name (R2): `session.x` (kit act / explore-act). The v2.1 pattern (`client.pan`) is still accepted from older servers. */
-export const zValueName = z.string().max(120).regex(/^[a-z_]+(\.[a-z0-9_]+)+$/);
+const zValueName = z.string().max(120).regex(/^[a-z_]+(\.[a-z0-9_]+)+$/);
 /** File name: `file.x` (kit) or the v2.1 `docs.x`. */
-export const zFileName = z.string().max(80).regex(/^(file|docs)\.[a-z0-9_]+$/);
+const zFileName = z.string().max(80).regex(/^(file|docs)\.[a-z0-9_]+$/);
 
 // ── acts the executor receives inside `do.act` ─────────────────────────────────────────────────────────────
 
@@ -75,7 +75,7 @@ export const zProgressStep = z.strictObject({
 });
 
 /** M12 J3: the element an approved click goes to: role + label (static interface text) or the site-written key. */
-export const zApproveTarget = z
+const zApproveTarget = z
   .strictObject({ role: z.string().min(1).max(40), label: z.string().min(1).max(200).optional(), key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional() })
   .refine((t) => t.label !== undefined || t.key !== undefined, "label or key");
 export type ApproveTarget = z.infer<typeof zApproveTarget>;
@@ -194,7 +194,7 @@ export const zManualStep = z
 export type ManualStep = z.infer<typeof zManualStep>;
 
 /** EXTENSION: side panel controls. `skip` = skip the stuck step; `resume` = after pause or take over. */
-export const zControlAction = z.enum(["pause", "resume", "take_over", "skip", "stop"]);
+const zControlAction = z.enum(["pause", "resume", "take_over", "skip", "stop"]);
 export type ControlAction = z.infer<typeof zControlAction>;
 
 export const zClientFrame = z.discriminatedUnion("t", [
@@ -241,7 +241,7 @@ export type ClientFrame = z.infer<typeof zClientFrame>;
  * M10 I5: the gate kinds the extension may end by itself when the page shows the step finished. SUBMIT, PAYMENT and
  * every signing kind are never ended by code: the user's own press is the signal there (D-108, R4).
  */
-export const AUTO_CONTINUE_GATES: readonly string[] = ["LOGIN", "OTP", "CAPTCHA"];
+const AUTO_CONTINUE_GATES: readonly string[] = ["LOGIN", "OTP", "CAPTCHA"];
 export const mayAutoContinue = (kind: string | null | undefined): boolean => !!kind && AUTO_CONTINUE_GATES.includes(kind);
 /**
  * M12 J3 (D-cc2): gate kinds that become an approve gate ("Click Submit on <site>?" [Yes] [No, do this instead]; on

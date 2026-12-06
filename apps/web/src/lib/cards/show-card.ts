@@ -13,7 +13,7 @@ import type { AiPurpose, Template } from "@orchesh/shared";
 import { AI_CONTEXT, CATALOG, catalogEntry } from "@/components/templates/catalog";
 import { parseTemplate, textFallback, type TemplateCardValue } from "@/components/templates/parse";
 
-export type CardContext = keyof typeof AI_CONTEXT;
+type CardContext = keyof typeof AI_CONTEXT;
 
 const strip = (s: Record<string, unknown>) => {
   const { $schema: _drop, ...rest } = s;
@@ -26,7 +26,7 @@ const tools = new Map<CardContext, CodeTool>();
  * Tool definition for one context. The API needs a plain object at the top (no top-level anyOf), so the union
  * is `{t: enum, v: integer, data: anyOf[one schema per template]}`; the zod check below keeps t and data paired.
  */
-export function showCardTool(context: CardContext): CodeTool {
+function showCardTool(context: CardContext): CodeTool {
   const hit = tools.get(context);
   if (hit) return hit;
   const ts = AI_CONTEXT[context];
@@ -56,7 +56,7 @@ export function showCardTool(context: CardContext): CodeTool {
 }
 
 /** zod check of a `show_card` input: registry schema (from: "ai") + allowed in this context. */
-export function zShowCard(context: CardContext) {
+function zShowCard(context: CardContext) {
   const allowed: readonly Template[] = AI_CONTEXT[context];
   return z.unknown().transform((input, ctx): TemplateCardValue => {
     const r = parseTemplate(input, { from: "ai" });
@@ -72,7 +72,7 @@ export function zShowCard(context: CardContext) {
   });
 }
 
-export type ShowCardResult = { card: TemplateCardValue; fallback: boolean; turns: number };
+type ShowCardResult = { card: TemplateCardValue; fallback: boolean; turns: number };
 
 /**
  * One AI answer as a card. Invalid twice → the `text` fallback (logged as `template_fallback`, T8).

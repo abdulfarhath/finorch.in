@@ -9,12 +9,12 @@ const GRANT_KEY = "captureGrant";
  * `on` = the run tab can be captured; `no_grant` = the user has not invoked the extension on the run tab since it
  * came to its current site; `no_tab` = no allowed portal tab. `missed` = moments of this run with no screenshot.
  */
-export const zEvidenceView = z.strictObject({
+const zEvidenceView = z.strictObject({
   runId: z.string(),
   state: z.enum(["on", "no_grant", "no_tab"]),
   missed: z.int().min(0),
 });
-export type EvidenceView = z.infer<typeof zEvidenceView>;
+type EvidenceView = z.infer<typeof zEvidenceView>;
 
 /** Tabs the user invoked the extension on (toolbar icon or its shortcut) and the origin each was on: Chrome's `activeTab` grants. */
 const zGrants = z.record(z.string(), z.string().max(300));

@@ -21,7 +21,7 @@ void (zTraceRole.options satisfies readonly Role[]);
  */
 export const bindHash = (salt: string, v: string) => textHash(salt + v.toLowerCase().replace(/\s+/g, " ").trim());
 
-export const zRecorderRequest = z.discriminatedUnion("type", [
+const zRecorderRequest = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("record_start"),
     salt: zSalt,
@@ -34,10 +34,10 @@ export const zRecorderRequest = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("record_stop") }),
 ]);
-export type RecorderReply = { ok: true } | { ok: true; events: TraceEvent[] } | { ok: false; error: "bad_request" };
+type RecorderReply = { ok: true } | { ok: true; events: TraceEvent[] } | { ok: false; error: "bad_request" };
 
 /** Content script -> worker: events of this page, sent every FLUSH_AT events, 0.5 s after the last event and on pagehide. */
-export type RecordEventsMessage = { type: "record_events"; events: TraceEvent[] };
+type RecordEventsMessage = { type: "record_events"; events: TraceEvent[] };
 const FLUSH_AT = 50;
 const FLUSH_IDLE_MS = 500;
 
@@ -200,7 +200,7 @@ function onFocusOut(e: FocusEvent): void {
 const onPageHide = () => flush();
 
 /** Starts recording on this page (replaces any recording in progress). Records the page as NAVIGATE. */
-export function startRecording(salt: string, binds: Binds, staticSet: readonly string[], page_sig?: string, once = false): void {
+function startRecording(salt: string, binds: Binds, staticSet: readonly string[], page_sig?: string, once = false): void {
   if (rec) post(stopRecording()); // a second record_start (SPA load event): keep what was recorded so far
   const byHash = new Map<string, string[]>();
   for (const b of binds) byHash.set(b.hash, [...(byHash.get(b.hash) ?? []), b.bind]);
@@ -224,7 +224,7 @@ function teardown(): TraceEvent[] {
 }
 
 /** Stops recording and returns the events not yet flushed to the worker, in order. */
-export function stopRecording(): TraceEvent[] {
+function stopRecording(): TraceEvent[] {
   if (!rec) return [];
   if (!rec.once) capture([]); // last page (e.g. the result page) if the route changed after the last event
   return teardown();

@@ -20,7 +20,7 @@ import type { BrainEventKind } from "./context";
 import { brainEventFlow, eventAfterPause, type EventSteps } from "./event-flow";
 import { loadBrainFacts } from "./load";
 
-export { brainEventFlow, eventAfterPause, type EventFacts, type EventSteps } from "./event-flow";
+export { brainEventFlow, eventAfterPause, type EventSteps } from "./event-flow";
 
 /** The real steps: each DB part is its own RLS tx as the run's user, so no tx waits on the model's answer. */
 function realSteps(userId: string, runId: string): EventSteps {

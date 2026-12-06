@@ -13,7 +13,7 @@ export const FILE_EXT: Record<FileMime, string> = { "application/pdf": "pdf", "i
 export class UploadError extends Error {}
 
 /** The type by magic bytes, or null when it is not on the allow-list. */
-export function sniffMime(b: Buffer): FileMime | null {
+function sniffMime(b: Buffer): FileMime | null {
   if (b.subarray(0, 5).toString("latin1") === "%PDF-") return "application/pdf";
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
   if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";

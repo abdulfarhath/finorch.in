@@ -4,7 +4,7 @@
  */
 
 /** Pages drawn without the right panel (".app.two" in the design: settings, states). */
-export const NO_PANEL = ["/settings", "/states"] as const;
+const NO_PANEL = ["/settings", "/states"] as const;
 
 /** 1240000 -> { value: "1.24", unit: "m" }. */
 export function tokens(n: number): { value: string; unit: "" | "k" | "m" } {

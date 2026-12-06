@@ -95,7 +95,7 @@ export function clickWays(c: { retry: boolean; otherTarget: boolean; space: bool
 }
 
 /** What `mayRetry` needs to know of the clicked control. `name` is its aria-label / title / text (in the page only). */
-export interface RetryInfo {
+interface RetryInfo {
   tag: string;
   /** `type` of a button / input, else null. */
   type: string | null;

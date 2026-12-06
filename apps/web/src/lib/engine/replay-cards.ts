@@ -153,7 +153,7 @@ async function paletteOf(tx: Tx, agentId: string | null | undefined): Promise<Pa
 }
 
 /** Tokens of one run: every ai_usage row of the run (input + output + cache read + cache write, R11). */
-export async function runTokens(tx: Tx, runId: string): Promise<number> {
+async function runTokens(tx: Tx, runId: string): Promise<number> {
   const [u] = await tx.select({
     n: sql<number>`coalesce(sum(${aiUsage.inputT} + ${aiUsage.outputT} + ${aiUsage.cacheReadT} + ${aiUsage.cacheWriteT}), 0)::int`,
   }).from(aiUsage).where(eq(aiUsage.runId, runId));

@@ -15,7 +15,7 @@ export type StatusWord = { icon: LucideIcon; word: string; tone: Tone };
 export const fmtDate = (d: Date | null) => (d ? d.toISOString().slice(0, 16).replace("T", " ") : "—");
 
 /** The sub-agent's live (approved) skill row, if any. */
-export async function liveSkillRow(tx: Tx, subagentId: string): Promise<SkillRow | null> {
+async function liveSkillRow(tx: Tx, subagentId: string): Promise<SkillRow | null> {
   const [s] = await tx.select().from(skills).where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved")));
   return s ?? null;
 }

@@ -9,7 +9,7 @@
 import { zEmail, zMobile, zPan, zPin } from "@orchesh/shared";
 import { LOGIN, SIM, STATES, button, captchaHtml, esc, fieldsHtml, form, layout, notice, validate, type Field } from "./pages.ts";
 
-export type LiteOut = { html: string; status?: number } | { go: string };
+type LiteOut = { html: string; status?: number } | { go: string };
 
 interface Lite {
   user: boolean;

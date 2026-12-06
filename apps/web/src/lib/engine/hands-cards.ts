@@ -8,7 +8,7 @@ import { handoffWords, siteName } from "../../components/templates/handoff"; // 
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** The words on the button the user approves: its label, or "the submit button" for a control known by its key only. */
-export const controlWords = (t: { label?: string }) => clip((t.label ?? "").replace(/\s+/g, " ").trim(), 40) || "the submit button";
+const controlWords = (t: { label?: string }) => clip((t.label ?? "").replace(/\s+/g, " ").trim(), 40) || "the submit button";
 
 /** J3: "Click Submit on <site>?" [Yes] [No, do this instead]. Yes / No are `approve_click` / `reject_click`. */
 export function approveCard(runId: string, gateId: string, target: { label?: string }, site: string | null | undefined): TemplateCardValue {

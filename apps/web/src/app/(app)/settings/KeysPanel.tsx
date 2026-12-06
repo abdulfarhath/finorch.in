@@ -6,7 +6,7 @@ import { fieldErrors } from "@/components/ui/field";
 import { zApiKeyForm } from "@/lib/settings";
 import { addApiKey, removeApiKey, testApiKeyById, type KeyResult } from "./keys-actions";
 
-export type KeyRow = { id: string; label: string; last4: string; status: string };
+type KeyRow = { id: string; label: string; last4: string; status: string };
 
 const STATUS_CLASS: Record<string, string> = { active: "readout live", spare: "readout", invalid: "readout err" };
 

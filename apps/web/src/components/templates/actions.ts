@@ -29,7 +29,7 @@ export const zChatAction = z.discriminatedUnion("type", [
  */
 const runId = { runId: Id };
 
-export const zTemplateOwnAction = [
+const zTemplateOwnAction = [
   // taskText: the order that names the soldier (its values are taken from it first, lib/order-values.ts).
   // loop 9.4: no agent choice in the chat; `open_officer`, `pick_another` and `agent_create` are gone.
   z.strictObject({ type: z.literal("run_start"), subagentId: Id, contextLabel: z.string().max(80).optional(), taskText: z.string().max(200).optional() }),

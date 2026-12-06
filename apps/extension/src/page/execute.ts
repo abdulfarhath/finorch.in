@@ -44,10 +44,10 @@ export const zExecFailure = z.enum([
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 /** `way`: how a CLICK took effect (F2, for logs only; the worker does not forward it). */
-export type ExecReply = { ok: true; way?: ClickWay | "late" } | { ok: false; failure: ExecFailure };
+type ExecReply = { ok: true; way?: ClickWay | "late" } | { ok: false; failure: ExecFailure };
 
 /** Worker -> content script. `file.b64` because runtime messages are JSON (no ArrayBuffer). */
-export const zExecRequest = z.strictObject({
+const zExecRequest = z.strictObject({
   type: z.literal("do"),
   act: zRunAct,
   /** Snapshot epoch the server acted on. */
@@ -562,8 +562,8 @@ function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
 // ── M12: approved click (J3), secret fill (J4), abort (J6). Worker messages only (sender check below). ──────────
 
 /** J3 / J4 worker -> content script: the element is the fresh LOCAL look's id at `epoch` (the worker matched it). */
-export const zApprovedClick = z.strictObject({ type: z.literal("approved_click"), target_id: z.int().min(0), epoch: z.int().min(0) });
-export const zSecretFill = z.strictObject({
+const zApprovedClick = z.strictObject({ type: z.literal("approved_click"), target_id: z.int().min(0), epoch: z.int().min(0) });
+const zSecretFill = z.strictObject({
   type: z.literal("secret"),
   host: z.string().min(1).max(253),
   target_id: z.int().min(0),

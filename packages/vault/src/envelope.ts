@@ -5,7 +5,7 @@ import { gcmOpen, gcmSeal, type KeyProvider } from "./keys.ts";
  * plus the provider key id in `data_key_id`. `aad` binds the ciphertext to its row (e.g. the vault token),
  * so a ciphertext copied to another row fails to decrypt.
  */
-export interface Sealed { ciphertext: string; dataKeyId: string }
+interface Sealed { ciphertext: string; dataKeyId: string }
 
 const b64 = (b: Buffer) => b.toString("base64url");
 

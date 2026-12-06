@@ -8,7 +8,7 @@ import type { TaskStateStatus } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
 import { chatTaskState } from "./schema.ts";
 
-export type TaskStateInput = {
+type TaskStateInput = {
   userId: string; chatId: string; runId?: string | null; goal: string; site?: string | null; status: TaskStateStatus;
 };
 

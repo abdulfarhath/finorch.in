@@ -10,18 +10,18 @@ import type { RunPageAction } from "./actions";
 import { handoffWords, siteName, workingLine } from "../../../../components/templates/handoff";
 
 /** The rail dot's level (components/shell/shell-rules.ts ExtLevel), or null when the shell gave none. */
-export type LiveExt = "none" | "ok" | "connecting" | "broken" | null;
+type LiveExt = "none" | "ok" | "connecting" | "broken" | null;
 export type Tone = "live" | "wait" | "err" | "muted";
-export type CardDo = { kind: "action"; action: RunPageAction } | { kind: "tab" } | { kind: "link"; href: string };
+type CardDo = { kind: "action"; action: RunPageAction } | { kind: "tab" } | { kind: "link"; href: string };
 export interface CardButton { words: string; do: CardDo; disabled?: boolean }
-export interface CardField { label: string; state: FieldState; word: string }
+interface CardField { label: string; state: FieldState; word: string }
 export interface DetailStep {
   text: string; state: StepState; word: string;
   /** M13.3: evidence id of the step's masked thumbnail (GET /api/evidence/:id); null = none. */
   thumb: string | null;
 }
 
-export interface RunCard {
+interface RunCard {
   head: { name: string; fullName: string; status: string; tone: Tone };
   title: string;
   /** Plain lines under the title, in order. */

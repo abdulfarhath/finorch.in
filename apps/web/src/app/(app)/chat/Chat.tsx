@@ -31,7 +31,7 @@ import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./ac
 import { groupBySide, latestTurnsOnly, newestActionable, quietCards, quietLine } from "./groups";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
-export type ChatWaiting = { runId: string; runName: string; count: number; label: string } | null;
+type ChatWaiting = { runId: string; runName: string; count: number; label: string } | null;
 
 /** Cards that need the user now: scrolled into view and focused when they arrive. */
 const ATTENTION = new Set(["missing_data", "your_turn"]);

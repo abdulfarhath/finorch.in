@@ -22,7 +22,7 @@ import { ASKED_HASH, sessionFileNames, sessionValueNames } from "../sessions";
 import { guideWithRules } from "../memory/memory";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
-export const TRAINING_TOKEN_CAP = 120_000;
+const TRAINING_TOKEN_CAP = 120_000;
 
 /** Hosts with a confirmed `allow` rule (the only sites OPEN may go to; F-15). */
 export async function allowedHosts(tx: Tx): Promise<string[]> {

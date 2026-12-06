@@ -8,9 +8,9 @@ import { and, desc, eq, evidence, inArray, runs, sessionFiles, skills, workSessi
 export const FILE_FILTERS = ["all", "uploads", "receipts", "evidence"] as const;
 export type FileFilter = (typeof FILE_FILTERS)[number];
 
-export type FileKind = "upload" | "receipt" | "download" | "screenshot";
+type FileKind = "upload" | "receipt" | "download" | "screenshot";
 /** upload = session_files (opened through GET /api/sessions/:id/files/:fileId); evidence = /api/files/evidence/:id. */
-export type FileSource = "upload" | "evidence";
+type FileSource = "upload" | "evidence";
 
 export type FileRow = {
   id: string;
@@ -26,7 +26,7 @@ export type FileRow = {
 };
 
 // shortcut: newest 200 of each source, merged in JS, no paging — upgrade: one union query with keyset paging
-export const FILES_LIMIT = 200;
+const FILES_LIMIT = 200;
 
 /**
  * `subagentId` (History page, loop 9.9): only evidence of that subagent's runs. Uploads belong to a piece of work,

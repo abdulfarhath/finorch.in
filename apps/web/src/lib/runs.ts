@@ -10,7 +10,7 @@ import { withRequestUser } from "./session";
 const S = zRunStatus.enum;
 
 export const zRunControl = z.enum(["pause", "resume", "stop"]);
-export type RunControl = z.infer<typeof zRunControl>;
+type RunControl = z.infer<typeof zRunControl>;
 
 /**
  * Applies a control action and audits it. Resume returns to waiting_human when a gate is still open

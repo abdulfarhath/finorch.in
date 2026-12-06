@@ -3,7 +3,7 @@ import type { Fieldmap, Gates, Recipe, RecipeStep } from "@orchesh/shared";
 import { Status } from "@/app/(app)/settings/Status";
 
 /** The three files of a skill version (A-37). Structure only: no values. */
-export interface SkillFilesView {
+interface SkillFilesView {
   recipe: Recipe;
   fieldmap: Fieldmap;
   gates: Gates;

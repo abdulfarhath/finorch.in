@@ -8,7 +8,7 @@ import { ENUMS, type Template } from "./shared-shim";
  */
 
 /** Who may produce a template (TEMPLATES.md §4). `code` = server code only, never the AI. */
-export type Producer = "ai" | "code";
+type Producer = "ai" | "code";
 
 export type CatalogEntry<D = unknown> = {
   /** Plan schema: what a producer may send (the AI tool input uses this). */

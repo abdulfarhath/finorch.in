@@ -15,7 +15,7 @@ import { runName } from "../list-format";
 import { appendCard } from "../orchestrator-chat";
 import { controlRun } from "../runs";
 
-export const SIDE_TASK = "side task";
+const SIDE_TASK = "side task";
 
 /** The chat's parked run while it can still go on (not ended), or null. */
 export async function parkedRunOf(tx: Tx, chatId: string): Promise<{ id: string; goal: string | null; status: RunStatus } | null> {
@@ -40,7 +40,7 @@ export async function parkRun(tx: Tx, who: { userId: string; actor: string }, ch
 }
 
 /** "Back to “GST registration”?" (the run's own goal words, cut short by runName; checked again: PII / secret -> "your task"). */
-export const backToWords = (goal: string | null) =>
+const backToWords = (goal: string | null) =>
   !goal || scanPii([goal]).length || hintHasSecret(goal) ? "Back to your task?" : `Back to ${runName({ goal })}?`;
 
 /**

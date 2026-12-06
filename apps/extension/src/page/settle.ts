@@ -17,7 +17,7 @@ interface NodeLike {
   parentElement?: { closest(selector: string): unknown } | null;
 }
 /** The two fields of a MutationRecord this file reads. Structural, so a test needs no DOM. */
-export interface RecordLike {
+interface RecordLike {
   type: string;
   target: NodeLike;
 }

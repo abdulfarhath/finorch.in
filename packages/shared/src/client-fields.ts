@@ -9,8 +9,8 @@
 // shortcut: 3 promoter / partner slots in the profile and the recipe; the portal takes up to 10 — upgrade: more slots, or a repeat construct in the recipe schema
 export const PROMOTER_SLOTS = 3;
 
-export type FieldCheck = "pan" | "aadhaar" | "mobile" | "email" | "pin" | "date" | "din" | "hsn";
-export interface ClientFieldSpec {
+type FieldCheck = "pan" | "aadhaar" | "mobile" | "email" | "pin" | "date" | "din" | "hsn";
+interface ClientFieldSpec {
   label: string;
   group: "registration" | "promoter1" | "promoter2" | "promoter3" | "signatory";
   /** true = personal data (the leak scanner looks for it). Every session value is encrypted in pii_vault either way. */
@@ -72,13 +72,13 @@ const REGISTRATION = {
 
 type Slot = 1 | 2 | 3;
 export type PersonKey = keyof typeof PERSON;
-export type SignatoryKey = keyof typeof SIGNATORY;
+type SignatoryKey = keyof typeof SIGNATORY;
 export type ExtraFieldKey = keyof typeof REGISTRATION | `promoter${Slot}.${PersonKey}` | `signatory.${SignatoryKey}`;
 
 const SLOTS = Array.from({ length: PROMOTER_SLOTS }, (_, i) => (i + 1) as Slot);
 
 /** Every extra profile key with its spec, in profile-page order. */
-export const EXTRA_FIELDS = Object.fromEntries([
+const EXTRA_FIELDS = Object.fromEntries([
   ...Object.entries(REGISTRATION).map(([k, s]) => [k, { ...s, group: "registration" }]),
   ...SLOTS.flatMap((n) => Object.entries(PERSON).map(([k, s]) => [`promoter${n}.${k}`, { ...s, label: `Promoter ${n} ${s.label}`, group: `promoter${n}` }])),
   ...Object.entries(SIGNATORY).map(([k, s]) => [`signatory.${k}`, { ...s, label: `Signatory ${s.label}`, group: "signatory" }]),

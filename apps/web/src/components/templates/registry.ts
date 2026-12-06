@@ -10,7 +10,7 @@ import type { RendererProps } from "./ui";
 /** Validates `data` with the stored schema and renders the card; null when invalid. */
 type Render = (data: unknown, onAction: OnTemplateAction) => ReactElement | null;
 
-export type TemplateEntry = CatalogEntry & { v: number; Renderer: ComponentType<never>; render: Render };
+type TemplateEntry = CatalogEntry & { v: number; Renderer: ComponentType<never>; render: Render };
 
 function bind<D>(v: number, entry: CatalogEntry<D>, Renderer: ComponentType<RendererProps<D>>): TemplateEntry {
   return {

@@ -6,7 +6,7 @@ import { zAgentPalette, zDispatchInput, zProgressStep, zRunMode } from "@orchesh
 
 export const RUN_KEY = "run";
 
-export const zRunView = z.strictObject({
+const zRunView = z.strictObject({
   runId: z.string(),
   /** From `start` (app message or WebSocket). Absent: a v2.1 `{t:"run"}` start, mode learned from the sheet route. */
   mode: zRunMode.optional(),

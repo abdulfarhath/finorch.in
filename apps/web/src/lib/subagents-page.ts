@@ -26,7 +26,7 @@ export type SubagentRow = {
   avatar: AvatarState;
 };
 
-export function subagentState(s: { live: number | null; draftSkillId: string | null; lastFailed: boolean }): SubagentState {
+function subagentState(s: { live: number | null; draftSkillId: string | null; lastFailed: boolean }): SubagentState {
   if (s.draftSkillId) return "save";
   if (!s.live) return "none";
   return s.lastFailed ? "failed" : "ready";

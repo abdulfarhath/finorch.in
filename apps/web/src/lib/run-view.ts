@@ -45,17 +45,17 @@ const zEngineKeys = z.object({
   /** Step the loop works on now (written by the loop today). */
   current: z.string().optional().catch(undefined),
 });
-export type EngineLoopKeys = z.infer<typeof zEngineKeys>;
+type EngineLoopKeys = z.infer<typeof zEngineKeys>;
 /** Compile-time check: every key read here is a `RunLoopState` key of the same type (one type for engine and page). */
 type _SameKeys = Pick<RunLoopState, Exclude<keyof EngineLoopKeys, "current">> extends Omit<EngineLoopKeys, "current"> ? true : never;
 const _sameKeys: _SameKeys = true;
 void _sameKeys;
 
-export type RunScreen = "progress" | "your_turn" | "field_review" | "result";
-export type StepMethodWord = "ai" | "you" | "gate" | "replay" | "rule" | "repair";
+type RunScreen = "progress" | "your_turn" | "field_review" | "result";
+type StepMethodWord = "ai" | "you" | "gate" | "replay" | "rule" | "repair";
 export type StepState = "saved" | "done" | "working" | "failed" | "unfinished" | "your_turn" | "next";
 
-export interface RunViewStep {
+interface RunViewStep {
   stepId: string;
   /** Plain step name: explorer intent (training), recipe intent (replay), else the step id. */
   intent: string;

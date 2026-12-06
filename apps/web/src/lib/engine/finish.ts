@@ -28,7 +28,7 @@ const freeSlug = (name: string, taken: string[]) => {
 /** Soldier name from the order when the tidy call gave none: the first words, no values beyond what the user typed. */
 const nameOf = (goal: string) => goal.replace(/\s+/g, " ").trim().split(" ").slice(0, 4).join(" ").slice(0, 40) || "New subagent";
 
-export interface DraftInput {
+interface DraftInput {
   userId: string;
   runId: string;
   sessionId: string;

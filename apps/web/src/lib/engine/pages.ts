@@ -10,7 +10,7 @@ import type { Snapshot } from "@orchesh/snapshot";
 import { dbFor } from "../db";
 
 /** docs/03 V2: "seen identically on pages of ≥ 2 different clients" (v3: work sessions). */
-export const STATIC_MIN_SESSIONS = 2;
+const STATIC_MIN_SESSIONS = 2;
 const SET_MAX = 20_000; // CONTRACT.md: staticSet ≤ 20000
 const CANDIDATES_MAX = 20_000;
 

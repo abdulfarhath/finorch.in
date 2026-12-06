@@ -7,7 +7,7 @@ import { avatarStateOfRun, type RunRow } from "@/lib/runs-list";
 const TONE = { working: "readout live", waiting: "readout wait", blocked: "readout err", done: "readout live", idle: "readout" } as const;
 
 /** "your turn, otp" · "training, step 7" · "failed, step 4" (plan/UI.md §5: state, comma, reason). */
-export function runStateWord(r: RunRow): string {
+function runStateWord(r: RunRow): string {
   const next = r.stepsDone + 1;
   switch (r.status) {
     case "queued":
@@ -23,7 +23,7 @@ export function runStateWord(r: RunRow): string {
 }
 
 /** "GST / Registration" · "Order a pant (new)" for a training run with no soldier yet. */
-export function subagentTitle(r: RunRow): string {
+function subagentTitle(r: RunRow): string {
   if (r.subagent) return r.agent ? `${r.agent} / ${r.subagent}` : r.subagent;
   return T.newSubagent(r.goal?.trim() || T.untitledTraining);
 }

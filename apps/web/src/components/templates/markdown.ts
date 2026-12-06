@@ -7,15 +7,15 @@
  * broken one stays plain text lines.
  */
 export type Inline = { t: "text" | "b" | "code"; v: string };
-export type Block =
+type Block =
   | { t: "p"; lines: Inline[][] }
   | { t: "h"; line: Inline[] }
   | { t: "ul"; items: Inline[][] }
   | { t: "ol"; start: number; items: Inline[][] }
   | { t: "table"; head: Inline[][]; rows: Inline[][][] };
 
-export const TABLE_ROWS = 8;
-export const TABLE_COLS = 4;
+const TABLE_ROWS = 8;
+const TABLE_COLS = 4;
 const TABLE_RULE = /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/;
 /** "| a | b |" → ["a", "b"] (outer pipes optional; "\|" is a pipe inside a cell). */
 const cellsOf = (line: string) =>

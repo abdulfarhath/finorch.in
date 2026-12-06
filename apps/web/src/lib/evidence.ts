@@ -58,7 +58,7 @@ export const listEvidence = (tx: Tx, runId: string) =>
 
 /** Why an evidence moment has no screenshot (mirrors zEvidenceMissing in apps/extension/src/messages.ts). */
 export const zMissingReason = z.enum(["no_grant", "not_visible", "mask_failed", "capture_failed", "upload_failed"]);
-export type MissingReason = z.infer<typeof zMissingReason>;
+type MissingReason = z.infer<typeof zMissingReason>;
 export const MISSING_ACTION = "run.evidence.missing";
 
 /** Plain-language reason for the evidence page. */

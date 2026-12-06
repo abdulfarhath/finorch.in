@@ -16,7 +16,7 @@ export type IsValue = (words: string) => boolean;
 export type BrainTurn = { role: "user" | "assistant"; text: string };
 
 /** What a waiting run waits for: names and labels only. */
-export type BrainWait =
+type BrainWait =
   | { kind: "gate"; gate: string }
   | { kind: "value"; items: { name: string; label: string }[] }
   | { kind: "stuck"; intent: string }
@@ -72,12 +72,12 @@ export const HIDDEN_SECRET = "(hidden: it looked like a password or a code)";
 export const HIDDEN_VALUE = "(hidden: it held a saved value)";
 
 /** PII kind (scan.ts) -> the session value name a typed value is kept as (I4). */
-export const PII_NAME: Readonly<Record<string, string>> = {
+const PII_NAME: Readonly<Record<string, string>> = {
   pan: "session.pan", gstin: "session.gstin", aadhaar: "session.aadhaar", mobile: "session.mobile",
   email: "session.email", ifsc: "session.ifsc", account: "session.bank_account",
 };
 /** Plain label of a PII kind, for the user's own (masked) message and the reply. */
-export const PII_LABEL: Readonly<Record<string, string>> = {
+const PII_LABEL: Readonly<Record<string, string>> = {
   pan: "PAN", gstin: "GSTIN", aadhaar: "Aadhaar", mobile: "mobile number", email: "email", ifsc: "IFSC", account: "bank account number",
 };
 
@@ -124,7 +124,7 @@ export function claimsValue(before: string, kind: string): boolean {
   return new RegExp(`\\b${CLAIM_LEAD}\\s+(?:${words})\\b[^.!?;,\\n]{0,20}$`, "i").test(tail);
 }
 
-export type TypedValue = { name: string; value: string; label: string };
+type TypedValue = { name: string; value: string; label: string };
 
 /**
  * I4: values typed in plain chat ("my PAN is ABCDE1234F"). `found` = the values to keep (name + value, for the vault
@@ -266,7 +266,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").re
  * A value check that lets words of the chat's own order through (the hands see the order anyway, like hintHasValue's
  * `order`): "chinnu" in "msg hi to chinnu" is the task, not a leaked value.
  */
-export function exceptOrder(isValue: IsValue | undefined, order: string | null | undefined): IsValue | undefined {
+function exceptOrder(isValue: IsValue | undefined, order: string | null | undefined): IsValue | undefined {
   if (!isValue || !order) return isValue;
   const inOrder = ` ${norm(order)} `;
   return (w) => {
@@ -286,7 +286,7 @@ const pageItem = (s: string, isValue: IsValue | undefined, max: number) => `"${b
  * in hand, the last error, the stuck step), in one capped block the prompt marks as untrusted data, never
  * instructions. "(none)" when there is nothing.
  */
-export function pageData(f: BrainFacts, isValue?: IsValue): string {
+function pageData(f: BrainFacts, isValue?: IsValue): string {
   const r = f.run;
   if (!r) return "(none)";
   const lines: string[] = [];

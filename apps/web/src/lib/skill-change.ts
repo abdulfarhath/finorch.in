@@ -9,10 +9,10 @@ import { type SkillContent, canonicalJson } from "@orchesh/db";
 import { zActOp, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
 import { knownBind } from "./teach-check";
 
-export const FILE_KEYS = ["recipe", "fieldmap", "gates"] as const;
-export type FileKey = (typeof FILE_KEYS)[number];
-export type RawFiles = Record<FileKey, string>;
-export type FileErrors = Partial<Record<FileKey, string>>;
+const FILE_KEYS = ["recipe", "fieldmap", "gates"] as const;
+type FileKey = (typeof FILE_KEYS)[number];
+type RawFiles = Record<FileKey, string>;
+type FileErrors = Partial<Record<FileKey, string>>;
 
 const SCHEMA = { recipe: zRecipe, fieldmap: zFieldmap, gates: zGates } as const;
 
@@ -72,7 +72,7 @@ export function parseCandidate(raw: RawFiles): { content: SkillContent } | { err
   return { content: out as SkillContent };
 }
 
-export const newDomains = (before: SkillContent, after: SkillContent) =>
+const newDomains = (before: SkillContent, after: SkillContent) =>
   after.recipe.domains.filter((d) => !before.recipe.domains.includes(d));
 
 /**

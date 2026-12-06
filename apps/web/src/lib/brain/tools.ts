@@ -12,20 +12,20 @@ import type { TemplateCardValue } from "../../components/templates/parse";
 import { hintHasSecret } from "../engine/hints";
 import { asksForSecret } from "./context";
 
-export const BRAIN_TOOLS = ["start", "steer", "ask_value", "pause", "resume", "stop", "remember", "ask_choice", "none"] as const;
-export type BrainToolName = (typeof BRAIN_TOOLS)[number];
-export const REPLY_MAX = 600;
-export const TOOLS_MAX = 2;
+const BRAIN_TOOLS = ["start", "steer", "ask_value", "pause", "resume", "stop", "remember", "ask_choice", "none"] as const;
+type BrainToolName = (typeof BRAIN_TOOLS)[number];
+const REPLY_MAX = 600;
+const TOOLS_MAX = 2;
 /** M12 J8: ask_choice limits (an option is a button label: <= 40 chars, text card `buttons` max 4). */
-export const QUESTION_MAX = 200;
-export const OPTION_MAX = 40;
-export const OPTIONS_MIN = 2;
-export const OPTIONS_MAX = 4;
+const QUESTION_MAX = 200;
+const OPTION_MAX = 40;
+const OPTIONS_MIN = 2;
+const OPTIONS_MAX = 4;
 /** M12 J8: the plain sentence under the options (never a button). */
-export const OR_TYPE = "Or type your answer.";
+const OR_TYPE = "Or type your answer.";
 /** Owner 2026-12-06: a plan is sent as data (`steps`) and code draws it as a numbered list: no table tokens. */
-export const STEPS_MAX = 8;
-export const STEP_MAX = 60;
+const STEPS_MAX = 8;
+const STEP_MAX = 60;
 
 export const brainTool: CodeTool = {
   name: "brain_reply",
@@ -99,7 +99,7 @@ export type BrainButton = { label: string; action: TemplateAction };
  * under the reply (code-made, e.g. [stop] after a pause). `say`: a code line that REPLACES the model's reply, because
  * the run cannot do what the model promised now (owner 2026-12-06: "I search now" while the run waits for the user).
  */
-export type ToolOutcome = { ok: boolean; note?: string; buttons?: BrainButton[]; say?: string };
+type ToolOutcome = { ok: boolean; note?: string; buttons?: BrainButton[]; say?: string };
 export type ToolResult = { name: BrainToolName } & ToolOutcome;
 
 /** The real actions, given by the chat server action (DB + run loop). Each returns what happened. */
@@ -122,7 +122,7 @@ export interface BrainHands {
  * reply's checked plan steps (for the run card), and is a run of this chat parked for a side task (`resume` then goes
  * back to it; no second park).
  */
-export type ToolState = { runOpen: boolean; plan?: string[]; parked?: boolean };
+type ToolState = { runOpen: boolean; plan?: string[]; parked?: boolean };
 
 /** A text from the model that may not reach the hands or the store: PII shape or secret-looking. */
 const unsafe = (s: string) => scanPii([s]).length > 0 || hintHasSecret(s);
@@ -158,7 +158,7 @@ const NOTES = {
  * dropped. null: fewer than `min` or more than `most` items, or any item with a PII / secret shape (the whole list
  * goes: a choice with a value in it is never shown).
  */
-export function cleanList(raw: readonly string[] | undefined, o: { min: number; most: number; max: number }): string[] | null {
+function cleanList(raw: readonly string[] | undefined, o: { min: number; most: number; max: number }): string[] | null {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const r of raw ?? []) {

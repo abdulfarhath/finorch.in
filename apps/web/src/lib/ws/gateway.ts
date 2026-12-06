@@ -49,7 +49,7 @@ export type TrainingInFrame = Exclude<ClientFrame, { t: "control" }>;
 export type OutFrame = DistributiveOmit<ServerFrame, "run_id" | "seq">;
 
 /** Registered by a run loop. `raw` = the parsed frame before zod stripped extra keys. */
-export interface RunHandler<F = InFrame> {
+interface RunHandler<F = InFrame> {
   /** A socket for the run opened (start or reconnect), after the gateway sent `start`. */
   onOpen(runId: string): void | Promise<void>;
   onFrame(runId: string, msg: F, raw: Record<string, unknown>): void | Promise<void>;

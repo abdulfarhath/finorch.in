@@ -120,7 +120,7 @@ async function clearValues(tx: Tx, sessionId: string, names: string[], what: str
   return names;
 }
 
-export interface SessionValueRow {
+interface SessionValueRow {
   name: string;
   label: string;
   source: SessionValueSource;

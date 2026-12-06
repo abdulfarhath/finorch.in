@@ -10,11 +10,11 @@ import { zStepMethod, type RunStatus } from "@orchesh/shared";
 import { sessionValueMeta, type SessionValueSource } from "./session-values";
 
 /** pass/fail = saved validity; missing = required and no value (fails); empty = optional, no value. */
-export type CheckState = "pass" | "fail" | "missing" | "empty";
-export type FillState = "ok" | "failed" | "human" | "not_reached";
-export type ValueSource = SessionValueSource;
+type CheckState = "pass" | "fail" | "missing" | "empty";
+type FillState = "ok" | "failed" | "human" | "not_reached";
+type ValueSource = SessionValueSource;
 
-export interface ReviewRow {
+interface ReviewRow {
   bind: string;
   label: string;
   /** true = the session holds a value for this name. */

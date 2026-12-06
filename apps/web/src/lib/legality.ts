@@ -19,7 +19,7 @@ import { auditAs } from "./audit";
 import { isGovHost } from "./gov";
 import { appendCard } from "./orchestrator-chat";
 
-export class LegalityError extends Error {
+class LegalityError extends Error {
   /** true = the site could not be reached right now (DNS, timeout, 429, 5xx); the user can check again later. */
   constructor(message: string, readonly transient = false) {
     super(message);
@@ -59,7 +59,7 @@ const TWO_LEVEL = new Set([
 ]);
 
 /** The registrable domain of a host: "mail.google.com" -> "google.com", "www.shop.co.in" -> "shop.co.in". */
-export function registrable(host: string): string {
+function registrable(host: string): string {
   const p = host.toLowerCase().replace(/\.$/, "").split(".");
   if (p.length <= 2) return p.join(".");
   return TWO_LEVEL.has(p.slice(-2).join(".")) ? p.slice(-3).join(".") : p.slice(-2).join(".");
@@ -151,7 +151,7 @@ function dropBlocks(s: string): string {
 }
 
 /** HTML → plain text lines: scripts, styles and tags removed, whitespace collapsed, no empty lines. */
-export function pageText(body: string, html: boolean): string {
+function pageText(body: string, html: boolean): string {
   let t = body;
   if (html) {
     t = upTo(t, "-->", /<!--[\s\S]*?-->/g, " ");
@@ -165,7 +165,7 @@ export function pageText(body: string, html: boolean): string {
   return t.replace(/[<>]/g, " ").split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
 }
 
-export type TermsFetch = { text: string; hash: string };
+type TermsFetch = { text: string; hash: string };
 
 type Page = { body: string; html: boolean; url: URL };
 
@@ -212,7 +212,7 @@ async function fetchPage(start: URL, domain: string, budget?: { left: number }):
 
 /** GET the terms page and return its text and sha256 (of the full text, before contact lines are removed). */
 // shortcut: only the one terms page is fetched, not robots.txt or an API policy (legality.md Inputs 2) — upgrade: also fetch https://<domain>/robots.txt and append it to {{terms}}
-export async function fetchTerms(termsUrl: string, domain: string): Promise<TermsFetch> {
+async function fetchTerms(termsUrl: string, domain: string): Promise<TermsFetch> {
   let url: URL;
   try {
     url = new URL(termsUrl);
@@ -238,7 +238,7 @@ const LEGAL = /\blegal\b/i;
 const NOT_TERMS = /privacy|cookie/i;
 
 /** Same-site https links on the page whose text or path looks like the terms, best first (at most MAX_CANDIDATES). */
-export function termsLinks(body: string, base: URL, domain: string): URL[] {
+function termsLinks(body: string, base: URL, domain: string): URL[] {
   const found = new Map<string, { url: URL; score: number }>();
   const start = /<a\b/gi;
   for (let m, n = 0; (m = start.exec(body)) && n < MAX_ANCHORS; n++) {
@@ -320,10 +320,10 @@ export async function discoverTermsUrl(host: string): Promise<string | null> {
  * Drops every line the ai-proxy PII scan would block (emails, phone numbers, long digit runs …), so a contact
  * block in the terms does not fail the whole call (A-20). The proxy still scans the request (fail closed).
  */
-export const stripContactLines = (text: string) => text.split("\n").filter((l) => scanPii([l]).length === 0).join("\n");
+const stripContactLines = (text: string) => text.split("\n").filter((l) => scanPii([l]).length === 0).join("\n");
 
 // shortcut: rules has no terms_url column, so terms_hash stores "<sha256 hex> <terms url>" — upgrade: add rules.terms_url in a migration and store the bare hash
-export const packTermsHash = (hash: string, url: string) => `${hash} ${url}`;
+const packTermsHash = (hash: string, url: string) => `${hash} ${url}`;
 export const unpackTermsHash = (v: string | null): { hash: string; url: string } | null => {
   const m = v ? /^([0-9a-f]{64}) (https:\/\/\S+)$/.exec(v) : null;
   return m ? { hash: m[1]!, url: m[2]! } : null;
@@ -370,7 +370,7 @@ const AI_ERROR: Record<AiError["code"], string> = {
   api_rejected: "The AI service rejected the request. No rule was proposed. Try again later or check the model in Settings.",
 };
 
-export type CheckSiteResult = { ok: true; ruleId: string; proposed: RuleVerdict } | { ok: false; error: string };
+type CheckSiteResult = { ok: true; ruleId: string; proposed: RuleVerdict } | { ok: false; error: string };
 
 /**
  * B7.7: fetch → strip → hash → legality prompt → unconfirmed rule (upsert per domain × action) → rule_confirm card.

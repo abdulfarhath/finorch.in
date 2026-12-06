@@ -78,7 +78,7 @@ export type OnMissionItem = {
   sessionTitle: string;
 };
 
-export type KeyLimit = { used: number; limit: number; pct: number };
+type KeyLimit = { used: number; limit: number; pct: number };
 
 export type ShellData = {
   user: { name: string; initials: string };
@@ -96,7 +96,7 @@ const isGate = (k: string | null): k is GateKind => !!k && (ENUMS.gateKind as re
 const whoOf = (slug: string, index: number): AvatarWho =>
   (AVATAR_WHO as readonly string[]).includes(slug) ? (slug as AvatarWho) : avatarWhoFor(index);
 
-export function initialsOf(name: string): string {
+function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")).toUpperCase() || "?";
 }
@@ -154,7 +154,7 @@ export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<You
 }
 
 /** Site rules the AI proposed and the user has not confirmed yet (R9 / F-15). */
-export async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
+async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
   const rows = await tx.select({ id: rules.id, domain: rules.domain, action: rules.action, verdict: rules.verdict })
     .from(rules)
     .where(and(isNull(rules.approvedAt), eq(rules.reviewNeeded, false)))
@@ -163,7 +163,7 @@ export async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
 }
 
 /** Live runs (queued, running) with steps done, last method and tokens. */
-export async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<OnMissionItem[]> {
+async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<OnMissionItem[]> {
   const who = whoMap(agentList);
   const rows = await tx.select({
     runId: runs.id, status: runs.status, tokens: runs.tokensTotal, goal: runs.goal, subagentName: subagents.name, agentId: subagents.agentId,
@@ -194,7 +194,7 @@ export async function loadTokensThisMonth(tx: Tx): Promise<number> {
 }
 
 /** Share of the monthly token limit (users.settings.monthlyTokenLimit) used this month. */
-export async function loadKeyLimit(tx: Tx, userId: string, used: number): Promise<KeyLimit> {
+async function loadKeyLimit(tx: Tx, userId: string, used: number): Promise<KeyLimit> {
   const [u] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, userId)).limit(1);
   const limit = u?.settings.monthlyTokenLimit || DEFAULT_LIMIT;
   return { used, limit, pct: Math.min(999, Math.round((used / limit) * 100)) };

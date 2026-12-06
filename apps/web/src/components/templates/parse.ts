@@ -5,12 +5,12 @@ import type { Template } from "./shared-shim";
 /** A checked card, stored and passed as `{t, v, data}`. */
 export type TemplateCardValue = { t: Template; v: number; data: unknown };
 
-export type ParseResult =
+type ParseResult =
   | { ok: true; card: TemplateCardValue }
   /** `error` is short and safe to send back to the producer for the one retry (T2). `card` is the text fallback. */
   | { ok: false; error: string; card: TemplateCardValue };
 
-export const FALLBACK_TEXT = "I could not show this answer as a card. Ask again, or open the run for details.";
+const FALLBACK_TEXT = "I could not show this answer as a card. Ask again, or open the run for details.";
 
 export const textFallback = (markdown = FALLBACK_TEXT): TemplateCardValue => ({ t: "text", v: 1, data: { markdown } });
 

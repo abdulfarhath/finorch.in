@@ -2,7 +2,7 @@
  * loop 8.4 (SPEC-2 §3.4 d): the suggestion cards of the Home empty state. Saved subagents first (the most
  * recent run first, never run last), then example orders, at most 4 in all. Names and ids only: no value.
  */
-export const MAX_SUGGESTIONS = 4;
+const MAX_SUGGESTIONS = 4;
 
 export interface SavedSubagent {
   subagentId: string;

@@ -7,7 +7,7 @@ import { putSessionFile, sessionFileKey, type Tx } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { saveMissingData, type MissingDataResult } from "./sessions";
 
-export type SessionsUser = { id: string };
+type SessionsUser = { id: string };
 
 /**
  * Upload route the order box "attach file" and the `missing_data` file inputs post to

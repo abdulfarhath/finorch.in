@@ -8,7 +8,7 @@ import Link from "next/link";
 import { STATE_TERMS as T } from "@orchesh/shared";
 import { Avatar, type AvatarWho } from "@/components/Avatar";
 
-export type StateAction = { label: string; href: string };
+type StateAction = { label: string; href: string };
 
 function ActionButton({ action, onClick, fallback }: { action?: StateAction; onClick?: () => void; fallback?: string }) {
   if (onClick) {
