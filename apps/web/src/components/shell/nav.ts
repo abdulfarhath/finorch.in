@@ -8,7 +8,6 @@ export const NAV = [
   { href: "/", label: T.nav.home, icon: "home" },
   { href: "/your-turn", label: T.nav.yourTurn, icon: "yourTurn" },
   { href: "/agents", label: T.nav.agents, icon: "agents" },
-  { href: "/library", label: T.nav.library, icon: "library" },
   // D-156 (owner, 6 Dec): the apps FINORCH links to
   { href: "/connectors", label: CONNECTOR_TERMS.nav, icon: "connectors" },
   { href: "/runs", label: T.nav.activity, icon: "runs" },

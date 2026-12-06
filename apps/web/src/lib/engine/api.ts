@@ -8,7 +8,7 @@ import {
   and, createRun, eq, isTerminal, newTrainingState, putSessionValue, rules, isNotNull, RunError, runs, skills,
   transition, updateTraining, type Tx,
 } from "@orchesh/db";
-import { zRunMode } from "@orchesh/shared";
+import { zRunMode, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { applyRunMode, modeForHosts } from "../gov";
 import { controlRun, runStatusChanged } from "../runs";
@@ -154,7 +154,7 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
     if (r.mode === "training") await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
     return { runId: run.id };
   }
-  if (!r.skillId) throw new TrainingRefusedError("This run has no subagent to retry.");
+  if (!r.skillId) throw new TrainingRefusedError(SKILL_MSG_TERMS.noRetry);
   const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId));
   const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, mode: "prepare", subagentId: sk!.subagentId });
   await applyRunMode(tx, { id: run.id, skillId: run.skillId });

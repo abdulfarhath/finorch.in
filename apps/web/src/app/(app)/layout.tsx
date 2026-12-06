@@ -1,4 +1,6 @@
 import { AppFrame } from "@/components/shell/AppFrame";
+import { getBuild } from "@/lib/build-info";
+import { BUILD_META } from "@/lib/build-view";
 import "@/components/shell/shell.css";
 // templates.css once here (chat cards, run page buttons): a second import in a route made dev reload loops (M7 G1).
 import "@/components/templates/templates.css";
@@ -13,5 +15,11 @@ import { requireUser } from "@/lib/session";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await requireUser();
   const shell = await loadShell();
-  return <AppFrame initial={shell} extensionId={extensionId()}>{children}</AppFrame>;
+  return (
+    <>
+      {/* CORE2-6 (D-rev15): the build this page is served with; BuildBadge compares /api/build against it. */}
+      <meta name={BUILD_META} content={getBuild().id} />
+      <AppFrame initial={shell} extensionId={extensionId()}>{children}</AppFrame>
+    </>
+  );
 }

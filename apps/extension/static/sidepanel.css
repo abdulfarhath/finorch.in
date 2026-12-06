@@ -35,3 +35,6 @@ h3 { font-size: var(--text-md); margin: var(--space-sm) 0 var(--space-2xs); colo
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
 .step { font-size: var(--text-md); margin: 0 0 var(--space-xs); overflow-wrap: anywhere; }
 .xp-foot .btns { justify-content: space-between; }
+/* CORE2-6 (D-live1): extension version + app build id, small and muted; the update warning in the accent colour. */
+.build-line { margin: 0; font-size: var(--text-xs); overflow-wrap: anywhere; }
+.build-line.is-warn { color: var(--color-accent); }

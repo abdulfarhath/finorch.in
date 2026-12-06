@@ -22,6 +22,14 @@ const nextConfig: NextConfig = {
   // U11: "1" only when the speech package is installed; the mic button also needs NEXT_PUBLIC_VOICE=1
   // (docs/product/VOICE.md). No app-wide Content-Security-Policy exists; if one is added, see VOICE.md.
   env: { NEXT_PUBLIC_VOICE_ENGINE: voiceEngineInstalled() ? "1" : "0" },
+  // U6 + U9 audit (D-166): the library and the /skills list are now the Agents chart. Old links land there.
+  // Exact paths only: the skill pages /skills/<id> stay. Not permanent, so browsers do not cache it for good.
+  async redirects() {
+    return [
+      { source: "/library", destination: "/agents", permanent: false },
+      { source: "/skills", destination: "/agents", permanent: false },
+    ];
+  },
 };
 
 export default nextConfig;

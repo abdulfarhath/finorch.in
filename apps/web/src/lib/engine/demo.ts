@@ -10,7 +10,7 @@
  */
 import { AiError, call } from "@orchesh/ai-proxy";
 import { eq, runs, sessionNames, withUser, type Tx } from "@orchesh/db";
-import { isSessionFileName, isSessionValueName, labelOfName, zAiPurpose, zRecipe, type Recipe, type RecipeStep, type Trace } from "@orchesh/shared";
+import { isSessionFileName, isSessionValueName, labelOfName, zAiPurpose, zRecipe, type Recipe, type RecipeStep, type Trace, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { appDb } from "../db";
 import { fieldmapVar, traceVar } from "../teach-check";
 import { appendRunCard, runErrorCard as errorCard } from "./replay-cards";
@@ -94,7 +94,7 @@ export async function stepsToDraft(
   const [run] = await tx.select({ sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
   if (!run) return;
   if (!d.steps.length) {
-    await appendRunCard(tx, userId, run.sessionId, errorCard(runId, "The recording had no steps, so there is no subagent to save.", "UNKNOWN", true));
+    await appendRunCard(tx, userId, run.sessionId, errorCard(runId, SKILL_MSG_TERMS.demoNoSteps, "UNKNOWN", true));
     return;
   }
   const { steps, asks } = await bindLeniently(tx, userId, run.sessionId, d.steps, d.keepBy);

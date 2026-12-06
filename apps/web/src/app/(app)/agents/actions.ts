@@ -1,13 +1,13 @@
 "use server";
 /**
- * M14.2: import a Chrome DevTools Recorder file from the Library page. The file is untrusted: size cap, JSON parse and
+ * M14.2: import a Chrome DevTools Recorder file (Agents page button since D-166; was the Library page). The file is untrusted: size cap, JSON parse and
  * zod (`recorderToSteps`) before anything is written; only `aria/` steps are kept and no typed text from the file
  * becomes a value (R2, R3). Then the demo path's end (stepsToDraft): a demo run in a new chat, the draft, and the
  * result card with the name field and [Save]. Login, OTP, pay and submit controls become your-turn steps (R4).
  */
 import { revalidatePath } from "next/cache";
 import { newOrderChat, RunError } from "@orchesh/db";
-import { PAGES_TERMS as T } from "@orchesh/shared";
+import { PAGES_TERMS as T, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
 import { startDemoRun, TrainingRefusedError } from "@/lib/engine/api";
 import { stepsToDraft } from "@/lib/engine/demo";
@@ -30,7 +30,7 @@ export async function importRecorder(text: unknown): Promise<{ ok?: true; error?
   if (!got.steps.length) return { error: T.importNoSteps };
   if (!got.domains.length) return { error: T.importNoSite };
   const { steps, notes } = checkSavedSteps(got.steps);
-  const goal = got.name ?? "Imported subagent";
+  const goal = got.name ?? SKILL_MSG_TERMS.imported;
 
   try {
     await withRequestUser(async (tx, user) => {
