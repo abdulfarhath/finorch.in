@@ -33,6 +33,7 @@ import { hintHasSecret, steerWords } from "@/lib/engine/hints";
 import { abortCurrentStep, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
+import { checkWaitPostcondition } from "@/lib/engine/wait-post";
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
 import { declinedWords } from "@/lib/engine/hands-cards";
@@ -274,6 +275,7 @@ function liveDeps(out: ControlOut): HandleDeps {
       }
     },
     brainOn: brainOn(),
+    waitPost: checkWaitPostcondition, // CORE2-2f: before the locked transaction
     classify: (chatId, text, view) => withRequestUser(async (tx, user) => {
       let loaded: LoadedFacts | null = null;
       const facts = async () => (loaded ??= await loadBrainFacts(tx, chatId));

@@ -952,6 +952,19 @@ export const CONTROL_TERMS = {
    * passed on, and nothing closes. The buttons under it: [done] and [stop] (`buttons`).
    */
   typeOnPage: "I did not keep that, in case it is a password or code. Type it in the site tab, then say done or press done.",
+  /**
+   * CORE2-2f (CORE2-4 wait postcondition): [done] or a typed done, but the page does not show the wait done yet. One short
+   * line by the wait kind; value-blind (never a value, a name or a code). Nothing closes; the user may press again.
+   * `gate` = the open gate's kind (SUBMIT, LOGIN, OTP, CAPTCHA, PAYMENT ...) or null.
+   */
+  waitNotDone: (gate: string | null, wait: string | null): string => {
+    if (gate === "SUBMIT" || wait === "approve" || wait === "review") return "I do not see it sent yet. Please send it in the tab, then say done.";
+    if (gate === "LOGIN" || wait === "login") return "I still see the login on the page. Please finish the login in the tab, then say done.";
+    if (gate === "OTP" || gate === "CAPTCHA" || wait === "code") return "I still see the code step on the page. Please finish it in the tab, then say done.";
+    if (gate === "PAYMENT") return "I do not see the payment finished yet. Please finish it in the tab, then say done.";
+    if (wait === "answer") return "I still need your answer. Please give it, then say done.";
+    return "I do not see that step done on the page yet. Please finish it in the tab, then say done.";
+  },
   /** D-rev19: a [Yes] / [No] of an older card (another question, another tab). */
   oldQuestion: "This question is old. Use the newest card.",
   /** D-rev19: the task changed while I read your message (checked again under the lock): nothing was done. */

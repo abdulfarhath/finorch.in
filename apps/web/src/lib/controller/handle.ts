@@ -171,6 +171,12 @@ export interface HandleDeps {
   /** check-wait.ts `checkWait` (default). CORE2-4 extends that function; a test may pass its own. */
   checkWait?: CheckWait;
   /**
+   * CORE2-2f: the CORE2-4 wait postcondition (engine/wait-post.ts checkWaitPostcondition). Called BEFORE the locked
+   * transaction (it looks at the page; the engine writes meanwhile). pass / unknown = today's path; fail = one reply,
+   * the wait stays open. Absent = unknown.
+   */
+  waitPost?: (runId: string) => Promise<{ state: "pass" | "fail" | "unknown"; reason?: string }>;
+  /**
    * The brain (phase 2: brainChat with brain-context.ts intentTool(allowed)). It stores the user's message (I4: typed
    * values saved and masked) and returns its pick: an intent from `allowed` and its words. null: no answer.
    */
@@ -324,7 +330,7 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
 }
 
 /** Runs one decided action through the effects. Pure dispatch: the table decided; this only composes calls. */
-async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, chatId: string, text: string, fx: Effects, extra: ButtonExtra & { pressed?: boolean } = {}, check: CheckWait = checkWait): Promise<EffectOut> {
+async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, chatId: string, text: string, fx: Effects, extra: ButtonExtra & { pressed?: boolean } = {}, check: CheckWait = checkWait, waitFailed = false): Promise<EffectOut> {
   const id = s.runId;
   const no: EffectOut = { ok: false };
   const order = intent.intent === "new_order" || intent.intent === "side_task" ? intent.order : text;
@@ -346,6 +352,8 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       // CORE2-4 hook (D-rev19b c): [done], the panel's continue and a typed "its done" all land here, so the
       // postcondition registry gates them alike when it replaces checkPost.
       if (!id) return no;
+      // CORE2-2f: the page does not show the wait done (checked before the lock): one line, nothing closes.
+      if (waitFailed) return { ok: false, say: CONTROL_TERMS.waitNotDone(s.gateKind, s.wait) };
       // D-core2-2d (step 4): check-wait.ts `checkWait` first: ok | not_yet(reason). not_yet = one reply, nothing closes.
       const f = waitFacts(s);
       const c = f ? await check(f) : { ok: true as const };
@@ -446,6 +454,13 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   if ("reply" in picked) return done(view, { intent: null, action: null, ok: false, reply: picked.reply, ...(picked.buttons ? { buttons: picked.buttons } : {}) });
   const intent = picked.intent;
 
+  // CORE2-2f: [done], the panel's continue and a typed done all decide to check_wait: look at the page first, here,
+  // outside the transaction. A throw in the look is "unknown" (today's path).
+  let waitFailed = false;
+  if (view.runId && decide(view, intent).kind === "check_wait" && deps.waitPost) {
+    try { waitFailed = (await deps.waitPost(view.runId)).state === "fail"; } catch { waitFailed = false; }
+  }
+
   type Locked = { state: ControllerState; action: Action | null; ok: boolean; reply: string };
   let locked: Locked;
   try {
@@ -464,7 +479,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
           ...(event.skill ? { skill: event.skill } : {}), pressed: true,
         }
         : {};
-      const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra, deps.checkWait);
+      const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra, deps.checkWait, waitFailed && state.runId === view.runId);
       // D-rev22 (5): the event is claimed only when its effect worked: a failed effect rolls back (the claim too), so
       // the same press or message may be tried again; the reply says what went wrong in plain words.
       if (!out.ok) throw new Rollback(out);

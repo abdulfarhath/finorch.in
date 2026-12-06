@@ -647,6 +647,37 @@ test("D-core2-2d (step 4): check_wait asks checkWait first; not_yet = one reply,
   assert.equal((seen[0] as { run: { id: string } }).run.id, "run-1");
 });
 
+test("CORE2-2f: [done] and typed done call waitPost before the lock; fail keeps the wait open, pass / unknown close as today", async () => {
+  for (const state of ["pass", "fail", "unknown"] as const) {
+    for (const mk of ["button", "words"] as const) {
+      const w = world(ROWS["wait:login"]!, mk === "words" ? () => ({ intent: "confirm_done" }) : ownerBrain);
+      const seen: string[] = [];
+      w.deps.waitPost = async (id) => (seen.push(id), { state, reason: "x" });
+      const h = await handleUserEvent("chat-1", mk === "button" ? press({ intent: "confirm_done" }) : say("its done"), w.deps);
+      assert.deepEqual(seen, ["run-1"], "asked once, with the run id");
+      if (state === "fail") {
+        assert.deepEqual(w.calls, [], "fail: nothing closes (no checkPost, no humanDone)");
+        assert.equal(h.ok, false);
+        assert.equal(h.reply, CONTROL_TERMS.waitNotDone("LOGIN", "login"));
+        assert.equal(w.claimed.size, 0, "the event is not claimed: press again after the step");
+      } else {
+        assert.deepEqual(w.calls, [["checkPost", "run-1", "wait"]], `${state}: today's close path`);
+        assert.equal(h.ok, true);
+      }
+    }
+  }
+  const s = world(ROWS["wait:approve"]!, ownerBrain);
+  s.deps.waitPost = async () => ({ state: "fail", reason: "x" });
+  const h = await handleUserEvent("chat-1", press({ intent: "confirm_done" }), s.deps);
+  assert.match(h.reply, /I do not see it sent yet/);
+  assert.deepEqual(s.calls, []);
+  const other = world(ROWS.running!, ownerBrain);
+  let asked = 0;
+  other.deps.waitPost = async () => (asked++, { state: "fail" });
+  await handleUserEvent("chat-1", press({ intent: "stop" }), other.deps);
+  assert.equal(asked, 0, "only check_wait looks at the page");
+});
+
 test("D-rev24 (3): [run it] on \"I know this one\" is new_order for that skill; with a task open here it runs nothing", async () => {
   const idle = world(ROWS.idle!, ownerBrain);
   await handleUserEvent("chat-1", { via: "button", id: "c:m1:run_start", intent: { intent: "new_order", order: "message chinnu" }, skill: { subagentId: "s-1", order: "message chinnu" } }, idle.deps);
