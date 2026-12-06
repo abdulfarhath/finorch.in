@@ -272,6 +272,11 @@ export interface ResolveDeps {
   cacheKey?: { page: string; key: string };
   /** Format 4 (RC-5): the check after an act (page identity, field state) in place of the page-left rule + checkExpect. */
   check?(step: RecipeStep, after: Snapshot, fp: Fingerprint | undefined): Check;
+  /**
+   * The most AI turns of the T3 tier for this step (default MAX_AI_TURNS = 3). Format 4 self-heal: 1 (SPEC-5 RC-8:
+   * one re-inference per step miss, then the user), so a wrong look is never asked twice more.
+   */
+  aiTurnsMax?: number;
 }
 
 /** The value-blind table the AI repair sees: injection scrub, then session-value masking, then toTable (escaped). */
@@ -405,7 +410,8 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
 
   // T3 AI, max 3 turns (R4)
   let lastFailure: Failure = "no_match";
-  while (aiTurns < MAX_AI_TURNS) {
+  const maxTurns = Math.min(MAX_AI_TURNS, Math.max(0, deps.aiTurnsMax ?? MAX_AI_TURNS));
+  while (aiTurns < maxTurns) {
     aiTurns++;
     let raw: unknown;
     try {

@@ -6,8 +6,10 @@
  * loop marked a step it could not do after self-heal (`loop_state.needsRepair`, kept when the user then stops it).
  * Names, statuses and intents only; never a value.
  */
-import { and, desc, eq, isNotNull, runs, skills, type Tx } from "@orchesh/db";
+import { and, desc, eq, isNotNull, loadVerifiedSkill, runs, skills, type Tx } from "@orchesh/db";
+import type { TagOf } from "@orchesh/resolver";
 import type { Recipe } from "@orchesh/shared";
+import { normaliseSteps, tagsOfRun } from "./learn-v4";
 
 /** Replays in a row that end in repair before the next order learns again. */
 export const RELEARN_AFTER = 2;
@@ -38,10 +40,30 @@ export async function relearnDue(tx: Tx, subagentId: string): Promise<boolean> {
   return relearnFrom(rows as ReplayRow[]);
 }
 
-// shortcut: the re-learning run starts from the order (routing skips the skill), without the old recipe as its guide: the chat routing that would pass `relearnGuide` as the guide is the other chat's (CORE2-5 routeChatOrder) — upgrade: routeChatOrder returns { learn, guide: relearnGuide(old recipe) } when relearnDue
-/** The guide of the re-learning run: the old recipe's step intents (templates, no value) and its start page. */
-export function relearnGuide(recipe: Pick<Recipe, "steps" | "start">): string {
-  const steps = recipe.steps.map((s, i) => `${i + 1}. ${s.intent}`).join("\n");
+// shortcut: the re-learning run starts from the order (routing skips the skill), without the old recipe as its guide: the chat routing that would pass `relearnGuideOf` as the guide is the other chat's (CORE2-5 routeChatOrder) — upgrade: routeChatOrder returns { learn, guide: await relearnGuideOf(tx, subagentId, runId) } when relearnDue
+/**
+ * The guide of the re-learning run (RC-9), for the chat routing to pass as the learning run's guide when `relearnDue`
+ * (routeChatOrder, the other chat's file, calls it): the old recipe's step intents and its start page. Value-blind:
+ * the intents go through the same normalisation as a save (`normaliseSteps`): a format 4 intent is a template already;
+ * an old format 3 intent that holds a value of `tagOf` (the new run's values, the profile, an earlier order) becomes
+ * `{param}` or is replaced by its op and role (R2: the guide reaches the explorer model).
+ */
+export function relearnGuide(recipe: Pick<Recipe, "steps" | "start">, tagOf: TagOf = () => undefined): string {
+  const steps = normaliseSteps(recipe.steps, tagOf).map((s, i) => `${i + 1}. ${s.intent}`).join("\n");
   return [`The saved steps of this task no longer work on the site. They were:`, steps,
     recipe.start ? `Start from ${recipe.start.url}.` : ""].filter(Boolean).join("\n").slice(0, 1500);
+}
+
+/**
+ * `relearnGuide` of a skill's live version (the one that kept failing), or undefined when it has none or it does not
+ * verify. `runId`: the new learning run, whose values (and the user's profile and earlier orders) are masked out.
+ */
+export async function relearnGuideOf(tx: Tx, subagentId: string, runId?: string): Promise<string | undefined> {
+  const [live] = await tx.select({ id: skills.id }).from(skills)
+    .where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)))
+    .orderBy(desc(skills.version)).limit(1);
+  if (!live) return undefined;
+  const recipe = await tx.transaction(async (sp) => (await loadVerifiedSkill(sp, live.id)).recipe).catch(() => undefined);
+  if (!recipe) return undefined;
+  return relearnGuide(recipe, runId ? await tagsOfRun(tx, runId) : undefined);
 }

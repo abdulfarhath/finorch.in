@@ -27,7 +27,9 @@ import {
 import {
   FAILURE_GATE, FAILURES, checkExpect, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
 } from "@orchesh/resolver";
-import { v4Deps, v4Of, v4Pages, healNote, type V4 } from "./replay-v4";
+import { v4Deps, v4Of, v4Pages, healNote, paramHashes, type V4 } from "./replay-v4";
+import { v4HumanDone } from "./prepare-v4";
+import { newSeen, noteSeen, upgradeSkill, type Seen } from "./upgrade-v4";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
@@ -172,6 +174,8 @@ interface RunState {
   needsRepair?: string;
   /** Durable (CORE2-3, RC-5): the page signature a format 4 approve gate opened on. */
   approveSig?: string;
+  /** CORE2-3 follow-up: what a format 3 replay saw (pages, acted labels), for its upgrade to format 4 at the end. */
+  seen?: Seen;
 }
 
 // The socket-bound part of a run (reply queue, last snapshot, caches) lives in the process that holds the run's
@@ -238,7 +242,8 @@ const labelHashes = (label: string) => [label, `${label}:`, `${label} :`, `${lab
  * on the snapshot (R5). `visible_label` text the snapshot may not show yet (free text is kept only once two clients
  * have seen it) is proven by its hash in `text_hashes` instead: same text, still value-blind.
  */
-function humanDone(step: RecipeStep, snap: Snapshot): boolean {
+function humanDone(step: RecipeStep, snap: Snapshot, v4done?: (step: RecipeStep, snap: Snapshot) => boolean): boolean {
+  if (v4done) return v4done(step, snap); // CORE2-3 follow-up: a format 4 {param} target is filled by hash (prepare-v4.ts)
   if (!step.expect) return false;
   const el = step.target ? ruleMatch(step, snap).el : undefined;
   const fp = el && fingerprint(snap, el);
@@ -247,6 +252,10 @@ function humanDone(step: RecipeStep, snap: Snapshot): boolean {
   if (label === undefined || !labelHashes(label).some((h) => snap.text_hashes.includes(h))) return false;
   return checkExpect({ ...step, expect: { ...step.expect, visible_label: undefined } }, snap, fp).ok;
 }
+
+/** Format 4: the human-done check with the run's param hashes (read per look: a value just given counts). */
+const v4DoneOf = async (st: RunState) =>
+  st.v4 ? v4HumanDone(st.v4, st.host, await tx(st, (t) => paramHashes(t, st.runId, st.v4!.params))) : undefined;
 
 const HUMAN_OK = (pageSig: string | undefined): StepRecord => ({
   pageSig: pageSig ?? null, method: zStepMethod.enum.human, ok: true, failureClass: null, ms: 0, aiTurns: 0,
@@ -447,6 +456,7 @@ async function steps(st: RunState): Promise<void> {
     if (!step) {
       // Last step confirmed. Real changes met on the way become one draft new version first (FX6.1), then done + result.
       if (st.repairs.length && !st.drafted) await draftVersion(st);
+      else if (!st.v4 && st.seen && !st.repairs.length) await upgradeVersion(st);
       const run = await tx(st, async (t) => {
         if (rp.status !== S.running) await transition(t, st.runId, S.running);
         const r = await transition(t, st.runId, S.done);
@@ -511,7 +521,7 @@ async function steps(st: RunState): Promise<void> {
     if (st.mode === M.prepare) {
       // Prepare + check and suggest: no acts. Steps tick when code sees their expect on the page.
       if (await retakeWithSet(st, snap)) return;
-      if (!behind && humanDone(step, snap)) { await confirmHuman(st, [step], snap.page_sig); continue; }
+      if (!behind && humanDone(step, snap, await v4DoneOf(st))) { await confirmHuman(st, [step], snap.page_sig); continue; }
       // A changed recipe page (portal release): no step of this skill can be ticked there, so watching would never
       // end. Stay paused until the skill is fixed; Resume only looks at the page again (A-76).
       if (await changedPage(st, snap)) {
@@ -538,7 +548,7 @@ async function steps(st: RunState): Promise<void> {
     if (await retakeWithSet(st, snap)) return;
 
     // A WAIT step only observes: when code already sees its expect, it is done.
-    if (step.op === zActOp.enum.WAIT && humanDone(step, snap)) {
+    if (step.op === zActOp.enum.WAIT && humanDone(step, snap, await v4DoneOf(st))) {
       await tx(st, async (t) => {
         await rec(t, st, step.id, { ...HUMAN_OK(snap.page_sig), method: zStepMethod.enum.rule });
         await confirmStep(t, st.runId, step.id);
@@ -656,6 +666,7 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
       await confirmStep(t, st.runId, step.id);
       if (st.inFlight === step.id) { st.inFlight = undefined; await saveState(t, st); }
     });
+    if (!st.v4) noteSeen((st.seen ??= newSeen()), step, snap, st.host, r.act.target_id); // CORE2-3 follow-up: format 3 -> 4
     // M5 D4: the AI repair found the target under a new label: saved in the draft new version at the end of the run.
     // CORE2-3 (RC-8): a format 4 self-heal: the healed target (its label as a template) is the next skill version.
     if (method === zStepMethod.enum.repair) {
@@ -708,6 +719,22 @@ async function noteChange(st: RunState, n: RepairNote | undefined) {
 }
 
 /** The draft new version from the run's notes (FX6.1). A failure here never fails the run. */
+/**
+ * CORE2-3 follow-up (shortcut 284): a format 3 skill whose replay did every step becomes format 4 (start, params, page
+ * ids, {param} names), written and signed as the next version like a self-heal; the old version stays. A failure here
+ * never fails the run: the skill stays format 3 and the next replay tries again.
+ */
+async function upgradeVersion(st: RunState) {
+  const before: SkillContent = { recipe: st.recipe, fieldmap: st.fieldmap, gates: st.gates };
+  const seen = st.seen!;
+  st.seen = undefined;
+  try {
+    await tx(st, (t) => upgradeSkill(t, { userId: st.userId, runId: st.runId, subagentId: st.subagentId, before, seen, host: st.host }));
+  } catch (e) {
+    console.error("replay: format 4 upgrade not saved:", e instanceof Error ? e.name : "error");
+  }
+}
+
 async function draftVersion(st: RunState) {
   const before: SkillContent = { recipe: st.recipe, fieldmap: st.fieldmap, gates: st.gates };
   try {
@@ -1006,6 +1033,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
     v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig,
+    seen: old?.skillId === skillId ? old.seen : undefined,
   };
 }
 

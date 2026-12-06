@@ -13,6 +13,8 @@ import { type Binds, isSecretName, type Recipe, zAiPurpose, zBinds, zRecipe, zTr
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
 import { appDb } from "./db";
+import type { TagOf } from "@orchesh/resolver";
+import { pageOfTrace, tagsOfProfile, toFormat4 } from "./engine/learn-v4";
 import { alignSteps, checkRecipe, dryRun, fieldmapVar, keywordTokens, recipeTexts, traceVar } from "./teach-check";
 
 class TeachError extends Error {}
@@ -100,6 +102,9 @@ export async function writeDraft(userId: string, sessionId: string): Promise<Tea
       // shortcut: checker failures are not sent back to the writer for one more try (only schema failures are, in ai-proxy) — upgrade: one re-ask with the problem list in a `{{checker}}` prompt slot (needs a prompt change + eval run)
       const aligned = alignSteps(recipe.steps, trace.events);
       const check = checkRecipe(recipe, trace, aligned);
+      // CORE2-3 follow-up: the draft is format 4 by the same `toFormat4` as a learning run (start, {param} labels of the
+      // user's profile values, page ids from the recording's snapshots). The checks above ran on the writer's steps.
+      if (check.ok) recipe = teachFormat4(recipe, trace, await tagsOfProfile(tx, userId));
       const status: TeachStatus = check.ok ? "ready" : "blocked";
       const draft: TeachDraft = check.ok
         ? {
@@ -117,6 +122,15 @@ export async function writeDraft(userId: string, sessionId: string): Promise<Tea
     await withUser(db, userId, (tx) => setStatus(tx, sessionId, "failed", { problems: [], warnings: [], dryRun: [], error: "Writing the recipe failed. Try again." })).catch(() => {});
     throw e;
   }
+}
+
+/** A Teach recipe as format 4 (no run: its start is the recording's first site). Unchanged when it has no site. */
+export function teachFormat4(recipe: Recipe, trace: Pick<Trace, "events">, tagOf: TagOf): Recipe {
+  const host = recipe.domains[0];
+  const nav = trace.events.find((e) => e.type === "NAVIGATE");
+  const startUrl = nav?.type === "NAVIGATE" ? `https://${nav.host}/` : undefined;
+  const v4 = toFormat4({ steps: recipe.steps, startUrl, host, pageOf: pageOfTrace(trace, host, tagOf), tagOf });
+  return v4 ? { ...recipe, ...v4 } : recipe;
 }
 
 // ── Placement (docs/05: agent with best keyword / domain overlap, or a new agent) ──
