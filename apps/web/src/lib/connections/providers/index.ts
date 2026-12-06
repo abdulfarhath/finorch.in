@@ -3,3 +3,5 @@
  * Add a connector: providers/<id>.ts + one line here.
  */
 import "./demo";
+import "./gmail";
+import "./google-drive";

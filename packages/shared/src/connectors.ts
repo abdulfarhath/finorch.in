@@ -10,6 +10,8 @@
  *   browser    no API: FINORCH does it in your browser tab today
  *   local      an app on your own computer: press "connect", the extension asks for its permission and tests the link
  *              (C3a TallyPrime, D-157)
+ *   oauth      built: you link it with your own account (C1 OAuth, D-161). The card shows [connect] when the server
+ *              has the app's client id and secret (providerReady); until then "notify me".
  */
 import { z } from "zod";
 
@@ -21,7 +23,7 @@ export const CONNECTOR_GROUPS = [
   { id: "any", name: "Any other app" },
 ] as const;
 
-export const zConnectorState = z.enum(["connected", "soon", "partner", "browser", "local"]);
+export const zConnectorState = z.enum(["connected", "soon", "partner", "browser", "local", "oauth"]);
 export type ConnectorState = z.infer<typeof zConnectorState>;
 export type ConnectorGroup = (typeof CONNECTOR_GROUPS)[number]["id"];
 
@@ -60,7 +62,7 @@ export const CONNECTORS: readonly Connector[] = [
   c("digilocker", "DigiLocker", "finance", "partner", "PAN, certificates and documents with your consent. Needs a partner agreement."),
   c("pan-gstin-check", "PAN and GSTIN check", "finance", "partner", "Check that a PAN or GSTIN is valid. Needs an API Setu partner."),
   // Mail, chat and calendar
-  c("gmail", "Gmail", "mail", "soon", "Read mail and prepare replies. You check every send."),
+  c("gmail", "Gmail", "mail", "oauth", "Read mail and prepare replies. You check every send."),
   c("outlook", "Outlook", "mail", "soon", "Mail and calendar through Microsoft 365."),
   c("google-calendar", "Google Calendar", "mail", "soon", "See and add due dates and meetings."),
   c("whatsapp-business", "WhatsApp Business", "mail", "soon", "Send updates from a business number. Personal WhatsApp works in your tab."),
@@ -69,7 +71,7 @@ export const CONNECTORS: readonly Connector[] = [
   c("telegram", "Telegram", "mail", "soon", "Send updates through a bot."),
   // Files and documents
   c("uploads", "File uploads", "files", "connected", "Attach PDF, Excel and images in the chat."),
-  c("google-drive", "Google Drive", "files", "soon", "Read and save files, Sheets and Docs."),
+  c("google-drive", "Google Drive", "files", "oauth", "Read and save files, Sheets and Docs."),
   c("onedrive", "OneDrive and SharePoint", "files", "soon", "Read and save files and Excel 365."),
   c("dropbox", "Dropbox", "files", "soon", "Read and save files."),
   c("box", "Box", "files", "soon", "Read and save files."),
@@ -98,7 +100,7 @@ export const CONNECTOR_TERMS = {
   lead: "FINORCH works on any website through the extension. A connector is a direct link to an app, so a task needs fewer steps in your tab. FINORCH never sees your values in them.",
   search: "search connectors",
   noMatch: "No connector matches. Use the browser extension: it works on any website.",
-  state: { connected: "connected", soon: "coming soon", partner: "needs a partner", browser: "works in your tab", local: "on your computer" } satisfies Record<ConnectorState, string>,
+  state: { connected: "connected", soon: "coming soon", partner: "needs a partner", browser: "works in your tab", local: "on your computer", oauth: "with your account" } satisfies Record<ConnectorState, string>,
   notify: "notify me",
   notifyLabel: (name: string) => `notify me when ${name} is ready`,
   notified: "we tell you",
@@ -181,8 +183,11 @@ export const TALLY_TERMS = {
   saved: (name: string, rows: number, columns: readonly string[]) => `Saved ${name}: ${rows} rows. Columns: ${columns.join(", ")}.`,
 } as const;
 
-/** Connectors that can take a "notify me" (not working yet). */
-export const canNotify = (x: Connector): boolean => x.state === "soon" || x.state === "partner";
+/**
+ * Connectors that can take a "notify me" (not working yet). D-161: an "oauth" one too; the page shows [connect]
+ * instead as soon as the server has its client id and secret.
+ */
+export const canNotify = (x: Connector): boolean => x.state === "soon" || x.state === "partner" || x.state === "oauth";
 
 /** The catalog entry for an id from the browser, when it can take a "notify me"; else undefined (a trust boundary). */
 export function notifiable(id: unknown): Connector | undefined {

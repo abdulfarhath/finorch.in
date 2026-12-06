@@ -63,6 +63,11 @@ export interface ToolCtx {
    * use (like typing it on a page). null when there is none. Never put it in the summary. Secrets are never given.
    */
   valueOf?(name: string): Promise<string | null>;
+  /**
+   * Optional (D-161): a session file the brain named in the input (`file.rows`), for code to send to the app (a Drive
+   * upload, rows for a sheet). null when there is none. Its content never goes in the summary (code checks it again).
+   */
+  fileOf?(name: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null>;
 }
 
 export interface ConnectorTool<I = unknown> {

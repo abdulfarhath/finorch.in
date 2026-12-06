@@ -5,9 +5,10 @@
  * file store as the user's upload, audited `session.file.add`. The brain gets names only (R2/R3).
  */
 import {
-  claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, valueStamps,
+  claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, sessionFile, valueStamps,
   type ConnectorCall, type Tx,
 } from "@orchesh/db";
+import { blobStoreFromEnv } from "@orchesh/vault";
 import { connectorById, CONNECTOR_TERMS as T, isSecretName } from "@orchesh/shared";
 import { valueToType } from "../engine/swapin";
 import { auditAs } from "../audit";
@@ -80,6 +81,13 @@ function depsWith(run: TxRunner, store: ConnStore, userId: string, o: { chatId: 
     putFile: (name, fileName, mime, bytes) => run(async (tx) => {
       await putSessionBytes(tx, { id: userId }, { sessionId: o.sessionId, name, fileName, mime, bytes });
       await auditAs(tx, { userId, actor: "system" }, "session.file.add", o.sessionId, name);
+    }),
+    // D-161: a session file for a tool that sends it (Drive upload, rows for a sheet); its blob must sit under the user.
+    fileOf: (name) => run(async (tx) => {
+      const f = await sessionFile(tx, o.sessionId, name);
+      if (!f || !f.s3Key.startsWith(`u/${userId}/`)) return null;
+      const bytes = await blobStoreFromEnv().get(f.s3Key).catch(() => null);
+      return bytes ? { fileName: f.fileName, mime: f.mime, bytes } : null;
     }),
     valueOf: (name) => (isSecretName(name) ? Promise.resolve(null) : run((tx) => valueToType(tx, o.sessionId, name))), // never a secret (J4)
     stamps: (names) => run((tx) => valueStamps(tx, o.sessionId, names)),

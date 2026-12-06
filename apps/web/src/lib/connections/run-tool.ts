@@ -51,6 +51,8 @@ export interface ConnectorDeps {
    */
   putFile?(name: string, fileName: string, mime: string, bytes: Buffer): Promise<void>;
   valueOf?(name: string): Promise<string | null>;
+  /** D-161: a session file by name (`file.x`), for a tool that sends it to the app. null when there is none. */
+  fileOf?(name: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null>;
   /** D-rev13: label and stamp (stored hash) of each named value / file of the session; never a value. */
   stamps?(names: readonly string[]): Promise<Map<string, { label: string; stamp: string }>>;
   /** Keeps a "send" call until the user's Yes, with the stamps of the values it names; returns its one-time id. */
@@ -202,6 +204,16 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
         const v = await deps.valueOf!(n);
         if (v) secrets.push(v);
         return v;
+      },
+    } : {}),
+    ...(deps.fileOf ? {
+      fileOf: async (name: string) => {
+        const n = sessionFileNameOf(name);
+        if (!n) return null;
+        const f = await deps.fileOf!(n);
+        // D-161: a text file's content must not come back in the summary either.
+        if (f && (f.mime === "text/csv" || f.mime === "text/plain")) fileTexts.push(Buffer.from(f.bytes).toString("utf8"));
+        return f;
       },
     } : {}),
   };
