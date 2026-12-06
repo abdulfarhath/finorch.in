@@ -53,12 +53,20 @@ test("bytesMatchType: magic bytes per type; CSV has no NUL", () => {
   assert.ok(!bytesMatchType(new Uint8Array(), "csv"));
 });
 
-test("value-blind: the AI name hides digit parts and long capital parts; the line has name and type only", () => {
+test("value-blind: the AI name keeps only code-chosen document words; the line has name and type only", () => {
   assert.equal(aiFileName("receipt.pdf"), "receipt.pdf");
   assert.equal(aiFileName("Challan_ABCDE1234F_2026-12-06.pdf"), "Challan_#_#-#-#.pdf");
   assert.equal(aiFileName("GSTIN 29ABCDE1234F1Z5 ack.pdf"), "# # ack.pdf");
   assert.equal(aiFileName("RAMESH KUMAR receipt.pdf"), "# # receipt.pdf");
   assert.equal(aiFileName(""), "file");
+  // Review fix: names in any case are values; only code-chosen document words reach the AI.
+  assert.equal(aiFileName("Ramesh_Kumar_receipt.pdf"), "#_#_receipt.pdf");
+  assert.equal(aiFileName("ramesh kumar challan.pdf"), "# # challan.pdf");
+  assert.equal(aiFileName("Sharma Traders Pvt Ltd Invoice.xlsx"), "# # # # Invoice.xlsx");
+  assert.equal(aiFileName("रमेश रसीद.pdf"), "# #.pdf");
+  assert.equal(aiFileName("receipt.kumar"), "receipt.#", "an unknown extension is masked too");
+  for (const n of ["Ramesh_Kumar_receipt.pdf", "anita.desai@mail.in.pdf", "Mehta & Sons ack.zip"])
+    assert.doesNotMatch(downloadAiLine(n, "pdf", "s04"), /Ramesh|Kumar|anita|desai|mail|Mehta|Sons/i);
   assert.equal(downloadAiLine("receipt.pdf", "pdf", "s04"), "receipt.pdf (PDF) saved as evidence for step 4.");
   assert.equal(downloadAiLine("ack 1234.zip", "zip", null), "ack #.zip (ZIP file) saved as evidence for this run.");
   assert.match(downloadSkipAiLine("file_type", "s10"), /at step 10 was not kept \(not a kept type\)/);

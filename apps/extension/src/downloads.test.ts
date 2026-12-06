@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DOWNLOAD_MAX_BYTES } from "@orchesh/shared";
 import {
-  belongsToRun, decodeDataUrl, downloadsOn, downloadsReply, fromB64, hostOf, planDownload, readWay, type DownloadInfo, type PermissionsApi,
+  belongsToRun, decodeDataUrl, downloadsOn, downloadsReply, fromB64, hostOf, planDownload, readCapped, readWay, serial, type DownloadInfo, type PermissionsApi,
 } from "./downloads.ts";
 
 /** A fake chrome.permissions holding `downloads` or not. */
@@ -72,16 +72,21 @@ test("only downloads from the run's site count; never another extension's; no ru
   assert.equal(hostOf("ftp://x.com/a"), undefined);
 });
 
-test("read way: data decoded, same-origin and blob in the run tab, other https from the worker, else none", () => {
+test("read way: data decoded, same-origin and blob in the run tab, other allowed https from the worker, else none", () => {
   const tab = "https://portal.example.in";
-  assert.equal(readWay("data:text/csv,a%2Cb", tab), "data");
-  assert.equal(readWay("blob:https://portal.example.in/0b1c", tab), "page");
-  assert.equal(readWay("blob:https://evil.com/0b1c", tab), "none");
-  assert.equal(readWay("https://portal.example.in/r.pdf", tab), "page");
-  assert.equal(readWay("https://files.example.in/r.pdf", tab), "worker");
-  assert.equal(readWay("http://portal.example.in/r.pdf", tab), "none");
-  assert.equal(readWay("http://localhost:4000/lite/r.pdf", "http://localhost:4000"), "page");
-  assert.equal(readWay("file:///home/x/r.pdf", tab), "none");
+  const allowed = (u: string) => ["portal.example.in", "files.example.in"].includes(new URL(u).hostname);
+  assert.equal(readWay("data:text/csv,a%2Cb", tab, allowed), "data");
+  assert.equal(readWay("blob:https://portal.example.in/0b1c", tab, allowed), "page");
+  assert.equal(readWay("blob:https://evil.com/0b1c", tab, allowed), "none");
+  assert.equal(readWay("https://portal.example.in/r.pdf", tab, allowed), "page");
+  assert.equal(readWay("https://files.example.in/r.pdf", tab, allowed), "worker");
+  // Review fix: never a credentialed worker fetch to a host off the allow-list (another site, or the app itself).
+  assert.equal(readWay("https://mail.example.com/inbox.csv", tab, allowed), "none");
+  assert.equal(readWay("https://app.finorch.test/api/files/evidence/x", tab, allowed), "none");
+  assert.equal(readWay("http://localhost:3100/api/files/evidence/x", tab, () => false), "none");
+  assert.equal(readWay("http://portal.example.in/r.pdf", tab, allowed), "none");
+  assert.equal(readWay("http://localhost:4000/lite/r.pdf", "http://localhost:4000", () => false), "page");
+  assert.equal(readWay("file:///home/x/r.pdf", tab, allowed), "none");
   assert.deepEqual([...decodeDataUrl("data:text/csv,a%2Cb")!], [...new TextEncoder().encode("a,b")]);
   assert.deepEqual([...decodeDataUrl("data:application/pdf;base64,JVBERi0=")!], [...new TextEncoder().encode("%PDF-")]);
   assert.equal(decodeDataUrl("https://x"), null);
@@ -132,4 +137,32 @@ test("grant window: heading, plain line, allow as the main button, not now, a st
   const html = readFileSync(join(import.meta.dirname, "../static/grant.html"), "utf8");
   assert.match(html, /<script src="grant.js" defer><\/script>/);
   assert.doesNotMatch(html, /<script>(?!<)/, "no inline script (CSP self only)");
+});
+
+test("readCapped: the body up to the cap; a bigger body (said or streamed) or a failed response is null", async () => {
+  const body = (n: number, length?: number) =>
+    new Response(new Uint8Array(n).fill(65), { headers: length === undefined ? {} : { "content-length": String(length) } });
+  assert.equal((await readCapped(body(10), 10))?.length, 10);
+  assert.equal(await readCapped(body(10, 11), 10), null, "content-length over the cap: not read");
+  const streamed = new Response(new ReadableStream({
+    start(c) { c.enqueue(new Uint8Array(6)); c.enqueue(new Uint8Array(6)); c.close(); },
+  }));
+  assert.equal(await readCapped(streamed, 10), null, "no length header: stops once the stream passes the cap");
+  assert.equal(await readCapped(new Response("x", { status: 404 }), 10), null);
+  assert.equal(await readCapped(null, 10), null);
+});
+
+test("serial: two pending-list updates that start together both land", async () => {
+  const lock = serial();
+  let store: Record<string, number> = {};
+  const add = (k: string) => lock(async () => {
+    const copy = { ...store };
+    await new Promise((r) => setTimeout(r, 5));
+    copy[k] = 1;
+    store = copy;
+  });
+  await Promise.all([add("a"), add("b"), add("c")]);
+  assert.deepEqual(Object.keys(store).sort(), ["a", "b", "c"]);
+  await assert.rejects(lock(async () => { throw new Error("x"); }));
+  assert.equal(await lock(async () => 7), 7, "a failed step does not block the next");
 });

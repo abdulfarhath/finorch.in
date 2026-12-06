@@ -57,7 +57,7 @@ import { scanGates } from "./page/gates.ts";
 import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
 import { approveTargetIn, secretBoxIn } from "./hands.ts";
 import {
-  type DownloadInfo, type Pending, PENDING_KEY, belongsToRun, decodeDataUrl, downloadsReply, fromB64, planDownload, readWay,
+  type DownloadInfo, type Pending, PENDING_KEY, belongsToRun, decodeDataUrl, downloadsReply, fromB64, planDownload, readCapped, readWay, serial,
 } from "./downloads.ts";
 import { stepAbort } from "./page/abort.ts";
 import { ensureConnected, send, sendDurable, setFrameHandler, setOpenHandler, startRun, stop } from "./socket.ts";
@@ -1208,9 +1208,13 @@ async function askDownloads(): Promise<"closed" | "no_window"> {
   const id = w?.id;
   if (id === undefined) return "no_window";
   return new Promise((resolve) => {
+    // The app waits for this reply: an extension API call every 20 s keeps the worker (and the reply channel) alive
+    // past the 30 s idle stop while the user reads the browser's prompt.
+    const alive = setInterval(() => void chrome.runtime.getPlatformInfo().catch(() => undefined), 20_000);
     const done = () => {
       chrome.windows.onRemoved.removeListener(onRemoved);
       clearTimeout(timer);
+      clearInterval(alive);
       resolve("closed");
     };
     const onRemoved = (closed: number) => { if (closed === id) done(); };
@@ -1219,22 +1223,22 @@ async function askDownloads(): Promise<"closed" | "no_window"> {
   });
 }
 
-let watchingDownloads = false;
+const downloadCreated = (item: chrome.downloads.DownloadItem) => void onDownloadCreated(item);
+const downloadChanged = (delta: chrome.downloads.DownloadDelta) => void onDownloadChanged(delta);
 /**
  * chrome.downloads exists only while the user has granted it. Called at the top level (a worker that wakes for a
- * download event must have its listeners added in the first turn) and again when a permission is added.
+ * download event must have its listeners added in the first turn) and again when a permission is added. The same
+ * two functions are added at most once (hasListener): an off/on toggle must not handle each download twice.
  */
 function watchDownloads(): void {
-  if (watchingDownloads || !chrome.downloads) return;
-  watchingDownloads = true;
-  chrome.downloads.onCreated.addListener((item) => void onDownloadCreated(item));
-  chrome.downloads.onChanged.addListener((delta) => void onDownloadChanged(delta));
+  if (!chrome.downloads) return;
+  if (!chrome.downloads.onCreated.hasListener(downloadCreated)) chrome.downloads.onCreated.addListener(downloadCreated);
+  if (!chrome.downloads.onChanged.hasListener(downloadChanged)) chrome.downloads.onChanged.addListener(downloadChanged);
 }
 watchDownloads();
-chrome.permissions.onRemoved.addListener(() => {
-  if (!chrome.downloads) watchingDownloads = false; // turned off: the next grant adds the listeners again
-});
 
+/** One read-modify-write of the pending list at a time. */
+const pendingLock = serial();
 async function pendingDownloads(): Promise<Pending> {
   const got = (await chrome.storage.session.get(PENDING_KEY))[PENDING_KEY] as Pending | undefined;
   return got && typeof got === "object" ? got : {};
@@ -1250,29 +1254,48 @@ async function runTabUrl(): Promise<{ tabId: number; url: URL } | undefined> {
   return { tabId, url: new URL(tab.url) };
 }
 
+/** The tab noted with a download, only while it is still on the same origin and an allowed site. */
+async function notedTab(p: Pending[string]): Promise<{ tabId: number; url: URL } | undefined> {
+  if (p.tabId === undefined || !p.origin) return undefined;
+  const tab = await chrome.tabs.get(p.tabId).catch(() => null);
+  if (!tab?.url || !isAllowedUrl(tab.url, await loadAllowlist())) return undefined;
+  const url = new URL(tab.url);
+  return url.origin === p.origin ? { tabId: p.tabId, url } : undefined;
+}
+
 /** A download started: note it with the run and the step in hand now, when it came from the run's site. */
 async function onDownloadCreated(item: chrome.downloads.DownloadItem): Promise<void> {
   const s = await getSession();
   const tab = await runTabUrl();
   if (!s.runId || !tab || !belongsToRun(item, tab.url.hostname)) return;
-  const pending = await pendingDownloads();
-  pending[String(item.id)] = { runId: s.runId, ...(lastStep ? { stepId: lastStep } : {}) };
-  await chrome.storage.session.set({ [PENDING_KEY]: pending });
+  const runId = s.runId;
+  const entry = { runId, tabId: tab.tabId, origin: tab.url.origin, ...(lastStep ? { stepId: lastStep } : {}) };
+  await pendingLock(async () => {
+    const pending = await pendingDownloads();
+    pending[String(item.id)] = entry;
+    await chrome.storage.session.set({ [PENDING_KEY]: pending });
+  });
 }
 
-/** A noted download finished (or failed): read it, check it and upload it, or note why it was skipped. */
+/**
+ * A noted download finished (or failed): read it, check it and upload it, or note why it was skipped. Not tied to
+ * the run still being active here: the receipt often lands just after the run is done; the server decides (2 min grace).
+ */
 async function onDownloadChanged(delta: chrome.downloads.DownloadDelta): Promise<void> {
   const state = delta.state?.current;
   if (state !== "complete" && state !== "interrupted") return;
-  const pending = await pendingDownloads();
-  const p = pending[String(delta.id)];
-  if (!p) return;
-  delete pending[String(delta.id)];
-  await chrome.storage.session.set({ [PENDING_KEY]: pending });
-  if (state !== "complete" || (await getSession()).runId !== p.runId) return;
+  const p = await pendingLock(async () => {
+    const pending = await pendingDownloads();
+    const got = pending[String(delta.id)];
+    if (!got) return undefined;
+    delete pending[String(delta.id)];
+    await chrome.storage.session.set({ [PENDING_KEY]: pending });
+    return got;
+  });
+  if (!p || state !== "complete") return;
   const [item] = await chrome.downloads.search({ id: delta.id }).catch(() => [] as chrome.downloads.DownloadItem[]);
   if (!item) return;
-  const tab = await runTabUrl();
+  const tab = await notedTab(p);
   const plan = await planDownload(item as DownloadInfo, p.stepId, () => readDownload(item.finalUrl || item.url, tab));
   const route = `/api/extension/runs/${encodeURIComponent(p.runId)}`;
   const note = (reason: EvidenceMissing["reason"]) => {
@@ -1283,21 +1306,23 @@ async function onDownloadChanged(delta: chrome.downloads.DownloadDelta): Promise
   // shortcut: one upload attempt, no retry (as the screenshot) — upgrade: retry with backoff while the run is active
   const res = await authFetch(`${route}/evidence/download`, "POST", { body: plan.bytes, headers: plan.headers });
   plan.bytes.fill(0);
-  if (!res?.ok && res?.status !== 409) note("upload_failed");
+  if (!res?.ok && res?.status !== 409 && res?.status !== 410) note("upload_failed");
 }
 
 /**
  * Read the finished file again (an extension cannot open the Downloads folder): a data: URL is decoded; a URL of the
  * run tab's own origin (or a blob: the page made) is fetched inside the run tab's top frame with the page's cookies;
- * another https URL is fetched from the worker with cookies. null when it cannot be read.
+ * an https URL of another allowed site is fetched from the worker with cookies (never any other host, never the app).
+ * At most DOWNLOAD_MAX_BYTES is held. null when it cannot be read.
  */
 // shortcut: the file is fetched again by GET, so a download that only a POST gives (a form reply) is skipped as `file_unread` — upgrade: chrome.debugger Fetch.getResponseBody on the run tab, or a page hook on the form's response
 async function readDownload(url: string, tab: { tabId: number; url: URL } | undefined): Promise<Uint8Array<ArrayBuffer> | null> {
-  const way = readWay(url, tab?.url.origin);
+  const hosts = await loadAllowlist();
+  const way = readWay(url, tab?.url.origin, (u) => isAllowedUrl(u, hosts));
   if (way === "data") return decodeDataUrl(url);
   if (way === "worker") {
     const res = await fetch(url, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(30_000) }).catch(() => null);
-    return res?.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+    return readCapped(res, DOWNLOAD_MAX_BYTES);
   }
   if (way !== "page" || !tab) return null;
   const [r] = await chrome.scripting.executeScript({
@@ -1306,7 +1331,7 @@ async function readDownload(url: string, tab: { tabId: number; url: URL } | unde
     func: async (u: string, max: number) => {
       try {
         const res = await fetch(u, { credentials: "include", cache: "no-store" });
-        if (!res.ok) return null;
+        if (!res.ok || Number(res.headers.get("content-length")) > max) return null;
         const b = new Uint8Array(await res.arrayBuffer());
         if (b.length > max) return null;
         let bin = "";

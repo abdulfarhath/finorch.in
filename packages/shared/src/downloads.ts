@@ -89,17 +89,32 @@ export function bytesMatchType(b: Uint8Array, type: DownloadType): boolean {
 }
 
 /**
- * The name the AI may see (R2/R3). The site picks download names and may put a PAN, GSTIN, challan number or a name
- * in capitals into it: any part with a digit, and any capital-letters part of 4 or more letters, becomes `#`. Base
- * name only, at most 60 characters.
+ * Words a download name may show the AI: plain document words chosen in code, never from the site. Every other
+ * part of the name becomes `#` (review fix of D-158: a person's or firm's name in any case is a value, R2/R3).
  */
-// shortcut: the AI name masks digit parts and long capital parts only; a person's name in lower or mixed case stays — upgrade: also drop parts whose bindHash matches a session value of the run
+export const AI_FILE_WORDS: ReadonlySet<string> = new Set([
+  "ack", "acknowledgement", "acknowledgment", "annexure", "application", "bill", "certificate", "challan", "copy",
+  "document", "download", "e", "export", "file", "filed", "form", "gst", "gstr", "income", "invoice", "itr", "list",
+  "order", "payment", "pdf", "receipt", "reg", "register", "report", "return", "sheet", "statement", "summary",
+  "tax", "tds", "tcs", "verification",
+]);
+
+/**
+ * The name the AI may see (R2/R3). The site picks download names and may put a PAN, GSTIN, challan number or a
+ * person's name into it: only parts in AI_FILE_WORDS (any case) and the separators stay; every other part becomes
+ * `#`. The extension stays only when it is a kept type's. Base name only, at most 60 characters.
+ */
 export function aiFileName(name: string): string {
-  const masked = cleanFileName(name).split(/([^A-Za-z0-9]+)/).map((part, i) => {
+  const clean = cleanFileName(name);
+  const dot = clean.lastIndexOf(".");
+  const kept = Object.values(DOWNLOAD_TYPES).flatMap((t) => t.ext as readonly string[]);
+  const ext = dot > 0 && kept.includes(clean.slice(dot + 1).toLowerCase()) ? clean.slice(dot) : ""; // a kept type's only
+  const stem = ext ? clean.slice(0, dot) : clean;
+  const masked = stem.split(/([^\p{L}\p{M}\p{N}]+)/u).map((part, i) => {
     if (i % 2 === 1 || !part) return part; // separators stay
-    return /\d/.test(part) || /^[A-Z]{4,}$/.test(part) ? "#" : part;
+    return AI_FILE_WORDS.has(part.toLowerCase()) ? part : "#";
   }).join("");
-  return masked.slice(0, 60) || "file";
+  return masked ? `${masked}${ext}`.slice(0, 60) : "file";
 }
 
 /** Step id `s04` -> "step 4"; any other id as it is. */

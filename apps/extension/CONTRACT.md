@@ -354,9 +354,11 @@ started it. On `complete`: (1) filter on the browser's record: type by name exte
 csv, xlsx, zip and size ≤ 10 MB, else `/evidence/missing` `file_type` / `file_size`, nothing read; (2) read the file
 again (an extension cannot open the Downloads folder): `data:` decoded; a URL of the run tab's origin or a page
 `blob:` fetched in the run tab's top frame with the page's cookies (`scripting.executeScript`); another https URL
-fetched by the worker with cookies; failure, > 10 MB, or bytes not of the type (an error page) = `file_unread`;
+fetched by the worker with cookies **only when its host is on the allow-list** (`isAllowedUrl`: never another site, never the app; else `file_unread`), read up to 10 MB at most (`readCapped`); failure, > 10 MB, or bytes not of the type (an error page) = `file_unread`;
 (3) `POST /evidence/download`. The AI never gets the bytes: a training run's explorer sees one note line, e.g.
-`receipt.pdf (PDF) saved as evidence for step 4.` (name parts with a digit or 4+ capitals become `#`).
+`receipt.pdf (PDF) saved as evidence for step 4.` (only code-chosen document words of the name stay, `AI_FILE_WORDS`; every other part becomes `#`).
+The pending entry keeps the run tab and its origin, so a file that finishes just after the run is done is still read and
+sent (the server keeps it within its 2-minute grace; 410 after that).
 
 Prepare (`mode = prepare` or sheet `prepare_check`): the extension refuses every act except `WAIT`
 (`invalid_act`) and ticks the sheet rows from snapshots. Idle logout after 30 min without user activity (panel

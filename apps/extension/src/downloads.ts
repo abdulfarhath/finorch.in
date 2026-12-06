@@ -80,7 +80,12 @@ export function belongsToRun(item: { url: string; finalUrl?: string; referrer?: 
  * page has not revoked it); `worker` = fetch from the service worker with cookies (other https host); `none` = no way.
  */
 export type ReadWay = "data" | "page" | "worker" | "none";
-export function readWay(url: string, tabOrigin: string | undefined): ReadWay {
+/**
+ * `allowed` = is this URL on the fresh server allow-list (isAllowedUrl: never the app itself). The worker fetches
+ * with cookies only from an allowed host (CONTRACT.md: the extension acts only on allow-listed hosts): a run page
+ * must not make the extension send credentialed requests to any other site (or to the app) by naming it as a download.
+ */
+export function readWay(url: string, tabOrigin: string | undefined, allowed: (url: string) => boolean): ReadWay {
   if (url.startsWith("data:")) return "data";
   if (url.startsWith("blob:")) {
     const inner = url.slice(5);
@@ -89,7 +94,45 @@ export function readWay(url: string, tabOrigin: string | undefined): ReadWay {
   if (!URL.canParse(url)) return "none";
   const u = new URL(url);
   if (u.protocol !== "https:" && !(u.protocol === "http:" && u.hostname === "localhost")) return "none";
-  return tabOrigin && u.origin === tabOrigin ? "page" : "worker";
+  if (tabOrigin && u.origin === tabOrigin) return "page";
+  return allowed(u.href) ? "worker" : "none";
+}
+
+/**
+ * The body of a fetch, at most `max` bytes: null when the response is not ok, says (content-length) or turns out
+ * (while streaming) to be bigger, or fails. Nothing bigger than `max` is ever held in memory.
+ */
+export async function readCapped(res: Response | null, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (!res?.ok || !res.body) return null;
+  const said = Number(res.headers.get("content-length"));
+  if (Number.isFinite(said) && said > max) {
+    await res.body.cancel().catch(() => undefined);
+    return null;
+  }
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > max) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      parts.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
 }
 
 /** Bytes of a base64 `data:` URL (or of a plain percent-encoded one). null when it is not a data URL. */
@@ -139,6 +182,23 @@ export async function planDownload(item: DownloadInfo, stepId: string | undefine
   return { upload: true, type: v.type, name: v.name, bytes, headers };
 }
 
-/** storage.session key: downloads started during a run, waiting to finish (id -> run and step). */
+/**
+ * storage.session key: downloads started during a run, waiting to finish (id -> run, step, and the run tab and its
+ * origin at that moment, so a file that finishes just after the run is done can still be read and sent: the server
+ * keeps it within its 2-minute grace).
+ */
 export const PENDING_KEY = "downloadsPending";
-export type Pending = Record<string, { runId: string; stepId?: string }>;
+export type Pending = Record<string, { runId: string; stepId?: string; tabId?: number; origin?: string }>;
+
+/**
+ * Runs read-modify-write steps on the pending list one at a time (two downloads that start together must not
+ * overwrite each other's entry; a finished download is taken out exactly once).
+ */
+export function serial(): <T>(fn: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(fn: () => Promise<T>) => {
+    const run = tail.then(fn, fn);
+    tail = run.catch(() => undefined);
+    return run;
+  };
+}
