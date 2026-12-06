@@ -6,7 +6,7 @@
 import { approveSend, lastCard, lastRun, runSkill, savedSubagent, type Run } from "./flows";
 import type { World } from "./world";
 
-export type StateName = "NO_RUN" | "WAIT_VALUE" | "WAIT_APPROVE" | "WAIT_APPROVE_REPLAY" | "PAUSED" | "REVIEW" | "ENDED";
+export type StateName = "NO_RUN" | "WAIT_VALUE" | "WAIT_REVIEW" | "WAIT_APPROVE" | "WAIT_APPROVE_REPLAY" | "PAUSED" | "REVIEW" | "ENDED";
 export type Mode = "training" | "replay";
 const skillOf = new WeakMap<World, string>();
 export const WA = "message chinnu saying hi on whatsapp";
@@ -21,8 +21,16 @@ export async function enter(w: World, state: StateName): Promise<Run | undefined
       await w.human.say("message chinnu on whatsapp");
       return lastRun(w);
     }
-    case "WAIT_APPROVE": {
+    case "WAIT_REVIEW": {
+      // A learning run stops before Send with the values to check (D-152 field review, wait:review).
       await w.human.say(WA);
+      return lastRun(w);
+    }
+    case "WAIT_APPROVE": {
+      // A real SUBMIT gate (wait:approve): the values are confirmed, the run asks "Click Send?" [Yes] (D-cc2).
+      await w.human.say(WA);
+      // "yes" at the field review = the values are right (confirm_review); the card's own button is "I pressed Send".
+      await w.human.say("yes");
       return lastRun(w);
     }
     case "WAIT_APPROVE_REPLAY": {

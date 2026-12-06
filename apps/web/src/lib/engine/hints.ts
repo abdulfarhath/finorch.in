@@ -259,8 +259,9 @@ export function takeHint(tr: TrainingLoopState, hint: string): boolean {
  * anything", "search first"). The check is left, the run explores again with the words as the last guidance line;
  * the loop guard forgets the acts so the same TYPE may run again. The SUBMIT gate opens again at the end.
  */
-export function reopenHint(tr: TrainingLoopState, hint: string): boolean {
-  if (tr.phase !== "review") return false;
+export function reopenHint(tr: TrainingLoopState, hint: string, o: { atGate?: boolean } = {}): boolean {
+  // D-rev22 (1): `atGate`: a redo at the "Click Send?" wait (phase gate, SUBMIT) reopens the step the same way.
+  if (tr.phase !== "review" && !(o.atGate && tr.phase === "gate" && tr.gate?.kind === "SUBMIT")) return false;
   tr.hints = addHint(tr.hints, hint);
   tr.ruleAsk = hint;
   tr.ruleAskFrom = tr.acts;

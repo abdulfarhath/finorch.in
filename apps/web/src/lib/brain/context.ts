@@ -194,6 +194,10 @@ const KNOWN_SHORT: ReadonlySet<string> = new Set([
   "password", "stuck", "its stuck", "it's stuck", "hurry", "faster", "slow", "why slow",
   // D-rev19b: one-word "I did it" replies: they go to the brain (confirm_done), never taken as the secret.
   "done", "paid", "sorted", "sent", "submitted", "finished", "completed", "did", "entered", "typed", "verified",
+  // D-rev22: two-word "I did it" / status replies, so the 1-2 word secret rule lets them reach the brain.
+  "its done", "it's done", "ok done", "all done", "done now", "ok sorted", "all sorted", "sorted now", "i paid", "paid now",
+  "i did", "i did it", "did it", "done it", "not received", "no code", "code sent", "not working", "logged out", "signed out",
+  "stop please", "please stop", "no wait", "wait now", "resend otp", "resend code", "resend it", "send again", "new otp",
 ]);
 
 /** D-rev19b: a known short word or command ("paid", "stop"), never a password (the R2 guard lets it reach the brain). */

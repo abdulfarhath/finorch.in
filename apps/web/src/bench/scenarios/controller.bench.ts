@@ -15,7 +15,7 @@ import { approveSend, lastCard, lastRun, runSkill, savedSubagent } from "../harn
 import { scenario } from "../harness/scenario";
 import { runPageAction } from "@/app/(app)/runs/[id]/actions";
 import { POST as apiPause } from "@/app/api/runs/[id]/pause/route";
-import { newCards, textOf, WA } from "../harness/states";
+import { enter, newCards, textOf, WA } from "../harness/states";
 import { whatsappScript, type ExplorerScript } from "../harness/explorer-policy";
 import type { World } from "../harness/world";
 
@@ -272,4 +272,47 @@ scenario("working:row-and-pause-keeps-stop", { invariants: false }, async (w) =>
   assert.equal((await w.allRuns()).find((r) => r.id === run.id)!.status, "paused");
   assert.equal((await repliesAfter(w, from)).length, 1, "one reply");
   assert.ok(await w.human.button(CONTROL_TERMS.buttons.stop), "the reply keeps [stop]");
+});
+
+// D-rev22 (1): "type it again" at a replay's "Click Send?" types the text again and asks again. The redo cancels the
+// SUBMIT wait; a closed wait is never the send: only [Yes] (the extension clicks) or a send seen on the page is.
+scenario("replay:redo-at-submit-gate-asks-again-then-yes-sends", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const run = (await enter(w, "WAIT_APPROVE_REPLAY"))!;
+  const sent = w.sent().length;
+  await w.human.say("type it again");
+  const now = (await w.allRuns()).find((r) => r.id === run.id)!;
+  assert.equal(w.sent().length, sent, "nothing is sent by a redo");
+  assert.ok(!["done", "stopped", "failed"].includes(now.status), `the run still waits (${now.status})`);
+  assert.equal(w.probe(w.ext.tab)?.composerText, "hi", "the box holds the text once");
+  assert.ok(await w.human.button("Yes"), "\"Click Send?\" is asked again");
+  await w.human.yes();
+  assert.deepEqual(w.sent().slice(sent).map((s) => [s.contact, s.text]), [["chinnu", "hi"]], "[Yes] sends it once");
+  assert.equal((await w.allRuns()).find((r) => r.id === run.id)!.status, "done");
+});
+
+// D-rev22 (5): a card press is one event (its card's message id + the action): a double click runs it once.
+scenario("press:double-click-continue-and-stop-run-once", { world: { values: LITE_VALUES }, invariants: { secrets: [SIM.password, SIM.captcha] } }, async (w) => {
+  await w.human.say("register my business on the portal");
+  const pw = [...(await w.human.cards())].reverse().find((c) => c.t === "missing_data" && JSON.stringify(c.data).includes("password"));
+  if (pw) await w.human.answer({ [((pw.data.items as { key: string }[])[0]!).key]: SIM.password }, { keep: true });
+  const run = (await lastRun(w))!;
+  await w.human.typeInPage("#f_captcha", SIM.captcha);
+  await w.human.pressInPage('button[type="submit"]');
+  const events = async () => (await q<{ event_id: string }>(w, `select event_id from controller_events`)).map((r) => r.event_id);
+  const gates = async () => Number((await q<{ n: string }>(w, `select count(*) as n from gate_events where run_id = '${run.id}'`))[0]!.n);
+  const before = await events();
+  const gatesBefore = await gates();
+  // The login card's main button (`continue`: "signed in").
+  const label = /signed in/i;
+  await Promise.all([w.human.click(label), w.human.click(label)]);
+  const added = (await events()).filter((e) => !before.includes(e));
+  assert.equal(added.length, 1, `one event for two clicks: ${JSON.stringify(added)}`);
+  assert.match(added[0]!, /^c:/, "the event id is the card's message id + the action");
+  assert.ok((await gates()) >= gatesBefore, "no gate row is lost");
+  // [stop] under a pause reply, clicked twice: one stop.
+  await w.human.say("wait");
+  const s0 = await events();
+  await Promise.all([w.human.click(CONTROL_TERMS.buttons.stop), w.human.click(CONTROL_TERMS.buttons.stop)]);
+  assert.equal((await events()).filter((e) => !s0.includes(e)).length, 1, "one stop event");
+  assert.equal((await w.allRuns()).find((r) => r.id === run.id)!.status, "stopped");
 });

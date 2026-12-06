@@ -17,3 +17,13 @@ test("redoMark: nothing typed yet, or no mark: nothing to redo", () => {
   assert.equal(redoMark(steps, null), undefined);
   assert.equal(redoMark(steps, "gone"), undefined);
 });
+
+test("D-rev22 (1): an approval is per run and step; a redo forgets it", async () => {
+  const { forgetApproval, markApproved, wasApproved } = await import("./approvals");
+  markApproved("run-a", "s5");
+  assert.equal(wasApproved("run-a", "s5"), true);
+  assert.equal(wasApproved("run-a", "s4"), false, "another step");
+  assert.equal(wasApproved("run-b", "s5"), false, "another run");
+  forgetApproval("run-a");
+  assert.equal(wasApproved("run-a", "s5"), false, "the redo cancelled it");
+});

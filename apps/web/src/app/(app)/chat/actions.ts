@@ -48,12 +48,12 @@ import { knownCard, knownSubagent, routeChatOrder } from "@/lib/known-subagent";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
-import { brainOn, brainTurn, modelThink } from "@/lib/brain/brain";
+import { brainOn, brainTurn, modelThink, replyWithTools } from "@/lib/brain/brain";
 import { parkRun } from "@/lib/brain/park";
 import { brainSummaryLater } from "@/lib/brain/summary-later";
 import { runIsOpen } from "@/lib/brain/context";
 import { loadBrainFacts, type LoadedFacts } from "@/lib/brain/load";
-import { choiceCard, type BrainButton, type BrainHands } from "@/lib/brain/tools";
+import { choiceCard, type BrainButton, type BrainCall, type BrainHands } from "@/lib/brain/tools";
 import { controllerText } from "@/lib/controller/brain-context";
 import { claimVia, handleUserEvent, type EffectOut, type Effects, type Handled, type HandleDeps, type ReplyButton, type UserEvent } from "@/lib/controller/handle";
 import { bare, type Intent } from "@/lib/controller/intent";
@@ -87,14 +87,18 @@ export type ChatResult = {
 
 const zId = z.uuid();
 /** `chatId` (M6 E4): the chat open on Home (`/?chat=<id>`); without it, the newest chat. */
-const zWhere = z.strictObject({ sessionId: zId.optional(), chatId: zId.optional() }).optional();
+const zWhere = z.strictObject({ sessionId: zId.optional(), chatId: zId.optional(), messageId: zId.optional() }).optional();
 const zOrder = z.strictObject({
   text: z.string().trim().min(1, "Type an order.").max(400, "Keep the order under 400 characters."),
   agentId: zId.optional(),
   sessionId: zId.optional(),
   chatId: zId.optional(),
+  /** D-rev22 (5): the order box's id for this submit (the user message id; a resubmit is the same event). */
+  messageId: zId.optional(),
 });
-type Where = { sessionId?: string; chatId?: string };
+type Where = { sessionId?: string; chatId?: string; messageId?: string };
+/** D-rev22 (5): the stable id of a card press: the card's message id + the action (+ its gate); a fresh id without one. */
+const pressId = (messageId: string | undefined, what: string) => (messageId ? `c:${messageId}:${what}` : `b:${randomUUID()}`);
 const who = (user: { id: string }) => ({ userId: user.id, actor: "user" });
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const paths = (r: ChatResult) => {
@@ -127,7 +131,9 @@ export async function giveOrder(input: unknown): Promise<ChatResult> {
   const p = zOrder.safeParse(input);
   if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid order." };
   const { text, agentId, sessionId, chatId } = p.data;
-  return controlChat({ sessionId, chatId }, () => ({ via: "words", id: `w:${randomUUID()}`, text }), { agentId });
+  // D-rev22 (5): the event id is the user message's id (the order box sends one per submit; a resubmit is one event).
+  const msgId = p.data.messageId ?? randomUUID();
+  return controlChat({ sessionId, chatId }, () => ({ via: "words", id: `w:${msgId}`, text }), { agentId, msgId });
 }
 
 /** loop 7.2: the dispatch event of the router's pick (agents, the picked agent's subagents; ids and names only). */
@@ -154,6 +160,8 @@ type ControlOut = {
   userId: string; chatId: string; agentId?: string; sessionId?: string; runId: string | null;
   checking: string[]; ended: { id: string; status: RunStatus }[]; after: (() => void)[];
   start?: ExtStart; site?: ChatResult; dispatch?: DispatchInput; answer?: { runId: string; saved: string[] }; plan?: string[]; tok: number;
+  /** D-rev22 (5): the user message id of a words event (= its event id). */
+  msgId?: string;
 };
 
 /** M10 / CORE2-2: honest lines when an effect could not do what the intent asked (never a canned refusal). */
@@ -169,12 +177,12 @@ const VALUE_STILL_ASKED = (label: string) => `I still need the ${label}. Type it
 const REDO_WORDS = "Do the last step again: clear the field first, type the text once, then check it.";
 
 /** One user act through the controller: words, a card button or a side panel frame (`ev` gets the chat id). */
-async function controlChat(where: Where, ev: (chatId: string) => UserEvent, o: { agentId?: string } = {}): Promise<ChatResult> {
+async function controlChat(where: Where, ev: (chatId: string) => UserEvent, o: { agentId?: string; msgId?: string } = {}): Promise<ChatResult> {
   let out: ControlOut;
   try {
     out = await withRequestUser(async (tx, user) => ({
       userId: user.id, chatId: await chatFor(tx, user, where), ...(o.agentId ? { agentId: o.agentId } : {}), ...(where.sessionId ? { sessionId: where.sessionId } : {}),
-      runId: null, checking: [], ended: [], after: [], tok: 0,
+      runId: null, checking: [], ended: [], after: [], tok: 0, ...(o.msgId ? { msgId: o.msgId } : {}),
     }));
   } catch (e) {
     return refuse(e, where.chatId);
@@ -235,7 +243,12 @@ function liveDeps(out: ControlOut): HandleDeps {
           // D-rev19: one act at a time per chat: the chat's task row is locked, the state is read again under it.
           await tx.execute(sql`select 1 from chat_task_state where chat_id = ${chatId} for update`);
           const facts = await loadControllerFacts(tx, chatId, { startAsk: startAsk(user.id, chatId) });
-          return fn({ facts, claim: claimVia(claimEvent, tx, chatId), effects: liveEffects(tx, user, chatId, out) });
+          // D-rev22 (6): the brain's card tools, in this locked transaction (the run and session read here).
+          const sessionOf = async () => (await loadBrainFacts(tx, chatId)).sessionId ?? (await userSession(tx, user.id)).id;
+          const openRun = () => (facts.run && !["done", "failed", "stopped"].includes(facts.run.status) ? facts.run.id : null);
+          const cardTools = (calls: readonly unknown[], reply: string) =>
+            replyWithTools(reply, calls as BrainCall[], cardHands(tx, user, chatId, { sessionOf, openRun }));
+          return fn({ facts, claim: claimVia(claimEvent, tx, chatId), effects: liveEffects(tx, user, chatId, out), cardTools });
         });
       } catch (e) {
         Object.assign(out, saved); // the transaction rolled back: nothing it collected happened
@@ -262,21 +275,20 @@ function liveDeps(out: ControlOut): HandleDeps {
           if (runId && r.filled.length) out.answer = { runId, saved: r.filled };
           return r.filled;
         },
-        appendUser: (t, o) => appendCard(tx, user.id, "user", textCard(t), { chatId, ...(o.order ? { order: true as const } : {}) }),
+        appendUser: (t, o) => appendCard(tx, user.id, "user", textCard(t), { chatId, ...(o.order ? { order: true as const } : {}), ...(out.msgId ? { id: out.msgId } : {}) }),
         // D-rev10: the open run's id (and its cap) in ctx, so brain calls count against the run's token cap.
         think: async (vars, allowed) => {
           const runId = openRun();
           const cap = runId && loaded?.facts.run?.mode === "training" ? await runTokenCap(tx, user.id) : undefined;
           return modelThink({ tx, userId: user.id, sessionId: await sessionOf(), ...(runId ? { runId } : {}), ...(cap ? { runTokenCap: cap } : {}) })(vars, allowed);
         },
-        hands: cardHands(tx, user, chatId, { sessionOf, openRun }),
       }, { controller: controllerText(view.state, view.allowed), allowed: view.allowed });
       if (!pick) return null;
       out.plan = pick.steps;
       out.tok = pick.tok;
-      return { intent: pick.intent, reply: pick.reply };
+      return { intent: pick.intent, reply: pick.reply, tools: pick.tools };
     }),
-    appendUser: (chatId, text) => withRequestUser((tx, user) => appendCard(tx, user.id, "user", textCard(text), { chatId })),
+    appendUser: (chatId, text) => withRequestUser((tx, user) => appendCard(tx, user.id, "user", textCard(text), { chatId, ...(out.msgId ? { id: out.msgId } : {}) })),
     reply: (chatId, text, buttons) => withRequestUser(async (tx, user) => {
       const bs = (buttons ?? []).map((b) => replyAction(b, out.runId)).filter((b): b is BrainButton => !!b);
       const tok = out.tok;
@@ -572,7 +584,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       if (!r) return fail();
       if (r.mode === zRunMode.enum.training) {
         // TYPE: clear, type, read back; at the approve card the step reopens, then Send is asked again (steerRun reopen).
-        const s = await steerRun(tx, runId, REDO_WORDS);
+        const s = await steerRun(tx, runId, REDO_WORDS, { redo: true });
         if (s.took === "no") return fail();
         if (s.took === "resumed" || s.took === "reopened") moved(s.run);
         return ok();
@@ -1241,7 +1253,7 @@ async function runButton(runId: string, where: Where, intent: Intent, o: { id?: 
   });
   if (!at) return { error: "This task is not in a chat any more." };
   if (at.run !== runId) return o.other ? o.other() : { error: CONTROL_TERMS.oldQuestion };
-  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? `b:${randomUUID()}`, intent }));
+  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent }));
 }
 
 /**
@@ -1439,7 +1451,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // M12 J7: [resume] on "Back to …?": the chat's parked run goes on in this chat (no run page).
         // CORE2-2 phase 2: the [resume] is the controller's `resume` at "parked" (unparkRun is its bound effect).
         const parked = await inChat(async (tx, _user, c) => (await chatTaskStateOf(tx, c))?.parkedRunId === a.runId);
-        if (parked && chatId) return controlChat({ ...where, chatId }, () => ({ via: "button", id: `b:${randomUUID()}`, intent: bare("resume") }));
+        if (parked && chatId) return controlChat({ ...where, chatId }, () => ({ via: "button", id: pressId(where.messageId, `${a.runId}:resume`), intent: bare("resume") }));
         const start = await inChat(async (tx, user, c): Promise<ExtStart> => {
           const { runId } = await retryRun(tx, user, { runId: a.runId, fromStep: a.fromStep });
           // Review fix 4: a message is a turn only of the chat task's run, so the new run of a retry becomes that run.
@@ -1511,7 +1523,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           const c = await inChat(async (_tx, user, id) => (openAsk(user.id, id) ? id : null));
           // The card's own question is closed: its words never answer another wait (a value the run asks now).
           if (!c) return { error: "This question is closed. Give the order again." };
-          return controlChat({ ...where, chatId: c }, () => ({ via: "button", id: `b:${randomUUID()}`, intent: bare("answer"), text: siteAnswer.slice(0, 300) }));
+          return controlChat({ ...where, chatId: c }, () => ({ via: "button", id: pressId(where.messageId, "site"), intent: bare("answer"), text: siteAnswer.slice(0, 300) }));
         }
         const r = await inChat(async (tx, user) => {
           const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];

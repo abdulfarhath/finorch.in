@@ -48,7 +48,9 @@ scenario("words:one-reply-per-message-no-canned-refusal", { invariants: false },
       const brainBefore = w.model.byTool("brain_reply").filter((r) => /<message>\(none\)<\/message>/.test(r.text)).length;
       await w.human.say(msg);
       const events = w.model.byTool("brain_reply").filter((r) => /<message>\(none\)<\/message>/.test(r.text)).length - brainBefore;
-      const replies = (await newCards(w, from)).filter((c) => c.t === "text" && !/^Used “/.test(textOf(c)) && c.data.memory === undefined).map(textOf);
+      // The run's own "Click Send?" [Yes] card (asked again after a redo) is the run's, not a reply (as words-matrix).
+      const runCard = (c: { data: Record<string, unknown> }) => ((c.data.buttons ?? []) as { action?: { type?: string } }[]).some((b) => b.action?.type === "approve_click");
+      const replies = (await newCards(w, from)).filter((c) => c.t === "text" && !/^Used “/.test(textOf(c)) && c.data.memory === undefined && !runCard(c)).map(textOf);
       const own = replies.length - events;
       if (own !== 1) bad.push(`${s} "${msg}": ${own} replies (${replies.join(" / ")})`);
       if (replies.some((r) => /run not found|could not think|goes on by itself|another run is still open|other chat is still working|did not pass|could not take that/i.test(r))) bad.push(`${s} "${msg}": canned refusal: ${replies.join(" / ")}`);
@@ -74,8 +76,9 @@ scenario("words:review-after-end-no-run-not-found", { invariants: false }, async
 
 // The WhatsApp list stays still here (rotate off): this row checks the three input paths; a list that moves between
 // replays is CORE2-3's row (recipes:replay-changed-list-no-pause), which would end the 2nd replay in needs_repair first.
-// Known red (D-core2-2b): [Yes] and "yes" agree; the side panel's main button at the approve card still sends
-// `continue` ("I did it"), so the run ends done with nothing sent. It needs the panel to send the approve and the
+// Known red (D-core2-2c, D-rev22): [Yes] and "yes" agree. The side panel's main button at the approve card sends
+// `continue` ("I did it"); since D-rev22 a closed wait is never the send, so the run asks again (nothing sent, not
+// done) instead of ending done. It needs the panel to send the approve and the
 // panel frames to reach the controller with the socket's user (the extension and gateway are the CORE2-5 lane's now).
 scenario("words:buttons-and-side-panel-same-path", { knownRed: "CORE2-2", invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   // The same "Click Send?" answered three ways: the chat's [Yes], the word "yes", the side panel's button.

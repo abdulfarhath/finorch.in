@@ -36,7 +36,6 @@ async function pickFor(out: BrainOut, run: BrainRun | null, o: { parked?: string
     saveValues: async () => [],
     appendUser: async () => {},
     think: async (vars) => { log.prompts.push(vars); return { out: zBrainOut.parse(out), tok: 1 }; },
-    hands: hands(log),
   };
   return { r: await brainTurn("x", d, { controller: "test", allowed: INTENT_NAMES }), log };
 }

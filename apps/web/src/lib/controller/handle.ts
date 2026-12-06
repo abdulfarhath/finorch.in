@@ -14,7 +14,7 @@
  * list). No word list decides an action here.
  */
 import { CONTROL_TERMS, type ControlAction } from "@orchesh/shared";
-import { isKnownShort, SECRET_NOT_KEPT } from "../brain/context";
+import { looksLikeSecretReply, SECRET_NOT_KEPT } from "../brain/context";
 import { hintHasSecret } from "../engine/hints";
 import { bare, zIntent, type Intent, type IntentName } from "./intent";
 import { deriveState, stateKey, type ControllerFacts, type ControllerState } from "./state";
@@ -121,6 +121,11 @@ export type LockedChat = {
   claim(eventId: string): Promise<boolean>;
   /** The effects, bound to this transaction. */
   effects: Effects;
+  /**
+   * D-rev22 (6): runs the brain's card tools (ask_value, ask_choice, use_connector) in this transaction and returns
+   * the reply with the notes of refused ones. Called only after the intent was allowed and its action worked.
+   */
+  cardTools?(calls: readonly unknown[], reply: string): Promise<string>;
 };
 
 /**
@@ -144,7 +149,7 @@ export interface HandleDeps {
    * The brain (phase 2: brainChat with brain-context.ts intentTool(allowed)). It stores the user's message (I4: typed
    * values saved and masked) and returns its pick: an intent from `allowed` and its words. null: no answer.
    */
-  classify(chatId: string, text: string, view: { state: ControllerState; allowed: IntentName[] }): Promise<{ intent: unknown; reply: string } | null>;
+  classify(chatId: string, text: string, view: { state: ControllerState; allowed: IntentName[] }): Promise<{ intent: unknown; reply: string; tools?: readonly unknown[] } | null>;
   /** Stores the user's words when no model call does it ("/" command, brain off, a secret not kept). */
   appendUser(chatId: string, text: string): Promise<void>;
   /** The one reply to a chat message (with the controller's own buttons, when it gives some). */
@@ -167,18 +172,45 @@ const SECRET_GATES: ReadonlySet<string> = new Set(["LOGIN", "OTP", "CAPTCHA", "A
 /** A digit anywhere: maybe an OTP, a PIN, a password. */
 const DIGIT = /\p{N}/u;
 
+/** Words that name a secret: a token after one of them is maybe the secret ("my pwd sunshine", "pin: hunter"). */
+const SECRET_WORD = new Set(["password", "passwd", "pwd", "pass", "passcode", "pin", "mpin", "otp"]);
+/** Words between a secret word and its value ("the password is …"), skipped. */
+const LINK_WORD = new Set(["is", "was", "=", ":", "-", "it's", "its"]);
+/** Words after a secret word that say something about it, not the value ("the otp is not received"). */
+const ABOUT_WORD = new Set([
+  "not", "never", "yet", "field", "box", "page", "here", "there", "again", "please", "now", "wrong", "expired", "invalid",
+  "incorrect", "received", "sent", "came", "didn't", "did", "does", "doesn't", "has", "have", "isn't", "wasn't", "empty",
+  "missing", "blank", "ok", "okay", "done", "too", "also", "for", "on", "in", "to", "and", "but", "or",
+]);
+
+/** D-rev22 (2): a secret word with a value-like token after it ("password sunshine", "the pwd is Tiger Lily"). */
+function namesSecret(text: string): boolean {
+  const ws = text.toLowerCase().split(/\s+/).map((x) => x.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'=:-]+$/gu, "")).filter(Boolean);
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i]!.replace(/[:=]+$/, "");
+    if (!SECRET_WORD.has(w)) continue;
+    let j = i + 1;
+    while (j < ws.length && LINK_WORD.has(ws[j]!)) j++;
+    if (j < ws.length && !ABOUT_WORD.has(ws[j]!)) return true;
+  }
+  return false;
+}
+
 /**
- * D-rev19b (R2, agreed with the other chat): the code-only secret guard at a login / OTP / captcha / payment / signing
- * wait, or on a page with a password field (the secretField fact). true = maybe the secret itself: a digit, a secret
- * shape (hintHasSecret: mixed or random tokens, "pwd: …"), or ONE word that is not a known short word (KNOWN_SHORT,
- * "sunshine"). Never stored, never sent to the model, closes nothing. Everything else ("its done", "ok sorted",
- * "logged in", "which number?") goes to the brain for its intent, with no word list.
+ * D-rev19b + D-rev22 (R2): the code-only secret guard at a login / OTP / captcha / payment / signing wait, or on a page
+ * with a password field (the secretField fact). true = maybe the secret itself, never stored, never sent to the model,
+ * closes nothing:
+ * - a digit, or a secret shape (hintHasSecret: mixed or random tokens, "pwd: …");
+ * - 1 or 2 words that are not a known short word (KNOWN_SHORT: "sunshine", "Tiger Lily"; main's looksLikeSecretReply);
+ * - a secret word with a token after it ("password sunshine", "my pwd sunshine").
+ * A question ("where do I type the password?") and the known short words ("stop", "done", "logged in", "its done",
+ * "ok sorted") go to the brain for their intent, with no word list.
  */
 export function secretGuard(s: ControllerState, text: string): boolean {
   if (!s.secretField && !(s.gateKind && SECRET_GATES.has(s.gateKind))) return false;
   if (DIGIT.test(text) || hintHasSecret(text)) return true;
-  const one = text.trim().split(/\s+/).filter(Boolean).length === 1;
-  return one && !text.includes("?") && !isKnownShort(text);
+  if (text.includes("?")) return false;
+  return looksLikeSecretReply(text) || namesSecret(text);
 }
 
 const DONE_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.done, intent: bare("confirm_done") });
@@ -222,7 +254,7 @@ const NO_ACTIVE_RUN: ReadonlySet<string> = new Set(["idle", "done", "failed", "p
 
 const notNow = (allowed: readonly IntentName[]) => CONTROL_TERMS.notNow(allowed.map((i) => CONTROL_TERMS.intent[i]).join(", "));
 
-type Picked = { intent: Intent; words?: string } | { reply: string; buttons?: ReplyButton[] };
+type Picked = { intent: Intent; words?: string; tools?: readonly unknown[] } | { reply: string; buttons?: ReplyButton[] };
 
 /** The one intent of this event, or the one reply when there is none. Words: guard, "/" command, then the brain. */
 async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: IntentName[], deps: HandleDeps): Promise<Picked> {
@@ -256,7 +288,7 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
   const p = zIntent.safeParse(out.intent);
   // The tool enum holds only `allowed`; a pick outside it (or a broken one) runs nothing (I8: never a false promise).
   if (!p.success || !allowed.includes(p.data.intent)) return { reply: notNow(allowed) };
-  return { intent: p.data, words: out.reply.trim() || undefined };
+  return { intent: p.data, words: out.reply.trim() || undefined, ...(out.tools?.length ? { tools: out.tools } : {}) };
 }
 
 /** Runs one decided action through the effects. Pure dispatch: the table decided; this only composes calls. */
@@ -347,7 +379,9 @@ class Rollback extends Error {
 function oldCard(ev: UserEvent, intent: Intent, s: ControllerState): boolean {
   if (intent.intent !== "approve" && intent.intent !== "decline") return false;
   if (intent.gateId) return intent.gateId !== s.gateId;
-  return ev.via === "button";
+  // D-rev22 (3): a button with no gate id is old only where a gate id is the card's proof (wait:approve, D-rev19 2);
+  // the field review has no gate yet (the run page's confirm, "yes" on the values).
+  return ev.via === "button" && stateKey(s) === "wait:approve";
 }
 
 /** The run, gate and row the words were picked for. */
@@ -383,8 +417,13 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       if (!(await t.claim(event.id))) return { state, action, ok: false, reply: "" };
       const said = event.via === "words" ? event.text : event.via === "button" ? event.text ?? "" : "";
       const out = await runAction(action.kind, intent, state, chatId, said, t.effects);
+      // D-rev22 (5): the event is claimed only when its effect worked: a failed effect rolls back (the claim too), so
+      // the same press or message may be tried again; the reply says what went wrong in plain words.
+      if (!out.ok) throw new Rollback(out);
+      // D-rev22 (6): the brain's card tools run here: after the allowed check, after the action, under the lock.
+      const brainSaid = picked.tools && t.cardTools ? (await t.cardTools(picked.tools, picked.words ?? "")).trim() || undefined : picked.words;
       // The reply is written after the result: a code fact first, then the brain's words (only when it worked), then ours.
-      const reply = out.ok ? out.say ?? picked.words ?? CONTROL_TERMS.done[action.kind] : out.say ?? CONTROL_TERMS.failed;
+      const reply = out.say ?? brainSaid ?? CONTROL_TERMS.done[action.kind];
       return { state, action, ok: out.ok, reply };
     });
   } catch (e) {

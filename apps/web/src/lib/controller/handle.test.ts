@@ -34,15 +34,15 @@ function fakeEffects(calls: Call[], over: Over): Effects {
 
 type World = {
   calls: Call[]; replies: string[]; buttons: (ReplyButton[] | undefined)[]; users: string[]; offered: IntentName[][];
-  txs: number; rolledBack: number; claimed: Set<string>; deps: HandleDeps;
+  txs: number; rolledBack: number; claimed: Set<string>; deps: HandleDeps; toolRuns: string[];
 };
 
 /**
  * One chat. `brain`: what the fake model picks for a phrase (null: no answer); it respects the tool enum like a forced
  * tool call, except with `ignoreEnum`. `locked`: the facts the lock reads (default: the same as the view).
  */
-function world(f: ControllerFacts, brain: (text: string) => Intent | null, o: { brainOn?: boolean; over?: Over; ignoreEnum?: boolean; locked?: ControllerFacts } = {}): World {
-  const w: World = { calls: [], replies: [], buttons: [], users: [], offered: [], txs: 0, rolledBack: 0, claimed: new Set(), deps: undefined as unknown as HandleDeps };
+function world(f: ControllerFacts, brain: (text: string) => Intent | null, o: { brainOn?: boolean; over?: Over; ignoreEnum?: boolean; locked?: ControllerFacts; tools?: string[] } = {}): World {
+  const w: World = { calls: [], replies: [], buttons: [], users: [], offered: [], txs: 0, rolledBack: 0, claimed: new Set(), deps: undefined as unknown as HandleDeps, toolRuns: [] };
   const effects = fakeEffects(w.calls, o.over ?? {});
   w.deps = {
     facts: async () => f,
@@ -53,18 +53,24 @@ function world(f: ControllerFacts, brain: (text: string) => Intent | null, o: { 
       const intent = brain(text);
       if (!intent) return null;
       if (!o.ignoreEnum && !view.allowed.includes(intent.intent)) return { intent: { intent: "question" }, reply: "I can help with that." };
-      return { intent, reply: `brain: ${intent.intent}` };
+      return { intent, reply: `brain: ${intent.intent}`, ...(o.tools ? { tools: o.tools } : {}) };
     },
     appendUser: async (_c, t) => { w.users.push(t); },
     reply: async (_c, t, b) => { w.replies.push(t); w.buttons.push(b); },
     transaction: async (_chat, fn) => {
       w.txs += 1;
       const before = w.calls.length;
+      const mine: string[] = [];
+      const claim = async (id: string) => (w.claimed.has(id) ? false : (w.claimed.add(id), mine.push(id), true));
+      const tools = w.toolRuns.length;
+      const cardTools = async (calls: readonly unknown[], reply: string) => { w.toolRuns.push(...calls.map(String)); return `${reply} (tools ran)`; };
       try {
-        return await fn({ facts: o.locked ?? f, claim: async (id) => (w.claimed.has(id) ? false : (w.claimed.add(id), true)), effects });
+        return await fn({ facts: o.locked ?? f, claim, effects, cardTools });
       } catch (e) {
         w.rolledBack += 1;
-        w.calls.splice(before); // the fake DB drops what the transaction did
+        w.calls.splice(before); // the fake DB drops what the transaction did: the claim and the tools' cards too
+        for (const id of mine) w.claimed.delete(id);
+        w.toolRuns.splice(tools);
         throw e;
       }
     },
@@ -283,6 +289,17 @@ test("secretGuard: only at a secret wait; digits, secret shapes and one unknown 
   assert.equal(secretGuard(deriveState(SECRET_WAITS.secretField!), "sunshine"), true, "a password page");
   assert.equal(secretGuard(deriveState(ROWS.running), "482913"), false, "no secret wait");
   assert.equal(secretGuard(deriveState(ROWS["wait:approve"]), "sunshine"), false, "SUBMIT is no secret wait");
+});
+
+test("D-rev22 (2): at a login wait any 1-2 unknown words, and a secret word with a token after it, are the secret", () => {
+  const login = deriveState(SECRET_WAITS.LOGIN!);
+  for (const t of ["password sunshine", "Tiger Lily", "my pwd sunshine", "sunshine", "my password is sunshine", "pin: hunter", "passcode tiger", "otp: abcdef", "the pwd is Tiger Lily"]) {
+    assert.equal(secretGuard(login, t), true, t);
+  }
+  for (const t of ["where do I type the password?", "what is the otp?", "stop", "done", "logged in", "its done", "ok sorted", "it's done", "not received",
+    "the otp is not received", "I did not get the code yet", "password field is empty", "I pressed send"]) {
+    assert.equal(secretGuard(login, t), false, t);
+  }
 });
 
 // ── D-rev19 item 2: [Yes] carries its gate id ──
@@ -522,4 +539,47 @@ test("a pause keeps [stop] under the one reply", async () => {
   await handleUserEvent("chat-1", say(PLAIN), w.deps);
   assert.deepEqual(w.calls, [["controlRun", "run-1", "pause"]]);
   assert.deepEqual(w.buttons[0]?.map((b) => b.intent.intent), ["stop"]);
+});
+
+test("D-rev22 (3): a button approve with no gate id is old only at wait:approve; at the field review it confirms", async () => {
+  const review = world(ROWS["wait:review"]!, ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "approve" }), review.deps);
+  assert.deepEqual(review.calls, [["confirmReview", "run-1"]], "the run page's confirm at a learning field review");
+  const gate = world(ROWS["wait:approve"]!, ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "approve" }), gate.deps);
+  assert.deepEqual(gate.calls, [], "a [Yes] with no gate id never clicks Send");
+});
+
+test("D-rev22 (5): a failed effect rolls back its claim (the same event may run again) and says why in plain words", async () => {
+  const w = world(R({ status: "waiting_human", openGate: { id: "g", kind: "SUBMIT" } }), () => ({ intent: "confirm_done" }), { over: { checkPost: { ok: false, say: "I see no sent message yet." } } });
+  const ev = say("its done");
+  await handleUserEvent("chat-1", ev, w.deps);
+  assert.equal(w.rolledBack, 1);
+  assert.equal(w.claimed.has(ev.id), false, "not claimed: it did not work");
+  assert.deepEqual(w.replies, ["I see no sent message yet."]);
+});
+
+test("D-rev22 (5): the same press twice (a double click: one card message id + action) runs once", async () => {
+  for (const intent of ["stop", "confirm_done"] as const) {
+    const f = intent === "stop" ? ROWS.running! : R({ status: "waiting_human", openGate: { id: "g", kind: "LOGIN" } });
+    const w = world(f, ownerBrain);
+    const ev = press({ intent }, "c:msg-1:continue");
+    await handleUserEvent("chat-1", ev, w.deps);
+    await handleUserEvent("chat-1", ev, w.deps);
+    assert.equal(w.calls.length, 1, `${intent}: one effect for two clicks (${JSON.stringify(w.calls)})`);
+  }
+});
+
+test("D-rev22 (6): the brain's card tools run only after the allowed check and the action, under the lock", async () => {
+  const off = world(ROWS.idle!, () => ({ intent: "stop" }), { ignoreEnum: true, tools: ["ask_value"] });
+  await handleUserEvent("chat-1", say("stop"), off.deps);
+  assert.deepEqual(off.toolRuns, [], "a pick outside the allowed list runs no tool");
+  const failed = world(R({ status: "waiting_human", openGate: { id: "g", kind: "SUBMIT" } }), () => ({ intent: "confirm_done" }), { tools: ["ask_value"], over: { checkPost: { ok: false } } });
+  await handleUserEvent("chat-1", say("its done"), failed.deps);
+  assert.deepEqual(failed.toolRuns, [], "a failed action runs no tool");
+  const ok = world(ROWS.running!, () => ({ intent: "question" }), { tools: ["ask_choice"] });
+  await handleUserEvent("chat-1", say("which one?"), ok.deps);
+  assert.deepEqual(ok.toolRuns, ["ask_choice"]);
+  assert.deepEqual(ok.replies, ["brain: question (tools ran)"]);
+  assert.equal(ok.txs, 1, "in the locked transaction");
 });

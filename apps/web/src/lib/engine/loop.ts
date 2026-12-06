@@ -40,6 +40,7 @@ import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
 import { isHumanDoneStep } from "./human-done";
+import { forgetApproval, markApproved, wasApproved } from "./approvals";
 import { autoGoOnWords } from "@/components/templates/handoff";
 import { textCard } from "../orchestrator-chat";
 import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
@@ -473,7 +474,12 @@ async function steps(st: RunState): Promise<void> {
     const gk = gateOf(st, step);
     if (gk) {
       const g0 = v.lastGate;
-      if (g0?.stepId === step.id && g0.closedAt) { await confirmHuman(st, [step], snap.page_sig); continue; }
+      // D-rev22 (1): a SUBMIT / SEND step is done only after [Yes] (the extension clicked) or a send seen on the page.
+      if (g0?.stepId === step.id && g0.closedAt && (!mayApprove(gk) || wasApproved(st.runId, step.id) || humanDone(step, snap))) {
+        forgetApproval(st.runId);
+        await confirmHuman(st, [step], snap.page_sig);
+        continue;
+      }
       // The gate's page is not up yet (the human is still on an earlier page): ask there, not here.
       if (behind) return poll(st, WATCH_POLL_MS);
       // F-09: the user checks the fields (field_review) once before final submit. Resume → the SUBMIT gate.
@@ -1123,6 +1129,7 @@ async function onApproved(st: RunState, ok: boolean) {
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
     const target = g && mayApprove(g.kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === g.stepId)) : undefined;
     if (!g || !target) return;
+    if (ok && g.stepId) markApproved(st.runId, g.stepId);
     if (ok) return writeReplayCard(t, st.userId, st.sessionId, textCard(clickedWords(target)));
     await writeReplayCard(t, st.userId, st.sessionId, textCard(reaskWords(target)));
     await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, g.id, target, st.host ?? st.recipe.domains[0]));

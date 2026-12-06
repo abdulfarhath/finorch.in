@@ -1,11 +1,14 @@
 /**
  * CORE2-2 (SPEC-5 §6.3 retry_step, D-core2-2b): "type it again" in a REPLAY run. The replay loop picks up at the step
  * after `runs.confirmed_step_id` (packages/db resumePoint), so a redo moves that mark back to the step before the last
- * TYPE / SELECT step done, closes the open wait (the approve card: nothing is clicked) and runs again: the step types
+ * TYPE / SELECT step done, cancels the open wait (the approve card: nothing is clicked) and runs again: the step types
  * its value again (the extension clears the field first and reads it back), then Send is asked again (D-cc2).
+ * D-rev22: cancel = the wait row ends and any earlier [Yes] is forgotten; the loop never reads that ended SUBMIT wait
+ * as the send (loop.ts confirms a SUBMIT / SEND step only after [Yes] or a send seen on the page).
  */
 import { closeGate, eq, isTerminal, loadVerifiedSkill, runs, transition, type Tx } from "@orchesh/db";
 import { zRunStatus } from "@orchesh/shared";
+import { forgetApproval } from "./approvals";
 
 /** The step id to set as confirmed so the last typing step runs again; undefined: nothing to redo. Pure. */
 export function redoMark(steps: readonly { id: string; op?: string }[], confirmed: string | null): string | null | undefined {
@@ -24,6 +27,7 @@ export async function redoReplayStep(tx: Tx, runId: string) {
   const mark = skill ? redoMark(skill.recipe.steps, r.confirmed) : undefined;
   if (mark === undefined) return null;
   await tx.update(runs).set({ confirmedStepId: mark }).where(eq(runs.id, runId));
+  forgetApproval(runId);
   if (r.status === zRunStatus.enum.waiting_human) return closeGate(tx, runId);
   return r.status === zRunStatus.enum.running ? { id: runId, status: r.status } : transition(tx, runId, zRunStatus.enum.running);
 }

@@ -1457,7 +1457,7 @@ type SteerResult =
  * unless it is in the order, and on a page with a password field only a sentence (hintOkOnSecretPage). Never logs the
  * words. The brain's `steer` tool calls this (or turnTraining).
  */
-export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}): Promise<SteerResult> {
+export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean; redo?: boolean } = {}): Promise<SteerResult> {
   const hint = cleanHint(words);
   if (!hint || hintHasSecret(hint)) return { took: "no", why: "refused" };
   const [r] = await tx.select({ mode: runs.mode, status: runs.status, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
@@ -1474,8 +1474,14 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return { took: "no", why: "refused" };
   // Re-checked under the run lock: the phase may have moved since the read above (takeHint: only on a stuck step;
   // a pending user-recorded step is kept, R7).
-  const done = await updateTraining(tx, runId, (tr, ls): SteerWay => {
+  const done = await updateTraining(tx, runId, (tr, ls): SteerWay | "cancel" => {
     const now = steerWay({ mode: r.mode, status: r.status, phase: tr.phase, openGate });
+    // D-rev22 (1): "type it again" at the "Click Send?" wait: the SUBMIT wait is cancelled and the step is done again
+    // (then Send is asked again). Only a redo does this; other words at that wait are kept as a hint (R4).
+    if (o.redo && tr.phase === "gate" && openGate === "SUBMIT" && reopenHint(tr, hint, { atGate: true })) {
+      if (ls.planDone) ls.planDone -= 1;
+      return "cancel";
+    }
     if (now === "resume") return takeHint(tr, hint) ? "resume" : "no";
     if (now === "reopen") {
       if (!reopenHint(tr, hint)) return "no";
@@ -1487,6 +1493,7 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   });
   if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId) };
   if (done === "reopen") return { took: "reopened", run: await transition(tx, runId, S.running) };
+  if (done === "cancel") return { took: "reopened", run: await closeGate(tx, runId) };
   if (done === "keep") {
     await abortCurrentStep(tx, runId); // M12 J6: the step that runs now is cut; the next one follows the words
     return { took: "kept", state: steerState(r.status) };

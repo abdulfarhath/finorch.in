@@ -13,7 +13,7 @@ import { zAiPurpose } from "@orchesh/shared";
 import { hintHasSecret } from "../engine/hints";
 import type { IntentName } from "../controller/intent";
 import { asksForSecret, brainVars, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
-import { brainTool, brainToolFor, runBrainTools, safeSteps, stepsMarkdown, zBrainOut, type BrainHands, type BrainOut, type ToolResult } from "./tools";
+import { brainTool, brainToolFor, runBrainTools, safeSteps, stepsMarkdown, zBrainOut, type BrainCall, type BrainHands, type BrainOut, type ToolResult } from "./tools";
 
 /** One model turn: the prompt's vars and the allowed intents in, the checked `brain_reply` out (+ tokens for `tok`). */
 export type Think = (vars: Record<string, string>, allowed?: readonly IntentName[]) => Promise<{ out: BrainOut; tok: number }>;
@@ -51,14 +51,22 @@ export interface TurnDeps {
   saveValues(found: { name: string; value: string; label: string }[]): Promise<string[]>;
   appendUser(text: string, o: { order: boolean }): Promise<void>;
   think: Think;
-  hands: BrainHands;
 }
 
 /**
  * The brain's pick for one message. `intent`: unchecked (the controller checks it against zIntent and `allowed`).
  * `reply`: its words with the notes of card tools that could not run. `steps`: the checked plan (a run card checklist).
  */
-export type BrainPick = { intent: unknown; reply: string; steps: string[]; tok: number; gave: string[]; vars: Record<string, string> };
+/**
+ * `tools`: the card tools the brain asked for, NOT run here (D-rev22 6): the controller runs them under the chat lock,
+ * only when the intent was allowed and its action worked (`replyWithTools`).
+ */
+export type BrainPick = { intent: unknown; reply: string; steps: string[]; tok: number; gave: string[]; vars: Record<string, string>; tools: BrainCall[] };
+
+/** D-rev22 (6): run the brain's card tools (checked as before) and add the notes of refused ones to the reply. */
+export async function replyWithTools(reply: string, calls: readonly BrainCall[], hands: BrainHands): Promise<string> {
+  return withNotes(reply, await runBrainTools(calls, hands));
+}
 
 /** The model's texts the user would read (reply, a value ask's label, a choice) ask for a secret in the chat. */
 const outAsksForSecret = (out: BrainOut) =>
@@ -103,7 +111,7 @@ export async function brainTurn(raw: string, deps: TurnDeps, view: { controller:
   if (thought && outAsksForSecret(thought.out)) thought = null;
   if (!thought) {
     // No answer from the model: a first order still starts with the user's own words (today's path), so the user is not stuck.
-    if (first && !secret && view.allowed.includes("new_order")) return { intent: { intent: "new_order", order: message }, reply: THINK_FAILED_START, steps: [], tok: 0, gave, vars };
+    if (first && !secret && view.allowed.includes("new_order")) return { intent: { intent: "new_order", order: message }, reply: THINK_FAILED_START, steps: [], tok: 0, gave, vars, tools: [] };
     return null;
   }
   const { out, tok } = thought;
@@ -113,9 +121,8 @@ export async function brainTurn(raw: string, deps: TurnDeps, view: { controller:
   const starts = STARTS.has(String((intent as { intent?: unknown }).intent));
   // Owner 6 Dec 2026: a plan that starts a task is shown ON the run card as a live checklist; else a numbered list.
   const steps = starts ? safeSteps(out.steps, asksForSecret) : [];
-  const tools = await runBrainTools(out.tools, deps.hands);
-  const reply = withNotes(steps.length ? out.reply : out.reply + planOf(out), tools);
-  return { intent, reply, steps, tok, gave, vars };
+  const reply = steps.length ? out.reply : out.reply + planOf(out);
+  return { intent, reply, steps, tok, gave, vars, tools: out.tools.filter((t) => t.name !== "none") };
 }
 
 /** A run event: nothing to decide, words only. */

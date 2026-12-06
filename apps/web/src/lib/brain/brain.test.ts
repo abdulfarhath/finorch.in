@@ -11,7 +11,7 @@ import { controllerText } from "../controller/brain-context";
 import { INTENT_NAMES, type IntentName } from "../controller/intent";
 import { deriveState } from "../controller/state";
 import { allowedIntents } from "../controller/table";
-import { brainSentence, brainTurn, SECRET_NOT_KEPT, THINK_FAILED_START, type BrainPick, type Think, type TurnDeps } from "./brain";
+import { brainSentence, brainTurn, replyWithTools, SECRET_NOT_KEPT, THINK_FAILED_START, type BrainPick, type Think, type TurnDeps } from "./brain";
 import {
   asksForSecret, blind, brainVars, cardLine, claimsValue, HIDDEN_SECRET, looksLikeSecretReply, PAGE_DATA_MAX, runIsOpen, secretWaitOpen, stateText, typedValues,
   type BrainFacts, type BrainRun,
@@ -76,7 +76,6 @@ function deps(run: BrainRun | null, out: BrainOut | Error, o: { first?: boolean 
     saveValues: async (found) => { log.values.push(...found.map((f) => f.value)); log.saved.push(...found.map((f) => f.name)); return found.map((f) => f.name); },
     appendUser: async (text, x) => { log.users.push({ text, order: x.order }); },
     think: fakeThink(log, out),
-    hands: fakeHands(log),
   };
   return { d, log };
 }
@@ -305,13 +304,15 @@ test("code checks each card tool: run tools are not brain tools, no PII, a bad v
   assert.deepEqual(log.hands, ["ask_value:session.pan", "ask_value:session.a", "ask_value:session.b"]);
 });
 
-test("brainTurn runs the card tools; a refused one adds its note to the one reply", async () => {
+test("D-rev22 (6): brainTurn runs no card tool; replyWithTools runs them and adds a refused one's note to the one reply", async () => {
   const { d, log } = deps(running, {
     reply: "I need two things.", tools: [{ name: "ask_value", value_name: "session.pan", label: "PAN" }, { name: "ask_value", value_name: "PAN number" }],
   });
   const r = picked(await turn("what do you need?", d));
+  assert.deepEqual(log.hands, [], "nothing runs in the brain turn (the controller runs the tools under its lock)");
+  assert.equal(r.tools.length, 2);
+  assert.equal(await replyWithTools(r.reply, r.tools, fakeHands(log)), "I need two things. (I could not ask for that value.)");
   assert.deepEqual(log.hands, ["ask_value:session.pan"]);
-  assert.equal(r.reply, "I need two things. (I could not ask for that value.)");
 });
 
 test("the tool schema caps at 2 tool calls and a short reply", () => {
