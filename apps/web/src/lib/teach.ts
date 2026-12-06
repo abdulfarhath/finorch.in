@@ -7,13 +7,14 @@ import { randomBytes } from "node:crypto";
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
   type TeachDraft, type TeachPlacement, type TeachStatus, type Tx,
-  agents, and, eq, inArray, loadVerifiedSkill, sessionBindHashes, sessionNames, skills, subagents, teachSessions, withUser,
+  and, eq, inArray, loadVerifiedSkill, sessionBindHashes, sessionNames, skills, subagents, teachSessions, withUser,
 } from "@orchesh/db";
 import { type Binds, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
 import { appDb } from "./db";
-import { alignSteps, checkRecipe, dryRun, fieldmapVar, keywordTokens, recipeTexts, traceVar } from "./teach-check";
+import { alignSteps, checkRecipe, dryRun, fieldmapVar, traceVar } from "./teach-check";
+import { placeSkill } from "./route-order";
 
 class TeachError extends Error {}
 
@@ -126,24 +127,19 @@ async function liveDomains(tx: Tx, subagentIds: string[]): Promise<Map<string, s
   return out;
 }
 
-/** Score = keyword overlap (recipe intents/labels vs agent + sub-agent keywords, names, examples) + 3 × shared domains. */
-export async function suggestPlacement(tx: Tx, recipe: Recipe): Promise<TeachPlacement> {
-  const words = keywordTokens(recipeTexts(recipe));
-  const agentRows = await tx.select({ id: agents.id, name: agents.name, keywords: agents.keywords }).from(agents);
-  const subs = await tx.select({
-    id: subagents.id, agentId: subagents.agentId, name: subagents.name, keywords: subagents.keywords, examples: subagents.examples,
-  }).from(subagents);
+/**
+ * CORE2-5 RN-2 (replaces the keyword + domain overlap guess): the new skill goes under the chat's agent
+ * (`chatAgentId`, chats.agent_id), else the one agent whose live skills already use the recipe's site, else no agent
+ * (`agentId` null: ask once; until that card exists the caller falls back as before). lib/route-order.ts placeSkill.
+ */
+export async function suggestPlacement(tx: Tx, recipe: Recipe, chatAgentId: string | null = null): Promise<TeachPlacement> {
+  const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId }).from(subagents);
   const domains = await liveDomains(tx, subs.map((s) => s.id));
-  let best: TeachPlacement = { agentId: null, score: 0, keywords: [], domains: [] };
-  for (const a of agentRows) {
-    const mine = subs.filter((s) => s.agentId === a.id);
-    const vocab = keywordTokens([a.name, ...a.keywords, ...mine.flatMap((s) => [s.name, ...s.keywords, ...s.examples])]);
-    const kw = [...words].filter((w) => vocab.has(w));
-    const dom = [...new Set(mine.flatMap((s) => domains.get(s.id) ?? []))].filter((d) => recipe.domains.includes(d));
-    const score = kw.length + 3 * dom.length;
-    if (score > best.score) best = { agentId: a.id, score, keywords: kw.slice(0, 8), domains: dom };
-  }
-  return best;
+  const onSite = subs.filter((s) => (domains.get(s.id) ?? []).some((d) => recipe.domains.includes(d)));
+  const p = placeSkill({ chatAgentId, siteAgentIds: onSite.map((s) => s.agentId) });
+  if (!("agentId" in p)) return { agentId: null, score: 0, keywords: [], domains: [] };
+  const dom = [...new Set(onSite.filter((s) => s.agentId === p.agentId).flatMap((s) => domains.get(s.id) ?? []))].filter((d) => recipe.domains.includes(d));
+  return { agentId: p.agentId, score: 1, keywords: [], domains: dom };
 }
 
 /** Extension id from EXTENSION_ORIGIN (`chrome-extension://<id>`), or null when unset / not an extension origin. */

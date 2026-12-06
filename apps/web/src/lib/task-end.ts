@@ -20,7 +20,7 @@ import { forgetSecrets } from "./sessions";
 import { secretsToForget } from "./engine/hands-rules";
 
 /** Statuses that get an outcome line: the end, and a run that waits for the user. */
-const OUTCOME_AT = new Set<string>(["done", "failed", "stopped", "waiting_human", "ready_to_submit"]);
+const OUTCOME_AT = new Set<string>(["done", "failed", "stopped", "waiting_human", "ready_to_submit", "needs_repair"]);
 
 /** Step intents of a run, in order: training = its saved steps; replay = the recipe intents of the steps that passed. */
 async function runIntents(tx: Tx, run: { id: string; skillId: string | null; ls: RunLoopState }): Promise<string[]> {

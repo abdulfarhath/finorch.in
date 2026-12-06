@@ -5,7 +5,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  bigint, boolean, check, index, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
+  type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
@@ -447,10 +447,15 @@ export const runs = pgTable("runs", {
   loopState: jsonb("loop_state").$type<RunLoopState>().notNull().default({}), // engine/loop.ts, written with each pause
   /** M5 D5: one line of what the run did, from step intents (never a value), <= 200 chars; written at its end. */
   outcome: text("outcome"),
+  /** CORE2-5 (0021): the chat the run belongs to (cards and the run slot go by it); null = started outside a chat. */
+  chatId: uuid("chat_id").references((): AnyPgColumn => chats.id, { onDelete: "set null" }),
+  /** CORE2-5 A4 (0021): the browser tab the run acts in, written once by the gateway from the first snapshot (setRunTab). */
+  tabId: integer("tab_id"),
 }, (t) => [
-  // One active run per work session that is not paused (M12 J7, 0014: a parked run is paused while its side task runs;
-  // createRun refuses a new run next to a paused run that is not parked).
-  uniqueIndex("runs_one_active_per_session").on(t.sessionId).where(sql`${t.status} not in ('done', 'failed', 'stopped', 'paused')`),
+  index("runs_chat_id_idx").on(t.chatId),
+  // CORE2-5 (R-5, RN-4; 0021 replaces 0014's runs_one_active_per_session): one active run per CHAT. A paused run (user
+  // pause, parked side task) does not hold the slot; a run with no chat holds none. createRun checks the same rule.
+  uniqueIndex("runs_one_active_per_chat").on(t.chatId).where(sql`${t.chatId} is not null and ${t.status} not in ('done', 'failed', 'stopped', 'paused')`),
 ]);
 
 export const runSteps = pgTable("run_steps", {
@@ -522,7 +527,10 @@ export const aiUsage = pgTable("ai_usage", {
 export const chats = pgTable("chats", {
   ...owned(),
   title: text("title"),
-});
+  /** CORE2-5 R-6 (0021): the chat's agent (a new skill is placed under it) and its skill (code: subagent, G8). */
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  subagentId: uuid("subagent_id").references(() => subagents.id, { onDelete: "set null" }),
+}, (t) => [index("chats_subagent_id_idx").on(t.subagentId)]);
 
 export const messages = pgTable("messages", {
   ...owned(),

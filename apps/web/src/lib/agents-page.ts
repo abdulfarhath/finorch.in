@@ -11,7 +11,7 @@ import { AVATAR_WHO, avatarWhoFor } from "../components/Avatar";
 
 /** Same status groups as the shell (shell-data.ts). */
 const LIVE: RunStatus[] = ["queued", "running"];
-const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit"];
+const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit", "needs_repair"];
 /** The agent's colour: its slug when that is a palette name, else by creation order (same rule as the shell). */
 const paletteOf = (slug: string, index: number): AgentPalette =>
   (AVATAR_WHO as readonly string[]).includes(slug) ? (slug as AgentPalette) : avatarWhoFor(index);

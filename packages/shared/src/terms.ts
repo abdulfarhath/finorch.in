@@ -253,6 +253,8 @@ export const EXT_START_TERMS = {
   no_recorder: "Not started: the recorder did not start in the tab.",
   binds_failed: "Not started: the extension could not read the value names.",
   failed: "Not started: the extension did not pick it up. Open the side panel and try again.",
+  // CORE2-5 A4: the run is pinned to a tab that is closed (or on another site now); it never moves to another tab.
+  tab_gone: "Not started: the tab this task works in was closed. Stop the task, then give the order again.",
 } as const;
 
 /** Home (Main.html) and Orchesh chat (Commander.html, Train.html) words (FX4.3, FX4.4). */
@@ -351,6 +353,7 @@ export const RUNS_TERMS = {
     waiting_human: TERMS.gate,
     paused: "paused",
     ready_to_submit: "your turn, submit",
+    needs_repair: "needs repair",
     done: "done",
     failed: "failed",
     stopped: "stopped",
@@ -627,7 +630,7 @@ export const RUN_TERMS = {
   saveSubagentLead: `Learning is done. Save the ${TERMS.subagent} so the next run does these steps.`,
   status: {
     queued: "queued", running: "working", waiting_human: "your turn", paused: "paused",
-    ready_to_submit: "check fields", done: "done", failed: "failed", stopped: "stopped",
+    ready_to_submit: "check fields", needs_repair: "needs repair", done: "done", failed: "failed", stopped: "stopped",
   },
   /** Polite live region: said when the status or a step changes, never on every poll. */
   announceStatus: (status: string) => `Run is ${status}.`,
@@ -654,7 +657,7 @@ export const RUN_CARD_TERMS = {
   back: "back to chat",
   status: {
     queued: "starting", running: "working", waiting_human: "waiting for you", paused: "paused",
-    ready_to_submit: "waiting for you", done: "done", failed: "failed", stopped: "stopped",
+    ready_to_submit: "waiting for you", needs_repair: "needs repair", done: "done", failed: "failed", stopped: "stopped",
   },
   working: {
     title: "Working in the tab",

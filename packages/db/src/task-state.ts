@@ -6,7 +6,7 @@
 import { eq, or, sql } from "drizzle-orm";
 import type { TaskStateStatus } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
-import { chatTaskState } from "./schema.ts";
+import { chatTaskState, runs } from "./schema.ts";
 
 type TaskStateInput = {
   userId: string; chatId: string; runId?: string | null; goal: string; site?: string | null; status: TaskStateStatus;
@@ -71,6 +71,9 @@ export async function putTaskSummary(tx: Tx, chatId: string, summary: string): P
  * outside a chat). Run cards go there, never to whichever chat is newest, so two chats never mix.
  */
 export async function chatOfRun(tx: Tx, runId: string): Promise<string | null> {
+  // CORE2-5: the run's own chat (runs.chat_id, 0021) first; older runs have none and go by the chat task links.
+  const [own] = await tx.select({ chatId: runs.chatId }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (own?.chatId) return own.chatId;
   // M12 J7: a parked run still belongs to its chat (its task row now names the side task's run).
   const [r] = await tx.select({ chatId: chatTaskState.chatId }).from(chatTaskState)
     .where(or(eq(chatTaskState.runId, runId), eq(chatTaskState.parkedRunId, runId))).limit(1);

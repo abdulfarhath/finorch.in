@@ -48,3 +48,6 @@ export function liveLines(state: readonly LiveLine[], e: LiveLineEvent): readonl
   if (old && old.status === next.status && old.line === next.line) return state;
   return state.map((l, j) => (j === i ? next : l));
 }
+
+/** CORE2-5 RN-5: the line of a replay that could not do step `step` after its self-heal (never only "paused"). */
+export const NEEDS_REPAIR_LINE = (step: number): string => `needs repair: step ${Math.max(1, Math.trunc(step))}`;

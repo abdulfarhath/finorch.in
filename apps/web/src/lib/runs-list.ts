@@ -14,7 +14,7 @@ export type RunFilter = (typeof RUN_FILTERS)[number];
 
 const BY_FILTER: Record<Exclude<RunFilter, "all">, RunStatus[]> = {
   running: ["queued", "running"],
-  your_turn: ["waiting_human", "paused", "ready_to_submit"],
+  your_turn: ["waiting_human", "paused", "ready_to_submit", "needs_repair"],
   failed: ["failed", "stopped"],
   done: ["done"],
 };
@@ -50,6 +50,7 @@ export function avatarStateOfRun(r: Pick<RunRow, "status">): AvatarState {
     case "waiting_human":
     case "paused":
     case "ready_to_submit":
+    case "needs_repair":
       return "waiting";
     case "failed":
     case "stopped":

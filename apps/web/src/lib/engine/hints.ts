@@ -53,7 +53,7 @@ export function hintMayResume(r: { mode: string; phase: string | undefined; open
 }
 
 /** Run statuses in which the user may still steer the run. */
-const LIVE_STATUSES = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit"]);
+const LIVE_STATUSES = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit", "needs_repair"]);
 /** Training phases with an explorer call still to come. */
 const STEER_PHASES = new Set(["explore", "ask", "stuck", "gate", "rule", "away", "review"]);
 

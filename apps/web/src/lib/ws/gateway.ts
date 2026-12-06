@@ -27,7 +27,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { RawData, WebSocket, WebSocketServer } from "ws";
 import {
-  agents, eq, isTerminal, runs, skills, subagents, withUser, type Db,
+  agents, eq, isTerminal, runs, setRunTab, skills, subagents, withUser, type Db,
 } from "@orchesh/db";
 import {
   ENUMS, zClientFrame, zServerFrame, type ClientFrame, type ControlAction, type RunMode, type ServerFrame,
@@ -37,6 +37,7 @@ import { isDeviceActive, onDeviceRevoked } from "../device";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { subagentStartUrl, trainingStartUrl } from "../start-url";
 import { type RunClaims, verifyRunJwt } from "./jwt";
+import { tabCheck } from "./tab-check";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
 
@@ -57,7 +58,11 @@ interface RunHandler<F = InFrame> {
   onControl?(runId: string, action: ControlAction): void | Promise<void>;
 }
 
-type Conn = { ws: WebSocket; runId: string; userId: string; deviceId: string; training: boolean; inSeq: number; outSeq: number };
+type Conn = {
+  ws: WebSocket; runId: string; userId: string; deviceId: string; training: boolean; inSeq: number; outSeq: number;
+  /** CORE2-5 A4: the run's pinned tab once read or written (runs.tab_id; null = none yet); undefined = not read yet. */
+  pin?: number | null;
+};
 
 // shortcut: connections live in this process only (one app process in v1; a second one is refused per run by the advisory lock below) — upgrade: sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket.
 type GatewayState = {
@@ -176,6 +181,24 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
   if (m.seq <= c.inSeq) return c.ws.close(CLOSE.protocol, "seq");
   c.inSeq = m.seq;
   const r = raw as Record<string, unknown>;
+  // CORE2-5 A4: the first snapshot pins the run to its tab (runs.tab_id, written once); a snapshot from another tab is
+  // dropped, so the loop never acts on a page the run does not own.
+  if (m.t === "snapshot" && m.tab_id !== undefined) {
+    const tab = m.tab_id;
+    return call(c.runId, async () => {
+      if (c.pin === undefined || c.pin === null) {
+        // A DB error leaves the run unpinned for now (the next snapshot tries again); the frame still goes on.
+        c.pin = await withUser(appDb(), c.userId, (tx) => setRunTab(tx, c.runId, tab)).then((p) => p.tabId, () => null);
+      }
+      if (tabCheck(c.pin, tab) === "wrong_tab") return console.warn(`ws: run ${c.runId}: snapshot from another tab dropped (wrong_tab)`);
+      dispatch(c, m, r);
+    });
+  }
+  dispatch(c, m, r);
+}
+
+/** Hands a checked frame to the run's loop (training or replay) or applies a side panel control. */
+function dispatch(c: Conn, m: ClientFrame, r: Record<string, unknown>): void {
   if (c.training) {
     const h = state.training;
     if (!h) return;
@@ -199,12 +222,16 @@ type Palette = (typeof ENUMS.agentPalette)[number];
  */
 async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
   return withUser(appDb(), c.userId, async (tx): Promise<OutFrame> => {
-    const [run] = await tx.select({ skillId: runs.skillId, loopState: runs.loopState, status: runs.status }).from(runs).where(eq(runs.id, c.runId));
+    const [run] = await tx.select({ skillId: runs.skillId, loopState: runs.loopState, status: runs.status, tabId: runs.tabId }).from(runs).where(eq(runs.id, c.runId));
+    // CORE2-5 A4: the pinned tab goes with every (re)connect's `start`, so the worker acts only there.
+    const pin = run?.tabId ?? null;
+    c.pin = pin;
+    const pinned = pin !== null ? { tab_id: pin } : {};
     // A4: a start page only for a run that is queued or running. A paused / waiting run that reconnects (worker
     // restart, browser start) never opens its site again; the extension also opens it once per run only.
     const live = run?.status === "queued" || run?.status === "running";
     const own = live ? trainingStartUrl(run?.loopState) : undefined;
-    if (mode === "training" || !run?.skillId) return { t: "start", mode, title: "Training", ...(own ? { start_url: own } : {}) };
+    if (mode === "training" || !run?.skillId) return { t: "start", mode, title: "Training", ...(own ? { start_url: own } : {}), ...pinned };
     const [sk] = await tx.select({ name: subagents.name, colour: agents.colour, subagentId: subagents.id }).from(skills)
       .innerJoin(subagents, eq(subagents.id, skills.subagentId)).innerJoin(agents, eq(agents.id, subagents.agentId))
       .where(eq(skills.id, run.skillId)).limit(1);
@@ -213,6 +240,7 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
       t: "start", mode, title: (sk?.name ?? "Run").slice(0, 80),
       ...(sk && PALETTES.includes(sk.colour) ? { who: sk.colour as Palette } : {}),
       ...(startUrl ? { start_url: startUrl } : {}),
+      ...pinned,
     };
   }).catch((): OutFrame => ({ t: "start", mode }));
 }

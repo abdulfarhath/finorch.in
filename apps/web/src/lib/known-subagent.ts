@@ -3,9 +3,10 @@
  * by lib/intent-match.ts). Call inside `withRequestUser`: RLS keeps other users' rows out. The order text is compared
  * in code only; the card shows the subagent's name, never a value.
  */
-import { and, desc, eq, isNotNull, runs, skills, subagents, type Tx } from "@orchesh/db";
+import { and, chatAgentSkill, desc, eq, isNotNull, runs, skills, subagents, type Tx } from "@orchesh/db";
 import type { TemplateCardValue } from "@/components/templates/parse";
-import { knownMatch, type IntentCandidate } from "./intent-match";
+import { knownMatch } from "./intent-match";
+import { routeOrder, type RouteResult, type RouteSkill } from "./route-order";
 import { tokens } from "./orchestrator-keywords";
 import { savedSkillHosts } from "./site-check";
 
@@ -16,13 +17,17 @@ const MAX_NEAR = 5;
 
 type KnownSubagent = { subagentId: string; agentId: string; name: string; score: number };
 
-export async function knownSubagent(tx: Tx, order: string): Promise<KnownSubagent | null> {
+/**
+ * The user's saved (approved, signed) skills that may fit `order`: those sharing a word with it (top MAX_NEAR), plus
+ * `include` (the chat's own skill, CORE2-5 RN-1) even when it shares no word. Each with its sites and agent.
+ */
+export async function routeCandidates(tx: Tx, order: string, include?: string | null): Promise<RouteSkill[]> {
   const saved = await tx.selectDistinct({
     id: subagents.id, agentId: subagents.agentId, name: subagents.name, examples: subagents.examples, keywords: subagents.keywords,
   }).from(subagents)
     .innerJoin(skills, and(eq(skills.subagentId, subagents.id), eq(skills.status, "approved"), isNotNull(skills.approvedAt), isNotNull(skills.kmsSignature)))
     .limit(MAX_SAVED);
-  if (!saved.length) return null;
+  if (!saved.length) return [];
   // The order each subagent was learned from: the newest training run of any of its versions.
   const learned = await tx.select({ subagentId: skills.subagentId, goal: runs.goal }).from(runs)
     .innerJoin(skills, eq(skills.id, runs.skillId))
@@ -31,22 +36,34 @@ export async function knownSubagent(tx: Tx, order: string): Promise<KnownSubagen
   const goalOf = new Map<string, string>();
   for (const r of learned) if (r.goal && !goalOf.has(r.subagentId)) goalOf.set(r.subagentId, r.goal);
   const words = new Set(tokens(order));
-  const near = saved
+  const scored = saved
     .map((s) => ({ ...s, goal: goalOf.get(s.id) ?? "" }))
-    .map((s) => ({ s, shared: [s.goal, s.name, ...s.examples, ...s.keywords].flatMap(tokens).filter((t) => words.has(t)).length }))
-    .filter((x) => x.shared > 0)
-    .sort((a, b) => b.shared - a.shared)
-    .slice(0, MAX_NEAR);
-  if (!near.length) return null;
-  const cands: (IntentCandidate & { agentId: string })[] = [];
+    .map((s) => ({ s, shared: [s.goal, s.name, ...s.examples, ...s.keywords].flatMap(tokens).filter((t) => words.has(t)).length }));
+  const near = scored.filter((x) => x.shared > 0).sort((a, b) => b.shared - a.shared).slice(0, MAX_NEAR);
+  const own = include ? scored.find((x) => x.s.id === include) : undefined;
+  if (own && !near.includes(own)) near.push(own);
+  const cands: RouteSkill[] = [];
   for (const { s } of near) {
     cands.push({
       subagentId: s.id, agentId: s.agentId, name: s.name, goal: s.goal, examples: s.examples, keywords: s.keywords,
       sites: await savedSkillHosts(tx, s.id),
     });
   }
-  const hit = knownMatch(order, cands);
+  return cands;
+}
+
+export async function knownSubagent(tx: Tx, order: string): Promise<KnownSubagent | null> {
+  const hit = knownMatch(order, await routeCandidates(tx, order));
   return hit ? { subagentId: hit.subagentId, agentId: hit.agentId, name: hit.name, score: hit.score } : null;
+}
+
+/**
+ * CORE2-5 RN-1 / RN-3: routes an order of `chatId` "known skill first" (lib/route-order.ts): the chat's own skill,
+ * else a known skill, else learn (under the chat's agent). Reads the chat (RLS: the caller's own) and the saved skills.
+ */
+export async function routeChatOrder(tx: Tx, chatId: string, order: string): Promise<RouteResult> {
+  const chat = await chatAgentSkill(tx, chatId);
+  return routeOrder(order, chat, await routeCandidates(tx, order, chat?.subagentId));
 }
 
 /** "I know this one: <name>." with [run it] (run_start) and [learn again] (teach_start, the learning the router chose). */

@@ -6,8 +6,11 @@ export { audit } from "./audit.ts";
 export {
   PAUSE_REPAIR, RUN_TRANSITIONS, RunError, isTerminal, createRun, transition,
   recordStep, confirmStep, resumePoint, openGate, closeGate, runDetail, type StepRecord,
-  newTrainingState, updateTraining, recordSavedStep,
+  newTrainingState, updateTraining, recordSavedStep, CHAT_SLOT_TAKEN, SLOT_FREE_STATUSES, holdStatus,
 } from "./runs.ts";
+export {
+  activeRunForChat, chatAgentSkill, chatTab, setChatAgentSkill, setRunTab, type ChatActiveRun, type ChatAgentSkill,
+} from "./chat-runs.ts";
 // Query operators from this package's drizzle-orm copy: apps/web resolves a second copy (better-auth peers)
 // whose SQL types do not match these tables (A-25). Import operators from "@orchesh/db", not "drizzle-orm".
 export { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";

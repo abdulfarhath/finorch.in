@@ -21,7 +21,7 @@
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
-  loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
+  loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
@@ -321,14 +321,19 @@ const stepWords = (st: RunState, stepId: string | null | undefined) => {
 
 /**
  * Pauses the run with a reason in the audit log (shown on the run page) and an `error` card in the chat.
- * Values never appear in `reason`.
+ * Values never appear in `reason`. CORE2-5 (A1): a changed page (PAGE_CHANGED) is not a pause: the run goes to
+ * `needs_repair` ("needs repair: step n", RN-5) when its status allows it (from running), else it pauses as before.
  */
 async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>, code: "PAGE_CHANGED" | "LIMIT_REACHED" | "RULE_STOP" | "UNKNOWN" = "UNKNOWN") {
   const run = await tx(st, async (t) => {
     if (extra) await extra(t);
-    const r = await transition(t, st.runId, S.paused);
-    await audit(t, { userId: st.userId, actor: "system", action: "run.pause", target: st.runId, detail: reason });
-    await writeReplayCard(t, st.userId, st.sessionId, errorCard(st.runId, code, `Paused at ${stepWords(st, st.current?.id)}: ${reason}`, true));
+    const [cur] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)).for("update");
+    const to = cur ? holdStatus(cur.status, code === "PAGE_CHANGED") : S.paused;
+    const repair = to === S.needs_repair;
+    const r = await transition(t, st.runId, to);
+    await audit(t, { userId: st.userId, actor: "system", action: repair ? "run.needs_repair" : "run.pause", target: st.runId, detail: reason });
+    const at = stepWords(st, st.current?.id);
+    await writeReplayCard(t, st.userId, st.sessionId, errorCard(st.runId, code, repair ? `Needs repair at ${at}: ${reason}` : `Paused at ${at}: ${reason}`, true));
     return r;
   });
   notify(st.runId, run.status);
@@ -424,7 +429,7 @@ async function steps(st: RunState): Promise<void> {
     if (!snap || st.stale) return poll(st, 0);
     const v = await view(st);
     const { rp, i, step } = v;
-    if (isTerminal(rp.status) || rp.openGate || rp.status === S.paused || rp.status === S.ready_to_submit) return;
+    if (isTerminal(rp.status) || rp.openGate || rp.status === S.paused || rp.status === S.ready_to_submit || rp.status === S.needs_repair) return;
     if (rp.confirmedStepId && v.start === 0) return pauseRun(st, "confirmed step is not in this skill version");
     // The human did a branch gate (DSC or EVC) and the page moved on before Continue: the step was passed over as
     // "past" without a row. Its closed gate says the human did it, so it gets its row like any other gate step.

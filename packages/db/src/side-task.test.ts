@@ -44,7 +44,9 @@ test("schema mirrors 0014: the columns, the FK and the index predicate", () => {
   assert.equal(cols.brainSummaryTurns.notNull, true);
   const fk = getTableConfig(schema.chatTaskState).foreignKeys.find((f) => f.reference().columns[0]?.name === "parked_run_id");
   assert.equal(fk?.onDelete, "set null");
-  const idx = getTableConfig(schema.runs).indexes.find((i) => i.config.name === "runs_one_active_per_session");
+  // CORE2-5 (0021) replaced 0014's per-session index with the per-chat one; it keeps 0014's rule: a paused run does not
+  // hold the slot, so a parked run and its side task share the chat.
+  const idx = getTableConfig(schema.runs).indexes.find((i) => i.config.name === "runs_one_active_per_chat");
   assert.ok(idx?.config.unique);
 });
 
@@ -59,12 +61,14 @@ function fakeDb(answer: (q: string) => unknown[][] = () => []) {
   return { seen, tx: db as unknown as Tx };
 }
 
-test("createRun: a paused run that a chat parked does not count as the session's open run", async () => {
-  const { seen, tx } = fakeDb((q) => (q.includes(`from "work_sessions"`) ? [[SESSION]] : q.startsWith(`insert into "runs"`) ? [Object.keys(getTableColumns(schema.runs)).map(() => null)] : []));
-  await createRun(tx, { userId: USER, sessionId: SESSION, mode: "training", goal: "check my email" });
+test("createRun: a paused run that a chat parked does not count as the chat's open run", async () => {
+  const { seen, tx } = fakeDb((q) => (q.includes(`from "chats"`) ? [[CHAT]] : q.startsWith(`insert into "runs"`) ? [Object.keys(getTableColumns(schema.runs)).map(() => null)] : []));
+  await createRun(tx, { userId: USER, sessionId: SESSION, chatId: CHAT, mode: "training", goal: "check my email" });
   const check = seen.find((s) => s.sql.startsWith(`select "id", "status", "started_at" from "runs"`));
   assert.ok(check);
-  assert.match(check.sql, /not \("runs"\."status" = 'paused' and exists \(select 1 from "chat_task_state" where "chat_task_state"\."parked_run_id" = "runs"\."id"\)\)/);
+  // CORE2-5: paused (parked side task or user pause) is one of the statuses that do not hold the chat's slot.
+  assert.match(check.sql, /"runs"\."chat_id" = \$1 and "runs"\."status" not in/);
+  assert.ok(check.params.includes("paused"));
 });
 
 test("setParkedRun / putBrainSummary write the chat's row; chatOfRun finds a parked run's chat too", async () => {

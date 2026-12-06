@@ -108,7 +108,7 @@ export const OUTCOME_MAX = 200;
 
 const END_WORDS: Record<string, string> = {
   done: "done", failed: "stopped with an error", stopped: "stopped by you", paused: "paused",
-  ready_to_submit: "waiting for you to press submit",
+  ready_to_submit: "waiting for you to press submit", needs_repair: "needs repair",
 };
 
 /** What the user does at an R4 gate, for "waiting for you to …". */

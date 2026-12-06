@@ -52,6 +52,7 @@ import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
+import { pinnedTab, startTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
@@ -615,13 +616,30 @@ async function startV3(m: StartMsg): Promise<AppReply> {
   }
   // The app sent the same start again (retry, second click): connect, do not open a second tab.
   if ((await getSession()).runId === m.run_id) {
-    await beginRun(m.run_id, { runId: m.run_id, mode: m.mode, phase: "running" });
+    await beginRun(m.run_id, { runId: m.run_id, mode: m.mode, phase: "running", ...(m.tab_id !== undefined ? { tabId: m.tab_id, pinned: true } : {}) });
+    if (m.tab_id !== undefined) runTabId = m.tab_id;
     return { ok: true };
   }
   let tabId: number | undefined;
+  // CORE2-5 A2 / A4: one hands-run per browser. Another run's start takes the hands (the old run keeps its server state
+  // and reconnects on demand: the app sends its `start` again with its pin). A pinned run acts only in its pinned tab
+  // (`tab_gone` when it is closed); a new run of a chat prefers the chat's kept tab over "the tab used last".
+  const pinPick = m.tab_id !== undefined || m.tab_hint !== undefined
+    ? startTab({ pin: m.tab_id, hint: m.tab_hint, tabs: await tabsSeen(), allowed: (u) => isAllowedUrl(u, hosts), hasStartUrl: !!m.start_url })
+    : null;
+  if (pinPick && "gone" in pinPick) return { ok: false, error: "tab_gone" };
   // A4: this run's start page was opened before (a retry of the same run): its tab is used when one is open.
-  const reuse = m.start_url && (await startOpened(m.run_id)) ? await pickTab(undefined) : undefined;
-  if (reuse !== undefined) tabId = reuse;
+  const reuse = pinPick && "tab" in pinPick ? undefined : m.start_url && (await startOpened(m.run_id)) ? await pickTab(undefined) : undefined;
+  if (pinPick && "tab" in pinPick) {
+    tabId = pinPick.tab;
+    if (pinPick.navigate && m.start_url && !(await sameOrigin(tabId, m.start_url))) {
+      const c = await checkUrl(m.start_url);
+      if (!c.ok) return { ok: false, error: START_ERROR[c.failure], ...(c.host ? { detail: c.host } : {}) };
+      await markStartOpened(m.run_id);
+      tabId = await openUrl(c.url, tabId);
+      if (tabId === undefined) return { ok: false, error: "open_failed" };
+    } else await chrome.tabs.update(tabId, { active: true }).catch(() => undefined);
+  } else if (reuse !== undefined) tabId = reuse;
   else if (m.start_url) {
     const c = await checkUrl(m.start_url);
     if (!c.ok) return { ok: false, error: START_ERROR[c.failure], ...(c.host ? { detail: c.host } : {}) };
@@ -639,8 +657,23 @@ async function startV3(m: StartMsg): Promise<AppReply> {
   if (m.title) view.title = m.title;
   if (m.dispatch) view.dispatch = m.dispatch;
   if (tabId !== undefined) view.tabId = tabId;
+  if (m.tab_id !== undefined) view.pinned = true;
   await beginRun(m.run_id, view);
   return { ok: true };
+}
+
+/** CORE2-5: the open tabs (id, URL or the URL it loads, last use) for the pure tab choice (tab-pin.ts). */
+async function tabsSeen(): Promise<TabSeen[]> {
+  return (await chrome.tabs.query({}))
+    .filter((t) => t.id !== undefined && !t.discarded)
+    .map((t) => ({ id: t.id!, url: t.pendingUrl ?? t.url, lastAccessed: t.lastAccessed ?? 0 }));
+}
+
+/** True when the tab is already on the start page's origin (then it is not loaded again: WhatsApp keeps its state). */
+async function sameOrigin(tabId: number, url: string): Promise<boolean> {
+  const t = await chrome.tabs.get(tabId).catch(() => null);
+  const cur = t?.pendingUrl ?? t?.url;
+  return !!cur && URL.canParse(cur) && URL.canParse(url) && new URL(cur).origin === new URL(url).origin;
 }
 
 /**
@@ -665,7 +698,10 @@ async function onStartFrame(f: Extract<ServerFrame, { t: "start" }>): Promise<vo
     mode: f.mode,
     ...(f.who ? { who: f.who } : {}),
     ...(f.title ? { title: f.title } : {}),
+    // CORE2-5 A4: the server's pin (runs.tab_id) wins over the tab this worker remembers.
+    ...(f.tab_id !== undefined ? { tabId: f.tab_id, pinned: true } : {}),
   }));
+  if (f.tab_id !== undefined) runTabId = f.tab_id;
   if (!f.start_url || (await findRunTab()) !== undefined) return;
   if (await startOpened(f.run_id)) return; // A4: opened once already (by the app's start or an earlier connect)
   if ((await awayHost(await rememberedTab())) !== undefined) return; // X13: the run tab is on a sign-in page: no second tab
@@ -784,6 +820,14 @@ async function rememberedTab(): Promise<number | undefined> {
 async function findRunTab(): Promise<number | undefined> {
   const v = await getRunView();
   const s = await getSession();
+  // CORE2-5 A4: a pinned run acts only in its pinned tab: closed, or away from the allowed sites = no tab (never re-picked).
+  if (v?.pinned && v.runId === s.runId && v.tabId !== undefined) {
+    if ((await awayHost(v.tabId)) !== undefined) return undefined;
+    const tab = await chrome.tabs.get(v.tabId).catch(() => null);
+    const hosts = await loadAllowlist();
+    runTabId = pinnedTab(v.tabId, tab ? { id: tab.id, url: tab.pendingUrl ?? tab.url } : null, (u) => isAllowedUrl(u, hosts));
+    return runTabId;
+  }
   const prefer = runTabId ?? (v && v.runId === s.runId ? v.tabId : undefined);
   // X13: the run tab left the allowed sites (sign-in, payment): keep it, never switch to another allowed tab.
   if ((await awayHost(prefer)) !== undefined) return undefined;
@@ -1034,7 +1078,8 @@ async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExt
   // X12: the top frame's host (the tab URL), so the server can spot a new site. A host only, never a path or query.
   const url = (await chrome.tabs.get(tabId).catch(() => null))?.url;
   const host = url && URL.canParse(url) ? new URL(url).host.toLowerCase() : undefined;
-  send({ t: "snapshot", snapshot: { ...snap.snapshot }, epoch: snap.epoch, ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}) });
+  // CORE2-5 A4: the tab id too: the server pins the run to the tab of its first snapshot (runs.tab_id).
+  send({ t: "snapshot", snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}) });
   const shown = snap.snapshot;
   // Gate rules over the merged snapshot (all frames): an OTP box in an iframe is a gate of the page.
   const scan = scanGates(shown);
