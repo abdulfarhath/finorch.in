@@ -19,6 +19,7 @@ import {
 } from "@orchesh/db";
 import {
   DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RunStatus,
+  SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
@@ -719,7 +720,7 @@ async function unparkRun(tx: Tx, user: { id: string }, chatId: string, runId: st
  */
 async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string): Promise<ExtStart> {
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
-  if (!s) throw new RunError("not_found", "Subagent not found.");
+  if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
   const session = await sessionHere(tx, user, chatId);
   // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
@@ -1147,7 +1148,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         const start = await inChat(async (tx, user, c) => {
           const [r] = await tx.select({ subagentId: skills.subagentId }).from(runs)
             .innerJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, a.runId)).limit(1);
-          if (!r) throw new RunError("not_found", "This run has no saved subagent to run again.");
+          if (!r) throw new RunError("not_found", SKILL_MSG_TERMS.noSavedToRunAgain);
           return startSubagentRun(tx, user, c, r.subagentId);
         });
         return paths({ start });

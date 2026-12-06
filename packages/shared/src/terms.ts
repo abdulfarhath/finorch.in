@@ -810,6 +810,30 @@ export const FEEDBACK_TERMS = {
   thanks: "Thanks. Noted for this run.",
 } as const;
 
+/** D-167: run and save messages that name a skill (moved here from the engine and actions so the word is in one place). */
+export const SKILL_MSG_TERMS = {
+  notFound: `${TERMS.subagent[0]!.toUpperCase()}${TERMS.subagent.slice(1)} not found.`,
+  noSavedToRunAgain: `This run has no saved ${TERMS.subagent} to run again.`,
+  imported: `Imported ${TERMS.subagent}`,
+  integrityFailed: `This saved ${TERMS.subagent} failed its integrity check.`,
+  recordingNotSaved: `The recording could not be turned into a ${TERMS.subagent}. Record again.`,
+  /** Screen-reader name of a skill circle ("LUT skill, GST agent"). */
+  circleLabel: (acronym: string, agent?: string) => `${acronym} ${TERMS.subagent}${agent ? `, ${agent}` : ""}`.trim(),
+  siteVisited: `site the ${TERMS.subagent} visits`,
+  olderAnswer: `An older answer. Open the ${TERMS.subagent} page for details.`,
+  noRetry: `This run has no ${TERMS.subagent} to retry.`,
+  demoNoSteps: `The recording had no steps, so there is no ${TERMS.subagent} to save.`,
+  newName: `New ${TERMS.subagent}`,
+  /** A short name made longer: "<name> skill". */
+  nameWithWord: (name: string) => `${name} ${TERMS.subagent}`,
+  checkFailed: `This ${TERMS.subagent}'s saved steps failed their check, so the run did not start. Save the ${TERMS.subagent} again.`,
+  offSite: (host: string) =>
+    `the tab is on ${host}, a site this ${TERMS.subagent} does not use and that has no confirmed rule. Confirm the site rule, then resume`,
+  learnedNothing: `Training ended before any step was saved, so there is no ${TERMS.subagent} to save.`,
+  notTurned: `The saved steps could not be turned into a ${TERMS.subagent}. Stop the run, or resume to try again.`,
+  hasSaved: `This run has a saved ${TERMS.subagent}: use its field review.`,
+} as const;
+
 /** Menu plan (owner, 6 Dec 2026): the your turn, library and help pages. Plain words, one word per thing. */
 export const PAGES_TERMS = {
   yourTurnTitle: "your turn",

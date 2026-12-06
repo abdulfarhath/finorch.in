@@ -9,7 +9,7 @@
  * `runs.skill_id` = the draft (written in the same tx that ends the run, so the replay loop never loads it).
  */
 import { agents, eq, runs, subagents, transition, writeSkillVersion, type Tx } from "@orchesh/db";
-import { ENUMS, type Recipe, type RecipeStep } from "@orchesh/shared";
+import { ENUMS, type Recipe, type RecipeStep, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { keywordTokens } from "../teach-check";
 import { suggestPlacement } from "../teach";
 import { appendRunCard, resultCard } from "./replay-cards";
@@ -26,7 +26,7 @@ const freeSlug = (name: string, taken: string[]) => {
 };
 
 /** Soldier name from the order when the tidy call gave none: the first words, no values beyond what the user typed. */
-const nameOf = (goal: string) => goal.replace(/\s+/g, " ").trim().split(" ").slice(0, 4).join(" ").slice(0, 40) || "New subagent";
+const nameOf = (goal: string) => goal.replace(/\s+/g, " ").trim().split(" ").slice(0, 4).join(" ").slice(0, 40) || SKILL_MSG_TERMS.newName;
 
 interface DraftInput {
   userId: string;
@@ -87,7 +87,7 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const description = [`${d.steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
   // loop 9.6: the learning run's result card carries the name field and [Save] (no save_subagent card).
   const card = await resultCard(tx, d.runId, description);
-  const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : `${name} subagent`, agentId };
+  const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : SKILL_MSG_TERMS.nameWithWord(name), agentId };
   await appendRunCard(tx, d.userId, d.sessionId, { ...card, data: { ...(card.data as object), save } });
   return skill.id;
 }

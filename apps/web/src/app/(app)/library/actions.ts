@@ -7,7 +7,7 @@
  */
 import { revalidatePath } from "next/cache";
 import { newOrderChat, RunError } from "@orchesh/db";
-import { PAGES_TERMS as T } from "@orchesh/shared";
+import { PAGES_TERMS as T, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
 import { startDemoRun, TrainingRefusedError } from "@/lib/engine/api";
 import { stepsToDraft } from "@/lib/engine/demo";
@@ -30,7 +30,7 @@ export async function importRecorder(text: unknown): Promise<{ ok?: true; error?
   if (!got.steps.length) return { error: T.importNoSteps };
   if (!got.domains.length) return { error: T.importNoSite };
   const { steps, notes } = checkSavedSteps(got.steps);
-  const goal = got.name ?? "Imported subagent";
+  const goal = got.name ?? SKILL_MSG_TERMS.imported;
 
   try {
     await withRequestUser(async (tx, user) => {

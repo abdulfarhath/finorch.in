@@ -16,7 +16,7 @@ import { runName } from "../list-format";
 import {
   agents, aiUsage, and, asc, chatOfRun, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
 } from "@orchesh/db";
-import { ENUMS, type HandoverKind, type Recipe, type StepMethod } from "@orchesh/shared";
+import { ENUMS, type HandoverKind, type Recipe, type StepMethod, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
 import type * as T from "@/components/templates/schemas";
 import { KIND_LABEL } from "../evidence";
@@ -244,7 +244,7 @@ export async function saveSubagentFacts(tx: Tx, runId: string, agentId: string, 
 export async function saveSubagentCard(
   tx: Tx, runId: string, d: { draftSkillId: string; name: string; summary: string; agentId: string },
 ): Promise<TemplateCardValue> {
-  const name = d.name.trim().length >= 2 ? clip(d.name.trim(), 40) : "New subagent";
+  const name = d.name.trim().length >= 2 ? clip(d.name.trim(), 40) : SKILL_MSG_TERMS.newName;
   const card = await resultCard(tx, runId, d.summary);
   return { ...card, data: { ...(card.data as object), save: { draftSkillId: d.draftSkillId, name, agentId: d.agentId } } };
 }
