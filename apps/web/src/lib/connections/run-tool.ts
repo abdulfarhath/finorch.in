@@ -10,13 +10,14 @@
  * cardLine). The values' stamps (their stored hashes) are kept with the call; a Yes after a value changed is refused.
  * A Yes runs in steps (`approveSteps`): claim + commit, the send outside any transaction, then done / failed.
  * A run gets a ToolCtx: `authFetch` adds the token (only to the app's own hosts), `putValue` saves into the chat's
- * session vault. The brain and the chat get the value NAMES and a summary that code checks again: a summary that holds
+ * session vault, `putFile` (D-160) saves a checked file (10 MB, allowed type by its bytes) as a session file. The brain and the chat get the value NAMES and a summary that code checks again: a summary that holds
  * a stored value, a token, a PII shape or a secret is replaced by a count.
  */
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  CONNECTOR_TERMS as T, inputValueNames, isSecretName, sessionNameOf, type ConnectorTool, type ToolCtx, type ToolResult,
+  CONNECTOR_TERMS as T, inputValueNames, isSecretName, sessionFileNameOf, sessionNameOf, type ConnectorTool, type ToolCtx, type ToolResult,
 } from "@orchesh/shared";
+import { checkFileBytes, cleanFileName } from "../session-upload";
 import type { TemplateCardValue } from "../../components/templates/parse";
 import { hintHasSecret } from "../engine/hints";
 import { ConnectionError, accessTokenIn, type ConnStore } from "./tokens";
@@ -44,6 +45,11 @@ export interface ConnectorDeps {
   available(): Promise<AvailableTool[]>;
   /** Saves a value; returns the name it was saved as (`session.x`, or `file.x` for a long text). */
   putValue(name: string, label: string, value: string): Promise<string>;
+  /**
+   * D-160: stores a file the tool got (bytes already checked: size and type) as the session file `name` (`file.x`).
+   * Absent (tests, a context without a work session): `ctx.putFile` throws.
+   */
+  putFile?(name: string, fileName: string, mime: string, bytes: Buffer): Promise<void>;
   valueOf?(name: string): Promise<string | null>;
   /** D-rev13: label and stamp (stored hash) of each named value / file of the session; never a value. */
   stamps?(names: readonly string[]): Promise<Map<string, { label: string; stamp: string }>>;
@@ -133,6 +139,8 @@ export function approveToolCard(
 
 async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): Promise<ConnectorOutcome> {
   const put: { name: string; label: string; value: string }[] = [];
+  const fileTexts: string[] = []; // a text file's content: the summary must not hold it either
+  const stored: { name: string; label: string }[] = []; // values and files, in the order the tool saved them
   const secrets: string[] = [];
   const getToken = deps.token ?? ((p: string, failed?: string) =>
     accessTokenIn(deps.store, p, { ...(deps.env ? { env: deps.env } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(failed ? { failed } : {}) }));
@@ -170,7 +178,22 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       if (!value.trim()) return; // nothing to keep
       const l = clip(clean(label), LABEL_MAX) || n;
       const saved = await deps.putValue(n, unsafe(l) ? n : l, value);
-      put.push({ name: saved, label: unsafe(l) ? saved : l, value });
+      const item = { name: saved, label: unsafe(l) ? saved : l, value };
+      put.push(item);
+      stored.push({ name: item.name, label: item.label });
+    },
+    async putFile(name, fileName, mime, bytes) {
+      const n = sessionFileNameOf(name);
+      if (!n) throw new Error("bad file name");
+      if (!deps.putFile) throw new Error("files cannot be saved here");
+      const { body, mime: type } = checkFileBytes(bytes, fileName, mime); // throws UploadError: empty, > 10 MB, type
+      const shown = cleanFileName(fileName);
+      const l = clip(clean(shown), LABEL_MAX);
+      await deps.putFile(n, shown, type, body);
+      // The AI may see the file name (not the content); a name that looks like personal data is shown as `file.x`.
+      const item = { name: n, label: !l || unsafe(l) ? n : l };
+      if (type === "text/csv" || type === "text/plain") fileTexts.push(body.toString("utf8"));
+      stored.push(item);
     },
     ...(deps.valueOf ? {
       valueOf: async (name: string) => {
@@ -193,8 +216,7 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
   }
   await deps.store.touch(a.provider).catch(() => undefined);
   // The names really saved (code's list), not the tool's claim.
-  const stored = put.map((p) => ({ name: p.name, label: p.label }));
-  const summary = safeSummary(r.summary, [...put.map((p) => p.value), ...secrets], stored.length);
+  const summary = safeSummary(r.summary, [...put.map((p) => p.value), ...fileTexts, ...secrets], stored.length);
   return { ok: true, card: resultCard(a.app, summary, stored), stored, summary };
 }
 

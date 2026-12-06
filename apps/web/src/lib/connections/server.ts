@@ -1,7 +1,8 @@
 /**
  * C1 (D-conn1): the real deps of the connector core, in the caller's RLS transaction. Values a tool reads go to the
  * chat's work session: a short one (<= 4096 chars) as a session value (vault, source `connector`), a longer text as a
- * session file `file.<name>`. The brain gets names only (R2/R3).
+ * session file `file.<name>`. A file a tool gets (D-160, `ctx.putFile`, checked in run-tool) goes to the same session
+ * file store as the user's upload, audited `session.file.add`. The brain gets names only (R2/R3).
  */
 import {
   claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, valueStamps,
@@ -9,7 +10,8 @@ import {
 } from "@orchesh/db";
 import { connectorById, CONNECTOR_TERMS as T, isSecretName } from "@orchesh/shared";
 import { valueToType } from "../engine/swapin";
-import { putSessionText } from "../sessions-api";
+import { auditAs } from "../audit";
+import { putSessionBytes, putSessionText } from "../sessions-api";
 import "./providers";
 import { providerById, toolsFor } from "./registry";
 import { runApproved, stampsChanged, type AvailableTool, type ClosedWhy, type ConnectorDeps, type ConnectorOutcome } from "./run-tool";
@@ -74,6 +76,10 @@ function depsWith(run: TxRunner, store: ConnStore, userId: string, o: { chatId: 
       const file = `file.${name.replace(/^session\./, "")}`;
       await putSessionText(tx, { id: userId }, { sessionId: o.sessionId, name: file, fileName: `${label}.txt`, text: value });
       return file;
+    }),
+    putFile: (name, fileName, mime, bytes) => run(async (tx) => {
+      await putSessionBytes(tx, { id: userId }, { sessionId: o.sessionId, name, fileName, mime, bytes });
+      await auditAs(tx, { userId, actor: "system" }, "session.file.add", o.sessionId, name);
     }),
     valueOf: (name) => (isSecretName(name) ? Promise.resolve(null) : run((tx) => valueToType(tx, o.sessionId, name))), // never a secret (J4)
     stamps: (names) => run((tx) => valueStamps(tx, o.sessionId, names)),
