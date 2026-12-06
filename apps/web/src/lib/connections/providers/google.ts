@@ -8,6 +8,7 @@
  * and return names and counts only.
  */
 import { SESSION_VALUE_RE, isSecretName, type OAuthProvider } from "@orchesh/shared";
+import { readCappedText } from "../capped";
 
 export const GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -55,10 +56,19 @@ export function googleProvider(o: { id: string; name: string; scopes: readonly s
   };
 }
 
-/** A Google API answer that is not 2xx: the tool fails ("That app did not answer"); the text is never shown. */
+/** The most JSON a Google answer may have (a full mail with inline HTML fits; attachments are not in it). */
+export const JSON_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * A Google API answer that is not 2xx: the tool fails ("That app did not answer"); the text is never shown. The
+ * answer is read with a cap (copied firm-os readCappedBytes): a larger one fails the tool too.
+ */
 export async function okJson<T>(r: Response, what: string): Promise<T> {
-  if (!r.ok) throw new Error(`${what} ${r.status}`);
-  return (await r.json()) as T;
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => undefined);
+    throw new Error(`${what} ${r.status}`);
+  }
+  return JSON.parse(await readCappedText(r, JSON_MAX_BYTES)) as T;
 }
 
 /** "mail_3" / "session.mail_3" -> "session.mail_3"; a name with a prefix and a number 1..99. */

@@ -13,6 +13,7 @@ import { z } from "zod";
 import { registerProvider, registerTools } from "../registry";
 import { GOOGLE_ID_RE, googleProvider, isValueName, okJson, plural } from "./google";
 
+// shortcut: the "primary" calendar only — upgrade: a calendar input from a calendarList tool (SHORTCUTS 295)
 export const CALENDAR_API = "https://www.googleapis.com/calendar/v3/calendars/primary";
 export const CALENDAR_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.events"] as const;
 
@@ -105,7 +106,7 @@ const addEvent: ConnectorTool<{ title: string; start: string; end?: string; note
     if (input.end && !end?.trim()) return { stored: [], summary: `There is no date in ${input.end}. Ask the user for it.` };
     const times = eventTimes(start, end);
     if (!times) {
-      return { stored: [], summary: `${input.start}${input.end ? ` or ${input.end}` : ""} is not a date FINORCH can use (a day like 2026-12-15 or 15/12/2026, or a time like 2026-12-15T10:30:00+05:30; the end after the start).` };
+      return { stored: [], summary: `${input.start}${input.end ? ` or ${input.end}` : ""} is not a date FINORCH can use (a day as year-month-day or day/month/year, or a time with its offset from UTC; the end after the start). Ask the user for it.` };
     }
     const note = input.note ? ((await ctx.getValue?.(input.note)) ?? "").slice(0, 8000) : "";
     const made = await okJson<{ id?: string }>(await ctx.authFetch(`${CALENDAR_API}/events?sendUpdates=none`, {

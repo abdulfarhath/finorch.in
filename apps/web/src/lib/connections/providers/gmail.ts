@@ -21,7 +21,9 @@ registerProvider(googleProvider({ id: "gmail", name: "Gmail", scopes: GMAIL_SCOP
 
 // ── mail refs: "mail_3", "session.mail_3", or any value of mail 3 ("session.mail_3_subject") ──
 const MAIL_REF = /^(?:session\.)?mail_([1-9]|1[0-9]|20)(?:_(?:id|from|subject|date|text))?$/;
-const zMailRef = z.string().regex(MAIL_REF, "name a mail: session.mail_<n>");
+// A bare ref ("mail_3") becomes its value name ("session.mail_3") before run-tool's secret check, which takes a bare
+// letters-and-digits word for a secret (hints.ts mixedToken) but never a value name.
+const zMailRef = z.string().regex(MAIL_REF, "name a mail: session.mail_<n>").transform((r) => (r.startsWith("session.") ? r : `session.${r}`));
 const mailNo = (ref: string) => Number(MAIL_REF.exec(ref)![1]);
 const REPLY_REF = /^(?:session\.)?mail_([1-9]|1[0-9]|20)_reply$/;
 const zValueName = z.string().refine(isValueName, "a value name: session.<name>");
@@ -55,7 +57,7 @@ export function mailText(p: Part | undefined): string {
     .replace(/<br\s*\/?>|<\/p>|<\/div>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
-    .replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
+    .replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n\s*\n+/g, "\n").trim();
 }
 
 /** The addresses in a From / Reply-To header ("A <a@x.in>, b@y.in" -> "a@x.in, b@y.in"); "" when none. */
@@ -86,6 +88,7 @@ export function replyMime(o: { to: string; subject: string; messageId: string; r
   ].join("\r\n");
 }
 
+// shortcut: unread inbox only, no search words, no next page — upgrade: a code-built query + page token (SHORTCUTS 296)
 const listUnread: ConnectorTool<{ max?: number }> = {
   name: "gmail.list_unread",
   description: "List the unread mail in the Gmail inbox (max 20). Saves sender, subject, date and id of each mail as session.mail_<n>_from, _subject, _date, _id.",

@@ -13,6 +13,7 @@ import { providerById, providerReady, toolsFor } from "../registry";
 import { runApproved, useConnector, type AvailableTool, type ConnectorDeps, type ConnectorOutcome } from "../run-tool";
 import type { ConnStore } from "../tokens";
 import "./index";
+import { json, stubFetch } from "../fake-fetch";
 import { googleAccountLabel } from "./google";
 import { addressesOf, mailText, oneLine, replyMime } from "./gmail";
 import { driveQuoted, parseCsv, toCsv } from "./google-drive";
@@ -437,4 +438,20 @@ test("D-161: the token goes only to Google's API hosts", async () => {
   const r = await useConnector(s.deps, { tool: "google-drive.leak", input: {} });
   assert.equal(r.ok, false);
   assert.equal(s.g.calls.length, 0, "no call left code");
+});
+
+test("D-161: google-drive.download stops a Docs export past 10 MB (no size is known before it comes); nothing is saved", async () => {
+  const s = setup("google-drive");
+  await s.use("google-drive.list", {});
+  const big = stubFetch(
+    (c) => (c.url.pathname === "/drive/v3/files/fileCCCC03" ? json({ name: "Notes", mimeType: "application/vnd.google-apps.document" }) : undefined),
+    (c) => (c.url.pathname === "/drive/v3/files/fileCCCC03/export"
+      ? new Response(new ReadableStream({ start(ctl) { for (let i = 0; i < 11; i++) ctl.enqueue(new Uint8Array(1024 * 1024)); ctl.close(); } }))
+      : undefined),
+  );
+  s.deps.fetch = big.fetch;
+  assert.equal(summaryOf(await s.use("google-drive.download", { file: "session.drive_3" })), "session.drive_3 is larger than 10 MB. It was not saved.");
+  assert.equal(s.files.has("file.drive_3"), false);
+  assert.equal(big.calls.at(-1)!.url.searchParams.get("mimeType"), "application/pdf");
+  s.blind();
 });

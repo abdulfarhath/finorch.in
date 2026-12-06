@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { type ConnectorTool } from "@orchesh/shared";
 import { z } from "zod";
 import { FILE_MAX_BYTES, UploadError } from "../../session-upload";
+import { TooLargeError, readCappedBytes } from "../capped";
 import { registerProvider, registerTools } from "../registry";
 import { GOOGLE_ID_RE, googleProvider, idOf, isValueName, okJson, plural } from "./google";
 
@@ -43,9 +44,11 @@ const KIND: Record<string, string> = {
 // ── refs ──
 /** A Drive file the brain names: `session.drive_3` (from google-drive.list) or `session.drive_<x>` (an upload). */
 const DRIVE_REF = /^(?:session\.)?(drive_[a-z0-9_]{1,54})$/;
-const zDriveRef = z.string().regex(DRIVE_REF, "name a Drive file: session.drive_<n>");
 const slugOf = (ref: string) => DRIVE_REF.exec(ref)![1]!;
-const zFileName = z.string().regex(/^(?:file\.)?[a-z][a-z0-9_]{0,59}$/, "name a file: file.<name>");
+// Bare refs become value / file names ("drive_3" -> "session.drive_3", "rows" -> "file.rows") before run-tool's
+// secret check, which takes a bare letters-and-digits word for a secret (hints.ts mixedToken) but never a value name.
+const zDriveRef = z.string().regex(DRIVE_REF, "name a Drive file: session.drive_<n>").transform((r) => `session.${slugOf(r)}`);
+const zFileName = z.string().regex(/^(?:file\.)?[a-z][a-z0-9_]{0,59}$/, "name a file: file.<name>").transform((r) => (r.startsWith("file.") ? r : `file.${r}`));
 /** A sheet tab ("Sheet1", "March 2026") and an A1 range without the tab ("A1:D20", "A:C"). */
 const zTab = z.string().regex(/^[A-Za-z0-9 _.-]{1,60}$/, "a tab name: letters, digits, spaces").optional();
 const zRange = z.string().regex(/^[A-Z]{1,3}[0-9]{0,7}(?::[A-Z]{1,3}[0-9]{0,7})?$/, "an A1 range like A1:D20, without the tab");
@@ -67,7 +70,7 @@ export function parseCsv(text: string): string[][] {
   let row: string[] = [];
   let cell = "";
   let quoted = false;
-  const t = text.replace(/^﻿/, "");
+  const t = text.replace(/^\uFEFF/, "");
   for (let i = 0; i < t.length; i++) {
     const ch = t[i]!;
     if (quoted) {
@@ -138,7 +141,14 @@ const download: ConnectorTool<{ file: string }> = {
       : `${DRIVE_API}/files/${id}?alt=media&supportsAllDrives=true`;
     const r = await ctx.authFetch(url);
     if (!r.ok) throw new Error(`drive download ${r.status}`);
-    const bytes = new Uint8Array(await r.arrayBuffer());
+    // A Google Doc or Sheet export has no size before it comes: count the bytes and stop past 10 MB.
+    let bytes: Uint8Array;
+    try {
+      bytes = await readCappedBytes(r, FILE_MAX_BYTES);
+    } catch (e) {
+      if (e instanceof TooLargeError) return { stored: [], summary: `session.${slug} is larger than 10 MB. It was not saved.` };
+      throw e;
+    }
     const base = (meta.name || slug).trim();
     const fileName = exp && !base.toLowerCase().endsWith(`.${exp.ext}`) ? `${base}.${exp.ext}` : base;
     try {

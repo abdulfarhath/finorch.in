@@ -57,7 +57,9 @@ const search: ConnectorTool<{ name: string; max?: number }> = {
   }),
   async run(ctx, input) {
     const max = input.max ?? 10;
-    const query = isValueName(input.name) ? oneLine((await ctx.getValue?.(input.name)) ?? "").slice(0, 100) : oneLine(input.name);
+    // A value name is read by code; any other "session.x" (a secret name) is neither read nor sent as words.
+    const named = input.name.startsWith("session.");
+    const query = !named ? oneLine(input.name) : isValueName(input.name) ? oneLine((await ctx.getValue?.(input.name)) ?? "").slice(0, 100) : "";
     if (!query) return { stored: [], summary: `There is no value ${input.name}.` };
     // Warmup (People API docs): an empty query refreshes Google's search cache.
     await okJson<unknown>(await ctx.authFetch(`${PEOPLE_API}/people:searchContacts?${new URLSearchParams({ query: "", readMask: READ_MASK })}`), "contacts warmup");
