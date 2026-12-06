@@ -397,7 +397,7 @@ export const AGENTS_TERMS = {
   skillCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
   /** A ready-made task (the old library): grey until the user teaches it once. */
   notLearned: "not learned yet",
-  notLearnedAgent: (n: number) => `${n} ready ${n === 1 ? "task" : "tasks"}, not learned yet`,
+  readyTasks: (n: number) => `${n} ready ${n === 1 ? "task" : "tasks"}`,
   /** Screen-reader hint on a grey skill: what a click does. */
   startHint: "opens a new chat with the order filled in",
   state: { working: "running", waiting: "waiting on you", idle: "" },

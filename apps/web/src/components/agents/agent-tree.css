@@ -3,8 +3,8 @@
  * row joined by a bar, an open agent's skills hang below it. Phone (<= 40rem): the same list as an indented tree.
  * Spacing from the 4/8/12/16 scale; one separator per box (a border); the open agent gets a fill.
  */
-.atree { --atree-line: var(--color-rule-2); --atree-col: 200px; margin-top: var(--space-md); }
-.atree-scroll { overflow-x: auto; padding-bottom: var(--space-xs); }
+.atree { --atree-line: var(--color-rule-2); --atree-col: 216px; }
+.atree-scroll { overflow-x: auto; padding: 4px 4px var(--space-xs); } /* room for the 2px focus ring */
 .atree-inner { display: flex; flex-direction: column; align-items: center; width: max-content; min-width: 100%; }
 
 .atree-root { position: relative; display: flex; align-items: center; gap: var(--space-xs); padding: 4px 16px 4px 4px; border: var(--rule-hair) solid var(--atree-line); border-radius: var(--radius-pill); background: var(--color-paper-2); font-size: 0.875rem; font-weight: 600; letter-spacing: 0.02em; }
@@ -21,7 +21,8 @@
 .atree-node:active { background: var(--color-paper-3); }
 .atree-agent[aria-expanded="true"] > .atree-node { border-color: var(--atree-line); background: var(--color-paper-3); }
 .atree-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.atree-name { overflow: hidden; color: var(--color-ink); font-size: 0.875rem; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+/* long names wrap to two lines, then end in an ellipsis (the full name is the title) */
+.atree-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--color-ink); font-size: 0.875rem; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
 .atree-sub { color: var(--color-muted); font-size: 0.75rem; line-height: 16px; }
 .atree-state.is-working { color: var(--color-live); }
 .atree-state.is-waiting { color: var(--color-accent); }
@@ -60,8 +61,8 @@
 @media (max-width: 40rem) {
   .atree-inner { align-items: stretch; width: auto; }
   .atree-root { align-self: flex-start; }
-  .atree-root::after { left: 18px; }
-  .atree .atree-agents { flex-direction: column; margin-left: 18px; }
+  .atree-root::after { left: 17px; }
+  .atree .atree-agents { flex-direction: column; align-items: stretch; margin-left: 18px; }
   .atree-agent { padding: 8px 0 0 16px; }
   .atree-agent::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; border-left: var(--rule-hair) solid var(--atree-line); }
   .atree-agent:last-child::before { bottom: auto; height: 31px; }

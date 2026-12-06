@@ -111,9 +111,9 @@ export function AgentTree({ tree, initialOpen }: { tree: TreeAgent[]; initialOpe
                       ? <Avatar role="agent" palette={a.palette} working={a.state === "working"} size={28} decorative />
                       : <span className="atree-ghost" aria-hidden="true" />}
                     <span className="atree-text">
-                      <span className="atree-name" id={`${a.id}-name`}>{a.name}</span>
+                      <span className="atree-name" id={`${a.id}-name`} title={a.name}>{a.name}</span>
                       <span className="atree-sub" id={`${a.id}-sub`}>
-                        {a.learned ? T.skillCount(learnedCount) : T.notLearnedAgent(a.skills.length)}
+                        {a.learned ? T.skillCount(learnedCount) : <>{T.readyTasks(a.skills.length)}<span className="sr-only">, {T.notLearned}</span></>}
                         {a.state !== "idle" && <>, <span className={`atree-state is-${a.state}`}>{T.state[a.state]}</span></>}
                       </span>
                     </span>
@@ -140,7 +140,7 @@ export function AgentTree({ tree, initialOpen }: { tree: TreeAgent[]; initialOpe
                               ? <SubagentCircle palette={a.palette} size={20} decorative />
                               : <span className="atree-ghost is-sm" aria-hidden="true" />}
                             <span className="atree-text">
-                              <span className="atree-name">{s.name}</span>
+                              <span className="atree-name" title={s.name}>{s.name}</span>
                               {!s.learned && <span className="atree-sub">{T.notLearned}<span className="sr-only">, {T.startHint}</span></span>}
                             </span>
                           </div>
