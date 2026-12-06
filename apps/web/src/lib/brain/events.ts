@@ -35,12 +35,12 @@ function realSteps(userId: string, runId: string): EventSteps {
       const loaded = await loadBrainFacts(tx, chatId);
       return { userId, sessionId: r.sessionId, chatId, mode: r.mode, facts: loaded.facts, isValue: loaded.isValue };
     }),
-    think: (f) => async (vars) => {
+    think: (f) => async (vars, allowed) => {
       // An AiError is caught inside the tx so it commits: the failed request's ai_usage row is kept (call.ts note).
       const r = await db(async (tx) => {
         const cap = f.mode === "training" ? await runTokenCap(tx, userId) : undefined;
         try {
-          return { ok: await modelThink({ tx, userId, runId, sessionId: f.sessionId, ...(cap ? { runTokenCap: cap } : {}) })(vars) };
+          return { ok: await modelThink({ tx, userId, runId, sessionId: f.sessionId, ...(cap ? { runTokenCap: cap } : {}) })(vars, allowed) };
         } catch (e) {
           if (e instanceof AiError) return { err: e };
           throw e;

@@ -4,9 +4,10 @@
  * summary (`chat_summary`), the site resolver (`order_site`) and replay repair (`act`, resolver.md). Each answers from
  * the request text only (the <message>, <state>, <order>, <user> blocks the prompt holds).
  *
- * The brain plays a good model with TODAY's tool list: an order -> `start` with a value-free plan; in a run, the words
- * the bench sends go to the tool a careful model would pick ("type it again" -> steer). When CORE2-2 gives the brain
- * the allowed intents, this policy reads them from the tool schema (`intentsOf`).
+ * The brain plays a good model with CORE2-2's tool: ONE intent from the allowed list it reads in the tool schema
+ * (`intentsOf`): an order -> new_order with a value-free plan; the owner's words go to the intent a careful model would
+ * pick ("its done" -> confirm_done, "type it again" -> retry_step). An intent outside the list is never picked: the
+ * words are then a question (talk only).
  */
 import type { ModelRequest, Policy } from "./model";
 import { sectionOf, tagOf } from "./model";
@@ -57,23 +58,47 @@ export function intentsOf(req: ModelRequest): string[] {
 
 export type BrainWords = (msg: string, state: string, req: ModelRequest) => unknown | null;
 
+/** The intent a careful model gives the owner's words (args too), before the allowed-list check. */
+function wordsIntent(msg: string): Record<string, unknown> {
+  const o = orderOf(msg);
+  if (o) return { intent: "new_order", order: msg };
+  if (/^(its done|it's done|ok sorted|sorted|done|did it|i pressed send|logged in|paid)\b/i.test(msg)) return { intent: "confirm_done" };
+  if (/^(type it again|try again)\b/i.test(msg)) return { intent: "retry_step" };
+  if (/^(yes|send it)\b/i.test(msg)) return { intent: "approve" };
+  if (/^no\b/i.test(msg)) return { intent: "decline" };
+  if (/^(always|never|remember)\b/i.test(msg)) return { intent: "rule", rule: msg };
+  if (/^(stop|cancel)\b/i.test(msg)) return { intent: "stop" };
+  if (/^(wait|pause)\b/i.test(msg)) return { intent: "pause" };
+  if (/^(go on|resume|continue)\b/i.test(msg)) return { intent: "resume" };
+  if (/^(first|meanwhile)\b/i.test(msg)) return { intent: "side_task", order: msg.replace(/^(first|meanwhile)\s+/i, "") };
+  return { intent: "question" };
+}
+
+const REPLIES: Record<string, string> = {
+  new_order: "OK, I start now.", confirm_done: "OK, I check the page.", retry_step: "I do it again.", approve: "OK, I click it.",
+  decline: "OK, I do not click it.", rule: "I keep that as a rule.", stop: "I stop the task.", pause: "I pause the task.",
+  resume: "I go on.", side_task: "OK, I do that first.", question: "I am on your task. Here is where it is.",
+};
+
+/** A brain_reply with this intent, or `question` when the tool's list does not allow it. */
+export function intentReply(req: ModelRequest, intent: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const allowed = intentsOf(req);
+  const pick = allowed.length && !allowed.includes(String(intent.intent)) ? { intent: "question" } : intent;
+  return { reply: REPLIES[String(pick.intent)] ?? "OK.", intent: pick, tools: [], ...extra };
+}
+
 /** The default brain. `words` (scenario) may answer a message first. */
 export function brainPolicy(words?: BrainWords): Policy {
   return (req) => {
     const msg = tagOf(req.text, "message");
     const state = tagOf(req.text, "state");
     const event = tagOf(req.text, "event");
-    if (msg === "(none)" || !msg) return { reply: event && event !== "(none)" ? "Here is where the task is." : "OK.", tools: [] };
+    if (msg === "(none)" || !msg) return { reply: event && event !== "(none)" ? "Here is where the task is." : "OK.", intent: { intent: "question" }, tools: [] };
     const own = words?.(msg, state, req);
     if (own) return own;
+    const intent = wordsIntent(msg);
     const o = orderOf(msg);
-    if (o) return { reply: "OK, I start now.", steps: o.plan, tools: [{ name: "start", goal: msg }] };
-    if (/^type it again|^try again/i.test(msg)) return { reply: "I type it again.", tools: [{ name: "steer", guidance: "type the message again" }] };
-    if (/^(always|never|remember)\b/i.test(msg)) return { reply: "I keep that as a rule.", tools: [{ name: "remember", rule: msg }] };
-    if (/^(stop|cancel)\b/i.test(msg)) return { reply: "I stop the task.", tools: [{ name: "stop" }] };
-    if (/^(wait|pause)\b/i.test(msg)) return { reply: "I pause the task.", tools: [{ name: "pause" }] };
-    if (/^(go on|resume|continue)\b/i.test(msg)) return { reply: "I go on.", tools: [{ name: "resume" }] };
-    return { reply: "OK.", tools: [] };
+    return intentReply(req, intent, o && intent.intent === "new_order" ? { steps: o.plan } : {});
   };
 }
 

@@ -873,6 +873,9 @@ export const BUILD_TERMS = {
  * the line after an action worked (the brain's own words replace it when the model gave some). Plain words, no code
  * words; a reply never promises what did not happen.
  */
+/** M6 E4 / RN-4: an old "your other chat is still working" card (no longer written, CORE2-2): its words and [go to it]. */
+export const OTHER_CHAT_TERMS = { busy: "Your other chat is still working: ", go: "go to it" } as const;
+
 export const CONTROL_TERMS = {
   done: {
     start: "On it.",
@@ -893,6 +896,7 @@ export const CONTROL_TERMS = {
     resume_check: "Going on. I check the page first.",
     resume_retry: "Going on. I do the last step again.",
     approve_click: "Clicking it.",
+    confirm_review: "Thanks. Next I ask you before I click Send.",
     decline: "OK, I will not click it.",
     answer: "Thanks. Going on.",
     say: "OK.",
@@ -910,6 +914,10 @@ export const CONTROL_TERMS = {
   /** An action that could not run now (the effect said no and gave no words). */
   failed: "I could not do that now.",
   /** The model gave no answer (no key, cap, network). */
+  /** REVIEW / ENDED: the run's end in one line (never "Run not found"). */
+  endDone: (name: string) => `The task ${name} is done. Its summary is on the result card above; name it and press Save to keep it.`,
+  endStopped: (name: string) => `The task ${name} was stopped by you before the end.`,
+  endFailed: (name: string) => `The task ${name} stopped with a problem before the end. Say "try again" to run it again.`,
   noThink: "I could not think about that just now. Please say it again in a moment.",
   /** A disallowed intent: what the user can do now instead (`can` = the allowed intents in plain words). */
   notNow: (can: string) => `I cannot do that now. You can ${can}.`,

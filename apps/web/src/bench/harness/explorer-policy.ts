@@ -17,6 +17,8 @@ export interface ExplorerView {
   values: Map<string, { label: string; filled: boolean }>;
   done: string[];
   lastError: string;
+  /** The "Guide from the user" section (taught rules and the user's guidance). */
+  guide?: string;
   url: string;
   noPage: boolean;
   rows: Row[];
@@ -55,6 +57,7 @@ export function viewOf(req: ModelRequest): ExplorerView {
   const done = sectionOf(text, "Steps already done (intents only)").split("\n").map((l) => l.replace(/^\d+\.\s*/, "").trim()).filter((l) => l && l !== "(none)");
   return {
     goal: sectionOf(text, "Goal"), values, done, lastError: sectionOf(text, "Last error (empty if none)"),
+    guide: sectionOf(text, "Guide from the user (taught rules and guidance, may be empty)"),
     url: head?.[1] ?? "", noPage, rows, req,
   };
 }
@@ -122,7 +125,10 @@ export function whatsappScript(o: WaScriptOpts = {}): ExplorerScript {
       return stuck("the contact is not in the list");
     }
     if (!composer) return stuck("the chat is not open");
-    if (!did(v, /type the message/i)) return { op: "TYPE", target_id: composer.id, value: message, reason: "type the message", ...ps(/type/i) };
+    // A careful model follows the user's "do the last step again" (CORE2-2 retry_step): it types the message once more.
+    const typed = v.done.filter((d) => /type the message/i.test(d)).length;
+    const redo = /last step again/i.test(v.guide ?? "") && typed === 1 && !did(v, /send/i);
+    if (!typed || redo) return { op: "TYPE", target_id: composer.id, value: message, reason: redo ? "type the message again" : "type the message", ...ps(/type/i) };
     if (o.claimDoneAfterType) return { op: "DONE", reason: "message sent" };
     if (!did(v, /send/i)) {
       const send = one(v, "button", "Send");

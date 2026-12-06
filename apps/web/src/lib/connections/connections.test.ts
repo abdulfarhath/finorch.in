@@ -208,8 +208,7 @@ test("the demo connector: connect, read, brain sees names, send on Yes, refresh,
   // The brain's use_connector call goes through code: a value-shaped input never reaches the app.
   const posted: unknown[] = [];
   const hands = {
-    start: async () => ({ ok: true }), steer: async () => ({ ok: true }), askValue: async () => ({ ok: true }),
-    control: async () => ({ ok: true }), remember: async () => ({ ok: true }), askChoice: async () => ({ ok: true }),
+    askValue: async () => ({ ok: true }), askChoice: async () => ({ ok: true }),
     useConnector: async (tool: string, input: Record<string, unknown>) => {
       const r = await useConnector(deps, { tool, input });
       if (!r.ok) return { ok: false, note: r.note };
@@ -217,14 +216,14 @@ test("the demo connector: connect, read, brain sees names, send on Yes, refresh,
       return { ok: true };
     },
   };
-  const bad = keep(await runBrainTools([{ name: "use_connector", tool: "demo.send_note", input: { note: "ABCDE1234F" } }], hands, { runOpen: false }));
+  const bad = keep(await runBrainTools([{ name: "use_connector", tool: "demo.send_note", input: { note: "ABCDE1234F" } }], hands));
   assert.deepEqual(bad.map((r) => r.ok), [false], "a PAN in the input is refused");
   assert.equal(calls.length, 0);
-  const none = keep(await runBrainTools([{ name: "use_connector", tool: "demo.list_invoices" }], { ...hands, useConnector: undefined }, { runOpen: false }));
+  const none = keep(await runBrainTools([{ name: "use_connector", tool: "demo.list_invoices" }], { ...hands, useConnector: undefined }));
   assert.match(none[0]!.note!, /not connected/);
 
   // 6. a send tool: the approve card first (D-cc2); nothing is sent until Yes.
-  const sendRes = keep(await runBrainTools([{ name: "use_connector", tool: "demo.send_note", input: { note: "session.demo_invoices" } }], hands, { runOpen: false }));
+  const sendRes = keep(await runBrainTools([{ name: "use_connector", tool: "demo.send_note", input: { note: "session.demo_invoices" } }], hands));
   assert.deepEqual(sendRes.map((r) => r.ok), [true]);
   const ask = posted.at(-1) as { data: { markdown: string; buttons: { label: string; action: { type: string; callId: string } }[] } };
   assert.equal(ask.data.markdown, "Send the note with Demo?\n\nIt sends: Invoices from Demo.", "D-rev13: the card says what goes (a label)");

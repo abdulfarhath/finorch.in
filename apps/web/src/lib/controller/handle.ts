@@ -58,8 +58,6 @@ export interface Effects {
   dropStart(chatId: string): Promise<EffectOut>;
   /** engine/training.ts humanDone:1347 (a stuck learning step, page compare). null: not such a step. */
   humanDone(runId: string): Promise<EffectOut | null>;
-  /** engine/training.ts userSubmitted:1370 (D-152, the learning field review). null: not at that review. */
-  userSubmitted(runId: string): Promise<EffectOut | null>;
   /** engine/training.ts pageLoadAgain:1514 + the start again (chat/actions.ts load_retry:1192). */
   pageLoadAgain(runId: string): Promise<EffectOut>;
   /** engine/training.ts steerRun:1459 (keep / take as a hint on a stuck step / reopen; aborts the act in flight). */
@@ -68,6 +66,8 @@ export interface Effects {
   abortCurrentStep(runId: string): Promise<boolean>;
   /** D-cc2: engine/approve.ts approveCheck:19 (this open SUBMIT gate) + the approve_click frame (chat/actions.ts:1338). */
   approveClick(runId: string, gateId: string): Promise<EffectOut>;
+  /** wait:review "yes": the values are right: chat/actions.ts confirmFieldReview (the approve card comes next; no click). */
+  confirmReview(runId: string): Promise<EffectOut>;
   /** engine/training.ts declineSubmit:1122. */
   declineSubmit(runId: string, instead: string | undefined): Promise<EffectOut>;
   /** The open question: chat/actions.ts answerSite:890, lib/chat-answer.ts answerWaiting:70, the rule card (siteRuleDecided). */
@@ -174,6 +174,7 @@ export function secretGuard(s: ControllerState, text: string): boolean {
 }
 
 const DONE_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.done, intent: bare("confirm_done") });
+const STOP_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.stop, intent: bare("stop") });
 
 /** A panel frame as an intent. take_over and skip keep their own path in phase 1 (null here). */
 export function panelIntent(f: PanelFrame): Intent | null {
@@ -274,7 +275,6 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       if (!id) return no;
       if (s.wait === "stuck" && s.stuckLoad) return fx.pageLoadAgain(id); // "I opened it" on the page-load step
       if (s.wait === "stuck") return (await fx.humanDone(id)) ?? fx.checkPost(id, "wait");
-      if (s.wait === "review") return (await fx.userSubmitted(id)) ?? fx.checkPost(id, "wait"); // D-152 "I pressed Send"
       return fx.checkPost(id, "wait");
     }
     case "redo_step": {
@@ -304,6 +304,7 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       return kind === "resume_check" ? fx.checkPost(id, "step") : fx.redoStep(id);
     }
     case "approve_click": return id && s.gateId ? fx.approveClick(id, s.gateId) : no;
+    case "confirm_review": return id ? fx.confirmReview(id) : no;
     case "decline": return id ? fx.declineSubmit(id, intent.intent === "decline" ? intent.instead : undefined) : no;
     case "answer": return fx.answer(chatId, id, text, intent.intent === "answer" ? intent.option : undefined);
     case "say": return { ok: true };
@@ -382,5 +383,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
     const state = deriveState(await deps.facts(chatId));
     return done(state, { intent, action: decide(state, intent), ok: false, reply: e.out.say ?? CONTROL_TERMS.failed });
   }
-  return done(locked.state, { intent, action: locked.action, ok: locked.ok, reply: locked.reply });
+  // M10: a paused run keeps a [stop] under the reply (the one button the user may want next).
+  const buttons = locked.ok && locked.action?.kind === "pause" ? [STOP_BUTTON()] : undefined;
+  return done(locked.state, { intent, action: locked.action, ok: locked.ok, reply: locked.reply, ...(buttons ? { buttons } : {}) });
 }

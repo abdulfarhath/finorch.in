@@ -96,11 +96,13 @@ test("allowedIntents = exactly the intents decide() acts on; a disallowed intent
   }
 });
 
-test("safety cells: approve only at the approve wait; answer never at a login / code / manual wait (R4); stop never after the end", () => {
+test("safety cells: a click only at the approve wait; answer never at a login / code / manual wait (R4); stop never after the end", () => {
   for (const key of STATE_KEYS) {
-    assert.equal(TABLE[key].approve !== null, key === "wait:approve", `approve in ${key}`);
-    assert.equal(TABLE[key].decline !== null, key === "wait:approve", `decline in ${key}`);
+    assert.equal(TABLE[key].approve === "approve_click", key === "wait:approve", `the approve click in ${key}`);
+    assert.equal(TABLE[key].approve !== null, key === "wait:approve" || key === "wait:review", `approve in ${key}`);
+    assert.equal(TABLE[key].decline !== null, key === "wait:approve" || key === "wait:review", `decline in ${key}`);
   }
+  assert.equal(TABLE["wait:review"].approve, "confirm_review", "at the field review, yes = the values are right; the approve card comes next");
   for (const key of ["wait:login", "wait:code", "wait:manual"] as const) {
     assert.equal(TABLE[key].answer, null);
     assert.equal(TABLE[key].steer, "keep_hint", "words never end the user's own step");

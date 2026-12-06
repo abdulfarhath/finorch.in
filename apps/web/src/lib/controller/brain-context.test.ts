@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { loadPrompt, scanPii } from "@orchesh/ai-proxy";
 import { ENUMS, type RunMode } from "@orchesh/shared";
-import { brainTool } from "../brain/tools";
+import { brainTool, brainToolFor, zBrainOut } from "../brain/tools";
 import { controllerText, intentTool, parseIntentOut } from "./brain-context";
-import { INTENT_NAMES } from "./intent";
+import { INTENT_NAMES, type IntentName } from "./intent";
 import { deriveState, STATE_KEYS, type ControllerFacts, type ControllerState, type StateKey } from "./state";
 import { allowedIntents } from "./table";
 
@@ -20,7 +20,9 @@ function stateFor(key: StateKey, mode: RunMode | null): ControllerState {
 }
 
 type Schema = { properties: { intent: { properties: { intent: { enum: string[] } } } } };
-const enumOf = (allowed: readonly string[]) => (intentTool(allowed as never).input_schema as unknown as Schema).properties.intent.properties.intent.enum;
+/** The intent enum of the live brain's tool for one turn (brain_reply, lib/brain/tools.ts brainToolFor). */
+const enumOf = (allowed: readonly IntentName[]) => (brainToolFor(allowed).input_schema as unknown as Schema).properties.intent.properties.intent.enum;
+const intentEnumOf = (allowed: readonly IntentName[]) => (intentTool(allowed).input_schema as unknown as Schema).properties.intent.properties.intent.enum;
 
 test("the tool enum is exactly allowedIntents, in every state x mode", () => {
   for (const mode of [null, ...ENUMS.runMode]) {
@@ -28,6 +30,7 @@ test("the tool enum is exactly allowedIntents, in every state x mode", () => {
       const s = stateFor(key, mode);
       const allowed = allowedIntents(s);
       assert.deepEqual(enumOf(allowed), allowed, `${mode} ${key}`);
+      assert.deepEqual(intentEnumOf(allowed), allowed, `${mode} ${key} (brain_intent)`);
       const text = controllerText(s, allowed);
       // the text lists the allowed intents and no other
       for (const i of INTENT_NAMES) assert.equal(text.includes(`- ${i}:`), allowed.includes(i), `${mode} ${key} ${i}`);
@@ -53,7 +56,15 @@ test("parseIntentOut: a disallowed or broken pick is refused (nothing runs)", ()
 test("the tool is a forced-tool schema the prompt loader takes", () => {
   const p = loadPrompt("brain", intentTool(INTENT_NAMES));
   assert.equal(p.tool.name, "brain_intent");
-  assert.equal(loadPrompt("brain", brainTool).tool.name, "brain_reply", "phase 1: the live brain keeps brain_reply");
+  assert.equal(loadPrompt("brain", brainTool).tool.name, "brain_reply", "the live brain keeps brain_reply");
+  const one = loadPrompt("brain", brainToolFor(["stop", "question"]));
+  assert.equal(one.tool.name, "brain_reply");
+  assert.deepEqual(enumOf(["stop", "question"]), ["stop", "question"]);
+  assert.deepEqual(enumOf(INTENT_NAMES), [...INTENT_NAMES], "brainTool: every intent (run events, schema tests)");
+  // the card tools only: no start / steer / pause / resume / stop / remember tool next to the intent
+  const toolNames = (brainToolFor(INTENT_NAMES).input_schema as { properties: { tools: { items: { properties: { name: { enum: string[] } } } } } }).properties.tools.items.properties.name.enum;
+  assert.deepEqual(toolNames, ["ask_value", "ask_choice", "use_connector", "none"]);
+  assert.equal(zBrainOut.safeParse({ reply: "ok", tools: [] }).success, true, "a missing intent is allowed (the brain makes it question)");
 });
 
 test("A9: brain.md follows D-cc2: the user says Yes, FINORCH clicks Send / Submit; login per D-cc1", () => {

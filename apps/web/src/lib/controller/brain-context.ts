@@ -1,8 +1,8 @@
 /**
  * CORE2-2 (SPEC-5 §6, D-core2-2a): what the brain gets from the controller: the state in words and the allowed
- * intents, and the tool whose `intent` enum IS the allowed list, so the brain cannot pick or promise a disallowed
- * action. Phase 1: built and tested here; phase 2 puts `controllerText` in a `<controller>` slot of
- * prompts/system/brain.md and `intentTool` in place of brain_reply's fixed tool enum (lib/brain/tools.ts).
+ * intents, and the tool property whose `intent` enum IS the allowed list, so the brain cannot pick or promise a
+ * disallowed action. `controllerText` fills the `<controller>` slot of prompts/system/brain.md; `intentProperty` is
+ * brain_reply's `intent` (lib/brain/tools.ts brainToolFor).
  *
  * Value-blind (R2/R3): state names, mode names, wait kinds and intent names only. No run id, no value, no page text.
  */
@@ -61,7 +61,27 @@ export function controllerText(s: ControllerState, allowed: readonly IntentName[
 
 const REPLY_MAX = 600;
 
-/** The brain's tool for one turn: its `intent.intent` enum is `allowed` (SPEC-5 §6: the schema IS the allowed list). */
+/** The `intent` property of the brain's tool: its `intent` enum is `allowed` (SPEC-5 §6: the schema IS the allowed list). */
+export function intentProperty(allowed: readonly IntentName[]): Record<string, unknown> {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["intent"],
+    description: "The ONE intent of the user's message, from the allowed list in <controller>.",
+    properties: {
+      intent: { type: "string", enum: [...allowed] },
+      option: { type: "integer", minimum: 1, maximum: 10, description: "answer: the number of the chosen option." },
+      hint: { type: "string", maxLength: 200, description: "steer: a short instruction, no values." },
+      step: { type: "integer", minimum: 1, maximum: 500, description: "retry_step: the step number, if the user named one." },
+      instead: { type: "string", maxLength: 200, description: "decline: what to do instead." },
+      order: { type: "string", maxLength: 400, description: "new_order / side_task: the task in the user's own words." },
+      rule: { type: "string", maxLength: 300, description: "rule: one plain sentence, no values." },
+      name: { type: "string", maxLength: 80, description: "save: the skill name." },
+    },
+  };
+}
+
+/** A tool with only the reply and the intent (tests and tools that need no card tool). */
 export function intentTool(allowed: readonly IntentName[]): CodeTool {
   return {
     name: "brain_intent",
@@ -72,21 +92,7 @@ export function intentTool(allowed: readonly IntentName[]): CodeTool {
       required: ["reply", "intent"],
       properties: {
         reply: { type: "string", minLength: 1, maxLength: REPLY_MAX, description: "1-2 short plain sentences. Promise only what the intent does." },
-        intent: {
-          type: "object",
-          additionalProperties: false,
-          required: ["intent"],
-          properties: {
-            intent: { type: "string", enum: [...allowed] },
-            option: { type: "integer", minimum: 1, maximum: 10, description: "answer: the number of the chosen option." },
-            hint: { type: "string", maxLength: 200, description: "steer: a short instruction, no values." },
-            step: { type: "integer", minimum: 1, maximum: 500, description: "retry_step: the step number, if the user named one." },
-            instead: { type: "string", maxLength: 200, description: "decline: what to do instead." },
-            order: { type: "string", maxLength: 400, description: "new_order / side_task: the task in the user's own words." },
-            rule: { type: "string", maxLength: 300, description: "rule: one plain sentence, no values." },
-            name: { type: "string", maxLength: 80, description: "save: the skill name." },
-          },
-        },
+        intent: intentProperty(allowed),
       },
     },
   };

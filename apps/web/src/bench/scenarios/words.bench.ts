@@ -8,21 +8,24 @@ import assert from "node:assert/strict";
 import { saveTokens, withUser } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { loadReview } from "@/lib/review";
-import { intentsOf } from "../harness/brain-policy";
+import { intentReply, intentsOf } from "../harness/brain-policy";
 import { enter, leave, newCards, textOf, WA } from "../harness/states";
 import { lastRun, pressSendAndConfirm, runSkill, savedSubagent } from "../harness/flows";
 import { scenario } from "../harness/scenario";
 import { viewOf, whatsappScript } from "../harness/explorer-policy";
 import { sectionOf } from "../harness/model";
 
-/** SPEC-5 table 6.3: the intents the brain may use in a state (training mode). */
+/**
+ * SPEC-5 table 6.3: the intents the brain may use in a state (training mode). A7 (6.6) splits `new_task` in two:
+ * `new_order` (a new chat) and `side_task` (park this run); a side task needs an open run to come back to.
+ */
 const ALLOWED: Record<string, string[]> = {
-  NO_RUN: ["new_task", "rule", "question"],
-  WAIT_APPROVE: ["steer", "confirm_done", "retry_step", "approve", "decline", "new_task", "stop", "pause", "rule", "question"],
-  REVIEW: ["answer", "confirm_done", "retry_step", "new_task", "save", "rule", "question"],
+  NO_RUN: ["new_order", "rule", "question"],
+  WAIT_APPROVE: ["steer", "confirm_done", "retry_step", "approve", "decline", "new_order", "side_task", "stop", "pause", "rule", "question"],
+  REVIEW: ["answer", "confirm_done", "retry_step", "new_order", "save", "rule", "question"],
 };
 
-scenario("words:brain-offers-only-allowed-actions", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+scenario("words:brain-offers-only-allowed-actions", { invariants: false }, async (w) => {
   const bad: string[] = [];
   for (const s of ["NO_RUN", "WAIT_APPROVE", "REVIEW"] as const) {
     const run = await enter(w, s);
@@ -36,7 +39,7 @@ scenario("words:brain-offers-only-allowed-actions", { knownRed: "CORE2-2", invar
   assert.deepEqual(bad, []);
 });
 
-scenario("words:one-reply-per-message-no-canned-refusal", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+scenario("words:one-reply-per-message-no-canned-refusal", { invariants: false }, async (w) => {
   const bad: string[] = [];
   for (const s of ["NO_RUN", "WAIT_VALUE", "WAIT_APPROVE", "REVIEW"] as const) {
     const run = await enter(w, s);
@@ -55,7 +58,7 @@ scenario("words:one-reply-per-message-no-canned-refusal", { knownRed: "CORE2-2",
   assert.deepEqual(bad, []);
 });
 
-scenario("words:review-after-end-no-run-not-found", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+scenario("words:review-after-end-no-run-not-found", { invariants: false }, async (w) => {
   await w.human.say(WA);
   await pressSendAndConfirm(w);
   const run = (await lastRun(w))!;
@@ -69,7 +72,12 @@ scenario("words:review-after-end-no-run-not-found", { knownRed: "CORE2-2", invar
   assert.equal(review, "ok", "the review page of the ended run answers with its summary");
 });
 
-scenario("words:buttons-and-side-panel-same-path", { knownRed: "CORE2-2", invariants: false, timeout: 120_000 }, async (w) => {
+// The WhatsApp list stays still here (rotate off): this row checks the three input paths; a list that moves between
+// replays is CORE2-3's row (recipes:replay-changed-list-no-pause), which would end the 2nd replay in needs_repair first.
+// Known red (D-core2-2b): [Yes] and "yes" agree; the side panel's main button at the approve card still sends
+// `continue` ("I did it"), so the run ends done with nothing sent. It needs the panel to send the approve and the
+// panel frames to reach the controller with the socket's user (the extension and gateway are the CORE2-5 lane's now).
+scenario("words:buttons-and-side-panel-same-path", { knownRed: "CORE2-2", invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   // The same "Click Send?" answered three ways: the chat's [Yes], the word "yes", the side panel's button.
   const outcome: Record<string, { sent: number; status: string }> = {};
   // Each way in its own chat; the run of the way before is ended first.
@@ -89,10 +97,10 @@ scenario("words:buttons-and-side-panel-same-path", { knownRed: "CORE2-2", invari
   assert.deepEqual(outcome.button, { sent: 1, status: "done" });
 });
 
-scenario("words:keep-this-saves-the-rule", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+scenario("words:keep-this-saves-the-rule", { invariants: false }, async (w) => {
   w.model.use({ brain_reply: (req) => /search for the contact first/.test(req.text.slice(req.text.lastIndexOf("<message>")))
-    ? { reply: "I keep that as a rule.", tools: [{ name: "remember", rule: "Search for the contact first, then open the chat." }] }
-    : { reply: "OK.", tools: [] } });
+    ? intentReply(req, { intent: "rule", rule: "Search for the contact first, then open the chat." })
+    : intentReply(req, { intent: "question" }) });
   await w.human.newChat();
   await w.human.say("search for the contact first next time");
   const card = [...(await w.human.cards())].reverse().find((c) => (c.data.memory as { ask?: string } | undefined)?.ask === "keep");
@@ -105,7 +113,7 @@ scenario("words:keep-this-saves-the-rule", { knownRed: "CORE2-2", invariants: fa
   assert.notEqual((again?.data.memory as { ask?: string } | undefined)?.ask, "keep", "after a reload the card no longer asks to keep it (the result is in the chat, not only in the browser)");
 });
 
-scenario("words:one-rule-card-only", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+scenario("words:one-rule-card-only", { invariants: false }, async (w) => {
   // The model is unsure at the chat list (STUCK, the user does one step) until the user's hint; the brain steers AND
   // proposes the hint as a rule; the hint then works. One rule message = one rule card.
   const good = whatsappScript();
@@ -117,9 +125,10 @@ scenario("words:one-rule-card-only", { knownRed: "CORE2-2", invariants: false },
     },
     brain_reply: (req) => {
       const msg = req.text.slice(req.text.lastIndexOf("<message>"));
-      if (/search the name first/.test(msg)) return { reply: "OK, I search first.", tools: [{ name: "steer", guidance: "search the name first" }, { name: "remember", rule: "Search for the contact before you open a chat." }] };
-      if (/message chinnu/.test(msg)) return { reply: "OK, I start now.", tools: [{ name: "start", goal: WA }] };
-      return { reply: "OK.", tools: [] };
+      // CORE2-2: ONE intent per message: the hint steers; the rule card comes from the hint that worked (askKeepRule).
+      if (/search the name first/.test(msg)) return intentReply(req, { intent: "steer", hint: "search the name first" });
+      if (/message chinnu/.test(msg)) return intentReply(req, { intent: "new_order", order: WA });
+      return intentReply(req, { intent: "question" });
     },
   });
   await w.human.newChat();
@@ -133,8 +142,8 @@ scenario("words:connector-value-name-not-secret", { invariants: false, world: { 
   // C1 / D-secret1: a connector tool whose input names a value (session.mail_1) is not refused as a secret.
   await withUser(appDb(), w.user.id, (tx) => saveTokens(tx, "demo", { access_token: "bench-token" }, { scopes: ["notes.send"], accountLabel: "bench" }));
   w.model.use({ brain_reply: (req) => /send my note/.test(req.text.slice(req.text.lastIndexOf("<message>")))
-    ? { reply: "I send it with Demo.", tools: [{ name: "use_connector", tool: "demo.send_note", input: { note: "session.mail_1" } }] }
-    : { reply: "OK.", tools: [] } });
+    ? intentReply(req, { intent: "question" }, { reply: "I send it with Demo.", tools: [{ name: "use_connector", tool: "demo.send_note", input: { note: "session.mail_1" } }] })
+    : intentReply(req, { intent: "question" }) });
   await w.human.newChat();
   await w.human.say("send my note with demo");
   const texts = (await w.human.cards()).map(textOf).join(" / ");

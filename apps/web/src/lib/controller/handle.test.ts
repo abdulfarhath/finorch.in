@@ -14,8 +14,8 @@ type Call = [string, ...unknown[]];
 type Over = Partial<Record<keyof Effects, unknown>>;
 
 const EFFECT_NAMES: (keyof Effects)[] = [
-  "start", "newChat", "parkRun", "unparkRun", "controlRun", "dropStart", "humanDone", "userSubmitted", "pageLoadAgain", "steerRun",
-  "abortCurrentStep", "approveClick", "declineSubmit", "answer", "fillLogin", "runAgain", "sendStart", "repost", "keepRule", "saveSkill",
+  "start", "newChat", "parkRun", "unparkRun", "controlRun", "dropStart", "humanDone", "pageLoadAgain", "steerRun",
+  "abortCurrentStep", "approveClick", "confirmReview", "declineSubmit", "answer", "fillLogin", "runAgain", "sendStart", "repost", "keepRule", "saveSkill",
   "summary", "checkPost", "redoStep", "heal", "repairNote", "endRecording", "recordAgain", "stepByYou", "showCopyCard",
 ];
 
@@ -121,7 +121,7 @@ const RUNS: Record<StateKey, string> = {
   "wait:manual": "x steerRun checkPost repost x x newChat parkRun+start controlRun controlRun x keepRule x .",
   "wait:stuck": "x steerRun humanDone abortCurrentStep+redoStep x x newChat parkRun+start controlRun controlRun x keepRule x .",
   "wait:approve": "x steerRun checkPost abortCurrentStep+redoStep approveClick declineSubmit newChat parkRun+start controlRun controlRun x keepRule x .",
-  "wait:review": "x steerRun userSubmitted abortCurrentStep+redoStep x x newChat parkRun+start controlRun controlRun x keepRule x .",
+  "wait:review": "x steerRun checkPost abortCurrentStep+redoStep confirmReview declineSubmit newChat parkRun+start controlRun controlRun x keepRule x .",
   needs_repair: "x heal repairNote heal x x newChat parkRun+start controlRun controlRun x keepRule x .",
   parked: "x steerRun controlRun+checkPost controlRun+redoStep x x parkRun+start parkRun+start controlRun x controlRun keepRule x .",
   done: "saveSkill x summary runAgain x x start x x x x keepRule saveSkill .",
@@ -166,7 +166,7 @@ const CASES: { phrase: string; at: StateKey; calls: Call[]; over?: Over }[] = [
   { phrase: "its done now", at: "wait:stuck", calls: [["humanDone", "run-1"]] },
   { phrase: "its done now", at: "running", calls: [["checkPost", "run-1", "step"]] },
   { phrase: "ok sorted it", at: "wait:stuck", calls: [["humanDone", "run-1"], ["checkPost", "run-1", "wait"]], over: { humanDone: null } },
-  { phrase: "I pressed Send", at: "wait:review", calls: [["userSubmitted", "run-1"]] },
+  { phrase: "I pressed Send", at: "wait:review", calls: [["checkPost", "run-1", "wait"]] },
   { phrase: "I pressed Send", at: "wait:approve", calls: [["checkPost", "run-1", "wait"]] },
   { phrase: "I pressed Send", at: "done", calls: [["summary", "run-1"]] },
   { phrase: "type it again", at: "running", calls: [["abortCurrentStep", "run-1"], ["redoStep", "run-1"]] },
@@ -207,17 +207,16 @@ test("the brain is offered exactly allowedIntents; a model that ignores the list
   }
 });
 
-test("\"yes\" at a field review with no gate is not a click and records no user submit", async () => {
+test("\"yes\" at a field review with no gate confirms the values only: never a click, no user submit", async () => {
   const w = world(ROWS["wait:review"], ownerBrain);
   await handleUserEvent("chat-1", say("yes"), w.deps);
-  assert.ok(!w.offered[0]!.includes("approve"));
-  assert.deepEqual(w.calls, []);
+  assert.deepEqual(w.calls, [["confirmReview", "run-1"]], "the approve card comes next; nothing is clicked here");
   const slash = world(ROWS["wait:review"], ownerBrain);
   await handleUserEvent("chat-1", say("/yes"), slash.deps);
-  assert.deepEqual(slash.calls, [], "/yes there is refused");
+  assert.deepEqual(slash.calls, [["confirmReview", "run-1"]]);
   const button = world(ROWS["wait:review"], ownerBrain);
   await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-submit" }), button.deps);
-  assert.deepEqual(button.calls, []);
+  assert.deepEqual(button.calls, [], "a [Yes] of a gate that is not open is an old card");
 });
 
 // ── D-rev19 item 1: the R2 guard at login / OTP / captcha / payment / signing waits and on a password page ──
@@ -516,4 +515,11 @@ test("claimVia binds claimEvent(tx, chatId, eventId) to LockedChat.claim: a new 
   const again = await handleUserEvent("chat-3", press({ intent: "pause" }, "card-1:run_pause"), w.deps);
   assert.deepEqual(w.calls, [["controlRun", "run-1", "pause"]]);
   assert.equal(again.ok, false);
+});
+
+test("a pause keeps [stop] under the one reply", async () => {
+  const w = world(ROWS.running, () => ({ intent: "pause" }));
+  await handleUserEvent("chat-1", say(PLAIN), w.deps);
+  assert.deepEqual(w.calls, [["controlRun", "run-1", "pause"]]);
+  assert.deepEqual(w.buttons[0]?.map((b) => b.intent.intent), ["stop"]);
 });

@@ -7,7 +7,6 @@
  * (`typedValues`, I4) before anything else sees the message. The prompt holds names, labels and step intents only.
  */
 import { findPii, maskPii, scanPii } from "@orchesh/ai-proxy";
-import { normaliseDone } from "../done-words";
 import { hintHasSecret, hintHasValue } from "../engine/hints";
 
 export type IsValue = (words: string) => boolean;
@@ -173,7 +172,18 @@ export function secretWaitOpen(r: BrainRun | null | undefined): boolean {
   return !!r!.secretField || (r!.waitingFor?.kind === "gate" && SECRET_GATES.has(r!.waitingFor.gate));
 }
 
-/** Short chat words that are a command or a plain reply, never a password (normalised like the done words). */
+/** A short reply, normalised: lower case, marks and extra spaces gone, curly quotes straight (letters and digits stay). */
+export function normaliseShort(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/[^\p{L}\p{N}'\s]/gu, " ")
+    .replace(/(^|\s)'+|'+(?=\s|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Short chat words that are a command or a plain reply, never a password (normalised: normaliseShort). */
 const KNOWN_SHORT: ReadonlySet<string> = new Set([
   "stop", "stop it", "stop now", "pause", "pause it", "resume", "resume it", "continue", "go on", "go ahead", "carry on",
   "keep going", "wait", "hold on", "please wait", "wait please", "cancel", "help", "help me", "yes", "no", "yes please",
@@ -187,7 +197,7 @@ const KNOWN_SHORT: ReadonlySet<string> = new Set([
 ]);
 
 /** D-rev19b: a known short word or command ("paid", "stop"), never a password (the R2 guard lets it reach the brain). */
-export const isKnownShort = (raw: string) => KNOWN_SHORT.has(normaliseDone(raw));
+export const isKnownShort = (raw: string) => KNOWN_SHORT.has(normaliseShort(raw));
 
 /**
  * D-rev10 (review bug 1): while a login / OTP / captcha waits, a message of 1 or 2 words that is not a done word or a
@@ -196,7 +206,7 @@ export const isKnownShort = (raw: string) => KNOWN_SHORT.has(normaliseDone(raw))
 export function looksLikeSecretReply(raw: string): boolean {
   const words = raw.trim().split(/\s+/).filter(Boolean);
   if (!words.length || words.length > 2) return false;
-  const n = normaliseDone(raw);
+  const n = normaliseShort(raw);
   return !n || !KNOWN_SHORT.has(n);
 }
 

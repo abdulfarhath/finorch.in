@@ -1,0 +1,53 @@
+/**
+ * CORE2-2 (SPEC-5 §6.1, D-core2-2b): the controller's facts of one chat, read in the caller's RLS transaction. The
+ * state is derived from these on every read (state.ts deriveState), never stored. Value-blind: run status, mode, phase,
+ * the open gate's id and kind, and flags only.
+ */
+import { and, chatAgentSkill, chatTaskStateOf, eq, gateEvents, isNull, isTerminal, runs, type Tx } from "@orchesh/db";
+import { pageHasSecret } from "../engine/hints";
+import type { ControllerFacts, PauseReason } from "./state";
+
+/** The training loop's last page of a run (engine/training.ts keeps live runs in this globalThis map, same process). */
+const liveSnap = (runId: string) =>
+  (globalThis as unknown as { orcheshTraining?: Map<string, { snap?: { els: readonly { secret?: boolean }[] } }> }).orcheshTraining?.get(runId)?.snap;
+
+/** The reason of a paused run (A1). A side task park is the chat's parked run; a take-over is `held`. */
+function pauseReasonOf(status: string, parked: boolean, held: string | undefined): PauseReason | null {
+  if (status !== "paused") return null;
+  if (parked) return "side_task";
+  return held === "take_over" ? "take_over" : "user";
+}
+
+/**
+ * The facts of `chatId`. `startAsk`: the caller knows a start of this chat waits for the user with no run yet (the
+ * site question, a held start); that state lives in the chat server's memory, not in the DB.
+ */
+export async function loadControllerFacts(tx: Tx, chatId: string, o: { startAsk?: boolean } = {}): Promise<ControllerFacts> {
+  const task = await chatTaskStateOf(tx, chatId);
+  const chatSkill = !!(await chatAgentSkill(tx, chatId))?.subagentId;
+  const runId = task?.runId ?? null;
+  const [r] = runId ? await tx.select({ id: runs.id, status: runs.status, mode: runs.mode, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1) : [];
+  let parkedRunId: string | null = null;
+  if (task?.parkedRunId && task.parkedRunId !== r?.id) {
+    const [p] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, task.parkedRunId)).limit(1);
+    if (p && !isTerminal(p.status)) parkedRunId = task.parkedRunId;
+  }
+  const base = { parkedRunId, ...(o.startAsk ? { startAsk: true } : {}), ...(chatSkill ? { chatSkill } : {}) };
+  if (!r) return { run: null, ...base };
+  const [g] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents)
+    .where(and(eq(gateEvents.runId, r.id), isNull(gateEvents.closedAt))).limit(1);
+  const tr = r.ls.training;
+  const open = !isTerminal(r.status);
+  const pauseReason = pauseReasonOf(r.status, task?.parkedRunId === r.id, tr?.held);
+  return {
+    run: {
+      id: r.id, status: r.status, mode: r.mode,
+      ...(tr?.phase ? { phase: tr.phase } : {}),
+      openGate: g ?? null,
+      ...(tr?.stuck?.load ? { stuckLoad: true } : {}),
+      ...(pauseReason ? { pauseReason } : {}),
+      ...(open && pageHasSecret(liveSnap(r.id)) ? { secretField: true } : {}),
+    },
+    ...base,
+  };
+}

@@ -7,7 +7,7 @@ import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
 import { Btn, type RendererProps } from "../ui";
-import { OTHER_CHAT_GO, OTHER_CHAT_STOP } from "../../../lib/other-chat";
+import { OTHER_CHAT_TERMS } from "@orchesh/shared";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
 
@@ -76,9 +76,8 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
             primary
             onClick={() => onAction(other.chatId ? { type: "open_chat", chatId: other.chatId } : { type: "open_run", runId: other.runId })}
           >
-            {OTHER_CHAT_GO}
+            {OTHER_CHAT_TERMS.go}
           </Btn>
-          <Btn onClick={() => onAction({ type: "stop_other", runId: other.runId, taskText: other.taskText })}>{OTHER_CHAT_STOP}</Btn>
         </div>
       )}
       {data.pageLoad && (

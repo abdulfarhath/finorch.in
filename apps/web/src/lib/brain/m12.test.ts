@@ -8,11 +8,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseTemplate } from "../../components/templates/parse";
 import { REGISTRY } from "../../components/templates/registry";
 import { zTemplateAction } from "../../components/templates/actions";
+import { brainTurn, type TurnDeps } from "./brain";
 import { brainVars, stateText, type BrainFacts, type BrainRun } from "./context";
 import { planDoneAfter } from "./plan";
 import { ruleUseLine, rulesToSay } from "./rule-use";
 import { scrubSummary, summarizeChat, summaryDue, summaryTool, summaryVars, SUMMARY_EVERY } from "./summary";
-import { brainTool, choiceCard, runBrainTools, zBrainOut, type BrainCall, type BrainHands } from "./tools";
+import { INTENT_NAMES } from "../controller/intent";
+import { brainTool, choiceCard, runBrainTools, zBrainOut, type BrainCall, type BrainHands, type BrainOut } from "./tools";
 
 const PAN = "ABCDE1234F";
 const OTP = "482913";
@@ -20,14 +22,25 @@ const OTP = "482913";
 type Log = { hands: string[]; replies: { text: string; by: string }[]; prompts: Record<string, string>[] };
 const newLog = (): Log => ({ hands: [], replies: [], prompts: [] });
 
-const hands = (log: Log, o: { startOk?: boolean } = {}): BrainHands => ({
-  start: async (g, _plan, x) => { log.hands.push(`start${x?.side ? "(side)" : ""}:${g}`); return { ok: o.startOk ?? true }; },
-  steer: async (g) => { log.hands.push(`steer:${g}`); return { ok: true }; },
+/** The card hands (CORE2-2): start / park / resume are the controller's effects now (handle.test.ts), never the brain's. */
+const hands = (log: Log): BrainHands => ({
   askValue: async (v) => { log.hands.push(`ask_value:${v.name}`); return { ok: true }; },
-  control: async (a) => { log.hands.push(a); return { ok: true }; },
-  remember: async (r) => { log.hands.push(`remember:${r}`); return { ok: true }; },
   askChoice: async (c) => { log.hands.push(`choice:${c.question}?${c.options.join("|")}`); return { ok: true }; },
 });
+
+/** One brain turn with a fake model (`out`), a run open or not, every intent allowed. */
+async function pickFor(out: BrainOut, run: BrainRun | null, o: { parked?: string } = {}) {
+  const log = newLog();
+  const d: TurnDeps = {
+    facts: async () => ({ facts: { turns: [], goal: run ? "GST registration" : null, site: null, run, rules: [], ...(o.parked ? { parked: o.parked } : {}) }, first: false }),
+    saveValues: async () => [],
+    appendUser: async () => {},
+    think: async (vars) => { log.prompts.push(vars); return { out: zBrainOut.parse(out), tok: 1 }; },
+    hands: hands(log),
+  };
+  return { r: await brainTurn("x", d, { controller: "test", allowed: INTENT_NAMES }), log };
+}
+const openRun: BrainRun = { status: "running", mode: "training", done: [] };
 
 // ── J2: main's live checklist (cf09ca3) + a tick for the user's own steps ────────────────────────────────────────
 
@@ -50,29 +63,28 @@ test("J2 planDoneAfter: no word match ticks only a next item that is the user's;
 
 // ── J7: side task ───────────────────────────────────────────────────────────────────────────────────────────────
 
-test("J7 start while a run is open = a side task: the hands park the run and start the new one", async () => {
-  const log = newLog();
-  const r = await runBrainTools([{ name: "start", goal: "check my email first" }], hands(log), { runOpen: true });
-  assert.deepEqual(log.hands, ["start(side):check my email first"]);
-  assert.equal(r[0]!.ok, true);
-});
-
-test("J7 only one parked run per chat: a second side task is refused with a note; no park", async () => {
-  const log = newLog();
-  const r = await runBrainTools([{ name: "start", goal: "and also check my bank" }], hands(log), { runOpen: true, parked: true });
-  assert.equal(r[0]!.ok, false);
-  assert.match(r[0]!.note!, /parked|side task/i);
+test("J7 a different task while one is open: the brain returns side_task unchanged; the controller parks (no hand runs here)", async () => {
+  // park + start in one transaction, and its undo on a failed start: handle.test.ts ("first check my email" at running).
+  const { r, log } = await pickFor({ reply: "Okay, I check your email first.", intent: { intent: "side_task", order: "check my email first" }, tools: [] }, openRun);
+  assert.deepEqual(r?.intent, { intent: "side_task", order: "check my email first" });
   assert.deepEqual(log.hands, []);
 });
 
-test("J7 resume with no open run but a parked one: control(resume) runs (back to the parked task)", async () => {
-  const log = newLog();
-  const r = await runBrainTools([{ name: "resume" }], hands(log), { runOpen: false, parked: true });
-  assert.deepEqual(log.hands, ["resume"]);
-  assert.equal(r[0]!.ok, true);
-  const log2 = newLog();
-  const r2 = await runBrainTools([{ name: "pause" }], hands(log2), { runOpen: false, parked: true });
-  assert.equal(r2[0]!.ok, false, "pause / stop still need an open run");
+test("J7 only one parked run per chat: the brain's second side_task comes back as is; the controller refuses the park", async () => {
+  // The refusal (a second side task goes to a new chat, no second park): handle.test.ts "resume: a parked side task ...".
+  const { r, log } = await pickFor({ reply: "Okay.", intent: { intent: "side_task", order: "and also check my bank" }, tools: [] }, openRun, { parked: "GST registration" });
+  assert.deepEqual(r?.intent, { intent: "side_task", order: "and also check my bank" });
+  assert.deepEqual(log.hands, []);
+  assert.match(log.prompts[0]!.state!, /Only one task can be parked/, "the brain is told");
+});
+
+test("J7 resume with no open run but a parked one: the brain returns resume; pause / stop are intents too", async () => {
+  // unparkRun for a parked side task: handle.test.ts "resume: a parked side task is unparked (J7)".
+  for (const intent of [{ intent: "resume" }, { intent: "pause" }, { intent: "stop" }]) {
+    const { r, log } = await pickFor({ reply: "Okay.", intent, tools: [] }, null, { parked: "GST registration" });
+    assert.deepEqual(r?.intent, intent);
+    assert.deepEqual(log.hands, []);
+  }
 });
 
 test("J7 context: the brain sees the parked task by name (value-blind) and is told to offer going back", () => {
@@ -88,7 +100,7 @@ test("J7 context: the brain sees the parked task by name (value-blind) and is to
 
 test("J8 ask_choice: 2-4 options become code-built `say` buttons; 'Or type your answer.' is a sentence, not a button", async () => {
   const log = newLog();
-  const r = await runBrainTools([{ name: "ask_choice", question: "Two chats match chinnu. Which one?", options: ["Chinnu Home", "Chinnu Office"] }], hands(log), { runOpen: true });
+  const r = await runBrainTools([{ name: "ask_choice", question: "Two chats match chinnu. Which one?", options: ["Chinnu Home", "Chinnu Office"] }], hands(log));
   assert.equal(r[0]!.ok, true);
   assert.deepEqual(log.hands, ["choice:Two chats match chinnu. Which one??Chinnu Home|Chinnu Office"]);
   const card = choiceCard("Two chats match chinnu. Which one?", ["Chinnu Home", "Chinnu Office"]);
@@ -115,7 +127,7 @@ test("J8 ask_choice: an option or question with a value / PII shape, one option,
   ];
   for (const c of bad) {
     const log = newLog();
-    const r = await runBrainTools([c], hands(log), { runOpen: true });
+    const r = await runBrainTools([c], hands(log));
     assert.equal(r[0]!.ok, false, JSON.stringify(c));
     assert.deepEqual(log.hands, []);
   }

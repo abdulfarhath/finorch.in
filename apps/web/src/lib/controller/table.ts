@@ -14,7 +14,7 @@ export const ACTION_KINDS = [
   "check_step", "check_wait", "redo_step", "refill_login", "reask", "start_again",
   "steer", "keep_hint", "hint_retry",
   "stop", "pause", "resume", "resume_check", "resume_retry",
-  "approve_click", "decline", "answer",
+  "approve_click", "confirm_review", "decline", "answer",
   "say", "summary", "run_again", "heal", "repair_note", "keep_rule", "save_skill",
   "end_recording", "record_again", "step_by_you", "show_copy_card",
 ] as const;
@@ -36,7 +36,8 @@ const _ = null;
  * - wait:login / wait:code / wait:manual: words never end the user's step (R4): steer keeps the hint, the wait stays.
  * - wait:stuck: the AI could not do a step (D-119): words are a hint and it tries again.
  * - wait:approve: D-cc2: approve = the extension clicks the saved control; decline = no click (+ the words steer).
- * - wait:review: the learning field review with no gate yet: no approve / decline; "I pressed Send" = D-152.
+ * - wait:review: the learning field review with no gate yet: approve = the values are right (confirmFieldReview; the
+ *   "Click Send?" card comes next, nothing is clicked here), decline = no + what to change; "I pressed Send" = D-152.
  * - parked: confirm_done / retry_step resume first, then check / redo the step (§6.3 PAUSED). A new order or side
  *   task parks the paused run first, so "Back to …?" comes at the end (an already parked side task: `cellOf`).
  * - done (REVIEW): answer = the name for [Save]; confirm_done = the summary, never "Run not found".
@@ -52,7 +53,7 @@ export const TABLE = {
   "wait:manual":  { answer: _, steer: "keep_hint", confirm_done: "check_wait", retry_step: "reask", approve: _, decline: _, new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
   "wait:stuck":   { answer: _, steer: "hint_retry", confirm_done: "check_wait", retry_step: "redo_step", approve: _, decline: _, new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
   "wait:approve": { answer: _, steer: "keep_hint", confirm_done: "check_wait", retry_step: "redo_step", approve: "approve_click", decline: "decline", new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
-  "wait:review":  { answer: _, steer: "keep_hint", confirm_done: "check_wait", retry_step: "redo_step", approve: _, decline: _, new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
+  "wait:review":  { answer: _, steer: "keep_hint", confirm_done: "check_wait", retry_step: "redo_step", approve: "confirm_review", decline: "decline", new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
   "needs_repair": { answer: _, steer: "hint_retry", confirm_done: "repair_note", retry_step: "heal", approve: _, decline: _, new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
   "parked":       { answer: _, steer: "keep_hint", confirm_done: "resume_check", retry_step: "resume_retry", approve: _, decline: _, new_order: "park_and_start", side_task: "park_and_start", stop: "stop", pause: _, resume: "resume", rule: "keep_rule", save: _, question: "say" },
   "done":         { answer: "save_skill", steer: _, confirm_done: "summary", retry_step: "run_again", approve: _, decline: _, new_order: "start", side_task: _, stop: _, pause: _, resume: _, rule: "keep_rule", save: "save_skill", question: "say" },

@@ -1,7 +1,8 @@
 /**
- * M10 I1: the brain's one tool `brain_reply` (reply text + 0..2 tool calls) and the code that runs those calls.
- * Pure: the real actions (start a run, steer, ask for a value, run control, keep a rule) come in as `BrainHands`
- * from app/(app)/chat/actions.ts, so tests pass fakes. Code checks every call before it runs (R2/R3, R4, state).
+ * M10 I1 + CORE2-2 (SPEC-5 §6): the brain's one tool `brain_reply`: reply text, ONE intent from the controller's
+ * allowed list (its enum IS that list, built per turn: `brainToolFor`), and 0..2 card tools (a value box, a choice, a
+ * connector). The intent's action is the controller's (lib/controller/handle.ts), never the brain's. Pure: the card
+ * actions come in as `BrainHands` from app/(app)/chat/actions.ts, so tests pass fakes. Code checks every call (R2/R3).
  */
 import type { CodeTool } from "@orchesh/ai-proxy";
 import { scanPii } from "@orchesh/ai-proxy";
@@ -9,10 +10,13 @@ import { isSessionValueName } from "@orchesh/shared";
 import { z } from "zod";
 import type { TemplateAction } from "../../components/templates/actions";
 import type { TemplateCardValue } from "../../components/templates/parse";
+import { intentProperty } from "../controller/brain-context";
+import { INTENT_NAMES, type IntentName } from "../controller/intent";
 import { hintHasSecret } from "../engine/hints";
 import { asksForSecret } from "./context";
 
-const BRAIN_TOOLS = ["start", "steer", "ask_value", "pause", "resume", "stop", "remember", "ask_choice", "use_connector", "none"] as const;
+/** CORE2-2: the card tools only. Start, steer, stop, pause, resume and rules are intents now (the controller acts). */
+const BRAIN_TOOLS = ["ask_value", "ask_choice", "use_connector", "none"] as const;
 type BrainToolName = (typeof BRAIN_TOOLS)[number];
 const REPLY_MAX = 600;
 const TOOLS_MAX = 2;
@@ -27,14 +31,16 @@ const OR_TYPE = "Or type your answer.";
 const STEPS_MAX = 8;
 const STEP_MAX = 60;
 
-export const brainTool: CodeTool = {
+/** The brain's tool for one turn: `intent.intent`'s enum is `allowed` (the controller's list for this state). */
+export const brainToolFor = (allowed: readonly IntentName[]): CodeTool => ({
   name: "brain_reply",
-  description: "Your reply to the user (plain words) and 0 to 2 tool calls for the hands.",
+  description: "Your reply to the user (plain words), the ONE intent of their message from the allowed list, and 0 to 2 card tools.",
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["reply", "tools"],
+    required: ["reply", "intent", "tools"],
     properties: {
+      intent: intentProperty(allowed),
       reply: { type: "string", minLength: 1, maxLength: REPLY_MAX, description: "What you say to the user: 1-2 short, plain sentences (ASD-STE100); a small markdown table only to compare 2+ things." },
       steps: {
         type: "array",
@@ -51,12 +57,9 @@ export const brainTool: CodeTool = {
           required: ["name"],
           properties: {
             name: { type: "string", enum: [...BRAIN_TOOLS] },
-            goal: { type: "string", maxLength: 400, description: "start: the task in the user's own words." },
-            guidance: { type: "string", maxLength: 200, description: "steer: a short instruction for the hands." },
             value_name: { type: "string", maxLength: 68, description: "ask_value: session.<snake_case>." },
             label: { type: "string", maxLength: 60, description: "ask_value: the plain name of the value." },
             why: { type: "string", maxLength: 80, description: "ask_value: why it is needed." },
-            rule: { type: "string", maxLength: 300, description: "remember: the rule in one plain sentence." },
             question: { type: "string", maxLength: QUESTION_MAX, description: "ask_choice: the short question." },
             options: {
               type: "array", minItems: OPTIONS_MIN, maxItems: OPTIONS_MAX, items: { type: "string", maxLength: OPTION_MAX },
@@ -69,16 +72,16 @@ export const brainTool: CodeTool = {
       },
     },
   },
-};
+});
+
+/** Every intent allowed: the run events (brainSentence) and the schema tests. */
+export const brainTool: CodeTool = brainToolFor(INTENT_NAMES);
 
 const zCall = z.object({
   name: z.enum(BRAIN_TOOLS),
-  goal: z.string().max(400).optional(),
-  guidance: z.string().max(200).optional(),
   value_name: z.string().max(68).optional(),
   label: z.string().max(60).optional(),
   why: z.string().max(80).optional(),
-  rule: z.string().max(300).optional(),
   // M12 J8: lengths are checked by code again (cleanList); the schema only bounds the size.
   question: z.string().max(QUESTION_MAX).optional(),
   options: z.array(z.string().max(120)).max(6).optional(),
@@ -91,6 +94,8 @@ export type BrainCall = z.infer<typeof zCall>;
 /** zod mirror of `brain_reply` (call() sends a failing answer back once). */
 export const zBrainOut = z.object({
   reply: z.string().trim().min(1).max(REPLY_MAX),
+  /** Checked by the controller (zIntent + the allowed list); a missing one is `question` (words only). */
+  intent: z.record(z.string(), z.unknown()).optional(),
   tools: z.array(zCall).max(TOOLS_MAX),
   steps: z.array(z.string().max(STEP_MAX * 2)).max(STEPS_MAX).optional(),
 });
@@ -107,17 +112,9 @@ export type BrainButton = { label: string; action: TemplateAction };
 type ToolOutcome = { ok: boolean; note?: string; buttons?: BrainButton[]; say?: string };
 export type ToolResult = { name: BrainToolName } & ToolOutcome;
 
-/** The real actions, given by the chat server action (DB + run loop). Each returns what happened. */
+/** The card actions, given by the chat server action (DB). Each returns what happened. */
 export interface BrainHands {
-  /**
-   * `plan`: the checked plan steps the reply showed; the run card draws them as a live checklist. `side` (M12 J7): a
-   * run is open; park it (pause, reason "side task") and start this task in the same chat.
-   */
-  start(goal: string, plan?: string[], o?: { side?: boolean }): Promise<ToolOutcome>;
-  steer(guidance: string): Promise<ToolOutcome>;
   askValue(v: { name: string; label: string; why: string }): Promise<ToolOutcome>;
-  control(action: "pause" | "resume" | "stop"): Promise<ToolOutcome>;
-  remember(rule: string): Promise<ToolOutcome>;
   /** M12 J8: post the question card with one `say` button per option (built by `choiceCard`). */
   askChoice(c: { question: string; options: string[] }): Promise<ToolOutcome>;
   /**
@@ -126,13 +123,6 @@ export interface BrainHands {
    */
   useConnector?(tool: string, input: Record<string, unknown>): Promise<ToolOutcome>;
 }
-
-/**
- * Tool state the code checks: is a run open in this chat (steer / control; a `start` then is a side task, J7), the
- * reply's checked plan steps (for the run card), and is a run of this chat parked for a side task (`resume` then goes
- * back to it; no second park).
- */
-type ToolState = { runOpen: boolean; plan?: string[]; parked?: boolean };
 
 /** A text from the model that may not reach the hands or the store: PII shape or secret-looking. */
 const unsafe = (s: string) => scanPii([s]).length > 0 || hintHasSecret(s);
@@ -155,11 +145,9 @@ export function stepsMarkdown(steps: readonly string[] | undefined, asksForSecre
 }
 
 const NOTES = {
-  noRun: "(There is no open task to pass that to.)",
   unsafe: "(I did not pass that on: it looked like personal data.)",
   badName: "(I could not ask for that value.)",
   empty: "(I had nothing to pass on.)",
-  parked: "(Another task is already parked for a side task. Finish or stop this one first.)",
   badChoice: "(I could not show those choices.)",
   noConnector: "(That app is not connected. Connect it on the connectors page.)",
 } as const;
@@ -192,36 +180,13 @@ export const choiceCard = (question: string, options: readonly string[]): Templa
   data: { markdown: `${question}\n\n${OR_TYPE}`, buttons: options.map((o) => ({ label: o, action: { type: "say" as const, text: o } })) },
 });
 
-/**
- * Runs the model's tool calls in order (at most TOOLS_MAX; `none` is skipped). Code decides: `start` only with no
- * open run, `steer` / control only with one; every text is checked again (R2/R3) before it leaves.
- */
-export async function runBrainTools(calls: readonly BrainCall[], hands: BrainHands, state: ToolState): Promise<ToolResult[]> {
+/** Runs the model's card tool calls in order (at most TOOLS_MAX; `none` is skipped). Every text is checked again (R2/R3). */
+export async function runBrainTools(calls: readonly BrainCall[], hands: BrainHands): Promise<ToolResult[]> {
   const out: ToolResult[] = [];
-  let runOpen = state.runOpen;
   for (const c of calls.slice(0, TOOLS_MAX)) {
     if (c.name === "none") continue;
     const done = (r: ToolOutcome) => out.push({ name: c.name, ...r });
     switch (c.name) {
-      case "start": {
-        const goal = clean(c.goal);
-        if (!goal) { done({ ok: false, note: NOTES.empty }); break; }
-        if (unsafe(goal)) { done({ ok: false, note: NOTES.unsafe }); break; }
-        // M12 J7: a start while a run is open is a side task: the hands park the open run first. One parked run.
-        if (runOpen && state.parked) { done({ ok: false, note: NOTES.parked }); break; }
-        const r = runOpen ? await hands.start(goal, state.plan, { side: true }) : await hands.start(goal, state.plan);
-        if (r.ok) runOpen = true;
-        done(r);
-        break;
-      }
-      case "steer": {
-        const g = clean(c.guidance);
-        if (!runOpen) { done({ ok: false, note: NOTES.noRun }); break; }
-        if (!g) { done({ ok: false, note: NOTES.empty }); break; }
-        if (unsafe(g)) { done({ ok: false, note: NOTES.unsafe }); break; }
-        done(await hands.steer(g));
-        break;
-      }
       case "ask_value": {
         const name = clean(c.value_name);
         if (!isSessionValueName(name)) { done({ ok: false, note: NOTES.badName }); break; }
@@ -231,13 +196,6 @@ export async function runBrainTools(calls: readonly BrainCall[], hands: BrainHan
         done(await hands.askValue({ name, label, why }));
         break;
       }
-      case "pause":
-      case "resume":
-      case "stop":
-        // M12 J7: `resume` with no open run goes back to the parked one.
-        if (!runOpen && !(c.name === "resume" && state.parked)) { done({ ok: false, note: NOTES.noRun }); break; }
-        done(await hands.control(c.name));
-        break;
       case "ask_choice": {
         const question = clean(c.question).slice(0, QUESTION_MAX);
         const options = cleanList(c.options, { min: OPTIONS_MIN, most: OPTIONS_MAX, max: OPTION_MAX });
@@ -258,13 +216,6 @@ export async function runBrainTools(calls: readonly BrainCall[], hands: BrainHan
         // R2: the brain names values; an input with a value or secret shape never reaches the app.
         if (unsafe(JSON.stringify(input))) { done({ ok: false, note: NOTES.unsafe }); break; }
         done(await hands.useConnector(tool, input));
-        break;
-      }
-      case "remember": {
-        const rule = clean(c.rule);
-        if (!rule) { done({ ok: false, note: NOTES.empty }); break; }
-        if (unsafe(rule)) { done({ ok: false, note: NOTES.unsafe }); break; }
-        done(await hands.remember(rule));
         break;
       }
     }

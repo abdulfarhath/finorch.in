@@ -13,6 +13,11 @@ import type { World } from "../harness/world";
 
 const CANNED = /run not found|could not think|goes on by itself|another run is still open|other chat is still working|did not pass|could not take that/i;
 
+/** Brain calls for run events (no user message): each posts one sentence card. */
+const eventCalls = (w: World) => w.model.byTool("brain_reply").filter((r) => /<message>\(none\)<\/message>/.test(r.text)).length;
+const isApproveCard = (c: { t: string; data: Record<string, unknown> }) =>
+  c.t === "text" && ((c.data.buttons ?? []) as { action?: { type?: string } }[]).some((b) => b.action?.type === "approve_click");
+
 /** confirm_done ("its done", "ok sorted", "I pressed Send"): table 6.3 per state. */
 async function confirmDone(w: World, word: string): Promise<string[]> {
   const bad: string[] = [];
@@ -22,13 +27,17 @@ async function confirmDone(w: World, word: string): Promise<string[]> {
     const runsBefore = (await w.allRuns()).length;
     const sentBefore = w.sent().length;
     const from = (await w.human.cards()).length;
+    const events = eventCalls(w);
     await w.human.say(word);
     const cards = await newCards(w, from);
     const replies = cards.filter((c) => c.t === "text" && !/^Used “/.test(textOf(c))).map(textOf);
+    // The reply to the message, not the run's own later cards: a run event's sentence (I8, counted as in
+    // words:one-reply-per-message) and the run's approve card ("Click Send?" [Yes], posted by the run, not a reply).
+    const own = replies.length - (eventCalls(w) - events) - cards.filter(isApproveCard).length;
     const now = run ? (await w.allRuns()).find((r) => r.id === run.id) : undefined;
     const where = `${s}: "${word}"`;
     if (replies.some((r) => CANNED.test(r))) bad.push(`${where}: a canned refusal (${replies.join(" / ")})`);
-    if (replies.length !== 1) bad.push(`${where}: ${replies.length} replies (one expected)`);
+    if (own !== 1) bad.push(`${where}: ${own} replies (one expected): ${replies.join(" / ")}`);
     if (s === "NO_RUN" && (await w.allRuns()).length !== runsBefore) bad.push(`${where}: started a run`);
     if (s === "WAIT_VALUE") {
       const kept = await q(w, `select name from session_values where user_id = '${w.user.id}' and text_hash = '${textHash(word)}'`);
@@ -85,18 +94,18 @@ async function retryStep(w: World, word: string): Promise<string[]> {
   return bad;
 }
 
-scenario("words:its-done-every-state-and-mode", { knownRed: "CORE2-2", invariants: false, timeout: 120_000 }, async (w) => {
+scenario("words:its-done-every-state-and-mode", { invariants: false, timeout: 120_000 }, async (w) => {
   assert.deepEqual(await confirmDone(w, "its done"), []);
 });
 
-scenario("words:ok-sorted-every-state-and-mode", { knownRed: "CORE2-2", invariants: false, timeout: 120_000 }, async (w) => {
+scenario("words:ok-sorted-every-state-and-mode", { invariants: false, timeout: 120_000 }, async (w) => {
   assert.deepEqual(await confirmDone(w, "ok sorted"), []);
 });
 
-scenario("words:i-pressed-send-every-state-and-mode", { knownRed: "CORE2-2", invariants: false, timeout: 120_000 }, async (w) => {
+scenario("words:i-pressed-send-every-state-and-mode", { invariants: false, timeout: 120_000 }, async (w) => {
   assert.deepEqual(await confirmDone(w, "I pressed Send"), []);
 });
 
-scenario("words:type-it-again-every-state-and-mode", { knownRed: "CORE2-2", invariants: false, timeout: 120_000 }, async (w) => {
+scenario("words:type-it-again-every-state-and-mode", { invariants: false, timeout: 120_000 }, async (w) => {
   assert.deepEqual(await retryStep(w, "type it again"), []);
 });

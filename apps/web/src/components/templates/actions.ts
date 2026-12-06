@@ -46,9 +46,8 @@ const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("focus_tab"), ...runId }),
   z.strictObject({ type: z.literal("run_pause"), ...runId }),
   z.strictObject({ type: z.literal("run_stop"), ...runId }),
-  // M6 E4: the other-chat card: [go to it] opens that chat (navigation), [stop it] stops only that run, then the order
+  // M6 E4: an old other-chat card's [go to it] opens that chat (navigation). Its [stop it] is gone (RN-4, CORE2-2).
   z.strictObject({ type: z.literal("open_chat"), chatId: Id }),
-  z.strictObject({ type: z.literal("stop_other"), ...runId, taskText: z.string().min(1).max(400) }),
   // M3 C3: "I can't read this page yet" card: try again (start sent again + look) / I opened it (look again)
   z.strictObject({ type: z.literal("load_retry"), ...runId }),
   z.strictObject({ type: z.literal("load_opened"), ...runId }),
