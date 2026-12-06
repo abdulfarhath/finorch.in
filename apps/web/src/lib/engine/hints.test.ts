@@ -141,6 +141,21 @@ test("hintHasSecret G4: OTPs, verification codes, API keys, bearer tokens and lo
   ]) assert.equal(hintHasSecret(h), false, h);
 });
 
+// Every key and token below is made up, not a real credential.
+test("D-secret1: value NAMES (session.<name>, file.<name>) are references, not secrets; a real secret next to one is", () => {
+  for (const h of [
+    "session.mail_1", "send it to session.mail_1", JSON.stringify({ to: "session.mail_1" }), "Saved session.mail_1, session.mail_2 and session.mail_3.",
+    JSON.stringify({ note: "session.demo_invoices_2", to: "session.client_email_1" }), "[session.pan_2] is in the box", "upload file.form_16_2024",
+    "password is session.password_services_gst_gov_in", JSON.stringify({ password: "session.password_portal_1" }), "the pin is session.pin_1 then click next",
+  ]) assert.equal(hintHasSecret(h), false, h);
+  for (const h of [
+    "send session.mail_1 with password Tiger@123", JSON.stringify({ to: "session.mail_1", note: "pwd=Tiger@123" }),
+    "session.mail_1 otp is 482913", JSON.stringify({ to: "session.mail_1", key: "ghp_ABCDEFGHIJKLMNOPQRSTuvwx1234" }),
+    "session.mail_1Tiger@123", "session.mail_1@x9#Tiger", "session.Tiger@123", "session.a.Tiger@123x",
+    "paste session.mail_1 0123456789abcdef0123456789abcdef", "password: hunter2 for session.mail_1", "SESSION.MAIL_1Tiger#9", "session.Abc1_x",
+  ]) assert.equal(hintHasSecret(h), true, h);
+});
+
 test("pageHasSecret R1: a page with a password or secret field takes no hint; unknown page: no block", () => {
   assert.equal(pageHasSecret({ els: [{ secret: true }, {}] }), true);
   assert.equal(pageHasSecret({ els: [{}, { secret: false }] }), false);
