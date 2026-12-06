@@ -203,7 +203,13 @@ scenario("values:profile-session-by-kind-one-per-user", {}, async (w) => {
   // is found by kind, made once, and a second one cannot exist.
   const uid = w.user.id;
   const mine = await withUser(appDb(), uid, (tx) => createWorkSession(tx, { userId: uid, title: "profile" }));
-  const p1 = await withUser(appDb(), uid, (tx) => profileSession(tx, uid));
+  // Review fix: two FIRST uses at once (no profile session yet) make one (on conflict do nothing, then read).
+  assert.deepEqual(await q(w, `select id from work_sessions where user_id = '${uid}' and kind = 'profile'`), [], "no profile session yet");
+  const [p1, p1b] = await Promise.all([
+    withUser(appDb(), uid, (tx) => profileSession(tx, uid)),
+    withUser(appDb(), uid, (tx) => profileSession(tx, uid)),
+  ]);
+  assert.equal(p1b.id, p1.id, "two first uses at once share one profile session");
   assert.notEqual(p1.id, mine.id, "a session titled 'profile' is not the profile session");
   const [p2, p3] = await Promise.all([
     withUser(appDb(), uid, (tx) => profileSession(tx, uid)),
@@ -216,4 +222,29 @@ scenario("values:profile-session-by-kind-one-per-user", {}, async (w) => {
   await assert.rejects(q(w, `insert into work_sessions (id, user_id, title, kind) values (gen_random_uuid(), '${uid}', 'x', 'profile')`), "one profile session per user");
   const d = await withUser(appDb(), uid, (tx) => defaultWorkSession(tx, { userId: uid }));
   assert.equal(d.id, mine.id, "the user's own 'profile' session is the default work session (not skipped)");
+});
+
+scenario("values:retry-takes-chat-values", {
+  invariants: { secrets: ["husnfix"] },
+  world: {
+    brainWords: (msg) => /^the contact is wrong/i.test(msg)
+      ? { reply: "Who should get it?", tools: [{ name: "ask_value", value_name: "session.contact_name", label: "contact", why: "to send it" }] }
+      : null,
+  },
+}, async (w) => {
+  // Review fix (CORE2-1b): run A ends; with no run open the user gives a correction in the same chat; then [retry]
+  // on run A. The retry IS the chat's next run: it takes the waiting value (newer than its copy of A's values), and the
+  // correction never waits on for some later, other order of the chat.
+  const a = (await waOrder(w, WA))!;
+  const chatA = w.human.chatId!;
+  await w.human.say("the contact is wrong");
+  const asked = (await w.human.cards()).filter((c) => c.t === "missing_data").at(-1)!;
+  assert.equal(asked.data.runId, undefined, "no run is open");
+  await w.human.answer({ "session.contact_name": "husnfix" });
+  assert.deepEqual(await chatNames(w, chatA), ["session.contact_name"], "it waits in the chat");
+  await w.human.action({ type: "run_retry", runId: a.id });
+  const r = (await lastRun(w))!;
+  assert.notEqual(r.id, a.id, "the retry is a new run");
+  assert.equal(await typedFor(w, r.id, "session.contact_name"), "husnfix", "the retry takes the chat's waiting value");
+  assert.deepEqual(await chatNames(w, chatA), [], "it left the chat");
 });

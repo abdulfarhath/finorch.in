@@ -32,11 +32,17 @@ export async function scopeRunValues(
   const [run] = await tx.select({ userId: runs.userId, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, s.runId)).limit(1);
   if (!run || run.sessionId !== s.sessionId) throw new RunError("not_found", "Run not found.");
   const out: ScopeResult = { copied: [], fromChat: [], given: [], errors: [] };
+  let keptFrom: string | null = null;
   if (s.keepRunId && s.keepRunId !== s.runId) {
     const [src] = await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, s.keepRunId)).limit(1); // RLS: own runs only
-    if (src) out.copied = await copyRunValues(tx, { userId: run.userId, fromRunId: src.id, toRunId: s.runId });
+    if (src) {
+      keptFrom = src.id;
+      out.copied = await copyRunValues(tx, { userId: run.userId, fromRunId: src.id, toRunId: s.runId });
+    }
   }
-  const chatId = s.chatId ?? (await chatOfRun(tx, s.runId));
+  // Review fix: a retry / run again is the NEXT run of the retried run's chat (engine retryRun passes no chatId and
+  // the new run has no chat row yet), so it takes that chat's waiting values too (a correction given after the run).
+  const chatId = s.chatId ?? (await chatOfRun(tx, s.runId)) ?? (keptFrom ? await chatOfRun(tx, keptFrom) : null);
   if (chatId) out.fromChat = await takeChatValues(tx, { chatId, runId: s.runId });
   for (const [key, raw] of Object.entries(s.values ?? {}).slice(0, 60)) {
     // A password is never given in a body or a card field (J4: only the login gate's own card asks for it).
