@@ -13,8 +13,9 @@
  * Notes hold labels, roles, page signatures and gate kinds only (never a value, R2/R3).
  */
 import { AiError, call } from "@orchesh/ai-proxy";
-import { eq, skills, subagents, writeSkillVersion, type RepairNote, type SkillContent, type Tx } from "@orchesh/db";
-import { zAiPurpose, zChangeSummary } from "@orchesh/shared";
+import { approveAndSign, eq, skills, subagents, writeSkillVersion, type RepairNote, type SkillContent, type Tx } from "@orchesh/db";
+import { SKILL_MSG_TERMS, zAiPurpose, zChangeSummary } from "@orchesh/shared";
+import { textCard } from "../orchestrator-chat";
 import { auditAs } from "../audit";
 import { diffText, parseCandidate, pretty } from "../skill-change";
 import { applyNotes } from "./repair-notes";
@@ -29,7 +30,7 @@ export { addNote, applyNotes, fieldNote, gateNote, targetNote } from "./repair-n
  */
 export async function draftFromNotes(
   tx: Tx,
-  r: { userId: string; runId: string; sessionId: string | null; skillId: string; before: SkillContent; notes: RepairNote[] },
+  r: { userId: string; runId: string; sessionId: string | null; skillId: string; before: SkillContent; notes: RepairNote[]; sign?: boolean },
 ): Promise<string | null> {
   const [s] = await tx.select({ subagentId: skills.subagentId, name: subagents.name, agentId: subagents.agentId })
     .from(skills).innerJoin(subagents, eq(subagents.id, skills.subagentId)).where(eq(skills.id, r.skillId)).limit(1);
@@ -41,6 +42,18 @@ export async function draftFromNotes(
     return null;
   }
   const content = checked.content;
+  if (r.sign) {
+    // CORE2-3 (RC-8, SPEC-5 §5.2): a format 4 run that ended with self-healed targets only: the healed steps are the
+    // next version, hashed (writeSkillVersion) and signed (approveAndSign) by code; the run's end proved them (D-core2-33).
+    const next = await writeSkillVersion(tx, {
+      userId: r.userId, subagentId: s.subagentId,
+      files: { "recipe.json": content.recipe, "fieldmap.json": content.fieldmap, "gates.json": content.gates },
+    });
+    await approveAndSign(tx, { skillId: next.id, userId: r.userId });
+    await auditAs(tx, { userId: r.userId, actor: "system" }, "skill.repair.healed", next.id, `run ${r.runId} · v${next.version} · ${r.notes.length} step(s) found again`);
+    await writeReplayCard(tx, r.userId, r.sessionId, textCard(SKILL_MSG_TERMS.healed(r.notes.length)));
+    return next.id;
+  }
   let summary = `${r.notes.length} change${r.notes.length === 1 ? "" : "s"} found while replaying. Check the diff, then save and sign.`;
   try {
     const { output } = await call(

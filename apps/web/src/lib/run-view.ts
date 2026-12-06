@@ -8,12 +8,13 @@
 import { z } from "zod";
 import {
   agents, aiUsage, and, auditLog, desc, eq, extensionSessions, isTerminal, loadVerifiedSkill, RUN_TRANSITIONS, runDetail,
-  sessionValueMeta, skills, sql, subagents, workSessions, type RunLoopState, type SessionValueSource, type Tx,
+  skills, sql, subagents, workSessions, type RunLoopState, type SessionValueSource, type Tx,
 } from "@orchesh/db";
 import { zRunStatus, type AiPurpose, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import type { AvatarWho } from "@/components/Avatar";
 import { listEvidence } from "./evidence";
 import { loadReview, ReviewError } from "./review";
+import { runFieldMeta } from "./session-values";
 import { loadAgents, loadYourTurn, type YourTurnItem } from "./shell-data";
 
 const S = zRunStatus.enum;
@@ -181,8 +182,8 @@ async function loadReviewFields(
       return { fields: [], filled: 0, total: 0, blocking: 1, error };
     }
   } else {
-    // Training: the session values the run typed (engine key), else every value of the session.
-    const meta = await sessionValueMeta(tx, run.sessionId);
+    // Training: the values the run typed (engine key), else every value the run can use (CORE2-1: its own, then the profile's).
+    const meta = await runFieldMeta(tx, run.id);
     const names = keys.valuesUsed ?? [...meta.keys()];
     fields = names.map((name) => {
       const v = meta.get(name);

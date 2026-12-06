@@ -9,6 +9,7 @@ import { knownMatch } from "./intent-match";
 import { routeOrder, type RouteResult, type RouteSkill } from "./route-order";
 import { tokens } from "./orchestrator-keywords";
 import { savedSkillHosts } from "./site-check";
+import { relearnDue } from "./engine/relearn";
 
 /** Saved subagents read at most (the saved list is small). */
 const MAX_SAVED = 200;
@@ -44,6 +45,7 @@ export async function routeCandidates(tx: Tx, order: string, include?: string | 
   if (own && !near.includes(own)) near.push(own);
   const cands: RouteSkill[] = [];
   for (const { s } of near) {
+    if (await relearnDue(tx, s.id)) continue; // CORE2-3 RC-9: 2 replays in a row needed repair: the order learns again
     cands.push({
       subagentId: s.id, agentId: s.agentId, name: s.name, goal: s.goal, examples: s.examples, keywords: s.keywords,
       sites: await savedSkillHosts(tx, s.id),

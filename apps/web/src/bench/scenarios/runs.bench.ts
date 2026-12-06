@@ -19,7 +19,7 @@ const LITE_VALUES = {
 const WA = "message chinnu saying hi on whatsapp";
 const YT = "play husn song on youtube";
 
-scenario("runs:paused-run-in-chat-a-does-not-block-chat-b", { knownRed: "CORE2-5" }, async (w) => {
+scenario("runs:paused-run-in-chat-a-does-not-block-chat-b", {}, async (w) => {
   // Chat A waits for the user at Send; the user opens chat B and gives another order.
   await w.human.say(WA);
   const a = (await lastRun(w))!;
@@ -69,7 +69,7 @@ scenario("runs:second-order-in-chat-replays", { world: { wa: { rotate: false, ne
   assert.equal(w.model.byTool("explore_act").length, asked, "no explorer call");
 });
 
-scenario("runs:skill-saved-under-chat-agent", { knownRed: "CORE2-5" }, async (w) => {
+scenario("runs:skill-saved-under-chat-agent", {}, async (w) => {
   // RN-2 fallback: a chat with no agent yet proposes the skill under the agent of the site.
   await w.human.say(WA);
   await approveSend(w);
@@ -109,7 +109,7 @@ scenario("runs:known-skill-routed-first", { world: { wa: { rotate: false, newOnT
   assert.equal(w.model.byTool("explore_act").length, asked, "no learning (no explorer call)");
 });
 
-scenario("runs:two-wa-tabs-acts-on-pinned-tab", { knownRed: "CORE2-5" }, async (w) => {
+scenario("runs:two-wa-tabs-acts-on-pinned-tab", {}, async (w) => {
   // The first order opens a WhatsApp tab; the owner opens a second WhatsApp tab and looks at it; then a second order in
   // the same chat. Every act of a run must go to its pinned tab, and the chat's work stays in the chat's tab.
   await waOrder(w, WA);

@@ -1,0 +1,175 @@
+/**
+ * CORE2-3 (SPEC-5 §5.2): the replay side of recipe v2 = file format 4. The replay loop (loop.ts) keeps its order
+ * (R6: cache, rules, AI, you); for a format 4 recipe these parts change:
+ *
+ * | rule | here |
+ * | RC-2 | `{param}` targets are matched by the hashes of the run's values (run value, recipe default, profile value): |
+ * |      | the filled text is never built, so it can reach no model and no log. |
+ * | RC-5 | `v4Pages`: the page is a recipe page by URL pattern + half of its landmarks, not by its label hash. |
+ * | RC-6 | `strict`: role + name, two matches are a miss; `selectors` as ordered fallbacks. |
+ * | RC-7 | the cache key is (intent template, page id, param names); a param target is never cached (its fingerprint |
+ * |      | would hold the value). |
+ * | RC-8 | a miss: ONE explorer look at the step (self-heal: the intent template, the masked page table, the value |
+ * |      | names), then the step's check. `healNote`: the healed label (as a template) for the next version. |
+ */
+import { AiError } from "@orchesh/ai-proxy";
+import { runValueTags, withUser, type RepairNote, type Tx } from "@orchesh/db";
+import {
+  checkExpect, nameMatches, pageMatches, pagesOf, stepCacheKey, strictMatch, targetHasParam, urlMatches,
+  type Check, type ParamHashes, type ResolveDeps,
+} from "@orchesh/resolver";
+import { zActOp, type Act, type Recipe, type RecipePage, type RecipeParam, type RecipeStart, type RecipeStep } from "@orchesh/shared";
+import { textHash, type Snapshot } from "@orchesh/snapshot";
+import { explore } from "./explorer";
+import { savedLabel, tagsOfRun } from "./learn-v4";
+import { appDb } from "../db";
+
+export interface V4 {
+  pages: Readonly<Record<string, RecipePage>>;
+  start: RecipeStart;
+  params: readonly RecipeParam[];
+  /** True when the tab's URL fits the URL pattern of recipe page `id` (landmarks aside). */
+  urlFits(id: string, host: string | undefined, snap: Snapshot): boolean;
+}
+
+/** The format 4 parts of a verified recipe, or undefined for a format 3 recipe (replayed as before). */
+export function v4Of(recipe: Recipe): V4 | undefined {
+  if (recipe.format !== 4 || !recipe.start || !recipe.pages) return undefined;
+  const pages = recipe.pages;
+  return {
+    pages, start: recipe.start, params: recipe.params ?? [],
+    urlFits: (id, host, snap) => !!pages[id] && host !== undefined && urlMatches(pages[id]!.url_pattern, host, snap.url_path),
+  };
+}
+
+/** The recipe pages the snapshot is (RC-5). */
+export const v4Pages = (v4: V4, host: string | undefined, snap: Snapshot) => pagesOf(v4.pages, host, snap);
+
+/**
+ * The text hashes each param can have for this run (V-3 order: the run's value, the profile value of the same name,
+ * the recipe default). Hashes only, read per step (a value saved on a missing_data card counts at once).
+ */
+export async function paramHashes(tx: Tx, runId: string, params: readonly RecipeParam[]): Promise<ParamHashes> {
+  const { exact } = await runValueTags(tx, runId);
+  const by = new Map<string, Set<string>>();
+  for (const [h, tag] of exact) {
+    const m = /^session\.([a-z0-9_]+)$/.exec(tag);
+    if (m) (by.get(m[1]!) ?? by.set(m[1]!, new Set()).get(m[1]!)!).add(h);
+  }
+  for (const p of params) if (p.default !== undefined) (by.get(p.name) ?? by.set(p.name, new Set()).get(p.name)!).add(textHash(p.default));
+  return (p) => by.get(p);
+}
+
+export interface HealContext {
+  runId: string;
+  userId: string;
+  sessionId: string | null;
+  /** The skill's name and the step's place (1-based), for the explorer's goal. */
+  name: string;
+  stepNo: number;
+  /** Intent templates of the steps before this one. */
+  done: string[];
+  /** Adds the model turns a self-heal used to the step's count (R7). */
+  turns(n: number): void;
+  site?: string;
+  /** The tab's host now (page identity of the check). */
+  host(): string | undefined;
+  /** An AiError of the self-heal (caps: the loop pauses instead of handing over). */
+  aiError(e: AiError): void;
+}
+
+/** RC-8: AI re-inferences per step miss in a format 4 replay: one look, then the user. */
+export const HEAL_TURNS = 1;
+
+const FIELD_OPS: readonly string[] = [zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD];
+
+/**
+ * The step's check after an act (format 4): a field as before (filled, no field error); a click whose step names the
+ * page after it (`post.page`) passes when the page is that recipe page; any other click as before minus the exact
+ * signature (RC-5: `next_page` is not used).
+ */
+export function v4Check(v4: V4, host: () => string | undefined) {
+  return (step: RecipeStep, after: Snapshot, fp: Parameters<typeof checkExpect>[2]): Check => {
+    if (step.op && FIELD_OPS.includes(step.op)) return checkExpect(step, after, fp);
+    const next = step.post?.page;
+    if (typeof next === "string" && v4.pages[next]) {
+      return pageMatches(v4.pages[next]!, host(), after) ? { ok: true } : { ok: false, failure: "expect_failed", detail: `the page after it is not page ${next}` };
+    }
+    const { next_page: _sig, ...expect } = step.expect ?? {};
+    return checkExpect({ ...step, expect }, after, fp);
+  };
+}
+
+/** The self-heal goal (RC-8): the skill and the step's intent template; never a value. */
+export const healGoal = (c: Pick<HealContext, "name" | "stepNo">, step: RecipeStep) =>
+  `Saved skill "${c.name}", step ${c.stepNo}: ${step.intent}. Do only this step, on the page as it is now.`;
+
+/** An explorer answer as a resolver act (a step act only; anything else is BLOCKED: the step goes to repair). */
+export function healAct(a: { op: string; target_id?: number; value?: string; file?: string; reason: string }): Act {
+  const reason = a.reason.slice(0, 120) || "self-heal";
+  if (a.op === zActOp.enum.CLICK && a.target_id !== undefined) return { op: zActOp.enum.CLICK, target_id: a.target_id, reason };
+  if ((a.op === zActOp.enum.TYPE || a.op === zActOp.enum.SELECT) && a.target_id !== undefined && a.value && /^session\.[a-z0-9_]+$/.test(a.value)) {
+    return { op: a.op, target_id: a.target_id, bind: a.value, reason };
+  }
+  if (a.op === zActOp.enum.UPLOAD && a.target_id !== undefined && a.file) return { op: zActOp.enum.UPLOAD, target_id: a.target_id, file: a.file, reason };
+  return { op: zActOp.enum.BLOCKED, reason: `${a.op}: ${reason}`.slice(0, 120) };
+}
+
+/**
+ * The resolver deps of a format 4 step: strict match, the RC-7 cache key (none for a target that names a param: its
+ * fingerprint would hold the value), the page check, the explorer self-heal.
+ */
+export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: RecipeStep): Promise<ResolveDeps> {
+  const hashes = await withUser(appDb(), c.userId, (t) => paramHashes(t, c.runId, v4.params));
+  return {
+    ...base,
+    strict: (st, s) => strictMatch(st, s, hashes),
+    cacheKey: targetHasParam(step) ? undefined : { page: step.page, key: stepCacheKey(step) },
+    check: v4Check(v4, c.host),
+    aiTurnsMax: HEAL_TURNS,
+    aiResolve: async (input) => {
+      if (!c.sessionId || !input.snapshot) return { op: zActOp.enum.BLOCKED, reason: "no page to look at" };
+      const sessionId = c.sessionId;
+      const snap = input.snapshot;
+      const out = await withUser(appDb(), c.userId, async (t) => {
+        try {
+          return await explore(t, {
+            runId: c.runId, userId: c.userId, sessionId, goal: healGoal(c, input.step), done: c.done,
+            lastError: input.last_failure, snap, site: c.site,
+          });
+        } catch (e) {
+          if (e instanceof AiError) return e;
+          throw e;
+        }
+      });
+      if (out instanceof AiError) { c.aiError(out); throw out; }
+      c.turns(out.turns);
+      const act = healAct(out.act);
+      // RC-6: the explorer's table cuts repeated rows, so it may see one of two equal rows: a self-heal never picks
+      // one of the elements the strict match found ambiguous (the user picks).
+      const el = act.target_id === undefined ? undefined : snap.els.find((e) => e.id === act.target_id);
+      const m = strictMatch(input.step, snap, hashes);
+      if (el && !m.el && m.failure === "ambiguous" && el.role === input.step.target?.role
+        && nameMatches(input.step.target.name ?? input.step.target.label[0]!, el.label, hashes)) {
+        return { op: zActOp.enum.BLOCKED, reason: `two or more elements match "${input.step.target.name ?? input.step.target.label[0]}"`.slice(0, 120) };
+      }
+      return act;
+    },
+  };
+}
+
+/**
+ * RC-8: the self-heal acted on `targetId`: when that control's label (as a template: a value becomes `{param}`) is
+ * not the step's name, a `target` note puts it in the next version. None for a secret field, a list row, an empty
+ * label or a label that holds another value (R2).
+ */
+export async function healNote(t: Tx, runId: string, step: RecipeStep, snap: Snapshot, targetId: number | undefined): Promise<RepairNote | undefined> {
+  if (targetId === undefined || !step.target) return undefined;
+  const el = snap.els.find((e) => e.id === targetId);
+  if (!el?.label || el.secret || el.row) return undefined;
+  const label = savedLabel(el.label.trim(), await tagsOfRun(t, runId));
+  if (!label) return undefined;
+  const now = (step.target.name ?? step.target.label[0] ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (label.toLowerCase().replace(/\s+/g, " ").trim() === now) return undefined;
+  return { kind: "target", before: step.id, role: el.role, label: label.slice(0, 120) };
+}

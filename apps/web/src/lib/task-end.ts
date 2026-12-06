@@ -64,11 +64,12 @@ async function taskEnded(runId: string, status: RunStatus = "done"): Promise<voi
     }
     if (ended) await backToParked(tx, r.userId, runId); // M12 J7: a side task ended: "Back to <goal>?" [resume]
     if (ended) await markTaskDone(tx, runId, r.ls.site ?? null);
-    // M12 J4 (D-cc1, D-rev12): every password asked for or given in this run is cleared now, unless the user kept it.
+    // M12 J4 (D-cc1, D-rev12): every password asked for or given in this run is cleared now. CORE2-1: a kept one was
+    // saved to the profile too ("save for next time"), so the run's copy goes as well.
     const drop = secretsToForget(r.ls.training);
-    if (ended && drop.length) {
-      const [s] = await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
-      if (s) await forgetSecrets(tx, s.sessionId, drop);
+    const runCopies = [...new Set([...drop, ...(r.ls.training?.keepSecrets ?? [])])];
+    if (ended && runCopies.length) {
+      await forgetSecrets(tx, { id: r.userId }, runId, runCopies); // CORE2-1: the run's own value (a kept one is in the profile)
     }
   });
 }

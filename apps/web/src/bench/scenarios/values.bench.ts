@@ -17,8 +17,17 @@ const YT = "play husn song on youtube";
 // Two items in knownRed ("CORE2-1+CORE2-5"): on 3ee61c1 the same-chat order also runs in the chat's OLD tab (a
 // follow-up has no start page: the extension takes the allowed tab used last), so order-scoped values alone do not
 // fix what the owner sees; the run must also open its own site (CORE2-5). The item that lands LAST removes the flag.
+//
+// CORE2-1 landed (order-scoped values: run_values per run, one value step at every start). Its part is removed from
+// every flag. Still red, and why (checked on lane/core2-1):
+// - same chat (wa-then-yt, yt-then-wa) and side task: CORE2-5, the follow-up runs in the chat's old tab (each run's
+//   run_values already hold exactly its own order's values). The YouTube learning run may then still trip I9 (below).
+// CORE2-3 landed (recipe format 4: {param} labels, start page, strict targets): the new-chat rows, the [run] button
+// and POST /api/runs are green (their flags are removed).
+// land13 (CORE2-1 + CORE2-3 merged onto CORE2-5 phase 2, D-land13): wa-then-yt-same-chat and side-task-values-isolated
+// are green (flags removed); yt-then-wa-same-chat stays red under CORE2-5.
 
-scenario("values:wa-then-yt-same-chat", { knownRed: "CORE2-1+CORE2-5" }, async (w) => {
+scenario("values:wa-then-yt-same-chat", {}, async (w) => {
   await waOrder(w, WA);
   await ytOrder(w, YT);
   assert.deepEqual(typedOn(w, HOSTS.wa), ["chinnu", "hi"]);
@@ -31,7 +40,7 @@ scenario("values:wa-then-yt-same-chat", { knownRed: "CORE2-1+CORE2-5" }, async (
   assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
-scenario("values:wa-then-yt-new-chat", { knownRed: "CORE2-1" }, async (w) => {
+scenario("values:wa-then-yt-new-chat", {}, async (w) => {
   await waOrder(w, WA);
   await w.human.newChat();
   await ytOrder(w, YT);
@@ -41,7 +50,7 @@ scenario("values:wa-then-yt-new-chat", { knownRed: "CORE2-1" }, async (w) => {
   assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
-scenario("values:yt-then-wa-same-chat", { knownRed: "CORE2-1+CORE2-5" }, async (w) => {
+scenario("values:yt-then-wa-same-chat", { knownRed: "CORE2-5" }, async (w) => {
   await ytOrder(w, YT);
   await waOrder(w, WA);
   assert.ok(!typedOn(w, HOSTS.wa).some((t) => /husn/i.test(t)), "no husn in WhatsApp");
@@ -51,7 +60,7 @@ scenario("values:yt-then-wa-same-chat", { knownRed: "CORE2-1+CORE2-5" }, async (
   assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
-scenario("values:yt-then-wa-new-chat", { knownRed: "CORE2-1" }, async (w) => {
+scenario("values:yt-then-wa-new-chat", {}, async (w) => {
   await ytOrder(w, YT);
   await w.human.newChat();
   await waOrder(w, WA);
@@ -64,7 +73,7 @@ scenario("values:yt-then-wa-new-chat", { knownRed: "CORE2-1" }, async (w) => {
 // changing list is recipes:replay-changed-list-no-pause (CORE2-3).
 const STABLE = { wa: { rotate: false, newOnTop: false } };
 
-scenario("values:run-button-other-contact", { knownRed: "CORE2-1+CORE2-3", world: STABLE }, async (w) => {
+scenario("values:run-button-other-contact", { world: STABLE }, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const saved = (await lastCard(w, "result"))!.data.save as { draftSkillId: string };
   const subagentId = (await subagentOf(w, saved.draftSkillId)).id;
@@ -77,7 +86,7 @@ scenario("values:run-button-other-contact", { knownRed: "CORE2-1+CORE2-3", world
   assert.deepEqual(w.sent().at(-1), { contact: "husn", text: "hello", tab: w.sent().at(-1)!.tab });
 });
 
-scenario("values:retry-uses-own-values", { knownRed: "CORE2-1" }, async (w) => {
+scenario("values:retry-uses-own-values", {}, async (w) => {
   // Run A stops before Send (the owner stops it); a newer order B runs to the end; then A is retried.
   await w.human.say(WA);
   const a = (await lastRun(w))!;
@@ -93,12 +102,14 @@ scenario("values:retry-uses-own-values", { knownRed: "CORE2-1" }, async (w) => {
   assert.deepEqual(i1(w, await w.allRuns()), []);
 });
 
-scenario("values:side-task-values-isolated", { knownRed: "CORE2-1+CORE2-5" }, async (w) => {
+scenario("values:side-task-values-isolated", {}, async (w) => {
   // The WhatsApp run waits at Send; a side task in the same chat plays a song; then the parked run resumes.
+  // D-rev24 (A7, D-core2-2a): a side task is said as one ("first …"); a plain new order while a run is open opens a
+  // new chat (no park), so the side task is asked for in words.
   await w.human.say(WA);
   const wa = (await lastRun(w))!;
   assert.equal(wa.status, "ready_to_submit");
-  await w.human.say(YT);
+  await w.human.say(`first ${YT}`);
   const back = await w.human.button(/^resume$|back|go back/i);
   assert.ok(back, "the side task ended with a [resume] for the parked run");
   await w.human.click(back.label);
@@ -108,7 +119,7 @@ scenario("values:side-task-values-isolated", { knownRed: "CORE2-1+CORE2-5" }, as
   assert.deepEqual(w.sent().map((s) => [s.contact, s.text]), [["chinnu", "hi"]], "the parked run sent hi to chinnu");
 });
 
-scenario("values:api-runs-start-same-path", { knownRed: "CORE2-1+CORE2-3", world: STABLE }, async (w) => {
+scenario("values:api-runs-start-same-path", { world: STABLE }, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const saved = (await lastCard(w, "result"))!.data.save as { draftSkillId: string };
   const subagentId = (await subagentOf(w, saved.draftSkillId)).id;
@@ -126,7 +137,7 @@ scenario("values:api-runs-start-same-path", { knownRed: "CORE2-1+CORE2-3", world
   assert.deepEqual(typed.filter((t) => t), ["husn", "hello"]);
 });
 
-scenario("values:profile-pan-kept", { knownRed: "CORE2-1", world: { values: { "session.pan": { value: "ABCPE1234F", label: "PAN" } } } }, async (w) => {
+scenario("values:profile-pan-kept", { world: { values: { "session.pan": { value: "ABCPE1234F", label: "PAN" } } } }, async (w) => {
   // The PAN is a profile value (profile scope, CORE2-1); a WhatsApp order later does not clear it; no run writes it.
   assert.ok(await profileTable(w, "profile_values"), "profile_values: the profile scope exists");
   await waOrder(w, WA);
@@ -137,14 +148,19 @@ scenario("values:profile-pan-kept", { knownRed: "CORE2-1", world: { values: { "s
   assert.deepEqual(names.map((r) => r.name), ["profile.pan"], "no run wrote a profile value");
   assert.deepEqual(await runValuesProblems(w), [], "the order's values are run values");
 });
-// Open for CORE2-1: the seed above writes the PAN through the OLD user work session (setValues), because 3ee61c1 has
-// no profile write path. CORE2-1 adds the profile write path (settings / profile card) and switches this seed to it;
-// it also adds the /lite run that reads profile.pan (SPEC-5 §7.2: "/lite run uses profile.pan").
+// CORE2-1: the world's `values` seed now goes through the user's profile write path (saveProfileValues, what settings /
+// a profile card call), so the PAN is a profile value. The /lite run that reads it from the profile is
+// lite:login-fill-captcha-submit-yes (its world values are profile values too).
 
 // SPEC-5 §7.2 expected this row green on 3ee61c1. The bench found an R2 leak on the owner's YouTube order: the
 // learning run saves the clicked result's label "husn song (official video)" (it holds the value; only a label EQUAL
 // to a value is dropped today) in the recipe, and the tidy request sends it to the model. CORE2-3 RC-3 / RC-10
 // (labels become {param}; a recipe never holds a value) fixes it. Learnings: loop/LEARNINGS.md (CORE2-0).
+// CORE2-3 landed RC-3 / RC-10: I9 holds now (no recipe_tidy leak). Still red on the page-table check below: the FIRST
+// explorer look of the WhatsApp learning run comes before the order's values are extracted (they are read lazily, when
+// a step needs one), so "chinnu" is not masked yet, and the list shows the contact "husn" (not a value of any run then).
+// Open: values from the order before the first look (V-2 at start) and whether list rows (user content) are masked
+// for the explorer (R3): owner / CORE2-1 follow-up (loop/fix_plan.json CORE2-3 notes).
 scenario("values:model-never-sees-values", { knownRed: "CORE2-3" }, async (w) => {
   // Each order in its own chat (the same-chat leak is part of values:wa-then-yt-same-chat, CORE2-1).
   await waOrder(w, WA);

@@ -3,21 +3,17 @@
  * `withRequestUser` / `withUser` tx (RLS: the caller's own rows). Session values are checked by bind hash only (never
  * decrypted, never selected); rule texts are never logged and the audit rows hold ids and the scope only (D6).
  */
-import { and, bindHash, desc, eq, messages, saveMemory, sessionValues, workSessions, type Tx } from "@orchesh/db";
+import { and, anyValueCheck, desc, eq, messages, saveMemory, type Tx } from "@orchesh/db";
 import type { MemoryScope, MemorySource, MemoryStatus } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { memoryRefused, type IsValue } from "./memory";
 
 /**
- * Is a text one of the caller's stored session values (any of the caller's sessions)? Bind hashes with each session's
- * salt, like hintTraining: case and spaces do not count. Hashes only.
+ * Is a text one of the caller's stored values (CORE2-1: any run's value, a profile value, or an old session value)?
+ * Bind hashes with each salt, like hintTraining: case and spaces do not count. Hashes only.
  */
 export async function valueCheck(tx: Tx): Promise<IsValue> {
-  const rows = await tx.select({ salt: workSessions.bindSalt, h: sessionValues.bindHash }).from(sessionValues)
-    .innerJoin(workSessions, eq(workSessions.id, sessionValues.sessionId));
-  const bySalt = new Map<string, Set<string>>();
-  for (const r of rows) (bySalt.get(r.salt) ?? bySalt.set(r.salt, new Set()).get(r.salt)!).add(r.h);
-  return (w) => [...bySalt].some(([salt, hs]) => hs.has(bindHash(salt, w)));
+  return anyValueCheck(tx);
 }
 
 type KeptRule = { id: string } | { refused: true };

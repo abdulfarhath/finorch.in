@@ -69,7 +69,9 @@ function depsWith(run: TxRunner, store: ConnStore, userId: string, o: { chatId: 
       await putSessionText(tx, { id: userId }, { sessionId: o.sessionId, name: file, fileName: `${label}.txt`, text: value });
       return file;
     }),
-    getValue: (name) => (isSecretName(name) ? Promise.resolve(null) : run((tx) => valueToType(tx, o.sessionId, name))), // never a secret (J4)
+    // CORE2-1 (D-core2-12): a connector call is the chat's (its values stay in the chat session; a missing one falls back
+    // to the user's profile value), not a run's task input.
+    getValue: (name) => (isSecretName(name) ? Promise.resolve(null) : run((tx) => valueToType(tx, { sessionId: o.sessionId }, name))), // never a secret (J4)
     stamps: (names) => run((tx) => valueStamps(tx, o.sessionId, names)),
     createCall: (tool, input, stamps) => run((tx) => createConnectorCall(tx, { chatId: o.chatId, sessionId: o.sessionId, runId: o.runId ?? null, tool, input, valueStamps: stamps })),
   };

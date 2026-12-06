@@ -16,13 +16,13 @@ type SessionsUser = { id: string };
 export const SESSION_UPLOAD_ROUTE = "/api/sessions/:id/files";
 
 /**
- * `missing_data` card → session: typed values checked and saved (source "you", or "ai_ask" for an AI ask); file keys must already be attached
+ * `missing_data` card → the run's values (CORE2-1; with no run, or "save for next time", the profile): typed values checked and saved (source "you", or "ai_ask" for an AI ask); file keys must already be attached
  * through the upload route (the chat uploads them first). Returns the names saved and the ones refused (never values).
  */
 export async function submitMissingData(
   tx: Tx,
   user: SessionsUser,
-  input: { sessionId: string; runId?: string; values: { key: string; value: string }[]; fileKeys: string[] },
+  input: { sessionId: string; runId?: string; values: { key: string; value: string }[]; fileKeys: string[]; keep?: boolean },
 ): Promise<MissingDataResult> {
   return saveMissingData(tx, user, input);
 }

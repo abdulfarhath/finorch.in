@@ -8,7 +8,7 @@
 import { runName } from "./list-format";
 import { eq, loadVerifiedSkill, runSteps, runs, skills, subagents, type Tx } from "@orchesh/db";
 import { zStepMethod, type RunStatus } from "@orchesh/shared";
-import { sessionValueMeta, type SessionValueSource } from "./session-values";
+import { runFieldMeta, type SessionValueSource } from "./session-values";
 
 /** pass/fail = saved validity; missing = required and no value (fails); empty = optional, no value. */
 type CheckState = "pass" | "fail" | "missing" | "empty";
@@ -66,7 +66,7 @@ export async function loadReview(tx: Tx, runId: string): Promise<Review> {
   // CORE2-2 (§6.3 REVIEW: never "Run not found"): a learning run's draft is not a signed skill yet: its review has the
   // run's facts and no field rows (the verified fieldmap exists only after Save).
   const { binds, fieldmap } = run.skillId && run.skillStatus === "approved" ? await filledBinds(tx, run.skillId) : { binds: new Map<string, { stepId: string; page: string }>(), fieldmap: {} as Record<string, never> };
-  const values = await sessionValueMeta(tx, run.sessionId);
+  const values = await runFieldMeta(tx, runId); // CORE2-1: the run's own values, then the profile's (V-3)
   const steps = new Map(
     (await tx.select({ stepId: runSteps.stepId, ok: runSteps.ok, method: runSteps.method })
       .from(runSteps).where(eq(runSteps.runId, runId)))

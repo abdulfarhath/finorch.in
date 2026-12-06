@@ -23,7 +23,7 @@ async function recipeOf(w: Parameters<typeof q>[0], subagentId: string): Promise
   return sk.recipe as never;
 }
 
-scenario("recipes:teach-with-chat-already-open-full-recipe", { knownRed: "CORE2-3", invariants: { skip: ["I2"] }, world: { wa: { openAtLoad: "chinnu" } } }, async (w) => {
+scenario("recipes:teach-with-chat-already-open-full-recipe", { invariants: { skip: ["I2"] }, world: { wa: { openAtLoad: "chinnu" } } }, async (w) => {
   // chinnu's chat is open when the run starts: the saved recipe still starts at start.url with search, open, type, send.
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
@@ -33,7 +33,7 @@ scenario("recipes:teach-with-chat-already-open-full-recipe", { knownRed: "CORE2-
   assert.ok(r.start?.url, "the recipe has a start url");
 });
 
-scenario("recipes:replay-changed-list-no-pause", { knownRed: "CORE2-3" }, async (w) => {
+scenario("recipes:replay-changed-list-no-pause", {}, async (w) => {
   // After learning the list changes: rotation, a new unread chat on top, and a new chat "chinnu college" that the
   // search also shows (the page after the search is no longer the recorded one).
   await waOrder(w, WA, { save: "message a contact" });
@@ -45,7 +45,7 @@ scenario("recipes:replay-changed-list-no-pause", { knownRed: "CORE2-3" }, async 
   assert.equal(end.status, "done");
 });
 
-scenario("recipes:replay-for-another-contact", { knownRed: "CORE2-3" }, async (w) => {
+scenario("recipes:replay-for-another-contact", {}, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   const before = w.opened().length;
@@ -54,7 +54,7 @@ scenario("recipes:replay-for-another-contact", { knownRed: "CORE2-3" }, async (w
   assert.deepEqual(w.sent().at(-1) && [w.sent().at(-1)!.contact, w.sent().at(-1)!.text], ["husn", "hello"]);
 });
 
-scenario("recipes:ambiguous-target-is-a-miss", { knownRed: "CORE2-3", invariants: false }, async (w) => {
+scenario("recipes:ambiguous-target-is-a-miss", { invariants: false }, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   // Two chats are now named chinnu.
@@ -67,7 +67,7 @@ scenario("recipes:ambiguous-target-is-a-miss", { knownRed: "CORE2-3", invariants
   assert.ok(w.model.log.slice(asked).some((r) => r.tool === "explore_act" || r.tool === "act"), "self-heal (one AI look) decides");
 });
 
-scenario("recipes:self-heal-writes-new-version", { knownRed: "CORE2-3" }, async (w) => {
+scenario("recipes:self-heal-writes-new-version", {}, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   (w.wa.opts as { searchLabel: string }).searchLabel = "Search or start a new chat";
@@ -77,7 +77,10 @@ scenario("recipes:self-heal-writes-new-version", { knownRed: "CORE2-3" }, async 
   assert.equal(await versions(w, sub.id), 2, "the healed steps are the next skill version");
 });
 
-scenario("recipes:relearn-after-two-failed-runs", { knownRed: "CORE2-3", invariants: false }, async (w) => {
+// CORE2-3 landed RC-9 (a replay that could not do a step after self-heal is marked in loop_state.needsRepair; two in a
+// row make the next order a learning run from start: lib/engine/relearn.ts, checked with this flow on lane/core2-3).
+// Still red for CORE2-5 only: the replay's status is `waiting_human`, not `needs_repair` (the state CORE2-5 adds).
+scenario("recipes:relearn-after-two-failed-runs", { knownRed: "CORE2-5", invariants: false }, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   (w.wa.opts as { searchLabel: string }).searchLabel = "Find a chat";
@@ -94,7 +97,7 @@ scenario("recipes:relearn-after-two-failed-runs", { knownRed: "CORE2-3", invaria
   assert.ok((next.loopState as { training?: { startUrl?: string } }).training?.startUrl, "it starts from start");
 });
 
-scenario("youtube:play-right-result-past-sponsored-row", { knownRed: "CORE2-3" }, async (w) => {
+scenario("youtube:play-right-result-past-sponsored-row", {}, async (w) => {
   // Learned with "husn song" and no ad; the saved skill then plays another song while a Sponsored row is on top of the
   // results (the owner's YouTube skill is for any song). The watch page must play that song, never the ad.
   await ytOrder(w, "play husn song on youtube", { save: "play a song" });

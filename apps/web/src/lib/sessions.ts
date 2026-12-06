@@ -3,19 +3,16 @@
  * found in files; values the user gives on a `missing_data` card.
  * Server only. Every function takes the caller's RLS transaction (`withRequestUser`), so it sees only own rows.
  *
- * PRIVACY (R2, R3): nothing here decrypts or returns a value. Values go in through `putSessionValue` (encrypted);
- * the one decrypt stays `readValueForTyping`. Audit rows carry ids, value names and counts only.
+ * CORE2-1: values belong to a RUN (run_values) or to the user's profile (profile_values), never to the session.
+ * PRIVACY (R2, R3): nothing here decrypts or returns a value. Values go in through `putRunValue` / `putProfileValue`
+ * (encrypted); the one decrypt stays `readRunValueForTyping`. Audit rows carry ids, value names and counts only.
  */
 import {
-  and, asc, eq, inArray, piiVault, putSessionValue, runs, sessionFiles, sessionValues,
-  getWorkSession, touchWorkSession, uuidv7, bindHash, vaultSetCiphertext, type SessionValueSource, type Tx,
+  addAskedRunValue, and, asc, clearRunValues, eq, getWorkSession, inArray, isBuiltInValue, profileValues, putProfileValue, putRunValue,
+  runValueRows, runValues, runs, sessionFiles, sessionNameOf, type RunValueRow, type SessionValueSource, type Tx,
 } from "@orchesh/db";
-import {
-  FIELD_VALIDATORS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName,
-  isSecretName,
-} from "@orchesh/shared";
+import { FIELD_VALIDATORS, isSessionFileName, isSessionValueName, isSecretName, validatorOfName } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
-import { encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
 import type { Found } from "./value-extract";
 
@@ -25,19 +22,18 @@ const who = (u: User) => ({ userId: u.id, actor: "user" });
 /** A plain-language reason shown to the user; never a value. */
 export class SessionActionError extends Error {}
 
-// ── Asked (empty) values ────────────────────────────────────────────────────
+// ── Old session values (history: read by no new run, CORE2-1) ─────────────────
 
 /**
- * text_hash of a value the AI asked for that has no value yet. Not an fnv64 hex string, so it never equals a real
- * textHash: "filled" = text_hash differs from this. No decrypt needed to know it.
+ * The text_hash marker of an asked-but-empty OLD session value (session_values, before CORE2-1). A run value that is
+ * asked has no vault token and no hashes instead (run_values), so new code never writes this marker.
  */
-// shortcut: session_values has no "empty" column, so an asked value is a row with an encrypted "" and this marker
-// hash — upgrade: add a nullable vault_token (or a `filled` column) in a migration and drop the marker.
 export const ASKED_HASH = "asked";
-const isFilled = (h: string) => h !== ASKED_HASH;
 
-/** Label suffix of a value taken from an order (no session_values source for it). */
-// shortcut: "from the order" is the label suffix + source ai_ask, not its own source enum — upgrade: add source `order` in a migration
+/**
+ * Label suffix an OLD session value taken from an order carried (session_values had no source for it). CORE2-1: a run
+ * value from its order has source `order`; the suffix is only stripped from labels still holding it.
+ */
 export const FROM_ORDER = " (from your order)";
 
 /**
@@ -79,83 +75,63 @@ export function askAnswerSource(old: { source: SessionValueSource; label: string
 }
 
 /**
- * A value taken from an order belongs to that order only. At the start of the next run it goes back to "asked"
- * (empty): the old text is overwritten in the vault, the name and label stay. The new order then fills it again, or
- * the run asks. Before this, "play husn song on youtube" left session.search_query filled, and a later WhatsApp order
- * typed "husn song" in the chat search.
- * L2 / R3 (6 Dec 2026): the same for task-only free text the user typed on the AI's ASK in an earlier run (a search
- * term, a contact, a message: no validator, a TASK_ONLY_WORDS word in the name). The user typed "chinnu" for "Search";
- * the next order "message ravi on whatsapp" must not type it again. Every other ASK answer (names, company name, date
- * of birth, account number, ...), values with a validator, values typed outside an ASK (source `you`) and file values
- * are kept (CARRY_OVER §3). See staleOrderNames.
+ * CORE2-1 (V-8): `forgetOrderValues` is gone. A value an order gave belongs to that order's run (run_values), so
+ * nothing has to be cleared before the next order: a new run starts with no values but its own. The word list above
+ * (TASK_ONLY_WORDS / staleOrderNames) now only defines which old session values were NOT moved to the profile by
+ * migration 0021 (the SQL holds the same words; order-leak.test.ts checks they match).
+ *
+ * M12 J4 (D-cc1): a password given "only for this run" is cleared when the run ends (task-end.ts): its vault row is
+ * deleted and the name stays as an empty asked value of the run. A kept one is a profile value (saveMissingData).
  */
-export async function forgetOrderValues(tx: Tx, sessionId: string): Promise<string[]> {
-  return clearValues(tx, sessionId, staleOrderNames(await sessionValueRows(tx, sessionId)), "session.value.forget");
-}
-
-/**
- * M12 J4 (D-cc1): a password given "only for this run" is cleared when the run ends (task-end.ts): the vault row is
- * overwritten with nothing and the name stays as an empty asked value, so the next run asks again.
- */
-export async function forgetSecrets(tx: Tx, sessionId: string, names: string[]): Promise<string[]> {
-  return clearValues(tx, sessionId, names.filter(isSecretName), "session.secret.forget");
-}
-
-async function clearValues(tx: Tx, sessionId: string, names: string[], what: string): Promise<string[]> {
-  if (!names.length) return [];
-  const ws = await getWorkSession(tx, sessionId);
-  const kp = keyProviderFromEnv();
-  for (const name of names) {
-    const where = and(eq(sessionValues.sessionId, sessionId), eq(sessionValues.name, name));
-    const [r] = await tx.select({ token: sessionValues.vaultToken, label: sessionValues.label }).from(sessionValues).where(where).limit(1);
-    if (!r) continue;
-    const sealed = await encrypt(kp, "", r.token);
-    await vaultSetCiphertext(tx, r.token, sealed.ciphertext, sealed.dataKeyId);
-    await tx.update(sessionValues).set({
-      label: (r.label.endsWith(FROM_ORDER) ? r.label.slice(0, -FROM_ORDER.length) : r.label) || labelOfName(name), valid: false, textHash: ASKED_HASH,
-      bindHash: `${ASKED_HASH}:${bindHash(ws.bindSalt, r.token)}`, // matches no typed value, as addAskedValue
-    }).where(where);
-  }
-  await auditAs(tx, { userId: ws.userId, actor: "system" }, what, sessionId, names.join(", "));
-  return names;
-}
-
-interface SessionValueRow {
-  name: string;
-  label: string;
-  source: SessionValueSource;
-  /** The file a value was read from (`file.pan_card`), when its source is upload. */
-  fromFile: string | null;
-  filled: boolean;
-  valid: boolean;
-  updatedAt: Date;
+export async function forgetSecrets(tx: Tx, user: User, runId: string, names: string[]): Promise<string[]> {
+  const gone = await clearRunValues(tx, runId, names.filter(isSecretName));
+  if (gone.length) await auditAs(tx, { userId: user.id, actor: "system" }, "session.secret.forget", runId, gone.join(", "));
+  return gone;
 }
 
 const FROM_FILE = / \(from (file\.[a-z][a-z0-9_]{0,59})\)$/;
 /** Label of a value read from a file: "PAN (from file.pan_card)". */
 const fromFileLabel = (label: string, file: string) => `${label} (from ${file})`;
 
-/** Value names of a session with label, source, filled and check flags. Never a value. */
-export async function sessionValueRows(tx: Tx, sessionId: string): Promise<SessionValueRow[]> {
-  const rows = await tx.select({
-    name: sessionValues.name, label: sessionValues.label, source: sessionValues.source, valid: sessionValues.valid,
-    textHash: sessionValues.textHash, updatedAt: sessionValues.updatedAt,
-  }).from(sessionValues).where(eq(sessionValues.sessionId, sessionId)).orderBy(asc(sessionValues.name));
-  return rows.map((r) => {
+/** CORE2-1: one value name a run can use (its own, a profile fallback or a built-in), with label and flags. Never a value. */
+export interface RunValueInfo extends RunValueRow {
+  /** The file a value was read from (`file.pan_card`), when its source is upload. */
+  fromFile: string | null;
+}
+
+/** Value names a run can use (V-3: its own, then the profile's, then the built-ins) with label, source and flags. */
+export async function runValueInfo(tx: Tx, runId: string): Promise<RunValueInfo[]> {
+  return (await runValueRows(tx, runId)).map((r) => {
     const m = r.source === "upload" ? FROM_FILE.exec(r.label) : null;
-    return {
-      name: r.name, label: m ? r.label.slice(0, m.index) : r.label, source: r.source, fromFile: m?.[1] ?? null,
-      filled: isFilled(r.textHash), valid: r.valid, updatedAt: r.updatedAt,
-    };
+    return { ...r, label: m ? r.label.slice(0, m.index) : r.label, fromFile: m?.[1] ?? null };
   });
 }
 
 /**
- * For the engine (explorer prompt, ASK handling): the value names a session has, with label and filled flag.
- * Never a value.
+ * For the engine (explorer prompt, ASK handling): the value names a RUN can use, with label and filled flag (given
+ * and valid). Never a value. Another run's values are never in it (V-2).
  */
-export async function sessionValueNames(tx: Tx, sessionId: string): Promise<{ name: string; label: string; filled: boolean }[]> {
-  return (await sessionValueRows(tx, sessionId)).map((r) => ({ name: r.name, label: r.label, filled: r.filled && r.valid }));
+export async function runValueNames(tx: Tx, runId: string): Promise<{ name: string; label: string; filled: boolean }[]> {
+  return (await runValueInfo(tx, runId)).map((r) => ({ name: r.name, label: r.label, filled: r.filled && r.valid }));
+}
+
+/**
+ * D-rev10 + CORE2-1: the value names that hold a valid value for the brain's facts: the open run's (its own, then the
+ * profile's), or with no run the profile's (as `session.` names). Names only.
+ */
+export async function filledValueNames(tx: Tx, userId: string, runId: string | null): Promise<string[]> {
+  if (runId) return (await runValueNames(tx, runId)).filter((v) => v.filled).map((v) => v.name);
+  const rows = await tx.select({ name: profileValues.name, valid: profileValues.valid }).from(profileValues).where(eq(profileValues.userId, userId));
+  return rows.filter((r) => r.valid).map((r) => sessionNameOf(r.name));
+}
+
+/**
+ * The value names a run can use (no password: the AI never sees one, J4) and the session's file names, for a model's
+ * field map (recipe writer). Names only.
+ */
+export async function runNames(tx: Tx, runId: string, sessionId: string): Promise<{ values: string[]; files: string[] }> {
+  const values = (await runValueRows(tx, runId, { builtIns: false })).map((r) => r.name).filter((n) => !isSecretName(n));
+  return { values, files: (await sessionFileNames(tx, sessionId)).map((f) => f.name) };
 }
 
 /** For the engine (explorer prompt, UPLOAD checks): the session's file names, labelled with the user's file name. */
@@ -166,56 +142,74 @@ export async function sessionFileNames(tx: Tx, sessionId: string): Promise<{ nam
 }
 
 /**
- * Saves values found in a file (value-extract.ts) with source `upload`. Never overwrites a value: a value already
- * in the session (same text hash) is skipped; a name in use gets a numeric suffix (`session.pan_2`); a name the AI
- * asked for and that is still empty is filled. Returns the names saved.
+ * Saves values found in a file (value-extract.ts) with source `upload`: into the RUN the file was given for (its
+ * missing_data card), else into the user's profile (a file the user attached outside a run: V-5, the user's own write).
+ * Never overwrites a value: a value already there (same text hash) is skipped; a name in use gets a numeric suffix
+ * (`session.pan_2`); a name the run asked for and that is still empty is filled. Returns the names saved.
  */
-export async function saveExtractedValues(tx: Tx, user: User, s: { sessionId: string; file: string; found: Found[] }): Promise<string[]> {
+export async function saveExtractedValues(tx: Tx, user: User, s: { sessionId: string; runId?: string; file: string; found: Found[] }): Promise<string[]> {
   if (!s.found.length) return [];
-  const rows = await tx.select({ name: sessionValues.name, textHash: sessionValues.textHash }).from(sessionValues)
-    .where(eq(sessionValues.sessionId, s.sessionId));
-  const byName = new Map(rows.map((r) => [r.name, r.textHash]));
+  const byName = new Map<string, string | null>();
+  if (s.runId) {
+    for (const r of await tx.select({ name: runValues.name, h: runValues.textHash }).from(runValues).where(eq(runValues.runId, s.runId))) byName.set(r.name, r.h);
+  } else {
+    for (const r of await tx.select({ name: profileValues.name, h: profileValues.textHash }).from(profileValues).where(eq(profileValues.userId, user.id))) byName.set(sessionNameOf(r.name), r.h);
+  }
   const saved: string[] = [];
   for (const f of s.found) {
     const h = textHash(f.value);
     const family = [...byName.entries()].filter(([n]) => n === f.base || n.startsWith(`${f.base}_`) && /^\d+$/.test(n.slice(f.base.length + 1)));
-    if (family.some(([, hh]) => hh === h)) continue; // already in the session
+    if (family.some(([, hh]) => hh === h)) continue; // already there
     let name: string | null = null;
     let label: string | undefined = fromFileLabel(f.label, s.file);
-    if (byName.get(f.base) === ASKED_HASH) { name = f.base; label = undefined; } // fill the asked one, keep its label
+    if (byName.has(f.base) && byName.get(f.base) === null) { name = f.base; label = undefined; } // fill the asked one, keep its label
     else for (let k = 1; k <= 9 && !name; k++) { const n = k === 1 ? f.base : `${f.base}_${k}`; if (!byName.has(n)) name = n; }
-    if (!name || !isSessionValueName(name)) continue;
-    await putSessionValue(tx, { userId: user.id, sessionId: s.sessionId, name, value: f.value, source: "upload", label });
+    if (!name || !isSessionValueName(name) || isBuiltInValue(name)) continue;
+    if (s.runId) await putRunValue(tx, { userId: user.id, runId: s.runId, name, value: f.value, source: "upload", label });
+    else await putProfileValue(tx, { userId: user.id, name, value: f.value, source: "upload", label });
     byName.set(name, h);
     saved.push(name);
   }
-  if (saved.length) await auditAs(tx, { userId: user.id, actor: "system" }, "session.value.extract", s.sessionId, `${s.file} · ${saved.join(" ")}`.slice(0, 500));
+  if (saved.length) await auditAs(tx, { userId: user.id, actor: "system" }, "session.value.extract", s.runId ?? s.sessionId, `${s.file} · ${s.runId ? "run" : "profile"} · ${saved.join(" ")}`.slice(0, 500));
   return saved;
+}
+
+// ── Profile values (V-5: only the user writes them) ───────────────────────────
+
+/**
+ * CORE2-1 (SPEC-5 §5.1 V-5): the user's own write of profile values (`session.pan` or `profile.pan` -> `profile.pan`):
+ * settings, a profile card, "save for next time". Each value is checked by its name's validator first. No run ever
+ * calls this with its values. A password is refused here (J4: only the login card's "save for next time" keeps one).
+ * Returns the names saved and plain reasons for the rest; never a value.
+ */
+export async function saveProfileValues(
+  tx: Tx, user: User, values: Readonly<Record<string, { value: string; label?: string }>>,
+): Promise<MissingDataResult> {
+  const filled: string[] = [];
+  const errors: MissingDataResult["errors"] = [];
+  for (const [key, v] of Object.entries(values).slice(0, 60)) {
+    const name = sessionNameOf(key);
+    if (!isSessionValueName(name) || isBuiltInValue(name) || isSecretName(name)) { errors.push({ key, error: "Unknown value name." }); continue; }
+    const c = checkValue(name, v.value);
+    if ("error" in c) { errors.push({ key, error: c.error }); continue; }
+    await putProfileValue(tx, { userId: user.id, name, value: c.value, source: "you", ...(v.label ? { label: v.label } : {}) });
+    filled.push(name);
+  }
+  if (filled.length) await auditAs(tx, who(user), "profile.value.save", user.id, filled.join(" ").slice(0, 500));
+  return { filled, errors };
 }
 
 // ── Values the AI asks for (missing_data) ───────────────────────────────────
 
 /**
- * For the engine: adds an empty named value the AI asked for (ASK op), so the session page and the next
- * missing_data card show it. Does nothing when the name exists. Never takes a value.
+ * For the engine: adds an empty named value the AI asked for (ASK op) to the RUN, so the next missing_data card and
+ * the field review show it. Does nothing when the run has the name. Never takes a value.
  */
-export async function addAskedValue(tx: Tx, user: User, s: { sessionId: string; name: string; label?: string }): Promise<{ name: string; created: boolean }> {
+export async function addAskedValue(tx: Tx, user: User, s: { runId: string; name: string; label?: string }): Promise<{ name: string; created: boolean }> {
   if (!isSessionValueName(s.name)) throw new SessionActionError("A value name must be session.<snake_case>.");
-  const ws = await getWorkSession(tx, s.sessionId);
-  const [old] = await tx.select({ id: sessionValues.id }).from(sessionValues)
-    .where(and(eq(sessionValues.sessionId, s.sessionId), eq(sessionValues.name, s.name))).limit(1);
-  if (old) return { name: s.name, created: false };
-  const token = uuidv7();
-  const sealed = await encrypt(keyProviderFromEnv(), "", token);
-  await tx.insert(piiVault).values({ userId: user.id, sessionId: s.sessionId, token, piiType: s.name, ...sealed });
-  await tx.insert(sessionValues).values({
-    userId: user.id, sessionId: s.sessionId, name: s.name, label: (s.label?.trim() || labelOfName(s.name)).slice(0, 120),
-    vaultToken: token, source: "ai_ask", valid: false, textHash: ASKED_HASH,
-    bindHash: `${ASKED_HASH}:${bindHash(ws.bindSalt, token)}`, // matches no typed value
-  });
-  await touchWorkSession(tx, s.sessionId);
-  await auditAs(tx, { userId: user.id, actor: "ai" }, "session.value.ask", s.sessionId, s.name);
-  return { name: s.name, created: true };
+  const r = await addAskedRunValue(tx, { userId: user.id, runId: s.runId, name: s.name, label: s.label });
+  if (r.created) await auditAs(tx, { userId: user.id, actor: "ai" }, "session.value.ask", s.runId, s.name);
+  return r;
 }
 
 const UPPER = new Set(["pan", "gstin", "ifsc", "tan", "cin"]);
@@ -243,14 +237,17 @@ export interface MissingDataResult {
 }
 
 /**
- * The `missing_data` card's values (FX4.5 e): each value checked again here, saved encrypted to the session with
- * source `you`, or `ai_ask` when the AI asked for it (askAnswerSource, L2); file keys are checked against the session's files (the page uploads them first through
- * POST /api/sessions/:id/files). A runId must be a run of this session.
+ * The `missing_data` card's values (FX4.5 e), each checked again here and saved encrypted. CORE2-1: with a run (the
+ * card asks for that run) a value is a RUN value: source `you`, or `ai_ask` when the run asked for it (askAnswerSource,
+ * L2). With no run (a value typed in plain chat with no run open, the brain's ask) it is a PROFILE value of the user
+ * (V-5: the user's own write). `keep` ("save for next time") also saves each value to the profile. File keys are
+ * checked against the session's files (the page uploads them first through POST /api/sessions/:id/files). A runId must
+ * be a run of this session.
  */
 export async function saveMissingData(
   tx: Tx,
   user: User,
-  s: { sessionId: string; runId?: string; values: { key: string; value: string }[]; fileKeys: string[] },
+  s: { sessionId: string; runId?: string; values: { key: string; value: string }[]; fileKeys: string[]; keep?: boolean },
 ): Promise<MissingDataResult> {
   await getWorkSession(tx, s.sessionId);
   if (s.runId) {
@@ -260,12 +257,16 @@ export async function saveMissingData(
   const filled: string[] = [];
   const errors: MissingDataResult["errors"] = [];
   for (const { key, value } of s.values) {
-    if (!isSessionValueName(key)) { errors.push({ key, error: "Unknown value name." }); continue; }
+    if (!isSessionValueName(key) || isBuiltInValue(key)) { errors.push({ key, error: "Unknown value name." }); continue; }
     const c = checkValue(key, value);
     if ("error" in c) { errors.push({ key, error: c.error }); continue; }
-    const [old] = await tx.select({ source: sessionValues.source, label: sessionValues.label }).from(sessionValues)
-      .where(and(eq(sessionValues.sessionId, s.sessionId), eq(sessionValues.name, key))).limit(1);
-    await putSessionValue(tx, { userId: user.id, sessionId: s.sessionId, name: key, value: c.value, ...askAnswerSource(old) });
+    if (s.runId) {
+      const [old] = await tx.select({ source: runValues.source, label: runValues.label }).from(runValues)
+        .where(and(eq(runValues.runId, s.runId), eq(runValues.name, key))).limit(1);
+      const src = askAnswerSource(old && old.source === "ai_ask" ? { source: "ai_ask", label: old.label } : undefined);
+      await putRunValue(tx, { userId: user.id, runId: s.runId, name: key, value: c.value, source: src.source === "ai_ask" ? "ai_ask" : "you", ...(src.label ? { label: src.label } : {}) });
+    }
+    if (!s.runId || s.keep) await putProfileValue(tx, { userId: user.id, name: key, value: c.value, source: "you" });
     filled.push(key);
   }
   const keys = s.fileKeys.filter(isSessionFileName);
@@ -279,7 +280,7 @@ export async function saveMissingData(
     }
   }
   if (filled.length) {
-    await auditAs(tx, who(user), "session.value.save", s.sessionId, `${s.runId ? `run ${s.runId} · ` : ""}${filled.join(" ")}`.slice(0, 500));
+    await auditAs(tx, who(user), "session.value.save", s.sessionId, `${s.runId ? `run ${s.runId} · ` : "profile · "}${s.keep && s.runId ? "kept · " : ""}${filled.join(" ")}`.slice(0, 500));
   }
   return { filled, errors };
 }

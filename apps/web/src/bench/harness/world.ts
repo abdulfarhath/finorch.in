@@ -34,7 +34,7 @@ export interface WorldOptions {
   brainWords?: BrainWords;
   /** Extra / replacement model policies by tool name. */
   model?: Record<string, Policy>;
-  /** Session values of the user's hidden work session (canary-like test values only). */
+  /** The user's profile values (CORE2-1: profile_values, written by the user's own path; canary-like test values only). */
   values?: Record<string, { value: string; label: string }>;
 }
 

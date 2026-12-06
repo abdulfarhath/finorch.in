@@ -14,6 +14,7 @@ import { keywordTokens } from "../teach-check";
 import { draftPlace } from "../teach";
 import { appendRunCard, resultCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
+import { draftSteps, tagsOfRun, type PageSeen } from "./learn-v4";
 
 const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "subagent";
 const freeSlug = (name: string, taken: string[]) => {
@@ -43,6 +44,14 @@ interface DraftInput {
   labels: Map<string, string>;
   /** Shown on the card (tidy failed, step limit ...). */
   note?: string;
+  /** CORE2-3: recipe v2 (file format 4) fields; the steps here replace `steps` (page ids, strict names, kinds). */
+  v4?: Pick<Recipe, "format" | "params" | "start" | "pages" | "steps">;
+  /**
+   * CORE2-3 follow-up: with no `v4` (demo, Recorder import), the draft is made format 4 here by the same `toFormat4`
+   * the learning run uses: the run's start page and what each page signature looked like (the recording's snapshots).
+   */
+  startUrl?: string;
+  pageOf?: Readonly<Record<string, PageSeen>>;
 }
 
 /**
@@ -51,8 +60,14 @@ interface DraftInput {
  */
 export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const name = (d.name?.trim() || nameOf(d.goal)).slice(0, 40);
-  const recipe: Recipe = { name, domains: d.domains, steps: d.steps, questions: [] };
-  const { fieldmap, gates } = skillFilesOf(d.steps, d.labels);
+  // Every saved skill is a parameterised format 4 recipe (SPEC-5 §5.2): a draft without one is normalised here.
+  const made = d.v4 ? undefined : draftSteps({ steps: d.steps, startUrl: d.startUrl, host: d.domains[0], pageOf: d.pageOf ?? {}, tagOf: await tagsOfRun(tx, d.runId) });
+  const v4 = d.v4 ?? made?.v4;
+  const steps = v4?.steps ?? made?.steps ?? d.steps;
+  const recipe: Recipe = v4
+    ? { format: 4, name, domains: d.domains, params: v4.params, start: v4.start, pages: v4.pages, steps, questions: [] }
+    : { name, domains: d.domains, steps, questions: [] };
+  const { fieldmap, gates } = skillFilesOf(steps, d.labels);
 
   // CORE2-5 RN-2: the chat's agent (chats.agent_id of the run's chat; else the order's hint), else the agent of the
   // site. D-rev20 (review 8): else the draft waits under a candidate and the result card asks once (no new officer per
@@ -86,13 +101,13 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
 
   const [run] = await tx.select({ status: runs.status, loopState: runs.loopState }).from(runs).where(eq(runs.id, d.runId)).for("update");
   if (run && run.status !== "running" && run.status !== "ready_to_submit") await transition(tx, d.runId, "running");
-  const ls = { ...(run?.loopState ?? {}), draftSkillId: skill.id, stepsExpected: d.steps.length };
+  const ls = { ...(run?.loopState ?? {}), draftSkillId: skill.id, stepsExpected: steps.length };
   if (ls.training) ls.training = { ...ls.training, phase: "done" };
   await tx.update(runs).set({ skillId: skill.id, loopState: ls }).where(eq(runs.id, d.runId));
   await transition(tx, d.runId, "done");
 
-  const yours = d.steps.filter((s) => s.gate || s.by === "you").length;
-  const description = [`${d.steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
+  const yours = steps.filter((s) => s.gate || s.by === "you").length;
+  const description = [`${steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
   // loop 9.6: the learning run's result card carries the name field and [Save] (no save_subagent card).
   const card = await resultCard(tx, d.runId, description);
   const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : SKILL_MSG_TERMS.nameWithWord(name), agentId, ...(ask ? { choices: ask } : {}) };

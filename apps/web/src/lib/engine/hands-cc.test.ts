@@ -107,7 +107,9 @@ test("J4: the secret leaves training only as the secret_fill frame's extra; no l
 });
 
 test("J4: no model input lists a secret's name, and the order extraction never looks for one", () => {
-  assert.match(src("apps/web/src/lib/engine/explorer.ts"), /sessionValueNames\(tx, input\.sessionId\)\)\.filter\(\(v\) => !isSecretName\(v\.name\)\)/);
+  // CORE2-1: the explorer's names are the RUN's (runValueNames); the secret filter is the same.
+  assert.match(src("apps/web/src/lib/engine/explorer.ts"), /runValueNames\(tx, input\.runId\)\)\.filter\(\(v\) => !isSecretName\(v\.name\)\)/);
+  assert.match(src("packages/db/src/run-values.ts"), /binds: \[\.\.\.own\.map\(\(r\) => \(\{ bind: r\.bind, hash: r\.hash! \}\)\), \.\.\.prof\]\.filter\(\(b\) => !isSecretName\(b\.bind\)\)/);
   assert.match(src("apps/web/src/lib/engine/training.ts"), /!isSecretName\(i\.name\) && !tried\.has\(i\.name\)/);
   assert.match(src("packages/db/src/work-sessions.ts"), /binds: rows\.filter\(\(r\) => !isSecretName\(r\.bind\)\)/);
   // The brain and the ai-proxy never read a session value (ai-proxy decrypts only the user's own API key).

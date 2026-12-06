@@ -5,10 +5,10 @@
  * site's own button) happens in the fake browser; the side panel's "i did it, continue" is `pressContinue()`.
  * Each call waits for `world.idle()`, so a scenario reads a settled world.
  */
-import { putSessionValue, withUser } from "@orchesh/db";
+import { withUser } from "@orchesh/db";
 import { giveOrder, newChat, runAction, type ChatResult } from "@/app/(app)/chat/actions";
 import { appDb } from "@/lib/db";
-import { userSession } from "@/lib/orchestrator-chat";
+import { saveProfileValues } from "@/lib/sessions";
 import { tick } from "./browser";
 import type { World } from "./world";
 
@@ -171,13 +171,14 @@ export class Human {
     await tab.settle();
   }
 
-  /** Values in the user's work session (the vault path the app uses; canary-like test values only). */
+  /**
+   * Values the user keeps in their profile (CORE2-1: profile_values, the user's own write path saveProfileValues, as
+   * settings / a profile card use; canary-like test values only). A run reads them after its own values (V-3).
+   */
   async setValues(values: Record<string, { value: string; label: string }>): Promise<void> {
     await withUser(appDb(), this.w.user.id, async (tx) => {
-      const s = await userSession(tx, this.w.user.id);
-      for (const [name, v] of Object.entries(values)) {
-        await putSessionValue(tx, { userId: this.w.user.id, sessionId: s.id, name, value: v.value, source: "you", label: v.label });
-      }
+      const r = await saveProfileValues(tx, { id: this.w.user.id }, values);
+      if (r.errors.length) throw new Error(`bench: profile values refused: ${r.errors.map((e) => `${e.key} ${e.error}`).join(", ")}`);
     });
     await this.w.idle();
   }
