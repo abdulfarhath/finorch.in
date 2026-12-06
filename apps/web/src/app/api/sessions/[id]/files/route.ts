@@ -6,15 +6,19 @@
  * A text PDF is read on the server for known values (regex + validators, no AI); they are saved encrypted with
  * source `upload`. The file content never goes to the AI. Same name again replaces the file. A CSV (C3a TallyPrime
  * export, D-157) is stored only: never read for values.
+ *
+ * CORE2-1b (D-core2-1b3): the values belong to the ORDER the file is given for: optional `runId` (a missing_data card
+ * of that run; it must be a run of this session) or `chatId` (attached in a chat with no run open: the chat's next
+ * run). Only a file given outside any order fills the profile, and only with profile facts.
  */
-import { revalidatePath } from "next/cache";
+import { revalidate } from "@/lib/revalidate";
 import { SessionError, putSessionFile, sessionFileKey, uuidv7 } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { createHash } from "node:crypto";
 import { auditAs } from "@/lib/audit";
 import { extractPdfText } from "@/lib/pdf-text";
-import { saveExtractedValues } from "@/lib/sessions";
-import { FILE_MAX_BYTES, UploadError, cleanFileName, readUpload, zUploadForm, type UploadResult } from "@/lib/session-upload";
+import { SessionActionError, saveExtractedValues } from "@/lib/sessions";
+import { FILE_MAX_BYTES, UploadError, cleanFileName, formOpt, readUpload, zUploadForm, type UploadResult } from "@/lib/session-upload";
 import { findValues } from "@/lib/value-extract";
 import { withRequestUser } from "@/lib/session";
 
@@ -25,9 +29,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const len = Number(req.headers.get("content-length") ?? 0);
   if (len > FILE_MAX_BYTES + 64 * 1024) return fail("The file is larger than 10 MB.", 413);
   const form = await req.formData().catch(() => null);
-  const p = zUploadForm.safeParse({ sessionId: (await params).id, name: form?.get("name"), file: form?.get("file") });
+  const p = zUploadForm.safeParse({
+    sessionId: (await params).id, name: form?.get("name"), file: form?.get("file"), runId: formOpt(form?.get("runId")), chatId: formOpt(form?.get("chatId")),
+  });
   if (!p.success) return fail(p.error.issues[0]?.message ?? "Invalid upload.");
-  const { sessionId, name, file } = p.data;
+  const { sessionId, name, file, runId, chatId } = p.data;
 
   let body: Buffer, mime: Awaited<ReturnType<typeof readUpload>>["mime"];
   try {
@@ -52,7 +58,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           sha256: createHash("sha256").update(body).digest("hex"), size: body.length, mime,
         });
         await auditAs(tx, { userId: user.id, actor: "user" }, "session.file.add", sessionId, name);
-        const values = await saveExtractedValues(tx, user, { sessionId, file: name, found });
+        const values = await saveExtractedValues(tx, user, { sessionId, ...(runId ? { runId } : chatId ? { chatId } : {}), file: name, found });
         return { replacedKey, values };
       } catch (e) {
         await store.delete(s3Key).catch(() => {});
@@ -61,11 +67,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     });
     // After the commit, so the old blob is never gone while its row still exists.
     if (out.replacedKey) await store.delete(out.replacedKey).catch(() => {});
-    revalidatePath("/");
+    revalidate("/");
     const extract = mime === "text/csv" ? "none" : mime !== "application/pdf" ? "image" : !text ? "no_text" : out.values.length ? "found" : "none";
     return Response.json({ ok: true, name, extract, values: out.values } satisfies UploadResult, { headers: noStore });
   } catch (e) {
     if (e instanceof SessionError) return fail(e.code === "not_found" ? "Session not found." : e.message, e.code === "not_found" ? 404 : 400);
+    if (e instanceof SessionActionError) return fail(e.message);
     throw e;
   }
 }

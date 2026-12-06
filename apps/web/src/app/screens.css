@@ -89,6 +89,7 @@
 .auth-form .form-col>.btn{align-self:stretch}
 .input[aria-invalid="true"]{border-color:var(--color-error)}
 .input:disabled{opacity:.55}
+.input--sm{height:var(--control-sm);font-size:var(--text-sm)}
 .field-error,.form-error{display:flex;align-items:flex-start;gap:var(--space-2xs);color:var(--color-error);font-size:var(--text-sm)}
 .field-error>svg,.form-error>svg{flex:none;margin-top:3px}
 .form-error{border:var(--rule-hair) solid var(--color-error);border-radius:var(--radius-card);padding:var(--space-xs) var(--space-sm)}

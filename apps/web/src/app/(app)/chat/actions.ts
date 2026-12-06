@@ -305,7 +305,8 @@ async function brainOrder(
     },
     askValue: async (v) => {
       const runId = openRun();
-      // CORE2-1: an ask of the open run is that run's value; with no run open the answer goes to the profile (saveMissingData).
+      // CORE2-1: an ask of the open run is that run's value. CORE2-1b: with no run open the answer is a profile fact
+      // (profile) or a task input that waits in this chat for its next run (saveMissingData, noRunScope).
       if (runId) await addAskedValue(tx, user, { runId, name: v.name, label: v.label.slice(0, 120) });
       const label = `${v.label}${v.why ? `: ${v.why}` : ""}`.slice(0, 120);
       await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { ...(runId ? { runId } : {}), items: [{ key: v.name, label, type: "text" }] } }, { chatId });
@@ -379,13 +380,13 @@ async function brainOrder(
     // D-rev10: + the value names the session already holds (a typed value never replaces one without claim words).
     facts: async () => {
       const f = await facts();
-      const filled = new Set((await filledValueNames(tx, user.id, openRun())));
+      const filled = new Set((await filledValueNames(tx, user.id, openRun(), chatId)));
       return { ...f, filled };
     },
     // I4: a value typed in plain chat: the same vault path and checks as the missing_data card ("save and continue").
     saveValues: async (found) => {
       const runId = openRun() ?? undefined;
-      const r = await submitMissingData(tx, user, { sessionId: await sessionOf(), runId, values: found.map((f) => ({ key: f.name, value: f.value })), fileKeys: [] });
+      const r = await submitMissingData(tx, user, { sessionId: await sessionOf(), runId, ...(runId ? {} : { chatId }), values: found.map((f) => ({ key: f.name, value: f.value })), fileKeys: [] });
       if (runId && r.filled.length) answer = { userId: user.id, runId, saved: r.filled, status: "Saved." };
       return r.filled;
     },
@@ -728,7 +729,7 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.replay, subagentId, goal });
   // CORE2-1 (V-1, V-2): the run's values are its own: filled from this order below, else recipe default / profile / asked.
   // V-4: "run again" (`keepRunId`) copies the source run's values (source `copied`), as retry does.
-  await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: keepRunId ?? null });
+  await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: keepRunId ?? null, chatId }); // CORE2-1b: + the chat's waiting values
   const mode = await applyRunMode(tx, created);
   await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });
@@ -984,7 +985,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   await rememberTask(tx, user, chatId, runId, t.taskText, local && startUrl ? new URL(startUrl).origin : host);
   // CORE2-1 (V-1, V-2): the run's values are its own. Training reads them from this order or asks; another order's
   // value is never typed ("husn song" bug): it belongs to that order's run.
-  await scopeRunValues(tx, { sessionId: session.id, runId, keepRunId: null });
+  await scopeRunValues(tx, { sessionId: session.id, runId, keepRunId: null, chatId }); // CORE2-1b: + the chat's waiting values
   if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
   await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · ${demo ? "demo" : "training"}${t.guide ? " · guide" : ""}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId } }, { chatId });
@@ -1309,7 +1310,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           const r = await inChat((tx, user, c) => answerSite(tx, user, c, siteAnswer));
           return r ? paths(r) : { error: "This question is closed. Give the order again." };
         }
-        const r = await inChat(async (tx, user) => {
+        const r = await inChat(async (tx, user, c) => {
           const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
           const sid = run?.sessionId ?? sessionId ?? (await userSession(tx, user.id)).id;
           const runId = run ? a.runId : undefined;
@@ -1317,7 +1318,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           // (refused ones are not saved); kept only when "save for next time" is ticked, else cleared at the run end.
           const refusedSecrets = await secretsGiven(tx, runId, a.values.map((v) => v.key), a.keep === true);
           const values = a.values.filter((v) => !refusedSecrets.includes(v.key));
-          const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values, fileKeys: a.fileKeys, keep: a.keep === true });
+          const saved = await submitMissingData(tx, user, { sessionId: sid, runId, ...(runId ? {} : { chatId: c }), values, fileKeys: a.fileKeys, keep: a.keep === true });
           for (const k of refusedSecrets) saved.errors.push({ key: k, error: "a password is saved only while its run waits at the login" });
           return { saved, runId, userId: user.id };
         });

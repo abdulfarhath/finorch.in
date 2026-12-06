@@ -104,7 +104,9 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
     }
     const name = fileNameOf(f);
     const id = s.sessionId;
-    const err = await track(f, (onProgress) => uploadToSession(route, id, name, f, onProgress));
+    // CORE2-1b: a file attached in a chat is given for that chat's order (its values wait for the chat's next run).
+    // shortcut: an open run does not get an order-box file (it waits for the next run); a chat with no id yet is "no order" — upgrade: ask the controller for the open run; make the chat first (SHORTCUTS 285, 286)
+    const err = await track(f, (onProgress) => uploadToSession(route, id, name, f, onProgress, chatId ? { chatId } : {}));
     setStatus(err ? `${f.name}: ${err}` : `${f.name} (${name}): ${T.attached}`);
   }
 

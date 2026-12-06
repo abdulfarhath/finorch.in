@@ -231,7 +231,9 @@ export function Chat({
         const sid = s.sessionId;
         clear();
         for (const [key, f] of files) {
-          const err = await track(f, (onProgress) => uploadToSession(uploadRoute, sid, key, f, onProgress));
+          // CORE2-1b: the values read from the file belong to the card's run (or, with no run, to this chat's next run).
+          const scope = a.runId ? { runId: a.runId } : chatId ? { chatId } : {};
+          const err = await track(f, (onProgress) => uploadToSession(uploadRoute, sid, key, f, onProgress, scope));
           if (err) return setStatus(`${f.name}: ${err}`);
         }
       }
