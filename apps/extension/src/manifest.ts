@@ -3,6 +3,9 @@
 /**
  * C3a TallyPrime (D-157): the origins of Tally's own HTTP server on this computer. Optional host permissions in every
  * build: asked only when the user presses "connect" for Tally, never at install (also not in site access `all`).
+ * Note: in `all` (dev, localhost APP_URL) the simulator grant `http://localhost/*` matches every localhost port, so
+ * `localhost:9000` is covered at install there; the worker only ever fetches `127.0.0.1:9000` (TALLY_URL), which no
+ * install grant covers, and `tallyGranted` needs both origins, so the [connect] window still asks.
  */
 export const TALLY_ORIGINS = ["http://localhost:9000/*", "http://127.0.0.1:9000/*"] as const;
 /** `connect-src` sources for the same origins (the CSP of the extension pages and the worker). */

@@ -22,7 +22,9 @@ Rules that hold everywhere:
   (**allow**) and the extension also checks that grant; `all` (default for a localhost `APP_URL`) = granted at
   install, no Allow click, and the allow-list is the only limit.
   **C3a (D-157)**: `http://localhost:9000/*` and `http://127.0.0.1:9000/*` (TallyPrime on the user's computer) are
-  optional host permissions in EVERY build (also `all`), asked only from the app's TallyPrime [connect] (§12).
+  optional host permissions in EVERY build (also `all`), asked only from the app's TallyPrime [connect] (§12). In `all`
+  the simulator grant `http://localhost/*` matches any localhost port (so also :9000); Tally is fetched only on
+  `127.0.0.1:9000`, which no install grant covers.
 
 ## 1. Channels
 

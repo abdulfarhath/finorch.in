@@ -189,13 +189,14 @@ export async function tallyTest(f: TallyFetch, o?: { timeoutMs?: number }): Prom
 }
 
 /** `tally_export`: one read as a CSV file for the app page to upload. The caller checked the frame (zTallyExport). */
-export async function tallyExport(req: TallyExport, f: TallyFetch, today: string, o?: { timeoutMs?: number; maxBytes?: number }): Promise<Got<{ file: TallyFile }>> {
+export async function tallyExport(req: TallyExport, f: TallyFetch, today: string, o?: { timeoutMs?: number; maxBytes?: number; maxCsvBytes?: number }): Promise<Got<{ file: TallyFile }>> {
   const r = await postTally(tallyXml(req.kind, req.from, req.to), f, o);
   if (!r.ok) return r;
   const p = parseTally(req.kind, r.xml);
   if (!p.ok) return p;
   const csv = toCsv(p.table);
-  if (csv.length > TALLY_CSV_MAX) return { ok: false, error: "too_big" };
+  // Bytes, not characters: the upload route caps the UTF-8 bytes at 10 MB (a Devanagari name is 3 bytes a letter).
+  if (new TextEncoder().encode(csv).byteLength > (o?.maxCsvBytes ?? TALLY_CSV_MAX)) return { ok: false, error: "too_big" };
   return {
     ok: true,
     file: { name: tallyFileName(req.kind), file_name: tallyCsvName(req, today), csv, rows: p.table.rows.length, columns: [...p.table.columns] },

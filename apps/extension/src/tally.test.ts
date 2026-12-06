@@ -114,6 +114,17 @@ test("export: a CSV file with its value name; the summary is the name, rows and 
   assert.match(l.file.csv, /'=SUM\(A1\)/);
 });
 
+test("export: the CSV cap counts UTF-8 bytes (the upload route's 10 MB), not characters", async () => {
+  const hindi = `<ENVELOPE><BODY><DATA><COLLECTION><COMPANY NAME="x"><NAME>${"क".repeat(20)}</NAME></COMPANY></COLLECTION></DATA></BODY></ENVELOPE>`;
+  const ok = await tallyExport({ t: "tally_export", kind: "companies" }, mockFetch(hindi), "2026-12-06");
+  assert.ok(ok.ok);
+  const chars = ok.file.csv.length;
+  const bytes = new TextEncoder().encode(ok.file.csv).byteLength;
+  assert.ok(bytes > chars + 30, "3 bytes a letter");
+  const capped = await tallyExport({ t: "tally_export", kind: "companies" }, mockFetch(hindi), "2026-12-06", { maxCsvBytes: chars + 5 });
+  assert.deepEqual(capped, { ok: false, error: "too_big" }, "fits in characters, too big in bytes");
+});
+
 test("manifest: the Tally origins are optional in both builds (never at install) and allowed in connect-src", () => {
   const raw = readFileSync(new URL("../static/manifest.json", import.meta.url), "utf8");
   for (const siteAccess of ["all", "ask"] as const) {
@@ -124,6 +135,9 @@ test("manifest: the Tally origins are optional in both builds (never at install)
     }
     assert.match(m.content_security_policy.extension_pages, /connect-src http:\/\/localhost:3100 ws:\/\/localhost:3100 http:\/\/localhost:9000 http:\/\/127\.0\.0\.1:9000;/);
     assert.ok(!m.host_permissions.includes("<all_urls>"));
+    // Chrome patterns without a port match every port: no install grant may cover the origin the worker fetches.
+    const covers127 = (p: string) => /^(\*|http):\/\/(\*|127\.0\.0\.1)(:(\*|9000))?\//.test(p);
+    assert.deepEqual(m.host_permissions.filter(covers127), [], `${siteAccess}: 127.0.0.1:9000 never granted at install`);
   }
   const all = finalManifest(raw, { appOrigin: "http://localhost:3100", wsOrigin: "ws://localhost:3100", siteAccess: "all" });
   assert.ok(all.host_permissions.includes("https://*/*"), "all: sites at install as before (D-96)");
