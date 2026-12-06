@@ -787,8 +787,8 @@
             "runs:new-chat-and-run-names"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "Phase 1 0831b3f + D-rev20 12bf45b; phase 2 D-core2-5b..e. Green: runs:waiting-vs-needs-repair-shown-apart, runs:second-order-in-chat-replays, runs:known-skill-routed-first, runs:new-chat-and-run-names, runs:use-this-tab-repins (runs-tab.bench.ts). Cross-item only (knownRed kept): runs:paused-run-in-chat-a-does-not-block-chat-b, runs:skill-saved-under-chat-agent, runs:two-wa-tabs-acts-on-pinned-tab: their CORE2-5 checks pass; they fail only invariant I9 (values in recipe_tidy / explore_act / brain_reply requests: CORE2-1 values, CORE2-2 brain context). Open: a replay re-pinned to a fresh tab stops as page changed (loop item)."
         },
         {
           "id": "CORE2-6",
