@@ -15,7 +15,8 @@ export function approveTargetIn(snap: Snapshot, scan: GateScan, target: ApproveT
   const hits = snap.els.filter((e) => e.role === target.role && (target.label !== undefined ? e.label === target.label : e.label === undefined && e.key === target.key));
   if (hits.length !== 1) return { failure: "not_found" };
   const el = hits[0]!;
-  if (el.secret || el.state === "disabled" || scan.controls.get(el.id) !== "SUBMIT") return { failure: "refused" };
+  // D-rev12: a button or a link only (a declaration checkbox is never an approved click).
+  if (el.secret || el.state === "disabled" || (el.role !== "button" && el.role !== "link") || scan.controls.get(el.id) !== "SUBMIT") return { failure: "refused" };
   return { id: el.id };
 }
 

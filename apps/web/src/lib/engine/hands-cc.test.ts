@@ -10,7 +10,8 @@ import { isSecretName, zRecipeStep } from "@orchesh/shared";
 import { zTemplateAction } from "../../components/templates/actions";
 import { text } from "../../components/templates/schemas";
 import { approveCard, clickedWords, declinedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
-import { approveStep, approveTargetOf, gateStep } from "./step-saver";
+import { approveRunOk, secretSaveOk, secretsToForget } from "./hands-rules";
+import { approveStep, approveTargetFor, approveTargetOf, gateStep } from "./step-saver";
 
 const RUN = "0192f3a4-0000-7000-8000-000000000001";
 const GATE = "0192f3a4-0000-7000-8000-000000000002";
@@ -93,7 +94,7 @@ test("J4: the secret leaves training only as the secret_fill frame's extra; no l
   for (const l of lines) {
     assert.doesNotMatch(l, /console\.|appendRunCard|textCard|explore\(|brainEvent|auditAs|lastError|hints|keepRule/, `secret near a sink: ${l.trim()}`);
   }
-  assert.match(t, /sendToRun\(l\.runId, \{ t: "secret_fill", page_sig: pageSig, value_ttl_ms: VALUE_TTL_MS \}, extra\)/);
+  assert.match(t, /sendToRun\(l\.runId, \{ t: "secret_fill", page_sig: pageSig, host, value_ttl_ms: VALUE_TTL_MS \}, extra\)/);
   assert.match(t, /extra\.value = undefined;/);
   // The AI may not name a secret: ASK and TYPE of a secret name are refused before anything is read.
   assert.equal((t.match(/if \(isSecretName\(name\)\) \{ await failTry\(l, SECRET_NOTE\(intent\)\); return "again"; \}/g) ?? []).length, 2);
@@ -128,4 +129,66 @@ test("J6: steering a live run cuts the step in flight; 'aborted' is no failed tr
   const bg = src("apps/extension/src/background.ts");
   assert.match(bg, /if \(msg\.t === "abort_step"\) return void abortStep\(msg\.run_id\);/, "not queued behind the act it cuts");
   assert.match(bg, /if \(failure === "aborted"\) return void send\(\{ t: "result", ok: false, failure \}\);/);
+});
+
+// ── D-rev12: review fixes ──────────────────────────────────────────────────────────────────────────────────────
+
+test("D-rev12 (1): the password is named and asked for by the login page's own host, not the run's first site", () => {
+  const t = src("apps/web/src/lib/engine/training.ts");
+  const calls = t.match(/secretNameFor\([^)]*\)/g) ?? [];
+  assert.ok(calls.length >= 2);
+  for (const c of calls) assert.equal(c, "secretNameFor(host)", c);
+  assert.doesNotMatch(t, /passwordLabel\(site\)/);
+  assert.match(t, /passwordLabel\(host\)/);
+  assert.match(t, /const host = pageHost\(l\.host\)/);
+  assert.match(t, /t: "secret_fill", page_sig: pageSig, host, value_ttl_ms: VALUE_TTL_MS \}, extra\)/);
+});
+
+test("D-rev12 (2): a password is saved only for a live training run that asked for it", () => {
+  const asked = ["session.password_b_example_in"];
+  const live = { mode: "training", status: "waiting_human", asked };
+  assert.equal(secretSaveOk(live, asked[0]!), true);
+  assert.equal(secretSaveOk(undefined, asked[0]!), false, "no run");
+  assert.equal(secretSaveOk({ ...live, mode: "replay" }, asked[0]!), false);
+  for (const status of ["done", "failed", "stopped"]) assert.equal(secretSaveOk({ ...live, status }, asked[0]!), false, status);
+  assert.equal(secretSaveOk(live, "session.password_other_in"), false, "not asked in this run");
+  // The checks run BEFORE the save (an early return after the save kept the password forever).
+  const a = src("apps/web/src/app/(app)/chat/actions.ts");
+  const md = a.slice(a.indexOf('case "missing_data_submit"'), a.indexOf('case "approve_click"'));
+  assert.ok(md.indexOf("secretsGiven(") > 0 && md.indexOf("secretsGiven(") < md.indexOf("submitMissingData("));
+});
+
+test("D-rev12 (2): at the run end every password asked or given in the run is cleared unless the user kept it", () => {
+  assert.deepEqual(secretsToForget({ secretAsked: ["session.password_a", "session.password_b"], dropSecrets: ["session.password_c"], keepSecrets: ["session.password_b"] }).sort(),
+    ["session.password_a", "session.password_c"]);
+  assert.deepEqual(secretsToForget({}), []);
+  assert.deepEqual(secretsToForget(undefined), []);
+  assert.match(src("apps/web/src/lib/task-end.ts"), /const drop = secretsToForget\(r\.ls\.training\)/);
+});
+
+test("D-rev12 (3): an approve label that holds a session value is never kept (only role + key, else no approve)", () => {
+  const isValue = (s: string) => s.includes("29ABCDE1234F1Z5");
+  assert.deepEqual(approveTargetFor({ role: "button", label: "Submit" }, isValue), { role: "button", label: "Submit" });
+  assert.deepEqual(approveTargetFor({ role: "button", label: "File return for 29ABCDE1234F1Z5", key: "btn_file" }, isValue), { role: "button", key: "btn_file" });
+  assert.equal(approveTargetFor({ role: "button", label: "File return for 29ABCDE1234F1Z5" }, isValue), undefined);
+  assert.equal(approveTargetFor({ role: "button", label: "Submit", secret: true }, isValue), undefined);
+  assert.match(src("apps/web/src/lib/engine/training.ts"), /approveTarget\(o\.target, \(s\) => held\.has\(textHash\(s\)\)\)/);
+});
+
+test("D-rev12 (5): Yes is taken only while the run runs or waits for the user (not paused, taken over or parked)", () => {
+  assert.equal(approveRunOk("waiting_human", undefined), true);
+  assert.equal(approveRunOk("running", undefined), true);
+  for (const s of ["paused", "queued", "ready_to_submit", "done", "failed", "stopped"]) assert.equal(approveRunOk(s, undefined), false, s);
+  assert.equal(approveRunOk("waiting_human", "pause"), false);
+  assert.equal(approveRunOk("waiting_human", "take_over"), false);
+  assert.match(src("apps/web/src/lib/engine/approve.ts"), /!approveRunOk\(r\.status, r\.ls\.training\?\.held\)/);
+});
+
+test("D-rev12 (6): only a button or a link becomes an approve gate; a checkbox gets the your-turn card", () => {
+  assert.equal(approveTargetFor({ role: "checkbox", label: "I declare" }, () => false), undefined);
+  assert.deepEqual(approveTargetFor({ role: "link", label: "Send" }, () => false), { role: "link", label: "Send" });
+  const base = gateStep("s05", "SUBMIT", "0123456789abcdef");
+  const box = approveStep(base, { kind: "SUBMIT", target: { role: "checkbox", label: "I declare" } });
+  assert.equal(box.target, undefined);
+  assert.equal(approveTargetOf({ ...base, target: { role: "checkbox", label: ["I declare"] } }), undefined);
 });

@@ -45,10 +45,17 @@ test("J3: approve_click frame names the element by role + label and the page, ne
 });
 
 test("J4: secret_fill carries no value field in its schema (the value is a top-level extra, like `do`)", () => {
-  const f = zServerFrame.safeParse({ t: "secret_fill", run_id: "r", seq: 1, page_sig: "0123456789abcdef", value: "hunter2" });
+  const f = zServerFrame.safeParse({ t: "secret_fill", run_id: "r", seq: 1, page_sig: "0123456789abcdef", host: "b.example.in", value: "hunter2" });
   assert.equal(f.success, true);
   assert.equal("value" in (f.success ? f.data : {}), false, "zod strips the value: it never reaches a logged frame copy");
   assert.equal(zClientFrame.safeParse({ t: "secret_filled", run_id: "r", seq: 3, ok: true }).success, true);
+});
+
+test("D-rev12 (1): secret_fill names the login page's host; no host, a port or a path is refused", () => {
+  const base = { t: "secret_fill", run_id: "r", seq: 1, page_sig: "0123456789abcdef" };
+  assert.equal(zServerFrame.safeParse(base).success, false, "the host is required");
+  assert.equal(zServerFrame.safeParse({ ...base, host: "b.example.in" }).success, true);
+  for (const h of ["b.example.in:8443", "b.example.in/login", "", "B.EXAMPLE.IN"]) assert.equal(zServerFrame.safeParse({ ...base, host: h }).success, false, h);
 });
 
 test("J6: abort_step is a server frame with no payload", () => {

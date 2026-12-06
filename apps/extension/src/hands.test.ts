@@ -3,7 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { scanGates, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { approveTargetIn, secretBoxIn } from "./hands.ts";
-import { mayApprovedClick } from "./page/click-check.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { abortedClick, mayApprovedClick, mayFillSecretHere } from "./page/click-check.ts";
 
 const page = (els: Omit<SnapEl, "id">[], sig = "0123456789abcdef"): Snapshot => ({ page_sig: sig, url_path: "/", els: els.map((e, id) => ({ id, ...e })), text_hashes: [] });
 
@@ -43,4 +45,38 @@ test("J4: the one password box of a login page is found; an OTP box or two passw
   assert.deepEqual(secretBoxIn(otp, scanGates(otp), otp.page_sig), { failure: "not_found" });
   const signup = page([{ role: "textbox", label: "Password", secret: true }, { role: "textbox", label: "Confirm password", secret: true }, { role: "button", label: "Sign up" }]);
   assert.deepEqual(secretBoxIn(signup, scanGates(signup), signup.page_sig), { failure: "not_found" });
+});
+
+// ── D-rev12: review fixes ──────────────────────────────────────────────────────────────────────────────────────
+
+const own = (p: string) => readFileSync(join(import.meta.dirname, p), "utf8");
+
+test("D-rev12 (1): the password is typed only in the top frame of the login page's own host", () => {
+  assert.equal(mayFillSecretHere({ top: true, hostname: "b.example.in" }, "b.example.in"), true);
+  assert.equal(mayFillSecretHere({ top: true, hostname: "a.example.in" }, "b.example.in"), false, "another host");
+  assert.equal(mayFillSecretHere({ top: false, hostname: "b.example.in" }, "b.example.in"), false, "an iframe");
+  assert.equal(mayFillSecretHere({ top: true, hostname: "" }, ""), false);
+  const bg = own("background.ts");
+  const fill = bg.slice(bg.indexOf("async function onSecretFill"), bg.indexOf("setOpenHandler("));
+  assert.match(fill, /part\.frameId === 0/, "the worker sends the fill to the top frame only");
+  assert.match(fill, /host: f\.host/, "the worker passes the host on");
+  const ex = own("page/execute.ts");
+  const sf = ex.slice(ex.indexOf("function secretFill("), ex.indexOf("function onHandsMessage("));
+  assert.match(sf, /mayFillSecretHere\(\{ top: window === window\.top, hostname: location\.hostname \}, req\.host\)/);
+});
+
+test("D-rev12 (4): a stop after the press is no 'aborted' (the AI would click again): ok with the way pressed", () => {
+  assert.deepEqual(abortedClick(undefined), { ok: false, failure: "aborted" });
+  assert.deepEqual(abortedClick("pointer"), { ok: true, way: "pointer" });
+  const ex = own("page/execute.ts");
+  const click = ex.slice(ex.indexOf("async function click(el: Element)"), ex.indexOf("/** A rich-text editor framework"));
+  assert.doesNotMatch(click, /fail\("aborted"\)/, "every stop goes through abortedClick(pressed)");
+  assert.equal((click.match(/if \(inFlight\.aborted\) return abortedClick\(pressed\);/g) ?? []).length, 3);
+});
+
+test("D-rev12 (6): only a button or a link is an approved click (a declaration checkbox stays the user's)", () => {
+  const s = page([{ role: "checkbox", label: "I declare that the details are true" }, { role: "button", label: "Submit" }]);
+  const scan = scanGates(s);
+  const r = approveTargetIn(s, scan, { role: "checkbox", label: "I declare that the details are true" }, s.page_sig);
+  assert.equal("id" in r, false);
 });

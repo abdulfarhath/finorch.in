@@ -17,6 +17,7 @@ import { valueCheck } from "./memory/server";
 import { backToParked } from "./brain/park";
 import { onRunStatus } from "./runs";
 import { forgetSecrets } from "./sessions";
+import { secretsToForget } from "./engine/hands-rules";
 
 /** Statuses that get an outcome line: the end, and a run that waits for the user. */
 const OUTCOME_AT = new Set<string>(["done", "failed", "stopped", "waiting_human", "ready_to_submit"]);
@@ -62,9 +63,9 @@ export async function taskEnded(runId: string, status: RunStatus = "done"): Prom
     }
     if (ended) await backToParked(tx, r.userId, runId); // M12 J7: a side task ended: "Back to <goal>?" [resume]
     if (ended) await markTaskDone(tx, runId, r.ls.site ?? null);
-    // M12 J4 (D-cc1): passwords given "only for this run" are cleared now.
-    const drop = r.ls.training?.dropSecrets;
-    if (ended && drop?.length) {
+    // M12 J4 (D-cc1, D-rev12): every password asked for or given in this run is cleared now, unless the user kept it.
+    const drop = secretsToForget(r.ls.training);
+    if (ended && drop.length) {
       const [s] = await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
       if (s) await forgetSecrets(tx, s.sessionId, drop);
     }

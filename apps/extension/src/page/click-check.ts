@@ -140,3 +140,17 @@ export function mayRetry(c: RetryInfo): boolean {
  * OTP, CAPTCHA, LOGIN and every signing kind never: those stay the user's (R4) even after a Yes.
  */
 export const mayApprovedClick = (kind: string | undefined): boolean => kind === undefined || kind === "SUBMIT";
+
+/**
+ * J4 (D-rev12): the saved password is typed only in the TOP frame of the login page's own host (the host the server
+ * named the secret by). A child iframe or another host (the run started on site A, the login is on B) = no fill.
+ */
+export const mayFillSecretHere = (here: { top: boolean; hostname: string }, host: string): boolean =>
+  here.top && host !== "" && here.hostname.toLowerCase() === host;
+
+/**
+ * J6 (D-rev12): the user's stop during a CLICK. Before any press: `aborted` (nothing was clicked). After a press:
+ * ok with the way pressed, so a snapshot follows and the AI does not click a second time.
+ */
+export const abortedClick = <W extends string>(pressed: W | undefined): { ok: true; way: W } | { ok: false; failure: "aborted" } =>
+  pressed === undefined ? { ok: false, failure: "aborted" } : { ok: true, way: pressed };

@@ -185,6 +185,8 @@ export interface TrainingLoopState {
   secretAsked?: string[];
   /** M12 J4: secrets given "only for this run": cleared from the session when the run ends (task-end.ts). */
   dropSecrets?: string[];
+  /** M12 J4 (D-rev12): secrets the user ticked "save for next time" for in this run: not cleared at the run end. */
+  keepSecrets?: string[];
   /** pause / take_over from the side panel. */
   held?: "pause" | "take_over";
   /** phase "rule": the host that needs a confirmed site rule before OPEN. */

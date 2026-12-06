@@ -124,7 +124,12 @@ export const zServerFrame = z.discriminatedUnion("t", [
    * M12 J4 (D-cc1): fill the login form's ONE password field with the saved secret. The value is the top-level
    * `value` extra (as in `do`), read from the raw frame and dropped after typing; never in this schema, never logged.
    */
-  z.object({ t: z.literal("secret_fill"), run_id: z.string(), seq: zSeq, page_sig: zHash, value_ttl_ms: z.int().min(0).max(30000).optional() }),
+  z.object({
+    t: z.literal("secret_fill"), run_id: z.string(), seq: zSeq, page_sig: zHash,
+    /** D-rev12: the login page's own hostname (no port): the content script types only in a top frame of this host. */
+    host: z.string().min(1).max(253).regex(/^[a-z0-9.-]+$/),
+    value_ttl_ms: z.int().min(0).max(30000).optional(),
+  }),
   /** M12 J6: the user steered or said stop while a step runs: cancel the act in flight now (`result` failure `aborted`). */
   z.object({ t: z.literal("abort_step"), run_id: z.string(), seq: zSeq }),
   /** EXTENSION: side panel counters and the last few steps. Sent after each saved/done step and on reconnect. */

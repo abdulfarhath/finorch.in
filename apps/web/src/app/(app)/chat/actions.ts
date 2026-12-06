@@ -1301,8 +1301,12 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];
           const sid = run?.sessionId ?? sessionId ?? (await userSession(tx, user.id)).id;
           const runId = run ? a.runId : undefined;
-          const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values: a.values, fileKeys: a.fileKeys });
-          if (runId) await secretsGiven(tx, runId, saved.filled, a.keep === true); // M12 J4: only this run unless kept
+          // M12 J4 (D-rev12): a password is checked BEFORE it is saved: only for a live training run that asked for it
+          // (refused ones are not saved); kept only when "save for next time" is ticked, else cleared at the run end.
+          const refusedSecrets = await secretsGiven(tx, runId, a.values.map((v) => v.key), a.keep === true);
+          const values = a.values.filter((v) => !refusedSecrets.includes(v.key));
+          const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values, fileKeys: a.fileKeys });
+          for (const k of refusedSecrets) saved.errors.push({ key: k, error: "a password is saved only while its run waits at the login" });
           return { saved, runId, userId: user.id };
         });
         const n = r.saved.filled.length;

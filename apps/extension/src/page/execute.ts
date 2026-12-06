@@ -8,7 +8,7 @@ import { gateOfControl } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
-import { type ClickWay, type PageMark, SELF_FOCUS, aimTarget, clickWays, mayApprovedClick, mayRetry, pageReacted } from "./click-check.ts";
+import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
 import { stepAbort } from "./abort.ts";
 import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textHas, typeSteps, type PressEvent } from "./user-events.ts";
 
@@ -289,6 +289,7 @@ async function click(el: Element): Promise<ExecReply> {
   const leave = watchLeave();
   try {
     let first: PageMark | undefined;
+    let pressed: ClickWay | undefined; // J6 (D-rev12): the last way that pressed: a stop after it is no `aborted`
     for (const way of ways) {
       let before: PageMark;
       if (way === "pointer" || way === "other_target") {
@@ -296,7 +297,7 @@ async function click(el: Element): Promise<ExecReply> {
         const { hover, press: down } = splitPress(pressEvents(a.x, a.y));
         dispatchPress(target, el, hover);
         await waitOr(leave, HOVER_MS);
-        if (inFlight.aborted) return fail("aborted");
+        if (inFlight.aborted) return abortedClick(pressed);
         if (leave.left()) return { ok: true, way };
         before = markPage(self, root);
         dispatchPress(target, el, down);
@@ -310,15 +311,16 @@ async function click(el: Element): Promise<ExecReply> {
         for (const k of keyEvents(way === "enter_key" ? "Enter" : " ")) row.dispatchEvent(new KeyboardEvent(k.type, k.init));
       }
       first ??= before;
+      pressed = way;
       // Review 6 Dec: the first way gets the long look (EFFECT_MS + LATE_MS), so a slow page that reacts after a
       // network call is not pressed a second time.
       await waitOr(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS);
       if (leave.left() || pageReacted(before, markPage(self, root))) return { ok: true, way };
-      if (inFlight.aborted) return fail("aborted"); // J6: no next way after the user's stop
+      if (inFlight.aborted) return abortedClick(pressed); // J6: no next way after the user's stop; it was pressed
       if (!el.isConnected) return { ok: true, way }; // the clicked element left the page: it did something
     }
     await waitOr(leave, LATE_MS);
-    if (inFlight.aborted) return fail("aborted");
+    if (inFlight.aborted) return abortedClick(pressed);
     if (leave.left() || (first && pageReacted(first, markPage(self, root)))) return { ok: true, way: "late" };
     return fail("no_effect");
   } finally {
@@ -563,6 +565,7 @@ function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
 export const zApprovedClick = z.strictObject({ type: z.literal("approved_click"), target_id: z.int().min(0), epoch: z.int().min(0) });
 export const zSecretFill = z.strictObject({
   type: z.literal("secret"),
+  host: z.string().min(1).max(253),
   target_id: z.int().min(0),
   epoch: z.int().min(0),
   value: z.string().min(1).max(4096),
@@ -600,6 +603,8 @@ function secretFill(req: z.infer<typeof zSecretFill>): ExecReply {
   req.value = "";
   if (Date.now() > req.deadline) return fail("value_expired");
   if (req.epoch !== epoch) return fail("stale_target");
+  // D-rev12: only the top frame of the login page's own host (the secret is named by that host).
+  if (!mayFillSecretHere({ top: window === window.top, hostname: location.hostname }, req.host)) return fail("gate");
   const el = refs[req.target_id];
   if (!(el instanceof HTMLInputElement) || !el.isConnected || el.type !== "password") return fail("no_match");
   if (el.disabled || el.readOnly) return fail("no_match");

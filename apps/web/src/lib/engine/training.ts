@@ -48,7 +48,7 @@ import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
-  manualLabels, nameFrom, stepIdOf,
+  approveTargetFor, manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
@@ -69,6 +69,7 @@ import { brainEventLater } from "../brain/events";
 import { planDoneAfter } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
+import { pageHost, secretSaveOk } from "./hands-rules";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -902,16 +903,20 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   const scan = snap ? scanGates(snap) : undefined;
   // M12 J4 (D-cc1): a login page's one password box is filled by code from the vault before the user signs in.
   const pw = snap && scan && (kind === "LOGIN" || kind === "CAPTCHA") && scan.gates.some((g) => g.kind === "LOGIN") ? passwordBox(snap, scan) : undefined;
+  // D-rev12: the password is named by the login page's own host (never the run's first site): A's never goes to B.
+  const host = pageHost(l.host);
   let review = false;
   let secret: string | null = null; // M12 J4: in memory only until the one secret_fill frame leaves
   await db(l, async (t) => {
+    // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
+    const held = kind === "SUBMIT" && o.target?.label !== undefined ? await sessionValueHashes(t, l.sessionId) : new Set<string>();
     await updateTraining(t, l.runId, (tr, ls) => {
       tr.stuck = undefined;
       tr.manual = undefined;
       const sig = snap?.page_sig ?? tr.gate?.sig ?? "";
       const same = tr.gate?.kind === kind && tr.gate.sig === sig ? tr.gate : undefined;
       // M12 J3: the element a Yes clicks: the one the AI or the detector named, else the one named before review.
-      const target = kind === "SUBMIT" ? (o.target ? approveTarget(o.target) : same?.target) : undefined;
+      const target = kind === "SUBMIT" ? (o.target ? approveTarget(o.target, (s) => held.has(textHash(s))) : same?.target) : undefined;
       tr.gate = {
         kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}),
         ...(same?.filled ? { filled: same.filled } : {}), ...(same?.captcha ? { captcha: true as const } : {}),
@@ -941,8 +946,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       await appendRunCard(t, l.userId, l.sessionId, approveCard(l.runId, gate.id, g.target, site), l.runId);
       return;
     }
-    if (pw && g && !g.filled) {
-      const name = secretNameFor(site);
+    if (pw && host && g && !g.filled) {
+      const name = secretNameFor(host);
       secret = await valueToType(t, l.sessionId, name);
       const captcha = !!scan?.gates.some((x) => x.kind === "CAPTCHA");
       if (secret !== null) {
@@ -958,7 +963,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       });
       if (!asked) {
         await appendRunCard(t, l.userId, l.sessionId, {
-          t: "missing_data", v: 1, data: { runId: l.runId, items: [{ key: name, label: passwordLabel(site), type: "password" }] },
+          t: "missing_data", v: 1, data: { runId: l.runId, items: [{ key: name, label: passwordLabel(host), type: "password" }] },
         });
       }
     }
@@ -970,10 +975,10 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     sendToRun(l.runId, { t: "gate", gate: kind });
     sendToRun(l.runId, { t: "focus_tab" });
   }
-  if (secret !== null && snap) {
+  if (secret !== null && snap && host) {
     const value = secret;
     secret = null;
-    await sendSecret(l, snap.page_sig, value);
+    await sendSecret(l, snap.page_sig, host, value);
   }
 }
 
@@ -994,11 +999,8 @@ function passwordBox(snap: Snapshot, scan: GateScan): SnapEl | undefined {
   return boxes.length === 1 ? boxes[0] : undefined;
 }
 
-/** M12 J3: the element the approve gate clicks on Yes: role + label (static interface text) or the site key. */
-function approveTarget(el: SnapEl): { role: string; label?: string; key?: string } | undefined {
-  if (el.secret || (el.label === undefined && el.key === undefined)) return undefined;
-  return { role: el.role, ...(el.label !== undefined ? { label: el.label.slice(0, 200) } : { key: el.key }) };
-}
+/** M12 J3: the element the approve gate clicks on Yes (D-rev12: button / link only; a label with a value: key only). */
+const approveTarget = approveTargetFor;
 
 /** M12 J3: the SUBMIT control the detector saw (first button / link of the gate that is a SUBMIT control). */
 function submitControl(snap: Snapshot, scan: GateScan): SnapEl | undefined {
@@ -1010,9 +1012,9 @@ function submitControl(snap: Snapshot, scan: GateScan): SnapEl | undefined {
  * M12 J4: the one `secret_fill` frame: the value is its top-level extra (never in the schema, never logged) and is
  * dropped right after. No socket: the gate card says the user signs in as usual.
  */
-async function sendSecret(l: Live, pageSig: string, value: string) {
+async function sendSecret(l: Live, pageSig: string, host: string, value: string) {
   const extra: { value?: string } = { value };
-  const sent = sendToRun(l.runId, { t: "secret_fill", page_sig: pageSig, value_ttl_ms: VALUE_TTL_MS }, extra);
+  const sent = sendToRun(l.runId, { t: "secret_fill", page_sig: pageSig, host, value_ttl_ms: VALUE_TTL_MS }, extra);
   extra.value = undefined;
   if (!sent) await onSecretFilled(l, false);
 }
@@ -1041,31 +1043,40 @@ async function fillOpenLogin(l: Live) {
   const snap = l.snap;
   if (!snap || snap.page_sig !== g.sig) return;
   const scan = scanGates(snap);
-  if (!passwordBox(snap, scan)) return;
-  const site = cur.ls.site ?? cur.tr.domains[0];
-  let secret = await db(l, (t) => valueToType(t, l.sessionId, secretNameFor(site)));
+  const host = pageHost(l.host); // D-rev12: the login page's own host names the password
+  if (!host || !passwordBox(snap, scan)) return;
+  let secret = await db(l, (t) => valueToType(t, l.sessionId, secretNameFor(host)));
   if (secret === null) return;
   const captcha = scan.gates.some((x) => x.kind === "CAPTCHA");
   await db(l, (t) => updateTraining(t, l.runId, (tr) => { if (tr.gate) { tr.gate.filled = "sent"; if (captcha) tr.gate.captcha = true; } }));
   const value = secret;
   secret = null;
-  await sendSecret(l, snap.page_sig, value);
+  await sendSecret(l, snap.page_sig, host, value);
 }
 
 /**
- * M12 J4: secrets the user saved on the missing_data card. `keep` false (the default): only for this run: the names
- * are cleared from the session when the run ends (task-end.ts). Then the open login gate is filled.
+ * M12 J4 (D-rev12): the missing_data card is about to save these values. Secret names are checked BEFORE the save:
+ * only for a live training run that asked for that name (else refused: returned, and not saved). `keep` false (the
+ * default): only for this run. Any secret asked or given in the run is cleared when it ends unless kept (task-end.ts).
  */
-export async function secretsGiven(tx: Tx, runId: string, names: string[], keep: boolean): Promise<void> {
+export async function secretsGiven(tx: Tx, runId: string | undefined, names: string[], keep: boolean): Promise<string[]> {
   const secrets = names.filter(isSecretName);
-  if (!secrets.length) return;
-  const [r] = await tx.select({ mode: runs.mode, status: runs.status }).from(runs).where(eq(runs.id, runId));
-  if (!r || r.mode !== "training" || isTerminal(r.status)) return;
-  await updateTraining(tx, runId, (tr) => {
-    const drop = new Set(tr.dropSecrets ?? []);
-    for (const n of secrets) { if (keep) drop.delete(n); else drop.add(n); }
-    tr.dropSecrets = drop.size ? [...drop].slice(0, 20) : undefined;
-  });
+  if (!secrets.length) return [];
+  const [r] = runId ? await tx.select({ mode: runs.mode, status: runs.status, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)) : [];
+  const run = r ? { mode: r.mode, status: r.status, asked: r.ls.training?.secretAsked } : undefined;
+  const ok = secrets.filter((n) => secretSaveOk(run, n));
+  if (ok.length && runId) {
+    await updateTraining(tx, runId, (tr) => {
+      const drop = new Set(tr.dropSecrets ?? []);
+      const kept = new Set(tr.keepSecrets ?? []);
+      for (const n of ok) {
+        if (keep) { kept.add(n); drop.delete(n); } else { drop.add(n); kept.delete(n); }
+      }
+      tr.dropSecrets = drop.size ? [...drop].slice(0, 20) : undefined;
+      tr.keepSecrets = kept.size ? [...kept].slice(0, 20) : undefined;
+    });
+  }
+  return secrets.filter((n) => !ok.includes(n));
 }
 
 /** M12 J4: after the save committed: fill the open login gate of this run (no-op when it is not waiting there). */

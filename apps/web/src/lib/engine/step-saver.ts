@@ -195,6 +195,24 @@ export const isStepGate = (k: string): k is GateKind => (ENUMS.gateKind as reado
 export const gateStep = (id: string, kind: GateKind, page: string): RecipeStep =>
   ({ id, intent: `you: ${kind.toLowerCase()}`, page, gate: kind, by: "gate" });
 
+/** M12 J3 (D-rev12): only a button or a link is an approved click; anything else (a checkbox) is the user's. */
+const APPROVE_ROLES = new Set(["button", "link"]);
+
+/**
+ * M12 J3 (D-rev12): the control a Yes clicks, from the element the AI or the detector named: role + label, or role +
+ * site key when the label holds a session value (`isValueText`: R2, the label goes into cards, the saved step and the
+ * signed script). Undefined (the your-turn card) for a password box, a role that is not a button or a link, or no
+ * usable name.
+ */
+export function approveTargetFor(
+  el: Pick<SnapEl, "role" | "label" | "key" | "secret">, isValueText: (text: string) => boolean,
+): { role: string; label?: string; key?: string } | undefined {
+  if (el.secret || !APPROVE_ROLES.has(el.role)) return undefined;
+  const label = el.label?.slice(0, 200);
+  if (label !== undefined && label.trim() && !isValueText(el.label!) && !isValueText(label)) return { role: el.role, label };
+  return el.key !== undefined ? { role: el.role, key: el.key } : undefined;
+}
+
 /**
  * M12 J3 (D-cc2): a SUBMIT gate step that was an approve gate keeps the control it asked about (role + label, or
  * `#<key>`), so a replay asks "Click <label> on <site>?" again; a replay never clicks it without a Yes.
@@ -202,14 +220,14 @@ export const gateStep = (id: string, kind: GateKind, page: string): RecipeStep =
 export function approveStep(step: RecipeStep, g: { kind: string; target?: { role: string; label?: string; key?: string } }): RecipeStep {
   const t = g.target;
   const label = t?.label ?? (t?.key ? `#${t.key}` : undefined);
-  if (g.kind !== "SUBMIT" || !t || !label) return step;
+  if (g.kind !== "SUBMIT" || !t || !label || !APPROVE_ROLES.has(t.role)) return step;
   return { ...step, intent: `approve: click ${label}`.slice(0, 80), target: { role: t.role, label: [label.slice(0, 200)] } };
 }
 
 /** M12 J3: the control a saved approve step asks about (replay), or undefined for any other step. */
 export function approveTargetOf(step: RecipeStep | undefined): { role: string; label?: string; key?: string } | undefined {
   const l = step?.gate === "SUBMIT" ? step.target?.label[0] : undefined;
-  if (!step?.target || !l) return undefined;
+  if (!step?.target || !l || !APPROVE_ROLES.has(step.target.role)) return undefined;
   return l.startsWith("#") ? { role: step.target.role, key: l.slice(1) } : { role: step.target.role, label: l };
 }
 

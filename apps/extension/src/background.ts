@@ -1340,8 +1340,10 @@ async function onSecretFill(f: Extract<ServerFrame, { t: "secret_fill" }>, box: 
   const m = look ? secretBoxIn(look.snap.snapshot, look.scan, f.page_sig) : null;
   const part = look && m && "id" in m ? partOf(look.snap, m.id) : undefined;
   let ok = false;
-  if (look && m && "id" in m && part) {
-    const req = { type: "secret", target_id: m.id - part.start, epoch: part.epoch, value: box.value, deadline };
+  // D-rev12: the top frame only (part.frameId === 0): never a login form in a child iframe. The content script also
+  // checks that its own location.hostname is the host the server named the secret by.
+  if (look && m && "id" in m && part && part.frameId === 0) {
+    const req = { type: "secret", host: f.host, target_id: m.id - part.start, epoch: part.epoch, value: box.value, deadline };
     box.value = undefined;
     try {
       const r = zExecReply.safeParse(await chrome.tabs.sendMessage(look.tabId, req, { frameId: part.frameId }));
