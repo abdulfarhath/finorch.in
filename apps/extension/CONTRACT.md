@@ -115,6 +115,9 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `gate_closed` | — | The gate was closed in the app (chat or run page "continue"): the panel drops its gate; the run goes on. **D-rev11**: also the ack of an `auto` continue (the extension then drops its gate and sends a fresh snapshot) |
 | **EXT** `stuck` | `intent` (1–120 chars, plain words), `step_id?`, `tries?` | 3 failed tries or explorer `STUCK`: the user does one step (§7) |
 | **EXT** `progress` | `saved` (int), `total?`, `tokens?`, `steps: [{ intent, state, method?, turns? }]` (≤ 12, newest last) | After every saved / done step and after each reconnect. `state`: `working` \| `saved` \| `done` \| `failed` \| `next_gate` \| `you`; `method`: `replay` \| `cache` \| `rule` \| `ai` \| `repair` \| `human`. Shown in the side panel only; intents must not hold values |
+| **EXT M12** `approve_click` | `page_sig` (16 hex), `target: { role, label? , key? }` (label or key) | J3 (D-cc2): the user said **Yes** to "Click <label> on <site>?" in the app (server action, signed in, RLS). Only while the extension's own SUBMIT gate is open: a fresh LOCAL look (never sent) must show the same `page_sig` and exactly ONE element with that role + label (or key) that is a SUBMIT control; the content script clicks it once (pointer way only, no retry, never a PAYMENT / OTP / LOGIN / signing label, never a password box). Answer `approved`; on ok the extension then sends `continue` and a fresh snapshot, as after its own button |
+| **EXT M12** `secret_fill` | `page_sig`, `value_ttl_ms?`; extra `value` (top level, as in `do`; never in the schema) | J4 (D-cc1): while a LOGIN / CAPTCHA gate is open, type the saved password into the page's ONE password box (`<input type=password>`, a secret LOGIN control of a fresh local look on the same `page_sig`; two boxes = none). The value is taken out of the raw frame at once, used once, never stored, logged or echoed. Answer `secret_filled` |
+| **EXT M12** `abort_step` | — | J6 (D-cc6): the user steered or said stop while a step runs. Not queued behind the act: the act in flight stops at its next wait (click effect look, retry way, `do WAIT`) and its `result` is `{ok:false, failure:"aborted"}` with **no snapshot**. No act in flight: ignored |
 
 ### 4.2 Extension → server
 
@@ -125,6 +128,8 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `gate` | `gate` | The extension's gate detector fired, or an act hit a gate control, or the user's manual step hit one; also re-sent after every reconnect while a gate is open |
 | `continue` | **EXT M10** `auto?: true` | User pressed **i did it, continue**; with `auto: true`: the extension saw a LOGIN / OTP / CAPTCHA gate finished and went on by itself (§6). Never `auto` on SUBMIT / PAYMENT; the server ignores an `auto` continue on any other gate kind |
 | `manual_step` | `step` (§7) | User pressed **i did it, continue** after doing the stuck step |
+| **EXT M12** `approved` | `ok`, `failure?` (`no_gate` \| `no_page` \| `page_changed` \| `not_found` \| `refused` \| an executor code) | J3: the answer to `approve_click`. ok = clicked (`continue` follows). Not ok = nothing was clicked: the server asks again (training: closes the gate unclicked and looks again; replay: posts the question again) |
+| **EXT M12** `secret_filled` | `ok` | J4: the answer to `secret_fill` (ok = the password box was filled). The server then posts "I filled your login. Type the captcha and press Login, then [I signed in]" (ok) or the usual your-turn card |
 | **EXT** `control` | `action`: `pause` \| `resume` \| `take_over` \| `skip` \| `stop` | Side panel buttons (§8) |
 
 `continue`, `manual_step` and `control` are never lost: when the socket is down they wait in `storage.session`
@@ -206,6 +211,7 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 | `human_step` | The user is doing the stuck step: no act runs, no snapshot |
 | `paused` | The user pressed pause: no act runs, no snapshot |
 | `taken_over` | The user took over: no act runs, no snapshot |
+| `aborted` | **M12 J6** `abort_step` cut the act (the user steered or said stop). Not a failed try; no snapshot: the server asks for a fresh look and the explorer's next call has the guidance |
 | `away` | **X13** The run tab is on a host outside the allow-list (sign-in, payment, any outside page). Nothing ran, no snapshot; `host` = that host (absent when the browser hides it). The run tab is kept (never another allowed tab instead). OPEN still runs. The server shows "your turn" and polls with `do WAIT` until a snapshot comes back from an allowed host |
 
 ## 6. Gate flow (FX7.1, TRAINING_LOOP §4)
@@ -240,6 +246,21 @@ kind only, no key, target or value), AND a `secret` or `submit` that came while 
 page (a failed try that re-renders the form drops it). A click on a "Login with OTP" tab or an SPA re-render does not
 fire. It fires once per watch. After continue, the gate's own page again (also as a fill-first login page after a
 failed sign-in) keeps the gate open and saves no step.
+
+**Approve gate (M12 J3, D-cc2; replaces D-108's "the user presses Send").** SUBMIT (Submit, Send, File) is the one gate
+kind that may be approved: PAYMENT, OTP, CAPTCHA, DSC, EVC, AADHAAR, GSK and LOGIN stay the user's. In a **training**
+run the extension does not open a SUBMIT gate from its detector: the server opens it (detector on the server, or the
+AI's act on a SUBMIT control, which the executor still refuses) and the chat asks "Click <label> on <site>?" [Yes]
+[No, do this instead]. Yes = `approve_click` (above). No = the user's words steer the run; the gate closes with
+`gate_closed`, no step is saved, and that page's SUBMIT gate is not opened again until the AI asks to click it. The
+user may still press the control in the site and use the gate's button or a done word (D-152). A saved approve step
+(a SUBMIT gate step with `target`) replays as the same question; a replay never clicks it without a Yes.
+
+**Login fill (M12 J4, D-cc1).** At a LOGIN gate (or a CAPTCHA gate on a login page) the AI first types the user name
+from a value name (fill-first, as before); when the gate opens the server reads the site's saved secret
+(`session.password_<host>`, never named to the AI) and sends `secret_fill`; the user types the captcha and presses
+Login. No saved password: the chat asks once with a masked input and "save for next time" (default: only this run);
+the user may also sign in without it. A secret is only ever decrypted into `secret_fill`.
 
 ## 7. Human step (FX5.5, TRAINING_LOOP §5)
 
