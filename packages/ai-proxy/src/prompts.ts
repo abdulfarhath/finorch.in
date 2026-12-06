@@ -4,7 +4,7 @@
  * stable text (system, cached) first, then the variable sections, cut at `<!-- cache breakpoint -->`.
  */
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type { TextBlockParam, Tool } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
 import { readLive } from "./live-file.ts";
@@ -92,6 +92,18 @@ export interface CodeTool {
 /** Front matter `schema:` names a file in the repo (else code must supply the tool). */
 const isSchemaFile = (s: string) => /^[\w./-]+\.json$/.test(s);
 
+/**
+ * D-rev15: the absolute path of a front matter schema file, only inside `<root>/prompts/schemas/`. A `..` segment,
+ * an absolute path or anything that resolves outside that folder throws (a prompt file cannot read other files).
+ */
+export const schemaPath = (root: string, schema: string): string => {
+  if (schema.split(/[\\/]/).includes("..")) throw new Error(`schema path ${schema}: ".." is not allowed`);
+  const base = resolve(root, "prompts", "schemas") + sep;
+  const full = resolve(root, schema);
+  if (!full.startsWith(base)) throw new Error(`schema path ${schema}: must be under prompts/schemas/`);
+  return full;
+};
+
 type PromptText = Omit<Prompt, "tool" | "id"> & { fileId: string; schema: string };
 
 /** One prompt file: front matter + text split for caching. The name checks are in loadPrompt. */
@@ -123,11 +135,13 @@ const parseToolFile = (text: string): Tool => toTool(JSON.parse(text) as JsonSch
  * the file tool otherwise. The prompt file and its schema file are read through readLive (D-154, D-live1): in dev an
  * edit of either is used on the next call (no server restart); production reads each once.
  */
-export const loadPrompt = (name: PromptName, codeTool?: CodeTool): Prompt => {
-  const dir = repoRoot();
+export const loadPrompt = (name: PromptName, codeTool?: CodeTool): Prompt => loadPromptFrom(repoRoot(), name, codeTool);
+
+/** loadPrompt with the repo root given (tests use a temp folder with prompts/system and prompts/schemas). */
+export const loadPromptFrom = (dir: string, name: PromptName, codeTool?: CodeTool): Prompt => {
   let p: PromptText;
   try {
-    p = readLive(join(dir, "prompts", "system", `${name}.md`), parsePromptFile);
+    p = readLive(join(dir, "prompts", "system", `${name}.md`), "prompt", parsePromptFile);
   } catch (e) {
     throw new Error(`prompt ${name}: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
   }
@@ -135,7 +149,7 @@ export const loadPrompt = (name: PromptName, codeTool?: CodeTool): Prompt => {
   const { fileId: _f, schema, ...text } = p;
   const base = { id: name, ...text };
   if (codeTool) return { ...base, tool: { ...codeTool, input_schema: { ...codeTool.input_schema, type: "object" } } };
-  if (isSchemaFile(schema)) return { ...base, tool: readLive(join(dir, schema), parseToolFile) };
+  if (isSchemaFile(schema)) return { ...base, tool: readLive(schemaPath(dir, schema), "tool", parseToolFile) };
   throw new Error(`prompt ${name}: front matter names no schema file; the caller must pass the tool schema`);
 };
 

@@ -3,30 +3,29 @@
  * CORE2-6 live state (D-live1): which FINORCH build runs, small and muted, plus ONE line when the server now runs a
  * newer build than this page loaded with ("A newer FINORCH is running. [reload]"). Self-contained: mounted with one
  * line (<BuildBadge />), so the shell redesign can move it. Polls GET /api/build every 60 s and when the window gets
- * focus. The page's build = the first answer it gets after load. Dev: the title says when the server must restart.
+ * focus. The page's build = the id it was SERVED with (<meta name="finorch-build">, (app)/layout.tsx; D-rev15), so a
+ * restart during the first poll is still seen. Dev: the title says when the server must restart.
  */
-import { useEffect, useRef, useState } from "react";
-import { BUILD_TERMS as W, type BuildInfo, zBuildInfo } from "@orchesh/shared";
-import { buildView } from "@/lib/build-view";
+import { useEffect, useState } from "react";
+import { BUILD_TERMS as W, zBuildInfo } from "@orchesh/shared";
+import { type BuildView, servedBuildId, watchBuild } from "@/lib/build-view";
 import "./build-badge.css";
 
 const POLL_MS = 60_000;
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export function BuildBadge() {
-  const seen = useRef<string | null>(null);
-  const [now, setNow] = useState<BuildInfo | null>(null);
+  const [v, setView] = useState<BuildView | null>(null);
 
   useEffect(() => {
     let alive = true;
+    const watch = watchBuild(servedBuildId(document));
     const check = async () => {
       const res = await fetch("/api/build", { cache: "no-store" }).catch(() => null);
       const body: unknown = res?.ok ? await res.json().catch(() => null) : null;
       const parsed = zBuildInfo.safeParse(body);
-      // Server down or a bad answer: keep the last known state (not stale, no flicker).
-      if (!alive || !parsed.success) return;
-      seen.current ??= parsed.data.id;
-      setNow(parsed.data);
+      // Server down or a bad answer: keep the last known state (no flicker).
+      if (alive) setView(watch.poll(parsed.success ? parsed.data : null, time));
     };
     const onFocus = () => void check();
     const onVisible = () => { if (document.visibilityState === "visible") void check(); };
@@ -42,7 +41,6 @@ export function BuildBadge() {
     };
   }, []);
 
-  const v = buildView(seen.current, now, time);
   if (!v) return null;
   return (
     <>

@@ -15,8 +15,11 @@ interface Entry {
   value: unknown;
 }
 
-/** Cache key = path + parser, so two parsers of one file never share a value. */
-const cache = new Map<string, WeakMap<(raw: string) => unknown, Entry>>();
+/**
+ * Cache key = `key` + NUL + path (D-rev15): an explicit string, so a new parser lambda on each call still hits the
+ * cache. Callers use one key per kind of parse ("prompt", "tool"); two kinds of parse of one file need two keys.
+ */
+const cache = new Map<string, Entry>();
 
 const stampOf = (path: string) => {
   const s = statSync(path);
@@ -24,18 +27,17 @@ const stampOf = (path: string) => {
 };
 
 /**
- * Reads `path` as UTF-8 and returns `parse(text)`, cached. `watch` (default: dev) re-reads on an mtime or size
- * change. A parse error throws and caches nothing.
+ * Reads `path` as UTF-8 and returns `parse(text)`, cached under `key` + path. `watch` (default: dev) re-reads on an
+ * mtime or size change. A parse error throws and caches nothing.
  */
-export function readLive<T>(path: string, parse: (raw: string) => T, opts: { watch?: boolean } = {}): T {
+export function readLive<T>(path: string, key: string, parse: (raw: string) => T, opts: { watch?: boolean } = {}): T {
   const watch = opts.watch ?? DEV;
-  let byParser = cache.get(path);
-  if (!byParser) cache.set(path, (byParser = new WeakMap()));
-  const hit = byParser.get(parse);
+  const k = `${key}\0${path}`;
+  const hit = cache.get(k);
   if (hit && !watch) return hit.value as T;
   const stamp = stampOf(path);
   if (hit && hit.stamp === stamp) return hit.value as T;
   const value = parse(readFileSync(path, "utf8"));
-  byParser.set(parse, { stamp, value });
+  cache.set(k, { stamp, value });
   return value;
 }
