@@ -650,7 +650,7 @@ test("D-core2-2d (step 4): check_wait asks checkWait first; not_yet = one reply,
 test("CORE2-2f: [done] and typed done call waitPost before the lock; fail keeps the wait open, pass / unknown close as today", async () => {
   for (const state of ["pass", "fail", "unknown"] as const) {
     for (const mk of ["button", "words"] as const) {
-      const w = world(ROWS["wait:login"]!, mk === "words" ? () => ({ intent: "confirm_done" }) : ownerBrain);
+      const w = world(ROWS["wait:review"]!, mk === "words" ? () => ({ intent: "confirm_done" }) : ownerBrain);
       const seen: string[] = [];
       w.deps.waitPost = async (id) => (seen.push(id), { state, reason: "x" });
       const h = await handleUserEvent("chat-1", mk === "button" ? press({ intent: "confirm_done" }) : say("its done"), w.deps);
@@ -658,10 +658,10 @@ test("CORE2-2f: [done] and typed done call waitPost before the lock; fail keeps 
       if (state === "fail") {
         assert.deepEqual(w.calls, [], "fail: nothing closes (no checkPost, no humanDone)");
         assert.equal(h.ok, false);
-        assert.equal(h.reply, CONTROL_TERMS.waitNotDone("LOGIN", "login"));
+        assert.equal(h.reply, CONTROL_TERMS.waitNotDone(null, "review"));
         assert.equal(w.claimed.size, 0, "the event is not claimed: press again after the step");
       } else {
-        assert.deepEqual(w.calls, [["checkPost", "run-1", "wait"]], `${state}: today's close path`);
+        assert.deepEqual(w.calls, [mk === "button" ? ["checkPost", "run-1", "wait", { pressed: true }] : ["checkPost", "run-1", "wait"]], `${state}: today's close path`);
         assert.equal(h.ok, true);
       }
     }
@@ -671,6 +671,12 @@ test("CORE2-2f: [done] and typed done call waitPost before the lock; fail keeps 
   const h = await handleUserEvent("chat-1", press({ intent: "confirm_done" }), s.deps);
   assert.match(h.reply, /I do not see it sent yet/);
   assert.deepEqual(s.calls, []);
+  const login = world(ROWS["wait:login"]!, ownerBrain);
+  let looked = 0;
+  login.deps.waitPost = async () => (looked++, { state: "fail" });
+  await handleUserEvent("chat-1", press({ intent: "confirm_done" }), login.deps);
+  assert.equal(looked, 0, "a login / code wait is held in the extension: no look before it closes (the engine checks after)");
+  assert.deepEqual(login.calls, [["checkPost", "run-1", "wait"]]);
   const other = world(ROWS.running!, ownerBrain);
   let asked = 0;
   other.deps.waitPost = async () => (asked++, { state: "fail" });

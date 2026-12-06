@@ -434,6 +434,14 @@ function oldCard(ev: UserEvent, intent: Intent, s: ControllerState): boolean {
   return ev.via === "button" && stateKey(s) === "wait:approve";
 }
 
+/**
+ * CORE2-2f: the waits where a fresh look at the page is possible before the wait closes: a Send / Submit (the run's
+ * extension has no gate held there, or the learning run's field review). At a login / code / payment wait the extension
+ * refuses every look until Continue (R1), and a refused look disturbs the engine; the engine checks the page after the
+ * gate closes (training afterGate / gateChecked, replay gatePost).
+ */
+const LOOKABLE_WAITS: ReadonlySet<string> = new Set(["approve", "review"]);
+
 /** The run, gate and row the words were picked for. */
 const sameView = (a: ControllerState, b: ControllerState) => stateKey(a) === stateKey(b) && a.runId === b.runId && a.gateId === b.gateId && a.mode === b.mode;
 
@@ -457,7 +465,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   // CORE2-2f: [done], the panel's continue and a typed done all decide to check_wait: look at the page first, here,
   // outside the transaction. A throw in the look is "unknown" (today's path).
   let waitFailed = false;
-  if (view.runId && decide(view, intent).kind === "check_wait" && deps.waitPost) {
+  if (view.runId && decide(view, intent).kind === "check_wait" && deps.waitPost && LOOKABLE_WAITS.has(view.wait ?? "")) {
     try { waitFailed = (await deps.waitPost(view.runId)).state === "fail"; } catch { waitFailed = false; }
   }
 
