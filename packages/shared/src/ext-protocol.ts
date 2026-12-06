@@ -1,4 +1,4 @@
-// zod validator of the v3 extension <-> server WebSocket frames: archive/fix-kit-v3/prompts/schemas/ext-messages.schema.json
+// zod validator of the v3 extension <-> server WebSocket frames: pre-cleanup-2026-12-06:archive/fix-kit-v3/prompts/schemas/ext-messages.schema.json
 // plus the extension's documented additions to it (marked EXTENSION; X1–X12 in apps/extension/CONTRACT.md §11).
 // The repo's prompts/schemas/ext-messages.schema.json documents the same shapes; this file is the runtime validator
 // for both sides (the extension and the server gateway). The kit schema has no

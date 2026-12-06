@@ -1,7 +1,7 @@
 # UI.md — how to build the screens
 
-Updated 1 Dec 2026 for DECISIONS F-21 (names, avatars, smaller app). Sources: `archive/history/avatar-refactor/PLAN.md`,
-`archive/history/SIMPLIFY_BRIEF.md`, `specs/SPEC-2-ui.md`.
+Updated 1 Dec 2026 for DECISIONS F-21 (names, avatars, smaller app). Sources: `pre-cleanup-2026-12-06:archive/history/avatar-refactor/PLAN.md`,
+`pre-cleanup-2026-12-06:archive/history/SIMPLIFY_BRIEF.md`, `specs/SPEC-2-ui.md`.
 
 ## 1. Source of the look
 
@@ -10,7 +10,7 @@ Updated 1 Dec 2026 for DECISIONS F-21 (names, avatars, smaller app). Sources: `a
 | Stylesheet | `apps/web/src/app/hallmark.css`, `apps/extension/static/hallmark.css` | Every colour is a token with a light and a dark value. No hard-coded colours in components |
 | Theme | `data-theme="light"` / `"dark"`, or no attribute = system (`prefers-color-scheme`) | Choice on Settings, kept in `localStorage`; an inline script in the root layout sets it before paint |
 | Avatars | `docs/design/avatars/mascot.py` → `apps/web/public/avatars/`, `apps/extension/static/avatars/` | `<Avatar role palette glyph acronym working>` (`apps/web/src/components/Avatar.tsx`) |
-| Layout reference | `archive/history/avatar-refactor/vcfo-export/Agents.dc.html` (agents page), `Dispatch.dc.html` (dispatch) | The old `archive/design-old/screens/*` are superseded (see `docs/design/DESIGN.md`) |
+| Layout reference | `pre-cleanup-2026-12-06:archive/history/avatar-refactor/vcfo-export/Agents.dc.html` (agents page), `Dispatch.dc.html` (dispatch) | The old `pre-cleanup-2026-12-06:archive/design-old/screens/*` are superseded (see `docs/design/DESIGN.md`) |
 | Words | `packages/shared/src/terms.ts` | No hard-coded UI words in components; banned words in §5 |
 
 ## 2. Layout

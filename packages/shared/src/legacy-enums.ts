@@ -1,6 +1,6 @@
 /**
  * Enums the v2.1 build still uses but the v3 `enums.ts` dropped (fix kit FX0.2).
- * Each one goes away with the item that deletes its last use (archive/history/AUDIT.md X3). Do not add new uses.
+ * Each one goes away with the item that deletes its last use (pre-cleanup-2026-12-06:archive/history/AUDIT.md X3). Do not add new uses.
  */
 import { z } from "zod";
 import { ENUMS } from "./enums.ts";

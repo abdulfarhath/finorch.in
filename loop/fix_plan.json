@@ -125,7 +125,7 @@
       "id": "M1",
       "name": "WhatsApp message flow",
       "reviewed": false,
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae. Goal then: An order like 'message chinnu saying hi on whatsapp' runs end to end in learning mode without wrong values, dead ends or wrong clicks.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae. Goal then: An order like 'message chinnu saying hi on whatsapp' runs end to end in learning mode without wrong values, dead ends or wrong clicks.",
       "items": [
         {
           "id": "L1",
@@ -165,7 +165,7 @@
       "id": "M1b",
       "name": "Review fixes",
       "reviewed": false,
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
       "items": [
         {
           "id": "R1",
@@ -221,7 +221,7 @@
     {
       "id": "M4",
       "name": "Small neat chat like a messaging app (Part C)",
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
       "items": [
         {
           "id": "W1",
@@ -264,7 +264,7 @@
     {
       "id": "M2",
       "name": "Diagram and live line in the right panel (Part A)",
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
       "items": [
         {
           "id": "U1",
@@ -283,7 +283,7 @@
     {
       "id": "M3",
       "name": "Conversational agent core (Part B + D1)",
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
       "items": [
         {
           "id": "C1",
@@ -314,7 +314,7 @@
     {
       "id": "M5",
       "name": "Memory (Part D)",
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
       "items": [
         {
           "id": "C2",
@@ -369,7 +369,7 @@
     {
       "id": "M6",
       "name": "One chat = one agent; new chat button (Part E)",
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
       "items": [
         {
           "id": "E1",
@@ -407,7 +407,7 @@
       "id": "M7",
       "name": "Run page redesign: one card like the chat (D-run1)",
       "reviewed": false,
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
       "items": [
         {
           "id": "G1",
@@ -442,7 +442,7 @@
     {
       "id": "M8",
       "name": "Hand-off works (Part F)",
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
       "items": [
         {
           "id": "F3",
@@ -473,7 +473,7 @@
     {
       "id": "M9",
       "name": "Live test 6 Dec 04:26 fixes + side nav with names",
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae. H7 was still open in loop-live.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae. H7 was still open in loop-live.",
       "items": [
         {
           "id": "H1",
@@ -520,7 +520,7 @@
     {
       "id": "M10",
       "name": "A brain that talks (Claude Code feel), owner 6 Dec 04:46",
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae.",
       "items": [
         {
           "id": "I1",
@@ -569,7 +569,7 @@
     {
       "id": "M12-J",
       "name": "Claude Code agent parity (owner 6 Dec, Part J)",
-      "note": "From loop-live/fix_plan.json (now archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae. Spec: specs/SPEC-4-agent-parity.md. Not the loop's M12 (snapshot reach). All done except J1 (owner).",
+      "note": "From loop-live/fix_plan.json (now pre-cleanup-2026-12-06:archive/loop-live/) (folded 6 Dec 2026, D-restructure1). Built in lanes and merged to main by 7ad94ae. Spec: specs/SPEC-4-agent-parity.md. Not the loop's M12 (snapshot reach). All done except J1 (owner).",
       "items": [
         {
           "id": "J1",

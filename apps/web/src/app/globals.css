@@ -5,7 +5,7 @@
 /* Light theme variant: <html data-theme="light"> only (not "system"); no page uses it yet. */
 @custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
 
-/* Design tokens: archive/history/plan-v2.1/09-ui.md §8. The neutrals and status colours come from the Hallmark tokens (hallmark.css),
+/* Design tokens: pre-cleanup-2026-12-06:archive/history/plan-v2.1/09-ui.md §8. The neutrals and status colours come from the Hallmark tokens (hallmark.css),
    which hold the dark, light and system values (SPEC-2 §3.3). */
 :root {
   --bg: var(--color-paper);

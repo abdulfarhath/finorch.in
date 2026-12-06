@@ -2,7 +2,8 @@
 
 Main tree: `orchesh-build-kit`, branch `loop/finorch-m11`, at 7ad94ae (M12 review fixes, D-rev12). App on :3100.
 Nothing is pushed or deployed. The plan is one list: `loop/fix_plan.json` (`MODE=status ./loop/loop.sh`).
-Older state (fix kit, round 3 tests, plan v2.1): `archive/`.
+Older state (fix kit, round 3 tests, plan v2.1): git tag `pre-cleanup-2026-12-06` (`archive/`), copy in
+`~/Documents/_archive/orchesh-repo-archive-2026-12-06/`.
 
 ## What works
 
