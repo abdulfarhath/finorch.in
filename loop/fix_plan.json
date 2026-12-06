@@ -719,8 +719,8 @@
             "values:model-never-sees-values"
           ],
           "owner_chat": "fix-run-send-and-agents",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/core2-1: run_values + profile_values (0021_run_values.sql, journal idx 19 until 0019/0020 land: renumber to 21 at merge, D-core2-13), scopeRunValues at every start (chat learning/demo/replay incl. [run] card, skill page [run], side task; retry copies (V-4); POST /api/runs body values; Recorder import), resolution run > recipe default > profile > ask, built-ins run_id/today, forgetOrderValues gone, no run writes the profile (D-core2-10..14). Green: values:retry-uses-own-values, values:profile-pan-kept, new values:resolution-run-default-profile-ask. CORE2-1 part removed from every values:* flag; still red for OTHER items: same-chat x2 + side-task (CORE2-5: old tab / resume), new-chat x2 (CORE2-3: I9 recipe_tidy leak), run-button + api-runs (CORE2-3: replay skips search / clicks row by position; run_values hold the new order's values). Open: run_again copy (shortcut 277), profile settings screen (276)."
         },
         {
           "id": "CORE2-2",

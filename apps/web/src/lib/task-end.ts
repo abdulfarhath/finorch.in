@@ -66,9 +66,10 @@ async function taskEnded(runId: string, status: RunStatus = "done"): Promise<voi
     if (ended) await markTaskDone(tx, runId, r.ls.site ?? null);
     // M12 J4 (D-cc1, D-rev12): every password asked for or given in this run is cleared now. CORE2-1: a kept one was
     // saved to the profile too ("save for next time"), so the run's copy goes as well.
-    const drop = [...new Set([...secretsToForget(r.ls.training), ...(r.ls.training?.keepSecrets ?? [])])];
-    if (ended && drop.length) {
-      await forgetSecrets(tx, { id: r.userId }, runId, drop); // CORE2-1: the run's own value (a kept one is in the profile)
+    const drop = secretsToForget(r.ls.training);
+    const runCopies = [...new Set([...drop, ...(r.ls.training?.keepSecrets ?? [])])];
+    if (ended && runCopies.length) {
+      await forgetSecrets(tx, { id: r.userId }, runId, runCopies); // CORE2-1: the run's own value (a kept one is in the profile)
     }
   });
 }

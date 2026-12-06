@@ -7,7 +7,7 @@
  */
 import { eq, loadVerifiedSkill, runSteps, runs, skills, subagents, type Tx } from "@orchesh/db";
 import { zStepMethod, type RunStatus } from "@orchesh/shared";
-import { sessionValueMeta, type SessionValueSource } from "./session-values";
+import { runFieldMeta, type SessionValueSource } from "./session-values";
 
 /** pass/fail = saved validity; missing = required and no value (fails); empty = optional, no value. */
 type CheckState = "pass" | "fail" | "missing" | "empty";
@@ -63,7 +63,7 @@ async function filledBinds(tx: Tx, skillId: string) {
 export async function loadReview(tx: Tx, runId: string): Promise<Review> {
   const run = await runFacts(tx, runId);
   const { binds, fieldmap } = await filledBinds(tx, run.skillId);
-  const values = await sessionValueMeta(tx, run.sessionId);
+  const values = await runFieldMeta(tx, runId); // CORE2-1: the run's own values, then the profile's (V-3)
   const steps = new Map(
     (await tx.select({ stepId: runSteps.stepId, ok: runSteps.ok, method: runSteps.method })
       .from(runSteps).where(eq(runSteps.runId, runId)))

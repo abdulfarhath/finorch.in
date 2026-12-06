@@ -13,6 +13,7 @@ import { auditAs } from "../audit";
 import { applyRunMode, modeForHosts } from "../gov";
 import { controlRun, runStatusChanged } from "../runs";
 import { runValueNames, sessionFileNames } from "../sessions";
+import { scopeRunValues } from "../start-values";
 import { hasSocket, sendToRun } from "../ws/gateway";
 import { appendRunCard } from "./replay-cards";
 import { kickTraining, openHost } from "./training";
@@ -130,7 +131,8 @@ export async function saveGateInput(tx: Tx, user: EngineUser, input: { runId: st
 /**
  * `run_retry` ("try again" on an error card): a PAUSED run (token cap, site rule, grant, draft failure) is resumed
  * in place; a finished run gets a new run in the same session. Training: same order, start page and guide, fresh state (the steps of
- * the old run are not reused). Replay: the soldier's latest signed version.
+ * the old run are not reused). Replay: the soldier's latest signed version. CORE2-1 (V-4): the new run copies the
+ * retried run's values (source `copied`), never a newer order's.
  */
 // shortcut: `fromStep` is ignored (a retry starts from the beginning of the task) — upgrade: replay resumes at fromStep via confirmed_step_id
 export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string; fromStep?: number }): Promise<{ runId: string }> {
@@ -151,12 +153,14 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
         ...(host ? { site: host } : {}),
       },
     });
+    await scopeRunValues(tx, { sessionId: r.sessionId, runId: run.id, keepRunId: r.id }); // CORE2-1 V-4: the retried run's own values
     if (r.mode === "training") await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
     return { runId: run.id };
   }
   if (!r.skillId) throw new TrainingRefusedError(SKILL_MSG_TERMS.noRetry);
   const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId));
   const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, mode: "prepare", subagentId: sk!.subagentId });
+  await scopeRunValues(tx, { sessionId: r.sessionId, runId: run.id, keepRunId: r.id }); // CORE2-1 V-4: the retried run's own values
   await applyRunMode(tx, { id: run.id, skillId: run.skillId });
   await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
   return { runId: run.id };

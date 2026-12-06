@@ -24,7 +24,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ sessionI
       const [s] = await tx.select({ status: teachSessions.status, sessionId: teachSessions.sessionId }).from(teachSessions)
         .where(and(eq(teachSessions.id, id.data), eq(teachSessions.userId, userId)));
       if (!s || s.status !== "recording") return null;
-      const out = await teachBinds(tx, s.sessionId);
+      const out = await teachBinds(tx, userId, s.sessionId);
       await auditAs(tx, { userId, actor: "extension" }, "teach.binds", id.data, `${out.binds.length} binds`);
       return out;
     });

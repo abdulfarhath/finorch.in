@@ -7,9 +7,9 @@ import { randomBytes } from "node:crypto";
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
   type TeachDraft, type TeachPlacement, type TeachStatus, type Tx,
-  agents, and, eq, inArray, loadVerifiedSkill, sessionBindHashes, sessionNames, skills, subagents, teachSessions, withUser,
+  agents, and, eq, inArray, loadVerifiedSkill, profileBindHashes, profileValueRows, sessionNameOf, sessionNames, skills, subagents, teachSessions, withUser,
 } from "@orchesh/db";
-import { type Binds, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
+import { type Binds, isSecretName, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
 import { appDb } from "./db";
@@ -20,14 +20,22 @@ class TeachError extends Error {}
 export const traceBlobKey = (userId: string, sessionId: string) => `u/${userId}/teach/${sessionId}/trace.json`;
 
 /**
- * `{ salt, binds }` for the teach session's work session: the session's salt and one hash per session value,
- * taken when each value was written (nothing decrypts here, FX1.3). A demo teach session (no work session) gets a
- * fresh salt and no binds.
+ * `{ salt, binds }` for a teach session: the user's value salt and one hash per PROFILE value (CORE2-1: a recording
+ * has no run, so the values it can match are the user's profile values; old session values are history), taken when
+ * each value was written (nothing decrypts here, FX1.3). A demo teach session (no work session) gets a fresh salt and
+ * no binds.
  */
-export async function teachBinds(tx: Tx, workSessionId: string | null): Promise<{ salt: string; binds: Binds }> {
-  const got = await sessionBindHashes(tx, workSessionId);
-  if (!got) return { salt: randomBytes(16).toString("hex"), binds: [] };
+export async function teachBinds(tx: Tx, userId: string, workSessionId: string | null): Promise<{ salt: string; binds: Binds }> {
+  if (!workSessionId) return { salt: randomBytes(16).toString("hex"), binds: [] };
+  const got = await profileBindHashes(tx, userId);
   return { salt: got.salt, binds: zBinds.parse(got.binds.slice(0, 1000)) };
+}
+
+/** CORE2-1: the value names a recording may bind (the user's profile values as `session.` names) and the session's files. */
+async function teachNames(tx: Tx, userId: string, workSessionId: string | null): Promise<{ values: string[]; files: string[] }> {
+  const { files } = await sessionNames(tx, workSessionId);
+  const values = (await profileValueRows(tx, userId)).map((r) => sessionNameOf(r.name)).filter((n) => !isSecretName(n)).sort(); // J4
+  return { values, files };
 }
 
 // ── Draft ──────────────────────────────────────────────────────────────────
@@ -80,7 +88,7 @@ export async function writeDraft(userId: string, sessionId: string): Promise<Tea
       let recipe: Recipe;
       try {
         ({ output: recipe } = await call(
-          { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(await sessionNames(tx, s.sessionId)), trace: traceVar(trace) }, schema: zRecipe },
+          { purpose: zAiPurpose.enum.tidy, prompt: "recipe-writer", vars: { fieldmap: fieldmapVar(await teachNames(tx, userId, s.sessionId)), trace: traceVar(trace) }, schema: zRecipe },
           { tx, userId },
         ));
       } catch (e) {

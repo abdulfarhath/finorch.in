@@ -174,6 +174,31 @@ export async function saveExtractedValues(tx: Tx, user: User, s: { sessionId: st
   return saved;
 }
 
+// ── Profile values (V-5: only the user writes them) ───────────────────────────
+
+/**
+ * CORE2-1 (SPEC-5 §5.1 V-5): the user's own write of profile values (`session.pan` or `profile.pan` -> `profile.pan`):
+ * settings, a profile card, "save for next time". Each value is checked by its name's validator first. No run ever
+ * calls this with its values. A password is refused here (J4: only the login card's "save for next time" keeps one).
+ * Returns the names saved and plain reasons for the rest; never a value.
+ */
+export async function saveProfileValues(
+  tx: Tx, user: User, values: Readonly<Record<string, { value: string; label?: string }>>,
+): Promise<MissingDataResult> {
+  const filled: string[] = [];
+  const errors: MissingDataResult["errors"] = [];
+  for (const [key, v] of Object.entries(values).slice(0, 60)) {
+    const name = sessionNameOf(key);
+    if (!isSessionValueName(name) || isBuiltInValue(name) || isSecretName(name)) { errors.push({ key, error: "Unknown value name." }); continue; }
+    const c = checkValue(name, v.value);
+    if ("error" in c) { errors.push({ key, error: c.error }); continue; }
+    await putProfileValue(tx, { userId: user.id, name, value: c.value, source: "you", ...(v.label ? { label: v.label } : {}) });
+    filled.push(name);
+  }
+  if (filled.length) await auditAs(tx, who(user), "profile.value.save", user.id, filled.join(" ").slice(0, 500));
+  return { filled, errors };
+}
+
 // ── Values the AI asks for (missing_data) ───────────────────────────────────
 
 /**

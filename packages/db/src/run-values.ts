@@ -285,6 +285,16 @@ export async function runBindHashes(tx: Tx, runId: string | null): Promise<{ sal
   return { salt, binds: [...own.map((r) => ({ bind: r.bind, hash: r.hash! })), ...prof].filter((b) => !isSecretName(b.bind)) };
 }
 
+/**
+ * `{salt, binds}` of the user's PROFILE values (as `session.` names) for a recording with no run (Teach): the user's
+ * value salt and one hash per profile value. Hashes only; no password hash leaves (M12 J4).
+ */
+export async function profileBindHashes(tx: Tx, userId: string): Promise<{ salt: string; binds: { bind: string; hash: string }[] }> {
+  const salt = (await profileSession(tx, userId)).bindSalt;
+  const rows = await tx.select({ name: profileValues.name, hash: profileValues.bindHash }).from(profileValues).where(eq(profileValues.userId, userId));
+  return { salt, binds: rows.map((p) => ({ bind: sessionNameOf(p.name), hash: p.hash })).filter((b) => !isSecretName(b.bind)) };
+}
+
 /** Bind-hash test "is this text a value the run can use?" (case and spaces do not count). Hashes only. */
 export async function runValueCheck(tx: Tx, runId: string): Promise<(words: string) => boolean> {
   const got = await runBindHashes(tx, runId).catch(() => null);
