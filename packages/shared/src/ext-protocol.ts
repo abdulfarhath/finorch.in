@@ -255,3 +255,75 @@ export type OutFrame = DistributiveOmit<ClientFrame, "run_id" | "seq">;
 
 /** Gates a training run saves as a gate step (v3: no BLOCKED / MISSING_DATA / PORTAL_DOWN). */
 export const zStepGate = z.enum(ENUMS.gateKind);
+
+// ── C3a TallyPrime (D-157): app page -> extension, read only ───────────────────────────────────────────────
+// The extension reads TallyPrime on the user's own computer (http://127.0.0.1:9000, optional host permission asked
+// when the user presses "connect"). Only three read requests exist (whitelist in apps/extension/src/tally.ts); no
+// frame can carry a request body, so nothing can be written into Tally. R2/R3: the data goes into a CSV file of the
+// work session; the AI and the chat learn only the file name, the row count and the column names.
+
+export const TALLY_KINDS = ["companies", "ledgers", "daybook"] as const;
+export const zTallyKind = z.enum(TALLY_KINDS);
+export type TallyKind = z.infer<typeof zTallyKind>;
+
+const zDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), "a real date");
+/** Longest day book range in one export (one year and a day: a leap year). */
+export const TALLY_MAX_DAYS = 366;
+
+/** `{t:"tally_test"}`: ask for the permission when it is missing (a small FINORCH window), then test the link. */
+export const zTallyTest = z.strictObject({ t: z.literal("tally_test") });
+
+/** `{t:"tally_export", kind, from?, to?}`: one read; `daybook` needs `from` and `to` (dates, at most 366 days). */
+export const zTallyExport = z
+  .strictObject({ t: z.literal("tally_export"), kind: zTallyKind, from: zDay.optional(), to: zDay.optional() })
+  .superRefine((m, ctx) => {
+    const bad = (message: string) => ctx.addIssue({ code: "custom", path: ["from"], message });
+    if (m.kind !== "daybook") {
+      if (m.from !== undefined || m.to !== undefined) bad("dates are for the day book only");
+      return;
+    }
+    if (m.from === undefined || m.to === undefined) return bad("the day book needs from and to");
+    const days = (Date.parse(m.to) - Date.parse(m.from)) / 86_400_000;
+    if (days < 0) bad("from is after to");
+    else if (days >= TALLY_MAX_DAYS) bad(`at most ${TALLY_MAX_DAYS} days`);
+  });
+export type TallyExport = z.infer<typeof zTallyExport>;
+
+/**
+ * Why a Tally request did not work (words: TALLY_TERMS in connectors.ts). `no_permission` = the user did not allow
+ * it; `not_reachable` = nothing answers on port 9000 (Tally closed, or its HTTP server is off: the two look the same);
+ * `no_company` = Tally answers but no company is open.
+ */
+export const zTallyError = z.enum(["no_permission", "not_reachable", "timeout", "too_big", "no_company", "bad_reply", "tally_error"]);
+export type TallyError = z.infer<typeof zTallyError>;
+
+export const zTallyTestReply = z.union([
+  z.strictObject({ ok: z.literal(true), companies: z.int().min(1).max(1000) }),
+  z.strictObject({ ok: z.literal(false), error: zTallyError }),
+]);
+export type TallyTestReply = z.infer<typeof zTallyTestReply>;
+
+/** Largest CSV the extension hands to the app page (the session file cap is 10 MB). */
+export const TALLY_CSV_MAX = 10 * 1024 * 1024;
+const zColumn = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
+/**
+ * One export as a CSV file. `csv` holds real values: it goes only to the user's own app page, which uploads it to
+ * the work session's files (POST /api/sessions/:id/files). Only `name`, `rows` and `columns` may reach the AI.
+ */
+export const zTallyFile = z.strictObject({
+  name: z.string().regex(/^file\.tally_[a-z]+$/),
+  file_name: z.string().regex(/^tally-[a-z]+(-\d{4}-\d{2}-\d{2}){0,2}\.csv$/),
+  csv: z.string().max(TALLY_CSV_MAX),
+  rows: z.int().min(0),
+  columns: z.array(zColumn).min(1).max(20),
+});
+export type TallyFile = z.infer<typeof zTallyFile>;
+
+export const zTallyExportReply = z.union([
+  z.strictObject({ ok: z.literal(true), file: zTallyFile }),
+  z.strictObject({ ok: z.literal(false), error: zTallyError }),
+]);
+export type TallyExportReply = z.infer<typeof zTallyExportReply>;
+
+/** The value name of an export's file (the only name the AI sees): `file.tally_ledgers`. */
+export const tallyFileName = (kind: TallyKind) => `file.tally_${kind}`;

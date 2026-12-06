@@ -1,5 +1,5 @@
 // Builds the unpacked extension into dist/ (A-10). APP_URL comes from the env or the repo .env.
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -7,6 +7,10 @@ import { URL } from "node:url";
 
 const root = import.meta.dirname;
 const out = join(root, "dist");
+// src/manifest.ts (no imports) is shared with its test: node 22 does not load .ts, so esbuild strips the types here.
+const { finalManifest } = await import(
+  `data:text/javascript,${encodeURIComponent((await transform(readFileSync(join(root, "src/manifest.ts"), "utf8"), { loader: "ts", format: "esm" })).code)}`
+);
 
 try {
   process.loadEnvFile(join(root, "../../.env"));
@@ -28,7 +32,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
 
 await build({
-  entryPoints: ["background", "content", "hook", "sidepanel"].map((name) => join(root, "src", `${name}.ts`)),
+  entryPoints: ["background", "content", "hook", "sidepanel", "tally-page", "grant"].map((name) => join(root, "src", `${name}.ts`)),
   outdir: out,
   bundle: true,
   minify: true,
@@ -40,18 +44,11 @@ await build({
   logLevel: "warning",
 });
 
-const manifest = readFileSync(join(root, "static/manifest.json"), "utf8")
-  .replaceAll("__APP_WS_ORIGIN__", wsOrigin)
-  .replaceAll("__APP_ORIGIN__", app.origin);
-const m = JSON.parse(manifest);
-if (siteAccess === "all") {
-  // Never `<all_urls>` (docs/11 T8): https sites and the localhost simulator only, granted at install.
-  m.host_permissions = [...new Set([...m.host_permissions, ...m.optional_host_permissions])];
-  delete m.optional_host_permissions;
-}
+// Manifest (D-96 site access; C3a D-157: the Tally origins stay optional in every build): src/manifest.ts.
+const m = finalManifest(readFileSync(join(root, "static/manifest.json"), "utf8"), { appOrigin: app.origin, wsOrigin, siteAccess });
 writeFileSync(join(out, "manifest.json"), JSON.stringify(m, null, 2));
 process.stdout.write(`extension built for ${app.origin}, site access: ${siteAccess}\n`);
 // Hallmark look (F-07): stylesheets and soldier avatars copied from the kit design (now pre-cleanup-2026-12-06:archive/fix-kit-v3/design/css and docs/design/avatars) into static/ (extension pages
 // cannot load from the app origin; the CSP stays 'self' only).
-for (const file of ["sidepanel.html", "sidepanel.css", "hallmark.css", "screens.css", "avatars", "brand"])
+for (const file of ["sidepanel.html", "tally.html", "grant.html", "sidepanel.css", "hallmark.css", "screens.css", "avatars", "brand"])
   cpSync(join(root, "static", file), join(out, file), { recursive: true });

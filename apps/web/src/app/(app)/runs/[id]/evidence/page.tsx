@@ -3,18 +3,20 @@ import { notFound } from "next/navigation";
 import { Camera, CameraOff, FileText, Receipt } from "lucide-react";
 import { z } from "zod";
 import { eq, runs, skills, subagents } from "@orchesh/db";
-import { RUN_TERMS } from "@orchesh/shared";
+import { DOWNLOADS_TERMS, RUN_TERMS } from "@orchesh/shared";
 import { KIND_LABEL, MISSING_REASON_TEXT, listEvidence, listMissingEvidence } from "@/lib/evidence";
+import { evidenceRowView } from "@/lib/evidence-download";
 import { withRequestUser } from "@/lib/session";
 
 const T = RUN_TERMS.evidencePage;
+const D = DOWNLOADS_TERMS.evidence;
 
 export const metadata: Metadata = { title: RUN_TERMS.evidencePage.title };
 
 const fmtTime = (d: Date) => d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 const KIND_ICON = { screenshot: Camera, receipt: Receipt } as const;
 
-/** A run's evidence: masked screenshots and receipts (docs/03 §5). Each view opens the image from the BlobStore. */
+/** A run's evidence: masked screenshots and receipts (docs/03 §5), and (D-158) files the site downloaded. Each view opens the file from the BlobStore. */
 export default async function RunEvidencePage({ params }: { params: Promise<{ id: string }> }) {
   const id = z.uuid().safeParse((await params).id);
   if (!id.success) notFound();
@@ -70,7 +72,7 @@ export default async function RunEvidencePage({ params }: { params: Promise<{ id
                         <td>
                           <span className={`tpl-state readout ${tone}`}>
                             <CameraOff aria-hidden size={16} />
-                            {m.kind === "receipt" ? T.noReceipt : T.noScreenshot}
+                            {m.kind === "receipt" ? T.noReceipt : m.kind === "download" ? D.noFile : T.noScreenshot}
                           </span>
                         </td>
                         <td className="readout">{m.stepId ?? "—"}</td>
@@ -80,13 +82,14 @@ export default async function RunEvidencePage({ params }: { params: Promise<{ id
                     );
                   }
                   const Icon = KIND_ICON[e.kind as keyof typeof KIND_ICON] ?? FileText;
-                  const label = KIND_LABEL[e.kind] ?? e.kind;
+                  // D-158: a kept download shows its file name and opens through the files route.
+                  const { label, name, href } = evidenceRowView(e, KIND_LABEL);
                   return (
                     <tr key={e.id}>
                       <td>
                         <span className="tpl-state">
                           <Icon aria-hidden size={16} className="muted" />
-                          {label}
+                          {name ?? label}
                         </span>
                       </td>
                       <td className="readout">{e.stepId ?? "—"}</td>
@@ -94,13 +97,13 @@ export default async function RunEvidencePage({ params }: { params: Promise<{ id
                       <td className="readout" title={e.sha256}>{e.sha256.slice(0, 12)}…</td>
                       <td className="act">
                         <a
-                          href={`/api/evidence/${e.id}`}
+                          href={href}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="btn btn--secondary btn--sm"
-                          aria-label={T.viewLabel(label.toLowerCase(), fmtTime(e.createdAt))}
+                          aria-label={name ? D.openLabel(name, fmtTime(e.createdAt)) : T.viewLabel(label.toLowerCase(), fmtTime(e.createdAt))}
                         >
-                          {T.view}
+                          {name ? D.open : T.view}
                         </a>
                       </td>
                     </tr>

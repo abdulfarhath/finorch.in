@@ -1,7 +1,7 @@
 /**
  * GET /api/sessions/:id/files/:fileId — view one session file (Session.html "view"). Signed-in owner only (RLS, and
  * the blob key must sit under the user's prefix); each view is audited with the file name only. Shown inline, never
- * cached. Only the three sniffed types (pdf, png, jpg) are ever served, with nosniff, so no HTML or SVG runs here.
+ * cached. Only the sniffed types (pdf, png, jpg, csv) are ever served, with nosniff, so no HTML or SVG runs here.
  */
 import { and, eq, sessionFiles } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";

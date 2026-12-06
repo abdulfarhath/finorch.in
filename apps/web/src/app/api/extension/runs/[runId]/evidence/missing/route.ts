@@ -1,15 +1,16 @@
 /**
  * POST /api/extension/runs/:runId/evidence/missing — the extension says one evidence moment has no screenshot
- * (CONTRACT.md "Evidence"). JSON { kind, reason, step_id? }. 204. Recorded as a `run.evidence.missing` audit row.
+ * (CONTRACT.md "Evidence"), or (D-158, kind `download`) that a file the site downloaded was not kept. JSON { kind, reason, step_id? }. 204. Recorded as a `run.evidence.missing` audit row.
  * 401 bad device, 403 wrong origin, 404 no such run for this device's user, 410 run finished, 400 bad body.
  */
 import { z } from "zod";
-import { and, eq, isTerminal, runs, withUser } from "@orchesh/db";
-import { zEvidenceKind, zRunStatus } from "@orchesh/shared";
+import { and, eq, isTerminal, runs, updateTraining, withUser } from "@orchesh/db";
+import { zDownloadSkip, zEvidenceKind, zRunStatus } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
 import { appDb } from "@/lib/db";
 import { jsonNoStore, requireDevice } from "@/lib/device";
 import { MISSING_ACTION, zMissingReason, zStepId } from "@/lib/evidence";
+import { addFileNote, skipNote } from "@/lib/evidence-download";
 
 const zRunId = z.uuid();
 // Mirrors zEvidenceMissing in apps/extension/src/messages.ts.
@@ -31,13 +32,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
 
   const userId = device.userId;
   const result = await withUser(appDb(), userId, async (tx) => {
-    const [run] = await tx.select({ status: runs.status, endedAt: runs.endedAt }).from(runs)
+    const [run] = await tx.select({ status: runs.status, endedAt: runs.endedAt, mode: runs.mode }).from(runs)
       .where(and(eq(runs.id, id.data), eq(runs.userId, userId))).limit(1);
     if (!run) return 404 as const;
     const late = run.status === zRunStatus.enum.done && !!run.endedAt && Date.now() - run.endedAt.getTime() < DONE_GRACE_MS;
     if (isTerminal(run.status) && !late) return 410 as const;
     const { kind, reason, step_id } = body.data;
     await auditAs(tx, { userId, actor: "extension" }, MISSING_ACTION, id.data, [kind, reason, step_id].filter(Boolean).join(" "));
+    // D-158: a downloaded file that was not kept: the explorer of a training run gets one line (no name, no content).
+    const skip = zDownloadSkip.safeParse(reason);
+    if (kind === "download" && skip.success && run.mode === "training" && !isTerminal(run.status))
+      await updateTraining(tx, id.data, (tr) => { tr.files = addFileNote(tr.files, skipNote(skip.data, step_id)); });
     return 204 as const;
   });
   if (result === 404) return jsonNoStore({ error: "not_found" }, 404);

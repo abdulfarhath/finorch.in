@@ -1,5 +1,8 @@
 /** @jsxRuntime automatic */
-import { CONNECTOR_GROUPS, CONNECTOR_TERMS as T, canNotify, type Connector } from "@orchesh/shared";
+import { CONNECTOR_GROUPS, CONNECTOR_TERMS as T, TALLY_TERMS as TT, canConnect, canNotify, type Connector } from "@orchesh/shared";
+
+/** C3a (D-157): the [connect] state of a card on this computer (TallyPrime): idle, pressed, connected, or not. */
+export type LocalLink = { at: "idle" | "working" | "ok" | "error"; line?: string };
 
 /** Connectors whose name, line, group or state words hold every word of the search (case and spaces ignored). */
 export function matchConnectors(list: readonly Connector[], q: string): Connector[] {
@@ -19,9 +22,10 @@ export type LinkState = { connected?: { label: string | null; status: string }; 
 
 /**
  * D-156: the cards, one grid per group. One button per card at most ("notify me", only where the connector does not
- * work yet); the state is a word in a chip, not only a colour. No server imports: the page test renders it.
+ * work yet; C3a: "connect" on an app on this computer; C1: "connect" / "disconnect" on an OAuth app); the state is a
+ * word in a chip, not only a colour. No server imports: the page test renders it.
  */
-export function ConnectorsGrid({ shown, on, pending, onToggle, links = {}, onDisconnect }: {
+export function ConnectorsGrid({ shown, on, pending, onToggle, links = {}, onDisconnect, local = {}, onConnectLocal }: {
   shown: readonly Connector[];
   on: ReadonlySet<string>;
   pending: boolean;
@@ -29,6 +33,9 @@ export function ConnectorsGrid({ shown, on, pending, onToggle, links = {}, onDis
   /** C1: link state per connector id (connected / ready). */
   links?: Readonly<Record<string, LinkState>>;
   onDisconnect?: (x: Connector) => void;
+  /** C3a: [connect] state per app on this computer (canConnect); no button without onConnectLocal. */
+  local?: Readonly<Record<string, LocalLink>>;
+  onConnectLocal?: (x: Connector) => void;
 }) {
   if (shown.length === 0) return <p className="note">{T.noMatch}</p>;
   return (
@@ -44,7 +51,9 @@ export function ConnectorsGrid({ shown, on, pending, onToggle, links = {}, onDis
                 const asked = on.has(x.id);
                 const link = links[x.id];
                 const linked = link?.connected;
-                const state = linked ? "connected" : x.state;
+                const near = canConnect(x) ? (local[x.id] ?? { at: "idle" }) : null;
+                const live = near?.at === "ok";
+                const state = linked || live ? "connected" : x.state;
                 return (
                   <li key={x.id} className="conn-card well" data-state={state}>
                     <span className="conn-mark" aria-hidden="true">{markOf(x.name)}</span>
@@ -55,7 +64,8 @@ export function ConnectorsGrid({ shown, on, pending, onToggle, links = {}, onDis
                           ? linked.status === "connected" ? (linked.label ? T.connectedAs(linked.label) : T.connectedNoLabel) : T.expired
                           : x.how}
                       </span>
-                      <span className={`conn-chip is-${state}`}>{T.state[state]}</span>
+                      <span className={`conn-chip is-${state}`}>{live && !linked ? TT.connected : T.state[state]}</span>
+                      {near && !linked && <span role="status" className={near.at === "error" ? "small conn-err" : "small muted"}>{near.at === "working" ? TT.wait : near.line ?? ""}</span>}
                     </span>
                     {linked ? (
                       <button
@@ -69,6 +79,19 @@ export function ConnectorsGrid({ shown, on, pending, onToggle, links = {}, onDis
                       </button>
                     ) : link?.ready ? (
                       <a className="btn btn--primary btn--sm conn-btn" href={`/api/connect/${x.id}/start`} aria-label={T.connectLabel(x.name)}>{T.connect}</a>
+                    ) : near ? (
+                      onConnectLocal && (
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--sm conn-btn"
+                          aria-label={live ? TT.testAgainLabel : TT.connectLabel}
+                          aria-busy={near.at === "working" || undefined}
+                          disabled={near.at === "working"}
+                          onClick={() => onConnectLocal(x)}
+                        >
+                          {near.at === "working" ? TT.working : live ? TT.testAgain : TT.connect}
+                        </button>
+                      )
                     ) : canNotify(x) && (
                       <button
                         type="button"

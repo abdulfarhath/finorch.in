@@ -4,7 +4,8 @@
  *
  * The bytes go to the BlobStore (local folder in dev, S3 with SSE-KMS in prod) under `u/<user>/s/<session>/<id>`.
  * A text PDF is read on the server for known values (regex + validators, no AI); they are saved encrypted with
- * source `upload`. The file content never goes to the AI. Same name again replaces the file.
+ * source `upload`. The file content never goes to the AI. Same name again replaces the file. A CSV (C3a TallyPrime
+ * export, D-157) is stored only: never read for values.
  */
 import { revalidatePath } from "next/cache";
 import { SessionError, putSessionFile, sessionFileKey, uuidv7 } from "@orchesh/db";
@@ -61,7 +62,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     // After the commit, so the old blob is never gone while its row still exists.
     if (out.replacedKey) await store.delete(out.replacedKey).catch(() => {});
     revalidatePath("/");
-    const extract = mime !== "application/pdf" ? "image" : !text ? "no_text" : out.values.length ? "found" : "none";
+    const extract = mime === "text/csv" ? "none" : mime !== "application/pdf" ? "image" : !text ? "no_text" : out.values.length ? "found" : "none";
     return Response.json({ ok: true, name, extract, values: out.values } satisfies UploadResult, { headers: noStore });
   } catch (e) {
     if (e instanceof SessionError) return fail(e.code === "not_found" ? "Session not found." : e.message, e.code === "not_found" ? 404 : 400);

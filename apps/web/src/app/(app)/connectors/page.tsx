@@ -3,6 +3,7 @@ import { listConnections, listConnectorInterest } from "@orchesh/db";
 import { CONNECTOR_TERMS as T, CONNECTORS } from "@orchesh/shared";
 import { providerById, providerReady } from "@/lib/connections";
 import { appName } from "@/lib/connections/server";
+import { extensionId } from "@/lib/extension-id";
 import { withRequestUser } from "@/lib/session";
 import type { LinkState } from "./ConnectorsGrid";
 import { ConnectorsView } from "./ConnectorsView";
@@ -27,7 +28,7 @@ export default async function ConnectorsPage({ searchParams }: { searchParams: P
     <>
       <div className="section-head"><h1>{T.title}</h1></div>
       <p className="note">{T.lead}</p>
-      <ConnectorsView interested={interested} links={links} notice={notice} />
+      <ConnectorsView interested={interested} links={links} notice={notice} extensionId={extensionId()} />
     </>
   );
 }

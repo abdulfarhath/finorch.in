@@ -10,6 +10,8 @@ import { SitesSection } from "./rules/SitesSection";
 import { zCheckSiteForm } from "./rules/schema";
 import { AccountSection } from "./security/AccountSection";
 import { ThemeChoice } from "./ThemeChoice";
+import { DownloadsToggle } from "./DownloadsToggle";
+import { extensionId } from "@/lib/extension-id";
 
 export const metadata: Metadata = { title: T.pageTitle };
 
@@ -42,6 +44,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <div className="section-head"><h2 id="browser-h">{T.sections.browser}</h2></div>
         <div className="well card">
           <p className="note">{T.extensionHelp}</p>
+          <DownloadsToggle extensionId={extensionId()} />
         </div>
       </section>
       <ThemeChoice />

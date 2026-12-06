@@ -15,3 +15,4 @@ export * from "./composer-keys.ts";
 export * from "./live-line.ts";
 export * from "./connectors.ts";
 export * from "./connections.ts";
+export * from "./downloads.ts";
