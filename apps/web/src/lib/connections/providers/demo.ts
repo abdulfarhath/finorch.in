@@ -51,9 +51,9 @@ if (on) {
     input: z.strictObject({ note: z.string().regex(/^session\.[a-z][a-z0-9_]{0,59}$/), to: z.string().regex(/^session\.[a-z][a-z0-9_]{0,59}$/).optional() }),
     recipient: (input) => input.to,
     async run(ctx, input) {
-      const value = await ctx.valueOf?.(input.note);
+      const value = await ctx.getValue?.(input.note);
       if (!value) return { stored: [], summary: "There is no value to send." };
-      const to = input.to ? await ctx.valueOf?.(input.to) : null;
+      const to = input.to ? await ctx.getValue?.(input.to) : null;
       const r = await ctx.authFetch(`${base}/api/notes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: value, ...(to ? { to } : {}) }) });
       if (!r.ok) throw new Error(`demo api ${r.status}`);
       return { stored: [], summary: "Sent 1 note." };

@@ -7,6 +7,7 @@ import { AiError, call } from "@orchesh/ai-proxy";
 import { asc, chatTaskStateOf, eq, messages, putBrainSummary, sql, withUser, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import { appDb } from "../db";
+import { later } from "../later";
 import { valueCheck } from "../memory/server";
 import { brainOn } from "./brain";
 import { cardLine, type BrainTurn } from "./context";
@@ -60,9 +61,7 @@ const busy = (g.orcheshSummaryBusy ??= new Set());
 export function brainSummaryLater(userId: string, chatId: string): void {
   if (!brainOn() || busy.has(chatId)) return;
   busy.add(chatId);
-  setTimeout(() => {
-    void summarizeChat(realSteps(userId, chatId))
-      .catch((e: unknown) => console.error(`brain: summary for chat ${chatId} failed: ${e instanceof Error ? e.name : typeof e}`))
-      .finally(() => busy.delete(chatId));
-  }, 500);
+  later("chat summary", () => summarizeChat(realSteps(userId, chatId))
+    .catch((e: unknown) => console.error(`brain: summary for chat ${chatId} failed: ${e instanceof Error ? e.name : typeof e}`))
+    .finally(() => busy.delete(chatId)), 500);
 }

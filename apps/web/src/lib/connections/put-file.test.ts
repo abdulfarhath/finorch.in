@@ -34,7 +34,6 @@ function setup(files: { name: string; fileName: string; mime: string; bytes: Uin
     store: conn, userId: "u1", sessionId: "s1", chatId: "c1",
     available: async () => [found],
     putValue: async (name) => name,
-    valueOf: async () => null, // (an object literal without it gets Object.prototype.valueOf: TS refuses that)
     createCall: async () => "call-1",
   };
   if (!o.noFiles) deps.putFile = async (name, fileName, mime, bytes) => { store.set(name, { name, fileName, mime, bytes }); };

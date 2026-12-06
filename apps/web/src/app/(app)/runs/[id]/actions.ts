@@ -5,6 +5,7 @@
  * (controlRun, closeGate); field review confirm reuses approveReview for a soldier's run; pause, resume, take over,
  * retry and the training confirm go through the adapter lib/run-controls.ts.
  */
+import { SKILL_MSG_TERMS } from "@orchesh/shared";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { closeGate, RunError, SkillIntegrityError } from "@orchesh/db";
@@ -64,7 +65,7 @@ export async function runPageAction(input: unknown): Promise<RunActionResult> {
     return out.next ? { runId: out.next } : {};
   } catch (e) {
     if (e instanceof RunError) return { error: e.message };
-    if (e instanceof SkillIntegrityError) return { error: "This saved subagent failed its integrity check." };
+    if (e instanceof SkillIntegrityError) return { error: SKILL_MSG_TERMS.integrityFailed };
     throw e;
   }
 }

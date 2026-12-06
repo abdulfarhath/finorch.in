@@ -44,6 +44,7 @@ const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("teach_upload_guide"), taskText: z.string().max(200), agentId: Id.optional() }),
   // run_progress / your_turn
   z.strictObject({ type: z.literal("focus_tab"), ...runId }),
+  z.strictObject({ type: z.literal("use_tab"), ...runId }), // CORE2-5 phase 2: re-pin a held run to the tab in front
   z.strictObject({ type: z.literal("run_pause"), ...runId }),
   z.strictObject({ type: z.literal("run_stop"), ...runId }),
   // M6 E4: the other-chat card: [go to it] opens that chat (navigation), [stop it] stops only that run, then the order

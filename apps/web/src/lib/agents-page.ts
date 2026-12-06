@@ -11,7 +11,7 @@ import { AVATAR_WHO, avatarWhoFor } from "../components/Avatar";
 
 /** Same status groups as the shell (shell-data.ts). */
 const LIVE: RunStatus[] = ["queued", "running"];
-const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit"];
+const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit", "needs_repair"];
 /** The agent's colour: its slug when that is a palette name, else by creation order (same rule as the shell). */
 const paletteOf = (slug: string, index: number): AgentPalette =>
   (AVATAR_WHO as readonly string[]).includes(slug) ? (slug as AgentPalette) : avatarWhoFor(index);
@@ -30,8 +30,11 @@ type AgentCard = {
   /** "A1", "A2"...: position by creation order, as on the design. */
   code: string;
   name: string;
+  slug: string;
   /** Names of the agent's subagents, oldest first: the card's one-line description is built from them. */
   subagentNames: string[];
+  /** D-166: the agent's skills (id + name, oldest first) for the Agents chart; a skill opens /skills/<id>. */
+  skillList: { id: string; name: string }[];
   palette: AgentPalette;
   subagents: number;
   running: number;
@@ -62,9 +65,11 @@ export async function loadAgentsPage(tx: Tx): Promise<AgentsPage> {
       : wait[0]
         ? { state: "waiting", subagent: wait[0].subagent, at: null }
         : { state: "idle", subagent: mine[0]?.subagent ?? null, at: mine[0] ? new Date(mine[0].updatedAt) : null };
-    const names = subs.filter((s) => s.agentId === a.id).map((s) => s.name);
+    const own = subs.filter((s) => s.agentId === a.id);
+    const names = own.map((s) => s.name);
     return {
-      id: a.id, code: `A${i + 1}`, name: a.name, subagentNames: names, palette: paletteOf(a.slug, i),
+      id: a.id, code: `A${i + 1}`, name: a.name, subagentNames: names, skillList: own.map((s) => ({ id: s.id, name: s.name })),
+      slug: a.slug, palette: paletteOf(a.slug, i),
       subagents: names.length,
       running: live.length, waiting: wait.length, activity,
     };

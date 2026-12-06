@@ -10,22 +10,23 @@
  * - `newChat`: the rail's "new chat" button (M6 E1): a new order is a new chat.
  * - `runAction`: the one server side of every template button (zod union = v2.1 zChatAction ∪ zTemplateAction).
  */
-import { revalidatePath } from "next/cache";
+import { revalidate } from "@/lib/revalidate";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  and, approveMemory, chatHead, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, gateEvents, inArray, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
-  saveRunFeedback, setParkedRun, subagents, transition, workSessions, chatTaskState, memories, messages, sql, type Tx,
+  and, approveMemory, chatHead, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
+  saveRunFeedback, activeRunForChat, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
   DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RunStatus,
+  SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
 import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
-import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
+import { focusRunTab, retryRun, useThisTabForRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
 import { hintHasSecret, steerWords } from "@/lib/engine/hints";
 import { declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, turnTraining, userSubmitted, waitsOnHumanStep } from "@/lib/engine/training";
@@ -33,7 +34,8 @@ import { approveCheck } from "@/lib/engine/approve";
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
 import { declinedWords } from "@/lib/engine/hands-cards";
-import { sendToRun } from "@/lib/ws/gateway";
+import { hasSocket, sendToRun } from "@/lib/ws/gateway";
+import { needsStartAgain } from "@/lib/ws/socket-gone";
 import { isDoneWords } from "@/lib/done-words";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { chatTurn, keptGoal, siteStartUrl } from "@/lib/chat-turn";
@@ -41,11 +43,12 @@ import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/li
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
-import { knownCard, knownSubagent } from "@/lib/known-subagent";
+import { knownCard } from "@/lib/known-subagent";
+import { routeSkill } from "@/lib/route-skill";
+import { sameHost } from "@/lib/route-skill-check";
 import { errorCard, route } from "@/lib/orchestrator";
 import { answerWaiting, looksLikeOrder, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
-import { otherChatCard, replyOtherChat, type OtherRun, type WriteCard } from "@/lib/other-chat";
 import { brainChat, brainOn, modelThink, type ChatDeps } from "@/lib/brain/brain";
 import { parkedRunOf, parkRun } from "@/lib/brain/park";
 import { brainSummaryLater } from "@/lib/brain/summary-later";
@@ -92,7 +95,7 @@ type Where = { sessionId?: string; chatId?: string };
 const who = (user: { id: string }) => ({ userId: user.id, actor: "user" });
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const paths = (r: ChatResult) => {
-  revalidatePath("/");
+  revalidate("/");
   return r;
 };
 
@@ -140,7 +143,14 @@ async function orderFlow(d: z.infer<typeof zOrder>, again: boolean): Promise<Cha
   }
   for (const r of ended) runStatusChanged(r.id, r.status); // after commit: a never-started run placeOrder failed
   if (out.resumed) runStatusChanged(out.resumed.id, out.resumed.status); // after commit: the training loop tries again
-  if (out.site) return paths({ chatId: out.chatId, ...out.site, ...(out.dispatch ? { dispatch: out.dispatch } : {}) });
+  // D-rev20 (review 1): this chat's run lost the browser (another chat's run took it): any input here sends its
+  // `start` again with its pin, so it takes the browser back and goes on.
+  const back = out.start || out.site?.start ? undefined : await withRequestUser(async (tx) => {
+    const run = await activeRunForChat(tx, out.chatId);
+    return run ? startAgain(tx, run.id) : undefined;
+  }).catch(() => undefined);
+  if (back) out = { ...out, start: back };
+  if (out.site) return paths({ chatId: out.chatId, ...out.site, ...(out.dispatch ? { dispatch: out.dispatch } : {}), ...(back ? { start: back } : {}) });
   const a = out.answer;
   if (a) {
     // After commit, like the card's "save and continue": close a replay MISSING_DATA hold; a training ASK goes on.
@@ -148,7 +158,7 @@ async function orderFlow(d: z.infer<typeof zOrder>, again: boolean): Promise<Cha
       await missingDataSaved(a.userId, a.runId);
       await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: a.runId, names: a.saved }));
     }
-    return paths({ chatId: out.chatId, status: a.status });
+    return paths({ chatId: out.chatId, status: a.status, ...(back ? { start: back } : {}) });
   }
   return paths({
     chatId: out.chatId, ...(out.checking.length ? { checking: out.checking } : {}), ...(out.dispatch ? { dispatch: out.dispatch } : {}),
@@ -206,14 +216,7 @@ async function placeOrder(raw: string, agentId: string | undefined, where: Where
     const turn = chatTurn({ text: raw, hosts: extractHosts(raw), task, chatRun });
     if (turn.kind === "turn") return takeTurn(tx, user, chatId, turn.runId, raw);
     const text = raw.trim();
-    // E4: one open run per user. Only for words that may sit on a button (no PII, no secret); else the path refuses.
-    const clean = scanPii([text]).length === 0 && !hintHasSecret(text);
-    const other = clean && !again ? await otherOpenRun(tx, user, chatRun?.id ?? null, ended) : null;
-    if (other) {
-      const write: WriteCard = (c, role, card, order) => appendCard(tx, user.id, role, card, { chatId: c, ...(order ? { order: true as const } : {}) });
-      const words = await replyOtherChat(write, chatId, other, text, { first: turn.kind === "first" });
-      return { chatId, checking: [] as string[], site: { status: words } };
-    }
+    // CORE2-5 (R-5, RN-4): an open run in ANOTHER chat never blocks this order (one active run per chat, 0020).
     if (turn.kind === "next") return nextRun(tx, user, chatId, { text, agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: !again });
     return firstOrder(tx, user, chatId, { text, agentId, sessionId: where.sessionId, echo: !again });
   });
@@ -262,21 +265,11 @@ async function brainOrder(
         if (!o?.side) return { ok: false, note: "(A task is already open in this chat.)" };
         // M12 J7 (D-cc4): a side task. One parked run per chat; E4 (another chat's open run) is checked BEFORE the park.
         if (await parkedRunOf(tx, chatId)) return { ok: false, note: SIDE_PARKED };
-        const other = await otherOpenRun(tx, user, turn.runId, ended);
-        if (other) {
-          await appendCard(tx, user.id, "assistant", otherChatCard(other, goal), { chatId });
-          return { ok: false };
-        }
         ended.push(await parkRun(tx, who(user), chatId, turn.runId));
         // The side task is a new task (routing, its own site), in this chat and work session.
         started = await firstOrder(tx, user, chatId, { text: goal, agentId, sessionId: where.sessionId, echo: false });
       } else {
-        // E4: one open run per user: the other chat's card ([go to it] / [stop it] then this order).
-        const other = await otherOpenRun(tx, user, chatRun?.id ?? null, ended);
-        if (other) {
-          await appendCard(tx, user.id, "assistant", otherChatCard(other, goal), { chatId });
-          return { ok: false };
-        }
+        // CORE2-5 (RN-4): another chat's open run never blocks this order.
         started = turn.kind === "next"
           ? await nextRun(tx, user, chatId, { text: goal, agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: false })
           : await firstOrder(tx, user, chatId, { text: goal, agentId, sessionId: where.sessionId, echo: false });
@@ -416,7 +409,18 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
     return { chatId, checking: [] as string[] };
   }
   const session = sessionId ? { id: sessionId } : await userSession(tx, user.id);
-  const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId });
+  // CORE2-5 RN-1 / D-rev21 (SPEC-5 A7): known skill first. The model picks the saved skill (route_skill), code checks
+  // the pick (real id, the order's site is the skill's site, same action). A new chat owns no skill, so a known skill
+  // is only offered ("I know this one": [run it] [learn again], D-rev20); it never runs unasked. A learning start goes
+  // under the chat's agent (RN-2).
+  const chatAgent = (await chatAgentSkill(tx, chatId))?.agentId ?? null;
+  const pick = await routeSkill(tx, { userId: user.id, sessionId: session.id }, text);
+  if (pick.skill) {
+    const k = { subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 };
+    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }), { chatId });
+    return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: k.subagentId }) };
+  }
+  const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? chatAgent ?? undefined });
   if ("card" in reply) await appendCard(tx, user.id, "assistant", reply.card, { by: reply.by, tok: reply.tok, chatId });
   const linked = extractHosts(text);
   const fromSkill = ("run" in reply ? await savedSkillHosts(tx, reply.run.subagentId) : []).filter((h) => !linked.includes(h));
@@ -428,27 +432,21 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
   const dispatch = await dispatchFor(tx, "run" in reply ? reply.run : "learn" in reply ? reply : reply.card);
   if ("learn" in reply) {
     const learn = { ...reply.learn, taskText: reply.learn.taskText || text };
-    // M5 D4: a saved subagent that does this by intent (goal + site): offer it instead of learning again.
-    const known = await knownSubagent(tx, text);
-    if (known) {
-      await appendCard(tx, user.id, "assistant", knownCard(known, learn), { chatId });
-      return { chatId, checking, dispatch: await dispatchFor(tx, { subagentId: known.subagentId }) };
-    }
+    // D-rev21: a saved skill that does this was already asked for above (route_skill); no word-overlap guess here.
     const r = await startTraining(tx, user, chatId, learn);
     return { chatId, checking: [] as string[], dispatch, site: { ...r, checking: [...checking, ...(r.checking ?? [])] } };
   }
   if (!("run" in reply)) return { chatId, checking, dispatch };
-  // loop 9.4: a saved subagent that fits runs at once (no agent choice card), unless one of its sites still waits
-  // for the user's allow (the rule card above): then the user runs it from the saved list after allowing.
-  if (checking.length || !(await sitesAllowed(tx, hosts.map((h) => h.host)))) {
-    await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
-    return { chatId, checking, dispatch };
-  }
-  return { chatId, checking, dispatch, start: await startSubagentRun(tx, user, chatId, reply.run.subagentId, text) };
+  // D-rev21 (D-rev20 rule): the router's keyword pick in a new chat is offered too ("I know this one"), never run
+  // unasked: only the chat that owns a skill replays it without asking (nextRun).
+  const [sub] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, reply.run.subagentId)).limit(1);
+  const k = { subagentId: reply.run.subagentId, agentId: reply.run.agentId, name: sub?.name ?? "a saved skill", score: 0 };
+  await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }), { chatId });
+  return { chatId, checking, dispatch };
 }
 
 /** M3 C1: run statuses that have not ended: a message then is a turn of that run. */
-const ACTIVE_STATUSES = ["queued", "running", "waiting_human", "paused", "ready_to_submit"] as const;
+const ACTIVE_STATUSES = ["queued", "running", "waiting_human", "paused", "ready_to_submit", "needs_repair"] as const;
 const isActive = (status: string) => (ACTIVE_STATUSES as readonly string[]).includes(status);
 
 /**
@@ -470,23 +468,6 @@ async function runOfChat(tx: Tx, user: { id: string }, runId: string, ended: { i
   const [r] = await tx.select({ id: runs.id, status: runs.status, startedAt: runs.startedAt }).from(runs).where(eq(runs.id, runId)).limit(1);
   if (!r) return null;
   return { id: r.id, status: r.status as string, unstarted: isActive(r.status) && (await failIfUnstarted(tx, user, r, ended)) };
-}
-
-/**
- * M6 E4: an open run of ANOTHER chat of this user (RLS: the caller's runs only), with its chat (null: started outside
- * a chat) and its name. A run that never started is failed and skipped. null: no other run is open.
- */
-async function otherOpenRun(tx: Tx, user: { id: string }, ownRunId: string | null, ended: { id: string; status: RunStatus }[]): Promise<OtherRun | null> {
-  const rows = await tx.select({ id: runs.id, status: runs.status, startedAt: runs.startedAt, goal: runs.goal }).from(runs)
-    .where(inArray(runs.status, [...ACTIVE_STATUSES])).orderBy(desc(runs.updatedAt)).limit(3);
-  for (const r of rows) {
-    if (r.id === ownRunId || (await failIfUnstarted(tx, user, r, ended))) continue;
-    // M12 J7: a run parked for a side task waits for its chat's [resume]; it is not "busy" in another chat.
-    const [parked] = r.status === zRunStatus.enum.paused ? await tx.select({ id: chatTaskState.id }).from(chatTaskState).where(eq(chatTaskState.parkedRunId, r.id)).limit(1) : [];
-    if (parked) continue;
-    return { runId: r.id, chatId: await chatOfRun(tx, r.id), name: runName({ goal: r.goal }) };
-  }
-  return null;
 }
 
 /**
@@ -540,10 +521,37 @@ async function nextRun(
     await appendCard(tx, user.id, "assistant", errorCard("UNKNOWN", PII_WORDS), { chatId });
     return { chatId, checking: [] as string[] };
   }
+  // CORE2-5 RN-3: the next order of this chat routes "known skill first": the chat's own skill (same intent, new
+  // values) replays; never a new learning run for a task the chat already saved.
+  // D-rev21 (SPEC-5 A7): the model reads the order once (route_skill): the saved skill that does it (code-checked:
+  // real id, the skill's site, same action) and the order's site. The site is where the order says the task is done,
+  // never a word of the message body ("message ravi saying check amazon" stays in the chat's site).
+  const chat = await chatAgentSkill(tx, chatId);
+  const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site });
+  if (!n.newSite && pick.site) {
+    const cur = n.site ? siteStartUrl(n.site) : undefined;
+    const curHost = cur ? new URL(cur).hostname : null;
+    if (!curHost || !sameHost(pick.site, curHost)) n = { ...n, site: pick.site, newSite: true };
+  }
+  if (pick.skill && pick.skill.id === chat?.subagentId && !n.newSite) {
+    // RN-3: the chat's own skill (same task, new values) replays; never a new learning run for it.
+    if (!(await sitesAllowed(tx, pick.skill.sites))) {
+      await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
+      return { chatId, checking: [] as string[] };
+    }
+    return { chatId, checking: [] as string[], start: await startSubagentRun(tx, user, chatId, pick.skill.id, n.text) };
+  }
+  if (pick.skill) {
+    // D-rev20: a skill this chat does not own is offered ("I know this one"), never replayed unasked.
+    const learn = { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}) };
+    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 }, learn), { chatId });
+    return { chatId, checking: [] as string[] };
+  }
+  const routed = { agentId: chat?.agentId ?? null };
   const startUrl = n.site ? siteStartUrl(n.site) : undefined;
   const context = chatContext({ prevGoal: n.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: n.text });
   // The task's own site: the open tab is used (no start_url). A newly named host: its start page opens.
-  const r = await startTraining(tx, user, chatId, { taskText: n.text, agentId: n.agentId, startUrl, context, followUp: !!startUrl && !n.newSite });
+  const r = await startTraining(tx, user, chatId, { taskText: n.text, agentId: n.agentId ?? routed.agentId ?? undefined, startUrl, context, followUp: !!startUrl && !n.newSite });
   return { chatId, checking: [] as string[], site: r };
 }
 
@@ -645,8 +653,8 @@ export async function newChat(input?: unknown): Promise<{ chatId?: string; error
     }
     return newOrderChat(tx, { userId: user.id });
   });
-  revalidatePath("/");
-  revalidatePath("/agents");
+  revalidate("/");
+  revalidate("/agents");
   return { chatId };
 }
 
@@ -695,7 +703,7 @@ async function rememberTask(tx: Tx, user: { id: string }, chatId: string, runId:
 async function unparkRun(tx: Tx, user: { id: string }, chatId: string, runId: string): Promise<ExtStart> {
   const task = await chatTaskStateOf(tx, chatId);
   if (task?.parkedRunId !== runId) throw new RunError("not_found", "That task is not waiting here any more.");
-  const [p] = await tx.select({ status: runs.status, goal: runs.goal, mode: runs.mode, ls: runs.loopState, subagentId: skills.subagentId }).from(runs)
+  const [p] = await tx.select({ status: runs.status, goal: runs.goal, mode: runs.mode, ls: runs.loopState, subagentId: skills.subagentId, tabId: runs.tabId, tabOrigin: runs.tabOrigin }).from(runs)
     .leftJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, runId)).limit(1);
   if (!p || isTerminal(p.status)) {
     await setParkedRun(tx, chatId, null);
@@ -709,7 +717,18 @@ async function unparkRun(tx: Tx, user: { id: string }, chatId: string, runId: st
   await rememberTask(tx, user, chatId, runId, p.goal ?? "", p.ls.site ?? p.ls.training?.domains[0] ?? null);
   if (p.status === zRunStatus.enum.paused) await retryRun(tx, user, { runId });
   const url = trainingStartUrl(p.ls) ?? (p.subagentId ? await subagentStartUrl(tx, p.subagentId) : undefined);
-  return { run_id: runId, mode: p.mode, ...(url ? { start_url: url } : {}) };
+  // CORE2-5 A2 / A4: a reconnect on demand of the parked run: its pinned tab, never another one.
+  return { run_id: runId, mode: p.mode, ...(url ? { start_url: url } : {}), ...(p.tabId !== null ? { tab_id: p.tabId, ...(p.tabOrigin ? { tab_origin: p.tabOrigin } : {}) } : {}) };
+}
+
+/**
+ * D-rev20 (review 1): the `start` that reconnects an open run with no socket (another chat's run took the browser):
+ * its pinned tab and the pin's site, never another tab. undefined: the run has its socket, or does not wait for one.
+ */
+async function startAgain(tx: Tx, runId: string): Promise<ExtStart | undefined> {
+  const [r] = await tx.select({ status: runs.status, mode: runs.mode, tabId: runs.tabId, tabOrigin: runs.tabOrigin }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (!r || !needsStartAgain(r.status, hasSocket(runId))) return undefined;
+  return { run_id: runId, mode: r.mode, ...(r.tabId !== null ? { tab_id: r.tabId, ...(r.tabOrigin ? { tab_origin: r.tabOrigin } : {}) } : {}) };
 }
 
 /**
@@ -719,11 +738,11 @@ async function unparkRun(tx: Tx, user: { id: string }, chatId: string, runId: st
  */
 async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string): Promise<ExtStart> {
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
-  if (!s) throw new RunError("not_found", "Subagent not found.");
+  if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
   const session = await sessionHere(tx, user, chatId);
   // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
-  const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.replay, subagentId, goal });
+  const created = await createRun(tx, { userId: user.id, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId, goal });
   // After createRun (it refuses while another run is open, and that run may still need its order's values):
   // a value an earlier order gave (or free text typed on its ASK, L2) is not this order's. It is refilled from this order below, or asked.
   await forgetOrderValues(tx, session.id);
@@ -739,7 +758,15 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   const startUrl = await subagentStartUrl(tx, subagentId);
   await rememberTask(tx, user, chatId, created.id, goal ?? s.name, startUrl && URL.canParse(startUrl) ? new URL(startUrl).host : null);
   await nameChatOfRun(tx, created.id, s.name, { onlyEmpty: true }); // M6 E5: a chat that runs a saved subagent takes its name once
-  return { run_id: created.id, mode, title: clip(s.name, 80), who: await agentPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}) };
+  // CORE2-5 R-6: a chat with no skill yet owns the skill it runs (and its agent), so its next order replays it (RN-3).
+  if (!(await chatAgentSkill(tx, chatId))?.subagentId) await setChatAgentSkill(tx, chatId, { subagentId });
+  // CORE2-5 A4: the chat's kept tab first, only when the run has no start page (phase 2: a replay starts on its own
+  // start page, as it was recorded; the kept tab may be on another page of the site, e.g. a portal's result page).
+  const hint = startUrl ? null : await chatTab(tx, chatId);
+  return {
+    run_id: created.id, mode, title: clip(s.name, 80), who: await agentPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}),
+    ...(hint !== null ? { tab_hint: hint } : {}),
+  };
 }
 
 /** `session.x` names (with labels) the skill's steps type or choose. A skill that does not verify gives none (the loop fails it). */
@@ -976,22 +1003,27 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
     }
   }
   const session = await sessionHere(tx, user, chatId);
-  const input = { sessionId: session.id, goal: t.taskText, agentId: t.agentId, startUrl: host ? startUrl : undefined };
+  const input = { sessionId: session.id, chatId, goal: t.taskText, agentId: t.agentId, startUrl: host ? startUrl : undefined };
   const guideText = [t.context, t.guide?.text].filter(Boolean).join("\n\n") || undefined;
   const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText });
   await rememberTask(tx, user, chatId, runId, t.taskText, local && startUrl ? new URL(startUrl).origin : host);
+  // CORE2-5 R-6: the chat's first learning run sets the chat's agent when the order named one.
+  if (t.agentId && !(await chatAgentSkill(tx, chatId))?.agentId) await setChatAgentSkill(tx, chatId, { agentId: t.agentId });
   // After the run exists (a start refused while another run is open changes nothing): a value an earlier order gave
   // (or free text typed on its ASK, L2) is not this order's. Training reads it from this order or asks; it never types the old one ("husn song" bug).
   await forgetOrderValues(tx, session.id);
   if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
   await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · ${demo ? "demo" : "training"}${t.guide ? " · guide" : ""}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId } }, { chatId });
+  const hint = await chatTab(tx, chatId);
   return {
     start: {
       run_id: runId, mode: demo ? "demo" : "training", title: clip(t.taskText, 80),
       // M3 C1: a follow-up works in the site's open tab (WhatsApp in a second tab says "open in another window").
-      // shortcut: the follow-up tab is the extension's pick (last used allowed tab), not chat_task_state.tab_id — upgrade: send tab_id in `start` and keep it in chat_task_state
+      // CORE2-5 A4: the chat's kept tab (chat_task_state.tab_id, from its last run's pin) is the extension's first choice.
       ...(host && startUrl && !t.followUp ? { start_url: startUrl } : {}),
+      // CORE2-5 phase 2: an order for another site (a start page is sent) opens its own tab; the chat's tab stays.
+      ...(hint !== null && !(host && startUrl && !t.followUp) ? { tab_hint: hint } : {}),
       ...(t.agentId ? { who: await agentPalette(tx, t.agentId) } : {}),
     },
   };
@@ -1116,10 +1148,13 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
             // M6 E5: the chat whose run made this draft takes the subagent's name (its header and the chat list).
             const [run] = await tx.select({ id: runs.id }).from(runs).where(eq(runs.skillId, input.data.draftSkillId)).orderBy(desc(runs.createdAt)).limit(1);
             if (run) await nameChatOfRun(tx, run.id, input.data.name);
+            // CORE2-5 R-6: the chat owns the saved skill (and its agent): its next matching order replays it (RN-3).
+            const chat = run ? await chatOfRun(tx, run.id) : null;
+            if (chat) await setChatAgentSkill(tx, chat, { subagentId: r.subagentId });
             return r;
           });
-          revalidatePath("/skills");
-          revalidatePath("/runs");
+          revalidate("/agents");
+          revalidate("/runs");
           return paths(saveCardResult(saved, input.data.name));
         } catch (e) {
           if (e instanceof SaveRefused) return { error: e.message };
@@ -1147,7 +1182,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         const start = await inChat(async (tx, user, c) => {
           const [r] = await tx.select({ subagentId: skills.subagentId }).from(runs)
             .innerJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, a.runId)).limit(1);
-          if (!r) throw new RunError("not_found", "This run has no saved subagent to run again.");
+          if (!r) throw new RunError("not_found", SKILL_MSG_TERMS.noSavedToRunAgain);
           return startSubagentRun(tx, user, c, r.subagentId);
         });
         return paths({ start });
@@ -1159,7 +1194,9 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // M8 F3: on a stuck training step "done" always works (humanDone); `done_anyway` = "Continue anyway?" yes.
         const run = await inChat((tx, user) => continueRun(tx, user, a.runId, a.type === "done_anyway", a.type === "done_anyway" ? a.stepId : undefined));
         runStatusChanged(run.id, run.status);
-        return paths({ status: GOING_ON });
+        // D-rev20 (review 1): the run lost the browser: its start goes again (with its pin), so it takes it back.
+        const back = await inChat((tx) => startAgain(tx, run.id)).catch(() => undefined);
+        return paths({ status: GOING_ON, ...(back ? { start: back } : {}) });
       }
 
       case "open_chat": return { redirect: `/?chat=${a.chatId}` };
@@ -1184,7 +1221,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           return !!m;
         });
         if (!done) return { error: "That rule is not kept any more." };
-        revalidatePath("/settings");
+        revalidate("/settings");
         return { status: a.type === "memory_forget" ? "Forgotten." : "Kept. I will follow it next time." };
       }
 
@@ -1226,6 +1263,11 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "focus_tab":
         await inChat((tx, user) => focusRunTab(tx, user, a.runId));
         return {};
+      case "use_tab": {
+        // CORE2-5 phase 2 (start path): [use this tab] re-pins a held run to the tab in front (its own `start`).
+        const start = await inChat((tx, user) => useThisTabForRun(tx, user, a.runId));
+        return paths({ start, status: "Using the tab in front." });
+      }
       case "say": {
         // M12 J8 (D-cc5): an ask_choice option = the user's own message, through the normal order path (same checks).
         const d = zOrder.safeParse({ text: a.text, ...(where.chatId ? { chatId: where.chatId } : {}), ...(where.sessionId ? { sessionId: where.sessionId } : {}) });

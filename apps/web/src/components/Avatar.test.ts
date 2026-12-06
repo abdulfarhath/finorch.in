@@ -15,7 +15,7 @@ test("alt text per role", () => {
   assert.equal(alt(html(createElement(Avatar, { role: "agent", palette: "gst", agent: "GST" }))), "GST agent");
   assert.equal(
     alt(html(createElement(Avatar, { role: "subagent", palette: "gst", acronym: "LUT", agent: "GST" }))),
-    "LUT subagent, GST agent",
+    "LUT skill, GST agent",
   );
   assert.equal(alt(html(createElement(Avatar, { role: "helper", glyph: "explorer" }))), "explorer helper");
 });

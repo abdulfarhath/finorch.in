@@ -42,6 +42,18 @@ Read before any design, UI, copy or product decision. The owner's own words come
   run ids ("run 82c0"), code names (session.search_query) in the main view, a side column that repeats the page.
 - 2026-12-06: **One chat = one agent.** Owner: "when I want a new order I open a new chat"; never ask whether a
   message is a new order.
+- 2026-12-06 night: **Home = the chat.** Owner's Phase 3 menu: opening home shows the chat. Do: home · chats ·
+  agents · connectors · activity, and a "chats" row that shrinks the menu to icons with the chat list beside it
+  (hover shows the full menu again). Don't: a separate "new chat" row, a "your turn" page or count (what needs you is
+  a card in the chat). The icon rail is only for while the chat list is open; the normal menu keeps its names (H8).
+- 2026-12-06 night: **Icons only in the chat header.** Owner: like Claude Code in VS Code. Do: ✎ new chat and 🕘
+  previous chats at the top right of the chat, each with a tooltip and an aria-label. Don't: words or big buttons
+  in the chat header; icon-only rows anywhere else.
+- 2026-12-06 night: **No page that repeats another.** Do: one place per thing: memory, usage, files are sections of
+  settings (opened from ⚙ beside the user's name, a left list of sections like Claude and ChatGPT settings). Don't:
+  a menu row, a side panel or a page that shows what another page already shows.
+- 2026-12-06 night: **Tables + plain words (ASD-STE100).** Reports, plans and notes to the owner use full-border
+  tables and Simplified Technical English: short sentences, one word per thing, active voice.
 
 ## Anti-patterns
 

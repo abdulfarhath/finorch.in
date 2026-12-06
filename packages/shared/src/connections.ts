@@ -31,6 +31,15 @@ export interface OAuthProvider {
   name?: string;
   /** Optional: how the scope list is joined in the authorize URL (default " "). */
   scopeSeparator?: string;
+  /** Optional (D-172): the word before the token in the Authorization header (default "Bearer"; Zoho: "Zoho-oauthtoken"). */
+  authScheme?: string;
+  /** Optional (D-172): where revoke sends the token: the form body (default, RFC 7009) or the query (Zoho). */
+  revokeIn?: "body" | "query";
+  /**
+   * Optional (D-172): `error` codes of a token answer that mean the grant is dead (connect again), at any HTTP status.
+   * Zoho answers a dead refresh token with HTTP 200 + `{"error":"invalid_code"}`. Default: only a 400/401 `invalid_grant`.
+   */
+  deadGrantErrors?: readonly string[];
 }
 
 export type ToolKind = "read" | "prepare" | "send";
@@ -62,7 +71,7 @@ export interface ToolCtx {
    * Optional: the real value of a session value the brain named in the input (`session.client_email`), for code to
    * use (like typing it on a page). null when there is none. Never put it in the summary. Secrets are never given.
    */
-  valueOf?(name: string): Promise<string | null>;
+  getValue?(name: string): Promise<string | null>;
 }
 
 export interface ConnectorTool<I = unknown> {

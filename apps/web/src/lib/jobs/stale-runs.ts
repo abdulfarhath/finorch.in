@@ -6,22 +6,22 @@
  *
  * The candidate list comes from the jobs pool (BYPASSRLS, ids + owners only); each stop runs under RLS as the run's
  * owner. Logs counts only.
+ * CORE2-5 A3 (+ D-rev20): only queued and running runs are reaped (REAP_STATUSES); a run that waits for a person
+ * (waiting_human, paused, needs_repair, ready_to_submit) waits as long as it takes.
  */
 import { and, inArray, lt, runs, type Db, withUser } from "@orchesh/db";
-import { zRunStatus } from "@orchesh/shared";
 import { appDb } from "../db";
 import { appendRunCard, runErrorCard } from "../engine/replay-cards";
 import { controlRun, runStatusChanged } from "../runs";
 import { hasSocket } from "../ws/gateway";
+import { REAP_STATUSES } from "./stale-status";
 
-const S = zRunStatus.enum;
 const STALE_MS = 30 * 60_000;
-const LIVE = [S.queued, S.running, S.waiting_human, S.paused, S.ready_to_submit];
 
 export async function staleRunsJob(jobs: Db): Promise<string> {
   const cutoff = new Date(Date.now() - STALE_MS);
   const rows = await jobs.select({ id: runs.id, userId: runs.userId, sessionId: runs.sessionId }).from(runs)
-    .where(and(inArray(runs.mode, ["training", "replay"]), inArray(runs.status, LIVE), lt(runs.updatedAt, cutoff), lt(runs.createdAt, cutoff)));
+    .where(and(inArray(runs.mode, ["training", "replay"]), inArray(runs.status, [...REAP_STATUSES]), lt(runs.updatedAt, cutoff), lt(runs.createdAt, cutoff)));
   let ended = 0;
   for (const r of rows) {
     if (hasSocket(r.id)) continue; // the extension is connected: a long gate or question, not stale

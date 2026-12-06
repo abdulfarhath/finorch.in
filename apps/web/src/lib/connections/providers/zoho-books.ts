@@ -1,7 +1,7 @@
 /**
  * C3b (D-163): Zoho Books, India data centre (accounts.zoho.in, www.zohoapis.in/books/v3). READ ONLY: every tool is
  * kind "read" and sends GET only; nothing is ever created, changed or deleted in Zoho. Own fetch calls to the official
- * API (W8: no third-party code).
+ * API: every call through the copied vcfo-suite Zoho client (zoho/client.ts, D-172).
  *
  * R2/R3: a tool input holds ids and filters only (an organization value name, a status, dates, a page). Lists go to
  * the work session as CSV files (`ctx.putFile`), one invoice as session values (`ctx.putValue`). The brain and the
@@ -13,84 +13,36 @@
  * as a token and refuses it.
  *
  * Limits: Zoho allows 100 requests a minute per organization. A 429 gets one more try after a short wait (Retry-After,
- * at most 10 s); a second 429 is a plain error ("That app did not answer").
+ * at most 10 s); a second 429 is a plain error ("That app did not answer"); the shared limiter keeps each organization
+ * under 100 calls a minute. OAuth and the client: zoho-common.ts.
  */
 import { type ConnectorTool, type ToolCtx } from "@orchesh/shared";
 import { z } from "zod";
 import { registerProvider, registerTools } from "../registry";
+import { csvBytes, rowsOf, str, today, ZOHO_API as API_ROOT, zohoClient, zohoProvider } from "./zoho-common";
 
-export const ZOHO_ACCOUNTS = "https://accounts.zoho.in";
-export const ZOHO_API = "https://www.zohoapis.in/books/v3";
+export { csvCell, toCsv, zohoTiming } from "./zoho-common";
+export const ZOHO_API = `${API_ROOT}/books/v3`;
 const PROVIDER = "zoho-books";
 const APP = "Zoho Books";
-const RETRY_MAX_MS = 10_000;
 const ORG_ID_RE = /^\d{1,25}$/;
 const INVOICE_ID_RE = /^\d{10,25}$/;
 
-registerProvider({
-  id: PROVIDER,
-  name: APP,
-  authorizeUrl: `${ZOHO_ACCOUNTS}/oauth/v2/auth`,
-  tokenUrl: `${ZOHO_ACCOUNTS}/oauth/v2/token`,
-  // shortcut: the core's revoke sends the token in the form body; Zoho's docs show it as a query parameter, so a
-  // disconnect may leave the Zoho grant alive (the link is still deleted here) — upgrade: optional provider field
-  // `revokeIn: "query"` in OAuthProvider + oauth.ts revokeToken (SHORTCUTS 274)
-  revokeUrl: `${ZOHO_ACCOUNTS}/oauth/v2/token/revoke`,
-  scopes: ["ZohoBooks.invoices.READ", "ZohoBooks.bills.READ", "ZohoBooks.contacts.READ", "ZohoBooks.settings.READ"],
-  scopeSeparator: ",",
-  clientIdEnv: "ZOHO_CLIENT_ID",
-  clientSecretEnv: "ZOHO_CLIENT_SECRET",
-  // A server-based Zoho client has a secret; state + the httpOnly cookie guard the callback.
-  pkce: false,
-  // offline: Zoho gives a refresh token; consent: it gives one on every connect, not only the first.
-  extraAuthorizeParams: { access_type: "offline", prompt: "consent" },
-  apiHosts: [new URL(ZOHO_API).host],
-  // Zoho's token answer names no account; the card says "connected".
-  accountLabel: () => null,
-  // shortcut: Zoho answers a dead refresh token with HTTP 200 + {error}; tokens.ts reads that as "the app did not
-  // answer" (link stays connected) instead of "connect again" — upgrade: optional `deadGrant(json)` in OAuthProvider,
-  // checked in oauth.ts tokenRequest (SHORTCUTS 275)
-});
+// D-163, D-172: India data centre, read scopes only (invoices, bills, contacts, settings = organizations).
+registerProvider(zohoProvider(PROVIDER, APP, ["ZohoBooks.invoices.READ", "ZohoBooks.bills.READ", "ZohoBooks.contacts.READ", "ZohoBooks.settings.READ"]));
 
 // ── API calls ───────────────────────────────────────────────────────────────
 
-/** Wait before the one retry after a 429 (tests set it to 0). */
-export const zohoTiming = { waitMs: (retryAfter: string | null) => Math.min(RETRY_MAX_MS, Math.max(0, Number(retryAfter) || 2) * 1000) };
-const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
-
-/** GET <api>/<path>?<params>: one retry on 429, then a plain error. The answer must be Zoho's `code: 0`. */
+/** GET <api>/<path>?<params> with the copied client (zohoClient). The answer must be Zoho Books' `code: 0`. */
 export async function zohoGet(ctx: ToolCtx, path: string, params: Record<string, string | number | undefined>): Promise<Record<string, unknown>> {
-  const url = new URL(`${ZOHO_API}${path}`);
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
-  const go = () => ctx.authFetch(url.toString(), { method: "GET", headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
-  let r = await go();
-  if (r.status === 429) {
-    await sleep(zohoTiming.waitMs(r.headers.get("retry-after")));
-    r = await go();
-    if (r.status === 429) throw new Error("zoho books: too many requests");
-  }
-  const j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
-  // The error text names the status only: never an answer field (it can hold a value).
-  if (!r.ok || !j || j.code !== 0) throw new Error(`zoho books api ${r.status}`);
+  const { organization_id: org, ...rest } = params;
+  const j = await zohoClient(ctx, ZOHO_API, org === undefined ? null : String(org)).get<Record<string, unknown>>(path, rest);
+  // The client throws on a non-zero code; an answer with no code at all is not Zoho Books either.
+  if (j.code !== 0) throw new Error("zoho books: not a Zoho Books answer");
   return j;
 }
 
-const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
-const rowsOf = (j: Record<string, unknown>, key: string): Record<string, unknown>[] =>
-  Array.isArray(j[key]) ? (j[key] as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : [];
 const morePages = (j: Record<string, unknown>) => (j.page_context as { has_more_page?: unknown } | undefined)?.has_more_page === true;
-
-const NUMBER = /^-?\d+(\.\d+)?$/;
-/** One CSV cell (RFC 4180); a text cell that starts with = + - @ gets a leading ' (no formula in a spreadsheet). */
-export function csvCell(v: string): string {
-  const safe = /^[=+\-@\t\r]/.test(v) && !NUMBER.test(v) ? `'${v}` : v;
-  return /[",\r\n]/.test(safe) || safe !== safe.trim() ? `"${safe.replaceAll('"', '""')}"` : safe;
-}
-/** UTF-8 BOM (Excel reads Indian names right), header row, CRLF line ends. */
-export function toCsv(columns: readonly string[], rows: readonly Record<string, unknown>[]): string {
-  return `﻿${[columns, ...rows.map((r) => columns.map((c) => str(r[c])))].map((r) => r.map(csvCell).join(",")).join("\r\n")}\r\n`;
-}
-const today = () => new Date().toISOString().slice(0, 10);
 
 // ── organizations ───────────────────────────────────────────────────────────
 
@@ -100,7 +52,7 @@ const zOrgRef = z.string().regex(/^session\.zoho_org_[a-z]$/);
 /** The organization to use: the value `org` names, or the only one. `many`: the user has more than one (ask). */
 async function orgOf(ctx: ToolCtx, org: string | undefined): Promise<{ id: string } | { none: true } | { many: number }> {
   if (org) {
-    const id = (await ctx.valueOf?.(org))?.trim() ?? "";
+    const id = (await ctx.getValue?.(org))?.trim() ?? "";
     if (!ORG_ID_RE.test(id)) throw new Error("zoho books: that value is not an organization id");
     return { id };
   }
@@ -154,7 +106,7 @@ async function saveList(ctx: ToolCtx, o: {
   const rows = rowsOf(j, o.key).filter(o.keep ?? (() => true));
   const more = morePages(j) ? ` More are in Zoho Books: ask for page ${Number(o.params.page ?? 1) + 1}.` : "";
   if (!rows.length) return { stored: [], summary: `No ${o.what}s found.${more}` };
-  await ctx.putFile(o.file, o.fileName, "text/csv", new TextEncoder().encode(toCsv(o.columns, rows)));
+  await ctx.putFile(o.file, o.fileName, "text/csv", csvBytes(o.columns, rows));
   return { stored: [], summary: `${rows.length} ${o.what}${rows.length === 1 ? "" : "s"} saved as file.${o.file} (CSV, ${o.columns.length} columns).${more}` };
 }
 
@@ -244,7 +196,7 @@ const getInvoice: ConnectorTool<{ invoice: string; org?: string }> = {
   async run(ctx, i) {
     const org = await orgOf(ctx, i.org);
     if (!("id" in org)) return orgAnswer(org);
-    const ref = i.invoice.startsWith("session.") ? (await ctx.valueOf?.(i.invoice))?.trim() ?? "" : i.invoice;
+    const ref = i.invoice.startsWith("session.") ? (await ctx.getValue?.(i.invoice))?.trim() ?? "" : i.invoice;
     if (!ref || ref.length > 50) return { stored: [], summary: "There is no invoice number in that value." };
     let id = INVOICE_ID_RE.test(ref) ? ref : "";
     if (!id) {
@@ -263,7 +215,7 @@ const getInvoice: ConnectorTool<{ invoice: string; org?: string }> = {
       n++;
     }
     const lines = rowsOf(inv, "line_items");
-    if (lines.length) await ctx.putFile("zoho_invoice_lines", `zoho-invoice-lines-${today()}.csv`, "text/csv", new TextEncoder().encode(toCsv(LINE_COLUMNS, lines)));
+    if (lines.length) await ctx.putFile("zoho_invoice_lines", `zoho-invoice-lines-${today()}.csv`, "text/csv", csvBytes(LINE_COLUMNS, lines));
     return {
       stored: [],
       summary: `Read 1 invoice: ${n} values saved as session.zoho_invoice_* (number, dates, customer, amounts).${lines.length ? ` ${lines.length} ${lines.length === 1 ? "line" : "lines"} saved as file.zoho_invoice_lines.` : ""}`,

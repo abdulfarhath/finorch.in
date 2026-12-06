@@ -330,6 +330,8 @@ export function turnLine(t: BrainTurn, isValue: IsValue | undefined): string {
 export const CONNECTORS_MAX = 30;
 export const CONNECTORS_TEXT_MAX = 3000;
 const TOOL_DESC_MAX = 200;
+/** A tool name the brain may see: the use_connector schema allows 320 chars; MCP names are at most 75. */
+const TOOL_NAME_SHOWN = /^[a-zA-Z0-9_.:-]{1,320}$/;
 
 /**
  * C1 (D-conn1): the <connectors> block: one line per tool of a connected app, "name (kind, app): description". Names
@@ -337,8 +339,9 @@ const TOOL_DESC_MAX = 200;
  * stripped of tag characters, marked "(from the server)"; the prompt treats the whole block as data.
  */
 export function connectorsText(tools: readonly BrainConnectorTool[] | undefined, isValue?: IsValue): string {
-  const lines = (tools ?? []).slice(0, CONNECTORS_MAX).map((t) => {
-    const name = t.name.replace(/[^a-zA-Z0-9_.:-]/g, "").slice(0, 120);
+  // D-rev14: a name is shown whole or not at all (a cut or cleaned name would point at another tool).
+  const lines = (tools ?? []).filter((t) => TOOL_NAME_SHOWN.test(t.name)).slice(0, CONNECTORS_MAX).map((t) => {
+    const name = t.name;
     const app = blind(t.app, isValue, 60).replace(/[<>{}`"]/g, " ");
     const desc = blind(t.description, isValue, TOOL_DESC_MAX).replace(/[<>{}`"]/g, " ").replace(/\s+/g, " ").trim();
     return `- ${name} (${t.kind === "send" ? "send: the user says Yes first" : t.kind}, ${app})${desc ? `: ${t.untrusted ? `(from the server) "${desc}"` : desc}` : ""}`;

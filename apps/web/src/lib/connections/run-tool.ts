@@ -31,6 +31,8 @@ export interface AvailableTool {
   app: string;
   /** Hosts the token may go to; empty = any https host (registry providers without `apiHosts`). */
   apiHosts: readonly string[];
+  /** D-172: the Authorization word before the token (default "Bearer"; Zoho: "Zoho-oauthtoken"). */
+  authScheme?: string;
   /** C4: the user marked this tool "ask me before it runs" (it then works like kind "send"). */
   ask?: boolean;
 }
@@ -50,7 +52,7 @@ export interface ConnectorDeps {
    * Absent (tests, a context without a work session): `ctx.putFile` throws.
    */
   putFile?(name: string, fileName: string, mime: string, bytes: Buffer): Promise<void>;
-  valueOf?(name: string): Promise<string | null>;
+  getValue?(name: string): Promise<string | null>;
   /** D-rev13: label and stamp (stored hash) of each named value / file of the session; never a value. */
   stamps?(names: readonly string[]): Promise<Map<string, { label: string; stamp: string }>>;
   /** Keeps a "send" call until the user's Yes, with the stamps of the values it names; returns its one-time id. */
@@ -75,9 +77,18 @@ const unsafe = (s: string) => scanPii([s]).length > 0 || hintHasSecret(s);
 const note = (s: string) => `(${s})`;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/**
+ * D-rev14: the ONE tool with exactly this name; none when no tool or more than one has it (two servers that map to
+ * the same name are never guessed between).
+ */
+export function onlyTool(list: readonly AvailableTool[], name: string): AvailableTool | undefined {
+  const hits = list.filter((a) => a.tool.name === name);
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 /** The brain's call: checks, then runs a read / prepare tool or posts the approve card of a send tool. */
 export async function useConnector(deps: ConnectorDeps, call: { tool: string; input: unknown }): Promise<ConnectorOutcome> {
-  const found = (await deps.available()).find((a) => a.tool.name === call.tool);
+  const found = onlyTool(await deps.available(), call.tool);
   if (!found) return { ok: false, note: note(T.notConnected) };
   const parsed = found.tool.input.safeParse(call.input ?? {});
   if (!parsed.success) return { ok: false, note: note("I could not use that app: the input was not right.") };
@@ -96,7 +107,7 @@ export async function useConnector(deps: ConnectorDeps, call: { tool: string; in
 
 /** A send call after the user's Yes (the caller took the one-time call id first). The input is checked again. */
 export async function runApproved(deps: ConnectorDeps, call: { tool: string; input: unknown }): Promise<ConnectorOutcome> {
-  const found = (await deps.available()).find((a) => a.tool.name === call.tool);
+  const found = onlyTool(await deps.available(), call.tool);
   if (!found) return { ok: false, note: note(T.notConnected) };
   const parsed = found.tool.input.safeParse(call.input ?? {});
   if (!parsed.success) return { ok: false, note: note(T.toolFailed) };
@@ -108,7 +119,7 @@ async function recipientOf(deps: ConnectorDeps, tool: ConnectorTool, input: unkn
   const r = tool.recipient?.(input);
   if (!r) return undefined;
   const n = sessionNameOf(r);
-  if (r.startsWith("session.") && n && !isSecretName(n)) return (await deps.valueOf?.(n)) ?? undefined;
+  if (r.startsWith("session.") && n && !isSecretName(n)) return (await deps.getValue?.(n)) ?? undefined;
   return r;
 }
 
@@ -157,7 +168,7 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       const go = (token: string) => {
         if (token) secrets.push(token);
         const headers = new Headers(init?.headers);
-        if (token) headers.set("authorization", `Bearer ${token}`);
+        if (token) headers.set("authorization", `${a.authScheme ?? "Bearer"} ${token}`);
         return f(url, { ...init, headers, redirect: "error" });
       };
       const token = await getToken(a.provider);
@@ -195,11 +206,11 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       if (type === "text/csv" || type === "text/plain") fileTexts.push(body.toString("utf8"));
       stored.push(item);
     },
-    ...(deps.valueOf ? {
-      valueOf: async (name: string) => {
+    ...(deps.getValue ? {
+      getValue: async (name: string) => {
         const n = sessionNameOf(name);
         if (!n || isSecretName(n)) return null;
-        const v = await deps.valueOf!(n);
+        const v = await deps.getValue!(n);
         if (v) secrets.push(v);
         return v;
       },

@@ -20,6 +20,7 @@ import {
 } from "./messages.ts";
 import { SHEET_STATE_KEY, copyValue, fetchSheet, getSheetState } from "./prepare.ts";
 import { type RunView, getRunView } from "./run-ui.ts";
+import { buildLine, parseBuild } from "./build-line.ts";
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -40,6 +41,7 @@ const sheetSection = byId<HTMLElement>("sheet");
 const sheetProgress = byId<HTMLParagraphElement>("sheet-progress");
 const sheetLive = byId<HTMLParagraphElement>("sheet-live");
 const sheetFields = byId<HTMLDivElement>("sheet-fields");
+const buildEl = byId<HTMLParagraphElement>("build");
 openApp.href = APP_ORIGIN;
 
 type Tone = "ok" | "needs" | "error" | "dim";
@@ -357,6 +359,19 @@ openApp.addEventListener("click", (e) => {
     } else void chrome.tabs.create({ url: APP_ORIGIN });
   });
 });
+
+// ── build ids (CORE2-6, D-live1) ─────────────────────────────────────────────────────────────────────────────
+// Footer: this extension's version and the app's build id, read when the panel opens and when it is shown again.
+async function renderBuild(): Promise<void> {
+  const res = await fetch(`${APP_ORIGIN}/api/build`, { cache: "no-store", signal: AbortSignal.timeout(5000) }).catch(() => null);
+  const raw: unknown = res?.ok ? await res.json().catch(() => null) : null;
+  const line = buildLine(chrome.runtime.getManifest().version, parseBuild(raw));
+  buildEl.textContent = line.text;
+  buildEl.title = line.title;
+  buildEl.classList.toggle("is-warn", line.warn);
+}
+void renderBuild();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void renderBuild(); });
 
 // User activity keeps the device signed in (T6). Throttled: one message a minute at most.
 let lastPing = 0;

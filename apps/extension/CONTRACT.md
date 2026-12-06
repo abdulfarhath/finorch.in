@@ -52,6 +52,7 @@ Rules that hold everywhere:
 | `GET /api/extension/runs/:runId/sheet`, `POST …/sheet/copy` | — / `{ bind }` | Unchanged (B5.7). For a v3 run the side panel fetches it only when `mode = prepare`; it shows the rows when `mode` in the reply is `prepare_check` **or** the run's `start` said `prepare`. |
 | `GET /api/extension/teach/:sessionId/binds`, `POST …/trace` | | v2.1 Teach session (kept while the old recorder page exists). Same shapes as the run routes. |
 | `POST /api/extension/logout` | `{ reason: "unpair" \| "idle" }` | Unchanged. |
+| **CORE2-6** `GET /api/build` (no auth, no user data; D-live1) | — | 200 `zBuildInfo` (`@orchesh/shared` build-info.ts), `no-store`: `{ id: "<sha7>[+dirty]@<MMDD-HHMMSS>" \| "nogit@…", sha: 7–12 hex \| null, dirty, started_at: ISO, min_ext_version: string \| null, head_moved?: boolean (dev only) }`. The side panel reads it when it opens and when it is shown again; it shows "extension <manifest version> · app build <sha>[+]", or "update the extension (the app needs <min> or newer)" when `versionBelow(manifest, min_ext_version)`. A bad or missing answer = "app not reachable" (nothing else changes). Display only: the 426 on pair / device calls stays the gate. |
 
 `POST /api/extension/runs/:runId/pause` is **no longer called**: pause, resume, take over and skip go over the
 WebSocket (`control`, §4). Keep the route if the app uses it.
@@ -60,7 +61,7 @@ WebSocket (`control`, §4). Keep the route if the app uses it.
 
 | Message | Reply |
 |---|---|
-| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: agent palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId } }` (dispatch = the router's pick, ids and names only, loop 7.3) | `{ ok: true }` or `{ ok: false, error, detail? }` |
+| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: agent palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId }, tab_id?: int ≥ 0, tab_hint?: int ≥ 0, tab_origin?: host, use_tab?: true }` (dispatch = the router's pick, ids and names only, loop 7.3; **CORE2-5** `tab_id` = the run's pin, `tab_hint` = the chat's kept tab, below) | `{ ok: true }` or `{ ok: false, error, detail? }` |
 | `{ t: "run", run_id }` (v2.1) | as above; mode then comes from the sheet route (unknown mode → only `WAIT` runs) |
 | `{ t: "teach", session_id }` / `{ t: "teach_stop", session_id }` (v2.1) | as above |
 | **D-96** `{ t: "status" }` | `{ paired: boolean, version: string, device?: string }` (device = its label; never the token). Idle-expired counts as not paired (and logs out) |
@@ -82,8 +83,30 @@ None may hold a value. In the run tab the page script draws a ghost cursor befor
 (`{type:"ghost", rect}`), never over a your-turn (gate) control, never under reduced motion.
 
 What `start` does, in order: re-read the allow-list → (demo: start the recorder, §9) → if the same `run_id` is
-already active, just reconnect → check and open `start_url` in a **new tab** (or, without `start_url`, pick the
-allowed tab used last) → store run id, mode, tab → open the WebSocket.
+already active, just reconnect (a `tab_id` pins it) → **CORE2-5** `tab_id`: use that tab only (open on an allowed
+site), else `tab_gone`; `tab_hint`: use that tab when it is open on an allowed site (go to `start_url` in it only when
+it is on another origin) → else check and open `start_url` in a **new tab** (or, without `start_url`, pick the allowed
+tab used last) → store run id, mode, tab (and `pinned` for a `tab_id`) → open the WebSocket.
+
+**CORE2-5 (SPEC-5 A2 / A4) one hands-run per browser, tab pin.** The extension holds the socket of ONE run: the run
+that needs hands now. A `start` of another run takes the hands; the old run keeps its server state (a waiting run is
+never ended for this, and the stale-run reaper skips waiting runs) and reconnects on demand: the app sends its `start`
+again with its `tab_id`. The server pins a run to the tab of its first `snapshot` (`runs.tab_id`, written once) and
+sends the pin in every WS `start`; a pinned run acts only in that tab and never falls back to "the allowed tab used
+last" (closed or away = no tab). The pin is also kept for the chat's next run (`chat_task_state.tab_id`), which the
+app sends as `tab_hint`.
+
+**D-rev20 busy rule, lost browser, pin origin.** A `start` of another run ALWAYS takes the browser (`tab-pin.ts`
+`startKind`); the extension never refuses it as busy. The old run's socket closes; when it stays closed for 8 s the
+server moves a running / waiting run to `waiting_human` with gate `SETUP` and its chat shows "waiting for the
+browser". Input in that chat (or its continue) sends its `start` again with `tab_id` + `tab_origin`; the reconnect
+closes the `SETUP` gate and the run goes on. `tab_origin` = the host of the snapshot that set the pin
+(`runs.tab_origin`): Chrome reuses tab ids after a restart, so the pinned tab must still be on the same site (same
+host, a sub-host, or the same base domain), else `tab_gone`. A pinned run with no usable tab answers every act,
+OPEN included (also an OPEN while its tab is on a sign-in page), with `result {ok:false, failure: "tab_gone"}` and
+never opens or picks another tab; a WS `start` of a pinned run whose tab is gone sends the same result. The server
+then holds the run ("the tab closed"; a snapshot from another tab is held the same way) and hands the act to the
+loop as held (`paused`: it did not run). CORE2-5 phase 2: the hold card offers [use this tab]: the server clears the pin and the app sends `start` with `use_tab: true`; the start carries the run's site (`tab_origin`, kept on the server) and, for a replay, its `start_url`; the worker pins the allowed tab used last ON THAT SITE only (`useThisTab`; no such tab: `no_tab`), loads the start page in it when it shows another page (the replay restarts from its start, D-rev21), and sends a fresh snapshot; the first snapshot from it pins it (`runs.tab_id`; the server pins only a tab on the kept site) and ends the hold. Only a tab hold offers the button (a run waiting for the browser goes on by its own `start`).
 
 | `error` | Plain meaning |
 |---|---|
@@ -98,6 +121,7 @@ allowed tab used last) → store run id, mode, tab → open the WebSocket.
 | `no_recorder` | demo: tab found, recorder did not start (`detail` = why) |
 | `binds_failed` | demo: the binds route failed (`detail` = HTTP status) |
 | `failed` | Teach stop: upload failed |
+| `tab_gone` | **CORE2-5** the `tab_id` (the run's pinned tab) is closed or no longer on an allowed site. The run is never moved to another tab |
 
 ## 4. WebSocket frames
 
@@ -118,7 +142,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 
 | `t` | Fields | When |
 |---|---|---|
-| `start` | `mode`, `start_url?`, **EXT** `who?`, `title?` | First frame after every (re)connect. Sets the mode. `start_url` is opened only when the run has no tab yet (then a fresh `snapshot` follows). A refused `start_url` answers `result {ok:false, failure: open_*}` |
+| `start` | `mode`, `start_url?`, **EXT** `who?`, `title?`, **CORE2-5** `tab_id?` (the run's pinned tab: the worker acts only there), **D-rev20** `tab_origin?` (its site) | First frame after every (re)connect. Sets the mode. `start_url` is opened only when the run has no tab yet (then a fresh `snapshot` follows). A refused `start_url` answers `result {ok:false, failure: open_*}` |
 | `do` | `act` (object, §5), `value_ttl_ms?` (≤ 30000), extras: `epoch?`, `value?`, `wait_ms?`, `static_set?`, `page_sig?`, `step_id?` | One act. Wait for its `result` (+ `snapshot`) before the next |
 | `gate` | `gate` (12 kinds), **EXT** `step_id?` | The server (explorer `GATE` op, or a recipe gate step) hands a gate to the user (§6) |
 | `focus_tab` | — | Bring the run tab to the front (e.g. with a `gate`) |
@@ -133,8 +157,8 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 
 | `t` | Fields | When |
 |---|---|---|
-| `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`; an element inside an open dialog has `layer: true`, **X14**), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
-| `result` | `ok`, `failure?` (§5.3), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
+| `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`; an element inside an open dialog has `layer: true`, **X14**), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame), **CORE2-5** `tab_id?` (the tab it was taken in: the first one pins the run, `runs.tab_id`; a snapshot from another tab is dropped) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
+| `result` | `ok`, `failure?` (§5.3; **D-rev20** `tab_gone`: a pinned run's tab is gone, nothing ran, no snapshot), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
 | `gate` | `gate` | The extension's gate detector fired, or an act hit a gate control, or the user's manual step hit one; also re-sent after every reconnect while a gate is open |
 | `continue` | **EXT M10** `auto?: true` | User pressed **i did it, continue**; with `auto: true`: the extension saw a LOGIN / OTP / CAPTCHA gate finished and went on by itself (§6). Never `auto` on SUBMIT / PAYMENT; the server ignores an `auto` continue on any other gate kind |
 | `manual_step` | `step` (§7) | User pressed **i did it, continue** after doing the stuck step |
@@ -213,7 +237,9 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 | `file_unavailable` | The file route failed, the type is not allowed, or it is too big |
 | `exec_error` | The page threw while acting |
 | `no_effect` | (D-click2) A CLICK was sent in every allowed way (pointer at the point, the other target, Enter, Space) and the page did not react (no change of address, focus, controls, aria state, message box, element count, text length). A snapshot follows. The server does not know this code yet: it reads it as `exec_error` (a failed try), the same outcome as D-121 "no effect" |
+| `not_typed` | (D-147) A TYPE whose text is not in the box when the content script reads it back (a rich editor that took none of the ways). A snapshot follows. A failed try, never a saved step |
 | `no_page` | No run tab (closed, left the allowed sites), or the content script did not answer |
+| `tab_gone` | **D-rev20** a PINNED run has no usable tab: its pinned tab is closed, the tab id now shows another site (`tab_origin`), or an OPEN while the tab is on a sign-in page. Nothing ran, no other tab was used, no snapshot follows; the server holds the run ("the tab closed") |
 | `snapshot_failed` | The page did not settle in 15 s, left the allow-list, or the snapshot failed (the act may have run: do not retype blindly) |
 | `open_bad_url` | OPEN url is not http(s), http off localhost, or has credentials |
 | `open_not_allowed` | OPEN host has no confirmed site rule → `rule_confirm` |

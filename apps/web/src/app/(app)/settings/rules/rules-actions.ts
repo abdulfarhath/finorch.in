@@ -19,8 +19,8 @@ const zConfirm = z.strictObject({ ruleId: z.uuid(), verdict: zRuleVerdict });
 const zId = z.uuid();
 
 const refresh = () => {
-  revalidatePath("/settings");
-  revalidatePath("/", "layout"); // the right panel lists waiting proposals
+  revalidatePath("/settings", "layout");
+  revalidatePath("/", "layout"); // the chat's rule cards show the answer
 };
 
 /** Confirm a waiting proposal with a verdict (allow / human / stop). Deny is "stop". */

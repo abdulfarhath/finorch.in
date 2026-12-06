@@ -22,7 +22,7 @@ export async function forgetRule(id: unknown): Promise<MemoryResult> {
     if (r) await auditAs(tx, { userId: user.id, actor: "user" }, "memory.forget", p.data, r.scope);
     return r;
   });
-  revalidatePath("/settings");
+  revalidatePath("/settings", "layout");
   return m ? { ok: true, message: "Forgotten." } : { ok: false, message: "That rule is not kept any more." };
 }
 
@@ -33,6 +33,6 @@ export async function forgetAllRules(): Promise<MemoryResult> {
     await auditAs(tx, { userId: user.id, actor: "user" }, "memory.forget", undefined, `all · ${count}`);
     return count;
   });
-  revalidatePath("/settings");
+  revalidatePath("/settings", "layout");
   return { ok: true, message: n ? `Forgot ${n} rule${n === 1 ? "" : "s"}.` : "Nothing to forget." };
 }

@@ -1,7 +1,8 @@
-# Connectors (D-156, owner 6 Dec 2026)
+# Connectors (D-156, owner 6 Dec 2026; D-169 app accounts only)
 
-The apps FINORCH can link to, besides the browser extension (which works on any website). The `/connectors` page shows
-this list from `packages/shared/src/connectors.ts`; keep the two in step.
+A connector is an **app account** you sign in to, as in Claude: FINORCH reads the app's data through the app's own API.
+Websites are not connectors: FINORCH does them in your tab through the browser extension. The `/connectors` page shows
+the list from `packages/shared/src/connectors.ts`; keep the two in step.
 
 Rule for every connector: **R2/R3 stay true.** Data a connector reads goes into the session vault; the AI sees value
 names only (`session.gstin`), never the values. Send, submit and pay stay the user's or a "Click Submit?" Yes (R4, D-cc2).
@@ -18,66 +19,53 @@ names only (`session.gstin`), never the values. Send, submit and pay stay the us
 | Airbyte | ELv2 platform; connectors mixed | Ideas for sync | Ideas only |
 | Official APIs (India) | Government / vendor terms | GST via GSP, IRP e-invoice, e-way bill, IT ERI, Account Aggregator, DigiLocker, Tally, Zoho Books | Build ourselves; some need a licence or partner |
 
-## The list (every connector we can add)
-Status key: **now** = works today · **A** = copy from Activepieces (MIT) · **API** = official API, we write it · **lic** = needs a licence or partner · **browser** = no API, the extension does it
+## The list (D-169: app accounts only)
+Status key: **A** = copy from Activepieces (MIT) · **API** = official API, we write it · **now** = built.
+A card on the page shows ONE control: [connect] (the provider's client id and secret are set), "connected as X" +
+[disconnect], TallyPrime's local [connect], or a muted "not set up".
 
-### Finance and tax (India first)
-| Connector | How | Status |
-|---|---|---|
-| GST portal (returns, GSTR-2B, ledger) | GSP partner API (Masters India, ClearTax, Cygnet, or Tally as GSP); today: browser | lic / browser |
-| e-Invoice (IRP: IRN, QR) | IRP API via GSP | lic |
-| e-Way Bill | NIC e-way bill API via GSP (same API user) | lic |
-| Income tax e-filing (ITR, 26AS, AIS) | ERI API (your docs: `~/Documents/ERI`, Tier-1 brief) | lic (ERI registration) |
-| TRACES (TDS, Form 16, 26AS) | no API | browser |
-| MCA21 (company master data, filings) | no public API | browser |
-| EPFO / ESIC | no API | browser |
-| TallyPrime | XML/JSON over HTTP on the user's PC (`localhost:9000`); the extension can reach it | API (local) |
-| Zoho Books (India) | REST v4, `zohoapis.in`, 100 calls/min | A + API |
-| QuickBooks, Xero | REST + OAuth | A |
-| Busy, Marg | no open API | browser / file export |
-| Bank statements (all banks) | Account Aggregator (Sahamati spec v2) via Setu / Finvu, needs FIU licence | lic |
-| Bank corporate APIs (ICICI, HDFC, Axis) | bank partner programs | lic |
-| Razorpay, Cashfree, PayU | REST (read payments, settlements); no payouts by AI | A + API |
-| DigiLocker (PAN, Aadhaar, certificates) | partner API, MeitY onboarding and agreement | lic |
-| PAN / GSTIN verification | Protean / API Setu | lic |
+| Group | Connector (id) | How | Status |
+|---|---|---|---|
+| Mail, calendar and contacts | Gmail (`gmail`) | Google OAuth (restricted scope: Google security review) | A |
+| | Outlook mail + calendar (`outlook`) | Microsoft Graph | A |
+| | Google Calendar (`google-calendar`) | Google OAuth | A |
+| | Google Contacts (`google-contacts`) | Google People API, OAuth | A / API |
+| | Microsoft Contacts (`microsoft-contacts`) | Microsoft Graph contacts / people | A / API |
+| Files | Google Drive, Sheets, Docs (`google-drive`) | Google OAuth | A |
+| | OneDrive, SharePoint, Excel 365 (`onedrive`) | Microsoft Graph | A |
+| | Dropbox (`dropbox`) | OAuth | A |
+| Accounting | TallyPrime (`tally`) | XML/JSON over HTTP on the user's PC (`localhost:9000`) through the extension (C3a, D-157) | **now** (local) |
+| | Zoho Books India (`zoho-books`) | REST v3, `zohoapis.in`, 100 calls/min; read only: orgs, invoices, bills, contacts (D-163, D-172) | **built** (C1 OAuth) |
+| | QuickBooks (`quickbooks`), Xero (`xero`) | REST + OAuth | A |
+| CRM | Zoho CRM India (`zoho-crm`) | REST v8, `zohoapis.in`; read only: accounts (with GSTIN / PAN), contacts, deals, leads (D-172) | **built** (C1 OAuth) |
+| | HubSpot (`hubspot`), Salesforce (`salesforce`) | OAuth | A |
+| Team chat | Slack (`slack`), Microsoft Teams (`teams`) | OAuth | A |
+| Notes | Notion (`notion`) | OAuth | A |
+| Custom | Custom MCP server (`mcp`) | Paste a link; our MCP client (C4, D-conn4) | **now** |
 
-### Mail, chat and calendar
-| Connector | How | Status |
-|---|---|---|
-| Gmail | Google OAuth (restricted scope: Google security review) | A |
-| Outlook mail + calendar | Microsoft Graph | A |
-| Google Calendar | Google OAuth | A |
-| WhatsApp Business (Cloud API) | Meta API; personal WhatsApp stays browser | A + browser |
-| Slack, Microsoft Teams | OAuth | A |
-| Telegram | Bot API | A |
+Not connectors (D-169): websites and portals with no API (TRACES, MCA21, EPFO and ESIC, Busy and Marg, the GST portal
+screens) are done by the extension in your tab. File uploads are part of the chat. Payment apps, bank APIs, Telegram,
+Box, Airtable, Trello, Asana, ClickUp, Jira, Postgres / MySQL, webhooks, WhatsApp Business and a local folder are off
+the list until the owner asks for them.
 
-### Files and documents
-| Connector | How | Status |
-|---|---|---|
-| Uploads (PDF, Excel, images) | app sessions | **now** |
-| Google Drive, Sheets, Docs | Google OAuth | A |
-| OneDrive, SharePoint, Excel 365 | Microsoft Graph | A |
-| Dropbox, Box | OAuth | A |
-| Local folder on the PC | extension download folder (P5 downloads permission, open owner choice) | API (local) |
+## Later (partner APIs)
+Not on the page. Each needs a licence or a partner agreement first (step C5).
 
-### Work tools and CRM
-| Connector | How | Status |
+| API | How | Needs |
 |---|---|---|
-| Notion, Airtable, Trello, Asana, ClickUp, Jira | OAuth | A |
-| Zoho CRM, HubSpot, Salesforce | OAuth | A |
-| Postgres, MySQL (read-only) | connection string | A / MCP patterns |
-
-### Any other app
-| Connector | How | Status |
-|---|---|---|
-| Browser extension (any website) | our extension | **now** |
-| Custom MCP server (paste a URL) | MCP client in the app | API (we build it) |
-| Webhook (in and out) | signed HTTP | API |
+| GST (returns, GSTR-2B, ledger) | GSP partner API (Masters India, ClearTax, Cygnet, or Tally as GSP) | GSP partner |
+| e-Invoice (IRP: IRN, QR) | IRP API via GSP | GSP partner |
+| e-Way Bill | NIC e-way bill API via GSP (same API user) | GSP partner |
+| Income tax e-filing (ITR, 26AS, AIS) | ERI API (owner's docs: `~/Documents/ERI`, Tier-1 brief) | ERI registration |
+| Bank statements (all banks) | Account Aggregator (Sahamati spec v2) via Setu / Finvu | FIU licence |
+| Bank corporate APIs (ICICI, HDFC, Axis) | bank partner programs | each bank's approval |
+| DigiLocker (PAN, Aadhaar, certificates) | partner API, MeitY onboarding | partner agreement |
+| PAN / GSTIN check | Protean / API Setu | API Setu partner |
 
 ## Build order (each a lane in its own worktree, tests required)
 | Step | What | Size |
 |---|---|---|
-| C0 | Menu item **connectors** (`nav.ts` NAV + icon + `terms.ts`), page `/connectors`: a catalog from one data file `packages/shared/src/connectors.ts` (id, name, group, how, status), cards grouped as above, search box, status chip (connected / ready to add / needs a partner / works in the browser). "Browser extension" and "Uploads" show connected (from the shell's extension state). Each other card: [notify me] saves interest (one table row, RLS). Matches TASTE (small, one main button). Tests: catalog schema, page render, nav | small |
+| C0 | Menu item **connectors** (`nav.ts` NAV + icon + `terms.ts`), page `/connectors`: a catalog from one data file `packages/shared/src/connectors.ts` (id, name, group, how, status), cards grouped as above, search box. (D-169 removed the status chips, the website cards and [notify me]; the `connector_interest` table stays unused.) Tests: catalog schema, page render, nav | small |
 | C1 | Connection core: `connections` table (user_id, connector, encrypted token in the vault, scopes, status; RLS), OAuth start/callback routes, token refresh, disconnect. Brain gets connector actions as tools that return value NAMES only (R2/R3) | medium |
 | C2 | First 3 from Activepieces (MIT): Google Drive/Sheets, Gmail (read + draft only; send = gate), Microsoft 365 (Outlook, OneDrive, Excel) | medium |
 | C3 | Local: TallyPrime via the extension (`localhost:9000`, host permission), Zoho Books India | medium |

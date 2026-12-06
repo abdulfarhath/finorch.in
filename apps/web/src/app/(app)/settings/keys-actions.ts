@@ -48,7 +48,7 @@ export async function addApiKey(input: unknown): Promise<KeyResult> {
       id, userId: user.id, label, ...sealed, status: role === "main" ? "active" : "spare", lastTestedAt: new Date(),
     });
     await auditAs(tx, who(user.id), "api_key.add", id, role);
-    revalidatePath("/settings");
+    revalidatePath("/settings", "layout");
     return { ok: true, message: T.keyAdded(role) };
   });
 }
@@ -74,7 +74,7 @@ export async function testApiKeyById(input: unknown): Promise<KeyResult> {
       .set({ ...(spare ? {} : { status: tested ? "active" : "invalid" }), lastTestedAt: new Date() })
       .where(eq(apiKeys.id, row.id));
     await auditAs(tx, who(user.id), "api_key.test", row.id, tested ? "ok" : "rejected");
-    revalidatePath("/settings");
+    revalidatePath("/settings", "layout");
     return tested ? { ok: true, message: T.testOk } : { ok: false, message: spare ? T.testSpareRejected : T.testRejected };
   });
 }
@@ -91,7 +91,7 @@ export async function removeApiKey(input: unknown): Promise<KeyResult> {
       if (spare) await tx.update(apiKeys).set({ status: "active" }).where(eq(apiKeys.id, spare.id));
     }
     await auditAs(tx, who(user.id), "api_key.remove", id.data);
-    revalidatePath("/settings");
+    revalidatePath("/settings", "layout");
     return { ok: true, message: `${T.keyRemoved} ${T.removeNote}` };
   });
 }
@@ -106,8 +106,8 @@ export async function saveLimit(input: unknown): Promise<KeyResult> {
     await tx.update(users).set({ settings: { ...row.settings, ...parsed.data } }).where(eq(users.id, user.id));
     const { monthlyTokenLimit, alertPct } = parsed.data;
     await auditAs(tx, who(user.id), "settings.limits", user.id, `limit ${monthlyTokenLimit} · warn ${alertPct}%`);
-    revalidatePath("/settings");
-    revalidatePath("/usage");
+    revalidatePath("/settings", "layout");
+    revalidatePath("/settings/usage");
     return { ok: true, message: T.limitSaved };
   });
 }

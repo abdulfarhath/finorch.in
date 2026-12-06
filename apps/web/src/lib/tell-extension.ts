@@ -10,7 +10,7 @@ import { autoPairCode } from "@/app/(app)/settings/actions";
 /** Extension reply (apps/extension CONTRACT.md §3). Untrusted: checked with zod. */
 const zExtError = z.enum([
   "not_paired", "busy", "no_hosts", "no_tab", "bad_url", "not_allowed_url", "not_granted", "open_failed", "no_page",
-  "no_recorder", "binds_failed", "failed",
+  "no_recorder", "binds_failed", "failed", "tab_gone",
 ]);
 const zAppReply = z.union([
   z.object({ ok: z.literal(true) }),
@@ -24,6 +24,14 @@ export type ExtStart = {
   start_url?: string;
   title?: string;
   who?: "gst" | "shopping" | "reports" | "hr" | "sand" | "cyan";
+  /** CORE2-5 A4: the run's pinned tab (runs.tab_id): a reconnect on demand acts there only. */
+  tab_id?: number;
+  /** D-rev20: the pin's host (runs.tab_origin): the pinned tab must still be on that site (tab ids are reused). */
+  tab_origin?: string;
+  /** CORE2-5 A4: the chat's kept tab (chat_task_state.tab_id) for its next run: preferred, not binding. */
+  tab_hint?: number;
+  /** CORE2-5 phase 2 [use this tab]: re-pin the held run to the allowed tab in front. */
+  use_tab?: true;
 };
 
 type ExtRuntime = { sendMessage?: (id: string, msg: unknown) => Promise<unknown> };
@@ -159,6 +167,9 @@ export async function startInExtension(
     ...(s.start_url ? { start_url: s.start_url.slice(0, 500) } : {}),
     ...(s.title ? { title: s.title.slice(0, 80) } : {}),
     ...(s.who ? { who: s.who } : {}),
+    ...(s.tab_id !== undefined ? { tab_id: s.tab_id } : {}),
+    ...(s.tab_id !== undefined && s.tab_origin ? { tab_origin: s.tab_origin } : {}),
+    ...(s.tab_hint !== undefined ? { tab_hint: s.tab_hint } : {}),
     ...(pick ? { dispatch: pick } : {}),
   };
   // D-96: before the start, pair this browser by itself when the extension answers and is not paired (one try).

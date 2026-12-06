@@ -13,6 +13,7 @@
 import { AiError } from "@orchesh/ai-proxy";
 import { chatOfRun, eq, runs, withUser, type Tx } from "@orchesh/db";
 import { appDb } from "../db";
+import { later } from "../later";
 import { runTokenCap } from "../engine/explorer";
 import { appendCard, textCard } from "../orchestrator-chat";
 import { brainOn, modelThink } from "./brain";
@@ -60,7 +61,7 @@ function realSteps(userId: string, runId: string): EventSteps {
  */
 export function brainEventLater(userId: string, runId: string, kind: BrainEventKind, tag?: string, o: { pause?: string } = {}): void {
   if (!brainOn() || !eventAfterPause(o.pause)) return;
-  void brainEventFlow(runId, kind, tag, realSteps(userId, runId)).catch((e: unknown) => {
+  later(`brain event ${kind}`, () => brainEventFlow(runId, kind, tag, realSteps(userId, runId)).catch((e: unknown) => {
     console.error(`brain: event ${kind} for run ${runId} failed: ${e instanceof Error ? e.name : typeof e}`);
-  });
+  }));
 }

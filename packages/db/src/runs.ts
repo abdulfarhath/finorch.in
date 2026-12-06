@@ -8,21 +8,34 @@ import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-
 import { zRunStatus, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import { audit } from "./audit.ts";
 import type { Tx } from "./client.ts";
-import { chatTaskState, gateEvents, runSteps, runs, skills, subagents, workSessions, type RunLoopState, type TrainingLoopState } from "./schema.ts";
+import { chats, gateEvents, runSteps, runs, skills, subagents, users, type RunLoopState, type TrainingLoopState } from "./schema.ts";
 
 const S = zRunStatus.enum;
 
-/** Legal run status moves. Same pairs as orchesh_run_status_check() in migration 0004. */
+/**
+ * Legal run status moves. Same pairs as orchesh_run_status_check() (0004, replaced by 0020 for needs_repair).
+ * CORE2-5 (SPEC-5 §5.4, A1): `needs_repair` = a replay could not do a step after its self-heal (the page changed). It is
+ * neither "waiting for you" (waiting_human) nor a user pause / parked side task (paused).
+ */
 export const RUN_TRANSITIONS: Record<RunStatus, readonly RunStatus[]> = {
   [S.queued]: [S.running, S.waiting_human, S.paused, S.failed, S.stopped],
-  [S.running]: [S.waiting_human, S.paused, S.ready_to_submit, S.done, S.failed, S.stopped],
+  [S.running]: [S.waiting_human, S.paused, S.ready_to_submit, S.needs_repair, S.done, S.failed, S.stopped],
   [S.waiting_human]: [S.running, S.paused, S.failed, S.stopped],
   [S.paused]: [S.running, S.waiting_human, S.failed, S.stopped],
   [S.ready_to_submit]: [S.running, S.waiting_human, S.paused, S.done, S.failed, S.stopped],
+  [S.needs_repair]: [S.running, S.waiting_human, S.paused, S.failed, S.stopped],
   [S.done]: [],
   [S.failed]: [],
   [S.stopped]: [],
 };
+
+/**
+ * CORE2-5 (A1): where a run that the engine must hold goes. A changed page (replay could not match it after its
+ * self-heal) is `needs_repair` when the current status may move there (from running); every other hold, and a changed
+ * page seen while the run already waits, is `paused` as before.
+ */
+export const holdStatus = (current: RunStatus, pageChanged: boolean): RunStatus =>
+  pageChanged && RUN_TRANSITIONS[current].includes(S.needs_repair) ? S.needs_repair : S.paused;
 
 const TERMINAL_RUN_STATUSES: readonly RunStatus[] = [S.done, S.failed, S.stopped];
 export const isTerminal = (s: RunStatus) => TERMINAL_RUN_STATUSES.includes(s);
@@ -62,35 +75,60 @@ async function latestSignedSkill(tx: Tx, subagentId: string) {
 /**
  * Creates a run. `replay` / `prepare` / `demo` of a saved soldier: pass `subagentId`, the run takes its latest
  * signed skill version. `training`: no skill yet (FX5.4 saves the steps); pass the order as `goal`.
- * Every run belongs to a work session; one active run per session (unique index `runs_one_active_per_session`).
+ * Every run belongs to a work session (its values). CORE2-5 (R-5, RN-4): the run slot is the CHAT's, not the
+ * session's or the user's: `chatId` writes runs.chat_id, and only an active run of the SAME chat refuses the start
+ * (unique index `runs_one_active_per_chat`, 0020). A paused run (user pause, parked side task) does not hold the slot.
+ * No `chatId` (POST /api/runs): the run has no chat; one active no-chat run per user (D-rev20).
  */
 export async function createRun(
   tx: Tx,
-  r: { userId: string; sessionId: string; mode: RunMode; subagentId?: string | null; goal?: string | null; loopState?: RunLoopState },
+  r: {
+    userId: string; sessionId: string; chatId?: string | null; mode: RunMode; subagentId?: string | null; goal?: string | null;
+    loopState?: RunLoopState;
+  },
 ) {
   const skill = r.subagentId ? await latestSignedSkill(tx, r.subagentId) : null;
   // demo ("i will show you", F-03 b) records a new task too: no skill yet, like training.
   if (!skill && r.mode !== "training" && r.mode !== "demo") throw new RunError("conflict", "Only a learning run starts without a saved subagent.");
-  // Lock the session row, so two starts cannot both pass the check below.
-  const [s] = await tx.select({ id: workSessions.id }).from(workSessions).where(eq(workSessions.id, r.sessionId)).for("update");
-  if (!s) throw new RunError("not_found", "Session not found.");
-  // M12 J7: a run parked for a side task (chat_task_state.parked_run_id, paused) does not block the side task's run.
-  const [active] = await tx.select({ id: runs.id, status: runs.status, startedAt: runs.startedAt }).from(runs)
-    .where(and(
-      eq(runs.sessionId, r.sessionId), notInArray(runs.status, [...TERMINAL_RUN_STATUSES]),
-      sql`not (${runs.status} = 'paused' and exists (select 1 from ${chatTaskState} where ${chatTaskState.parkedRunId} = ${runs.id}))`,
-    )).limit(1);
-  if (active && await neverStarted(tx, active)) {
-    // loop 4.1: the extension never picked this run up (no tab, closed panel, page left), so it can never connect.
-    await transition(tx, active.id, S.failed);
-    await audit(tx, { userId: r.userId, actor: "system", action: "run.fail", target: active.id, detail: "the extension never took the run; a new start came" });
-  } else if (active) throw new RunError("conflict", "Another run is still open and waits for you. Finish it, or stop it with \"stop\" on its card or in the side panel, then give the order again.");
+  const chatId = r.chatId ?? null;
+  if (chatId) {
+    // Lock the CHAT row (RLS: the caller's own), so two starts in one chat cannot both pass the check below.
+    const [c] = await tx.select({ id: chats.id }).from(chats).where(eq(chats.id, chatId)).for("update");
+    if (!c) throw new RunError("not_found", "Chat not found.");
+    const [active] = await tx.select({ id: runs.id, status: runs.status, startedAt: runs.startedAt }).from(runs)
+      .where(and(eq(runs.chatId, chatId), notInArray(runs.status, [...SLOT_FREE_STATUSES]))).limit(1);
+    if (active && await neverStarted(tx, active)) {
+      // loop 4.1: the extension never picked this run up (no tab, closed panel, page left), so it can never connect.
+      await transition(tx, active.id, S.failed);
+      await audit(tx, { userId: r.userId, actor: "system", action: "run.fail", target: active.id, detail: "the extension never took the run; a new start came" });
+    } else if (active) throw new RunError("conflict", CHAT_SLOT_TAKEN);
+  } else {
+    // D-rev20: a run with no chat (POST /api/runs) is limited to one active no-chat run per user (RLS: the caller's
+    // runs). Lock the user's row so two such starts cannot both pass.
+    const [u] = await tx.select({ id: users.id }).from(users).where(eq(users.id, r.userId)).for("update");
+    if (!u) throw new RunError("not_found", "User not found.");
+    const [active] = await tx.select({ id: runs.id, status: runs.status, startedAt: runs.startedAt }).from(runs)
+      .where(and(isNull(runs.chatId), notInArray(runs.status, [...SLOT_FREE_STATUSES]))).limit(1);
+    if (active && await neverStarted(tx, active)) {
+      await transition(tx, active.id, S.failed);
+      await audit(tx, { userId: r.userId, actor: "system", action: "run.fail", target: active.id, detail: "the extension never took the run; a new start came" });
+    } else if (active) throw new RunError("conflict", NO_CHAT_SLOT_TAKEN);
+  }
   const [run] = await tx.insert(runs).values({
-    userId: r.userId, sessionId: r.sessionId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
+    userId: r.userId, sessionId: r.sessionId, chatId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
     ...(r.loopState ? { loopState: r.loopState } : {}),
   }).returning();
   return run!;
 }
+
+/** Statuses that do not hold a chat's run slot (same list as the `runs_one_active_per_chat` predicate, 0020). */
+export const SLOT_FREE_STATUSES: readonly RunStatus[] = [S.done, S.failed, S.stopped, S.paused];
+
+/** D-rev20: the refusal when another run started outside a chat is still open. */
+export const NO_CHAT_SLOT_TAKEN = "Another run started outside a chat is still open. Finish it or stop it first.";
+
+/** The refusal when this chat's own task is still open (another chat never blocks: RN-4). */
+export const CHAT_SLOT_TAKEN = "This chat's task is still open. Finish it, pause it or stop it, then give the order again.";
 
 /** A run the extension never picked up: still queued, never running, no step logged (same test as `endUnstartedRun`). */
 async function neverStarted(tx: Tx, r: { id: string; status: RunStatus; startedAt: Date | null }): Promise<boolean> {
@@ -176,7 +214,11 @@ async function closeOpenGates(tx: Tx, runId: string, now: Date): Promise<boolean
  * Opens a human gate and moves the run to waiting_human (a paused run stays paused).
  * Idempotent: the same kind already open → that row. A different open kind is closed first (one open gate per run).
  */
-export async function openGate(tx: Tx, runId: string, g: { kind: HandoverKind; stepId?: string | null }) {
+/**
+ * `hold` (CORE2-5 phase 2, RN-5): the status the run waits in. Default waiting_human ("waiting for you"); a replay
+ * step that could not be done is `needs_repair` (the gate row names the step). A paused run stays paused.
+ */
+export async function openGate(tx: Tx, runId: string, g: { kind: HandoverKind; stepId?: string | null; hold?: typeof S.waiting_human | typeof S.needs_repair }) {
   const run = await lockRun(tx, runId);
   if (isTerminal(run.status)) throw new RunError("conflict", `The run is ${run.status}.`);
   const [open] = await tx.select().from(gateEvents)
@@ -185,7 +227,8 @@ export async function openGate(tx: Tx, runId: string, g: { kind: HandoverKind; s
   if (open) await closeOpenGates(tx, runId, new Date());
   const [row] = await tx.insert(gateEvents)
     .values({ userId: run.userId, runId, kind: g.kind, stepId: g.stepId ?? null }).returning();
-  if (run.status !== S.paused) await transition(tx, runId, S.waiting_human);
+  const hold = g.hold ?? S.waiting_human;
+  if (run.status !== S.paused && (hold === S.waiting_human || run.status !== S.waiting_human)) await transition(tx, runId, hold);
   return row!;
 }
 
@@ -198,7 +241,8 @@ export async function closeGate(tx: Tx, runId: string) {
   if ((run.loopState as { training?: { phase?: string } } | null)?.training?.phase === "stuck")
     throw new RunError("conflict", "Do the step in the site tab, then press “done” on its card in the chat.");
   await closeOpenGates(tx, runId, new Date());
-  return run.status === S.waiting_human ? transition(tx, runId, S.running) : run;
+  // CORE2-5 phase 2: continue on a needs_repair step (done by hand) goes on like a gate.
+  return run.status === S.waiting_human || run.status === S.needs_repair ? transition(tx, runId, S.running) : run;
 }
 
 /** Run + steps + gates for the run page. */

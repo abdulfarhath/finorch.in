@@ -76,7 +76,7 @@ function setup(z: ReturnType<typeof fakeZoho>, vault: Record<string, string> = {
     available: async () => found,
     putValue: async (name, label, value) => { values.set(name, { label, value }); return name; },
     putFile: async (name, fileName, mime, bytes) => { files.set(name, { fileName, mime, text: bytes.toString("utf8") }); },
-    valueOf: async (n) => vault[n] ?? values.get(n)?.value ?? null,
+    getValue: async (n) => vault[n] ?? values.get(n)?.value ?? null,
     createCall: async () => "call-1",
     token: async () => TOKEN,
     fetch: z.f,
@@ -195,7 +195,7 @@ test("D-163: list_invoices saves a CSV file (formula guard), passes the filters,
   const f = s.files.get("file.zoho_invoices")!;
   assert.equal(f.mime, "text/csv");
   assert.match(f.fileName, /^zoho-invoices-\d{4}-\d{2}-\d{2}\.csv$/);
-  const lines = f.text.replace(/^﻿/, "").trim().split("\r\n");
+  const lines = f.text.replace(/^\uFEFF/, "").trim().split("\r\n");
   assert.equal(lines[0], "invoice_number,date,due_date,customer_name,status,currency_code,total,balance,reference_number");
   assert.equal(lines.length, 3);
   assert.ok(lines[1]!.endsWith(",'=HYPERLINK(1)"), "a formula cell gets a leading '");

@@ -664,19 +664,297 @@
           "id": "C3",
           "item": "Local: TallyPrime through the extension (localhost:9000), Zoho Books India (zohoapis.in)",
           "passes": true,
-          "notes": "C3a TallyPrime done in lane/tally (D-157): extension optional permission + read-only whitelist (companies, ledgers, day book), CSV into session files, AI sees name/rows/columns only, [connect] on /connectors. Open: export from chat waits for the C1 tool interface (seam: exportTallyToSession in apps/web/src/lib/tally-link.ts); not yet tried against a real TallyPrime. C3b Zoho Books done in lane/conn-zoho (D-163): C1 provider zoho-books (accounts.zoho.in, read scopes, comma separator, offline + consent), read-only GET tools list_orgs / list_invoices / list_bills / list_contacts (CSV via putFile) and get_invoice (values), org refs session.zoho_org_<letter>, one retry on 429; catalog state 'account'. Tests: providers/zoho-books.test.ts (fake Zoho, no network). Not tried against a real Zoho org; owner sets ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET (api-console.zoho.in)."
+          "notes": "C3a TallyPrime done in lane/tally (D-157): extension optional permission + read-only whitelist (companies, ledgers, day book), CSV into session files, AI sees name/rows/columns only, [connect] on /connectors. Open: export from chat waits for the C1 tool interface (seam: exportTallyToSession in apps/web/src/lib/tally-link.ts); not yet tried against a real TallyPrime. C3b Zoho Books done in lane/conn-zoho (D-163): C1 provider zoho-books (accounts.zoho.in, read scopes, comma separator, offline + consent), read-only GET tools list_orgs / list_invoices / list_bills / list_contacts (CSV via putFile) and get_invoice (values), org refs session.zoho_org_<letter>, one retry on 429; catalog state 'account'. Tests: providers/zoho-books.test.ts (fake Zoho, no network). D-172 (7 Dec): Zoho CRM added (zoho-crm: list_accounts with GSTIN/PAN, list_contacts, list_deals, list_leads), both on the owner's copied vcfo-suite Zoho client/dc/ids/crm; Zoho-oauthtoken header, revoke by query, dead grant = connect again; catalog zoho-books + zoho-crm 'connected'. Not tried against a real Zoho org; owner sets ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET (api-console.zoho.in, both redirect URIs)."
         },
         {
           "id": "C4",
           "item": "Custom MCP server connector (paste a URL)",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/conn-core, D-conn4: lib/connections/mcp.ts (own Streamable HTTP client, provider mcp:<host>, allow / ask-first marks), McpPanel on /connectors. Test: lib/connections/mcp.test.ts (local fake MCP server). No MCP OAuth yet (bearer token only)."
         },
         {
           "id": "C5",
           "item": "Licensed India APIs after each partner exists: GSP (GST, e-invoice, e-way bill), ERI, Account Aggregator, DigiLocker",
           "passes": false,
           "notes": "Owner: partner and licence choices."
+        }
+      ]
+    },
+    {
+      "id": "CORE2",
+      "name": "Core v2: fix the causes, not the cases (owner 6 Dec evening)",
+      "spec": "specs/SPEC-5-core-v2.md",
+      "reviewed": false,
+      "note": "Spec: specs/SPEC-5-core-v2.md (frozen). Research: docs/product/RESEARCH-core-v2.md. Order: CORE2-0 (bench) first; it gates every other item. Gate = pnpm typecheck && pnpm test (the bench lives in pnpm test) && eslint on changed files. Acceptance = named bench scenarios (SPEC-5 §7.2) or render tests (§8). owner_chat names the chat that builds the item: fix-run-send-and-agents builds CORE2-0, 1, 3, 4; finorch-claude-code-agent-plan builds CORE2-2, 5, 6 and every CORE2-UI item; CORE2-7 is the owner's. One worktree per item, merge one at a time, tell the other chat before each merge, migrations numbered in merge order from 0019. Parked and folded in: lanes replay-fix (into CORE2-3, functional parts only, no guard code), conn-base, conn-google, conn-ms and conn-zoho (resume after CORE2-3 on the new connectors list, U8), and the task-values plan (into CORE2-1). No new guardrails; R2 and D-cc2 stay.",
+      "items": [
+        {
+          "id": "CORE2-0",
+          "item": "Bench (SPEC-5 §7): headless harness in pnpm test (apps/web/src/bench, PGlite, scripted model behind setModelTransport, fake extension through the real gateway, jsdom executor, wa.test / yt.test / lite fixtures, seams S1-S8, invariants I1-I10, strict knownRed). Every SPEC-5 §7.2 scenario exists; red ones fail on 3ee61c1 and carry knownRed.",
+          "acceptance": [
+            "pnpm test runs the bench in about 60 s or less",
+            "every SPEC-5 §7.2 scenario exists with its 'On 3ee61c1' result recorded",
+            "whatsapp:send-only-after-yes",
+            "whatsapp:lexical-box-typed-read-back",
+            "lite:login-fill-captcha-submit-yes",
+            "contract:fake-extension-frames-pass-zClientFrame",
+            "contract:failure-codes-match-contract"
+          ],
+          "owner_chat": "fix-run-send-and-agents",
+          "passes": true,
+          "notes": "Built on lane/core2-bench (from lane/core2-spec 134fdc7). pnpm bench: 47 scenarios, 8 green, 39 known red (node:test TODO with the reason; a known red that passes fails the bench). About 35-45 s (10 files in parallel; one PGlite per file, one user per scenario). Green: whatsapp:send-only-after-yes, whatsapp:lexical-box-typed-read-back, postcond:typed-tick-only-when-box-holds-text, words:connector-value-name-not-secret, runs:new-chat-and-run-names, lite:login-fill-captcha-submit-yes, contract:fake-extension-frames-pass-zClientFrame, contract:failure-codes-match-contract. Deviation from SPEC-5 7.2: values:model-never-sees-values is RED on 3ee61c1 (R2 leak: a clicked label holding the value is saved in the recipe and sent to tidy) -> knownRed CORE2-3. Two-item rows: values:wa-then-yt-same-chat, values:yt-then-wa-same-chat, values:side-task-values-isolated = CORE2-1+CORE2-5; values:run-button-other-contact, values:api-runs-start-same-path = CORE2-1+CORE2-3. values:*-new-chat and values:profile-pan-kept are red on the CORE2-1 contract only (run_values / profile_values): the symptom does not show on that path on 3ee61c1. Hosts whatsapp.test / youtube.test (guessStartUrl needs the label). Not in CORE2-0: words matrix modes demo/prepare and state WORKING; live:* (CORE2-6) and ui:* (CORE2-UI). Findings list: loop/LEARNINGS.md (CORE2-0). Decision D-bench1."
+        },
+        {
+          "id": "CORE2-1",
+          "item": "Order-scoped values (SPEC-5 §5.1): run_values + profile_values (migration in merge order, RLS), one startRun() for chat, [run], retry, side task, /api/runs, demo, Recorder import; resolution run -> default -> profile -> ask; forgetOrderValues and the value word lists removed.",
+          "acceptance": [
+            "values:wa-then-yt-same-chat",
+            "values:wa-then-yt-new-chat",
+            "values:yt-then-wa-same-chat",
+            "values:yt-then-wa-new-chat",
+            "values:run-button-other-contact",
+            "values:retry-uses-own-values",
+            "values:side-task-values-isolated",
+            "values:api-runs-start-same-path",
+            "values:profile-pan-kept",
+            "values:model-never-sees-values"
+          ],
+          "owner_chat": "fix-run-send-and-agents",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "CORE2-2",
+          "item": "One controller (SPEC-5 §6): (state x intent) -> action for training, replay, demo and prepare; one entry for chat words, card buttons and the side panel; the brain gets the state and the allowed intents only; word-list paths deleted (§6.5). C1 hintHasSecret is fixed by D-secret1; keep its scenario green.",
+          "acceptance": [
+            "words:its-done-every-state-and-mode",
+            "words:ok-sorted-every-state-and-mode",
+            "words:type-it-again-every-state-and-mode",
+            "words:i-pressed-send-every-state-and-mode",
+            "words:brain-offers-only-allowed-actions",
+            "words:one-reply-per-message-no-canned-refusal",
+            "words:review-after-end-no-run-not-found",
+            "words:buttons-and-side-panel-same-path",
+            "words:keep-this-saves-the-rule",
+            "words:one-rule-card-only",
+            "words:connector-value-name-not-secret"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "CORE2-3",
+          "item": "Parameterised intent recipes (SPEC-5 §5.2): recipe format 4 with params, start {url, url_pattern, reset}, intent steps with {param} targets, page identity = URL pattern + landmarks, strict role+name targets, cache key without values, one AI self-heal that writes a new version, re-learn after 2 failed runs. Folds in lane/replay-fix (functional parts only).",
+          "acceptance": [
+            "recipes:teach-with-chat-already-open-full-recipe",
+            "recipes:replay-changed-list-no-pause",
+            "recipes:replay-for-another-contact",
+            "recipes:ambiguous-target-is-a-miss",
+            "recipes:self-heal-writes-new-version",
+            "recipes:relearn-after-two-failed-runs",
+            "whatsapp:search-before-open",
+            "whatsapp:list-order-changes-opens-right-row",
+            "youtube:play-right-result-past-sponsored-row"
+          ],
+          "owner_chat": "fix-run-send-and-agents",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "CORE2-4",
+          "item": "Postconditions per intent (SPEC-5 §5.3): code registry (open_url, search, open_item, type, select, click, send, submit, play, gate), polled 100/250/500/1000 ms with 5 s timeout; the checklist ticks only on a passed postcondition; a failure goes to self-heal, then needs repair.",
+          "acceptance": [
+            "postcond:opened-chat-tick-only-when-open",
+            "postcond:typed-tick-only-when-box-holds-text",
+            "postcond:checklist-ticks-from-postcondition-not-model-claim",
+            "postcond:sent-tick-only-when-bubble-shows",
+            "whatsapp:wrong-row-is-not-ticked"
+          ],
+          "owner_chat": "fix-run-send-and-agents",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "CORE2-5",
+          "item": "Runs and chats (SPEC-5 §5.4): one active run per chat (runs.chat_id), status needs_repair apart from waiting_human and paused, chat owns agent + skill, route chat skill -> known skill -> learn, placement by chat agent / site / ask once, run pinned to a tab id.",
+          "acceptance": [
+            "runs:paused-run-in-chat-a-does-not-block-chat-b",
+            "runs:waiting-vs-needs-repair-shown-apart",
+            "runs:second-order-in-chat-replays",
+            "runs:skill-saved-under-chat-agent",
+            "runs:known-skill-routed-first",
+            "runs:two-wa-tabs-acts-on-pinned-tab",
+            "runs:new-chat-and-run-names"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "Phase 1 0831b3f + D-rev20 12bf45b; phase 2 D-core2-5b..e. Green: runs:waiting-vs-needs-repair-shown-apart, runs:second-order-in-chat-replays, runs:known-skill-routed-first, runs:new-chat-and-run-names, runs:use-this-tab-repins (runs-tab.bench.ts). Cross-item only (knownRed kept): runs:paused-run-in-chat-a-does-not-block-chat-b, runs:skill-saved-under-chat-agent, runs:two-wa-tabs-acts-on-pinned-tab: their CORE2-5 checks pass; they fail only invariant I9 (values in recipe_tidy / explore_act / brain_reply requests: CORE2-1 values, CORE2-2 brain context). Open: a replay re-pinned to a fresh tab stops as page changed (loop item)."
+        },
+        {
+          "id": "CORE2-6",
+          "item": "Live state (SPEC-5 §5.5): build id in the app and the side panel, stale-build warning, prompt and tool schema reload without a restart, docs/STATUS.md updated at each CORE2 merge.",
+          "acceptance": [
+            "live:build-id-in-app-and-side-panel",
+            "live:stale-build-warning",
+            "live:prompt-and-schema-reload-without-restart"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-live1, D-rev15 (main f2f3c0b)"
+        },
+        {
+          "id": "CORE2-7",
+          "item": "Live test (J1): real model, real WhatsApp and YouTube, the owner's own orders: both orders in both directions, [run], 'type it again', 'its done'. Preflight: the Playwright e2e. The agent makes no paid call.",
+          "acceptance": [
+            "owner confirms on the live app after one :3100 restart and an extension reload"
+          ],
+          "owner_chat": "owner",
+          "owner_only": true,
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "CORE2-UI-1",
+          "item": "U1: Home is the chat: opening home shows a new (or the current) chat; the separate 'new chat' menu row goes",
+          "acceptance": [
+            "ui:home-is-the-chat",
+            "ui:no-new-chat-menu-row",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-165, D-rev18 (main 23c7eb8)"
+        },
+        {
+          "id": "CORE2-UI-2",
+          "item": "U2: chats menu row: click -> the menu shrinks to an icon rail and the chat list (ChatsPanel) opens next to it; hover on the rail opens the full menu; leaving closes it",
+          "acceptance": [
+            "ui:chats-row-opens-rail-and-list",
+            "ui:rail-hover-opens-menu",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-165, D-rev18 (main 23c7eb8)"
+        },
+        {
+          "id": "CORE2-UI-3",
+          "item": "U3: Remove 'your turn' (menu row, page, count, right-panel block); what needs you shows in the chat; page moved out with W9",
+          "acceptance": [
+            "ui:no-your-turn",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-165 (main 23c7eb8)"
+        },
+        {
+          "id": "CORE2-UI-4",
+          "item": "U4: Chat header icons (top right, icons only, tooltips + aria-labels): new chat, previous chats (popover list, 'all chats' link)",
+          "acceptance": [
+            "ui:chat-header-icons-labelled",
+            "ui:previous-chats-popover",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-165, D-rev18 (main 23c7eb8)"
+        },
+        {
+          "id": "CORE2-UI-5",
+          "item": "U5: Agents = a flowchart: FINORCH on top, agents below, click an agent -> its skills as a branch, click a skill -> its page (run, history, forget); built from real agents/skills; keyboard + screen reader as a tree (AgentTree.tsx)",
+          "acceptance": [
+            "ui:agent-tree-from-fake-agents",
+            "ui:agent-tree-keyboard",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-166, D-rev16 (main e993364)"
+        },
+        {
+          "id": "CORE2-UI-6",
+          "item": "U6: Remove library: ready-made tasks become grey 'not learned yet' skills under their agent; a click opens home with the order filled; Recorder import moves to the agents page (one button)",
+          "acceptance": [
+            "ui:catalog-tasks-as-grey-skills",
+            "ui:grey-skill-fills-order",
+            "ui:recorder-import-on-agents",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-166 (main e993364)"
+        },
+        {
+          "id": "CORE2-UI-7",
+          "item": "U7: Word on screen 'skill' instead of 'subagent': terms.ts, the banned-word test, CLAUDE.md Words table; code names stay",
+          "acceptance": [
+            "ui:skill-word-on-screen",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-167, D-rev16 (main e993364)"
+        },
+        {
+          "id": "CORE2-UI-8",
+          "item": "U8: Connectors = app connectors only, as in Claude (keep and remove lists in SPEC-5 §8 U8); cards: logo letter, name, one line, [connect] / connected + [disconnect]; no 'notify me'; only chip 'not set up'",
+          "acceptance": [
+            "ui:connectors-app-accounts-only",
+            "ui:connector-card-states",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-169 (main 4ba1227)"
+        },
+        {
+          "id": "CORE2-UI-9",
+          "item": "U9: Remove what has no purpose: audit first (keep/remove table in the chat), then remove with W9 (candidates in SPEC-5 §8 U9)",
+          "acceptance": [
+            "ui:removed-routes-gone",
+            "keep/remove table shown before removal",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "audit table in chat; removals in D-165/D-166 (main 23c7eb8, e993364)"
+        },
+        {
+          "id": "CORE2-UI-10",
+          "item": "U10: Settings in one place, opened from icons beside the user (avatar + name, settings, help); one page with sections Profile, Memory, Sites, Usage, Files, Security, This browser; USER_LINKS removed",
+          "acceptance": [
+            "ui:settings-sections",
+            "ui:user-block-icons",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-168, D-rev18 (main 23c7eb8)"
+        },
+        {
+          "id": "CORE2-UI-11",
+          "item": "U11: Mic button in the order box: in-browser Whisper (transformers.js, Apache-2.0, web worker), live text into the box, stop on press or silence, English + Hindi/Hinglish, same PII check as typed text; not the Web Speech API",
+          "acceptance": [
+            "ui:mic-button-states",
+            "ui:voice-text-pii-checked",
+            "headless screenshots light + dark, wide + phone"
+          ],
+          "owner_chat": "finorch-claude-code-agent-plan",
+          "passes": true,
+          "notes": "",
+          "evidence": "D-170, D-rev17 (main 0395ea7); package D-171 (main 05ff5a4)"
         }
       ]
     }

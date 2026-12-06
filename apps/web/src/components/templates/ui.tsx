@@ -1,7 +1,7 @@
 /** @jsxRuntime automatic */
 import { createContext, useContext, useId, type ReactNode } from "react";
 import {
-  CircleCheck, CircleDashed, CirclePause, CircleX, Hand, Loader, OctagonX, ShieldCheck, type LucideIcon,
+  CircleCheck, CircleDashed, CirclePause, CircleX, Hand, Loader, OctagonX, ShieldCheck, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { OnTemplateAction } from "./actions";
 import type { AvatarState, RuleVerdict, RunStatus, StepMethod } from "./shared-shim";
@@ -17,6 +17,7 @@ export const RUN_STATE: Record<RunStatus, { icon: LucideIcon; word: string; tone
   waiting_human: { icon: Hand, word: TERMS.stateLabel.waiting, tone: "wait", avatar: "waiting" },
   paused: { icon: CirclePause, word: "paused", tone: "", avatar: "idle" },
   ready_to_submit: { icon: Hand, word: TERMS.stateLabel.waiting, tone: "wait", avatar: "waiting" },
+  needs_repair: { icon: Wrench, word: "needs repair", tone: "wait", avatar: "waiting" },
   done: { icon: CircleCheck, word: TERMS.stateLabel.done, tone: "live", avatar: "done" },
   failed: { icon: CircleX, word: TERMS.stateLabel.blocked, tone: "err", avatar: "blocked" },
   stopped: { icon: OctagonX, word: "stopped", tone: "err", avatar: "blocked" },

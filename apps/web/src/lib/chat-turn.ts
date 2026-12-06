@@ -13,7 +13,7 @@ import { hintHasValue } from "./engine/hints";
 /** The stored goal of an order that looked like personal data or a secret. */
 export const NOT_KEPT = "(not kept)";
 
-const NON_TERMINAL = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit"]);
+const NON_TERMINAL = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit", "needs_repair"]);
 
 export type ChatTurn =
   | { kind: "first" }

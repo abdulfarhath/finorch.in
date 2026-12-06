@@ -16,6 +16,10 @@ const zRunView = z.strictObject({
   dispatch: zDispatchInput.optional(),
   /** The run's tab (picked or opened at start / OPEN). */
   tabId: z.int().min(0).optional(),
+  /** CORE2-5 A4: `tabId` is the run's pin (the server's runs.tab_id): the run never moves to another tab. */
+  pinned: z.boolean().optional(),
+  /** D-rev20: the pin's host (runs.tab_origin). A tab with the pinned id on another site is not the run's tab. */
+  pinOrigin: z.string().max(253).optional(),
   /** `running`; `paused` (user pressed pause); `taken_over` (user does it by hand, AI off); `stuck` (human step). */
   phase: z.enum(["running", "paused", "taken_over", "stuck"]),
   stuck: z
