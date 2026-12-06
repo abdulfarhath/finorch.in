@@ -38,8 +38,19 @@ export type UserEvent =
      * a login wait); only the site question of a start is a controller `answer`.
      */
     text?: string;
-  }
+  } & ButtonExtra
   | { via: "panel"; id: string; frame: PanelFrame };
+
+/** A site rule card's choice (A8: the rule card is an `answer`). By id (confirm_rule) or by site + action (rule_save). */
+export type RuleAnswer = { ruleId?: string; domain?: string; action?: string; verdict: string; runId?: string };
+
+/** D-rev22 (4): what a card button carries besides its intent. */
+export type ButtonExtra = {
+  /** "Continue anyway?" [yes] on a stuck step: that step id (humanDone force; never at a SUBMIT wait). */
+  force?: string;
+  /** The site rule card's choice. */
+  rule?: RuleAnswer;
+};
 
 /** A button under the controller's own reply (phase 2 maps it to a card action that sends this intent back). */
 export type ReplyButton = { label: string; intent: Intent };
@@ -64,8 +75,11 @@ export interface Effects {
   controlRun(runId: string, action: "pause" | "resume" | "stop"): Promise<EffectOut>;
   /** A start with no run yet (site question, held start) is dropped: the part of chat/actions.ts newChat:639 that drops them. */
   dropStart(chatId: string): Promise<EffectOut>;
-  /** engine/training.ts humanDone:1347 (a stuck learning step, page compare). null: not such a step. */
-  humanDone(runId: string): Promise<EffectOut | null>;
+  /**
+   * engine/training.ts humanDone:1347 (a stuck learning step, page compare). null: not such a step. `force`: the
+   * stuck step id of "Continue anyway?" [yes] (the step is saved as the user's with no page change).
+   */
+  humanDone(runId: string, force?: string): Promise<EffectOut | null>;
   /** engine/training.ts pageLoadAgain:1514 + the start again (chat/actions.ts load_retry:1192). */
   pageLoadAgain(runId: string): Promise<EffectOut>;
   /** engine/training.ts steerRun:1459 (keep / take as a hint on a stuck step / reopen; aborts the act in flight). */
@@ -79,7 +93,7 @@ export interface Effects {
   /** engine/training.ts declineSubmit:1122. */
   declineSubmit(runId: string, instead: string | undefined): Promise<EffectOut>;
   /** The open question: chat/actions.ts answerSite:890, lib/chat-answer.ts answerWaiting:70, the rule card (siteRuleDecided). */
-  answer(chatId: string, runId: string | null, words: string, option: number | undefined): Promise<EffectOut>;
+  answer(chatId: string, runId: string | null, words: string, option: number | undefined, rule?: RuleAnswer): Promise<EffectOut>;
   /** D-cc1: engine/training.ts fillLoginNow:1076. */
   fillLogin(runId: string): Promise<EffectOut>;
   /** V-4: engine/api.ts retryRun:136 / chat/actions.ts startSubagentRun:721 (copied values: CORE2-1). `runId` null: the chat's skill. */
@@ -95,7 +109,7 @@ export interface Effects {
   /** The run's summary or end reason from the DB (engine/end-summary.ts); never "Run not found". */
   summary(runId: string): Promise<EffectOut>;
   /** New (CORE2-4 postcondition registry). Until then: "step" = humanDone, "wait" = closeGate (packages/db runs.ts:193). */
-  checkPost(runId: string, of: "step" | "wait"): Promise<EffectOut>;
+  checkPost(runId: string, of: "step" | "wait", o?: { pressed: true }): Promise<EffectOut>;
   /** New (CORE2-4): redo the last step idempotently (TYPE: clear, type, read back); before an approve wait, ask again after. Today: steerRun's reopen branch. */
   redoStep(runId: string): Promise<EffectOut>;
   /** New (CORE2-3 RC-8): one more AI self-heal of the failed step (counts in R7), with the user's hint when given. */
@@ -292,7 +306,7 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
 }
 
 /** Runs one decided action through the effects. Pure dispatch: the table decided; this only composes calls. */
-async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, chatId: string, text: string, fx: Effects): Promise<EffectOut> {
+async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, chatId: string, text: string, fx: Effects, extra: ButtonExtra & { pressed?: boolean } = {}): Promise<EffectOut> {
   const id = s.runId;
   const no: EffectOut = { ok: false };
   const order = intent.intent === "new_order" || intent.intent === "side_task" ? intent.order : text;
@@ -314,7 +328,9 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       // postcondition registry gates them alike when it replaces checkPost.
       if (!id) return no;
       if (s.wait === "stuck" && s.stuckLoad) return fx.pageLoadAgain(id); // "I opened it" on the page-load step
-      if (s.wait === "stuck") return (await fx.humanDone(id)) ?? fx.checkPost(id, "wait");
+      if (s.wait === "stuck") return (await (extra.force ? fx.humanDone(id, extra.force) : fx.humanDone(id))) ?? fx.checkPost(id, "wait");
+      // D-152: the field review card's own button "I pressed Send" (a press, not words) is the user's claim.
+      if (s.wait === "review" && extra.pressed) return fx.checkPost(id, "wait", { pressed: true });
       return fx.checkPost(id, "wait");
     }
     case "redo_step": {
@@ -346,7 +362,10 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
     case "approve_click": return id && s.gateId ? fx.approveClick(id, s.gateId) : no;
     case "confirm_review": return id ? fx.confirmReview(id) : no;
     case "decline": return id ? fx.declineSubmit(id, intent.intent === "decline" ? intent.instead : undefined) : no;
-    case "answer": return fx.answer(chatId, id, text, intent.intent === "answer" ? intent.option : undefined);
+    case "answer": {
+      const option = intent.intent === "answer" ? intent.option : undefined;
+      return extra.rule ? fx.answer(chatId, id, text, option, extra.rule) : fx.answer(chatId, id, text, option);
+    }
     case "say": return { ok: true };
     case "summary": return id ? fx.summary(id) : no;
     case "run_again": return fx.runAgain(chatId, id);
@@ -416,7 +435,8 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       if (action.kind === "not_allowed") return { state, action, ok: false, reply: notNow(action.allowed) };
       if (!(await t.claim(event.id))) return { state, action, ok: false, reply: "" };
       const said = event.via === "words" ? event.text : event.via === "button" ? event.text ?? "" : "";
-      const out = await runAction(action.kind, intent, state, chatId, said, t.effects);
+      const extra = event.via === "button" ? { ...(event.force ? { force: event.force } : {}), ...(event.rule ? { rule: event.rule } : {}), pressed: true } : {};
+      const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra);
       // D-rev22 (5): the event is claimed only when its effect worked: a failed effect rolls back (the claim too), so
       // the same press or message may be tried again; the reply says what went wrong in plain words.
       if (!out.ok) throw new Rollback(out);

@@ -141,8 +141,11 @@ scenario("needs-repair:row-try-again-and-stop", { invariants: false, timeout: 12
   assert.equal((await repliesAfter(w, from)).length, 1);
   await w.human.say("try again");
   assert.notEqual((await w.allRuns()).find((r) => r.id === run.id)!.status, "needs_repair", "one more try: the run goes on");
+  // The try stops before the end (the replay waits at "Click Send?" for the user's Yes, D-cc2): the run is open, so
+  // "stop" must stop it (done is not accepted).
+  assert.ok(!["done", "failed", "stopped"].includes((await w.allRuns()).find((r) => r.id === run.id)!.status), "the try leaves the run open");
   await w.human.say("stop");
-  assert.ok(["stopped", "done"].includes((await w.allRuns()).find((r) => r.id === run.id)!.status), "stop stops (or the try finished it)");
+  assert.equal((await w.allRuns()).find((r) => r.id === run.id)!.status, "stopped", "stop stops");
 });
 
 // D-core2-2b: the run page's buttons are controller events too (one path with the chat): each is claimed once in
@@ -168,6 +171,14 @@ scenario("run-page:pause-resume-stop-through-the-controller", { invariants: fals
   assert.equal(await claimed(), before + 1, "the API pause is one controller event");
   assert.deepEqual(await asUser(() => runPageAction({ runId: run.id, action: "stop" })), {});
   assert.equal(await status(), "stopped");
+  // D-rev22 (4): a run that is no longer its chat's task: "I did it" on its page closes nothing (no closeGate path).
+  await w.human.say("message ammu saying hello on whatsapp");
+  const now = (await lastRun(w))!;
+  assert.notEqual(now.id, run.id);
+  const gatesBefore = await q(w, `select id, closed_at from gate_events where run_id = '${run.id}' order by id`);
+  const old = await asUser(() => runPageAction({ runId: run.id, action: "continue" }));
+  assert.match(old.error ?? "", /not the open task of its chat/);
+  assert.deepEqual(await q(w, `select id, closed_at from gate_events where run_id = '${run.id}' order by id`), gatesBefore);
 });
 
 // D-core2-2a (aligned): a side task parks the run in the SAME chat; the "Back to …?" [resume] is the controller's
@@ -256,6 +267,14 @@ scenario("mode:prepare-done-is-the-users-step-and-never-a-click", { invariants: 
   assert.ok((await repliesAfter(w, from)).length >= 1, "a reply");
   assert.equal(w.sent().length, 0, "nothing is clicked or sent in prepare mode");
   assert.notEqual((await w.allRuns()).find((r) => r.id === run.id)!.status, "failed");
+  // What prepare gives the user: the copy sheet. "type it again" shows it (show_copy_card): the run's card with its
+  // values to copy, and code types nothing on the page (the user does every step, R12).
+  const acts = w.ext.acts.length;
+  const before = (await w.human.cards()).length;
+  await w.human.say("type it again");
+  const sheet = (await newCards(w, before)).filter((c) => c.t === "run_progress" && c.data.runId === run.id);
+  assert.equal(sheet.length, 1, "the copy sheet of this run is shown once");
+  assert.deepEqual(w.ext.acts.slice(acts).filter((a) => a.op !== "SNAPSHOT"), [], "no act on the page in prepare mode");
 });
 
 // WORKING (running): the brain's list is the running row; "wait" pauses with one reply and a [stop] under it.

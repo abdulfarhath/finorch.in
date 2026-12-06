@@ -117,9 +117,12 @@ scenario("words:keep-this-saves-the-rule", { invariants: false }, async (w) => {
 });
 
 scenario("words:one-rule-card-only", { invariants: false }, async (w) => {
-  // The model is unsure at the chat list (STUCK, the user does one step) until the user's hint; the brain steers AND
-  // proposes the hint as a rule; the hint then works. One rule message = one rule card.
+  // The model is unsure at the chat list (STUCK, the user does one step) until the user's hint. One message that both
+  // steers and says "keep this as a rule" makes ONE rule card, whichever single intent the brain names for it:
+  // - steer: the hint is a new try; when it works, askKeepRule asks once to keep it (D-rev22: restored check);
+  // - rule: the rule card (keepRule) is the one card; nothing asks again.
   const good = whatsappScript();
+  let pick: "steer" | "rule" = "steer";
   w.model.use({
     explore_act: (req) => {
       const v = viewOf(req);
@@ -128,18 +131,26 @@ scenario("words:one-rule-card-only", { invariants: false }, async (w) => {
     },
     brain_reply: (req) => {
       const msg = req.text.slice(req.text.lastIndexOf("<message>"));
-      // CORE2-2: ONE intent per message: the hint steers; the rule card comes from the hint that worked (askKeepRule).
-      if (/search the name first/.test(msg)) return intentReply(req, { intent: "steer", hint: "search the name first" });
+      if (/search the name first/.test(msg)) {
+        return pick === "steer"
+          ? intentReply(req, { intent: "steer", hint: "search the name first" })
+          : intentReply(req, { intent: "rule", rule: "Search for the contact before you open a chat." });
+      }
       if (/message chinnu/.test(msg)) return intentReply(req, { intent: "new_order", order: WA });
       return intentReply(req, { intent: "question" });
     },
   });
-  await w.human.newChat();
-  await w.human.say(WA);
-  await w.human.say("search the name first");
-  const rules = (await w.human.cards()).filter((c) => (c.data.memory as { ask?: string } | undefined)?.ask === "keep");
-  assert.equal(rules.length, 1, `one rule message makes one rule card (got ${rules.length})`);
+  for (const p of ["steer", "rule"] as const) {
+    pick = p;
+    await w.human.newChat();
+    await w.human.say(WA);
+    await w.human.say("search the name first, and keep this as a rule");
+    const rules = (await w.human.cards()).filter((c) => (c.data.memory as { ask?: string } | undefined)?.ask === "keep");
+    assert.equal(rules.length, 1, `${p}: one message that steers and asks for a rule makes one rule card (got ${rules.length})`);
+    await leave(w, await lastRun(w));
+  }
 });
+
 
 scenario("words:connector-value-name-not-secret", { invariants: false, world: { values: { "session.mail_1": { value: "note text for the bench", label: "Note" } } } }, async (w) => {
   // C1 / D-secret1: a connector tool whose input names a value (session.mail_1) is not refused as a secret.

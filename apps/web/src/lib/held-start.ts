@@ -29,6 +29,13 @@ export function takeHeldStart(userId: string, host: string, chatId: string): Hel
   return h;
 }
 
+/** D-rev22 (4): a start is held in `chatId` (any site): the chat waits on its rule card (controller state "starting"). */
+export function hasHeldStartIn(userId: string, chatId: string): boolean {
+  const now = Date.now();
+  for (const [k, v] of pendingStarts) if (k.startsWith(`${userId}|`) && v.chatId === chatId && v.at + PENDING_MS >= now) return true;
+  return false;
+}
+
 /** Review fix 8 / M6 E1: "new chat" closes the old chat: every start held there for this user is dropped (none resumes later). */
 export function dropHeldStarts(userId: string, chatId: string): void {
   for (const [k, v] of pendingStarts) if (k.startsWith(`${userId}|`) && v.chatId === chatId) pendingStarts.delete(k);

@@ -583,3 +583,25 @@ test("D-rev22 (6): the brain's card tools run only after the allowed check and t
   assert.deepEqual(ok.replies, ["brain: question (tools ran)"]);
   assert.equal(ok.txs, 1, "in the locked transaction");
 });
+
+test("D-rev22 (4): card buttons through the controller: done_anyway, the rule card and the field review's own button", async () => {
+  const stuck = world(ROWS["wait:stuck"]!, ownerBrain);
+  await handleUserEvent("chat-1", { via: "button", id: "c:m1:done_anyway", intent: { intent: "confirm_done" }, force: "s04" }, stuck.deps);
+  assert.deepEqual(stuck.calls[0], ["humanDone", "run-1", "s04"], "Continue anyway? [yes]: the stuck step as the user's");
+  const submit = world(ROWS["wait:approve"]!, ownerBrain, { over: { checkPost: { ok: false } } });
+  await handleUserEvent("chat-1", { via: "button", id: "c:m2:done_anyway", intent: { intent: "confirm_done" }, force: "s04" }, submit.deps);
+  assert.deepEqual(submit.calls, [], "never at a SUBMIT wait: a check that fails, rolled back (nothing closed)");
+  const rule = { domain: "site.test", action: "navigate", verdict: "allow" };
+  const ask = world(ROWS["wait:answer"]!, ownerBrain);
+  await handleUserEvent("chat-1", { via: "button", id: "c:m3:rule", intent: { intent: "answer" }, rule }, ask.deps);
+  assert.deepEqual(ask.calls, [["answer", "chat-1", "run-1", "", undefined, rule]]);
+  const idle = world(ROWS.idle!, ownerBrain);
+  await handleUserEvent("chat-1", { via: "button", id: "c:m4:rule", intent: { intent: "answer" }, rule }, idle.deps);
+  assert.deepEqual(idle.calls, [], "no open question: the rule card answers nothing");
+  const review = world(ROWS["wait:review"]!, ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "confirm_done" }), review.deps);
+  assert.deepEqual(review.calls, [["checkPost", "run-1", "wait", { pressed: true }]], "the card's \"I pressed Send\" is the press");
+  const words = world(ROWS["wait:review"]!, () => ({ intent: "confirm_done" }));
+  await handleUserEvent("chat-1", say("I pressed Send"), words.deps);
+  assert.deepEqual(words.calls, [["checkPost", "run-1", "wait"]], "typed words are never the press");
+});

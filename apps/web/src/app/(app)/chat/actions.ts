@@ -19,7 +19,7 @@ import {
   saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -55,7 +55,7 @@ import { runIsOpen } from "@/lib/brain/context";
 import { loadBrainFacts, type LoadedFacts } from "@/lib/brain/load";
 import { choiceCard, type BrainButton, type BrainCall, type BrainHands } from "@/lib/brain/tools";
 import { controllerText } from "@/lib/controller/brain-context";
-import { claimVia, handleUserEvent, type EffectOut, type Effects, type Handled, type HandleDeps, type ReplyButton, type UserEvent } from "@/lib/controller/handle";
+import { claimVia, handleUserEvent, type EffectOut, type Effects, type Handled, type HandleDeps, type ReplyButton, type RuleAnswer, type UserEvent } from "@/lib/controller/handle";
 import { bare, type Intent } from "@/lib/controller/intent";
 import { loadControllerFacts } from "@/lib/controller/load";
 import { loadReview, ReviewError } from "@/lib/review";
@@ -71,7 +71,7 @@ import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
 import { guessStartUrl, subagentStartUrl, trainingStartUrl } from "@/lib/start-url";
 import type { ExtStart } from "@/lib/tell-extension";
-import { dropHeldStarts, heldStart, holdStart, sameStartAgain, takeHeldStart } from "@/lib/held-start";
+import { dropHeldStarts, hasHeldStartIn, heldStart, holdStart, sameStartAgain, takeHeldStart } from "@/lib/held-start";
 import { settingsHref } from "../settings/sections";
 
 /**
@@ -170,6 +170,7 @@ const RULE_REFUSED = "I did not keep that rule: it looked like personal data or 
 const RULE_KEPT_ALREADY = "I follow this rule already.";
 const RULE_CARD_OPEN = "The rule card above is still open: press keep this or forget.";
 const SEND_NOT_SEEN = "I see no sent message on the page yet. Press Yes on the card and I click Send, or press Send in the tab yourself.";
+const REVIEW_PRESSED = "Thanks. I check the page, then you name and save the agent.";
 const REVIEW_NOT_SEEN = "I see no sent message on the page yet. Check the values on the card; then I ask you before I click Send.";
 const STILL_WORKING = "I am on this step now. I check the page when it is done.";
 const VALUE_STILL_ASKED = (label: string) => `I still need the ${label}. Type it here, or fill the card above.`;
@@ -229,7 +230,8 @@ function replyAction(b: ReplyButton, runId: string | null): BrainButton | null {
 
 /** The controller's deps for one act: facts, the locked transaction, the brain, the chat writes. */
 function liveDeps(out: ControlOut): HandleDeps {
-  const startAsk = (userId: string, chatId: string) => siteAsks.has(askKey(userId, chatId));
+  // D-rev22 (4): the site question or a start held for its rule card: both are "starting" (answer allowed).
+  const startAsk = (userId: string, chatId: string) => siteAsks.has(askKey(userId, chatId)) || hasHeldStartIn(userId, chatId);
   return {
     facts: (chatId) => withRequestUser(async (tx, user) => {
       const f = await loadControllerFacts(tx, chatId, { startAsk: startAsk(user.id, chatId) });
@@ -335,6 +337,36 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
   const moved = (r: { id: string; status: RunStatus } | null | undefined) => {
     if (r) out.ended.push({ id: r.id, status: r.status });
   };
+  /**
+   * D-rev22 (4), A8: the site rule card's choice as the controller's `answer` (was runAction confirm_rule / rule_save).
+   * Saves the verdict once; a training run waiting for the site goes on or stops (D-101); "stop" also stops the held
+   * run of the card; "allow" starts the held training start (D-97).
+   */
+  const ruleAnswer = async (c: string, a: RuleAnswer): Promise<EffectOut> => {
+    const verdict = a.verdict as RuleVerdict;
+    const domain = a.domain?.toLowerCase();
+    const [row] = a.ruleId
+      ? await tx.select({ id: rules.id, domain: rules.domain }).from(rules).where(eq(rules.id, a.ruleId)).limit(1)
+      : domain && a.action
+        ? await tx.select({ id: rules.id, domain: rules.domain }).from(rules).where(and(eq(rules.domain, domain), eq(rules.action, a.action as never))).limit(1)
+        : [];
+    if (!row) return fail(domain ? `No proposal for ${domain} to confirm. Check the site in Settings → Site rules.` : "That rule is not here any more.");
+    // A3: a card whose rule is saved already: no error, the card shows its buttons off (facts).
+    if (await ruleIsConfirmed(tx, row)) return ok("This rule is saved already.");
+    await confirmRule(tx, user, row.id, verdict);
+    const ms = await siteRuleDecided(tx, user, row.domain, verdict);
+    for (const m of ms) moved(m);
+    if (verdict === "stop") {
+      if (a.runId && !ms.some((m) => m.id === a.runId)) moved(await controlRun(tx, who(user), a.runId, "stop"));
+      return ok(ruleSavedWords(ms.length > 0, verdict));
+    }
+    const resumed = await resumeHeldStart(tx, user, c, row.domain);
+    if (resumed) {
+      out.site = resumed;
+      return ok(resumed.status ?? "Rule saved. Training starts.");
+    }
+    return ok(ruleSavedWords(ms.length > 0, verdict));
+  };
   const merge = (o: OrderOut) => {
     if (o.start) out.start = o.start;
     if (o.site) out.site = o.site;
@@ -421,8 +453,8 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       dropHeldStarts(user.id, c);
       return ok();
     },
-    humanDone: async (runId) => {
-      const r = await humanDone(tx, runId, {});
+    humanDone: async (runId, force) => {
+      const r = await humanDone(tx, runId, force ? { force: true, stepId: force } : {});
       if (!r) return null;
       moved(r);
       await auditAs(tx, who(user), "run.continue", r.id, r.status);
@@ -473,7 +505,9 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       out.after.push(() => sendToRun(d.run.id, { t: "gate_closed" }));
       return ok(declinedWords(d.steered));
     },
-    answer: async (c, _runId, words, option) => {
+    answer: async (c, _runId, words, option, rule) => {
+      // A8: the site rule card is the open question's answer (confirm_rule by id, rule_save by site + action).
+      if (rule) return ruleAnswer(c, rule);
       // The open question: the site question of a start, else the value a run asks for (lib/chat-answer.ts).
       const site = await answerSite(tx, user, c, words, option);
       if (site) {
@@ -557,11 +591,17 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       const name = runName({ goal: r.goal });
       return ok(r.status === zRunStatus.enum.done ? CONTROL_TERMS.endDone(name) : r.status === zRunStatus.enum.stopped ? CONTROL_TERMS.endStopped(name) : CONTROL_TERMS.endFailed(name));
     },
-    checkPost: async (runId, of) => {
+    checkPost: async (runId, of, o) => {
       // CORE2-4 hook: the postcondition registry replaces this check. Until then: a gate the user does closes on
       // their word (R1, as [done] did); a Send is never taken as done on words (the approve card clicks it, D-cc2).
       const g = await openGateOf(runId);
       if (g?.kind === "SUBMIT") return fail(SEND_NOT_SEEN);
+      // D-152: the learning field review card's "I pressed Send" (the press, never words) goes on as before.
+      if (o?.pressed && (await statusOf(runId))?.status === zRunStatus.enum.ready_to_submit) {
+        const r = await confirmFieldReview(tx, user, runId);
+        moved(r);
+        return ok(REVIEW_PRESSED);
+      }
       // D-152's "I pressed Send" at the field review is not taken on words either: nothing is marked sent unseen.
       if ((await statusOf(runId))?.status === zRunStatus.enum.ready_to_submit) return fail(REVIEW_NOT_SEEN);
       const w = await waitingAsk(tx, chatId);
@@ -769,15 +809,6 @@ async function nextRun(
 const waitingStepWords = (name: string, site: string | null | undefined, kind: string) =>
   `The run ${name} waits for one step from you. ${handoffChatLine(site, handoffWords(kind, site).button)}`;
 
-/**
- * M8 F3 / F4: the main button of the card a run waits on. A stuck training step: humanDone ("done" always works: the
- * page is compared, the step saved); `force` = "Continue anyway?" answered yes. Else the open gate is closed (R1).
- */
-async function continueRun(tx: Tx, user: { id: string }, runId: string, force = false, stepId?: string) {
-  const r = (await humanDone(tx, runId, { force, stepId })) ?? (await closeGate(tx, runId));
-  await auditAs(tx, who(user), "run.continue", r.id, r.status);
-  return r;
-}
 
 // ── new chat ───────────────────────────────────────────────────────────────
 
@@ -1246,14 +1277,14 @@ export async function uploadSession(input: unknown): Promise<{ sessionId?: strin
  * CORE2-2 (A10): a card button of `runId` through the controller, in the run's own chat. The button names its run;
  * when that is not the chat's run now (`other`, else an old card) the controller does not act on another run.
  */
-async function runButton(runId: string, where: Where, intent: Intent, o: { id?: string; other?: () => Promise<ChatResult> } = {}): Promise<ChatResult> {
+async function runButton(runId: string, where: Where, intent: Intent, o: { id?: string; other?: () => Promise<ChatResult>; force?: string } = {}): Promise<ChatResult> {
   const at = await withRequestUser(async (tx) => {
     const chatId = await chatOfRun(tx, runId);
     return chatId ? { chatId, run: (await chatTaskStateOf(tx, chatId))?.runId ?? null } : null;
   });
   if (!at) return { error: "This task is not in a chat any more." };
   if (at.run !== runId) return o.other ? o.other() : { error: CONTROL_TERMS.oldQuestion };
-  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent }));
+  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent, ...(o.force ? { force: o.force } : {}) }));
 }
 
 /**
@@ -1368,13 +1399,10 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "continue":
         // R1 / M8 F3 + A10: the card's main button = confirm_done through the controller (the same path as "its done").
         return runButton(a.runId, where, { intent: "confirm_done" });
-      case "done_anyway": {
-        // M8 F3: "I see no change. Continue anyway?" yes: the stuck step is saved as the user's (humanDone force).
-        const run = await inChat((tx, user) => continueRun(tx, user, a.runId, true, a.stepId));
-        runStatusChanged(run.id, run.status);
-        const back = await inChat((tx) => startAgain(tx, run.id)).catch(() => undefined);
-        return paths({ status: "Going on.", ...(back ? { start: back } : {}) });
-      }
+      case "done_anyway":
+        // M8 F3: "I see no change. Continue anyway?" [yes]: the stuck step is saved as the user's (humanDone force). D-rev22
+        // (4): through the controller; at any other wait it is a plain check (never a closed SUBMIT wait).
+        return runButton(a.runId, where, { intent: "confirm_done" }, { force: a.stepId });
 
       case "open_chat": return { redirect: `/?chat=${a.chatId}` };
 
@@ -1401,20 +1429,10 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       }
 
       case "load_retry":
-      case "load_opened": {
-        // M3 C3: the "I can't read this page yet" card. "I opened it": look at the page again. "try again": the same,
-        // and the client sends the run's start to the extension again (same run id: it reconnects, no second tab).
-        const out = await inChat(async (tx) => {
-          const run = await pageLoadAgain(tx, a.runId);
-          if (!run || a.type === "load_opened") return { run, start: undefined };
-          const [n] = await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, a.runId)).limit(1);
-          const url = trainingStartUrl(n?.ls);
-          return { run, start: { run_id: a.runId, mode: zRunMode.enum.training, ...(url ? { start_url: url } : {}) } as ExtStart };
-        });
-        if (!out.run) return { error: "This run is not waiting for the page any more." };
-        runStatusChanged(out.run.id, out.run.status);
-        return paths({ status: "Looking at the page again.", ...(out.start ? { start: out.start } : {}) });
-      }
+      case "load_opened":
+        // M3 C3: the "I can't read this page yet" card. D-rev22 (4): "I opened it" = confirm_done, "try again" =
+        // retry_step at wait:stuck (stuckLoad): pageLoadAgain, and "try again" sends the run's start again.
+        return runButton(a.runId, where, { intent: a.type === "load_opened" ? "confirm_done" : "retry_step" });
 
       case "run_pause":
       case "run_stop":
@@ -1426,9 +1444,10 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         } });
 
       case "field_review_confirm": {
-        const run = await inChat((tx, user) => confirmFieldReview(tx, user, a.runId));
-        runStatusChanged(run.id, run.status);
-        return paths({ status: run.status === zRunStatus.enum.running ? "Thanks. I check the page, then you name and save the agent." : "Your turn: submit on the site." });
+        // D-rev22 (4): a learning run's card says "I pressed Send" (confirm_done, the press); a saved skill's card
+        // confirms the values (approve at wait:review = confirm_review, then "Click Send?").
+        const mode = await inChat(async (tx) => (await tx.select({ mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1))[0]?.mode);
+        return runButton(a.runId, where, mode === zRunMode.enum.training ? { intent: "confirm_done" } : { intent: "approve" });
       }
 
       case "take_over":
@@ -1452,58 +1471,33 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // CORE2-2 phase 2: the [resume] is the controller's `resume` at "parked" (unparkRun is its bound effect).
         const parked = await inChat(async (tx, _user, c) => (await chatTaskStateOf(tx, c))?.parkedRunId === a.runId);
         if (parked && chatId) return controlChat({ ...where, chatId }, () => ({ via: "button", id: pressId(where.messageId, `${a.runId}:resume`), intent: bare("resume") }));
-        const start = await inChat(async (tx, user, c): Promise<ExtStart> => {
-          const { runId } = await retryRun(tx, user, { runId: a.runId, fromStep: a.fromStep });
-          // Review fix 4: a message is a turn only of the chat task's run, so the new run of a retry becomes that run.
-          const task = runId !== a.runId ? await chatTaskStateOf(tx, c) : null;
-          if (task?.runId === a.runId) await putTaskState(tx, { userId: user.id, chatId: c, runId, goal: task.goal, site: task.site, status: "open" });
-          const [n] = await tx.select({ mode: runs.mode, ls: runs.loopState, skillId: runs.skillId, subagentId: skills.subagentId }).from(runs)
-            .leftJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, runId)).limit(1);
-          const url = trainingStartUrl(n?.ls) ?? (n?.subagentId ? await subagentStartUrl(tx, n.subagentId) : undefined);
-          return { run_id: runId, mode: n?.mode ?? zRunMode.enum.prepare, ...(url ? { start_url: url } : {}) };
-        });
-        // The extension (re)connects the run (same run id after a resume: no second tab), then the run page.
-        return paths({ start, redirect: `/runs/${start.run_id}` });
+        // D-rev22 (4): [retry] on the chat's current run = the controller's retry_step (run again / one more try). A
+        // retry from a named step, or of an older run, keeps the run page's path below.
+        const oldRetry = async (): Promise<ChatResult> => {
+          const start = await inChat(async (tx, user, c): Promise<ExtStart> => {
+            const { runId } = await retryRun(tx, user, { runId: a.runId, fromStep: a.fromStep });
+            // Review fix 4: a message is a turn only of the chat task's run, so the new run of a retry becomes that run.
+            const task = runId !== a.runId ? await chatTaskStateOf(tx, c) : null;
+            if (task?.runId === a.runId) await putTaskState(tx, { userId: user.id, chatId: c, runId, goal: task.goal, site: task.site, status: "open" });
+            const [n] = await tx.select({ mode: runs.mode, ls: runs.loopState, skillId: runs.skillId, subagentId: skills.subagentId }).from(runs)
+              .leftJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, runId)).limit(1);
+            const url = trainingStartUrl(n?.ls) ?? (n?.subagentId ? await subagentStartUrl(tx, n.subagentId) : undefined);
+            return { run_id: runId, mode: n?.mode ?? zRunMode.enum.prepare, ...(url ? { start_url: url } : {}) };
+          });
+          // The extension (re)connects the run (same run id after a resume: no second tab), then the run page.
+          return paths({ start, redirect: `/runs/${start.run_id}` });
+        };
+        return a.fromStep ? oldRetry() : runButton(a.runId, where, { intent: "retry_step" }, { other: oldRetry });
       }
 
-      case "confirm_rule": {
-        const { resumed, moved, again } = await inChat(async (tx, user, c) => {
-          // A3: a card whose rule is saved already: no error card, the card shows its buttons off (facts).
-          if (await ruleIsConfirmed(tx, { id: a.ruleId })) return { resumed: null, moved: [], again: true };
-          await confirmRule(tx, user, a.ruleId, a.verdict);
-          const [row] = await tx.select({ domain: rules.domain }).from(rules).where(eq(rules.id, a.ruleId)).limit(1);
-          // D-101: a training run that waits for this site goes on (or stops) by itself.
-          const moved = row ? await siteRuleDecided(tx, user, row.domain, a.verdict) : [];
-          if (a.verdict === "stop") return { resumed: null, moved, again: false };
-          return { resumed: row ? await resumeHeldStart(tx, user, c, row.domain) : null, moved, again: false };
-        });
-        for (const m of moved) runStatusChanged(m.id, m.status);
-        return paths(resumed ? { ...resumed, status: resumed.status ?? "Rule saved. Training starts." }
-          : { status: again ? "This rule is saved already." : ruleSavedWords(moved.length > 0, a.verdict) });
-      }
-
+      case "confirm_rule":
       case "rule_save": {
-        const done = await inChat(async (tx, user, c) => {
-          const domain = a.domain.toLowerCase();
-          const [row] = await tx.select({ id: rules.id }).from(rules)
-            .where(and(eq(rules.domain, domain), eq(rules.action, a.action))).limit(1);
-          if (!row) throw new RuleError(`No proposal for ${domain} to confirm. Check the site in Settings → Site rules.`);
-          // A3: an old card whose rule is saved already: no error card, the card shows its buttons off (facts).
-          if (await ruleIsConfirmed(tx, row)) return { moved: [] as Awaited<ReturnType<typeof siteRuleDecided>>, resumed: null, again: true };
-          // Save the user's choice first, as confirm_rule does: without it the held start saw an open proposal and posted the card again.
-          await confirmRule(tx, user, row.id, a.verdict);
-          // D-101: a training run that waits for this site goes on (allow / you do it) or stops (stop) by itself.
-          const moved = await siteRuleDecided(tx, user, domain, a.verdict);
-          if (a.verdict === "stop") {
-            const held = a.runId && !moved.some((m) => m.id === a.runId) ? await controlRun(tx, who(user), a.runId, "stop") : null;
-            return { moved: held ? [...moved, { id: held.id, status: held.status }] : moved, resumed: null, again: false };
-          }
-          // D-97: the training start held for this site goes on by itself (the confirm above was the user's decision).
-          return { moved, resumed: await resumeHeldStart(tx, user, c, domain), again: false };
-        });
-        for (const m of done.moved) runStatusChanged(m.id, m.status);
-        return paths(done.resumed ? { ...done.resumed, status: done.resumed.status ?? "Rule saved. Training starts." }
-          : { status: done.again ? "This rule is saved already." : ruleSavedWords(done.moved.length > 0, a.verdict) });
+        // D-rev22 (4), A8: the rule card is the controller's `answer` at the wait it asks (ruleAnswer is the effect).
+        const rule: RuleAnswer = a.type === "confirm_rule"
+          ? { ruleId: a.ruleId, verdict: a.verdict }
+          : { domain: a.domain, action: a.action, verdict: a.verdict, ...(a.runId ? { runId: a.runId } : {}) };
+        const c = await inChat(async (_tx, _user, id) => id);
+        return controlChat({ ...where, chatId: c }, () => ({ via: "button", id: pressId(where.messageId, `rule:${a.type}:${a.verdict}`), intent: bare("answer"), rule }));
       }
 
       case "field_edit": {
