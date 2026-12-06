@@ -70,6 +70,8 @@ export interface RunViewStep {
   ms: number | null;
   /** ISO time the your-turn row started waiting. */
   waitingSince: string | null;
+  /** M13.3: evidence id of the saved step's masked thumbnail (GET /api/evidence/:id), null when it has none. */
+  thumb: string | null;
 }
 
 export type FieldState = "filled" | "missing" | "fails" | "empty";
@@ -196,8 +198,12 @@ async function loadReviewFields(
   };
 }
 
-async function loadResult(tx: Tx, runId: string, steps: RunViewStep[], keys: EngineLoopKeys): Promise<NonNullable<RunView["result"]>> {
-  const evidence = (await listEvidence(tx, runId))
+type EvidenceRow = Awaited<ReturnType<typeof listEvidence>>[number];
+
+async function loadResult(
+  tx: Tx, runId: string, steps: RunViewStep[], keys: EngineLoopKeys, rows: EvidenceRow[],
+): Promise<NonNullable<RunView["result"]>> {
+  const evidence = rows
     .filter((e) => e.kind === "screenshot" || e.kind === "receipt") // F-18: masked screenshot before submit + receipt
     .map((e) => ({ id: e.id, kind: e.kind, stepId: e.stepId, at: e.createdAt.toISOString() }));
   const tokens = await tx.select({
@@ -244,6 +250,9 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
   const gateSteps = new Set(gates.map((g) => g.stepId).filter(Boolean));
   const intents = await recipeIntents(tx, run.skillId);
   const info = keys.stepInfo ?? {};
+  // M13.3: a saved step's thumbnail = the screenshot whose step id names it (run_steps.saved_step_id, M13.1 slot rule).
+  const evidenceRows = await listEvidence(tx, run.id);
+  const thumbs = new Map(evidenceRows.filter((e) => e.kind === "screenshot" && e.stepId).map((e) => [e.stepId!, e.id]));
 
   const steps: RunViewStep[] = rows.map((s) => {
     const i = info[s.stepId];
@@ -262,6 +271,7 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
       gate: gateHere ? gateHere.kind : null,
       ms: s.ms,
       waitingSince: gateHere ? gateHere.openedAt.toISOString() : null,
+      thumb: s.ok === true && s.savedStepId ? thumbs.get(s.savedStepId) ?? null : null,
     };
   });
   // An open gate on a step that has no row yet: show it as the next row.
@@ -269,7 +279,7 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
     steps.push({
       stepId: open.stepId ?? "gate", intent: (open.stepId && (info[open.stepId]?.intent || intents.get(open.stepId))) || open.kind,
       method: "you", turns: 0, tokens: null, state: "your_turn", failure: null, gate: open.kind, ms: null,
-      waitingSince: open.openedAt.toISOString(),
+      waitingSince: open.openedAt.toISOString(), thumb: null,
     });
   }
 
@@ -278,7 +288,7 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
     : open ? "your_turn"
     : "progress";
   const review = screen === "field_review" ? await loadReviewFields(tx, run, keys) : null;
-  const result = screen === "result" ? await loadResult(tx, run.id, steps, keys) : null;
+  const result = screen === "result" ? await loadResult(tx, run.id, steps, keys, evidenceRows) : null;
   const can = (to: RunStatus) => RUN_TRANSITIONS[run.status].includes(to);
   const agent = ctx ? agentList.find((o) => o.id === ctx.agentId) : undefined;
 

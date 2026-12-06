@@ -15,7 +15,11 @@ export type Tone = "live" | "wait" | "err" | "muted";
 export type CardDo = { kind: "action"; action: RunPageAction } | { kind: "tab" } | { kind: "link"; href: string };
 export interface CardButton { words: string; do: CardDo; disabled?: boolean }
 export interface CardField { label: string; state: FieldState; word: string }
-export interface DetailStep { text: string; state: StepState; word: string }
+export interface DetailStep {
+  text: string; state: StepState; word: string;
+  /** M13.3: evidence id of the step's masked thumbnail (GET /api/evidence/:id); null = none. */
+  thumb: string | null;
+}
 
 export interface RunCard {
   head: { name: string; fullName: string; status: string; tone: Tone };
@@ -193,7 +197,7 @@ export function runCard(v: RunView, live: LiveExt): RunCard {
       browser: v.extension.device,
       extension: ext?.words ?? null,
       extensionTone: ext?.tone ?? "muted",
-      steps: v.steps.map((s) => ({ text: s.intent, state: s.state, word: STEP_WORD[s.state] })),
+      steps: v.steps.map((s) => ({ text: s.intent, state: s.state, word: STEP_WORD[s.state], thumb: s.thumb })),
       values: v.review && !v.review.error
         ? v.review.fields.map((f) => ({ name: f.name, source: f.source ? RUN_TERMS.source[f.source] : RUN_TERMS.emptyCell }))
         : [],

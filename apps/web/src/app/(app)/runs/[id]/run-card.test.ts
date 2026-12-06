@@ -23,8 +23,8 @@ function view(over: Over = {}): RunView {
     extension: { connected: false, device: "Brave on Linux" },
     site: "web.whatsapp.com",
     steps: [
-      { stepId: "s1", intent: "open whatsapp", method: "ai", turns: 1, tokens: 900, state: "saved", failure: null, gate: null, ms: 1200, waitingSince: null },
-      { stepId: "s2", intent: "type [session.search_query] in search", method: "ai", turns: 1, tokens: 800, state: "working", failure: null, gate: null, ms: null, waitingSince: null },
+      { stepId: "s1", intent: "open whatsapp", method: "ai", turns: 1, tokens: 900, state: "saved", failure: null, gate: null, ms: 1200, waitingSince: null, thumb: null },
+      { stepId: "s2", intent: "type [session.search_query] in search", method: "ai", turns: 1, tokens: 800, state: "working", failure: null, gate: null, ms: null, waitingSince: null, thumb: null },
     ],
     stepsSaved: 1,
     stepsDone: 1,

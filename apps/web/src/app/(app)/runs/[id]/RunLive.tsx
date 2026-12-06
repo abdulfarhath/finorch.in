@@ -11,7 +11,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeft, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Hand, Loader, Minus, type LucideIcon,
+  ArrowLeft, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Hand, Loader, Minus, X, type LucideIcon,
 } from "lucide-react";
 import { RUN_CARD_TERMS as W, RUN_TERMS as T } from "@orchesh/shared";
 import { useLiveExt } from "@/components/shell/ExtensionLink";
@@ -57,6 +57,40 @@ function CardBtn({ b, primary, run, describedBy }: {
     <button type="button" className={cls} disabled={b.disabled} aria-describedby={describedBy} onClick={() => run(b)}>
       {b.words}
     </button>
+  );
+}
+
+/**
+ * M13.3: a saved step's masked thumbnail, small like a chat photo; a click opens it larger in a modal dialog (Esc or
+ * "close" shuts it, focus returns to the thumbnail). The image was masked in the extension before upload (R2, R3).
+ */
+// shortcut: the thumbnail loads the full masked PNG and the browser scales it down — upgrade: store a small copy at upload
+function StepThumb({ id, step }: { id: string; step: string }) {
+  const box = useRef<HTMLDialogElement>(null);
+  const src = `/api/evidence/${id}`;
+  return (
+    <>
+      <button type="button" className="run-thumb" aria-label={W.details.thumbOpen(step)} onClick={() => box.current?.showModal()}>
+        {/* plain <img>: a private, no-store image from the app's own route; next/image would cache it */}
+        <img src={src} alt="" width={48} height={30} loading="lazy" decoding="async" />
+      </button>
+      <dialog
+        ref={box}
+        className="run-shot"
+        aria-label={W.details.thumb(step)}
+        onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}
+      >
+        <div className="run-shot__bar">
+          <span className="run-step">{W.details.thumb(step)}</span>
+          <button type="button" className="btn btn--ghost btn--sm tpl-btn" onClick={() => box.current?.close()}>
+            <X aria-hidden size={14} />
+            {W.details.thumbClose}
+          </button>
+        </div>
+        <img src={src} alt={W.details.thumb(step)} loading="lazy" decoding="async" />
+        <p className="run-note">{W.details.thumbMasked}</p>
+      </dialog>
+    </>
   );
 }
 
@@ -243,6 +277,7 @@ export function RunLive({ initial, extensionId }: { initial: RunView; extensionI
                 return (
                   <li key={`${s.text}-${i}`}>
                     <span className="run-step">{s.text}</span>
+                    {s.thumb && <StepThumb id={s.thumb} step={plain(s.text)} />}
                     <span className={`run-mark is-${m.tone}`}><m.icon aria-hidden size={14} />{s.word}</span>
                   </li>
                 );

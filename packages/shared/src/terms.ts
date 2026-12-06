@@ -891,6 +891,11 @@ export const RUN_CARD_TERMS = {
     time: "time and tokens",
     ext: { ok: "connected", connecting: "connecting…", broken: "not connected" },
     noSteps: "No steps yet.",
+    /** M13.3: a saved step's small masked screenshot; click opens it larger. */
+    thumb: (step: string) => `Screenshot after: ${step}`,
+    thumbOpen: (step: string) => `Show the screenshot after: ${step}`,
+    thumbClose: "close",
+    thumbMasked: "Values on the page are covered.",
   },
   stopConfirm: "Stop this run? Steps already saved stay saved.",
 } as const;

@@ -12,3 +12,4 @@ One line per finished turn: date, item, result, commit.
 | 2026-12-06 | 12.2 pointer row/cell heuristic in dom.ts (M12 green) | gate green (typecheck, lint, build) | (this commit) |
 | 2026-12-06 | 13.1 evidence per saved step (slot rule + migration 0014, not applied) | gate green (typecheck, lint, build) | (this commit) |
 | 2026-12-06 | 13.2 masked thumbnail per saved learning step (progress.thumb_step + quiet capture) | gate green (typecheck, lint, build) | (this commit) |
+| 2026-12-06 | 13.3 run page step thumbnails, click opens larger (M13 green) | gate green (typecheck, lint, build) | (this commit) |

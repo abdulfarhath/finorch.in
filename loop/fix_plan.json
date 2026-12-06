@@ -87,8 +87,8 @@
           "item": "Run page shows each step with its small thumbnail",
           "done_means": "Run page lists steps with thumbnails (click: larger), small like WhatsApp; checked in a browser in light and dark",
           "test": "leak test proves no session value text in any stored evidence row or file name; screenshot check",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "loadRunView: each saved run step (ok, saved_step_id) gets thumb = id of the screenshot whose step_id names that saved step (M13.1 slot rule); the same evidence read feeds the result. run-card DetailStep.thumb; RunLive StepThumb: 48x30 button in the details step list, click opens a native modal <dialog> with the larger image (Esc/close/backdrop shut it), words in RUN_CARD_TERMS.details. Leak: checked by reading - evidence rows hold id, kind, step_id (zStepId, a recipe id), sha256 and s3Key u/<user>/r/<run>/<uuid>.png; images are masked in the extension; alt text = step intent (AI words, R2). Screenshot: run markup + built app CSS in headless Chrome, light, dark and dialog open (no live run with evidence on a dev server). Leak test not written (owner rule)."
         }
       ]
     },

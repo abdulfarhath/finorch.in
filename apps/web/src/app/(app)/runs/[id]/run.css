@@ -54,7 +54,18 @@
 .run-host { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm .run-sub { margin: var(--space-xs) 0 0; font: 500 var(--text-sm)/20px var(--font-body); letter-spacing: normal; text-transform: none; color: var(--color-ink-2); }
 .run-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }
-.run-step { min-width: 0; overflow-wrap: anywhere; }
+.run-step { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* M13.3: a saved step's masked thumbnail, small like a chat photo; a click opens it larger in a dialog */
+.run-thumb { flex: none; display: block; padding: 0; border: 0; border-radius: 4px; background: var(--color-paper-2); cursor: zoom-in; line-height: 0; }
+.run-thumb img { display: block; width: 48px; height: 30px; object-fit: cover; object-position: top left; border-radius: 4px; }
+.run-thumb:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.run-shot { margin: auto; width: min(960px, calc(100vw - 2 * var(--space-md))); max-height: calc(100vh - 2 * var(--space-md)); padding: var(--space-sm); border: 0; border-radius: 12px; background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-sm); line-height: 20px; }
+.run-shot::backdrop { background: rgb(0 0 0 / 0.6); }
+.run-shot__bar { display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-xs); }
+.hm .run-shot .btn { text-transform: none; }
+.run-shot img { display: block; max-width: 100%; height: auto; max-height: calc(100vh - 160px); margin-inline: auto; border-radius: 8px; }
+.run-shot .run-note { margin: var(--space-xs) 0 0; }
 
 @media (max-width: 40rem) {
   .run-card { padding: var(--space-sm); }
