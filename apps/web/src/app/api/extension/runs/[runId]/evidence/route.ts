@@ -1,8 +1,8 @@
 /**
  * POST /api/extension/runs/:runId/evidence — one masked PNG from the extension (CONTRACT.md "Evidence (B5.6)").
  * Body = PNG bytes; headers x-evidence-kind (screenshot | receipt), optional x-step-id. 201 { id }.
- * 401 bad device, 403 wrong origin, 404 no such run for this device's user, 409 this kind's slot is taken (FX7.4: one
- * screenshot + one receipt per run), 410 run finished, 400 empty body or bad header, 411/413 size, 415 not a PNG.
+ * 401 bad device, 403 wrong origin, 404 no such run for this device's user, 409 this kind's slot is taken (FX7.4 + M13.1: one
+ * screenshot + one receipt per run, plus one thumbnail per saved step named by x-step-id), 410 run finished, 400 empty body or bad header, 411/413 size, 415 not a PNG.
  * The image is already masked in the extension (docs/03 §5); the server never unmasks or reads it.
  */
 import { createHash } from "node:crypto";
@@ -57,7 +57,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
     if (!run) return 404 as const;
     const lateReceipt = run.status === zRunStatus.enum.done && !!run.endedAt && Date.now() - run.endedAt.getTime() < DONE_GRACE_MS;
     if (isTerminal(run.status) && !lateReceipt) return 410 as const;
-    if (!(await evidenceSlotFree(tx, id.data, h.data.kind))) return 409 as const;
+    if (!(await evidenceSlotFree(tx, id.data, h.data.kind, h.data.stepId))) return 409 as const;
 
     const s3Key = evidenceBlobKey(userId, id.data);
     const store = blobStoreFromEnv();

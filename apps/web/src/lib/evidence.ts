@@ -1,11 +1,12 @@
 /**
- * Evidence (FX7.4, DECISIONS F-18, CONTRACT.md §10): exactly two things per run, captured and masked in the
- * extension: ONE masked screenshot before final submit and ONE receipt (result page). Nothing during a gate.
+ * Evidence (FX7.4, DECISIONS F-18, CONTRACT.md §10): per run ONE masked screenshot before final submit and ONE
+ * receipt (result page), plus (M13, SPEC-3 §6) ONE masked thumbnail per saved learning step. All captured and masked
+ * in the extension. Nothing during a gate.
  * Stored in the BlobStore; the app only lists and streams them.
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { and, asc, auditLog, eq, evidence, sql, type Tx } from "@orchesh/db";
+import { and, asc, auditLog, eq, evidence, isNotNull, runSteps, sql, type Tx } from "@orchesh/db";
 import { zEvidenceKind } from "@orchesh/shared";
 
 /** CONTRACT.md: body ≤ 16 MB. */
@@ -13,13 +14,28 @@ export const EVIDENCE_MAX_BYTES = 16 * 1024 * 1024;
 
 /** The extension sends only these two kinds. */
 export const zUploadKind = zEvidenceKind.extract(["screenshot", "receipt"]);
-/** FX7.4: at most this many rows of each kind per run. */
+/** FX7.4: at most this many run-level rows of each kind per run (a saved step's thumbnail is not counted here). */
 export const EVIDENCE_PER_RUN: Record<z.infer<typeof zUploadKind>, number> = { screenshot: 1, receipt: 1 };
+/** M13.1: thumbnails per saved learning step (a screenshot whose step_id names a saved step of the run). */
+export const EVIDENCE_PER_SAVED_STEP = 1;
 
-/** False when the run already holds its one screenshot / one receipt (FX7.4). The upload route should answer 409 then. */
-export async function evidenceSlotFree(tx: Tx, runId: string, kind: z.infer<typeof zUploadKind>): Promise<boolean> {
-  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(evidence).where(and(eq(evidence.runId, runId), eq(evidence.kind, kind)));
-  return (r?.n ?? 0) < EVIDENCE_PER_RUN[kind];
+/**
+ * Is there room for one more row of `kind`? The limit is per run + one per saved step (M13.1): a screenshot whose
+ * step id names a step this run saved (run_steps.saved_step_id) takes that step's own slot; any other row takes the
+ * run-level slot (EVIDENCE_PER_RUN). So a run holds at most 1 screenshot + 1 receipt + one thumbnail per saved step.
+ * False means the upload route answers 409. The caller holds the run row lock (serialises the count).
+ */
+export async function evidenceSlotFree(tx: Tx, runId: string, kind: z.infer<typeof zUploadKind>, stepId: string | null): Promise<boolean> {
+  const saved = await tx.select({ id: runSteps.savedStepId }).from(runSteps)
+    .where(and(eq(runSteps.runId, runId), eq(runSteps.ok, true), isNotNull(runSteps.savedStepId)));
+  const savedIds = new Set(saved.map((r) => r.id));
+  const rows = await tx.select({ stepId: evidence.stepId }).from(evidence).where(and(eq(evidence.runId, runId), eq(evidence.kind, kind)));
+  if (kind === "screenshot" && stepId !== null && savedIds.has(stepId))
+    return rows.filter((r) => r.stepId === stepId).length < EVIDENCE_PER_SAVED_STEP;
+  const runLevel = rows.filter((r) => kind !== "screenshot" || r.stepId === null || !savedIds.has(r.stepId)).length;
+  // A step id already holding a screenshot cannot take a second one (unique index evidence_one_screenshot_per_step).
+  if (kind === "screenshot" && stepId !== null && rows.some((r) => r.stepId === stepId)) return false;
+  return runLevel < EVIDENCE_PER_RUN[kind];
 }
 
 /** Recipe step id (CONTRACT.md). */
