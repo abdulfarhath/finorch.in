@@ -153,3 +153,10 @@ test("M12 J8: an ask_choice card goes quiet (the question only, no options) once
   const stop = { ...choice, card: { t: "text", data: { markdown: "Paused.", buttons: [{ label: "stop", action: { type: "run_stop", runId: "r" } }] } } };
   assert.equal(quietM12([stop, said], {}).has("c"), false, "a brain [stop] button is not a choice");
 });
+
+test("J11: a result with [Save] asks; after Save (\"Saved as …\") it no longer does", () => {
+  const save = { draftSkillId: "d", name: "x", agentId: "a" };
+  assert.equal(actionable({ t: "result", data: { save } }), true);
+  assert.equal(actionable({ t: "result", data: { save, facts: { savedAs: null } } }), true);
+  assert.equal(actionable({ t: "result", data: { save, facts: { savedAs: "Message chinnu" } } }), false);
+});

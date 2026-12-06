@@ -447,7 +447,8 @@
         {
           "id": "J2",
           "what": "Live plan list: brain tool plan(items), one plan card per run updated in place, ticked from run events",
-          "passes": false
+          "passes": true,
+          "notes": "Covered by main's live checklist (cf09ca3, D-cc3); lane/brain adds the tick for gate / user steps (plan.ts planDoneAfter)."
         },
         {
           "id": "J3",
@@ -462,7 +463,7 @@
         {
           "id": "J5",
           "what": "Hand-off words: one sentence + one button per kind (signed in / captcha done / OTP done)",
-          "passes": false
+          "passes": true
         },
         {
           "id": "J6",
@@ -472,27 +473,30 @@
         {
           "id": "J7",
           "what": "Side task: start() with an open run parks it, runs the new task, then asks Back to <goal>? [resume]",
-          "passes": false
+          "passes": true,
+          "notes": "D-cc4: park + side run + Back to [resume]; migration 0014."
         },
         {
           "id": "J8",
           "what": "ask_choice tool: 2-4 code-built option buttons + other",
-          "passes": false
+          "passes": true,
+          "notes": "D-cc5: ask_choice + TemplateAction say."
         },
         {
           "id": "J9",
           "what": "Memory: rolling summary of older turns; 'using your rule' line",
-          "passes": false
+          "passes": true,
+          "notes": "D-cc6: rolling summary (chat-summary prompt) + 'using your rule' line."
         },
         {
           "id": "J10",
           "what": "What I see: grey line with page title + current field label (value-blind)",
-          "passes": false
+          "passes": true
         },
         {
           "id": "J11",
           "what": "End summary + 'saved as <name>: next time about N tokens instead of M'",
-          "passes": false
+          "passes": true
         }
       ]
     }

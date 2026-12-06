@@ -1,4 +1,4 @@
-# STATUS — Orchesh
+# STATUS — FINORCH (was Orchesh)
 
 Updated: 2026-12-01 (UI refresh loop, item 12.1). Sections from "What round 3 added" down are the state of
 2026-11-21 and use the old words.

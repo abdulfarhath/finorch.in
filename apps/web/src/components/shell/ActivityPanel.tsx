@@ -7,7 +7,7 @@ import type { OnMissionItem, PendingRule, ShellData, YourTurnItem } from "@/lib/
 import { answerRule } from "./actions";
 import { tokens } from "./shell-rules";
 
-function YourTurnRow({ item }: { item: YourTurnItem }) {
+export function YourTurnRow({ item }: { item: YourTurnItem }) {
   if (item.ask) {
     // A run waiting for a value is answered in its chat (the card is scrolled into view and focused there).
     const title = T.askTitle(item.runName);
@@ -47,7 +47,7 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
   );
 }
 
-function RuleRow({ rule }: { rule: PendingRule }) {
+export function RuleRow({ rule }: { rule: PendingRule }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
   const ask = T.ruleAsk(rule.domain, rule.action);

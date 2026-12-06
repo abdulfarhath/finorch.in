@@ -136,7 +136,7 @@ test("field review elsewhere says submit; an empty field blocks the button with 
 test("your turn: one named button (continue), go to tab and stop as text", () => {
   const c = runCard(STATES[3]![1], "ok");
   assert.equal(c.title, "Your turn on WhatsApp");
-  assert.equal(c.primary.words, "I signed in");
+  assert.equal(c.primary.words, "signed in");
   assert.deepEqual(c.primary.do, { kind: "action", action: "continue" });
   assert.deepEqual(c.texts.map((t) => t.words), ["go to tab", "stop"]);
 });

@@ -13,7 +13,7 @@ export async function MemorySection() {
   const rows = await withRequestUser((tx) => listMemories(tx));
   return (
     <section className="panel" id="memory" aria-labelledby="memory-h">
-      <div className="section-head"><h2 id="memory-h">What Orchesh remembers</h2></div>
+      <div className="section-head"><h2 id="memory-h">What FINORCH remembers</h2></div>
       {rows.length === 0 ? (
         <ListEmpty text={'Nothing yet. Type "remember …", "always …" or "never …" in the chat to teach a rule.'} />
       ) : (

@@ -156,7 +156,8 @@ const ASKS = new Set(["your_turn", "field_review", "missing_data", "error", "rul
 export function actionable(card: { t: string; data: unknown }): boolean {
   const d = (card.data ?? {}) as Record<string, unknown>;
   if (ASKS.has(card.t)) return true;
-  if (card.t === "result") return !!d.save;
+  // M12 J11: a learning run's result after [Save] ("Saved as …") has no button left.
+  if (card.t === "result") return !!d.save && !(d.facts as { savedAs?: unknown } | undefined)?.savedAs;
   if (card.t === "text") return hasTextButtons(d);
   return false;
 }

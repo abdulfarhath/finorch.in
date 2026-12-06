@@ -14,6 +14,7 @@ import {
 } from "@orchesh/db";
 import { ENUMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
+import { seenLine } from "@/components/templates/say";
 import type * as S from "@/components/templates/schemas";
 import { isGovHost } from "../gov";
 import { extractHosts } from "../site-check";
@@ -139,7 +140,27 @@ async function runHead(tx: Tx, runId: string | undefined) {
   return r ?? null;
 }
 
+const ENDED_RUN: ReadonlySet<string> = new Set(["done", "failed", "stopped"]);
+
 const runTitle = (r: { subagent: string | null; goal: string | null }) => clip(r.subagent ?? r.goal ?? "training", 120);
+
+/**
+ * Owner 6 Dec 2026: the plan as a checklist. Items up to `planDone` are done; the next one is worked on now (spinner)
+ * or, when the run waits for the user, is theirs ("you"); the rest are to do. A finished run ticks them all.
+ */
+function planFacts(ls: RunLoopState, status: string): { text: string; state: "todo" | "now" | "done" | "you" }[] {
+  const plan = (ls.plan ?? []).slice(0, 8);
+  const ended = status === "done";
+  const waits = status === "waiting_human" || status === "ready_to_submit";
+  const live = status === "running" || status === "queued" || waits;
+  const done = Math.min(ls.planDone ?? 0, plan.length);
+  // A step for the user ("You press Send") is theirs once every step before it is done.
+  const mine = (i: number) => /^you\b/i.test(plan[i] ?? "");
+  return plan.map((text, i) => ({
+    text: clip(text, 120),
+    state: ended || i < done ? "done" : i === done && live ? (waits || mine(i) ? "you" : "now") : "todo",
+  }));
+}
 
 /**
  * M5 C6: the intent of the step a run works on now: training = the act sent (`inFlight.reason`, the explorer's
@@ -282,6 +303,9 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
       tokens: r.tokens,
       elapsedSec: Math.max(0, Math.round((end - start) / 1000)),
       now: r.status === "running" ? workingIntent(ls?.loopState, names) : null,
+      ...(ls?.loopState?.plan?.length ? { plan: planFacts(ls.loopState, r.status) } : {}),
+      // M12 J10: what the run looks at (value-blind), only while it is live.
+      seen: ENDED_RUN.has(r.status) ? null : seenLine(ls?.loopState.training?.seen ?? (ls?.loopState.site ? {} : null), ls?.loopState.site),
     };
   },
 
@@ -326,8 +350,9 @@ const TRAINING_LABEL = "training run";
 /**
  * Templates whose facts change while the card is on screen; re-enriched when the thread is read. M10 I7: field_review
  * too, so its sentence names the run's site (older cards were stored without it) and a field edit shows at once.
+ * M12 J11: result too, so after [Save] the card says "Saved as <name>" (and older cards get the end sentence).
  */
-export const LIVE_TEMPLATES: ReadonlySet<TemplateCardValue["t"]> = new Set(["run_progress", "your_turn", "field_review"]);
+export const LIVE_TEMPLATES: ReadonlySet<TemplateCardValue["t"]> = new Set(["run_progress", "your_turn", "field_review", "result"]);
 
 /**
  * Adds DB facts to a checked card and checks the result with the stored schema. Any `facts` already on the card

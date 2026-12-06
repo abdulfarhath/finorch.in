@@ -207,11 +207,6 @@ export function cardLine(card: { t?: unknown; data?: unknown }, isValue?: IsValu
     case "rule_confirm": return "[site permission card]";
     case "error": return `[error card: ${blind(str("message"), isValue, 160)}]`;
     case "result": return `[result card: ${blind(str("summary"), isValue, 160)}]`;
-    case "plan": {
-      // M12 J2: the live plan, one line (items are the brain's own value-blind words; checked again).
-      const items = Array.isArray(d.items) ? (d.items as { text?: unknown; done?: unknown }[]) : [];
-      return `[plan: ${items.map((i) => `${i.done === true ? "done" : "to do"}: ${blind(String(i.text ?? ""), isValue, 80)}`).join("; ")}]`.slice(0, LINE_MAX);
-    }
     default: return `[${typeof card.t === "string" ? card.t : "a"} card]`;
   }
 }

@@ -10,6 +10,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { setTimeout as sleep } from "node:timers/promises";
 import { prefillAll, promoterCount, simClient } from "./clients.ts";
 import { delayMs, driftFields, driftHtml, parseDrift, type DriftConfig } from "./drift.ts";
+import { liteRoute } from "./lite.ts";
 import {
   DECLARATION, LOGIN, MAX_PROMOTERS, PART_A, PROMOTER_BASE, SIM, STATES, TABS,
   button, captchaHtml, esc, fieldHtml, fieldsHtml, form, layout, notice, otpHtml, promoterRow, promoterRows, tabsNav, validate,
@@ -533,6 +534,7 @@ function uploaded(s: Session, name: string): Out {
 
 async function route(s: Session, path: string, post: boolean, posted: Posted, q: URLSearchParams): Promise<Out> {
   const { body } = posted;
+  if (path === "/lite" || path.startsWith("/lite/")) return liteRoute(s, path, post, body); // M12 short test flow (lite.ts)
   switch (path) {
     case "/": return home(s);
     case "/login": return login(s, post, body);

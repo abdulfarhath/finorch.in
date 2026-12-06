@@ -6,7 +6,7 @@
 import type { MemoryRow, RepairNote, SkillContent } from "@orchesh/db";
 import { rulesBlock } from "../memory/memory";
 import { ENUMS, SESSION_VALUE_RE, zActOp, type Recipe, type RecipeStep } from "@orchesh/shared";
-import { textHash, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, escapeTags, textHash, type Snapshot } from "@orchesh/snapshot";
 
 const FIELD_ROLES = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file"]);
 const CONTROL_ROLES = new Set<string>([...FIELD_ROLES, "button", "tab"]);
@@ -131,4 +131,74 @@ export function skillContext(recipe: Pick<Recipe, "name" | "steps">, rules: read
   const head = `Skill: ${recipe.name}. Steps: ${recipe.steps.length}.`;
   const block = rulesBlock(rules);
   return block ? `${head}\n\n${block}` : head;
+}
+
+// ── P3a (D-145): few-shots for the AI repair from the user's past successful repairs ────────────────────
+
+/** Few-shots sent to the resolver at most (docs/06 §5). */
+export const FEWSHOT_MAX = 3;
+
+/**
+ * Up to FEWSHOT_MAX lines from past `target` repair notes (the AI repair found a step's target under a new label):
+ * this step's own notes first, newest first, one per (step, label). Value-blind: intents, roles, saved labels and the
+ * page label the note kept (targetNote already refused a label that is a session value's text). `safe` drops a label
+ * the caller's injection guard flags. Labels are tag-escaped (they sit next to the page block). "None." when empty.
+ */
+export function fewshotsFrom(
+  notes: readonly RepairNote[], recipe: Pick<Recipe, "steps">, stepId: string, safe: (label: string) => boolean = () => true,
+): string {
+  const seen = new Set<string>();
+  const lines: { own: boolean; line: string }[] = [];
+  for (const n of notes) {
+    if (n.kind !== "target") continue;
+    const s = recipe.steps.find((x) => x.id === n.before);
+    if (!s?.target || !s.op || !safe(n.label) || !safe(s.intent)) continue;
+    const k = `${n.before}|${norm(n.label)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const saved = s.target.label.filter((l) => norm(l) !== norm(n.label) && safe(l)).slice(0, 2);
+    const q = (t: string) => JSON.stringify(escapeTags(t.slice(0, 80)));
+    lines.push({
+      own: n.before === stepId,
+      line: `- step ${q(s.intent)} wanted a ${s.target.role}${saved.length ? ` labelled ${saved.map(q).join(" or ")}` : ""}; `
+        + `the page named it ${q(n.label)} (a ${n.role}); the right act was ${s.op} on that element.`,
+    });
+  }
+  const pick = [...lines.filter((l) => l.own), ...lines.filter((l) => !l.own)].slice(0, FEWSHOT_MAX);
+  return pick.length ? pick.map((l) => l.line).join("\n") : "None.";
+}
+
+// ── P3c (D-145): failure triage of a replay step (idea: Skyvern script-failure triage; our own code) ───────
+
+export const TRIAGE = ["label_renamed", "field_moved", "new_required_field", "page_gone", "unknown"] as const;
+export type Triage = (typeof TRIAGE)[number];
+
+const words = (t: string | undefined) => new Set(norm(t).split(/[^a-z0-9]+/).filter((w) => w.length > 1));
+
+/**
+ * Why a replay step failed, from the page before the step (`before`), the page after the last try (`after`, the same
+ * page when nothing ran) and the resolver failure. Code only, labels and roles only:
+ *   page_gone          the step left the page, or the page after is on another URL path with none of the step's labels;
+ *   new_required_field a field error after the act, or a field with an error that no saved step targets is new;
+ *   field_moved        the saved label is on the page but not where the step expects it (other role, or not matched);
+ *   label_renamed      no saved label on the page, but an element of the same role shares a word with one;
+ *   unknown            anything else.
+ */
+export function triageFailure(step: RecipeStep, before: Snapshot, after: Snapshot, failure: string, recipe: Pick<Recipe, "steps">): Triage {
+  const role = step.target?.role;
+  const labels = (step.target?.label ?? []).filter((l) => !l.startsWith("#") && !new RegExp(`^${role ?? ""} \\d+$`).test(l.trim())).map(norm);
+  const delta = diffSnapshots(before, after);
+  const same = after.els.filter((e) => !e.secret && labels.includes(norm(e.label)));
+  if (failure === "page_left" || (after.url_path !== before.url_path && !same.length)) return "page_gone";
+  if (failure === "field_error") return "new_required_field";
+  const known = new Set(recipe.steps.flatMap((s) => s.target?.label.map(norm) ?? []));
+  const freshError = after.els.some((e, i) => delta.fresh.has(e.id) && FIELD_ROLES.has(e.role) && !e.secret && e.label && !known.has(norm(e.label))
+    && (e.state === "error" || after.els[i + 1]?.role === "error"));
+  if (freshError) return "new_required_field";
+  if (same.some((e) => e.role !== role) || (same.length > 0 && (failure === "no_match" || failure === "ambiguous" || failure === "stale_target" || failure === "expect_failed"))) return "field_moved";
+  if (!same.length && labels.length) {
+    const want = new Set(labels.flatMap((l) => [...words(l)]));
+    if (after.els.some((e) => e.role === role && !e.secret && e.label && [...words(e.label)].some((w) => want.has(w)))) return "label_renamed";
+  }
+  return "unknown";
 }

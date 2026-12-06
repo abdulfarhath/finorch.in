@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import * as terms from "./terms.ts";
 
 const BANNED = ["commander", "officer", "officers", "soldier", "soldiers", "skill", "skills", "session", "sessions",
-  "gate", "gates", "sign", "signed", "draft", "drafts", "version", "versions", "mission", "missions"];
+  "gate", "gates", "sign", "signed", "draft", "drafts", "version", "versions", "mission", "missions",
+  // the old product name (F-23: the product is FINORCH); checked in lower case, so every letter case fails
+  "orchesh"];
 
 /** Account and portal phrases that use "sign" in its plain meaning, not "save and sign" (R4 keeps the DSC step). */
 const ALLOWED = [/\bsign (in|out|up)\b/g, /\bsign with your dsc\b/g];
@@ -48,5 +50,5 @@ test("new keys: nav subagents, saveSubagent, helper", () => {
   assert.equal(terms.SHELL_TERMS.nav.subagents, "subagents");
   assert.equal(terms.TERMS.saveSubagent, "save");
   assert.equal(terms.TERMS.helper, "helper");
-  assert.equal(terms.TERMS.orchestrator, "Orchesh");
+  assert.equal(terms.TERMS.orchestrator, "FINORCH");
 });

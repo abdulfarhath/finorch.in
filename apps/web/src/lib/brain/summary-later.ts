@@ -52,6 +52,7 @@ function realSteps(userId: string, chatId: string): SummarySteps {
 }
 
 // One pass per chat at a time (two quick messages must not make two calls).
+// shortcut: the guard is per process — upgrade: a row lock on chat_task_state (for update skip locked) around the read
 const g = globalThis as unknown as { orcheshSummaryBusy?: Set<string> };
 const busy = (g.orcheshSummaryBusy ??= new Set());
 

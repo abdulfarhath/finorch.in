@@ -84,7 +84,7 @@ function altFor(p: AvatarProps): string {
   const agent = p.agent ? `${p.agent} agent` : "agent";
   switch (p.role) {
     case "orchestrator":
-      return "Orchesh";
+      return "FINORCH";
     case "agent":
       return agent;
     case "helper":

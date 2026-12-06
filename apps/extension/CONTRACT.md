@@ -5,7 +5,7 @@ Source of truth for frame shapes: `prompts/schemas/ext-messages.schema.json` (th
 additions of §11), validated at runtime by `packages/shared/src/ext-protocol.ts` (`zServerFrame`, `zClientFrame`,
 `zRunAct`, `zDoExtra`, exported from `@orchesh/shared`). Everything marked **EXT** is an extension of the kit schema.
 
-Words (DECISIONS F-21, 2026-12-01): the panel says Orchesh / agent / subagent / helper, "your turn" for a gate and
+Words (DECISIONS F-21, 2026-12-01): the panel says FINORCH / agent / subagent / helper, "your turn" for a gate and
 "learning" for training. Frame and message **types, field names and mode values are unchanged** (`gate`,
 `training`, `demo`, `teach`, `session_id`, ...): only labels on screen changed.
 

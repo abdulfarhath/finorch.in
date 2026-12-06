@@ -15,7 +15,7 @@ import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
   and, approveMemory, chatHead, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, gateEvents, inArray, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
-  saveRunFeedback, setParkedRun, subagents, transition, workSessions, chatTaskState, type Tx,
+  saveRunFeedback, setParkedRun, subagents, transition, workSessions, chatTaskState, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
   DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RunStatus,
@@ -28,7 +28,7 @@ import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
 import { hintHasSecret, steerWords } from "@/lib/engine/hints";
-import { humanDone, pageLoadAgain, siteRuleDecided, turnTraining, waitsOnHumanStep } from "@/lib/engine/training";
+import { humanDone, pageLoadAgain, siteRuleDecided, turnTraining, userSubmitted, waitsOnHumanStep } from "@/lib/engine/training";
 import { isDoneWords } from "@/lib/done-words";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { chatTurn, keptGoal, siteStartUrl } from "@/lib/chat-turn";
@@ -43,7 +43,6 @@ import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-ch
 import { otherChatCard, replyOtherChat, type OtherRun, type WriteCard } from "@/lib/other-chat";
 import { brainChat, brainOn, modelThink, type ChatDeps } from "@/lib/brain/brain";
 import { parkedRunOf, parkRun } from "@/lib/brain/park";
-import { attachHeldPlan, holdPlan, putPlan } from "@/lib/brain/plan-store";
 import { brainSummaryLater } from "@/lib/brain/summary-later";
 import { runIsOpen } from "@/lib/brain/context";
 import { loadBrainFacts, type LoadedFacts } from "@/lib/brain/load";
@@ -222,11 +221,13 @@ type OrderOut = {
 
 /** M10: honest notes when a hand could not do what the brain asked (added to its reply). */
 const STEER_NOT_TAKEN = "(The run could not take that right now.)";
+const STEER_WAITS_FOR_YOU = "The task waits for you now: do your step in the card above (or under \"your turn\"). Then I go on.";
 const CONTROL_FAILED = "(The run could not do that now.)";
 const RULE_REFUSED = "(I did not keep that rule: it looked like personal data or a secret.)";
 /** M12 notes. */
 const SIDE_PARKED = "(Another task is already parked for a side task. Finish or stop this one first.)";
-const NO_PLAN_RUN = "(There is no task to show a plan for yet.)";
+const RULE_KEPT_ALREADY = "(I follow this rule already.)";
+const RULE_CARD_OPEN = "(The rule card above is still open: press keep this or forget.)";
 
 /**
  * M10 I2 + I4 (D-brain1): the chat's message through the brain (lib/brain/brain.ts brainChat). Code first, exact:
@@ -248,7 +249,7 @@ async function brainOrder(
   const sessionOf = async () => (await facts()).sessionId ?? (await userSession(tx, user.id)).id;
 
   const hands: BrainHands = {
-    start: async (goal, o) => {
+    start: async (goal, plan, o) => {
       const task = await chatTaskStateOf(tx, chatId);
       const chatRun = task?.runId ? await runOfChat(tx, user, task.runId, ended) : null;
       const turn = chatTurn({ text: goal, hosts: extractHosts(goal), task, chatRun });
@@ -264,17 +265,23 @@ async function brainOrder(
         ended.push(await parkRun(tx, who(user), chatId, turn.runId));
         // The side task is a new task (routing, its own site), in this chat and work session.
         started = await firstOrder(tx, user, chatId, { text: goal, agentId, sessionId: where.sessionId, echo: false });
-        return { ok: true };
+      } else {
+        // E4: one open run per user: the other chat's card ([go to it] / [stop it] then this order).
+        const other = await otherOpenRun(tx, user, chatRun?.id ?? null, ended);
+        if (other) {
+          await appendCard(tx, user.id, "assistant", otherChatCard(other, goal), { chatId });
+          return { ok: false };
+        }
+        started = turn.kind === "next"
+          ? await nextRun(tx, user, chatId, { text: goal, agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: false })
+          : await firstOrder(tx, user, chatId, { text: goal, agentId, sessionId: where.sessionId, echo: false });
       }
-      // E4: one open run per user: the other chat's card ([go to it] / [stop it] then this order).
-      const other = await otherOpenRun(tx, user, chatRun?.id ?? null, ended);
-      if (other) {
-        await appendCard(tx, user.id, "assistant", otherChatCard(other, goal), { chatId });
-        return { ok: false };
+      // Owner 6 Dec 2026: the plan the reply showed becomes the run card's live checklist (words only, checked in tools.ts).
+      const runId = (started as OrderOut | null)?.start?.run_id;
+      if (plan?.length && runId) {
+        const [r] = await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).for("update");
+        if (r) await tx.update(runs).set({ loopState: { ...(r.ls ?? {}), plan: plan.slice(0, 8), planDone: 0 } }).where(eq(runs.id, runId));
       }
-      started = turn.kind === "next"
-        ? await nextRun(tx, user, chatId, { text: goal, agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: false })
-        : await firstOrder(tx, user, chatId, { text: goal, agentId, sessionId: where.sessionId, echo: false });
       return { ok: true };
     },
     steer: async (guidance) => {
@@ -282,7 +289,12 @@ async function brainOrder(
       if (!runId) return { ok: false, note: STEER_NOT_TAKEN };
       const t = await turnTraining(tx, runId, guidance);
       if (t?.resumed) ended.push({ id: t.resumed.id, status: t.resumed.status });
-      return t ? { ok: true } : { ok: false, note: STEER_NOT_TAKEN };
+      if (!t) return { ok: false, note: STEER_NOT_TAKEN };
+      // Owner 2026-12-06: the run waits for the user (or is paused), so the hands do nothing now. Code says so; the
+      // model's "I search now" would be untrue.
+      if (t.noted && t.state === "waiting") return { ok: true, say: `${steerWords("waiting")} ${STEER_WAITS_FOR_YOU}` };
+      if (t.noted && t.state === "paused") return { ok: true, say: steerWords("paused") };
+      return { ok: true };
     },
     askValue: async (v) => {
       const sessionId = await sessionOf();
@@ -320,24 +332,14 @@ async function brainOrder(
       const site = siteKey((await chatTaskStateOf(tx, chatId))?.site);
       const kept = await keepRule(tx, user, { text: rule, scope: site ? "site" : "me", scopeKey: site, status: "proposed", source: "correction" }, rule);
       if (!("id" in kept)) return { ok: false, note: RULE_REFUSED };
+      // C8 (owner 6 Dec: the same rule card twice): a rule kept already, or one whose card is open in this chat, gets no new card.
+      const [mem] = await tx.select({ status: memories.status }).from(memories).where(eq(memories.id, kept.id)).limit(1);
+      if (mem?.status === "approved") return { ok: false, note: RULE_KEPT_ALREADY };
+      const [open] = await tx.select({ id: messages.id }).from(messages)
+        .where(and(eq(messages.chatId, chatId), sql`${messages.card}->'data'->'memory'->>'memoryId' = ${kept.id}`)).limit(1);
+      if (open) return { ok: false, note: RULE_CARD_OPEN };
       await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: `Keep this as a rule for next time? ${rule}`.slice(0, 1200), memory: { memoryId: kept.id, ask: "keep" } } }, { chatId });
       return { ok: true };
-    },
-    // M12 J2 (D-cc3): the plan card of the chat's open run (one per run, replaced in place). A start that waits (a new
-    // site's rule card, a "run it" card) keeps the plan until its run starts (rememberTask attaches it).
-    plan: async (items) => {
-      const task = await chatTaskStateOf(tx, chatId);
-      const runId = task?.runId && task.runId !== task.parkedRunId ? task.runId : null;
-      const [r] = runId ? await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1) : [];
-      if (runId && r && isActive(r.status)) {
-        await putPlan(tx, user.id, chatId, runId, items);
-        return { ok: true };
-      }
-      if (started) {
-        holdPlan(chatId, items);
-        return { ok: true };
-      }
-      return { ok: false, note: NO_PLAN_RUN };
     },
     // M12 J8 (D-cc5): the question with one `say` button per checked option (built by code: choiceCard).
     askChoice: async (c) => {
@@ -593,6 +595,14 @@ async function doneTurn(tx: Tx, user: { id: string }, chatId: string, raw: strin
   const task = await chatTaskStateOf(tx, chatId);
   if (!task?.runId) return null;
   const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, task.runId)).limit(1);
+  if (r?.status === zRunStatus.enum.ready_to_submit) {
+    // D-152: "its done" / "sent" at "check, then you press Send" of a learning run = its "I pressed Send" button.
+    const run = await userSubmitted(tx, task.runId);
+    if (!run) return null;
+    await appendCard(tx, user.id, "user", textCard(raw.trim()), { chatId });
+    await auditAs(tx, who(user), "run.continue", run.id, "user submitted (chat words)");
+    return { chatId, checking: [] as string[], site: { status: GOING_ON }, resumed: { id: run.id, status: run.status } };
+  }
   if (r?.status !== zRunStatus.enum.waiting_human) return null;
   const stuck = await waitsOnHumanStep(tx, task.runId);
   const gate = stuck ? null : (await tx.select({ kind: gateEvents.kind }).from(gateEvents)
@@ -661,7 +671,6 @@ async function sessionHere(tx: Tx, user: { id: string }, chatId: string) {
 async function rememberTask(tx: Tx, user: { id: string }, chatId: string, runId: string, goal: string, site: string | null) {
   const risky = scanPii([goal]).length > 0 || hintHasSecret(goal);
   await putTaskState(tx, { userId: user.id, chatId, runId, goal: keptGoal(goal, risky), site, status: "open" });
-  await attachHeldPlan(tx, user.id, chatId, runId); // M12 J2: a plan made while this start waited
 }
 
 /**
@@ -977,8 +986,15 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
 
 /** "Approve and hand over for submit" (field_review): same checks as the run review page (R1: the user submits). */
 async function confirmFieldReview(tx: Tx, user: { id: string }, runId: string) {
-  const [locked] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).for("update");
+  const [locked] = await tx.select({ status: runs.status, skillId: runs.skillId }).from(runs).where(eq(runs.id, runId)).for("update");
   if (!locked) throw new ReviewError("Run not found.");
+  // D-152: a learning run has no saved skill (no review page): its button says the user pressed Send, so the run goes on.
+  if (!locked.skillId) {
+    const run = await userSubmitted(tx, runId);
+    if (!run) throw new ReviewError(`This run is ${locked.status.replaceAll("_", " ")}, not waiting for your check.`);
+    await auditAs(tx, who(user), "run.continue", runId, "user submitted");
+    return run;
+  }
   if (locked.status !== zRunStatus.enum.ready_to_submit) throw new ReviewError(`This run is ${locked.status.replaceAll("_", " ")}, not ready to submit.`);
   const review = await loadReview(tx, runId);
   if (review.summary.failing > 0) throw new ReviewError("Fix the failing values in the session first.");
@@ -1185,7 +1201,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "field_review_confirm": {
         const run = await inChat((tx, user) => confirmFieldReview(tx, user, a.runId));
         runStatusChanged(run.id, run.status);
-        return paths({ status: "Your turn: submit on the site." });
+        return paths({ status: run.status === zRunStatus.enum.running ? "Thanks. I check the page, then you name and save the agent." : "Your turn: submit on the site." });
       }
 
       case "take_over":

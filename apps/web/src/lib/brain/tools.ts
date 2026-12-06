@@ -11,9 +11,8 @@ import type { TemplateAction } from "../../components/templates/actions";
 import type { TemplateCardValue } from "../../components/templates/parse";
 import { hintHasSecret } from "../engine/hints";
 import { asksForSecret } from "./context";
-import { PLAN_ITEM_MAX, PLAN_MAX, PLAN_MIN } from "./plan";
 
-export const BRAIN_TOOLS = ["start", "steer", "ask_value", "pause", "resume", "stop", "remember", "plan", "ask_choice", "none"] as const;
+export const BRAIN_TOOLS = ["start", "steer", "ask_value", "pause", "resume", "stop", "remember", "ask_choice", "none"] as const;
 export type BrainToolName = (typeof BRAIN_TOOLS)[number];
 export const REPLY_MAX = 600;
 export const TOOLS_MAX = 2;
@@ -24,6 +23,9 @@ export const OPTIONS_MIN = 2;
 export const OPTIONS_MAX = 4;
 /** M12 J8: the plain sentence under the options (never a button). */
 export const OR_TYPE = "Or type your answer.";
+/** Owner 2026-12-06: a plan is sent as data (`steps`) and code draws it as a numbered list: no table tokens. */
+export const STEPS_MAX = 8;
+export const STEP_MAX = 60;
 
 export const brainTool: CodeTool = {
   name: "brain_reply",
@@ -33,7 +35,13 @@ export const brainTool: CodeTool = {
     additionalProperties: false,
     required: ["reply", "tools"],
     properties: {
-      reply: { type: "string", minLength: 1, maxLength: REPLY_MAX, description: "What you say to the user: 1-3 short, plain sentences." },
+      reply: { type: "string", minLength: 1, maxLength: REPLY_MAX, description: "What you say to the user: 1-2 short, plain sentences (ASD-STE100); a small markdown table only to compare 2+ things." },
+      steps: {
+        type: "array",
+        maxItems: STEPS_MAX,
+        items: { type: "string", maxLength: STEP_MAX },
+        description: "Only when you give a plan: one short step each, verb first (\"Open WhatsApp\"). The user's steps start with \"You\". No values.",
+      },
       tools: {
         type: "array",
         maxItems: TOOLS_MAX,
@@ -49,10 +57,6 @@ export const brainTool: CodeTool = {
             label: { type: "string", maxLength: 60, description: "ask_value: the plain name of the value." },
             why: { type: "string", maxLength: 80, description: "ask_value: why it is needed." },
             rule: { type: "string", maxLength: 300, description: "remember: the rule in one plain sentence." },
-            items: {
-              type: "array", minItems: PLAN_MIN, maxItems: PLAN_MAX, items: { type: "string", maxLength: PLAN_ITEM_MAX },
-              description: "plan: 2-8 short steps in plain words (3-6 is best), no values.",
-            },
             question: { type: "string", maxLength: QUESTION_MAX, description: "ask_choice: the short question." },
             options: {
               type: "array", minItems: OPTIONS_MIN, maxItems: OPTIONS_MAX, items: { type: "string", maxLength: OPTION_MAX },
@@ -73,8 +77,7 @@ const zCall = z.object({
   label: z.string().max(60).optional(),
   why: z.string().max(80).optional(),
   rule: z.string().max(300).optional(),
-  // M12 J2 / J8: lengths are checked by code again (cleanList); the schema only bounds the size.
-  items: z.array(z.string().max(200)).max(12).optional(),
+  // M12 J8: lengths are checked by code again (cleanList); the schema only bounds the size.
   question: z.string().max(QUESTION_MAX).optional(),
   options: z.array(z.string().max(120)).max(6).optional(),
 });
@@ -84,6 +87,7 @@ export type BrainCall = z.infer<typeof zCall>;
 export const zBrainOut = z.object({
   reply: z.string().trim().min(1).max(REPLY_MAX),
   tools: z.array(zCall).max(TOOLS_MAX),
+  steps: z.array(z.string().max(STEP_MAX * 2)).max(STEPS_MAX).optional(),
 });
 export type BrainOut = z.infer<typeof zBrainOut>;
 
@@ -92,34 +96,53 @@ export type BrainButton = { label: string; action: TemplateAction };
 
 /**
  * What one executed tool did. `note`: a short honest line added to the reply when it could not run. `buttons`: shown
- * under the reply (code-made, e.g. [stop] after a pause).
+ * under the reply (code-made, e.g. [stop] after a pause). `say`: a code line that REPLACES the model's reply, because
+ * the run cannot do what the model promised now (owner 2026-12-06: "I search now" while the run waits for the user).
  */
-export type ToolOutcome = { ok: boolean; note?: string; buttons?: BrainButton[] };
+export type ToolOutcome = { ok: boolean; note?: string; buttons?: BrainButton[]; say?: string };
 export type ToolResult = { name: BrainToolName } & ToolOutcome;
 
 /** The real actions, given by the chat server action (DB + run loop). Each returns what happened. */
 export interface BrainHands {
-  /** `side` (M12 J7): a run is open; park it (pause, reason "side task") and start this task in the same chat. */
-  start(goal: string, o?: { side?: boolean }): Promise<ToolOutcome>;
+  /**
+   * `plan`: the checked plan steps the reply showed; the run card draws them as a live checklist. `side` (M12 J7): a
+   * run is open; park it (pause, reason "side task") and start this task in the same chat.
+   */
+  start(goal: string, plan?: string[], o?: { side?: boolean }): Promise<ToolOutcome>;
   steer(guidance: string): Promise<ToolOutcome>;
   askValue(v: { name: string; label: string; why: string }): Promise<ToolOutcome>;
   control(action: "pause" | "resume" | "stop"): Promise<ToolOutcome>;
   remember(rule: string): Promise<ToolOutcome>;
-  /** M12 J2: post or replace the run's one plan card (items already checked). */
-  plan(items: string[]): Promise<ToolOutcome>;
   /** M12 J8: post the question card with one `say` button per option (built by `choiceCard`). */
   askChoice(c: { question: string; options: string[] }): Promise<ToolOutcome>;
 }
 
 /**
- * Tool state the code checks: is a run open in this chat (steer / control; a `start` then is a side task, J7), and
- * is a run of this chat parked for a side task (`resume` then goes back to it; no second park).
+ * Tool state the code checks: is a run open in this chat (steer / control; a `start` then is a side task, J7), the
+ * reply's checked plan steps (for the run card), and is a run of this chat parked for a side task (`resume` then goes
+ * back to it; no second park).
  */
-export type ToolState = { runOpen: boolean; parked?: boolean };
+export type ToolState = { runOpen: boolean; plan?: string[]; parked?: boolean };
 
 /** A text from the model that may not reach the hands or the store: PII shape or secret-looking. */
 const unsafe = (s: string) => scanPii([s]).length > 0 || hintHasSecret(s);
 const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+
+/**
+ * The model's plan steps as a markdown numbered list for the text card (code draws it, the model sends only words).
+ * Each step is one line: list marks, headings and bold marks are removed; a step with PII or a secret shape, a
+ * `session.` name or a secret ask is dropped. "" when nothing is left.
+ */
+export function safeSteps(steps: readonly string[] | undefined, asksForSecret: (s: string) => boolean): string[] {
+  return (steps ?? [])
+    .map((x) => clean(x).replace(/^(?:[-*+#>]+|\d{1,2}[.)])\s*/, "").replace(/[*`]/g, "").slice(0, STEP_MAX))
+    .filter((x) => x && !unsafe(x) && !/session\./i.test(x) && !asksForSecret(x))
+    .slice(0, STEPS_MAX);
+}
+export function stepsMarkdown(steps: readonly string[] | undefined, asksForSecret: (s: string) => boolean): string {
+  const ok = safeSteps(steps, asksForSecret);
+  return ok.length ? `\n\n${ok.map((x, i) => `${i + 1}. ${x}`).join("\n")}` : "";
+}
 
 const NOTES = {
   noRun: "(There is no open task to pass that to.)",
@@ -127,14 +150,13 @@ const NOTES = {
   badName: "(I could not ask for that value.)",
   empty: "(I had nothing to pass on.)",
   parked: "(Another task is already parked for a side task. Finish or stop this one first.)",
-  badPlan: "(I could not show that plan.)",
   badChoice: "(I could not show those choices.)",
 } as const;
 
 /**
- * M12 J2 / J8: a list from the model, cleaned by code: spaces folded, cut to `max` chars, empty and repeated items
+ * M12 J8: a list from the model, cleaned by code: spaces folded, cut to `max` chars, empty and repeated items
  * dropped. null: fewer than `min` or more than `most` items, or any item with a PII / secret shape (the whole list
- * goes: a plan or a choice with a value in it is never shown).
+ * goes: a choice with a value in it is never shown).
  */
 export function cleanList(raw: readonly string[] | undefined, o: { min: number; most: number; max: number }): string[] | null {
   const seen = new Set<string>();
@@ -166,9 +188,7 @@ export const choiceCard = (question: string, options: readonly string[]): Templa
 export async function runBrainTools(calls: readonly BrainCall[], hands: BrainHands, state: ToolState): Promise<ToolResult[]> {
   const out: ToolResult[] = [];
   let runOpen = state.runOpen;
-  // M12 J2: a plan runs after the other calls of the reply, so the run that `start` makes exists for its card.
-  const ordered = calls.slice(0, TOOLS_MAX).map((c, i) => ({ c, i })).sort((a, b) => Number(a.c.name === "plan") - Number(b.c.name === "plan") || a.i - b.i).map((x) => x.c);
-  for (const c of ordered) {
+  for (const c of calls.slice(0, TOOLS_MAX)) {
     if (c.name === "none") continue;
     const done = (r: ToolOutcome) => out.push({ name: c.name, ...r });
     switch (c.name) {
@@ -178,7 +198,7 @@ export async function runBrainTools(calls: readonly BrainCall[], hands: BrainHan
         if (unsafe(goal)) { done({ ok: false, note: NOTES.unsafe }); break; }
         // M12 J7: a start while a run is open is a side task: the hands park the open run first. One parked run.
         if (runOpen && state.parked) { done({ ok: false, note: NOTES.parked }); break; }
-        const r = runOpen ? await hands.start(goal, { side: true }) : await hands.start(goal);
+        const r = runOpen ? await hands.start(goal, state.plan, { side: true }) : await hands.start(goal, state.plan);
         if (r.ok) runOpen = true;
         done(r);
         break;
@@ -207,12 +227,6 @@ export async function runBrainTools(calls: readonly BrainCall[], hands: BrainHan
         if (!runOpen && !(c.name === "resume" && state.parked)) { done({ ok: false, note: NOTES.noRun }); break; }
         done(await hands.control(c.name));
         break;
-      case "plan": {
-        const items = cleanList(c.items, { min: PLAN_MIN, most: PLAN_MAX, max: PLAN_ITEM_MAX });
-        if (!items) { done({ ok: false, note: NOTES.badPlan }); break; }
-        done(await hands.plan(items));
-        break;
-      }
       case "ask_choice": {
         const question = clean(c.question).slice(0, QUESTION_MAX);
         const options = cleanList(c.options, { min: OPTIONS_MIN, most: OPTIONS_MAX, max: OPTION_MAX });

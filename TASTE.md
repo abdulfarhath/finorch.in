@@ -4,13 +4,18 @@ Read before any design, UI, copy or product decision. The owner's own words come
 
 ## Rules (confirmed)
 
-- **The mascot is round and cute.** Owner, 2026-12-02: "it was round and cute, the one you made in app is
-  shit". Why: the agents are friendly helpers for accountants, not soldiers or robots.
-  Do: round head, big eyes with a sparkle, small smile, soft cheeks. Don't: tab or shield shapes, visors,
-  caps, angry brows, sharp corners on the head.
-- **Logo: simple and cute, the mascot is the "o".** Owner, 2026-12-02: "putting our agent avatar in place of
-  o in finorch, keep it simple and cute". Do: lower-case monoline letters with round ends, one colour, the
-  mascot as the only colour spot. Don't: gradients, taglines, extra shapes, a second icon.
+- **The mascot is the round visor head (owner, 2026-12-06).** The owner validated the VCFO export screenshots
+  (`docs/avatar-refactor/screenshots/Main.png`) and chose the final logo whose O is this head (F-22, F-23).
+  Do: round dark head, white oval visor, two dark pill eyes, two slanted stripes in the agent colour; agent =
+  round colour badge, helper = square slate badge, subagent = flat circle with white letters. Don't: tab or
+  shield heads, caps, uniforms, angry brows. (Replaces the 2026-12-02 rule "no visors, small smile".)
+- **Logo = the final image, never redesigned (owner, 2026-12-06, F-23).** Master:
+  `fix-kit/design/logo/final/finorch-logo.png` (white slanted capitals FINORCH, the O is the visor head).
+  Owner: "Don't redesign it or don't come up with any changes. I want this exact logo to be used everywhere."
+  Do: use the master and the files `derive.py` cuts from it; icons have no background (like the ChatGPT tab
+  icon). Don't: redraw, restyle, add a tile behind the icon. Name on screen is always FINORCH.
+  Tagline "THE WEB, AUTOMATED..." sits under the wordmark, right-aligned, small, muted, slanted (F-24).
+  Icons (tab, toolbar, extension) never have a background square. (Replaces the 2026-12-02 lower-case logo rule.)
 - **Plain words.** The owner finds complex English hard. Short sentences; one word per thing
   (SPEC-2 §2 word list).
 - **No military words.** commander, officer, soldier, mission are banned on screen (SPEC-2 §2).

@@ -11,7 +11,7 @@ const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticM
 const alt = (markup: string) => /(?:alt|aria-label)="([^"]*)"/.exec(markup)?.[1];
 
 test("alt text per role", () => {
-  assert.equal(alt(html(createElement(Avatar, { role: "orchestrator" }))), "Orchesh");
+  assert.equal(alt(html(createElement(Avatar, { role: "orchestrator" }))), "FINORCH");
   assert.equal(alt(html(createElement(Avatar, { role: "agent", palette: "gst", agent: "GST" }))), "GST agent");
   assert.equal(
     alt(html(createElement(Avatar, { role: "subagent", palette: "gst", acronym: "LUT", agent: "GST" }))),

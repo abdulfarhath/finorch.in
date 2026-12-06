@@ -3,7 +3,7 @@
  * front matter from disk; never rewrites them. Splits each prompt for caching (docs/06 §5):
  * stable text (system, cached) first, then the variable sections, cut at `<!-- cache breakpoint -->`.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TextBlockParam, Tool } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
@@ -92,6 +92,16 @@ export interface CodeTool {
 const isSchemaFile = (s: string) => /^[\w./-]+\.json$/.test(s);
 
 const cache = new Map<PromptName, Prompt | Omit<Prompt, "tool">>();
+/** D-154: in dev a prompt file edit is read again on the next call (no server restart); production keeps the cache. */
+const DEV = process.env.NODE_ENV !== "production";
+const mtimes = new Map<PromptName, number>();
+const promptMtime = (name: PromptName) => {
+  try {
+    return statSync(join(repoRoot(), "prompts", "system", `${name}.md`)).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
 
 /**
  * Loads a prompt. `codeTool` is required when the front matter names no schema file (orchestrator) and replaces
@@ -99,7 +109,7 @@ const cache = new Map<PromptName, Prompt | Omit<Prompt, "tool">>();
  */
 export const loadPrompt = (name: PromptName, codeTool?: CodeTool): Prompt => {
   const hit = cache.get(name);
-  if (hit) return withTool(name, hit, codeTool);
+  if (hit && (!DEV || promptMtime(name) === mtimes.get(name))) return withTool(name, hit, codeTool);
   const dir = repoRoot();
   const raw = readFileSync(join(dir, "prompts", "system", `${name}.md`), "utf8").replace(/\r\n/g, "\n");
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw);
@@ -125,6 +135,7 @@ export const loadPrompt = (name: PromptName, codeTool?: CodeTool): Prompt => {
     ...fileTool,
   };
   cache.set(name, p);
+  if (DEV) mtimes.set(name, promptMtime(name));
   return withTool(name, p, codeTool);
 };
 

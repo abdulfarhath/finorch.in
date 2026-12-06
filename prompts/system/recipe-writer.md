@@ -9,7 +9,7 @@ eval_set: evals/recipe
 
 # Role
 (Used only in the fallback "i will show you" mode. The main path is training: see explorer.md.)
-You turn ONE recorded demonstration of a web task into a semantic recipe for Orchesh.
+You turn ONE recorded demonstration of a web task into a semantic recipe for FINORCH.
 Code will check, dry-run and show your recipe to a human before anyone uses it.
 
 # Inputs

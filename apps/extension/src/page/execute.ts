@@ -9,7 +9,7 @@ import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
 import { type ClickWay, type PageMark, SELF_FOCUS, aimTarget, clickWays, mayRetry, pageReacted } from "./click-check.ts";
-import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, typeSteps, type PressEvent } from "./user-events.ts";
+import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textHas, typeSteps, type PressEvent } from "./user-events.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
 
@@ -36,6 +36,8 @@ export const zExecFailure = z.enum([
   // D-click2: a CLICK was dispatched in every allowed way (click-check.ts `clickWays`) and the page did not react.
   // Same meaning as the server's D-121 "no effect" (`clickEffect` none): a failed try, the snapshot follows.
   "no_effect",
+  // Owner 6 Dec 2026: a TYPE whose text is not in the box when read back (rich editor that ignored every way).
+  "not_typed",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 /** `way`: how a CLICK took effect (F2, for logs only; the worker does not forward it). */
@@ -313,54 +315,71 @@ async function click(el: Element): Promise<ExecReply> {
   }
 }
 
+/** A rich-text editor framework owns this box: never put a raw text node into it (insert_node). */
+const EDITOR = "[data-lexical-editor],[data-slate-editor],.ProseMirror,.DraftEditor-root,.ql-editor,.ck-editor__editable";
+/** Wait for the editor's own update (Lexical renders a microtask / frame later). */
+const settleText = () => new Promise<void>((r) => setTimeout(r, 120));
+
 /**
  * TYPE into a rich text box (`contenteditable`, role=textbox: a mail body, WhatsApp's Lexical message box). The caret
  * goes into the box (all its text selected, so the value replaces it), then the value goes in by the ways of
- * `nextEditableWay`: the editing command first, so the page's editor sees a real input. The DOM is not read back
- * here: an editor such as Lexical shows the text only after its own update (a microtask later).
+ * `nextEditableWay`. Owner 6 Dec 2026 ("it said typed, nothing was there"): after each way the box is READ BACK here
+ * (the value never leaves the content script); a way counts only when the text shows. No way: `not_typed`. No blur:
+ * the editor's re-render on blur could drop the acted element and with it the check.
  */
-function typeEditable(el: HTMLElement, req: ExecRequest): ExecReply {
+async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecReply> {
   if (el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") return fail("no_match");
   const v = takeValue(req);
   if ("failure" in v) return fail(v.failure);
-  el.focus();
+  const editor = !!el.closest(EDITOR) || !!el.querySelector(EDITOR);
   const sel = getSelection();
-  const range = document.createRange();
-  if (editableCaret((el.textContent ?? "").trim().length > 0) === "select_all") range.selectNodeContents(el);
-  else {
-    // The empty line: the innermost last block (<p> of <p><br></p>), caret at its start.
-    let line: Element = el;
-    while (line.lastElementChild && line.lastElementChild.tagName !== "BR") line = line.lastElementChild;
-    range.setStart(line, 0);
-    range.collapse(true);
-  }
-  sel?.removeAllRanges();
-  sel?.addRange(range);
-  const init = { bubbles: true, composed: true, inputType: "insertText", data: v.value };
-  for (let way = nextEditableWay(undefined, false); way; ) {
-    let took = false;
-    if (way === "exec_command") {
-      try { took = document.execCommand("insertText", false, v.value); } catch { took = false; }
-    } else if (way === "before_input") {
-      took = !el.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: true }));
-    } else {
-      const at = sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.getRangeAt(0) : range;
-      at.deleteContents();
-      at.insertNode(document.createTextNode(v.value));
-      el.dispatchEvent(new InputEvent("input", init));
-      took = true;
+  const caret = () => {
+    el.focus();
+    const range = document.createRange();
+    if (editableCaret((el.textContent ?? "").trim().length > 0) === "select_all") range.selectNodeContents(el);
+    else {
+      // The empty line: the innermost last block (<p> of <p><br></p>), caret at its start.
+      let line: Element = el;
+      while (line.lastElementChild && line.lastElementChild.tagName !== "BR") line = line.lastElementChild;
+      range.setStart(line, 0);
+      range.collapse(true);
     }
-    way = nextEditableWay(way, took);
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    return range;
+  };
+  const init = { bubbles: true, composed: true, inputType: "insertText", data: v.value };
+  let took = false;
+  try {
+    for (let way = nextEditableWay(undefined, false, editor); way; way = nextEditableWay(way, took, editor)) {
+      const range = caret();
+      if (way === "exec_command") {
+        try { document.execCommand("insertText", false, v.value); } catch { /* next way */ }
+      } else if (way === "paste") {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", v.value);
+        el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true, composed: true }));
+      } else if (way === "before_input") {
+        el.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: true }));
+      } else {
+        const at = sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.getRangeAt(0) : range;
+        at.deleteContents();
+        at.insertNode(document.createTextNode(v.value));
+        el.dispatchEvent(new InputEvent("input", init));
+      }
+      await settleText();
+      took = el.isConnected && textHas(el.innerText ?? el.textContent ?? "", v.value);
+    }
+  } finally {
+    v.value = "";
+    init.data = "";
   }
-  v.value = "";
-  init.data = "";
-  sel?.removeAllRanges();
+  if (!took) return fail("not_typed");
   el.dispatchEvent(new Event("change", { bubbles: true }));
-  el.blur();
   return OK;
 }
 
-function type(el: Element, req: ExecRequest): ExecReply {
+function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
   if (el instanceof HTMLInputElement && el.type === "password") return fail("gate");
   if (el instanceof HTMLElement && el.isContentEditable && !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return typeEditable(el, req);
   if (!(el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type)))) return fail("no_match");
@@ -373,7 +392,11 @@ function type(el: Element, req: ExecRequest): ExecReply {
     if ("set" in s) setNativeValue(el, v.value);
     else el.dispatchEvent(s.kind === "key" ? new KeyboardEvent(s.type, s.init) : new InputEvent(s.type, s.init));
   }
+  // Owner 6 Dec 2026: read back (a controlled field can put its old value back); the value stays in this script.
+  const shown = el.value;
+  const took = textHas(shown, v.value) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
   v.value = "";
+  if (!took) return fail("not_typed");
   el.dispatchEvent(new Event("change", { bubbles: true }));
   el.blur(); // portals often validate on blur
   return OK;

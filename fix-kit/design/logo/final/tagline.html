@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- F-24: the FINORCH logo + tagline lockup. The wordmark PNG is used as it is (never redrawn); the tagline is
+     Geist text under it, right-aligned. make-lockup.sh renders it to PNG with a transparent background. -->
+<html><head><meta charset="utf-8"><style>
+@font-face { font-family: Geist; font-weight: 100 900; src: url(geist-latin.woff2) format("woff2"); }
+html, body { margin: 0; background: transparent; }
+.lockup { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 17px; padding: 12px; line-height: 1; }
+.lockup img { display: block; width: 873px; height: 120px; }
+.tag { font-family: Geist, sans-serif; font-size: 43px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; transform: skewX(-12deg); white-space: nowrap; }
+.dark .tag { color: #a9a4b8; }
+.light .tag { color: #5d5870; }
+</style></head><body>
+<div class="lockup" id="l"><img id="w" alt="FINORCH"><span class="tag">THE WEB, AUTOMATED...</span></div>
+<script>
+  const light = location.hash === "#light";
+  document.body.className = light ? "light" : "dark";
+  document.getElementById("w").src = light ? "finorch-wordmark-on-light.png" : "finorch-wordmark-on-dark.png";
+</script>
+</body></html>

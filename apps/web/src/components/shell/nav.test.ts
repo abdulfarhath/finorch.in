@@ -1,12 +1,17 @@
 /**
- * loop 9.1 (SPEC-2 §2): the menu is Home, Agents, Settings and nothing else.
+ * loop 9.1 (SPEC-2 §2) had Home, Agents, Settings. Menu plan (owner, 6 Dec 2026, D-142): home, your turn, agents,
+ * library, activity; settings, files, usage, memory and help sit in the user menu.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NAV } from "./nav";
+import { NAV, USER_LINKS } from "./nav";
 
-test("nav list has exactly the 3 hrefs", () => {
-  assert.deepEqual(NAV.map((n) => n.href), ["/", "/agents", "/settings"]);
+test("nav list has exactly the 5 hrefs of the menu plan", () => {
+  assert.deepEqual(NAV.map((n) => n.href), ["/", "/your-turn", "/agents", "/library", "/runs"]);
+});
+
+test("the user menu links settings, files, usage, memory and help", () => {
+  assert.deepEqual(USER_LINKS.map((l) => l.href), ["/files", "/usage", "/settings#memory", "/settings", "/help"]);
 });
 
 test("every nav item has a label", () => {

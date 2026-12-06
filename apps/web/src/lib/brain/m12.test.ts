@@ -8,14 +8,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseTemplate } from "../../components/templates/parse";
 import { REGISTRY } from "../../components/templates/registry";
 import { zTemplateAction } from "../../components/templates/actions";
-import { brainChat, type ChatDeps, type Think } from "./brain";
 import { brainVars, stateText, type BrainFacts, type BrainRun } from "./context";
-import { planCard, replacePlan, tickPlan, type PlanItem } from "./plan";
+import { planDoneAfter } from "./plan";
 import { ruleUseLine, rulesToSay } from "./rule-use";
 import { scrubSummary, summarizeChat, summaryDue, summaryTool, summaryVars, SUMMARY_EVERY } from "./summary";
-import { brainTool, choiceCard, runBrainTools, zBrainOut, type BrainCall, type BrainHands, type BrainOut } from "./tools";
+import { brainTool, choiceCard, runBrainTools, zBrainOut, type BrainCall, type BrainHands } from "./tools";
 
-const RUN = "0190a000-0000-7000-8000-000000000031";
 const PAN = "ABCDE1234F";
 const OTP = "482913";
 
@@ -23,96 +21,31 @@ type Log = { hands: string[]; replies: { text: string; by: string }[]; prompts: 
 const newLog = (): Log => ({ hands: [], replies: [], prompts: [] });
 
 const hands = (log: Log, o: { startOk?: boolean } = {}): BrainHands => ({
-  start: async (g, x) => { log.hands.push(`start${x?.side ? "(side)" : ""}:${g}`); return { ok: o.startOk ?? true }; },
+  start: async (g, _plan, x) => { log.hands.push(`start${x?.side ? "(side)" : ""}:${g}`); return { ok: o.startOk ?? true }; },
   steer: async (g) => { log.hands.push(`steer:${g}`); return { ok: true }; },
   askValue: async (v) => { log.hands.push(`ask_value:${v.name}`); return { ok: true }; },
   control: async (a) => { log.hands.push(a); return { ok: true }; },
   remember: async (r) => { log.hands.push(`remember:${r}`); return { ok: true }; },
-  plan: async (items) => { log.hands.push(`plan:${items.join("|")}`); return { ok: true }; },
   askChoice: async (c) => { log.hands.push(`choice:${c.question}?${c.options.join("|")}`); return { ok: true }; },
 });
 
-// ── J2: the live plan ───────────────────────────────────────────────────────────────────────────────────────────
+// ── J2: main's live checklist (cf09ca3) + a tick for the user's own steps ────────────────────────────────────────
 
-test("J2 plan tool: 2-8 short value-blind items; it runs after start in the same reply (the run must exist)", async () => {
-  const log = newLog();
-  const calls: BrainCall[] = [{ name: "plan", items: [" Open WhatsApp ", "Search chinnu", "Open the chat", "Type hi"] }, { name: "start", goal: "msg hi to chinnu" }];
-  const r = await runBrainTools(calls, hands(log), { runOpen: false });
-  assert.deepEqual(log.hands, ["start:msg hi to chinnu", "plan:Open WhatsApp|Search chinnu|Open the chat|Type hi"]);
-  assert.deepEqual(r.map((x) => [x.name, x.ok]), [["start", true], ["plan", true]]);
+test("J2 planDoneAfter: a gate / user step ticks the matching open item (and every item before it)", () => {
+  const plan = ["Open the GST portal", "You log in", "Fill the trade name", "You type the captcha", "You press Submit"];
+  assert.equal(planDoneAfter(plan, 1, "you: login"), 2, "'log in' and 'login' are one word");
+  assert.equal(planDoneAfter(plan, 2, "you: captcha"), 4, "the captcha item, and the item before it");
+  assert.equal(planDoneAfter(plan, 4, "you: submit"), 5);
+  assert.equal(planDoneAfter(plan, 5, "you: submit"), 5, "never past the list");
 });
 
-test("J2 plan tool: one item, nine items, or an item with a PAN / OTP shape: no plan card, an honest note", async () => {
-  for (const items of [["only one"], Array.from({ length: 9 }, (_, i) => `step ${i}`), ["Open the portal", `Type PAN ${PAN}`], ["Log in", `enter otp ${OTP}`], ["Log in", "password is Tiger@123"]]) {
-    const log = newLog();
-    const r = await runBrainTools([{ name: "plan", items }], hands(log), { runOpen: true });
-    assert.equal(r[0]!.ok, false, items.join(","));
-    assert.ok(r[0]!.note, "a note says why");
-    assert.deepEqual(log.hands, []);
-  }
-  // Empty and repeated items are dropped first; long items are cut (80 chars).
-  const log = newLog();
-  await runBrainTools([{ name: "plan", items: ["Open the site", "", "open the site", "x".repeat(120)] }], hands(log), { runOpen: true });
-  assert.equal(log.hands.length, 1);
-  assert.equal(log.hands[0]!.split("|")[1]!.length, 80);
-});
-
-test("J2 plan card: {t:'plan', v:1, data:{runId, items:[{text, done}]}} is code only and renders as a plain checklist", () => {
-  const card = planCard(RUN, [{ text: "Open WhatsApp", done: true }, { text: "Search chinnu", done: false }]);
-  assert.deepEqual(card, { t: "plan", v: 1, data: { runId: RUN, items: [{ text: "Open WhatsApp", done: true }, { text: "Search chinnu", done: false }] } });
-  assert.equal(parseTemplate(card).ok, true);
-  assert.equal(parseTemplate(card, { from: "ai" }).ok, false, "the AI never sends a plan card itself");
-  assert.equal(parseTemplate({ ...card, data: { runId: RUN, items: [] } }).ok, false);
-  const html = renderToStaticMarkup(REGISTRY.plan.versions[1]!.render(card.data, () => {})!);
-  assert.match(html, /<ul[^>]*class="[^"]*tpl-plan/);
-  assert.match(html, /✓/);
-  assert.match(html, /☐/);
-  assert.match(html, /is-done/);
-  assert.doesNotMatch(html, /well|card|<h\d|tpl-title|<button/, "no box, no title, no button");
-});
-
-test("J2 tick: the step's words pick the open item; no match ticks the next open one; never the last item before done", () => {
-  const items: PlanItem[] = ["Open WhatsApp", "Search chinnu", "Open the chat", "Type hi"].map((text) => ({ text, done: false }));
-  let p = tickPlan(items, { kind: "step", intent: "open web.whatsapp.com" })!;
-  assert.deepEqual(p.map((i) => i.done), [true, false, false, false]);
-  p = tickPlan(p, { kind: "step", intent: "type [session.contact] in the search box" })!;
-  assert.deepEqual(p.map((i) => i.done), [true, true, false, false], "'search' matches item 2 (the session tag is not a word)");
-  p = tickPlan(p, { kind: "step", intent: "press the green thing" })!;
-  assert.deepEqual(p.map((i) => i.done), [true, true, true, false], "no match: the next open item");
-  assert.equal(tickPlan(p, { kind: "step", intent: "scroll down" }), null, "the last open item waits for a match or the end");
-  p = tickPlan(p, { kind: "step", intent: "type hi in the message box" })!;
-  assert.deepEqual(p.map((i) => i.done), [true, true, true, true]);
-  assert.equal(tickPlan(p, { kind: "step", intent: "anything" }), null, "nothing open: no change");
-  const end = tickPlan(items, { kind: "done" })!;
-  assert.ok(end.every((i) => i.done), "run done ticks every item");
-});
-
-test("J2 tick: the best match wins over an earlier weaker one, ties go to the earlier item", () => {
-  const items: PlanItem[] = ["Open the GST portal", "Fill the trade name", "Fill the PAN field", "Submit"].map((text) => ({ text, done: false }));
-  const p = tickPlan(items, { kind: "step", intent: "type [session.pan] in the PAN field" })!;
-  assert.deepEqual(p.map((i) => i.done), [false, false, true, false]);
-  const q = tickPlan(items, { kind: "step", intent: "fill something" })!;
-  assert.deepEqual(q.map((i) => i.done), [false, true, false, false]);
-});
-
-test("J2 a new plan call replaces the items in place; an item with the same words keeps its tick", () => {
-  const old: PlanItem[] = [{ text: "Open WhatsApp", done: true }, { text: "Search chinnu", done: false }];
-  assert.deepEqual(replacePlan(old, ["open whatsapp", "Search the name chinnu", "Type hi"]), [
-    { text: "open whatsapp", done: true }, { text: "Search the name chinnu", done: false }, { text: "Type hi", done: false },
-  ]);
-  assert.deepEqual(replacePlan(null, ["A b", "C d"]), [{ text: "A b", done: false }, { text: "C d", done: false }]);
-});
-
-test("J2 brain: the first message says the plan, then start, then the plan card (reply stored first)", async () => {
-  const order: string[] = [];
-  const log = newLog();
-  const out: BrainOut = { reply: "On it.", tools: [{ name: "plan", items: ["Open WhatsApp", "Search chinnu", "Type hi"] }, { name: "start", goal: "msg hi to chinnu" }] };
-  const h = hands(log);
-  const d = chatDeps(log, null, out, { first: true, hands: { ...h, start: async (g, x) => { order.push("start"); return h.start(g, x); }, plan: async (i) => { order.push("plan"); return h.plan(i); } } });
-  const append = d.appendReply;
-  d.appendReply = async (t, x) => { order.push("reply"); await append(t, x); };
-  await brainChat("msg hi to chinnu on whatsapp", d);
-  assert.deepEqual(order, ["reply", "start", "plan"]);
+test("J2 planDoneAfter: no word match ticks only a next item that is the user's; never goes down", () => {
+  const plan = ["Open WhatsApp", "Search chinnu", "Type hi", "You press Send"];
+  assert.equal(planDoneAfter(plan, 3, "you: other"), 4, "the next item is the user's");
+  assert.equal(planDoneAfter(plan, 1, "you did a step"), 1, "the next item is the AI's: no tick");
+  assert.equal(planDoneAfter(["Open WhatsApp", "Search chinnu", "Type hi"], 2, "search again"), 2, "a done item never ticks again");
+  assert.equal(planDoneAfter(plan, 0, "type [session.contact] in the search box"), 2, "the session tag is not a word; 'search' matches item 2");
+  assert.equal(planDoneAfter([], 0, "you: login"), 0);
 });
 
 // ── J7: side task ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -195,10 +128,10 @@ test("J8 `say` action: a template action with the option text (checked like a ty
   assert.equal(zTemplateAction.safeParse({ type: "say", text: "hi", extra: 1 }).success, false);
 });
 
-test("J8/J2 tool schema: plan and ask_choice are in brain_reply (code-checked again), 2 tools max stays", () => {
+test("J8 tool schema: ask_choice is in brain_reply (code-checked again), 2 tools max stays", () => {
   const names = (brainTool.input_schema as { properties: { tools: { items: { properties: { name: { enum: string[] } } } } } }).properties.tools.items.properties.name.enum;
-  assert.ok(names.includes("plan") && names.includes("ask_choice"));
-  assert.equal(zBrainOut.safeParse({ reply: "ok", tools: [{ name: "plan", items: ["a b", "c d"] }, { name: "start", goal: "x" }] }).success, true);
+  assert.ok(names.includes("ask_choice") && !names.includes("plan"));
+  assert.equal(zBrainOut.safeParse({ reply: "ok", tools: [{ name: "plan" }] }).success, false, "the plan is main's `steps`, not a tool");
   assert.equal(zBrainOut.safeParse({ reply: "ok", tools: [{ name: "ask_choice", question: "q?", options: ["a", "b"] }] }).success, true);
 });
 
@@ -273,20 +206,3 @@ test("J9 'using your rule': each approved rule is said once per run, never twice
   assert.deepEqual(rulesToSay(rules, said), []);
   assert.deepEqual(rulesToSay([...rules, { id: "r3", text: "Taught mid-run." }], said).map((r) => r.id), ["r3"]);
 });
-
-// ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────────
-
-function chatDeps(log: Log, run: BrainRun | null, out: BrainOut, o: { first?: boolean; hands?: BrainHands } = {}): ChatDeps<string> {
-  const think: Think = async (vars) => { log.prompts.push(vars); return { out: zBrainOut.parse(out), tok: 7 }; };
-  return {
-    done: async () => null,
-    answer: async () => null,
-    teach: async () => null,
-    facts: async () => ({ facts: { turns: [], goal: null, site: null, run, rules: [] }, first: o.first ?? false }),
-    saveValues: async () => [],
-    appendUser: async () => {},
-    appendReply: async (text, x) => { log.replies.push({ text, by: x.by }); },
-    think,
-    hands: o.hands ?? hands(log),
-  };
-}

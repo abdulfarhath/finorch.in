@@ -86,7 +86,7 @@ export async function demoToDraft(userId: string, runId: string, trace: Trace): 
     const hosts = trace.events.flatMap((e) => (e.type === "NAVIGATE" ? [e.host.replace(/:\d+$/, "")] : []));
     const domains = [...new Set([...(recipe?.domains ?? []), ...hosts, ...(run.ls.training?.domains ?? [])])];
     if (!domains.length) {
-      await appendRunCard(tx, userId, run.sessionId, errorCard(runId, "Orchesh does not know which site the recording was on. Record again with a start page.", "UNKNOWN", true));
+      await appendRunCard(tx, userId, run.sessionId, errorCard(runId, "FINORCH does not know which site the recording was on. Record again with a start page.", "UNKNOWN", true));
       return;
     }
     if (asks.length) {

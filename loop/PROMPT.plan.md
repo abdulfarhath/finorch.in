@@ -1,20 +1,19 @@
 # Planning turn
 
-You are in planning mode. Write no product code in this turn.
+You are in planning mode. Write no product code and make no commits.
 
-Spec: `loop/SPEC.md` (frozen; never edit it)
-Decisions: `FIX_DECISIONS_TAKEN.md` (repo root)
+Spec: `specs/SPEC-3-finorch-m11.md` (and `TASTE.md`, `CLAUDE.md` rules R2/R3/R4) (frozen; do not edit)
 Loop folder: `loop/`
 
-1. Read the spec and the last rows of `FIX_DECISIONS_TAKEN.md` (D-109 and later).
-2. Read the code that the spec touches. Search before you decide that something is missing.
-3. Rewrite `loop/fix_plan.md`:
-   - One line per gap between the spec and the code.
-   - Each item is small enough to build and test in one turn.
-   - Order the items so that one end-to-end slice comes first.
-   - Group the items under milestone headings. A milestone ends with a human review.
-   - Each item names its test: the file and what it must prove.
-   - Keep ticked items as they are.
-4. If the spec and the code disagree, list the differences at the top of
-   `loop/fix_plan.md` under "Owner must choose". Do not choose.
-5. Stop.
+1. Read the spec, `AGENTS.md`, `loop/DECISIONS.md`, `loop/LEARNINGS.md`, and `TASTE.md` if present.
+2. Read the code the spec touches. Use subagents to search. Do not assume something is missing; search first.
+3. Where a library, SDK or MCP server could replace custom work, note it in `loop/DECISIONS.md` as a proposal.
+4. Rewrite `loop/fix_plan.json`:
+   - One item per gap between spec and code.
+   - Each item fits one context window. "Add a column and its API" is right; "build the dashboard" is too big.
+   - Each item has `done_means` (one sentence a user would recognise) and `test` (file and what it proves).
+   - UI items include a browser check in `done_means`.
+   - One thin end-to-end slice first. Group items into milestones; each milestone ends with a human review.
+   - Keep items that already have `passes: true`.
+5. Where the spec disagrees with the code or a prototype, add the difference to `owner_must_choose`. Do not choose.
+6. Show the plan as a short table (milestone, item, done means). End with `STATUS: NEEDS_OWNER`.

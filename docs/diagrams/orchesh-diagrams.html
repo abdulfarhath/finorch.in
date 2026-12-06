@@ -1,0 +1,1408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchesh in Diagrams</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --accent: #635bff;
+    --accent-soft: #eeedff;
+    --ink: #111827;
+    --ink-2: #374151;
+    --muted: #6b7280;
+    --line: #d1d5db;
+    --soft: #f3f4f6;
+    --bg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #ffffff; } /* print document: always on white */
+  }
+  :root[data-theme="dark"] { --bg: #ffffff; }
+  @page { size: A4 landscape; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); }
+  body { font-family: Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 12.5px; line-height: 1.4; }
+  code, .mono { font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.92em; }
+  .page {
+    width: 297mm; height: 210mm; padding: 10mm 12mm 8mm; overflow: hidden;
+    display: flex; flex-direction: column; page-break-after: always; break-after: page; position: relative;
+  }
+  .page:last-of-type { page-break-after: auto; break-after: auto; }
+  .dia g.cluster rect, .dia .cluster rect { fill: #fafafa !important; stroke: #d1d5db !important; }
+  .dia rect.note { fill: #f3f4f6 !important; stroke: #d1d5db !important; }
+  .dia .labelBox { fill: #eeedff !important; stroke: #635bff !important; }
+  .dia .cluster-label, .dia .cluster span { color: #4b5563 !important; }
+  header.h { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 5px; margin-bottom: 7px; flex: none; }
+  header.h .no { color: var(--accent); font-weight: 700; font-size: 15px; min-width: 22px; }
+  header.h h2 { margin: 0; font-size: 19px; font-weight: 500; }
+  header.h .lede { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; max-width: 120mm; }
+  .body { flex: 1; min-height: 0; display: flex; gap: 8mm; }
+  .body.stack { flex-direction: column; gap: 4mm; }
+  .dia { flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .dia > .mermaid, .dia > svg { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+  .dia svg { width: 100%; height: 100%; }
+  .notes { width: 82mm; flex: none; font-size: 12px; color: var(--ink-2); overflow: hidden; }
+  .notes.wide { width: 100mm; }
+  .body.stack .notes { width: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 2mm 8mm; }
+  .notes h3 { font-size: 12.5px; margin: 0 0 3px; color: var(--ink); font-weight: 500; }
+  .notes ul { margin: 0 0 8px; padding-left: 15px; }
+  .notes li { margin: 0 0 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 11.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 500; color: var(--ink); background: var(--soft); }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--muted); margin-top: 4px; flex: none; }
+  .legend span::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-right: 5px; vertical-align: -1px; border-radius: 2px; }
+  .legend .l-ai::before { background: var(--accent-soft); border: 1.5px solid var(--accent); }
+  .legend .l-you::before { background: #fff; border: 2px solid var(--ink); }
+  .legend .l-store::before { background: var(--soft); border: 1px solid #9ca3af; }
+  .legend .l-off::before { background: #fff; border: 1.5px dashed #9ca3af; }
+  footer.f { position: absolute; left: 12mm; right: 12mm; bottom: 4mm; display: flex; justify-content: space-between; font-size: 9.5px; color: var(--muted); }
+  /* cover */
+  .cover { justify-content: center; padding: 24mm 26mm; }
+  .cover h1 { font-size: 40px; font-weight: 500; margin: 0 0 6px; }
+  .cover .sub { font-size: 17px; color: var(--ink-2); margin-bottom: 18mm; }
+  .cover .bar { width: 46mm; height: 3px; background: var(--accent); margin-bottom: 8mm; }
+  .cover dl { display: grid; grid-template-columns: 42mm 1fr; gap: 3mm 6mm; font-size: 13px; margin: 0; max-width: 220mm; }
+  .cover dt { color: var(--muted); }
+  .cover dd { margin: 0; }
+  .toc { columns: 2; column-gap: 14mm; font-size: 13px; }
+  .toc div { display: flex; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--soft); break-inside: avoid; }
+  .toc .n { color: var(--accent); font-weight: 700; width: 26px; }
+  .toc .t { flex: 1; }
+  .toc .p { color: var(--muted); }
+  .big-table td, .big-table th { font-size: 11px; padding: 2.5px 6px; }
+  .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; width: 100%; }
+  .pill { display: inline-block; border: 1px solid var(--accent); color: var(--accent); border-radius: 10px; padding: 0 6px; font-size: 10.5px; }
+
+  .notes.n70 { width: 70mm; }
+  .notes.n64 { width: 64mm; }
+  .notes.n60 { width: 60mm; }
+  .body.stack .notes.strip { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1mm 7mm; flex: none; }
+  .body.stack .notes.strip2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm 7mm; flex: none; }
+  .body.stack .notes ul { margin: 0; }
+  .hs { width: 100%; height: 100%; }
+  .hs text { font-family: Roboto, Arial, sans-serif; fill: #111827; }
+  .hs .bt { font-size: var(--fs, 16px); }
+  .hs .bt .h { font-weight: 500; }
+  .hs .lbl { font-size: 14px; fill: #374151; paint-order: stroke; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; }
+  .hs .gt { font-size: 14px; font-weight: 500; fill: #4b5563; }
+  .hs .cap { font-size: 14px; fill: #6b7280; }
+  .hs .title { font-size: 17px; font-weight: 500; fill: #111827; }
+  .hs rect.box { fill: #ffffff; stroke: #9ca3af; stroke-width: 1.3; }
+  .hs rect.ai { fill: #eeedff; stroke: #635bff; stroke-width: 1.6; }
+  .hs rect.you { fill: #ffffff; stroke: #111827; stroke-width: 2.4; }
+  .hs rect.store { fill: #f3f4f6; stroke: #9ca3af; stroke-width: 1.3; }
+  .hs rect.off { fill: #ffffff; stroke: #9ca3af; stroke-width: 1.4; stroke-dasharray: 6 4; }
+  .hs rect.dec { fill: #ffffff; stroke: #4b5563; stroke-width: 1.4; }
+  .hs rect.end { fill: #f3f4f6; stroke: #4b5563; stroke-width: 1.6; }
+  .hs rect.grp { fill: #fafafa; stroke: #d1d5db; stroke-width: 1.2; }
+  .hs rect.goff { fill: #fcfcfd; stroke: #9ca3af; stroke-width: 1.3; stroke-dasharray: 8 5; }
+  .hs .ln { fill: none; stroke: #6b7280; stroke-width: 1.5; }
+  .hs .ln.a { stroke: #635bff; stroke-width: 2; }
+  .hs .ln.k { stroke: #111827; stroke-width: 2.8; }
+  .hs .ln.d { stroke-dasharray: 6 4; }
+  .hs .dot { fill: #111827; }
+</style>
+</head>
+<body>
+
+<!-- ============ COVER ============ -->
+<section class="page cover">
+  <div class="bar"></div>
+  <h1>Orchesh in diagrams</h1>
+  <div class="sub">How the app works, drawn from the code and the docs. For the owner.</div>
+  <dl>
+    <dt>Repository</dt><dd><code>~/Documents/orchesh/orchesh-build-kit</code></dd>
+    <dt>Branch</dt><dd><code>loop/ui-refresh</code>, as of 1 December 2026 (commit e681b6a and the pairing change e522aa4)</dd>
+    <dt>Screen words</dt><dd>Orchesh, agent, subagent, helper, learning, run, your turn, allowed site. Code names stay <code>orchestrator</code>, <code>agent</code>, <code>subagent</code>, <code>training</code>, <code>replay</code>, <code>gate</code>, <code>rules</code>.</dd>
+    <dt>Status</dt><dd>Runs on the laptop (app on port 3100). The AWS setup in <code>infra/</code> is written but not deployed.</dd>
+    <dt>How to read</dt><dd>Each page has one diagram and a few notes. Indigo marks what Orchesh code or the AI does. A bold black box marks what you do. Grey marks stored data. Dashed marks something that is off or not built yet.</dd>
+  </dl>
+</section>
+
+<!-- ============ CONTENTS ============ -->
+<section class="page">
+  <header class="h"><span class="no"></span><h2>Contents</h2></header>
+  <div class="toc">
+    <div><span class="n">1</span><span class="t">One-page overview</span><span class="p">3</span></div>
+    <div><span class="n">2</span><span class="t">System context</span><span class="p">4</span></div>
+    <div><span class="n">3</span><span class="t">Components (the monorepo)</span><span class="p">5</span></div>
+    <div><span class="n">4</span><span class="t">Deployment: laptop today, AWS planned</span><span class="p">6</span></div>
+    <div><span class="n">5</span><span class="t">Hierarchy: Orchesh, agents, subagents, helpers</span><span class="p">7</span></div>
+    <div><span class="n">6</span><span class="t">User flow, first time</span><span class="p">8</span></div>
+    <div><span class="n">7</span><span class="t">Order routing</span><span class="p">9</span></div>
+    <div><span class="n">8a</span><span class="t">Learning run: the main loop</span><span class="p">10</span></div>
+    <div><span class="n">8b</span><span class="t">Learning run: when the loop stops for you</span><span class="p">11</span></div>
+    <div><span class="n">9</span><span class="t">Replay run and the resolver tiers</span><span class="p">12</span></div>
+    <div><span class="n">10</span><span class="t">Run states</span><span class="p">13</span></div>
+    <div><span class="n">11</span><span class="t">Privacy: where values live</span><span class="p">14</span></div>
+    <div><span class="n">12</span><span class="t">Your turn (gates)</span><span class="p">15</span></div>
+    <div><span class="n">13</span><span class="t">Inside the extension</span><span class="p">16</span></div>
+    <div><span class="n">14</span><span class="t">Automatic pairing</span><span class="p">17</span></div>
+    <div><span class="n">15a</span><span class="t">Data model: links between tables</span><span class="p">18</span></div>
+    <div><span class="n">15b</span><span class="t">Data model: every table by area</span><span class="p">19</span></div>
+    <div><span class="n">16a</span><span class="t">Background jobs</span><span class="p">20</span></div>
+    <div><span class="n">16b</span><span class="t">Allowed sites and the legality check</span><span class="p">21</span></div>
+    <div><span class="n">17</span><span class="t">Glossary</span><span class="p">22</span></div>
+    <div><span class="n">18</span><span class="t">Where the docs and the code disagree</span><span class="p">23</span></div>
+  </div>
+  <footer class="f"><span>Orchesh in diagrams · 1 Dec 2026</span><span>2</span></footer>
+</section>
+
+<!-- ============ 1 OVERVIEW ============ -->
+<section class="page">
+  <header class="h"><span class="no">1</span><h2>One-page overview</h2><span class="lede">You give an order. The AI works out the steps in your own browser tab. Code types the real values. You do the sensitive steps.</span></header>
+  <div class="body">
+    <div class="dia" id="d1" data-label="The three actors: you, the Orchesh app and the browser extension. The AI only names values; code types them."></div>
+    <div class="notes">
+      <h3>The three actors</h3>
+      <table>
+        <tr><th>Actor</th><th>Does</th></tr>
+        <tr><td>You</td><td>Give the order. Do every "your turn" step. Press Save at the end.</td></tr>
+        <tr><td>Orchesh app</td><td>Routes the order, runs the steps, keeps values encrypted, talks to the AI.</td></tr>
+        <tr><td>Extension</td><td>Reads the page without values, clicks and types in your tab.</td></tr>
+      </table>
+      <h3 style="margin-top:8px">The key idea: the AI names a value, code types it</h3>
+      <ul>
+        <li>The AI never sees a real value (rules R2, R3). It says <code>session.pan</code>.</li>
+        <li>Server code checks the name, decrypts that one value, and sends it to the extension once.</li>
+        <li>The extension types it and drops it (at most 30 seconds in memory).</li>
+        <li>First time, Orchesh <b>learns</b> the task and saves each working step. Next time it <b>runs</b> the saved steps, with no AI call while the pages are unchanged.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Orchesh code or AI</span><span class="l-you">You, and the path of a real value</span><span class="l-store">Stored data</span></div>
+  <footer class="f"><span>Sources: CLAUDE.md §3–4, fix-kit/plan/PLAN.md §1, §5, docs/02-architecture.md §3</span><span>3</span></footer>
+</section>
+
+<!-- ============ 2 SYSTEM CONTEXT ============ -->
+<section class="page">
+  <header class="h"><span class="no">2</span><h2>System context</h2><span class="lede">Everything Orchesh talks to, and what crosses each line.</span></header>
+  <div class="body">
+    <div class="dia" id="d2" data-label="System context: browser with app tab, extension and site tab; one Orchesh server; Postgres, file storage, AI provider, websites and government portals."></div>
+    <div class="notes">
+      <ul>
+        <li>The work happens in <b>your</b> browser, with your login and your network. There is no cloud browser in v1.</li>
+        <li>The extension acts only on hosts with a confirmed allowed-site rule, read fresh from the server at every start, and only in the run tab.</li>
+        <li>The AI is reached only through the AI proxy. It scans every request for PAN, GSTIN, Aadhaar, IFSC, mobile, email and canary values, and blocks on a hit. Each call writes one <code>ai_usage</code> row.</li>
+        <li>Government portals (R11): with <code>ORCHESH_GOV_AUTOMATION=off</code> (the default) there is no automated typing, only a field sheet with Copy buttons. <code>fill</code> lets the AI fill; gates stay yours.</li>
+        <li>The server fetches a site's terms page only to propose a site rule (page 21).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Orchesh code</span><span class="l-you">You</span><span class="l-store">Stored data</span><span class="l-off">Off by default</span></div>
+  <footer class="f"><span>Sources: docs/02-architecture.md, apps/extension/CONTRACT.md §1–2, apps/web/server.ts, README.md</span><span>4</span></footer>
+</section>
+
+<!-- ============ 3 COMPONENTS ============ -->
+<section class="page">
+  <header class="h"><span class="no">3</span><h2>Components (the monorepo)</h2><span class="lede">Arrows show which part imports which, read from the code's import lines.</span></header>
+  <div class="body stack">
+    <div class="dia" id="d3" data-label="The monorepo: three apps and six packages, layered by imports."></div>
+    <div class="notes strip">
+      <ul>
+        <li><b>apps/web</b> is the whole server: pages, chat, run engine, WebSocket gateway and jobs, in one process.</li>
+        <li><b>apps/simulator</b> serves fake portal pages with drift scripts for evals. It is not part of the product.</li>
+      </ul>
+      <ul>
+        <li><b>shared</b> holds one list of enums and message shapes, used on both sides of the wire.</li>
+        <li><b>resolver</b> is pure code; the extension and the server share it.</li>
+      </ul>
+      <ul>
+        <li>The extension does not import <code>db</code>, <code>vault</code> or <code>ai-proxy</code>: it never holds keys or calls the AI.</li>
+        <li><b>prompts/</b>: explorer, resolver, recipe-tidy, orchestrator, order-site, order-values, legality, change-summary, recipe-writer.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="f"><span>Sources: docs/02-architecture.md §6, README.md "Where things live", import lines in apps/* and packages/*</span><span>5</span></footer>
+</section>
+
+<!-- ============ 4 DEPLOYMENT ============ -->
+<section class="page">
+  <header class="h"><span class="no">4</span><h2>Deployment: laptop today, AWS planned</h2><span class="lede">Left: what runs now. Right: what <code>infra/</code> would create in Mumbai. The app code is the same on both.</span></header>
+  <div class="body stack">
+    <div class="dia" id="d4" data-label="Left, the laptop setup today. Right, the planned AWS layout in ap-south-1, not deployed."></div>
+    <div class="notes strip">
+      <ul>
+        <li>Today the dev login bypass is on: every request is the demo user. The server refuses to start with it in production.</li>
+        <li>Postgres runs in Docker; container port 5432 is mapped to 5433 by <code>PG_PORT</code>.</li>
+      </ul>
+      <ul>
+        <li>AWS has one app task only, because the map of open WebSockets lives in one process (a marked shortcut).</li>
+        <li>RDS is single-AZ and small (a shortcut; Multi-AZ is the upgrade before real clients).</li>
+      </ul>
+      <ul>
+        <li>The NAT is there for the Anthropic API and SES mail. AWS services go through VPC endpoints.</li>
+        <li>Logs are kept 180 days in India (CERT-In).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">App service</span><span class="l-store">Stored data</span><span class="l-off">Planned, not deployed</span></div>
+  <footer class="f"><span>Sources: .env (ports), docker-compose.yml, infra/src/stack.ts, README.md</span><span>6</span></footer>
+</section>
+
+<!-- ============ 5 HIERARCHY ============ -->
+<section class="page">
+  <header class="h"><span class="no">5</span><h2>Hierarchy: Orchesh, agents, subagents, helpers</h2><span class="lede">What you see in the app. Helpers are internal AI calls, shown only in the Agents page footer.</span></header>
+  <div class="body">
+    <div class="dia" id="d5" data-label="Orchesh routes to agents; each agent groups subagents; each subagent has saved, signed steps. Four helpers are internal AI calls."></div>
+    <div class="notes">
+      <table>
+        <tr><th>On screen</th><th>Code</th><th>What it is</th></tr>
+        <tr><td>Orchesh</td><td>orchestrator</td><td>The Home chat. It does not do tasks itself.</td></tr>
+        <tr><td>agent</td><td>agents</td><td>An area of work. Has a colour and keywords.</td></tr>
+        <tr><td>subagent</td><td>subagents + skills</td><td>One saved task. Runs its latest approved, signed version.</td></tr>
+        <tr><td>helper</td><td>—</td><td>An internal AI call with its own prompt.</td></tr>
+      </table>
+      <ul style="margin-top:6px">
+        <li>Other AI calls, not shown as helpers: <code>order-site</code> (which site?), <code>order-values</code> (a value from the order words), <code>legality</code> (site rule proposal), <code>change-summary</code> (a repair version).</li>
+        <li>A new subagent goes under the agent with the best keyword and site overlap, else under a new agent named after the task.</li>
+        <li>Models come from <code>MODEL_SMALL</code> and <code>MODEL_LARGE</code> in <code>.env</code>.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Orchesh and helpers</span><span class="l-store">Stored data</span><span class="l-off">More of the same</span></div>
+  <footer class="f"><span>Sources: docs/15-glossary.md, loop/SPEC-2-ui.md §2–3, packages/shared/src/enums.ts, apps/web/src/lib/engine/finish.ts</span><span>7</span></footer>
+</section>
+
+<!-- ============ 6 FIRST-TIME FLOW ============ -->
+<section class="page">
+  <header class="h"><span class="no">6</span><h2>User flow, first time</h2><span class="lede">From opening the app to the second, faster run of the same task.</span></header>
+  <div class="body">
+    <div class="dia"><pre class="mermaid">
+%%{init: {"sequence": {"mirrorActors": false, "messageFontSize": 19, "actorFontSize": 19, "noteFontSize": 17, "messageMargin": 16, "actorMargin": 30}}}%%
+sequenceDiagram
+  actor U as You
+  participant A as Orchesh app
+  participant X as Extension
+  participant T as Site tab
+  U->>A: 1. open the app
+  A->>X: 2. status, then pair by itself
+  X-->>A: connected
+  U->>A: 3. add the API key
+  A->>A: test it, save it encrypted
+  U->>A: 4. "order on myntra a pant"
+  A->>A: 5. no saved subagent: learn
+  A->>U: 6. allowed-site card
+  U->>A: allow
+  A->>X: 7. start the learning run
+  X->>T: open the site, act
+  A-->>U: "done, saved" per step
+  T-->>U: your turn (login, OTP...)
+  U->>X: continue
+  A->>U: 8. result card + [Save]
+  U->>A: Save
+  Note over U,T: 9. next time
+  U->>A: same order, or [Run]
+  A->>X: replay the saved steps
+</pre></div>
+    <div class="notes n70">
+      <ul>
+        <li>Step 2 needs the extension built for this app address, and <code>EXTENSION_ORIGIN</code> set to its id. No code is typed (page 17).</li>
+        <li>Step 3: the key is test-called first, stored with envelope encryption, and shown as its last 4 characters only. A monthly token limit applies.</li>
+        <li>Step 6 happens once per site. The start is held for 30 minutes and runs by itself on "allow".</li>
+        <li>Step 7: a value the AI lacks is first looked for in your order words, then asked for with a card in the chat.</li>
+        <li>Step 8: one click names, saves and signs the new subagent. It goes under an agent by keyword.</li>
+        <li>Step 9: the replay makes no AI call while the pages are unchanged.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="f"><span>Sources: CLAUDE.md §4, README.md, FIX_DECISIONS_TAKEN.md D-96, D-97, D-136, D-137</span><span>8</span></footer>
+</section>
+
+<!-- ============ 7 ROUTING ============ -->
+<section class="page">
+  <header class="h"><span class="no">7</span><h2>Order routing</h2><span class="lede"><code>giveOrder</code> and <code>placeOrder</code> in <code>chat/actions.ts</code>, then <code>route</code> and <code>startTraining</code>.</span></header>
+  <div class="body stack">
+    <div class="dia" id="d7" data-label="An order goes through a waiting-answer check, a PII scan and the router, then to a replay, a learning start or a reply card."></div>
+    <div class="notes strip">
+      <ul>
+        <li>No agent choice card and no teach card any more (D-135, D-136). Several fitting subagents: the best keyword match runs.</li>
+        <li>The router AI sees the order text and the agent and subagent names, keywords and examples only.</li>
+      </ul>
+      <ul>
+        <li>All runs share one hidden default work session per user, so one run at a time: a second start gets "A run is already going" (D-139).</li>
+        <li>A missing value is not a routing step; it comes up inside the run (page 11).</li>
+      </ul>
+      <ul>
+        <li>The Home dispatch animation shows the pick: Orchesh, the agent, then the subagent, or a dashed "new" circle when learning starts.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Orchesh code or AI</span><span class="l-you">You</span><span class="l-off">Stops with a card</span></div>
+  <footer class="f"><span>Sources: apps/web/src/app/(app)/chat/actions.ts, lib/route-pick.ts, lib/orchestrator.ts, lib/order-site.ts, D-97, D-104, D-119, D-135, D-136, D-139</span><span>9</span></footer>
+</section>
+
+<!-- ============ 8a LEARNING SEQUENCE ============ -->
+<section class="page">
+  <header class="h"><span class="no">8a</span><h2>Learning run: the main loop</h2><span class="lede">Run mode <code>training</code>. Code owns the loop; the AI picks one action per turn.</span></header>
+  <div class="body">
+    <div class="dia"><pre class="mermaid">
+%%{init: {"sequence": {"mirrorActors": false, "messageFontSize": 19, "actorFontSize": 19, "noteFontSize": 17, "messageMargin": 16, "actorMargin": 30}}}%%
+sequenceDiagram
+  actor U as You
+  participant P as Orchesh server
+  participant AI as explorer (AI)
+  participant X as Extension
+  participant T as Site tab
+  P->>X: start (training, start page)
+  X->>T: open the start page
+  X->>P: WebSocket (one-use token)
+  loop until DONE: max 60 acts, 120,000 tokens
+    X->>P: snapshot (no values)
+    P->>AI: goal, done steps, page, names
+    AI-->>P: one act: TYPE 13 = session.pan
+    P->>X: do: act + the real value, once
+    X->>T: act like a user
+    X->>P: result + new snapshot
+    alt check passes
+      P->>X: step SAVED now: "done, saved"
+    else it fails
+      P->>AI: try again with the error (max 3)
+    end
+  end
+  AI-->>P: DONE
+  P->>AI: recipe-tidy: name the steps
+  P->>U: result card + [Save]
+  U->>P: Save: signed, under an agent
+</pre></div>
+    <div class="notes n70">
+      <h3>A saved step holds</h3>
+      <table>
+        <tr><td><code>intent</code></td><td>Plain words, e.g. "choose financial year"</td></tr>
+        <tr><td><code>page</code></td><td>Page signature: hash of static labels, form shape, URL pattern</td></tr>
+        <tr><td><code>target</code></td><td>Role + label variants. No CSS, no XPath</td></tr>
+        <tr><td><code>value</code></td><td>A name like <code>session.lut_year</code>, never a value</td></tr>
+        <tr><td><code>expect</code></td><td>What code checks after the action</td></tr>
+        <tr><td><code>by</code></td><td><code>ai</code>, <code>you</code> or <code>gate</code></td></tr>
+      </table>
+      <ul style="margin-top:6px">
+        <li>A click is saved only if the page really changed (D-121).</li>
+        <li>No AI call on a loading page (fewer than 2 controls): code waits 2, 4, 8 s and looks again.</li>
+        <li>Loop guard: the same act twice in a row is not sent again.</li>
+        <li>What a restart must not lose is in <code>runs.loop_state</code>.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="f"><span>Sources: fix-kit/plan/TRAINING_LOOP.md §2–3, apps/web/src/lib/engine/training.ts, explorer.ts, step-saver.ts, finish.ts, CONTRACT.md §8</span><span>10</span></footer>
+</section>
+
+<!-- ============ 8b LEARNING EXCEPTIONS ============ -->
+<section class="page">
+  <header class="h"><span class="no">8b</span><h2>Learning run: when the loop stops for you</h2><span class="lede">Five ways the learning loop waits, and how each one goes back to the loop.</span></header>
+  <div class="body stack">
+    <div class="dia" id="d8b" data-label="Five branches out of the learning loop: a missing value, a gate, a stuck step, an outside page, and a new site."></div>
+    <div class="notes strip">
+      <ul>
+        <li>While it waits for you the run is <code>waiting_human</code> and the AI is off.</li>
+        <li>A value you type goes to the vault only, never into an AI request.</li>
+      </ul>
+      <ul>
+        <li>In the one-step recorder a typed value is hashed in the page with a fresh salt and dropped. If no value name matches, you are asked to name it.</li>
+      </ul>
+      <ul>
+        <li>A start page that never loads: 3 retries 3 s apart, then the run pauses with words (D-105).</li>
+        <li>Plain words typed while the run waits for your step are not a new order (D-119).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Orchesh code or AI</span><span class="l-you">You</span><span class="l-store">Stored data</span></div>
+  <footer class="f"><span>Sources: TRAINING_LOOP.md §4–5, CONTRACT.md §6–7, lib/order-values.ts, engine/training.ts, D-99, D-101, D-105, D-107, D-112, D-119</span><span>11</span></footer>
+</section>
+
+<!-- ============ 9 REPLAY ============ -->
+<section class="page">
+  <header class="h"><span class="no">9</span><h2>Replay run and the resolver tiers</h2><span class="lede">Run mode <code>replay</code>: the saved steps run again. The AI is called only when cache and rules both fail (R6).</span></header>
+  <div class="body">
+    <div class="dia" id="d9" data-label="Replay: checks before each step, then the resolver tiers cache, rules, AI repair and you."></div>
+    <div class="notes n64">
+      <table>
+        <tr><th>Tier</th><th>Tokens</th><th>Writes</th></tr>
+        <tr><td>T1 cache</td><td>0</td><td>hit count</td></tr>
+        <tr><td>T2 rules</td><td>0</td><td>cache entry</td></tr>
+        <tr><td>T3 AI repair</td><td>small model</td><td>cache entry</td></tr>
+        <tr><td>You</td><td>0</td><td>a human step</td></tr>
+      </table>
+      <ul style="margin-top:6px">
+        <li>A step whose action may have run without a snapshot is never typed again: it goes to you.</li>
+        <li>In Prepare mode (government portal, switch off) a changed page pauses the run with "Skill needs repair".</li>
+        <li>Token cap or monthly limit reached: the run pauses.</li>
+        <li>A replay on unchanged pages makes no AI call (acceptance A7).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Orchesh code or AI</span><span class="l-you">You</span><span class="l-off">Pause</span></div>
+  <footer class="f"><span>Sources: docs/04-execution-resolver.md, apps/web/src/lib/engine/loop.ts, replay-repair.ts, packages/resolver/src/index.ts, D-116</span><span>12</span></footer>
+</section>
+
+<!-- ============ 10 STATES ============ -->
+<section class="page">
+  <header class="h"><span class="no">10</span><h2>Run states</h2><span class="lede">The eight values of <code>run_status</code>. Postgres refuses any other move (a trigger, migration 0004).</span></header>
+  <div class="body">
+    <div class="dia" id="d10" data-label="Run state machine: five live states and three end states."></div>
+    <div class="notes">
+      <table>
+        <tr><th>State</th><th>Means</th></tr>
+        <tr><td>queued</td><td>Created, not started in the browser yet</td></tr>
+        <tr><td>running</td><td>Code is acting, one step at a time</td></tr>
+        <tr><td>waiting_human</td><td>Your turn: gate, missing value, stuck step, outside page, new site</td></tr>
+        <tr><td>paused</td><td>You paused, a cap was hit, or the page changed</td></tr>
+        <tr><td>ready_to_submit</td><td>Replay: field review before final submit</td></tr>
+        <tr><td>done, failed, stopped</td><td>End states; no move out</td></tr>
+      </table>
+      <ul style="margin-top:6px">
+        <li><code>queued</code> may also go straight to <code>waiting_human</code> or <code>paused</code>; <code>ready_to_submit</code> may also go to <code>waiting_human</code> or <code>paused</code>.</li>
+        <li>The stale-runs job stops a live run with no browser connection and no change for 30 minutes.</li>
+        <li>Ending a run closes its open gate. One live run per work session (database index).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Live state</span><span class="l-store">End state</span></div>
+  <footer class="f"><span>Sources: packages/db/src/runs.ts RUN_TRANSITIONS, packages/shared/src/enums.ts, engine/loop.ts, training.ts, jobs/stale-runs.ts</span><span>13</span></footer>
+</section>
+
+<!-- ============ 11 PRIVACY ============ -->
+<section class="page">
+  <header class="h"><span class="no">11</span><h2>Privacy: where real values live (R2, R3)</h2><span class="lede">Two paths that never meet: the value path (bold black) and the AI path (indigo).</span></header>
+  <div class="body">
+    <div class="dia" id="d11" data-label="Real values go from you to the vault and from the vault to the extension. The AI only gets value-blind pages and value names."></div>
+    <div class="notes">
+      <table>
+        <tr><th>Data</th><th>Browser</th><th>Server</th><th>AI</th></tr>
+        <tr><td>Real values</td><td>Typed; ≤ 30 s in memory</td><td>Ciphertext; one decrypt per field</td><td>Never</td></tr>
+        <tr><td>Labels, roles, states, static text</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+        <tr><td>Value names (<code>session.pan</code>)</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+        <tr><td>Files (PAN card PDF)</td><td>Put into the site by the extension</td><td>Blob store</td><td>Never</td></tr>
+        <tr><td>Evidence screenshots</td><td>Captured masked</td><td>Blob store</td><td>Never</td></tr>
+      </table>
+      <ul style="margin-top:6px">
+        <li>Password, OTP and captcha fields: role and label only.</li>
+        <li>Free text counts as static once two work sessions saw it on the same page signature.</li>
+        <li>Screenshots are never sent to the AI in v1.</li>
+        <li>Orders and guides are PII-scanned before they are kept.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">AI path (no values)</span><span class="l-you">Value path</span><span class="l-store">Stored</span><span class="l-off">Never sent</span></div>
+  <footer class="f"><span>Sources: docs/03-privacy-value-blind.md, docs/02 §3, packages/db schema (pii_vault, session_values), packages/ai-proxy/src/scan.ts, CONTRACT.md §4–5</span><span>14</span></footer>
+</section>
+
+<!-- ============ 12 GATES ============ -->
+<section class="page">
+  <header class="h"><span class="no">12</span><h2>Your turn (gates, R4)</h2><span class="lede">Login, captcha, OTP, Aadhaar, DSC, EVC, payment and final submit are always yours.</span></header>
+  <div class="body">
+    <div class="dia" id="d12" data-label="Five ways a gate is found; then the run waits, the AI is off, you act and press continue."></div>
+    <div class="notes n70">
+      <table>
+        <tr><th>Gate kinds (enums.ts)</th></tr>
+        <tr><td><code>LOGIN</code> <code>CAPTCHA</code> <code>OTP</code> <code>AADHAAR</code> <code>GSK</code> <code>DSC</code> <code>EVC</code> <code>PAYMENT</code> <code>SUBMIT</code></td></tr>
+        <tr><th>Other hand-overs, shown the same way</th></tr>
+        <tr><td><code>BLOCKED</code> <code>MISSING_DATA</code> <code>PORTAL_DOWN</code></td></tr>
+      </table>
+      <ul style="margin-top:6px">
+        <li>At most one open gate per run (database index).</li>
+        <li>Evidence: one masked screenshot just before the first final-submit gate (SUBMIT, DSC, EVC) opens, and one receipt after it. Never during a gate.</li>
+        <li>The ghost cursor is never drawn over a gate control.</li>
+        <li>A session that expires mid-run is a LOGIN gate; the run resumes at the last confirmed step.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Orchesh code</span><span class="l-you">You</span></div>
+  <footer class="f"><span>Sources: CONTRACT.md §5–6, §10, TRAINING_LOOP.md §4, docs/02 §4, packages/snapshot/src/gates.ts, D-99, D-108</span><span>15</span></footer>
+</section>
+
+<!-- ============ 13 EXTENSION ============ -->
+<section class="page">
+  <header class="h"><span class="no">13</span><h2>Inside the extension</h2><span class="lede">Files in <code>apps/extension/src</code>. Labels on the lines are the messages that cross.</span></header>
+  <div class="body">
+    <div class="dia" id="d13" data-label="Extension parts: service worker, side panel, content script and MAIN-world hook in the run tab, and the messages between them."></div>
+    <div class="notes">
+      <table>
+        <tr><th>Piece</th><th>Job</th></tr>
+        <tr><td>settle</td><td>Waits for a quiet page: 400 ms without a change, 2.5 s at most</td></tr>
+        <tr><td>snapshot</td><td>Value-blind table; elements in a dialog are marked</td></tr>
+        <tr><td>execute</td><td>Acts like a user: full mouse sequence, key and input events</td></tr>
+        <tr><td>gates</td><td>Finds gate pages and gate controls</td></tr>
+        <tr><td>mask</td><td>Masks fields in evidence screenshots</td></tr>
+        <tr><td>recorder</td><td>Your one stuck step (and the old demo mode)</td></tr>
+        <tr><td>ghost cursor</td><td>Glides to the target before each act; off under reduced motion</td></tr>
+      </table>
+      <ul style="margin-top:6px">
+        <li>WebSocket frames, server to extension: start, do, gate, gate_closed, focus_tab, stuck, progress. Extension to server: snapshot, result, gate, continue, manual_step, control.</li>
+        <li>Permissions: sidePanel, scripting, storage, alarms, activeTab. Dev builds hold <code>https://*/*</code> at install (D-96); the allow-list is still the limit.</li>
+        <li>Every frame is zod-checked and numbered (<code>seq</code>).</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="f"><span>Sources: apps/extension/CONTRACT.md, apps/extension/src (background, sidepanel, content, hook, page/*, messages.ts), D-109, D-117, D-120</span><span>16</span></footer>
+</section>
+
+<!-- ============ 14 PAIRING ============ -->
+<section class="page">
+  <header class="h"><span class="no">14</span><h2>Automatic pairing (no code typed)</h2><span class="lede">Since 1 Dec 2026 (commit e522aa4) there is no pairing code to type, no form and no page. The open app tab pairs the browser.</span></header>
+  <div class="body">
+    <div class="dia"><pre class="mermaid">
+%%{init: {"sequence": {"mirrorActors": false, "messageFontSize": 19, "actorFontSize": 19, "noteFontSize": 17, "messageMargin": 16, "actorMargin": 30}}}%%
+sequenceDiagram
+  participant A as App page
+  participant S as Orchesh server
+  participant X as Extension
+  Note over A: on load, on focus, every 15 s while not connected
+  A->>X: status?
+  X-->>A: not paired
+  A->>S: autoPairCode (signed-in user)
+  S-->>A: one-time code (10 min, single use)
+  A->>X: pair with this code
+  X->>S: POST /api/extension/pair
+  S->>S: check origin and code, new device row
+  S-->>X: device token
+  X->>X: keep it in storage.session
+  X-->>A: paired
+  A->>A: "Extension connected."
+  Note over X,S: later, for each run
+  X->>S: allow-list, then a run token
+  X->>S: WebSocket with the run token
+</pre></div>
+    <div class="notes n70">
+      <ul>
+        <li>Only the app's own origin can ask <code>status</code> or send <code>pair</code> (manifest <code>externally_connectable</code> plus a sender check).</li>
+        <li>The code is 8 characters, never shown or logged; the server stores only its hash and makes at most 5 per user per 10 minutes. A failed try waits 2 minutes.</li>
+        <li>The server keeps only a hash of the device token (<code>extension_sessions</code>).</li>
+        <li>Before every run start the app asks <code>status</code> again; a start answered "not paired" pairs once more and retries once.</li>
+        <li>Lines the app can show: connected; not found in this browser; app set to a different extension id; older build; could not connect (why).</li>
+        <li>30 minutes without activity logs the extension out; the open app tab pairs it again.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="f"><span>Sources: components/shell/ExtensionLink.tsx, lib/tell-extension.ts, extension background.ts onAppPair, CONTRACT.md §2–3, D-96, commit e522aa4</span><span>17</span></footer>
+</section>
+
+<!-- ============ 15a ER ============ -->
+<section class="page">
+  <header class="h"><span class="no">15a</span><h2>Data model: links between tables</h2><span class="lede">From <code>packages/db/src/schema.ts</code>. Every owned table has <code>user_id</code> and row-level security on it (R1).</span></header>
+  <div class="body">
+    <div class="dia" id="d15" data-label="Main tables grouped by area, with their foreign-key links."></div>
+    <div class="notes n64">
+      <ul>
+        <li>A line means: one row at the arrow's start has many rows at its end.</li>
+        <li><b>work_sessions</b> is the hidden "session". Each user has one default, made on first use; it holds the values, files and runs (D-139).</li>
+        <li><b>pii_vault</b> holds only ciphertext. <b>session_values</b> holds the name the AI may use, a label and two hashes.</li>
+        <li><b>skills</b> rows are versions of a subagent's saved steps: draft, approved or retired, with a content hash and a signature.</li>
+        <li><b>runs.skill_id</b> is empty while a learning run has not been saved.</li>
+        <li>Not drawn: sign-in tables, audit and job tables, global tables (next page).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-store">Holds values or keys (encrypted)</span><span class="l-off">Optional link</span></div>
+  <footer class="f"><span>Source: packages/db/src/schema.ts (foreign keys)</span><span>18</span></footer>
+</section>
+
+<!-- ============ 15b TABLE LIST ============ -->
+<section class="page">
+  <header class="h"><span class="no">15b</span><h2>Data model: every table by area</h2><span class="lede">33 tables in <code>schema.ts</code>.</span></header>
+  <div class="body">
+    <div class="cols2">
+      <table class="big-table">
+        <tr><th>Area</th><th>Table</th><th>Holds</th></tr>
+        <tr><td rowspan="4">Account</td><td>users</td><td>email, name, settings (monthly token limit, alert %, session retention days)</td></tr>
+        <tr><td>api_keys</td><td>Anthropic key ciphertext + last 4, status</td></tr>
+        <tr><td>extension_sessions</td><td>paired browser: label, version, token hash, status</td></tr>
+        <tr><td>extension_pair_codes</td><td>code hash, expiry, used at</td></tr>
+        <tr><td>Sign-in</td><td>sessions, accounts, verifications, two_factors</td><td>better-auth tables (login, password hash, 2-step login)</td></tr>
+        <tr><td rowspan="4">Work + values</td><td>work_sessions</td><td>title, chat, bind salt, delete_after</td></tr>
+        <tr><td>session_values</td><td>name <code>session.x</code>, label, source, hashes, vault token</td></tr>
+        <tr><td>pii_vault</td><td>ciphertext, data key id</td></tr>
+        <tr><td>session_files</td><td>name <code>file.x</code>, file name, blob key, sha256</td></tr>
+        <tr><td rowspan="5">Agents + saved steps</td><td>agents</td><td>name, colour, icon, keywords</td></tr>
+        <tr><td>subagents</td><td>agent, name, keywords, examples (routing data)</td></tr>
+        <tr><td>skills</td><td>version, content hash, signature, status, approved by/at</td></tr>
+        <tr><td>skill_files</td><td>path + sha256 (files in the blob store)</td></tr>
+        <tr><td>teach_sessions</td><td>old demo recordings (kept for old cards)</td></tr>
+        <tr><td>Sites</td><td>rules</td><td>domain, action, verdict allow / human / stop, terms hash, excerpts, approved at</td></tr>
+      </table>
+      <table class="big-table">
+        <tr><th>Area</th><th>Table</th><th>Holds</th></tr>
+        <tr><td rowspan="6">Runs</td><td>runs</td><td>mode, status, goal, skill, confirmed step, tokens, loop_state</td></tr>
+        <tr><td>run_steps</td><td>step id, page sig, method, ok, failure, ms, AI turns</td></tr>
+        <tr><td>gate_events</td><td>kind, opened at, closed at</td></tr>
+        <tr><td>evidence</td><td>kind, blob key, sha256, masked</td></tr>
+        <tr><td>run_feedback</td><td>thumbs up / down + fixed reason</td></tr>
+        <tr><td>ai_usage</td><td>purpose, model, input / output / cache tokens, ms</td></tr>
+        <tr><td>Chat</td><td>chats, messages</td><td>one thread per order; each message is a card (JSON)</td></tr>
+        <tr><td rowspan="3">Audit + jobs</td><td>audit_log</td><td>seq, actor, action, target</td></tr>
+        <tr><td>blob_deletes</td><td>outbox of file keys to delete</td></tr>
+        <tr><td>run_jwt_uses</td><td>run tokens already used (one use)</td></tr>
+        <tr><td>Per user cache</td><td>resolver_cache</td><td>page sig + intent → element fingerprint, hits</td></tr>
+        <tr><td rowspan="5">Global (no owner)</td><td>page_signatures</td><td>sig, URL pattern, static text set, session count</td></tr>
+        <tr><td>page_sessions</td><td>sessions seen per signature</td></tr>
+        <tr><td>page_text_hashes</td><td>free-text hashes not yet static</td></tr>
+        <tr><td>eval_cases</td><td>structure-only test cases</td></tr>
+        <tr><td>ai_models</td><td>model per AI purpose</td></tr>
+      </table>
+    </div>
+  </div>
+  <footer class="f"><span>Source: packages/db/src/schema.ts</span><span>19</span></footer>
+</section>
+
+<!-- ============ 16a JOBS ============ -->
+<section class="page">
+  <header class="h"><span class="no">16a</span><h2>Background jobs</h2><span class="lede">Two jobs run inside the app service (<code>lib/jobs</code>). Each takes a Postgres advisory lock first, so only one process runs it.</span></header>
+  <div class="body">
+    <div class="dia"><pre class="mermaid">
+flowchart TB
+  BOOT["<b>Server start</b><br/>server.ts imports lib/jobs"]
+  subgraph RET["retention: once a day (1440 min)"]
+    direction TB
+    R1["<b>1</b> Work sessions past<br/>delete_after (90 days after<br/>the last change) deleted<br/>whole: values, files,<br/>runs, evidence"]
+    R2["<b>2</b> Other rows past<br/>delete_after (run_jwt_uses,<br/>page_text_hashes),<br/>children first"]
+    R3[("<b>3</b> File keys put in<br/>blob_deletes, in the<br/>same transaction")]
+    R4["<b>4</b> Files deleted after<br/>commit; a failed<br/>delete is retried"]
+    R5["<b>5</b> Orphan files older<br/>than a day deleted"]
+    R6["<b>6</b> One audit row per<br/>user and table:<br/>counts only"]
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6
+  end
+  subgraph STALE["stale-runs: every 60 min"]
+    direction TB
+    S1["Live learning or replay run,<br/>no browser connection,<br/>no change for 30 min"]
+    S2["Stopped, with an error card:<br/>'start it again from the order'"]
+    S1 --> S2
+  end
+  BOOT --> RET
+  BOOT --> STALE
+  class R1,R2,R4,R5,R6,S1,S2 ai
+  class R3 store
+  classDef ai fill:#eeedff,stroke:#635bff,color:#1f1d4d
+  classDef store fill:#f3f4f6,stroke:#9ca3af
+</pre></div>
+    <div class="notes n70">
+      <ul>
+        <li>Both jobs first run 1 minute after the server starts. The minutes come from <code>JOB_RETENTION_MINUTES</code> and <code>JOB_STALE_RUNS_MINUTES</code>; 0 turns a job off.</li>
+        <li>Jobs use the jobs database role, which bypasses row-level security; the app role cannot.</li>
+        <li>Retention skips a session with a live run.</li>
+
+        <li>Retention days live in <code>users.settings.sessionRetentionDays</code> (default 90); there is no field for it in the app yet.</li>
+        <li>The log line holds counts only, never row content.</li>
+        <li>No other job exists in the code (see page 23 about the weekly terms watch).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Job step</span><span class="l-store">Stored outbox</span></div>
+  <footer class="f"><span>Sources: apps/web/src/lib/jobs/index.ts, retention.ts, stale-runs.ts, README.md "Session retention", D-103</span><span>20</span></footer>
+</section>
+
+<!-- ============ 16b SITE RULES ============ -->
+<section class="page">
+  <header class="h"><span class="no">16b</span><h2>Allowed sites and the legality check (R5, R9, R11)</h2><span class="lede">A site is used only after you confirm its rule once. Code decides; the AI only proposes.</span></header>
+  <div class="body">
+    <div class="dia" id="d16" data-label="A new host is checked: government portal, existing rule, or a terms fetch and a legality proposal that you confirm."></div>
+    <div class="notes n64">
+      <table>
+        <tr><th>Verdict</th><th>Effect</th></tr>
+        <tr><td>allow</td><td>On the extension's allow-list</td></tr>
+        <tr><td>human</td><td>Orchesh does not act there; you do it</td></tr>
+        <tr><td>stop</td><td>Orders for the site are refused</td></tr>
+      </table>
+      <ul style="margin-top:6px">
+        <li>A proposal is stored unconfirmed, so the allow-list ignores it until you choose.</li>
+        <li>Allow resumes the held learning start (D-97) or the held OPEN (D-101).</li>
+        <li>The extension reads the allow-list fresh at every start.</li>
+        <li>Settings has a "Sites I allow" section with the same rules.</li>
+        <li>The terms page may sit on the site's main domain, e.g. mail.google.com uses policies.google.com (D-98).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ai">Orchesh code or AI</span><span class="l-you">You</span><span class="l-store">Stored</span><span class="l-off">Refused or limited</span></div>
+  <footer class="f"><span>Sources: lib/site-check.ts, lib/legality.ts, lib/gov.ts, docs/11-security-legal.md §4, D-97, D-98, D-101</span><span>21</span></footer>
+</section>
+
+<!-- ============ 17 GLOSSARY ============ -->
+<section class="page">
+  <header class="h"><span class="no">17</span><h2>Glossary</h2><span class="lede">On-screen word first, code name second.</span></header>
+  <div class="body">
+    <div class="cols2">
+      <table class="big-table">
+        <tr><th>On screen</th><th>Code</th><th>Meaning</th></tr>
+        <tr><td>Orchesh</td><td>orchestrator</td><td>The product and the Home chat that routes orders</td></tr>
+        <tr><td>Home</td><td>chats, messages</td><td>The chat page; one thread per order</td></tr>
+        <tr><td>agent</td><td>agents</td><td>Area of work that groups subagents; has a colour</td></tr>
+        <tr><td>subagent</td><td>subagents + skills</td><td>One saved, signed task that runs its steps again</td></tr>
+        <tr><td>helper</td><td>—</td><td>Internal AI call: router, explorer, resolver, recipe-tidy</td></tr>
+        <tr><td>learning</td><td>run mode training</td><td>Orchesh does a new task in your tab and saves each working step</td></tr>
+        <tr><td>run</td><td>runs, mode replay</td><td>One execution of a subagent</td></tr>
+        <tr><td>save</td><td>approveAndSign</td><td>Save a learnt subagent (code signs it, R8)</td></tr>
+        <tr><td>your turn</td><td>gate, gate_events</td><td>A step only you may do</td></tr>
+        <tr><td>allowed site</td><td>rules</td><td>A site you allowed once</td></tr>
+        <tr><td>(not shown)</td><td>work_sessions</td><td>One hidden default session per user holding values</td></tr>
+        <tr><td>(not shown)</td><td>session.x</td><td>Value name the AI uses instead of a value</td></tr>
+        <tr><td>(not shown)</td><td>demo, prepare</td><td>Old "you show it" recording; government copy-button mode</td></tr>
+      </table>
+      <table class="big-table">
+        <tr><th>Term</th><th>Meaning</th></tr>
+        <tr><td>Extension</td><td>The Orchesh browser add-on: reads, acts, finds gates</td></tr>
+        <tr><td>Side panel</td><td>Extension panel beside the site: dispatch diagram, live line, buttons</td></tr>
+        <tr><td>Dispatch animation</td><td>Orchesh → agent → subagent (or dashed "new"), once per order</td></tr>
+        <tr><td>Live line</td><td>One progress line per run that updates in place</td></tr>
+        <tr><td>Value-blind snapshot</td><td>Page table of roles, labels, states, static text; no values</td></tr>
+        <tr><td>Page signature</td><td>Hash of static labels + form shape + URL pattern</td></tr>
+        <tr><td>Saved step (recipe)</td><td>intent + target labels + value name + expect</td></tr>
+        <tr><td>Swap-in</td><td>Code decrypts one value; the extension types it</td></tr>
+        <tr><td>Resolver / cache</td><td>Finds a step's element: cache → rules → AI</td></tr>
+        <tr><td>Expect</td><td>Code check after each action</td></tr>
+        <tr><td>Prepare + check</td><td>No automation; field sheet with Copy buttons (government, R11)</td></tr>
+        <tr><td>Field review</td><td>Replay stop before final submit to check every value</td></tr>
+        <tr><td>Pairing</td><td>Linking this browser's extension to your account (automatic)</td></tr>
+        <tr><td>Allow-list</td><td>Hosts with a confirmed allow rule</td></tr>
+        <tr><td>Simulator</td><td>Local copy of portal pages with drift scripts</td></tr>
+        <tr><td>Canary</td><td>Fake marker value used to detect leaks</td></tr>
+        <tr><td>BYOK</td><td>You bring your own Anthropic API key</td></tr>
+        <tr><td>Shortcut</td><td>Deliberate simplification marked <code>// shortcut:</code>, listed in SHORTCUTS.md</td></tr>
+      </table>
+    </div>
+  </div>
+  <footer class="f"><span>Sources: docs/15-glossary.md, loop/SPEC-2-ui.md §2, packages/shared/src/enums.ts</span><span>22</span></footer>
+</section>
+
+<!-- ============ 18 CONTRADICTIONS ============ -->
+<section class="page">
+  <header class="h"><span class="no">18</span><h2>Where the docs and the code disagree</h2><span class="lede">The diagrams above follow the code. These docs are behind it.</span></header>
+  <div class="body">
+    <table class="big-table" style="font-size:11.5px">
+      <tr><th style="width:22%">Doc says</th><th style="width:30%">Code does</th><th>Files</th></tr>
+      <tr><td>Manual pairing code stays as a fallback (Settings or side panel)</td><td>No manual pairing; the pair page redirects to Settings "This browser" (commit e522aa4)</td><td><code>README.md</code> (First run step 4, Troubleshooting), <code>apps/extension/CONTRACT.md</code> §3 vs <code>ExtensionLink.tsx</code>, <code>settings/devices/pair/page.tsx</code>, <code>sidepanel.ts</code></td></tr>
+      <tr><td>Commander / officer / soldier; teach card with start training, upload a guide, i will show you; "save and sign"</td><td>Orchesh / agent / subagent; learning starts at once; Save on the result card</td><td><code>README.md</code> (What it is, First training test, A1–A8), <code>fix-kit/plan/PLAN.md</code> §1–3, §6, <code>TRAINING_LOOP.md</code> §1, §8 vs D-135 to D-137</td></tr>
+      <tr><td>App service on ECS Fargate with 2 tasks</td><td>CDK stack has 1 task (<code>desiredCount: 1</code>, WebSocket map in one process)</td><td><code>docs/02-architecture.md</code> §1 vs <code>infra/src/stack.ts</code></td></tr>
+      <tr><td>Weekly terms watch: a changed terms hash marks a rule <code>review_needed</code></td><td>No such job; only retention and stale-runs; nothing sets <code>review_needed</code></td><td><code>docs/11-security-legal.md</code> §4 vs <code>apps/web/src/lib/jobs/</code></td></tr>
+      <tr><td>Extension host permissions = allowlisted portal domains only, no broad hosts</td><td>Localhost builds hold <code>https://*/*</code> at install (D-96); the allow-list limits actions</td><td><code>docs/02</code> §2, <code>docs/11</code> T8 vs <code>CONTRACT.md</code>, D-96</td></tr>
+      <tr><td>Data model v2.0: clients, client_fields, documents, consents, tasks, deadlines, incidents, audit_anchors, autonomy levels</td><td>None of these tables exist; values sit in work_sessions / session_values / pii_vault; no autonomy levels</td><td><code>docs/10-data-model.md</code>, <code>docs/06-loop-engineering.md</code> §6 vs <code>packages/db/src/schema.ts</code></td></tr>
+      <tr><td>Teach by demonstration is the way to learn a task</td><td>Demo mode is code-only, no screen starts it (F-21)</td><td><code>docs/05-teach-by-demo.md</code> vs <code>CONTRACT.md</code> §9</td></tr>
+      <tr><td>Per-run token cap default 30k</td><td>Learning cap 120,000 (<code>TRAINING_TOKEN_CAP</code>)</td><td><code>docs/06</code> §2 L2 vs <code>engine/explorer.ts</code></td></tr>
+      <tr><td>Static text needs 2 different clients</td><td>2 different work sessions (<code>session_count</code>)</td><td><code>docs/03</code> V2 vs <code>schema.ts</code> page_signatures</td></tr>
+      <tr><td>Gate has 12 kinds</td><td><code>gateKind</code> has 9; 3 more are hand-overs</td><td><code>CONTRACT.md</code> X10 (says so itself) vs <code>enums.ts</code></td></tr>
+      <tr><td>Postgres on localhost:5432</td><td>This laptop uses 5433 via <code>PG_PORT</code> / <code>.env</code></td><td><code>README.md</code> First run step 2 (a set-up difference, not a bug)</td></tr>
+    </table>
+  </div>
+  <footer class="f"><span>Checked against branch loop/ui-refresh on 1 Dec 2026</span><span>23</span></footer>
+</section>
+
+<script>
+/* Small drawing helpers for the hand-laid diagrams. Each diagram is plain SVG: boxes, groups, arrows, labels. */
+(function () {
+  var NS = "http://www.w3.org/2000/svg";
+  window.__overflow = [];
+  function el(tag, attrs, parent, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function draw(id, W, H, fs, fn) {
+    var host = document.getElementById(id);
+    if (!host) return;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "hs", role: "img", "aria-label": host.getAttribute("data-label") || "", preserveAspectRatio: "xMidYMid meet" });
+    svg.style.setProperty("--fs", fs + "px");
+    var defs = el("defs", {}, svg);
+    [["g", "#6b7280"], ["a", "#635bff"], ["k", "#111827"]].forEach(function (m) {
+      var mk = el("marker", { id: id + "-m" + m[0], viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" }, defs);
+      el("path", { d: "M0,0 L10,5 L0,10 z", fill: m[1] }, mk);
+    });
+    var lh = Math.round(fs * 1.25);
+    var api = {
+      G: function (x, y, w, h, title, cls) {
+        el("rect", { x: x, y: y, width: w, height: h, rx: 10, class: cls || "grp" }, svg);
+        if (title) el("text", { x: x + 12, y: y + 22, class: "gt" }, svg, title);
+      },
+      B: function (x, y, w, h, cls, text) {
+        el("rect", { x: x, y: y, width: w, height: h, rx: cls === "dec" ? 22 : 8, class: cls || "box" }, svg);
+        var plain = text.charAt(0) === "~";
+        if (plain) text = text.slice(1);
+        var lines = text.split("\n");
+        var t = el("text", { class: "bt", "text-anchor": "middle" }, svg);
+        var y0 = y + h / 2 - ((lines.length - 1) * lh) / 2 + fs * 0.36;
+        lines.forEach(function (ln, i) {
+          var ts = el("tspan", { x: x + w / 2, y: y0 + i * lh }, t, ln);
+          if (i === 0 && lines.length > 1 && !plain) ts.setAttribute("class", "h");
+        });
+        window.__overflow.push({ id: id, t: t, w: w, h: h, n: lines.length, lh: lh, text: lines[0] });
+      },
+      A: function (pts, cls, label, lx, ly, anchor, both) {
+        var c = cls || "";
+        var mk = c.indexOf("a") >= 0 ? "a" : c.indexOf("k") >= 0 ? "k" : "g";
+        var d = pts.map(function (p, i) { return (i ? "L" : "M") + p[0] + "," + p[1]; }).join(" ");
+        var attrs = { d: d, class: "ln " + c };
+        if (c.indexOf("n") < 0) attrs["marker-end"] = "url(#" + id + "-m" + mk + ")";
+        if (both) attrs["marker-start"] = "url(#" + id + "-m" + mk + ")";
+        el("path", attrs, svg);
+        if (label) api.L(lx, ly, label, anchor);
+      },
+      L: function (x, y, text, anchor) {
+        var t = el("text", { class: "lbl", "text-anchor": anchor || "middle" }, svg);
+        text.split("\n").forEach(function (ln, i) { el("tspan", { x: x, y: y + i * 17 }, t, ln); });
+      },
+      T: function (x, y, text, cls, anchor) {
+        el("text", { x: x, y: y, class: cls || "cap", "text-anchor": anchor || "start" }, svg, text);
+      },
+      DOT: function (x, y) { el("circle", { cx: x, cy: y, r: 7, class: "dot" }, svg); }
+    };
+    fn(api);
+    host.appendChild(svg);
+  }
+  window.__draw = function () {
+    /* ---------- 1 overview ---------- */
+    draw("d1", 1000, 860, 16, function (s) {
+      s.B(360, 20, 260, 80, "ai", "AI helper\nClaude, your own API key");
+      s.G(20, 170, 250, 530, "You");
+      s.B(40, 395, 210, 80, "you", "Type an order\nin plain words");
+      s.B(40, 545, 210, 135, "you", "Do every 'your turn'\nlogin, captcha, OTP,\nAadhaar, DSC, EVC,\npayment, final submit");
+      s.G(300, 170, 380, 340, "Orchesh app (web app + server)");
+      s.B(390, 220, 200, 80, "ai", "Run engine\none step at a time");
+      s.B(318, 400, 164, 80, "ai", "Home chat\nroutes the order");
+      s.B(500, 400, 164, 90, "store", "Vault\nreal values,\nencrypted");
+      s.G(720, 200, 260, 270, "Browser extension");
+      s.B(740, 240, 220, 80, "ai", "Reads the page\nlabels only, no values");
+      s.B(740, 370, 220, 80, "ai", "Clicks and types\nin your tab");
+      s.B(720, 545, 260, 110, "box", "Website tab\nyour login,\nyour network");
+      s.A([[250, 435], [316, 435]]);
+      s.A([[400, 400], [440, 302]]);
+      s.A([[580, 400], [548, 302]], "", "decrypt\none value", 600, 345, "start");
+      s.A([[460, 220], [460, 102]], "a", "labels +\nvalue NAMES", 450, 150, "end");
+      s.A([[520, 102], [520, 218]], "a", "one action:\nTYPE field 13\n= session.pan", 530, 132, "start");
+      s.A([[740, 270], [592, 270]], "a", "value-blind page", 664, 262);
+      s.A([[590, 290], [690, 290], [690, 410], [738, 410]], "k", "the action +\nthe real value,\nonce", 600, 530, "start");
+      s.A([[850, 450], [850, 543]]);
+      s.A([[980, 600], [994, 600], [994, 280], [962, 280]], "", "", 0, 0);
+      s.A([[250, 615], [718, 615]], "k", "you act in the real tab", 480, 605);
+      s.T(20, 740, "The key idea: the AI names a value, code types it", "title");
+      var xs = [20, 220, 420, 620, 820], t = ["AI says\nsession.pan", "Code checks\nthe name", "Vault decrypts\nthat one value", "Extension\ntypes it", "Value dropped\nwithin 30 s"],
+        c = ["ai", "ai", "store", "you", "box"];
+      xs.forEach(function (x, i) {
+        s.B(x, 760, 160, 80, c[i], t[i]);
+        if (i < 4) s.A([[x + 160, 800], [x + 198, 800]], i >= 2 ? "k" : "a");
+      });
+    });
+
+    /* ---------- 2 system context ---------- */
+    draw("d2", 1000, 830, 16, function (s) {
+      s.B(400, 8, 200, 46, "you", "You");
+      s.G(20, 90, 960, 200, "Your browser (Chrome, Edge, Brave)");
+      s.B(40, 130, 250, 110, "box", "Orchesh app tab\nHome, Agents,\nSettings");
+      s.B(375, 130, 250, 110, "ai", "Orchesh extension\nservice worker, side panel,\nscript in the run tab");
+      s.B(710, 130, 250, 110, "box", "Site tab\n(the run tab)");
+      s.A([[430, 54], [200, 128]], "", "orders", 330, 80, "end");
+      s.A([[570, 54], [800, 128]], "k", "your turn steps", 670, 80, "start");
+      s.A([[290, 175], [373, 175]], "", "status, pair,\nstart", 332, 205);
+      s.A([[625, 175], [708, 175]], "", "read +\nact", 666, 205);
+      s.G(20, 340, 640, 300, "Orchesh server (one service)");
+      s.B(40, 380, 280, 90, "ai", "Next.js app\nserver actions, API routes");
+      s.B(360, 380, 280, 90, "ai", "WebSocket gateway\n/ws");
+      s.B(40, 520, 280, 90, "ai", "Run engine + jobs");
+      s.B(360, 520, 280, 90, "ai", "AI proxy\nPII + canary scan, caps");
+      s.A([[150, 240], [150, 378]], "", "HTTPS,\nsigned-in user", 160, 272, "start");
+      s.A([[420, 240], [300, 378]], "", "HTTPS, device token:\nallow-list, run token, files", 345, 318, "end");
+      s.A([[560, 240], [560, 378]], "", "one socket per run:\nsnapshot, do, result, gate", 570, 312, "start", true);
+      s.A([[180, 470], [180, 518]], "n");
+      s.A([[440, 470], [300, 518]], "n");
+      s.A([[320, 565], [358, 565]]);
+      s.B(720, 380, 240, 80, "box", "Ordinary websites\n(allowed sites only)");
+      s.B(720, 500, 240, 100, "off", "Government portals\n*.gov.in, *.nic.in\nPrepare + check only");
+      s.A([[835, 240], [835, 378]]);
+      s.A([[960, 200], [988, 200], [988, 550], [962, 550]], "d", "switch off:\nno typing", 980, 470, "end");
+      s.B(40, 720, 220, 90, "store", "Postgres\nrow-level security");
+      s.B(290, 720, 220, 90, "store", "File storage\nlaptop: .data/blobs\nAWS: S3");
+      s.B(540, 720, 200, 90, "box", "A site's\nterms page");
+      s.B(770, 720, 210, 90, "ai", "AI provider\nAnthropic Claude\n(your own key)");
+      s.A([[150, 610], [150, 718]]);
+      s.A([[270, 610], [380, 718]]);
+      s.A([[600, 640], [620, 718]], "", "terms fetch\n(https, never gov)", 588, 676, "end");
+      s.A([[640, 565], [690, 565], [690, 690], [875, 690], [875, 718]], "a", "labels + value names only", 785, 682);
+    });
+
+    /* ---------- 3 components ---------- */
+    draw("d3", 1100, 660, 16, function (s) {
+      s.G(20, 30, 760, 170, "apps/");
+      s.B(40, 75, 230, 95, "ai", "apps/web\npages, API, run engine,\nWebSocket, jobs");
+      s.B(290, 75, 230, 95, "ai", "apps/extension\nworker, side panel,\npage script");
+      s.B(540, 75, 220, 95, "box", "apps/simulator\ntest portal :4000,\neval runner (dev tool)");
+      s.B(820, 40, 260, 80, "off", "infra/\nAWS CDK (not deployed)");
+      s.B(820, 160, 260, 70, "box", "prompts/\nprompts + JSON schemas");
+      s.A([[155, 73], [155, 52], [405, 52], [405, 73]], "a", "HTTPS + WebSocket at run time", 280, 46, "middle", true);
+      s.A([[950, 40], [950, 16], [100, 16], [100, 73]], "d", "builds the Docker image of apps/web", 520, 11);
+      s.G(20, 250, 760, 395, "packages/");
+      s.B(60, 290, 300, 72, "ai", "resolver\nstep to element:\ncache, rules, AI");
+      s.B(420, 290, 320, 72, "ai", "ai-proxy\nonly path to Claude:\nkey, caps, PII scan");
+      s.B(240, 390, 300, 66, "box", "db\nschema, migrations, RLS, run states");
+      s.B(60, 480, 260, 64, "box", "snapshot\nvalue-blind page, gates");
+      s.B(460, 480, 280, 64, "store", "vault\nkeys (local AES / KMS), files");
+      s.B(240, 570, 300, 60, "box", "shared\nenums, schemas, messages");
+      s.A([[210, 362], [330, 388]]);
+      s.A([[580, 362], [450, 388]]);
+      s.A([[700, 362], [700, 478]]);
+      s.A([[90, 362], [90, 478]]);
+      s.A([[300, 456], [200, 478]]);
+      s.A([[480, 456], [560, 478]]);
+      s.A([[190, 544], [300, 568]]);
+      s.L(560, 605, "every app and package\nimports shared", "start");
+      s.A([[740, 326], [800, 326], [800, 195], [818, 195]], "d", "reads", 806, 262, "start");
+      s.L(155, 218, "web: all six packages", "middle");
+      s.L(405, 218, "extension: resolver,\nsnapshot, shared", "middle");
+      s.L(650, 218, "simulator: db, resolver,\nai-proxy, snapshot, shared", "middle");
+      s.A([[155, 170], [155, 248]], "n");
+      s.A([[405, 170], [405, 200]], "n");
+      s.A([[650, 170], [650, 200]], "n");
+    });
+
+    /* ---------- 4 deployment ---------- */
+    draw("d4", 1400, 700, 16, function (s) {
+      s.G(20, 20, 500, 660, "Your laptop (today)");
+      s.B(50, 60, 440, 70, "box", "Browser + extension\nloaded unpacked from apps/extension/dist");
+      s.B(50, 190, 440, 90, "ai", "pnpm dev (server.ts), localhost:3100\nNext.js + WebSocket /ws + jobs");
+      s.B(50, 350, 200, 90, "store", "Docker Postgres 17\nlocalhost:5433");
+      s.B(290, 350, 200, 90, "store", "Files: .data/blobs\nkey: LOCAL_MASTER_KEY");
+      s.B(50, 540, 200, 80, "box", "Simulator\nlocalhost:4000");
+      s.B(290, 540, 200, 80, "box", "Anthropic API\n(internet)");
+      s.A([[270, 130], [270, 188]], "", "http + ws", 280, 165, "start");
+      s.A([[150, 280], [150, 348]]);
+      s.A([[390, 280], [390, 348]]);
+      s.A([[490, 235], [506, 235], [506, 580], [492, 580]], "a", "AI proxy", 498, 470, "end");
+      s.A([[50, 95], [34, 95], [34, 580], [48, 580]], "d", "test pages", 44, 500, "start");
+      s.B(600, 8, 260, 50, "box", "Browser + extension (user's PC)");
+      s.B(1110, 8, 250, 50, "box", "api.anthropic.com, SES mail");
+      s.G(560, 80, 820, 600, "AWS ap-south-1 (Mumbai): written, not deployed", "goff");
+      s.G(580, 110, 780, 110, "Public subnets (2 AZs)");
+      s.B(600, 145, 260, 60, "ai", "Load balancer, HTTPS (ACM)");
+      s.B(1110, 145, 230, 60, "box", "1 NAT gateway");
+      s.G(580, 235, 780, 195, "Private app subnets");
+      s.B(600, 270, 300, 80, "ai", "ECS Fargate service\n1 task, 0.5 vCPU, 1 GB");
+      s.B(600, 365, 300, 50, "box", "Migrate task: pnpm db:migrate");
+      s.B(980, 280, 360, 70, "box", "VPC endpoints: S3, KMS,\nSecrets Manager, ECR, Logs");
+      s.G(580, 445, 380, 120, "Isolated DB subnets");
+      s.B(600, 480, 340, 70, "store", "RDS Postgres 17, t4g.small\nsingle AZ, 7-day backups");
+      s.G(975, 445, 395, 225, "Reached through the endpoints");
+      s.B(990, 478, 175, 85, "store", "S3 bucket\nSSE-KMS, versioned");
+      s.B(1180, 478, 175, 85, "box", "KMS\ndata + signing key");
+      s.B(990, 575, 175, 85, "box", "Secrets Manager\nDB URLs, secrets");
+      s.B(1180, 575, 175, 85, "box", "CloudWatch Logs\nkept 180 days");
+      s.A([[730, 58], [730, 143]]);
+      s.A([[730, 205], [730, 268]]);
+      s.A([[600, 310], [590, 310], [590, 515], [598, 515]]);
+      s.A([[900, 305], [978, 312]]);
+      s.A([[1160, 350], [1160, 443]]);
+      s.A([[900, 285], [945, 285], [945, 175], [1108, 175]], "", "", 0, 0);
+      s.A([[1225, 145], [1225, 60]]);
+    });
+
+    /* ---------- 5 hierarchy ---------- */
+    draw("d5", 1000, 890, 16, function (s) {
+      s.B(350, 15, 300, 95, "ai", "Orchesh\nthe Home chat: routes orders,\nstarts runs and learning");
+      s.T(980, 300, "Agents: an area of work, with a colour", "cap", "end");
+      s.B(40, 190, 250, 70, "box", "GST agent");
+      s.B(375, 190, 250, 70, "box", "Shopping agent");
+      s.B(710, 190, 270, 80, "off", "more agents\n6 colours: gst, shopping,\nreports, hr, sand, cyan");
+      s.A([[500, 110], [165, 188]]); s.A([[500, 110], [500, 188]]); s.A([[500, 110], [845, 188]]);
+      s.T(980, 380, "Subagents: one saved task each", "cap", "end");
+      s.B(20, 345, 150, 60, "box", "Registration");
+      s.B(190, 345, 150, 60, "box", "LUT");
+      s.B(425, 345, 150, 60, "box", "Order a pant");
+      s.A([[165, 260], [95, 343]]); s.A([[165, 260], [265, 343]]); s.A([[500, 260], [500, 343]]);
+      s.B(110, 470, 330, 135, "store", "Saved steps of a subagent\n(skills: one row per version)\nrecipe.json, fieldmap.json,\ngates.json, tests.json\nhashed + signed (R8)");
+      s.A([[265, 405], [265, 468]]);
+      s.L(520, 520, "Only an approved, signed\nversion can run.\nA repair can add a draft\nversion that you Save.", "start");
+      s.G(20, 660, 960, 215, "Helpers: internal AI calls, shown only on the Agents page footer");
+      var hx = [30, 265, 500, 735], ht = [
+        "router\norchestrator.md, small model\neach order, only when\nkeywords are not sure",
+        "explorer\nexplorer.md, large model\neach learning step:\npicks ONE action",
+        "resolver\nresolver.md, small model\nreplay repair when\ncache and rules fail",
+        "recipe-tidy\nrecipe-tidy.md, small model\nend of learning: names\nand tidies the steps"];
+      hx.forEach(function (x, i) { s.B(x, 705, 228, 150, "ai", ht[i]); });
+      s.A([[650, 60], [990, 60], [990, 655]], "d", "uses", 982, 640, "end");
+    });
+
+    /* ---------- 7 routing ---------- */
+    draw("d7", 1540, 735, 16, function (s) {
+      s.B(20, 15, 300, 50, "you", "You type a message on Home");
+      s.B(20, 90, 300, 90, "dec", "~A run waits for your answer,\nand the text does not start\nwith '/', 'order', 'new order'?");
+      s.B(360, 95, 240, 80, "box", "Treated as that answer\n(to the vault,\nnever to the AI)");
+      s.B(20, 205, 300, 75, "dec", "~New thread. PII scan: looks\nlike PAN, Aadhaar, OTP...?");
+      s.B(360, 205, 240, 75, "off", "Error card: 'looks like\npersonal data', not kept");
+      s.B(20, 305, 300, 70, "ai", "Router: keywords + saved\nexamples (0 tokens)");
+      s.B(20, 400, 300, 65, "ai", "Small AI router\n(only when not sure)");
+      s.B(20, 490, 300, 55, "dec", "~What fits?");
+      s.A([[170, 65], [170, 88]]);
+      s.A([[320, 135], [358, 135]], "", "yes", 339, 127);
+      s.A([[170, 180], [170, 203]], "", "no", 180, 197, "start");
+      s.A([[320, 242], [358, 242]], "", "yes", 339, 234);
+      s.A([[170, 280], [170, 303]], "", "no", 180, 297, "start");
+      s.A([[170, 375], [170, 398]], "", "not sure", 180, 392, "start");
+      s.A([[20, 340], [8, 340], [8, 517], [18, 517]], "", "sure", 14, 440, "start");
+      s.A([[170, 465], [170, 488]]);
+      /* run lane */
+      s.B(360, 305, 240, 75, "ai", "Saved subagent fits\n(approved + signed)");
+      s.B(640, 305, 240, 75, "dec", "~All its sites\nallowed?");
+      s.B(920, 305, 240, 75, "ai", "Replay starts\nat once");
+      s.B(640, 195, 240, 85, "off", "Text card: allow the site,\nthen [Run] from\nthe saved list");
+      s.A([[320, 505], [336, 505], [336, 342], [358, 342]]);
+      s.A([[600, 342], [638, 342]]);
+      s.A([[880, 342], [918, 342]], "", "yes", 899, 334);
+      s.A([[760, 305], [760, 282]], "", "no", 770, 298, "start");
+      /* learn lane */
+      s.B(360, 420, 240, 75, "ai", "No saved subagent:\nlearning starts");
+      s.B(640, 420, 240, 75, "dec", "~Start page known?\n(link or site named)");
+      s.B(920, 420, 240, 75, "dec", "~Government portal\nand switch off?");
+      s.B(1200, 420, 280, 75, "dec", "~Site rule?");
+      s.B(640, 545, 240, 95, "ai", "order-site helper: opens\nthe sure site, else asks\n'where should I do this?'");
+      s.B(920, 545, 240, 80, "off", "Text card: do it\nyourself (Prepare + check)");
+      s.B(1200, 305, 280, 65, "off", "Error card: rule is stop");
+      s.B(1200, 540, 280, 70, "you", "Allowed-site card;\nstart held 30 min");
+      s.B(1200, 650, 280, 70, "ai", "Learning run starts;\nextension opens the site");
+      s.A([[320, 518], [346, 518], [346, 457], [358, 457]]);
+      s.A([[600, 457], [638, 457]]);
+      s.A([[880, 447], [918, 447]], "", "yes", 899, 439);
+      s.A([[760, 495], [760, 543]], "", "no", 770, 523, "start");
+      s.A([[880, 592], [900, 592], [900, 470], [918, 470]]);
+      s.A([[1040, 495], [1040, 543]], "", "yes", 1050, 523, "start");
+      s.A([[1160, 457], [1198, 457]], "", "no", 1179, 449);
+      s.A([[1340, 420], [1340, 372]], "", "stop", 1350, 400, "start");
+      s.A([[1340, 495], [1340, 538]], "", "none or proposal", 1350, 521, "start");
+      s.A([[1340, 610], [1340, 648]], "k", "you allow", 1350, 634, "start");
+      s.A([[1480, 457], [1492, 457], [1492, 685], [1482, 685]], "", "allow", 1498, 600, "start");
+      /* other card */
+      s.B(360, 545, 240, 90, "box", "Other reply card\n(text, error,\nmissing value)");
+      s.A([[320, 532], [340, 532], [340, 590], [358, 590]]);
+    });
+
+    /* ---------- 8b learning exceptions ---------- */
+    draw("d8b", 1400, 640, 16, function (s) {
+      s.B(400, 15, 600, 60, "ai", "~Learning loop (page 10): snapshot, explorer, act, check, save");
+      var cols = [
+        ["AI answers ASK\n(needs a value)", "ai", "order-values helper:\nis it in your order words?", "ai", "Not found: a missing\nvalue card in the chat", "you", "You type it; saved in\nthe vault under the\nAI's name", "store"],
+        ["A gate is found\n(detector or AI GATE)", "ai", "Your turn (page 15):\nthe AI is off,\nthe run waits", "you", "You act in the tab,\nthen 'continue'", "you", "Saved as a\ngate step", "ai"],
+        ["3 failed tries,\nAI says STUCK,\nor a repeated act", "ai", "Side panel: 'Do this\none step yourself.\nI will save it.'", "you", "Recorder keeps ONE\naction; a typed value\nis matched to a name", "ai", "Saved as a step\nby you", "ai"],
+        ["Tab moved to an\noutside host\n(sign-in, payment)", "ai", "Your turn; code\npolls every 3 s,\nno AI call", "you", "Tab back on\nthe allowed site", "ai", "Saved as a LOGIN\nor PAYMENT step", "ai"],
+        ["AI wants to OPEN\na site that is not\nallowed yet", "ai", "Allowed-site card;\nthe OPEN is held", "you", "You choose allow", "you", "The held OPEN\nruns by itself", "ai"]
+      ];
+      var ys = [130, 250, 370, 490];
+      cols.forEach(function (col, i) {
+        var x = 20 + i * 280;
+        s.A([[700, 75], [x + 125, 128]]);
+        for (var r = 0; r < 4; r++) {
+          s.B(x, ys[r], 250, 90, col[r * 2 + 1], col[r * 2]);
+          if (r < 3) s.A([[x + 125, ys[r] + 90], [x + 125, ys[r + 1] - 2]], i === 0 && r === 1 ? "" : "");
+        }
+      });
+      s.L(155, 357, "not found", "start");
+      s.A([[270, 295], [285, 295], [285, 535], [272, 535]], "", "found", 282, 420, "end");
+      s.T(700, 615, "Every branch goes back to the loop at the next snapshot.", "cap", "middle");
+    });
+
+    /* ---------- 9 replay ---------- */
+    draw("d9", 1090, 860, 16, function (s) {
+      s.B(20, 15, 420, 70, "ai", "Next saved step after the last\nconfirmed one (hash + signature\nchecked at the start, R8)");
+      s.B(20, 115, 420, 66, "dec", "~Page signature new on\na known path?");
+      s.B(470, 115, 230, 66, "off", "Pause: 'portal page\nchanged, check, resume'");
+      s.B(20, 210, 420, 56, "dec", "~Gate step?");
+      s.B(470, 205, 230, 66, "you", "Your turn\n(page 15)");
+      s.B(20, 295, 420, 70, "dec", "~Final submit next, and\nthe run filled values?");
+      s.B(470, 295, 230, 80, "you", "Field review card\n(ready_to_submit);\nyou approve");
+      s.B(20, 400, 420, 60, "dec", "~Value in the session?");
+      s.B(470, 395, 230, 70, "you", "Missing value card;\nthe run waits");
+      s.A([[230, 85], [230, 113]]);
+      s.A([[440, 148], [468, 148]], "", "yes", 454, 140);
+      s.A([[230, 181], [230, 208]], "", "no", 240, 199, "start");
+      s.A([[440, 238], [468, 238]], "", "yes", 454, 230);
+      s.A([[230, 266], [230, 293]], "", "no", 240, 284, "start");
+      s.A([[440, 330], [468, 330]], "", "yes", 454, 322);
+      s.A([[585, 295], [585, 273]]);
+      s.A([[230, 365], [230, 398]], "", "no", 240, 386, "start");
+      s.A([[440, 420], [468, 420]], "", "no", 454, 412);
+      s.A([[470, 448], [442, 448]], "", "given", 456, 470);
+      s.B(740, 15, 330, 170, "off", "~Drift: a repair that finds the\nsame element only updates the\ncache. A new gate or a new\nrequired field is noted; at the end\nit becomes ONE draft version,\nand the result card offers [Save].");
+      s.T(290, 515, "Resolver tiers (R6): the first one that finds the element wins", "title");
+      var tx = [20, 290, 560, 830], tt = ["T1 cache\nsaved fingerprint for\npage + intent, 0 tokens", "T2 rules\nsaved key, exact label,\nfuzzy label, nearby text", "T3 AI repair\nresolver helper, small\nmodel, max 3 turns", "You\ndo the step"],
+        tc = ["ai", "ai", "ai", "you"];
+      tx.forEach(function (x, i) {
+        s.B(x, 535, 245, 90, tc[i], tt[i]);
+        if (i < 3) s.A([[x + 245, 580], [x + 268, 580]]);
+      });
+      s.L(278, 570, "miss", "middle"); s.L(548, 570, "none", "middle"); s.L(818, 570, "3 fails", "middle");
+      s.A([[230, 460], [142, 533]], "", "yes", 200, 500, "start");
+      s.B(20, 690, 515, 66, "ai", "Extension acts; code checks expect");
+      s.B(570, 690, 245, 66, "ai", "Step confirmed;\ncache updated");
+      s.B(850, 690, 220, 66, "dec", "~Last step?");
+      s.A([[142, 625], [142, 688]], "", "hit", 152, 660, "start");
+      s.A([[412, 625], [412, 688]], "", "found", 422, 660, "start");
+      s.A([[682, 625], [520, 688]], "", "found", 610, 650, "start");
+      s.A([[952, 625], [700, 688]], "k", "", 0, 0);
+      s.A([[535, 723], [568, 723]], "", "pass", 551, 715);
+      s.A([[815, 723], [848, 723]]);
+      s.A([[1070, 723], [1082, 723], [1082, 50], [442, 50]], "", "no: next step", 1076, 300, "end");
+      s.B(850, 790, 220, 60, "ai", "done: result card");
+      s.A([[960, 756], [960, 788]], "", "yes", 970, 776, "start");
+      s.A([[270, 756], [270, 778], [832, 778], [832, 627]], "d", "expect fails: to you", 420, 770, "start");
+    });
+
+    /* ---------- 10 states ---------- */
+    draw("d10", 1000, 830, 17, function (s) {
+      s.G(15, 70, 780, 740, "Live states (a run can be resumed)");
+      s.DOT(120, 30);
+      s.L(132, 35, "run created", "start");
+      s.B(30, 420, 180, 56, "ai", "queued");
+      s.B(300, 420, 190, 56, "ai", "running");
+      s.B(300, 150, 190, 56, "ai", "waiting_human");
+      s.B(300, 690, 190, 56, "ai", "paused");
+      s.B(585, 420, 195, 56, "ai", "ready_to_submit");
+      s.B(840, 290, 150, 56, "end", "done");
+      s.B(840, 470, 150, 56, "end", "failed");
+      s.B(840, 640, 150, 56, "end", "stopped");
+      s.A([[120, 38], [120, 418]]);
+      s.A([[210, 448], [298, 448]], "", "extension\nconnects", 254, 405);
+      s.A([[370, 420], [370, 208]], "", "gate, value,\nstuck, away,\nnew site", 362, 300, "end");
+      s.A([[420, 208], [420, 418]], "", "continue,\nvalue given", 428, 310, "start");
+      s.A([[370, 476], [370, 688]], "", "pause, token cap,\npage changed", 362, 575, "end");
+      s.A([[420, 688], [420, 478]], "", "resume", 428, 585, "start");
+      s.A([[300, 178], [260, 178], [260, 718], [298, 718]], "d", "pause, or\nresume into\na gate", 250, 290, "end", true);
+      s.A([[490, 440], [583, 440]], "", "field review", 537, 430);
+      s.A([[583, 462], [492, 462]], "", "you approve", 537, 484);
+      s.A([[470, 420], [838, 320]], "", "", 0, 0);
+      s.L(640, 352, "DONE / last step", "middle");
+      s.A([[740, 420], [870, 348]], "", "finished", 812, 405, "start");
+      s.A([[795, 498], [838, 498]], "", "", 0, 0);
+      s.A([[795, 668], [838, 668]], "", "", 0, 0);
+      s.L(915, 550, "error; or a never-\nstarted run replaced\nby a new start", "middle");
+      s.L(915, 720, "you stop, or the\nstale-runs job", "middle");
+    });
+
+    /* ---------- 11 privacy ---------- */
+    draw("d11", 1000, 950, 16, function (s) {
+      s.G(20, 20, 320, 915, "Your PC (browser)");
+      s.G(370, 20, 350, 915, "Orchesh server");
+      s.G(750, 20, 230, 915, "AI provider");
+      s.B(40, 60, 280, 95, "you", "You type a value in a\nchat card, or upload\na file");
+      s.B(40, 330, 280, 100, "you", "Extension types it,\nthen drops it (30 s at\nmost, never logged)");
+      s.B(40, 500, 280, 60, "box", "Site page");
+      s.B(40, 625, 280, 115, "ai", "Snapshotter (extension)\nrole + label + state;\nfree text only if static,\nelse a shape or hash");
+      s.B(40, 820, 280, 80, "box", "Evidence screenshot,\nmasked in the extension");
+      s.B(390, 60, 310, 95, "box", "Vault: envelope\nencryption (local AES\nkey or AWS KMS)");
+      s.B(390, 200, 310, 95, "store", "pii_vault: ciphertext\nsession_values: name,\nlabel, hashes");
+      s.B(390, 330, 310, 100, "box", "Decrypt ONE value\nat typing time\n(readValueForTyping)");
+      s.B(390, 640, 310, 80, "ai", "Run engine");
+      s.B(390, 765, 310, 80, "ai", "AI proxy: PII regex +\ncanary scan, fail closed");
+      s.B(390, 870, 310, 50, "store", "Blob store: files, evidence");
+      s.B(770, 60, 190, 290, "off", "Never sent\nto the AI\nreal values\npasswords\nOTPs\nfiles\nscreenshots");
+      s.B(770, 600, 190, 210, "ai", "AI model\nsees labels,\nroles, states,\nstatic text and\nvalue NAMES");
+      s.A([[320, 108], [388, 108]], "k");
+      s.A([[545, 155], [545, 198]], "k");
+      s.A([[545, 295], [545, 328]], "k");
+      s.A([[390, 380], [322, 380]], "k", "once", 356, 370);
+      s.A([[180, 430], [180, 498]], "k");
+      s.A([[180, 560], [180, 623]], "a");
+      s.A([[320, 682], [388, 682]], "a", "no values", 354, 704);
+      s.A([[545, 720], [545, 763]], "a");
+      s.A([[700, 805], [865, 805], [865, 812]], "a", "page table +\nvalue names", 782, 778);
+      s.A([[770, 660], [702, 660]], "a", "act names\nsession.pan", 736, 615);
+      s.A([[500, 640], [500, 432]], "a", "decrypt the\nnamed value", 510, 530, "start");
+      s.A([[320, 880], [388, 893]], "d");
+    });
+
+    /* ---------- 12 gates ---------- */
+    draw("d12", 1080, 760, 16, function (s) {
+      s.G(20, 20, 400, 720, "How a gate is found");
+      var dy = [60, 190, 320, 450, 580], dt = [
+        "a. The detector sees a\ngate page on a fresh\nsnapshot (scanGates)",
+        "b. An act hits a gate control:\na gate-looking button, a\npassword field, 'Send ...'",
+        "c. Your one recorded\nstep lands on a\ngate control",
+        "d. Server: the explorer's\nGATE op, or a saved\ngate step",
+        "e. The tab is on an outside\nhost (sign-in, payment)"];
+      dy.forEach(function (y, i) {
+        s.B(40, y, 360, 110, "ai", "~" + dt[i]);
+        s.A([[400, y + 55], [440, y + 55]], "n");
+      });
+      s.A([[440, 635], [440, 100], [478, 100]]);
+      s.B(480, 60, 300, 80, "ai", "Run: waiting_human\ngate_events row opened");
+      s.B(480, 180, 300, 80, "ai", "AI off: no snapshot,\nno screenshot, no keys read");
+      s.B(480, 300, 300, 95, "you", "'Your turn' in the chat,\nrun page and side panel;\nrun tab to the front");
+      s.B(480, 430, 300, 60, "you", "You act in the real tab");
+      s.B(480, 530, 300, 75, "you", "'i did it, continue'\n(side panel or chat)");
+      s.A([[630, 140], [630, 178]]); s.A([[630, 260], [630, 298]]); s.A([[630, 395], [630, 428]]); s.A([[630, 490], [630, 528]]);
+      s.B(830, 640, 220, 70, "ai", "Fresh snapshot");
+      s.B(830, 500, 220, 85, "dec", "~Still a gate?\n(an OTP after\na login)");
+      s.B(830, 300, 220, 110, "ai", "Page checked;\nlearning saves a\ngate step; next step");
+      s.A([[780, 567], [805, 567], [805, 675], [828, 675]]);
+      s.A([[940, 640], [940, 587]]);
+      s.A([[900, 500], [900, 412]], "", "no", 910, 462, "start");
+      s.A([[1050, 540], [1066, 540], [1066, 100], [782, 100]], "", "yes", 1058, 300, "end");
+    });
+
+    /* ---------- 13 extension ---------- */
+    draw("d13", 1000, 890, 16, function (s) {
+      s.B(20, 20, 290, 70, "box", "Orchesh app page\nExtensionLink, tell-extension");
+      s.B(690, 20, 290, 70, "box", "Orchesh server\nHTTPS routes + /ws");
+      s.G(20, 135, 960, 640, "Extension");
+      s.B(40, 190, 200, 170, "ai", "Side panel\nsidepanel.ts\nrun, gate, dispatch,\nevidence, prepare\nviews");
+      s.B(330, 170, 390, 200, "ai", "Service worker\n(background.ts)\ndevice.ts: device token\nallowlist.ts: fresh allow-list\nsocket.ts: one socket per run\noutbox, 30 s alarm, idle logout");
+      s.G(300, 450, 660, 305, "Run tab only");
+      s.B(320, 490, 390, 235, "ai", "Content script (content.ts)\npage/snapshot + settle\npage/execute + user-events\npage/gates, page/mask\npage/recorder\npage/ghost-cursor");
+      s.B(750, 490, 190, 130, "ai", "MAIN-world hook\n(hook.ts)\npushState,\nreplaceState");
+      s.B(320, 815, 390, 60, "box", "Site page");
+      s.A([[160, 90], [160, 150], [420, 150], [420, 168]], "", "status, pair, start", 170, 118, "start");
+      s.A([[620, 168], [620, 112], [835, 112], [835, 92]], "", "HTTPS + WebSocket frames", 728, 104, "middle", true);
+      s.A([[240, 245], [328, 245]], "", "buttons", 284, 236);
+      s.A([[328, 310], [242, 310]], "", "run view", 284, 330);
+      s.A([[470, 370], [470, 488]], "", "snapshot, do,\nghost rect", 460, 420, "end");
+      s.A([[580, 488], [580, 372]], "", "snapshot,\nresult, gate", 590, 420, "start");
+      s.A([[750, 555], [712, 555]], "", "route\nchanged", 845, 645, "middle");
+      s.A([[515, 725], [515, 813]], "", "read + act", 525, 775, "start");
+    });
+
+    /* ---------- 15a ER ---------- */
+    draw("d15", 1100, 830, 16, function (s) {
+      s.B(430, 20, 240, 60, "store", "~users");
+      s.B(20, 15, 220, 50, "store", "~api_keys");
+      s.B(20, 80, 220, 50, "box", "~extension_sessions");
+      s.B(20, 145, 220, 50, "box", "~extension_pair_codes");
+      s.A([[430, 45], [242, 40]]); s.A([[430, 50], [242, 105]]); s.A([[430, 60], [242, 170]]);
+      s.B(860, 15, 220, 60, "box", "rules\n(allowed sites)");
+      s.B(860, 105, 220, 50, "box", "~chats");
+      s.B(860, 190, 220, 50, "box", "~messages (cards)");
+      s.A([[670, 45], [858, 45]]); s.A([[670, 65], [858, 128]]); s.A([[970, 155], [970, 188]]);
+      s.G(20, 260, 500, 280, "Work + values (one default session per user)");
+      s.B(40, 300, 220, 56, "box", "~work_sessions");
+      s.B(280, 300, 220, 56, "box", "~session_files");
+      s.B(40, 420, 220, 80, "box", "session_values\nname, label, hashes");
+      s.B(280, 420, 220, 80, "store", "pii_vault\nciphertext only");
+      s.A([[480, 80], [150, 298]]);
+      s.A([[260, 328], [278, 328]]);
+      s.A([[150, 356], [150, 418]]);
+      s.A([[230, 356], [330, 418]]);
+      s.A([[278, 460], [262, 460]], "", "vault token", 270, 520, "middle");
+      s.G(560, 260, 520, 280, "Agents + saved steps");
+      s.B(580, 300, 200, 50, "box", "~agents");
+      s.B(580, 385, 200, 50, "box", "~subagents");
+      s.B(580, 470, 200, 50, "box", "skills\n(versions)");
+      s.B(830, 462, 235, 66, "box", "skill_files\nrecipe, fieldmap,\ngates, tests");
+      s.A([[600, 80], [680, 298]]);
+      s.A([[680, 350], [680, 383]]); s.A([[680, 435], [680, 468]]); s.A([[780, 495], [828, 495]]);
+      s.G(20, 580, 1060, 235, "Runs");
+      s.B(40, 640, 220, 80, "box", "runs\nmode, status,\nloop_state");
+      s.A([[40, 328], [28, 328], [28, 680], [38, 680]]);
+      s.A([[680, 520], [680, 560], [150, 560], [150, 638]], "d", "skill_id (empty while learning)", 420, 552);
+      s.B(330, 615, 210, 46, "box", "~run_steps");
+      s.B(330, 675, 210, 46, "box", "~gate_events");
+      s.B(330, 735, 210, 46, "box", "evidence (masked)");
+      s.B(620, 615, 210, 46, "box", "~run_feedback");
+      s.B(620, 675, 210, 46, "box", "ai_usage (1 per AI call)");
+      s.A([[260, 680], [300, 680], [300, 638], [328, 638]], "n");
+      s.A([[300, 680], [300, 758], [328, 758]], "n");
+      s.A([[300, 698], [328, 698]], "n");
+      s.A([[300, 638], [300, 600], [590, 600], [590, 638], [618, 638]], "n");
+      s.A([[590, 638], [590, 698], [618, 698]], "n");
+      s.T(880, 650, "Lines from runs fan out", "cap");
+      s.T(880, 670, "to five child tables:", "cap");
+      s.T(880, 690, "one run, many rows.", "cap");
+    });
+
+    /* ---------- 16b site rules ---------- */
+    draw("d16", 1100, 870, 16, function (s) {
+      s.B(20, 15, 520, 80, "box", "A host comes up: a link or a site in the order,\na saved subagent's site, or the AI wants to OPEN it");
+      s.B(20, 135, 520, 66, "dec", "~Government portal? (*.gov.in, *.nic.in)");
+      s.B(580, 120, 500, 95, "off", "~No fetch. Switch off: Prepare + check only.\nSwitch 'fill': the AI may fill;\ngates and submit stay yours");
+      s.B(20, 250, 520, 66, "dec", "~Site rule for this host?");
+      s.B(580, 250, 240, 66, "ai", "Confirmed allow:\ngo on");
+      s.B(840, 250, 240, 66, "off", "Confirmed stop:\nrefused");
+      s.A([[280, 95], [280, 133]]);
+      s.A([[540, 168], [578, 168]], "", "yes", 559, 160);
+      s.A([[280, 201], [280, 248]], "", "no", 290, 228, "start");
+      s.A([[540, 283], [578, 283]], "", "allow", 559, 275);
+      s.A([[540, 305], [558, 305], [558, 345], [960, 345], [960, 318]], "", "stop", 760, 337);
+      s.B(20, 400, 250, 85, "ai", "Find the terms page\n(main domain, then\npolicies.<domain>/terms)");
+      s.B(20, 525, 250, 105, "ai", "Fetch: https only, no\nprivate address, 10 s,\n1 MB, text only;\nhash the text");
+      s.B(20, 670, 250, 100, "ai", "legality helper (AI):\nproposal with quoted\nexcerpts; unsure = human");
+      s.B(300, 400, 240, 85, "box", "Open proposal: its\ncard again\n(no AI call)");
+      s.A([[145, 316], [145, 398]], "", "none", 155, 360, "start");
+      s.A([[420, 316], [420, 398]], "", "proposal", 430, 360, "start");
+      s.A([[145, 485], [145, 523]]); s.A([[145, 630], [145, 668]]);
+      s.B(320, 790, 240, 70, "you", "Allowed-site card\n(rule_confirm)");
+      s.B(600, 790, 220, 70, "you", "You choose: allow,\nyou do it, or stop");
+      s.B(860, 790, 220, 70, "store", "rules row\nconfirmed");
+      s.B(860, 620, 220, 100, "ai", "Extension allow-list\n= hosts with a\nconfirmed allow rule");
+      s.A([[145, 770], [145, 825], [318, 825]]);
+      s.A([[420, 485], [420, 788]]);
+      s.A([[560, 825], [598, 825]], "k");
+      s.A([[820, 825], [858, 825]], "k");
+      s.A([[970, 790], [970, 722]]);
+    });
+  };
+})();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>
+  (async function () {
+    try { await document.fonts.ready; } catch (e) {}
+    window.__draw();
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: "base",
+      securityLevel: "strict",
+      themeVariables: {
+        fontFamily: "Roboto, Arial, sans-serif",
+        fontSize: "17px",
+        primaryColor: "#ffffff",
+        primaryBorderColor: "#9ca3af",
+        primaryTextColor: "#111827",
+        lineColor: "#6b7280",
+        secondaryColor: "#f9fafb",
+        tertiaryColor: "#fafafa",
+        clusterBkg: "#fafafa",
+        clusterBorder: "#d1d5db",
+        edgeLabelBackground: "#ffffff",
+        actorBkg: "#ffffff",
+        actorBorder: "#635bff",
+        actorTextColor: "#111827",
+        signalColor: "#374151",
+        signalTextColor: "#111827",
+        noteBkgColor: "#f3f4f6",
+        noteBorderColor: "#d1d5db",
+        noteTextColor: "#111827",
+        labelBoxBkgColor: "#eeedff",
+        labelBoxBorderColor: "#635bff",
+        labelTextColor: "#111827",
+        loopTextColor: "#111827",
+        activationBkgColor: "#eeedff"
+      },
+      flowchart: { htmlLabels: true, curve: "basis", padding: 10, nodeSpacing: 30, rankSpacing: 40, useMaxWidth: false },
+      sequence: { mirrorActors: false, actorMargin: 30, messageMargin: 14, boxMargin: 6, noteMargin: 6, useMaxWidth: false,
+        messageFontSize: 19, actorFontSize: 19, noteFontSize: 17, wrap: false },
+      er: { useMaxWidth: false }
+    });
+    var errs = [];
+    var pres = Array.prototype.slice.call(document.querySelectorAll("pre.mermaid"));
+    for (var i = 0; i < pres.length; i++) {
+      try {
+        var out = await mermaid.render("mmd" + i, pres[i].textContent);
+        var div = document.createElement("div");
+        div.className = "mermaid";
+        div.innerHTML = out.svg;
+        pres[i].replaceWith(div);
+      } catch (e) { errs.push(i + ": " + String(e && e.message || e)); }
+    }
+    if (errs.length) document.body.setAttribute("data-error", errs.join(" | "));
+    document.querySelectorAll(".dia svg").forEach(function (svg) {
+      svg.removeAttribute("width");
+      svg.removeAttribute("height");
+      svg.style.maxWidth = "100%";
+      svg.style.width = "100%";
+      svg.style.height = "100%";
+      svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      svg.setAttribute("role", "img");
+    });
+    window.__over = (window.__overflow || []).filter(function (o) {
+      var b = o.t.getBBox();
+      return b.width > o.w - 10 || b.height > o.h - 4;
+    }).map(function (o) { var b = o.t.getBBox(); return o.id + ": '" + o.text + "' text " + Math.round(b.width) + "x" + Math.round(b.height) + " box " + o.w + "x" + o.h; });
+    document.body.setAttribute("data-ready", "1");
+  })();
+</script>
+</body>
+</html>

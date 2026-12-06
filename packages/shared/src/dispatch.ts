@@ -82,7 +82,7 @@ export function dispatchLayout(input: DispatchInput): DispatchLayout {
 /** The one screen-reader line: "<agent> agent picked subagent <name>" or "<agent> agent starts learning". */
 export function dispatchStatus(input: DispatchInput): string {
   const agent = input.agents.find((a) => a.id === input.agentId)?.name;
-  const who = agent ? `${agent} agent` : "Orchesh";
+  const who = agent ? `${agent} agent` : "FINORCH";
   if (input.subagentId === "new") return `${who} starts learning`;
   const sub = input.subagents.find((s) => s.id === input.subagentId)?.name;
   return sub ? `${who} picked subagent ${sub}` : `${who} starts learning`;

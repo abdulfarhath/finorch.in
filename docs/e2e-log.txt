@@ -1681,3 +1681,126 @@
 20:55:12  PASS  typecheck, lint, build, evals, page signatures pass; 91 shortcuts = 91 rows; merged into master
 21:03:18  INFO  Real-site test (Myntra, owner's account, no AI calls): found + fixed terms fetch refusing every IPv4 site
 21:03:18  INFO  Myntra rule proposed as 'You do it' (Prepare + check only). Waiting for the owner: confirm rule, record the form
+17:13:52  PASS  Extension id matches EXTENSION_ORIGIN
+17:14:00  PASS  Pairing with zero clicks
+17:14:01  INFO  Settings Sites lists localhost: false
+17:14:02  INFO  Side panel allowed sites: en.wikipedia.org✓ allowed | gst.gov.in✓ allowed | mail.google.com✓ allowed | myn
+17:14:03  INFO  Home saved list shows "Sim part A fill": true
+17:14:10  PASS  Order started the saved subagent, no agent choice card
+17:14:10  INFO  simulator tab opened: http://localhost:4000/login
+17:14:10  INFO  status queued tokens 1043 gates [] steps [] panel {"run":"Sim part A fill","who":"run, working","img":"ava
+17:14:12  INFO  live line: Step 1
+17:14:13  INFO  live line: Step 1 of about 9: Complete CAPTCHA gate
+17:14:13  INFO  status waiting_human tokens 1043 gates [CAPTCHA@s01] steps [] panel {"run":"Sim part A fill","who":"run, n
+17:14:45  INFO  gate CAPTCHA@s01: human filled 3 field(s), button Proceed: /login -> /registration/trn
+17:14:46  INFO  pressed "i did it, continue" in the side panel
+17:14:49  INFO  live line: Step 4 of about 9: Enter TRN in field
+17:14:49  INFO  status waiting_human tokens 1043 gates [MISSING_DATA@s04] steps [s01:ok:human s02:ok:human s03:ok:cache] p
+17:14:51  INFO  value card asked for: temporary reference number (trn), legal name of the business (as mentioned in pan) (
+17:14:55  INFO  status waiting_human tokens 1043 gates [MISSING_DATA@s04] steps [s01:ok:human s02:ok:human s03:ok:cache s0
+17:14:57  INFO  value card asked for: temporary reference number (trn), legal name of the business (as mentioned in pan) (
+17:15:01  INFO  live line: Step 4 of about 9
+17:15:01  INFO  status waiting_human tokens 1043 gates [CAPTCHA@s05] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:
+17:15:02  INFO  value card asked for: temporary reference number (trn), legal name of the business (as mentioned in pan) (
+17:15:07  INFO  live line: Step 5 of about 9: Complete CAPTCHA gate
+17:15:08  INFO  value card asked for: temporary reference number (trn), legal name of the business (as mentioned in pan) (
+17:15:13  INFO  value card asked for: temporary reference number (trn), legal name of the business (as mentioned in pan) (
+17:15:19  INFO  value card asked for: temporary reference number (trn), legal name of the business (as mentioned in pan) (
+17:15:26  INFO  value card asked for: temporary reference number (trn), legal name of the business (as mentioned in pan) (
+17:15:32  INFO  value card asked for: temporary reference number (trn), legal name of the business (as mentioned in pan) (
+17:15:38  INFO  value card asked for: temporary reference number (trn), legal name of the business (as mentioned in pan) (
+17:15:42  INFO  status stopped tokens 1043 gates [] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:human] panel {"ru
+17:15:43  INFO  END run 01a2316b-5429-7cf0-9d7c-69536d8e21a2 status stopped tokens_total 1043; stuck -
+17:15:43  INFO  steps: s01:ok:human s02:ok:human s03:ok:cache s04:ok:human
+17:15:43  INFO  ai_usage since start: [{"purpose":"route","model":"claude-haiku-5-5","i":275,"o":67}]
+17:15:43  INFO  loop_state: {"site": "localhost", "turns": {"n": 0, "stepId": "s04"}, "current": "s04", "watched": [], "re
+17:15:43  INFO  mascot src: avatars/agent-gst.svg; sim tab opened: true; live lines seen: 5
+17:15:43  PASS  Live line updated
+17:15:43  PASS  Side panel showed the run and the mascot
+17:15:43  FAIL  Zero AI tokens: [{"purpose":"route","model":"claude-haiku-5-5","i":275,"o":67}]
+17:15:43  FAIL  No banned word on screen: Home: " pm okay its done save this agent as a soldier, youtube auomation off" ||
+17:15:43  INFO  console errors (1): [/login error] Failed to load resource: the server responded with a status of 404 (Not
+17:15:43  INFO  holding the window open 60 s
+17:17:19  PASS  Extension id matches EXTENSION_ORIGIN
+17:17:19  PASS  Pairing with zero clicks
+17:17:20  INFO  Settings Sites lists localhost: false
+17:17:21  INFO  Side panel allowed sites: en.wikipedia.org✓ allowed | gst.gov.in✓ allowed | mail.google.com✓ allowed | myn
+17:17:21  INFO  Home saved list shows "Sim part A fill": true
+17:17:27  PASS  Order started the saved subagent, no agent choice card
+17:17:27  INFO  live line: Step 1
+17:17:27  INFO  simulator tab opened: http://localhost:4000/login
+17:17:27  INFO  status waiting_human tokens 0 gates [CAPTCHA@s01] steps [] panel {"run":"Sim part A fill","who":"run, need
+17:17:59  INFO  gate CAPTCHA@s01: human filled 3 field(s), button LOGIN: /login -> /login/otp
+17:18:00  INFO  pressed "i did it, continue" in the side panel
+17:18:03  INFO  live line: Step 1 of about 9: OTP
+17:18:03  INFO  status waiting_human tokens 0 gates [OTP@null] steps [] panel {"run":"Sim part A fill","who":"run, needs y
+17:18:34  INFO  gate OTP@null: human filled 1 field(s), button Verify: /login/otp -> /dashboard
+17:18:35  INFO  pressed "i did it, continue" in the side panel
+17:18:38  INFO  live line: Step 5 of about 9: Complete CAPTCHA gate
+17:18:38  INFO  status waiting_human tokens 0 gates [CAPTCHA@s05] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rul
+17:19:09  INFO  gate CAPTCHA@s05: human filled 1 field(s), button Proceed: /registration/trn -> /registration/trn
+17:19:10  INFO  pressed "i did it, continue" in the side panel
+17:19:13  INFO  live line: Step 6 of about 9
+17:19:13  INFO  status running tokens 0 gates [] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rule s05:ok:human] p
+17:19:29  INFO  live line: Step 6 of about 9: Retype TRN in field
+17:19:29  INFO  status waiting_human tokens 0 gates [BLOCKED@s06] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rul
+17:20:00  INFO  gate BLOCKED@s06: human filled 1 field(s), button Proceed: /registration/trn -> /registration/trn
+17:20:01  INFO  pressed "i did it, continue" in the side panel
+17:20:04  INFO  live line: Step 7 of about 9
+17:20:04  INFO  status running tokens 0 gates [] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rule s05:ok:human s0
+17:20:19  INFO  status waiting_human tokens 0 gates [BLOCKED@s07] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rul
+17:20:51  INFO  gate BLOCKED@s07: human filled 1 field(s), button Proceed: /registration/trn -> /registration/trn
+17:20:51  INFO  pressed "i did it, continue" in the side panel
+17:20:55  INFO  live line: Step 8 of about 9
+17:20:55  INFO  status running tokens 0 gates [] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rule s05:ok:human s0
+17:21:10  INFO  status waiting_human tokens 0 gates [BLOCKED@s08] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rul
+17:21:41  INFO  gate BLOCKED@s08: human filled 1 field(s), button Proceed: /registration/trn -> /registration/trn
+17:21:42  INFO  pressed "i did it, continue" in the side panel
+17:21:45  INFO  live line: Step 9 of about 9
+17:21:45  INFO  status running tokens 0 gates [] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rule s05:ok:human s0
+17:22:01  INFO  status waiting_human tokens 0 gates [BLOCKED@s09] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rul
+17:22:32  INFO  gate BLOCKED@s09: human filled 1 field(s), button Proceed: /registration/trn -> /registration/trn
+17:22:32  INFO  pressed "i did it, continue" in the side panel
+17:22:36  INFO  status done tokens 0 gates [] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:rule s05:ok:human s06:o
+17:22:36  INFO  END run 01a2316e-5994-79ab-8903-0d9fa9ff00fa status done tokens_total 0; stuck -
+17:22:36  INFO  steps: s01:ok:human s02:ok:human s03:ok:cache s04:ok:rule s05:ok:human s06:ok:human s07:ok:human s08:ok:hu
+17:22:36  INFO  ai_usage since start: []
+17:22:36  INFO  loop_state: {"site": "localhost", "turns": {"n": 0, "stepId": "s04"}, "current": "s09", "offPage": {"polls
+17:22:36  INFO  mascot src: avatars/agent-gst.svg; sim tab opened: true; live lines seen: 8
+17:22:36  PASS  Live line updated
+17:22:36  PASS  Side panel showed the run and the mascot
+17:22:36  PASS  Zero AI tokens
+17:22:36  FAIL  No banned word on screen: Home: "ent: hr agent: wikipedia article search officer attach file give order" |
+17:22:36  INFO  console errors (1): [/login error] Failed to load resource: the server responded with a status of 404 (Not
+17:22:36  INFO  holding the window open 60 s
+17:23:20  PASS  Extension id matches EXTENSION_ORIGIN
+17:23:21  PASS  Pairing with zero clicks
+17:23:22  INFO  Settings Sites lists localhost: false
+17:23:22  INFO  Side panel allowed sites: en.wikipedia.org✓ allowed | gst.gov.in✓ allowed | mail.google.com✓ allowed | myn
+17:23:23  INFO  Home saved list shows "Sim part A fill": true
+17:23:29  PASS  Order started the saved subagent, no agent choice card
+17:23:29  INFO  live line: Step 1 of about 9: Complete CAPTCHA gate
+17:23:29  INFO  simulator tab opened: http://localhost:4000/login
+17:23:29  INFO  status waiting_human tokens 0 gates [CAPTCHA@s01] steps [] panel {"run":"Sim part A fill","who":"run, need
+17:24:01  INFO  gate CAPTCHA@s01: human filled 3 field(s), button Proceed: /login -> /registration/trn
+17:24:01  INFO  pressed "i did it, continue" in the side panel
+17:24:05  INFO  live line: Step 6 of about 9
+17:24:05  INFO  status running tokens 0 gates [] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:cache s05:ok:human] 
+17:24:20  INFO  live line: Step 6 of about 9: Retype TRN in field
+17:24:20  INFO  status waiting_human tokens 0 gates [BLOCKED@s06] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:cac
+17:24:20  INFO  gate BLOCKED@s06 on TRN login: field holds "TRN000000000001" typed by Orchesh; this sim session has no TRN
+17:24:21  INFO  human now on /registration/partA
+17:24:22  INFO  pressed "i did it, continue" in the side panel
+17:24:25  INFO  live line: Step 7 of about 9
+17:24:25  INFO  status done tokens 0 gates [] steps [s01:ok:human s02:ok:human s03:ok:cache s04:ok:cache s05:ok:human s06:
+17:24:26  INFO  END run 01a23173-de0e-7e8e-a766-6435c0e5c66c status done tokens_total 0; stuck -
+17:24:26  INFO  steps: s01:ok:human s02:ok:human s03:ok:cache s04:ok:cache s05:ok:human s06:ok:human s07:ok:cache s08:ok:c
+17:24:26  INFO  ai_usage since start: []
+17:24:26  INFO  loop_state: {"site": "localhost", "turns": {"n": 0, "stepId": "s09"}, "current": "s09", "offPage": {"polls
+17:24:26  INFO  mascot src: avatars/agent-gst.svg; sim tab opened: true; live lines seen: 4
+17:24:26  PASS  Live line updated
+17:24:26  PASS  Side panel showed the run and the mascot
+17:24:26  PASS  Zero AI tokens
+17:24:26  FAIL  No banned word on screen: Home: "ent: hr agent: wikipedia article search officer attach file give order" |
+17:24:26  INFO  console errors (1): [/login error] Failed to load resource: the server responded with a status of 404 (Not
+17:24:26  INFO  holding the window open 60 s

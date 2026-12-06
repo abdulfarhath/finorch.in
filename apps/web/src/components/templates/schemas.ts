@@ -126,6 +126,10 @@ export const runProgress = withFacts(
     elapsedSec: z.number().int().min(0),
     /** M5 C6: the intent of the step the run works on now (running only); the card shows it as "searching …". */
     now: Short.nullable().optional(),
+    /** Owner 6 Dec 2026: the chat's plan as a live checklist. `you`: the user's step and the run waits for it. */
+    plan: z.array(z.strictObject({ text: Short, state: z.enum(["todo", "now", "done", "you"]) })).max(8).optional(),
+    /** M12 J10: "on <page> · <control>" (say.ts seenLine) from the last act's value-blind facts; null once ended. */
+    seen: Short.nullable().optional(),
   }),
 );
 
@@ -248,6 +252,13 @@ export const result = withFacts(
         }),
       )
       .max(50),
+    /** M12 J11 (all optional: older cards): the run's mode and host, its saved steps (intents, value-blind), the
+     * estimate for a replay of the saved script (about N tokens), and the saved subagent's name once [Save] ran. */
+    mode: z.enum(ENUMS.runMode).optional(),
+    site: z.string().max(253).nullable().optional(),
+    did: z.array(z.strictObject({ text: Short, by: z.enum(["ai", "you", "gate"]), gate: Short.optional() })).max(200).optional(),
+    replayTokens: Tokens.nullable().optional(),
+    savedAs: Short.nullable().optional(),
   }),
 );
 
@@ -401,19 +412,6 @@ const textBase = withFacts(
 export const textButtons = z.array(z.strictObject({ label: z.string().min(1).max(40), action: zTemplateAction })).min(1).max(4);
 export const text = { ...textBase, data: textBase.data.extend({ buttons: textButtons.optional() }) };
 
-// ---- M12 J2 plan ----
-/**
- * The live plan of a run (like Claude Code's todo list): 2-8 short items from the brain's `plan` tool (value-blind,
- * checked by code), ticked by code from run events. One card per run, updated in place. Code only.
- */
-export const plan = withFacts(
-  z.strictObject({
-    runId: Id,
-    items: z.array(z.strictObject({ text: z.string().min(1).max(80), done: z.boolean() })).min(2).max(8),
-  }),
-  z.strictObject({}),
-);
-
 export type AgentSuggestData = z.infer<typeof agentSuggest.data>;
 export type AgentCreateData = z.infer<typeof agentCreate.data>;
 export type SubagentPickData = z.infer<typeof subagentPick.data>;
@@ -431,4 +429,3 @@ export type ChartData = z.infer<typeof chart.data>;
 export type CompareData = z.infer<typeof compare.data>;
 export type FileCardData = z.infer<typeof fileCard.data>;
 export type TextData = z.infer<typeof text.data>;
-export type PlanData = z.infer<typeof plan.data>;

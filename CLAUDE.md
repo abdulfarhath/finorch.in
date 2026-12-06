@@ -1,4 +1,6 @@
-# CLAUDE.md — Orchesh FIX kit (read first)
+# CLAUDE.md — FINORCH (was Orchesh) FIX kit (read first)
+
+Product name on screen: **FINORCH** (F-23). Final logo: `fix-kit/design/logo/final/` — never redesign it. Read `TASTE.md` before any UI work.
 
 You are fixing an existing Orchesh repo that was built from an older plan (v2.1) that went
 wrong. Your job: change the repo to match **this kit**. Start with `fix-kit/FIX.md` (the loop).
@@ -61,7 +63,7 @@ See `plan/PLAN.md` §5, R1–R12. The two most important:
 ```
 
 The user must NOT have to do the whole task by hand. "i will show you" and "upload a guide" are no
-longer on screen (DECISIONS F-21). UI words: Orchesh / agent / subagent / helper; code names stay
+longer on screen (DECISIONS F-21). UI words: FINORCH / agent / subagent / helper; code names stay
 `orchestrator` / `agent` / `subagent`.
 
 ## 5. End

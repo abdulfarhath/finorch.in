@@ -59,7 +59,6 @@ const fakeHands = (log: Log): BrainHands => ({
   askValue: async (v) => { log.hands.push(`ask_value:${v.name}`); return { ok: true }; },
   control: async (a) => { log.hands.push(a); return { ok: true, buttons: a === "pause" ? [{ label: "stop", action: { type: "run_stop", runId: "0190a000-0000-7000-8000-000000000001" } }] : [] }; },
   remember: async (r) => { log.hands.push(`remember:${r}`); return { ok: true }; },
-  plan: async (i) => { log.hands.push(`plan:${i.join("|")}`); return { ok: true }; },
   askChoice: async (c) => { log.hands.push(`choice:${c.question}`); return { ok: true }; },
 });
 
@@ -233,13 +232,16 @@ test("code checks each tool: no steer without a run, no second side task while o
   // M12 J7: a start while a run is open is a side task (m12.test.ts); with a run already parked it is refused.
   r = await runBrainTools([{ name: "start", goal: "do it" }], hands, { runOpen: true, parked: true });
   assert.equal(r[0]!.ok, false);
-  r = await runBrainTools([{ name: "steer", guidance: `type ${PAN}` }], hands, { runOpen: true });
+  r = await runBrainTools([{ name: "start", goal: "check my email first" }], hands, { runOpen: true });
+  assert.equal(r[0]!.ok, true, "J7: a different task while one is open = a side task (the hands park the open run)");
+  // The PAN scan (main, scan.ts) needs a PAN word or a valid 4th character for this sample PAN: the guidance names it.
+  r = await runBrainTools([{ name: "steer", guidance: `type PAN ${PAN}` }], hands, { runOpen: true });
   assert.equal(r[0]!.ok, false);
   r = await runBrainTools([{ name: "ask_value", value_name: "PAN number", label: "PAN" }], hands, { runOpen: true });
   assert.equal(r[0]!.ok, false);
   r = await runBrainTools([{ name: "ask_value", value_name: "session.pan", label: "PAN", why: "the form asks for it" }, { name: "remember", rule: "Search the name first." }], hands, { runOpen: true });
   assert.deepEqual(r.map((x) => x.ok), [true, true]);
-  assert.deepEqual(log.hands, ["ask_value:session.pan", "remember:Search the name first."]);
+  assert.deepEqual(log.hands, ["start:check my email first", "ask_value:session.pan", "remember:Search the name first."]);
 });
 
 test("the tool schema caps at 2 tool calls and a short reply", () => {

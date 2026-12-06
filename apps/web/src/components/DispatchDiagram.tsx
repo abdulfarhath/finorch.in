@@ -36,7 +36,7 @@ export function DispatchNow({ dispatch, line }: { dispatch: DispatchInput | null
             <path d="M1 4h13M11 1l3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <SubagentCircle palette={palette} acronym={pick.sub ? subagentText(pick.sub) : undefined} size={24} decorative />
-          <span className="dn-name one-line" aria-hidden="true">{pick.sub?.name ?? pick.agent?.name ?? "Orchesh"}</span>
+          <span className="dn-name one-line" aria-hidden="true">{pick.sub?.name ?? pick.agent?.name ?? "FINORCH"}</span>
           {pick.isNew && <span className="dn-new" aria-hidden="true">new</span>}
           {/* The one screen-reader line for the pick, as the full diagram had it. */}
           <span className="sr-only" role="status">{dispatchStatus(dispatch)}</span>
