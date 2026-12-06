@@ -7,7 +7,17 @@
 .tpl-state { display: inline-flex; align-items: center; gap: var(--space-2xs); white-space: nowrap; }
 .tpl-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
 .tpl-pick { cursor: pointer; }
-.tpl-ol { list-style: decimal; padding-left: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-2xs); }
+/* Owner 2026-12-06: a numbered list (the brain's plan `steps`) is drawn as a small step table: number cell + step. */
+.tpl-table-wrap { overflow-x: auto; max-width: 100%; margin: var(--space-2xs) 0; }
+.tpl-table { border-collapse: separate; border-spacing: 0; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-input); font-size: var(--text-sm); line-height: 20px; }
+.tpl-table th, .tpl-table td { padding: var(--space-2xs) var(--space-sm); text-align: left; vertical-align: top; }
+.tpl-table th { color: var(--color-ink-2); font-weight: 600; border-bottom: var(--rule-hair) solid var(--color-rule); }
+.tpl-table tbody tr + tr td { border-top: var(--rule-hair) solid var(--color-rule); }
+.tpl-table td + td, .tpl-table th + th { border-left: var(--rule-hair) solid var(--color-rule); }
+.tpl-ol { list-style: none; padding: 0; margin: 0; counter-reset: tpl-step calc(var(--tpl-start, 1) - 1); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-input); overflow: hidden; max-width: 36rem; }
+.tpl-ol > li { counter-increment: tpl-step; display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); column-gap: var(--space-sm); align-items: center; padding: var(--space-2xs) var(--space-sm) var(--space-2xs) 0; }
+.tpl-ol > li + li { border-top: var(--rule-hair) solid var(--color-rule); }
+.tpl-ol > li::before { content: counter(tpl-step); align-self: stretch; display: grid; place-items: center; margin-block: calc(-1 * var(--space-2xs)); color: var(--color-muted); font-variant-numeric: tabular-nums; border-right: var(--rule-hair) solid var(--color-rule); }
 .tpl-list { list-style: disc; padding-left: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-2xs); }
 .tpl-form { display: flex; flex-direction: column; gap: var(--space-sm); }
 .tpl-nowrap { flex-wrap: nowrap; justify-content: flex-end; }
@@ -102,6 +112,8 @@
 .tpl-line__x { color: var(--color-error); }
 @keyframes tpl-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .tpl-line.is-work .tpl-line__mark::before { animation: none; } }
+/* M12 J10: "on <page> · <control>": what the run looks at, one muted line under the steps, aligned with their text */
+.tpl-seen { margin: 0; padding-left: var(--space-md); color: var(--color-muted); overflow-wrap: anywhere; }
 /* small text buttons of a run ([pause] [stop], "+N more"); 24px tall targets, words line up with the step text */
 .tpl-run__acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); padding-left: var(--space-sm); }
 .tpl-run > .tpl-tiny { margin-left: var(--space-sm); }
@@ -131,3 +143,21 @@
 /* I7: words in chat buttons and asked-value labels show as written ("I pressed Send", "Message to send"); Hallmark
  * lower-cases every button and label, which turned "I" into "i" */
 .hm .tpl-btn, .hm .tpl-tiny, .hm .tpl-ask label { text-transform: none; }
+/* Owner 6 Dec 2026: the plan as a live checklist on the run card, and a working line with changing words. */
+.tpl-plan { list-style: none; margin: 0; padding: var(--space-xs) var(--space-sm); display: flex; flex-direction: column; gap: var(--space-2xs); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); min-width: min(100%, 20rem); }
+.tpl-plan__item { display: flex; align-items: center; gap: var(--space-xs); min-height: 24px; color: var(--color-ink-2); }
+.tpl-plan__box { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--color-rule-2); border-radius: 4px; display: grid; place-items: center; box-sizing: border-box; }
+.tpl-plan__item.is-done { color: var(--color-muted); }
+.tpl-plan__item.is-done .tpl-plan__text { text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--color-muted) 60%, transparent); }
+.tpl-plan__item.is-done .tpl-plan__box { background: var(--color-live); border-color: var(--color-live); }
+.tpl-plan__item.is-done .tpl-plan__box::after { content: ""; width: 4px; height: 7px; margin-top: -2px; border: solid var(--color-paper); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.tpl-plan__item.is-now { color: var(--color-ink); font-weight: 500; }
+.tpl-plan__item.is-now .tpl-plan__box { border-radius: 50%; border-color: var(--color-ink-2); border-right-color: transparent; animation: tpl-spin 800ms linear infinite; }
+.tpl-plan__item.is-you { color: var(--color-ink); font-weight: 500; }
+.tpl-plan__item.is-you .tpl-plan__box { border-color: var(--color-accent); }
+.tpl-plan__you { margin-left: auto; padding: 0 var(--space-xs); border-radius: var(--radius-pill); font-size: var(--text-xs); color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 14%, transparent); white-space: nowrap; }
+.tpl-working { display: flex; align-items: center; gap: var(--space-xs); margin: 0; padding-left: var(--space-sm); color: var(--color-ink-2); }
+.tpl-working__spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--color-accent); border-right-color: transparent; animation: tpl-spin 800ms linear infinite; }
+.tpl-working__word { animation: msg-show 300ms ease-out; background: linear-gradient(90deg, var(--color-ink-2) 40%, var(--color-ink) 50%, var(--color-ink-2) 60%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: tpl-shine 2.2s linear infinite; }
+@keyframes tpl-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .tpl-plan__item.is-now .tpl-plan__box, .tpl-working__spin, .tpl-working__word { animation: none; } }

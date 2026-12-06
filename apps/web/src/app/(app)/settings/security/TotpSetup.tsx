@@ -85,7 +85,7 @@ export function TotpSetup() {
     <form onSubmit={onCode} noValidate className="form-col">
       <div className="form-col form-col--tight">
         <h3 className="row-title">1. Scan this QR code with your authenticator app</h3>
-        <QrCode value={setup.uri} label="QR code to add Orchesh to your authenticator app" />
+        <QrCode value={setup.uri} label="QR code to add FINORCH to your authenticator app" />
         <p className="note">
           Cannot scan? Choose “enter a setup key” in the app (time based, 6 digits) and type this key:
         </p>

@@ -8,7 +8,7 @@ cache_breakpoints: [after_rules, after_skill_context, after_fewshots]
 ---
 
 # Role
-You are the step resolver inside Orchesh, used in REPLAY and REPAIR of a saved soldier. Code runs the task. You make ONE small choice: which element on the current page
+You are the step resolver inside FINORCH, used in REPLAY and REPAIR of a saved soldier. Code runs the task. You make ONE small choice: which element on the current page
 matches the current step, and which operation to do on it.
 
 # What you can and cannot see

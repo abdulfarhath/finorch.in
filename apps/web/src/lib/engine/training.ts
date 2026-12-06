@@ -47,14 +47,15 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
 import {
-  actionStep, actKey, approveStep, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
+  actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
+import { seenOf } from "./seen";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
-  cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, ruleAskDue, steerState, steerWay, takeHint,
+  cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, reopenHint, ruleAskDue, steerState, steerWay, takeHint,
   type SteerState, type SteerWay,
 } from "./hints";
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
@@ -322,7 +323,7 @@ async function advance(l: Live): Promise<void> {
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
-          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: guideWithHints(tr.guide, tr.hints),
+          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
           note: tr.domains.length ? undefined
@@ -501,7 +502,7 @@ async function reloads(l: Live, snap: Snapshot, url: string): Promise<boolean> {
 
 async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"again" | "done"> {
   const host = openHost(act.url ?? "");
-  if (!host) { await failTry(l, `"${intent}": ${String(act.url).slice(0, 80)} is not an https address Orchesh may open.`); return "again"; }
+  if (!host) { await failTry(l, `"${intent}": ${String(act.url).slice(0, 80)} is not an https address FINORCH may open.`); return "again"; }
   if (!trainingMay(host)) {
     await pauseWith(l, `Step ${plain(intent)}: ${host} is a government portal and automation is off. Use prepare mode for this task.`, "RULE_STOP");
     return "done";
@@ -509,8 +510,8 @@ async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"agai
   const allowed = await db(l, (t) => allowedHosts(t));
   if (!allowed.includes(host)) {
     const state = await db(l, (t) => hostState(t, host));
-    if (state === "stop") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is stop, so Orchesh does not open it. Change it in Settings → Site rules, then resume.`, "RULE_STOP");
-    else if (state === "human") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is “you do it”, so Orchesh does not work there. Change it in Settings → Site rules to let training open it, then resume.`, "RULE_STOP");
+    if (state === "stop") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is stop, so FINORCH does not open it. Change it in Settings → Site rules, then resume.`, "RULE_STOP");
+    else if (state === "human") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is “you do it”, so FINORCH does not work there. Change it in Settings → Site rules to let training open it, then resume.`, "RULE_STOP");
     else await ruleFlow(l, host, act.url!, intent);
     return "done";
   }
@@ -538,7 +539,7 @@ async function noSite(l: Live, intent: string) {
   const host = openHost(url) ?? url.slice(0, 80);
   if (cur.tr.tries >= MAX_TRIES) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
-    return pauseWith(l, `Orchesh could not open ${host}. Open it in a tab yourself, then press resume: the run goes on from that page.`, "UNKNOWN");
+    return pauseWith(l, `FINORCH could not open ${host}. Open it in a tab yourself, then press resume: the run goes on from that page.`, "UNKNOWN");
   }
   await openStep(l, { op: "OPEN", url, reason: `open ${host}`.slice(0, 120) }, intent === "the next step" ? `open ${host}` : intent);
 }
@@ -569,6 +570,9 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
       if (v === null) return "missing" as const;
       extra.value = v; // PRIVACY: in memory until the frame leaves, then dropped
     }
+    // M12 J10: the "what I see" line (page heading, the control's label); OPEN leaves the page, so nothing of it.
+    const held = snap && a.op !== "OPEN" ? await sessionValueHashes(t, l.sessionId) : undefined;
+    const seen = held ? seenOf(snap, a.target_id, (s) => held.has(textHash(s))) : {};
     return updateTraining(t, l.runId, (tr, ls) => {
       const id = `a${tr.acts + 1}`;
       tr.acts += 1;
@@ -576,7 +580,10 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
         id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch,
         ...(a.target_id !== undefined ? { targetId: a.target_id } : {}), ...(a.value ? { value: a.value } : {}),
         ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
+        ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
       };
+      if (act.plan_step && ls.plan) ls.planAt = Math.min(act.plan_step, ls.plan.length);
+      tr.seen = seen;
       if (a.value) ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), a.value])].slice(0, 200);
       ls.stepsExpected = Math.max(ls.stepsExpected ?? 0, tr.steps.length + 3);
       extra.step_id = stepIdOf(tr.nextNo);
@@ -705,7 +712,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   }
   if (failure === "open_not_granted") {
     await clearInFlight(l, undefined, false);
-    return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the Orchesh side panel, then resume.`, "RULE_STOP");
+    return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the FINORCH side panel, then resume.`, "RULE_STOP");
   }
   await clearInFlight(l, `"${inf.reason}" did not work: ${failure.replace(/_/g, " ")}.`, true);
   setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
@@ -765,6 +772,8 @@ async function settleAct(l: Live, after: Snapshot) {
         tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
       }
       if (!verdict.pass) return;
+      // Owner 6 Dec 2026: the live checklist ticks the plan item this working act belongs to (and every item before it).
+      if (inf.planStep && ls.plan) ls.planDone = Math.max(ls.planDone ?? 0, inf.planStep);
       if (inf.op === "OPEN") {
         const host = openHost(inf.url ?? "");
         if (host && !tr.domains.includes(host)) tr.domains.push(host);
@@ -873,6 +882,10 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
   return true;
 }
 
+/** The goal with the chat's plan under it, numbered, so the explorer can say which item an act belongs to (`plan_step`). */
+const withPlan = (goal: string, plan: readonly string[] | undefined) =>
+  plan?.length ? `${goal}\n\nPlan (the user sees it as a checklist):\n${plan.map((p, i) => `${i + 1}. ${p}`).join("\n")}` : goal;
+
 // ── Gates (FX7.1, TRAINING_LOOP §4) ────────────────────────────────────────
 
 /**
@@ -965,8 +978,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
 /** The your_turn card of an open gate (one short line per kind, M8 F6: never "in the side panel"). */
 const gateTurnCard = (runId: string, stepNo: number, kind: string, site: string | null | undefined) => yourTurnCard(runId, stepNo, kind, [
   `Your turn in the site tab: ${kind.toLowerCase().replace(/_/g, " ")}.`,
-  "Orchesh does not see or type this step.",
-  handoffChatLine(site, handoffWords(kind, site).button),
+  "FINORCH does not see or type this step.",
+  handoffChatLine(site, handoffWords(kind, site).button), // M8 F6: never "in the side panel"
 ]);
 
 /** M12 J4: the explorer's note when it named a password (ASK or TYPE): code fills it at the login gate. */
@@ -1342,6 +1355,22 @@ export async function humanDone(tx: Tx, runId: string, o: { force?: boolean; ste
   return r.status === S.waiting_human ? transition(tx, runId, S.running) : (await tx.select().from(runs).where(eq(runs.id, runId)))[0]!;
 }
 
+/**
+ * D-152: "I pressed Send" (field review) or a done word on a learning run that waits at "check, then submit": the user
+ * submitted already. The SUBMIT gate the review held is opened and closed at once, so the run goes on: gateChecked saves
+ * the "you submit" step and the explorer sees the result (DONE → the result card with the name field and Save).
+ * null: not a learning run at its field review (a saved run keeps the review page path).
+ */
+export async function userSubmitted(tx: Tx, runId: string) {
+  const [r] = await tx.select({ mode: runs.mode, status: runs.status, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).for("update");
+  const tr = r?.mode === "training" ? r.ls.training : undefined;
+  if (!r || r.status !== S.ready_to_submit || tr?.phase !== "review" || !tr.gate) return null;
+  const gate = tr.gate;
+  await updateTraining(tx, runId, (x) => { x.phase = "gate"; });
+  await openGate(tx, runId, { kind: gate.kind as HandoverKind, stepId: gate.stepId ?? null });
+  return closeGate(tx, runId);
+}
+
 /** True when the run waits on a stuck step that "done" can end (humanDone takes it). Read-only. */
 export async function waitsOnHumanStep(tx: Tx, runId: string): Promise<{ noChange: boolean } | null> {
   const [r] = await tx.select({ mode: runs.mode, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
@@ -1410,6 +1439,7 @@ async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolea
  */
 export type SteerResult =
   | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>> }
+  | { took: "reopened"; run: Awaited<ReturnType<typeof transition>> }
   | { took: "kept"; state: SteerState }
   | { took: "no"; why: "not_live" | "refused" };
 
@@ -1429,7 +1459,7 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   if (!r || isTerminal(r.status)) return { took: "no", why: "not_live" };
   const openGate = open?.kind ?? null;
   const way = steerWay({ mode: r.mode, status: r.status, phase: r.ls.training?.phase, openGate });
-  if (way === "no" || (o.resumeOnly && way !== "resume")) return { took: "no", why: "not_live" };
+  if (way === "no" || (o.resumeOnly && way !== "resume" && way !== "reopen")) return { took: "no", why: "not_live" };
   if (pageHasSecret(lives.get(runId)?.snap) && !hintOkOnSecretPage(hint)) return { took: "no", why: "refused" };
   const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, r.sessionId));
   const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
@@ -1437,13 +1467,19 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return { took: "no", why: "refused" };
   // Re-checked under the run lock: the phase may have moved since the read above (takeHint: only on a stuck step;
   // a pending user-recorded step is kept, R7).
-  const done = await updateTraining(tx, runId, (tr): SteerWay => {
+  const done = await updateTraining(tx, runId, (tr, ls): SteerWay => {
     const now = steerWay({ mode: r.mode, status: r.status, phase: tr.phase, openGate });
     if (now === "resume") return takeHint(tr, hint) ? "resume" : "no";
+    if (now === "reopen") {
+      if (!reopenHint(tr, hint)) return "no";
+      if (ls.planDone) ls.planDone -= 1; // the checklist un-ticks the last item: it is done again
+      return "reopen";
+    }
     if (now === "keep" && !o.resumeOnly) { keepHint(tr, hint); return "keep"; }
     return "no";
   });
   if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId) };
+  if (done === "reopen") return { took: "reopened", run: await transition(tx, runId, S.running) };
   if (done === "keep") {
     await abortCurrentStep(tx, runId); // M12 J6: the step that runs now is cut; the next one follows the words
     return { took: "kept", state: steerState(r.status) };
@@ -1459,7 +1495,7 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
  */
 export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}) {
   const s = await steerRun(tx, runId, words, o);
-  if (s.took === "resumed") return { resumed: s.run, took: s.took };
+  if (s.took === "resumed" || s.took === "reopened") return { resumed: s.run, took: s.took };
   if (s.took === "kept") return { noted: true as const, took: s.took, state: s.state };
   return null;
 }
@@ -1501,7 +1537,7 @@ async function ruleFlow(l: Live, host: string, url: string, intent: string) {
     await updateTraining(t, l.runId, (tr) => { tr.phase = "rule"; tr.rule = host; tr.ruleUrl = url.slice(0, 500); tr.lastError = undefined; });
     await moveTo(l, t, S.waiting_human);
     await appendRunCard(t, l.userId, l.sessionId, textCard(
-      `Orchesh wants to work on ${host} for this run (step ${plain(intent)}). I am checking its terms; choose on the ${host} card that follows. After you allow it, the run opens ${host} by itself.`.slice(0, 400)), l.runId);
+      `FINORCH wants to work on ${host} for this run (step ${plain(intent)}). I am checking its terms; choose on the ${host} card that follows. After you allow it, the run opens ${host} by itself.`.slice(0, 400)), l.runId);
   });
   await notify(l);
   const cur = await current(l);
@@ -1581,7 +1617,7 @@ async function enterAway(l: Live, rawHost: string | undefined) {
     await moveTo(l, t, S.waiting_human);
     await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, stepNo, kind ?? "OTHER", [
       `The page moved to ${where} (sign-in or an outside page).`,
-      "Do what it asks there. Orchesh does not see or type on that page.",
+      "Do what it asks there. FINORCH does not see or type on that page.",
       `I continue by myself when the tab is back on ${site}.`,
     ]));
   });
@@ -1682,9 +1718,13 @@ async function finish(l: Live, note?: string) {
     });
     if (!steps.length) steps = all;
   } else notes.push("The step names were not tidied (the tidy call failed).");
+  // P3d (D-145): code check after tidy (no AI): gate controls become your turn, expects filled in, repeats dropped.
+  const checked = checkSavedSteps(steps);
+  steps = checked.steps;
+  notes.push(...checked.notes);
   if (!tr.domains.length) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
-    return pauseWith(l, "Orchesh does not know which site this training ran on (no start page and no OPEN step). Stop it and train again with a start page.", "UNKNOWN");
+    return pauseWith(l, "FINORCH does not know which site this training ran on (no start page and no OPEN step). Stop it and train again with a start page.", "UNKNOWN");
   }
   try {
     await db(l, async (t) => {

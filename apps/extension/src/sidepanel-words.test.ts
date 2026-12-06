@@ -9,7 +9,9 @@ import { test } from "node:test";
 import ts from "typescript";
 
 const BANNED = ["commander", "officer", "officers", "soldier", "soldiers", "skill", "skills", "session", "sessions",
-  "gate", "gates", "sign", "signed", "draft", "drafts", "version", "versions", "mission", "missions"];
+  "gate", "gates", "sign", "signed", "draft", "drafts", "version", "versions", "mission", "missions",
+  // the old product name (F-23: the product is FINORCH); checked in lower case, so every letter case fails
+  "orchesh"];
 
 /**
  * Plain meanings of "sign" kept by R4 (the user's own portal steps), as in terms.test.ts. "signed in" (F7): the

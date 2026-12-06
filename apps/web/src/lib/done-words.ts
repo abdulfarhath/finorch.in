@@ -14,6 +14,9 @@ const DONE_PHRASES: ReadonlySet<string> = new Set([
   // Review 6 Dec: not "ok", "okay", "finished", "i am done", "i'm done": those are also "I read it" or "I give up".
   "finished it", "yes done", "all done", "its done", "it's done",
   "ok i did it", "done thanks", "done now", "i have done it", "i've done it", "ive done it",
+  // D-152: the final step of a site ("check, then you press Send / Submit").
+  "sent", "sent it", "i sent it", "pressed send", "i pressed send", "clicked send", "i clicked send", "i have sent it",
+  "submitted", "i submitted", "i submitted it", "i have submitted",
 ]);
 
 /** Lower case, curly quotes made straight, every other mark (.,!?… emoji) removed, spaces collapsed. */

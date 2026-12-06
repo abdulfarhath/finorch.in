@@ -343,21 +343,33 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
   };
 }
 
+/**
+ * P0 (D-143): page text sits inside a `<page>` block of the prompt and JSON.stringify does not escape `<` / `>`, so
+ * a label holding `</page>` could close the block early. Every page string that enters an AI table goes through
+ * this: `<` -> `‹`, `>` -> `›`. The snapshotter strips both already (clip); this also covers a snapshot that came
+ * from the extension (a trust boundary) or a label rewritten after the snapshot.
+ */
+export const escapeTags = (t: string) => t.replace(/</g, "\u2039").replace(/>/g, "\u203a");
+const q = (t: string) => JSON.stringify(escapeTags(t));
+
 /** The `{{snapshot}}` table for prompts (docs/03 §1). Never includes text_hashes. */
 export function toTable(s: Snapshot): string {
-  const lines = [`page_sig: ${s.page_sig}  url_path: ${s.url_path}`];
+  const lines = [tableHead(s)];
   for (const el of s.els) {
     let line = `[${el.id}] ${el.role}`;
-    if (el.label !== undefined) line += ` ${JSON.stringify(el.label)}`;
+    if (el.label !== undefined) line += ` ${q(el.label)}`;
     else if (el.shape) line += ` <${el.role === "text" ? "para" : "text"} len=${el.shape.len} digits=${el.shape.digits ? "yes" : "no"}>`;
     if (el.secret) line += " secret";
     if (el.opts !== undefined) line += ` opts:${el.opts}`;
-    if (el.selected !== undefined) line += ` selected=${JSON.stringify(el.selected)}`;
+    if (el.selected !== undefined) line += ` selected=${q(el.selected)}`;
     if (el.state) line += ` state=${el.state}`;
     lines.push(line);
   }
   return lines.join("\n");
 }
+
+/** First line of both tables. url_path comes from the page too: escaped like a label. */
+const tableHead = (s: Snapshot) => `page_sig: ${escapeTags(s.page_sig)}  url_path: ${escapeTags(s.url_path)}`;
 
 /** Hard budget of the explorer's page table (~1.8–2k tokens at ~3.5–4 chars per token). */
 export const EXPLORER_TABLE_CHARS = 7_000;
@@ -458,7 +470,7 @@ export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delt
   flush();
   // (5) tiers: a field is cut last (a long list of row buttons before WhatsApp's message box must not push it out, L3).
   const tierOf = (role: Role) => role === "text" || role === "link" ? role : FIELD_ROLES.has(role) ? "field" : "other";
-  const head = `page_sig: ${s.page_sig}  url_path: ${s.url_path}`;
+  const head = tableHead(s);
   let size = rows.reduce((n, r) => n + r.line.length + 1, head.length + 400);
   const drop = new Set<number>();
   let cut = 0;

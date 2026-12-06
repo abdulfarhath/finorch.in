@@ -1,7 +1,7 @@
 "use client";
 /** @jsxRuntime automatic */
 
-import { Fragment, useId, useState, type FormEvent } from "react";
+import { Fragment, useId, useState, type CSSProperties, type FormEvent } from "react";
 import type { TemplateAction } from "../actions";
 import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
@@ -23,7 +23,7 @@ function Line({ parts }: { parts: Inline[] }) {
 }
 
 // ---- 3.17 text ----
-// Basic markdown (paragraphs, headings, bullets, numbered lists, bold, code; links as plain text): ../markdown.ts.
+// Basic markdown (paragraphs, headings, bullets, numbered lists, small tables, bold, code; links as plain text): ../markdown.ts.
 export function Text({ data, onAction }: RendererProps<TextData>) {
   const other = data.otherChat;
   // M12 J3: "No, do this instead" (reject_click) opens a small text box; its words go with the action (steer).
@@ -48,9 +48,18 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
             return <ul key={i} className="tpl-list">{b.items.map((it, j) => <li key={j}><Line parts={it} /></li>)}</ul>;
           case "ol":
             return (
-              <ol key={i} className="tpl-ol" start={b.start === 1 ? undefined : b.start}>
-                {b.items.map((it, j) => <li key={j}><Line parts={it} /></li>)}
+              <ol key={i} className="tpl-ol" start={b.start === 1 ? undefined : b.start} style={b.start === 1 ? undefined : ({ "--tpl-start": b.start } as CSSProperties)}>
+                {b.items.map((it, j) => <li key={j}><span><Line parts={it} /></span></li>)}
               </ol>
+            );
+          case "table":
+            return (
+              <div key={i} className="tpl-table-wrap">
+                <table className="tpl-table">
+                  <thead><tr>{b.head.map((c, j) => <th key={j} scope="col"><Line parts={c} /></th>)}</tr></thead>
+                  <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}><Line parts={c} /></td>)}</tr>)}</tbody>
+                </table>
+              </div>
             );
           default:
             return (

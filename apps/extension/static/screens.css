@@ -85,3 +85,15 @@
 .aside .kv{grid-template-columns:auto minmax(0,1fr)}
 .aside .kv dd{justify-content:flex-end;text-align:right}
 .aside .kv dt{white-space:nowrap}
+
+/* FINORCH wordmark (F-23): the on-dark file on dark themes, the on-light file on light themes */
+.brand-logo{display:inline-flex;line-height:0}.brand-logo img{display:block}
+.brand-logo .on-light{display:none}
+[data-theme="light"] .brand-logo .on-dark{display:none}[data-theme="light"] .brand-logo .on-light{display:block}
+@media (prefers-color-scheme: light){[data-theme="system"] .brand-logo .on-dark{display:none}[data-theme="system"] .brand-logo .on-light{display:block}}
+.brand-mark{display:block}
+
+/* F-24: tagline under the wordmark, right-aligned to it; slanted like the letters, small and muted. */
+.brand-lockup{display:inline-flex;flex-direction:column;align-items:flex-end;gap:calc(var(--lockup-h,22px)*.14);line-height:1}
+.brand-tagline{font-family:var(--font-body);font-size:calc(var(--lockup-h,22px)*.36);font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--color-muted);transform:skewX(-12deg);white-space:nowrap}
+.xp-head .brand-lockup{width:160px;--lockup-h:22px}

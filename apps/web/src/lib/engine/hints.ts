@@ -64,9 +64,12 @@ const STEER_PHASES = new Set(["explore", "ask", "stuck", "gate", "rule", "away",
  * paused): the words are kept for the rest of the run and the next explorer call uses them. An R4 gate is never ended
  * by words. "no": the run ended, is finishing, or is a replay / prepare run (no explorer to tell).
  */
-export type SteerWay = "resume" | "keep" | "no";
+export type SteerWay = "resume" | "reopen" | "keep" | "no";
 export function steerWay(r: { mode: string; status: string; phase: string | undefined; openGate: string | null }): SteerWay {
   if (r.mode !== "training" || !LIVE_STATUSES.has(r.status) || !STEER_PHASES.has(r.phase ?? "")) return "no";
+  // Owner 6 Dec 2026 ("type it again" did nothing): the field check before the final submit is not a gate yet (no
+  // gate row; the user has submitted nothing), so the user's words send the run back to work with them.
+  if (r.phase === "review" && r.status === "ready_to_submit" && !isUserGate(r.openGate)) return "reopen";
   return r.status !== "paused" && hintMayResume(r) ? "resume" : "keep";
 }
 
@@ -155,12 +158,40 @@ const SEPARATOR = new Set(["is", "was", ":", "=", "-"]);
 const mixedToken = (t: string) => t.length >= 6 && /\p{L}/u.test(t) && /\p{N}/u.test(t) && /[^\p{L}\p{N}.,:;'"()/-]/u.test(t);
 
 /**
+ * G4 (D-146): secret shapes found in the whole text (case as typed). Own code; the idea (catch pasted codes, keys
+ * and tokens before they are kept) is from Skyvern's raw-secret safety, no code taken.
+ */
+const SECRET_SHAPES: readonly RegExp[] = [
+  // OTP / verification code: 4-8 digits after "otp", "one time password", "<kind> code", or "code is / : / =".
+  /(?<![\p{L}\p{N}])(?:otp|one[- ]time (?:password|code|pin)|(?:verification|security|login|auth(?:entication)?|sms|access|confirmation|secret) code)\s*(?:is|was|[:=-])?\s*\d{4,8}(?!\p{N})/iu,
+  /(?<![\p{L}\p{N}])code\s*(?:is|was|[:=])\s*\d{4,8}(?!\p{N})/iu,
+  // API keys with a known prefix (Anthropic, OpenAI, GitHub, Slack, AWS, Google).
+  /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})/,
+  // "Bearer <token>": the token holds a digit, so "bearer authentication" is not one.
+  /(?<![\p{L}])bearer\s+(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{8,}=*/iu,
+];
+
+/**
+ * A long token (32+ characters of base64 / hex / base64url) that holds a letter and a digit and looks random:
+ * all hex, or upper and lower case mixed. A lower-case word run such as "step-1-click-the-login-button-then" is not.
+ * "/" is left out, so a URL path is never one long token. A UUID (row id, as scan.ts MACHINE_IDS) is not one either.
+ */
+const LONG_TOKEN = /(?<![A-Za-z0-9+_=-])[A-Za-z0-9+_-]{32,}={0,2}(?![A-Za-z0-9+_=-])/g;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const randomToken = (t: string) =>
+  !UUID.test(t) && /\d/.test(t) && /[A-Za-z]/.test(t) && (/^[0-9a-f]+$/i.test(t.replace(/[-_]/g, "")) || (/[a-z]/.test(t) && /[A-Z]/.test(t)));
+
+/**
  * R1 (6 Dec 2026): true when the hint holds a secret-looking token. scanPii has no password pattern, so
  * "password is Tiger@123" passed before. Refused: a secret word (password, pwd, pin, otp, ...) followed by a token
  * with a digit or a symbol, or followed by "is" / ":" / "=" and any word that does not describe the field; and any
  * token that mixes letters, digits and a symbol.
+ * G4 (D-146): also an OTP / verification code ("otp is 123456", "code: 4821"), an API key or token ("sk-ant-…",
+ * "sk-…", "ghp_…", "Bearer …") and a long random-looking base64 / hex token (32+ characters).
  */
 export function hintHasSecret(hint: string): boolean {
+  if (SECRET_SHAPES.some((re) => re.test(hint))) return true;
+  for (const m of hint.matchAll(LONG_TOKEN)) if (randomToken(m[0].replace(/=+$/, ""))) return true;
   const raw = hint.toLowerCase().split(/\s+/).filter(Boolean);
   // "pwd=abc" / "password:abc" -> "pwd", "=", "abc"
   const toks = raw.flatMap((t) => {
@@ -206,6 +237,26 @@ export function takeHint(tr: TrainingLoopState, hint: string): boolean {
   tr.recent = [];
   tr.repeatWarnedAt = undefined;
   tr.lastError = `"${intent.slice(0, 80)}": you could not do this. The user gave a hint for it (the last line of "The user's guidance" in the guide). Try this step again with the hint.`;
+  return true;
+}
+
+/**
+ * Owner 6 Dec 2026: the user's words at the field check before the final submit ("type it again", "you did not type
+ * anything", "search first"). The check is left, the run explores again with the words as the last guidance line;
+ * the loop guard forgets the acts so the same TYPE may run again. The SUBMIT gate opens again at the end.
+ */
+export function reopenHint(tr: TrainingLoopState, hint: string): boolean {
+  if (tr.phase !== "review") return false;
+  tr.hints = addHint(tr.hints, hint);
+  tr.ruleAsk = hint;
+  tr.ruleAskFrom = tr.acts;
+  tr.phase = "explore";
+  tr.gate = undefined;
+  tr.tries = 0;
+  tr.idle = undefined;
+  tr.recent = [];
+  tr.repeatWarnedAt = undefined;
+  tr.lastError = "The user stopped you before the final step and said what to fix (the last line of \"The user's guidance\"). Look at the page again: what you typed may not be in the box. Do it again with the guidance, then stop before the final send.";
   return true;
 }
 

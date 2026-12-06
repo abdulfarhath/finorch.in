@@ -6,6 +6,7 @@ export * from "./client-fields.ts";
 export * from "./gen/enums.zod.ts";
 export * from "./schemas.ts";
 export * from "./validators.ts";
+export * from "./verhoeff.ts";
 export * from "./skill-files.ts";
 export * from "./value-names.ts";
 export * from "./ext-protocol.ts";

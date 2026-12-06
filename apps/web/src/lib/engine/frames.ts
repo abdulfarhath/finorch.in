@@ -65,6 +65,8 @@ export const zExecFailure = z.enum([
   "away",
   // D-click2: a click whose page fingerprint did not change after every way (pointer, element, Enter key) was tried.
   "no_effect",
+  // Owner 6 Dec 2026: the typed text is not in the box when the content script reads it back.
+  "not_typed",
   // M12 J6: the user steered or said stop (abort_step): the act stopped; no snapshot follows.
   "aborted",
 ]);

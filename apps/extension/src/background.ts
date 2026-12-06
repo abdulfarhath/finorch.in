@@ -495,15 +495,30 @@ async function checkUrl(raw: string): Promise<UrlCheck> {
   return { ok: true, url: u.href };
 }
 
-/** Navigate the run tab when it is still on an allowed site (its URL is visible), else open a new tab. */
+/**
+ * Navigate the run tab when it is still on an allowed site (its URL is visible). Else (owner 6 Dec 2026, "it never
+ * typed"): a tab the user already has on the SAME site is used, not a second one. A site such as WhatsApp Web keeps
+ * one tab live and shows "Use here" in the other, so a new tab could act on a page the user does not look at. Opening
+ * the site's home ("/") on a tab already on that site only brings it to the front (no reload, no lost state).
+ */
 async function openUrl(url: string, runTab: number | undefined): Promise<number | undefined> {
   const hosts = await loadAllowlist();
   const cur = runTab === undefined ? null : await chrome.tabs.get(runTab).catch(() => null);
+  const to = new URL(url);
   try {
-    const tab = cur?.id !== undefined && isAllowedUrl(cur.url, hosts)
-      ? await chrome.tabs.update(cur.id, { url })
-      : await chrome.tabs.create({ url, active: true });
-    return tab?.id;
+    if (cur?.id !== undefined && isAllowedUrl(cur.url, hosts)) return (await chrome.tabs.update(cur.id, { url }))?.id;
+    const same = (await chrome.tabs.query({ url: `${to.origin}/*` }))
+      .filter((t) => t.id !== undefined && !t.discarded)
+      .sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
+    if (same?.id !== undefined) {
+      const home = to.pathname === "/" && !to.search && !to.hash;
+      const tab = await chrome.tabs.update(same.id, home ? { active: true } : { url, active: true });
+      if (same.windowId !== undefined) await chrome.windows.update(same.windowId, { focused: true }).catch(() => undefined);
+      // No reload means no "complete" event: put the content script in now (content.ts guards a second injection).
+      if (home && tab?.id !== undefined) await inject(tab.id);
+      return tab?.id;
+    }
+    return (await chrome.tabs.create({ url, active: true }))?.id;
   } catch {
     return undefined;
   }

@@ -86,7 +86,7 @@ function allowRow(host: string): HTMLLIElement {
   button.type = "button";
   button.className = "btn btn--primary btn--sm";
   button.textContent = "allow";
-  button.setAttribute("aria-label", `Allow Orchesh on ${host}`);
+  button.setAttribute("aria-label", `Allow FINORCH on ${host}`);
   // permissions.request needs the click's user gesture: call it before any await.
   button.addEventListener("click", () => {
     void chrome.permissions.request({ origins }).then((ok) => {
@@ -123,8 +123,8 @@ function screenOf(s: Session, g: GateView | undefined, v: RunView | undefined): 
 
 // A hand-over at a guarded control (A-67): the page shows no gate, but the next act is the human's.
 const GUARD_LINE: Record<NonNullable<GateView["guard"]>, string> = {
-  declaration: "Tick the declaration on the page yourself, then press the page's save or continue button. Orchesh never ticks a declaration.",
-  nav: "Open the next page yourself (its link or tab). Orchesh never opens it for you.",
+  declaration: "Tick the declaration on the page yourself, then press the page's save or continue button. FINORCH never ticks a declaration.",
+  nav: "Open the next page yourself (its link or tab). FINORCH never opens it for you.",
 };
 
 /** The run tab's host, for the site's name in the words ("Sign in to WhatsApp"). Undefined: "the site". */
@@ -136,7 +136,7 @@ async function runHost(v: RunView | undefined): Promise<string | undefined> {
 
 /** The step line and the one button of a screen. `button` undefined: no button (the AI is working). */
 function wordsOf(screen: Screen, s: Session, g: GateView | undefined, v: RunView | undefined, host: string | undefined): { line: string; button?: string } {
-  if (screen === "none") return { line: s.device ? "No run. Give an order in the Orchesh app." : "Open the Orchesh app in this browser to connect." };
+  if (screen === "none") return { line: s.device ? "No run. Give an order in the FINORCH app." : "Open the FINORCH app in this browser to connect." };
   if (screen === "turn" && g) {
     const w = handoffWords(g.kind, host);
     return { line: g.guard ? GUARD_LINE[g.guard] : w.line, button: g.guard ? "done" : w.button };
@@ -190,21 +190,21 @@ function control(msg: PanelMessage, pending: string, done: string): void {
   void ask(msg).then((reply) => {
     setBusy(false);
     if (reply.ok) return say("ok", done, live);
-    if (reply.error === "not_seen") return say("needs", "Orchesh has not seen your step yet. Do the step on the page, then press the button.", live);
-    say("error", "Could not reach Orchesh. Try again.", live);
+    if (reply.error === "not_seen") return say("needs", "FINORCH has not seen your step yet. Do the step on the page, then press the button.", live);
+    say("error", "Could not reach FINORCH. Try again.", live);
   });
 }
 
 primary.addEventListener("click", () => {
   void Promise.all([getSession(), getGate(), getRunView()]).then(([s, g, v]) => {
     const screen = screenOf(s, g, v);
-    if (screen === "turn") control({ t: "continue" }, "Continuing…", "Sent. Orchesh goes on from the next page.");
+    if (screen === "turn") control({ t: "continue" }, "Continuing…", "Sent. FINORCH goes on from the next page.");
     else if (screen === "stuck") control({ t: "stuck_done" }, "Saving your step…", "Your step is saved. The AI goes on from this page.");
     else control({ t: "resume" }, "Handing back…", "The AI goes on from the page as it is now.");
   });
 });
 stopButton.addEventListener("click", () => {
-  if (!confirm("Stop this run? Orchesh will not do any more steps in it.")) return stopButton.focus();
+  if (!confirm("Stop this run? FINORCH will not do any more steps in it.")) return stopButton.focus();
   control({ t: "stop" }, "Stopping…", "Run stopped.");
 });
 

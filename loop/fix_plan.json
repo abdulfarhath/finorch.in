@@ -1,0 +1,119 @@
+{
+  "spec": "specs/SPEC-3-finorch-m11.md",
+  "owner_must_choose": [
+    "P5(b): add the 'downloads' permission so receipts the portal downloads are kept as evidence?",
+    "P5(c): rrweb DOM replay of runs (records page text; only with full masking) - spike or skip?",
+    "Put the tagline 'THE WEB, AUTOMATED...' into the logo files now?",
+    "v2 menu (schedules, clients, team) - when?"
+  ],
+  "milestones": [
+    {
+      "id": "M11",
+      "name": "Finish P1/P2 gaps",
+      "reviewed": false,
+      "items": [
+        {
+          "id": "11.1",
+          "item": "Synthetic Aadhaar numbers get valid Verhoeff check digits",
+          "done_means": "Every synthetic Aadhaar in canary.ts and the simulator client data passes zAadhaar; the canary comment is true",
+          "test": "packages/shared/src/validators.test.ts proves every canary/simulator Aadhaar passes zAadhaar",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "11.2",
+          "item": "Map zAadhaar in FIELD_VALIDATORS for session.*aadhaar* names",
+          "done_means": "A wrong Aadhaar typed by the user is refused with a plain message; demo and simulator data still pass",
+          "test": "apps/web/src/lib test for validatorOfName proves 'session.client_aadhaar' uses zAadhaar and a bad check digit fails",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "11.3",
+          "item": "Explorer-shaped injection eval cases",
+          "done_means": "Eval case schema accepts explorer cases; the explorer table builder lives in a package the simulator imports (no web behaviour change); 3+ cases load in a dry run",
+          "test": "apps/simulator/src/evals test proves explorer cases parse and the guard hides the injected text in the built table",
+          "passes": false,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M12",
+      "name": "Snapshot reach (P4)",
+      "reviewed": false,
+      "items": [
+        {
+          "id": "12.1",
+          "item": "Snapshot reach benchmark on simulator pages",
+          "done_means": "apps/simulator/src/bench/snapshot-reach.ts writes docs/bench/snapshot-reach.md with found/missed controls per page and per kind",
+          "test": "bench unit test on a fixed HTML fixture proves found/missed counts for each control kind",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "12.2",
+          "item": "Add only the heuristics the benchmark shows as missed to dom.ts",
+          "done_means": "Benchmark re-run shows fewer misses; snapshot stays value-blind",
+          "test": "packages/snapshot/src/dom.test.ts: new cases per added kind; every existing leak test still passes",
+          "passes": false,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M13",
+      "name": "Evidence per step (P5a)",
+      "reviewed": false,
+      "items": [
+        {
+          "id": "13.1",
+          "item": "evidence.step_id column (migration, RLS, retention) and per-step evidence limit",
+          "done_means": "Migration applies on the dev DB; evidence rows can name a step; limit = per run + one per saved step",
+          "test": "packages/db or apps/web evidence test proves the limit and that step_id is optional",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "13.2",
+          "item": "Extension takes one masked thumbnail per saved learning step",
+          "done_means": "After a saved step the existing mask + captureVisibleTab path stores a thumbnail; fails closed; never on a your-turn step",
+          "test": "apps/extension test proves capture is skipped on gate steps and when masking fails",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "13.3",
+          "item": "Run page shows each step with its small thumbnail",
+          "done_means": "Run page lists steps with thumbnails (click: larger), small like WhatsApp; checked in a browser in light and dark",
+          "test": "leak test proves no session value text in any stored evidence row or file name; screenshot check",
+          "passes": false,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M14",
+      "name": "Import / export (P6)",
+      "reviewed": false,
+      "items": [
+        {
+          "id": "14.1",
+          "item": "Export a saved subagent as Chrome DevTools Recorder JSON",
+          "done_means": "Small 'export' link on a saved subagent's page downloads Recorder JSON with aria/ selectors, session.x names only, your-turn steps as comments",
+          "test": "apps/web/src/lib/recorder-json.test.ts proves the shape and that no real value appears",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "14.2",
+          "item": "Import Recorder JSON from the Library page",
+          "done_means": "File picker on Library; zod-validated; only aria/ steps kept; goes through the teach path to a result card with [Save]",
+          "test": "recorder-json test proves export then import gives the same steps and bad files are refused",
+          "passes": false,
+          "notes": ""
+        }
+      ]
+    }
+  ]
+}

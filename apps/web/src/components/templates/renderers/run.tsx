@@ -1,7 +1,7 @@
 "use client";
 /** @jsxRuntime automatic */
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { ChevronRight, Eye, EyeOff, ThumbsDown, ThumbsUp } from "lucide-react";
 import { DECK_TERMS, FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
@@ -9,8 +9,8 @@ import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
 } from "../schemas";
-import { handoffWords } from "../handoff";
-import { collapseLines, fieldName, maskValue, reviewWords, stepLines } from "../say";
+import { handoffWords, workingWord } from "../handoff";
+import { collapseLines, fieldName, maskValue, resultWords, reviewWords, stepLines } from "../say";
 import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
 import {
   Btn, fmtBytes, fmtDuration, methodWord, Pending, RUN_STATE, Say, VERDICT, type RendererProps,
@@ -23,16 +23,89 @@ import {
  * "+N more" opens the rest. [pause] and [stop] are small text buttons (seen on hover or focus; always on a touch
  * screen and when the run is the newest message, screens.css). No title bar, no chips, no progress bar.
  */
+/** Owner 6 Dec 2026: a working line whose words change every 2.5 s (still with reduced motion: the first line only). */
+function Working({ now }: { now: string | null | undefined }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const t = setInterval(() => setN((x) => x + 1), 2500);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <p className="tpl-working" role="status" aria-live="off">
+      <span className="tpl-working__spin" aria-hidden="true" />
+      <span key={n} className="tpl-working__word">{workingWord(now, n)}</span>
+    </p>
+  );
+}
+
+const PLAN_SR: Record<string, string> = { done: "done", now: "working on it", you: "your turn", todo: "to do" };
+
+/** Owner 6 Dec 2026: the plan the chat showed, as a live checklist (☐ to do, spinner now, ☑ done, your turn). */
+function PlanList({ plan }: { plan: NonNullable<NonNullable<RunProgressData["facts"]>["plan"]> }) {
+  return (
+    <ul className="tpl-plan" aria-label="plan">
+      {plan.map((it, i) => (
+        <li key={i} className={`tpl-plan__item is-${it.state}`}>
+          <span className="tpl-plan__box" aria-hidden="true" />
+          <span className="tpl-plan__text">{it.text}</span>
+          {it.state === "you" && <span className="tpl-plan__you">your turn</span>}
+          <span className="tpl-sr-only">, {PLAN_SR[it.state]}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) {
   const f = data.facts;
   const [open, setOpen] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [details, setDetails] = useState(false);
   if (!f) return <Say label={TERMS.run}><Pending what={TERMS.run} /></Say>;
   const lines = stepLines(f);
   const { shown, hidden } = collapseLines(lines, open);
   const live = !["done", "failed", "stopped"].includes(f.status);
+  const working = f.status === "running" || f.status === "queued";
+  // With a plan the checklist leads; the step lines are under "details". The end line ("stopped", "finished") stays.
+  if (f.plan?.length) {
+    const end = lines.find((l) => l.key === "end");
+    return (
+      <section className="tpl-run" aria-label={`${TERMS.run}: ${f.title}`}>
+        <PlanList plan={f.plan} />
+        {working && <Working now={f.now} />}
+        {end && <p className={`tpl-line is-${end.mark}`}><span className="tpl-line__mark" aria-hidden="true" /><span className="tpl-line__text">{end.text}</span></p>}
+        {details && (
+          <ol className="tpl-lines">
+            {lines.filter((l) => l.key !== "end").map((l) => (
+              <li key={l.key} className={`tpl-line is-${l.mark}`}>
+                <span className="tpl-line__mark" aria-hidden="true" />
+                <span className="tpl-line__text">{l.text}{l.mark === "ok" && <span className="tpl-line__tick" aria-hidden="true"> ✓</span>}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="tpl-run__acts">
+          {lines.length > 0 && <button type="button" className="tpl-tiny" aria-expanded={details} onClick={() => setDetails((d) => !d)}>{details ? "hide details" : "details"}</button>}
+          {live && (confirmStop ? (
+            <>
+              <span className="tpl-tiny-q">Stop the {TERMS.run}?</span>
+              <button type="button" className="tpl-tiny" onClick={() => onAction({ type: "run_stop", runId: data.runId })}>yes, stop</button>
+              <button type="button" className="tpl-tiny" onClick={() => setConfirmStop(false)}>keep going</button>
+            </>
+          ) : (
+            <>
+              {f.status !== "paused" && <button type="button" className="tpl-tiny" onClick={() => onAction({ type: "run_pause", runId: data.runId })}>pause</button>}
+              <button type="button" className="tpl-tiny" onClick={() => setConfirmStop(true)}>stop</button>
+            </>
+          ))}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="tpl-run" aria-label={`${TERMS.run}: ${f.title}`}>
+      {working && lines.every((l) => l.mark !== "work") && <Working now={f.now} />}
       {hidden > 0 && (
         <button type="button" className="tpl-tiny" aria-expanded={false} onClick={() => setOpen(true)}>+{hidden} more</button>
       )}
@@ -50,6 +123,7 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
           </li>
         ))}
       </ol>
+      {live && f.seen && <p className="tpl-seen">{f.seen}</p>}
       {(open && lines.length > 4 || live) && (
         <div className="tpl-run__acts">
           {open && lines.length > 4 && <button type="button" className="tpl-tiny" aria-expanded={true} onClick={() => setOpen(false)}>show less</button>}
@@ -114,7 +188,7 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
     e.preventDefault();
     onAction({ type: "gate_input_save", runId: data.runId, stepNo: data.stepNo, value });
   };
-  // M10 I7: one sentence and the buttons inline. A private step says in the same sentence that nothing is seen.
+  // M10 I7 / M12 J5: ONE sentence (handoffWords, by kind) and the buttons inline.
   return (
     <div data-turn={data.runId}>
       <Say
@@ -129,7 +203,6 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
         <p className="tpl-wrap">
           {own && <>{own} </>}
           {words.line}
-          {PRIVATE_STEP.has(data.kind) && " I don’t see what you type."}
         </p>
         {data.needsInput && (
           <form className="tpl-inline" onSubmit={save}>
@@ -151,9 +224,6 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
     </div>
   );
 }
-
-/** Steps whose typing the user does alone: the sentence says the AI does not see it. */
-const PRIVATE_STEP: ReadonlySet<string> = new Set(["LOGIN", "OTP", "AADHAAR_OTP", "CAPTCHA", "PAYMENT", "DSC", "EVC"]);
 
 // ---- 3.7 field_review ----
 /**
@@ -245,9 +315,21 @@ export function RuleConfirm({ data, onAction }: RendererProps<RuleConfirmData>) 
 }
 
 // ---- 3.10 result ----
-/** M10 I7: the result as words: the summary, one small facts line, the [Save] box, evidence as a short list (no table). */
+/**
+ * M10 I7 / M12 J11: the end of a run as words: ONE sentence of what was done (resultWords: "Done: opened WhatsApp, …"),
+ * then a learning run's name field + [Save] (the one primary) and one small line "next time about N tokens instead of
+ * M"; after [Save] it says "Saved as <name>. …" and the field is gone. Old or unfinished runs keep their summary and
+ * the small facts line. Evidence is a short list (no table).
+ */
 export function Result({ data, onAction }: RendererProps<ResultData>) {
   const f = data.facts;
+  const w = resultWords({
+    summary: data.summary, status: f?.status ?? "", mode: f?.mode, did: f?.did, site: f?.site, tokens: f?.tokens ?? 0,
+    replayTokens: f?.replayTokens, savedAs: f?.savedAs,
+  });
+  const saving = !!data.save && !f?.savedAs;
+  // a replay that made a new draft (repair): its change summary under the sentence
+  const fine = w.next ?? (f?.mode === "replay" && data.save && w.line !== data.summary ? data.summary : null);
   const byMethod = f
     ? Object.entries(f.stepsByMethod)
         .filter(([, n]) => n > 0)
@@ -257,16 +339,16 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
   return (
     <Say
       label={f ? f.title : TERMS.run}
-      actions={
+      actions={saving ? undefined : (
         <>
           <Btn onClick={() => onAction({ type: "open_run", runId: data.runId })}>open {TERMS.run}</Btn>
           <Btn onClick={() => onAction({ type: "run_again", runId: data.runId })}>{TERMS.run} again</Btn>
         </>
-      }
+      )}
       foot={<RunThumbs runId={data.runId} onAction={onAction} />}
     >
-      <p className="tpl-wrap">{data.summary}</p>
-      {f && (
+      <p className="tpl-wrap">{w.line}</p>
+      {f && w.line === data.summary && (
         <p className="tpl-fine">
           {RUN_STATE[f.status].word} · {steps} {steps === 1 ? "step" : "steps"}
           {byMethod.length > 0 && ` (${byMethod.join(", ")})`} · {fmtDuration(f.durationSec)}
@@ -274,7 +356,8 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
           {f.agent && <> · {DECK_TERMS.savedUnder(f.agent)}</>}
         </p>
       )}
-      {data.save && <SaveBox save={data.save} onAction={onAction} />}
+      {saving && data.save && <SaveBox save={data.save} onAction={onAction} />}
+      {fine && <p className="tpl-fine">{fine}</p>}
       {f && f.evidence.length > 0 && (
         <ul className="tpl-vals" aria-label="evidence">
           {f.evidence.map((e) => (
@@ -393,7 +476,7 @@ function check(type: z.infer<typeof MissingType>, v: string): string | null {
   if (!s) return "Enter a value.";
   const ok = (zs: { safeParse: (x: string) => { success: boolean } }) => zs.safeParse(s).success;
   switch (type) {
-    case "pan": return ok(zPan) ? null : "Use 10 characters, like ABCDE1234F.";
+    case "pan": return ok(zPan) ? null : "Use 10 characters, like ABCPE1234F.";
     case "gstin": return ok(zGstin) ? null : "Use the 15-character GSTIN.";
     case "ifsc": return ok(zIfsc) ? null : "Use 11 characters, like HDFC0001234.";
     case "tan": return zTan.test(s) ? null : "Use 10 characters, like ABCD12345E.";
