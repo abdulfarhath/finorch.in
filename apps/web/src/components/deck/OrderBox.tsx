@@ -91,22 +91,28 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
   }, [open]);
 
   const file = useRef<HTMLInputElement>(null);
+  /** The chat the server reserved for the last attached file (a brand-new chat has no id until then); the next order goes to it. */
+  const reserved = useRef<string | null>(null);
+  useEffect(() => { reserved.current = null; }, [chatId]);
   const { uploads, track, clear } = useUploads();
 
   /** Posts one file to the sessions upload route (into the open session, or the current chat's session). */
   async function attach(route: string, f: File) {
     setStatus(T.working);
     clear();
-    const s = await uploadSession(sessionId ? { sessionId } : {});
-    if (!s.sessionId) {
+    // Shortcut 287: the server makes (or finds) the chat before the upload and says which, so even the first file of a
+    // brand-new chat is for that chat's order. The order that follows is pinned to the same chat (`reserved`).
+    const s = await uploadSession({ ...(sessionId ? { sessionId } : {}), ...(chatId ? { chatId } : {}) });
+    if (!s.sessionId || !s.chatId) {
       setStatus(s.error ?? T.attachFailed);
       return;
     }
     const name = fileNameOf(f);
     const id = s.sessionId;
     // CORE2-1b: a file attached in a chat is given for that chat's order (its values wait for the chat's next run).
-    // shortcut: an open run does not get an order-box file (it waits for the next run); a chat with no id yet is "no order" — upgrade: ask the controller for the open run; make the chat first (SHORTCUTS 286, 287)
-    const err = await track(f, (onProgress) => uploadToSession(route, id, name, f, onProgress, chatId ? { chatId } : {}));
+    // shortcut: an open run does not get an order-box file (it waits for the next run) — upgrade: ask the controller for the open run (SHORTCUTS 286)
+    reserved.current = s.chatId;
+    const err = await track(f, (onProgress) => uploadToSession(route, id, name, f, onProgress, { chatId: s.chatId }));
     setStatus(err ? `${f.name}: ${err}` : `${f.name} (${name}): ${T.attached}`);
   }
 
@@ -127,13 +133,14 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
     setText("");
     onSent?.(t);
     start(async () => {
-      const r = await giveOrder({ text: t, ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(chatId ? { chatId } : {}) });
+      const r = await giveOrder({ text: t, ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(chatId ?? reserved.current ? { chatId: chatId ?? reserved.current! } : {}) });
       if (r.error) {
         setText((now) => now || t);
         onSent?.(null);
         setStatus(r.error);
         return;
       }
+      reserved.current = null;
       onDone(r);
     });
   }

@@ -93,3 +93,32 @@ export function isProfileFactName(name: string): boolean {
   if (FACT_KEYS.has(key) || words.includes("address")) return true;
   return PROFILE_FACT_SUFFIXES.some((s) => key === s || key.endsWith(`_${s}`));
 }
+
+/** The key of a value name without its `session.` / `profile.` prefix and a numeric suffix (`session.pan_2` -> `pan`). */
+const factKeyOf = (name: string) => name.replace(/^(session|profile)\./, "").replace(/(_[0-9]+)+$/, "");
+
+/**
+ * Shortcut 288: what the user's saved recipes declare per value name (`fact` of each format 4 param, keyed by the
+ * param name = the name without `session.`): true = a fact about the user, false = a task input. Built by
+ * `mergeFactFlags` from every recipe that declares the param.
+ */
+export type FactFlags = ReadonlyMap<string, boolean>;
+
+/** One recipe's params added to `into`. Two recipes that disagree: the task input wins (asked per order is the safe side). */
+export function mergeFactFlags(into: Map<string, boolean>, params: readonly { name: string; fact?: boolean }[] | undefined): void {
+  for (const p of params ?? []) {
+    if (p.fact === undefined) continue;
+    into.set(p.name, (into.get(p.name) ?? true) && p.fact);
+  }
+}
+
+/**
+ * Shortcut 288: is `name` a long-lived fact of the user? The flag a recipe declares for the param comes first (set at
+ * learning time, so `session.director_name` can be a fact and `session.song_name` is not); only a name no recipe
+ * declares falls back to the word list (`isProfileFactName`). Names only, never a value.
+ */
+export function isProfileFact(name: string, declared?: FactFlags): boolean {
+  if (!/^(session|profile)\./.test(name)) return false;
+  const flag = declared?.get(name.replace(/^(session|profile)\./, "")) ?? declared?.get(factKeyOf(name));
+  return flag ?? isProfileFactName(name);
+}

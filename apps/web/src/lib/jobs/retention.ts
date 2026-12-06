@@ -12,7 +12,7 @@
  *   - last, blobs older than a day that no row points to (blob written, row insert rolled back) are deleted.
  * Runs on the jobs pool (BYPASSRLS, A-16).
  */
-import { SessionError, asc, audit, blobDeletes, deleteSessionCascade, gt, inArray, sql, workSessions, type Db } from "@orchesh/db";
+import { SessionError, asc, audit, blobDeletes, deleteSessionCascade, expireChatValues, gt, inArray, sql, workSessions, type Db } from "@orchesh/db";
 import { blobStoreFromEnv, type BlobStore } from "@orchesh/vault";
 
 const BATCH = 1000;
@@ -159,6 +159,12 @@ export async function retentionJob(db: Db): Promise<string> {
     return 0;
   });
   if (sessionsDeleted) totals.push(`work_sessions ${sessionsDeleted}`);
+  // Shortcut 287: values waiting in a chat for its next run expire with the chat's retention or after 30 days.
+  const chatValuesDeleted = await expireChatValues(db).catch((e: unknown) => {
+    console.error(`jobs: retention chat values stopped: ${e instanceof Error ? e.name : "error"}`);
+    return 0;
+  });
+  if (chatValuesDeleted) totals.push(`chat_values ${chatValuesDeleted}`);
   for (const name of order(tables.map((t) => t.name), fks)) {
     const t = tables.find((x) => x.name === name)!;
     const stmt = deleteSql(t, fks);

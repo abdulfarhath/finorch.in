@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isProfileFactName } from "./value-names.ts";
+import { isProfileFact, isProfileFactName, mergeFactFlags } from "./value-names.ts";
 
 test("ids, contact details and identity words of the user are profile facts", () => {
   for (const n of [
@@ -25,4 +25,28 @@ test("task inputs are not profile facts (they belong to the order)", () => {
     "session.invoice_number", "session.period", "session.notes", "session.director_name", "session.company",
     "session.chat_name", "session.reply_text", "session.x", "session.", "pan", "session.PAN",
   ]) assert.ok(!isProfileFactName(n), n);
+});
+
+test("shortcut 288: a flag a recipe declares decides first; the word list only for names no recipe declares", () => {
+  const declared = new Map<string, boolean>();
+  mergeFactFlags(declared, [{ name: "director_name", fact: true }, { name: "contact_mobile", fact: false }, { name: "legacy" }]);
+  assert.ok(!isProfileFactName("session.director_name"), "the word list alone misses it (the bug)");
+  assert.ok(isProfileFact("session.director_name", declared), "a recipe says it is a fact about the user");
+  assert.ok(isProfileFact("profile.director_name", declared));
+  assert.ok(isProfileFact("session.director_name_2", declared), "a second one found in a file follows its base");
+  assert.ok(isProfileFactName("session.contact_mobile") === false && !isProfileFact("session.contact_mobile", declared));
+  declared.set("pan", false);
+  assert.ok(!isProfileFact("session.pan", declared), "a recipe that says task input wins over the word list");
+  assert.equal(isProfileFact("session.gstin", declared), true, "no recipe declares it: the word list");
+  assert.equal(isProfileFact("session.song_name", declared), false);
+  assert.equal(isProfileFact("session.legacy", declared), false, "a param with no flag is not in the map: word list");
+  assert.equal(isProfileFact("session.pan"), true, "no recipes at all: the word list");
+});
+
+test("shortcut 288: two recipes that disagree on a param: the task input wins (asked per order is the safe side)", () => {
+  const m = new Map<string, boolean>();
+  mergeFactFlags(m, [{ name: "x", fact: true }]);
+  mergeFactFlags(m, [{ name: "x", fact: false }]);
+  mergeFactFlags(m, [{ name: "x", fact: true }]);
+  assert.equal(m.get("x"), false);
 });
