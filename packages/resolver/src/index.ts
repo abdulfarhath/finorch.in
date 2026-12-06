@@ -7,9 +7,11 @@ import {
 } from "@orchesh/shared";
 import { scanGates, toTable, withoutSessionText, type PrefixTags, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import type { StrictMatch } from "./v4.ts";
+import { POST_POLL_MS } from "./postcond.ts";
 
 export { zAct, zRecipe, zRecipeStep, type Act, type Recipe, type RecipeStep } from "@orchesh/shared";
 export * from "./v4.ts";
+export * from "./postcond.ts";
 
 // ── Failure classes (docs/04 §4) ───────────────────────────────────────────
 
@@ -277,6 +279,12 @@ export interface ResolveDeps {
    * one re-inference per step miss, then the user), so a wrong look is never asked twice more.
    */
   aiTurnsMax?: number;
+  /**
+   * CORE2-4 (SPEC-5 §5.3): a fresh look at the page after `waitMs` (undefined: none could be had). Set: a check that
+   * fails as `expect_failed` after an act is looked at again at POST_POLL_MS (100 / 250 / 500 / 1000 ms …, ~5 s)
+   * before it counts as a miss: a page that draws its result later is not a failure.
+   */
+  look?(waitMs: number): Promise<Snapshot | undefined>;
 }
 
 /** The value-blind table the AI repair sees: injection scrub, then session-value masking, then toTable (escaped). */
@@ -365,7 +373,13 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     acted = true;
     if (!deps.check && snap.url_path !== path && step.expect?.next_page === undefined)
       return { ok: false, failure: "page_left", detail: `left ${path} for ${snap.url_path}` };
-    const check = after(fp);
+    let check = after(fp);
+    for (let i = 0; !check.ok && check.failure === "expect_failed" && deps.look && i < POST_POLL_MS.length; i++) {
+      const next = await deps.look(POST_POLL_MS[i]!);
+      if (!next) break;
+      snap = next;
+      check = after(fp);
+    }
     return check.ok ? { ok: true, fp } : check;
   };
 

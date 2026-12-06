@@ -8,6 +8,7 @@
  * shows its "pending" line (see the shortcut below).
  */
 import { runName } from "../list-format";
+import { planFacts } from "./plan-facts";
 import {
   agents, and, asc, desc, eq, gateEvents, isNotNull, isNull, rules, runSteps, runs, sessionFiles, skills, sql, subagents,
   workSessions, type RunLoopState, type Tx,
@@ -138,23 +139,6 @@ const ENDED_RUN: ReadonlySet<string> = new Set(["done", "failed", "stopped"]);
 
 const runTitle = (r: { subagent: string | null; goal: string | null }) => clip(r.subagent ?? r.goal ?? "training", 120);
 
-/**
- * Owner 6 Dec 2026: the plan as a checklist. Items up to `planDone` are done; the next one is worked on now (spinner)
- * or, when the run waits for the user, is theirs ("you"); the rest are to do. A finished run ticks them all.
- */
-function planFacts(ls: RunLoopState, status: string): { text: string; state: "todo" | "now" | "done" | "you" }[] {
-  const plan = (ls.plan ?? []).slice(0, 8);
-  const ended = status === "done";
-  const waits = status === "waiting_human" || status === "ready_to_submit";
-  const live = status === "running" || status === "queued" || waits;
-  const done = Math.min(ls.planDone ?? 0, plan.length);
-  // A step for the user ("You press Send") is theirs once every step before it is done.
-  const mine = (i: number) => /^you\b/i.test(plan[i] ?? "");
-  return plan.map((text, i) => ({
-    text: clip(text, 120),
-    state: ended || i < done ? "done" : i === done && live ? (waits || mine(i) ? "you" : "now") : "todo",
-  }));
-}
 
 /**
  * M5 C6: the intent of the step a run works on now: training = the act sent (`inFlight.reason`, the explorer's

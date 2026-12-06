@@ -36,7 +36,7 @@ scenario("words:brain-offers-only-allowed-actions", { knownRed: "CORE2-2", invar
   assert.deepEqual(bad, []);
 });
 
-scenario("words:one-reply-per-message-no-canned-refusal", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+scenario("words:one-reply-per-message-no-canned-refusal", { invariants: false }, async (w) => {
   const bad: string[] = [];
   for (const s of ["NO_RUN", "WAIT_VALUE", "WAIT_APPROVE", "REVIEW"] as const) {
     const run = await enter(w, s);

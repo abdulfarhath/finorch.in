@@ -70,12 +70,14 @@ import type { TemplateCardValue } from "@/components/templates/parse";
 import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { brainEventLater } from "../brain/events";
-import { planDoneAfter } from "../brain/plan";
+import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { progressFrame, type ProgressStep } from "./progress-frame";
-import { isValueOf, normaliseSteps, PAGES_MAX, pageSeen, savedLabel, searchFirst, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
+import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
+import { asPost, checkPost, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
+import { paramHashes } from "./replay-v4";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -135,6 +137,10 @@ interface Live {
   orderTried?: Set<string>;
   /** Host of the run tab from the last snapshot (B2: an OPEN of the page the tab is already on is not sent). */
   host?: string;
+  /** CORE2-4: looks taken for the in-flight act's (or the closed gate's) postcondition (POST_POLL_MS, ~5 s). */
+  polls?: number;
+  /** CORE2-4: the in-flight act's postcondition on the last look (settleAct reads it). */
+  postVerdict?: PostResult;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -310,6 +316,9 @@ async function advance(l: Live): Promise<void> {
       if (d === "cant_read") return humanStep(l, "load the page: I can't read it yet", { load: true });
       if (d === "few_ok") await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadedSig = snap.page_sig; x.loadWaits = undefined; }));
     }
+
+    // CORE2-4 (PC-3): a postcondition failed on the last act: code heals it once (search, then the one row of the value).
+    if (snap && tr.heal && (await healStep(l, snap, tr))) return;
 
     // B3: progress cap. Explorer calls in a row on the same page with no new saved step (OPEN / WAIT / refused acts
     // included): at MAX_IDLE_CALLS no more AI calls, the user does the step.
@@ -595,7 +604,7 @@ async function noSite(l: Live, intent: string) {
  * Sends one act. The act is written as in flight (durable) in the same tx that checks the run is running with no gate
  * open (R4); the value (TYPE / SELECT by name) is read there too and leaves once in the `do` frame's `value` extra.
  */
-async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string): Promise<"again" | "done"> {
+async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string, o: { post?: Post; heal?: boolean } = {}): Promise<"again" | "done"> {
   const clean = zRunAct.safeParse({
     op: act.op, reason: intent.slice(0, 120),
     ...(act.target_id !== undefined ? { target_id: act.target_id } : {}),
@@ -607,6 +616,8 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   if (!clean.success) { await failTry(l, `"${intent}": the action was not complete (${clean.error.issues[0]?.message ?? "invalid"}).`); return "again"; }
   const a = clean.data;
   const extra: Record<string, unknown> = {};
+  // CORE2-4 (SPEC-5 §5.3): what the page must show after this act (templates only); checked before the step is saved.
+  const post = o.post ?? (await learnPost(l, snap, a));
   const sent = await db(l, async (t) => {
     const [run] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)).for("update");
     const [open] = await t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
@@ -628,6 +639,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
         ...(a.target_id !== undefined ? { targetId: a.target_id } : {}), ...(a.value ? { value: a.value } : {}),
         ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
         ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
+        ...(post ? { post: post as { kind: string } } : {}), ...(o.heal ? { heal: true as const } : {}),
       };
       if (act.plan_step && ls.plan) ls.planAt = Math.min(act.plan_step, ls.plan.length);
       tr.seen = seen;
@@ -644,6 +656,8 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   l.before = snap;
   l.result = undefined;
   l.relooks = 0;
+  l.polls = 0;
+  l.postVerdict = undefined;
   const ok = sendToRun(l.runId, { t: "do", act: a, value_ttl_ms: VALUE_TTL_MS }, extra);
   extra.value = undefined; // B4.4: the value leaves once
   if (ok) l.sent.push("act");
@@ -657,6 +671,85 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   clearTimeout(l.timer);
   l.timer = setTimeout(() => void enqueue(l, "reply timeout", () => lostReply(l, id)), REPLY_MS);
   return "done";
+}
+
+/** The value names this run holds a filled, valid value for (names only). */
+const filledNames = async (l: Live) => new Set((await db(l, (t) => runValueNames(t, l.runId))).filter((v) => v.filled).map((v) => v.name));
+
+/**
+ * CORE2-4 (SPEC-5 §5.3): the postcondition of one learning act, from what code knows (never from the model's words):
+ * OPEN = the tab is on that host; TYPE / SELECT = the executor's read-back (search box: kind search); a CLICK on
+ * a list row or a control whose label is a value of this run = open_item (the header is that value) or, on a link,
+ * play (the heading holds it). A row with no value yet is the row of the plan's "Search the <noun>" item: that value
+ * is looked up in the order first. Any other click: no extra check (its own expect check decides). Templates only.
+ */
+async function learnPost(l: Live, snap: Snapshot | undefined, a: { op: string; url?: string; target_id?: number }): Promise<Post | undefined> {
+  if (a.op === "OPEN") { const h = openHost(a.url ?? ""); return h ? { kind: "open_url", url: `https://${h}/*` } : undefined; }
+  const el = a.target_id === undefined ? undefined : snap?.els.find((e) => e.id === a.target_id);
+  if (!el || el.secret) return undefined;
+  // A field's own check is the executor's read-back (D-147, `not_typed`) and its state: no box name is kept (a renamed
+  // box that a self-heal finds must still pass).
+  if (a.op === "TYPE") return { kind: isSearchBox(el.role, el.label) ? "search" : "type" };
+  if (a.op === "SELECT") return { kind: "select" };
+  const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
+  if (a.op !== "CLICK") return undefined;
+  let param = el.label ? templateOf(el.label, tagOf).params[0] : undefined;
+  if (!param && el.row) {
+    const want = searchItemName((await current(l))?.ls.plan);
+    if (want) {
+      if (!(await filledNames(l)).has(want)) await fromOrder(l, [{ name: want, label: labelOfName(want) }]);
+      if ((await filledNames(l)).has(want)) param = want.slice("session.".length);
+    }
+  }
+  if (!param) return undefined;
+  return el.role === "link" && !el.row ? { kind: "play", title: `{${param}}` } : { kind: "open_item", header: `{${param}}` };
+}
+
+/** The checks' view of the page: the snapshot, the tab's host and the run's value hashes (never a value). */
+const postPage = async (l: Live, t: Tx, snap: Snapshot) => ({ snap, ...(l.host ? { host: l.host } : {}), hashes: await paramHashes(t, l.runId, []) });
+
+/**
+ * CORE2-4 (SPEC-5 §5.3): the in-flight act's postcondition on the snapshot after it. Not met yet: look again at
+ * 100 / 250 / 500 / 1000 ms … (about 5 s in all: a page that draws later is not a failure); the act stays in flight.
+ * True = another look was asked for. The verdict (pass, or fail after the last look) is left for settleAct.
+ */
+async function postPolled(l: Live, inf: NonNullable<TrainingLoopState["inFlight"]>, after: Snapshot): Promise<boolean> {
+  l.postVerdict = undefined;
+  const post = asPost(inf.post);
+  if (!post || !l.result?.ok) return false;
+  const v = await db(l, async (t) => checkPost(post, await postPage(l, t, after)));
+  const n = l.polls ?? 0;
+  if (v.pass || n >= POST_POLL_MS.length) { l.postVerdict = v; l.polls = 0; return false; }
+  l.polls = n + 1;
+  clearTimeout(l.timer);
+  l.timer = setTimeout(() => void enqueue(l, "reply timeout", () => lostReply(l, inf.id)), REPLY_MS);
+  askSnapshot(l, POST_POLL_MS[n]);
+  return true;
+}
+
+/**
+ * CORE2-4 (PC-3): code's one self-heal after an open_item postcondition failed (the explorer opened another chat, or
+ * the chat did not open): the value is searched first when the page has a search box and no step searched it, then
+ * the ONE row whose text is the value (by hash; two or none = no heal) is clicked, with the same check. Bounded: the
+ * heal is cleared when its click is sent or no single row fits; R7's tries still count. True = an act was sent.
+ */
+async function healStep(l: Live, snap: Snapshot, tr: TrainingLoopState): Promise<boolean> {
+  const h = tr.heal!;
+  const param = h.name.slice("session.".length);
+  const hashes = await db(l, (t) => paramHashes(t, l.runId, []));
+  const set = hashes(param);
+  const rows = set?.size ? snap.els.filter((e) => !e.secret && e.row && e.label !== undefined && set.has(textHash(e.label))) : [];
+  const searched = tr.steps.some((s) => s.op === "TYPE" && s.value === h.name);
+  const box = searchBoxOf(snap);
+  if (h.kind === "open_item" && set?.size && !searched && box) {
+    const words = labelOfName(h.name).toLowerCase();
+    await send(l, snap, { op: "TYPE", target_id: box.id, value: h.name, reason: `search the ${words}` }, `search the ${words}`);
+    return true;
+  }
+  await db(l, (t) => updateTraining(t, l.runId, (x) => { x.heal = undefined; }));
+  if (h.kind !== "open_item" || rows.length !== 1) return false;
+  await send(l, snap, { op: "CLICK", target_id: rows[0]!.id, reason: h.intent.slice(0, 120) }, h.intent, { post: { kind: "open_item", header: `{${param}}` }, heal: true });
+  return true;
 }
 
 /** No reply in REPLY_MS: the act may have run. Never assumed done; the socket is re-synced (4001 -> reconnect). */
@@ -785,6 +878,8 @@ async function settleAct(l: Live, after: Snapshot) {
   clearTimeout(l.timer);
   const r = l.result;
   l.result = undefined;
+  const pv = l.postVerdict;
+  l.postVerdict = undefined;
   const before = l.before;
   l.changedFrom = before;
   let ask: { hint: string; host: string } | undefined;
@@ -796,10 +891,19 @@ async function settleAct(l: Live, after: Snapshot) {
       if (!inf) return;
       tr.inFlight = undefined;
       const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check) : undefined;
-      const verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
+      let verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
+      // CORE2-4 (PC-1, PC-3): the act ran but the page does not show its postcondition: the step is NOT done (not
+      // saved, no tick). An open_item that failed gets code's one self-heal next (healStep), once per step.
+      const post = asPost(inf.post);
+      const postFailed = verdict.pass && !!pv && !pv.pass;
+      if (postFailed) verdict = { pass: false, why: `the page does not show it (${(pv as { reason: string }).reason})` };
+      if (postFailed && post?.kind === "open_item" && !inf.heal && typeof post.header === "string") {
+        const p = /^\{([a-z][a-z0-9_]{0,39})\}$/.exec(post.header);
+        if (p) tr.heal = { name: `session.${p[1]}`, intent: inf.reason, kind: post.kind };
+      }
       // A click that ran but showed no effect is not saved (no proof it worked), and it is remembered like an act
       // that ran: the loop guard then stops the explorer from pressing the same control again and again.
-      const ran = !verdict.pass && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect");
+      const ran = !verdict.pass && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect" || postFailed);
       if (!verdict.pass) {
         tr.tries += 1;
         tr.lastError = `"${inf.reason}" did not work: ${verdict.why}.${ran ? " The click ran; clicking the same element again will not help. Check that what it needs is on the page, or choose another action." : ""}`.slice(0, 300);
@@ -819,8 +923,9 @@ async function settleAct(l: Live, after: Snapshot) {
         tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
       }
       if (!verdict.pass) return;
-      // Owner 6 Dec 2026: the live checklist ticks the plan item this working act belongs to (and every item before it).
-      if (inf.planStep && ls.plan) ls.planDone = Math.max(ls.planDone ?? 0, inf.planStep);
+      // CORE2-4 (PC-1): the checklist ticks the item this checked act's words match (and every item before it), never
+      // the item the model claimed (`plan_step` only marks what is worked on).
+      if (ls.plan) ls.planDone = planDoneAfterAct(ls.plan, ls.planDone ?? 0, { op: inf.op, intent: inf.reason, ...(post ? { kind: post.kind } : {}) });
       if (inf.op === "OPEN") {
         const host = openHost(inf.url ?? "");
         if (host && !tr.domains.includes(host)) tr.domains.push(host);
@@ -845,6 +950,8 @@ async function settleAct(l: Live, after: Snapshot) {
         op: inf.op, value: inf.value, option: inf.option, file: inf.file,
         expect: expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
       });
+      // CORE2-4 (PC-4): the checked postcondition goes with the step (templates only), so the replay checks the same.
+      if (post) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");
       const hint = ruleAskDue(tr, Number(inf.id.slice(1)) || undefined); // I6: only an act sent after the hint
       const host = siteKey(ls.site ?? tr.domains[0]);
@@ -852,6 +959,29 @@ async function settleAct(l: Live, after: Snapshot) {
     });
     if (ask) await askKeepRule(t, l, ask);
   });
+}
+
+/**
+ * CORE2-4: the postcondition as the saved step keeps it, with what the learning run saw (templates only): a search
+ * that showed a row of its value names that row (`item`); an open_item names the box that showed up (`ready`).
+ */
+async function learntPost(t: Tx, runId: string, post: Post, value: string | undefined, before: Snapshot | undefined, after: Snapshot): Promise<Post> {
+  const out: Post = { ...post };
+  const hashes = await paramHashes(t, runId, []);
+  if (post.kind === "search" && value?.startsWith("session.")) {
+    const p = value.slice("session.".length);
+    out.query = `{${p}}`;
+    const set = hashes(p);
+    if (set && after.els.some((e) => e.row && e.label !== undefined && set.has(textHash(e.label)))) out.item = `{${p}}`;
+  }
+  if (post.kind === "open_item" && !post.ready) {
+    const had = new Set((before?.els ?? []).map((e) => `${e.role}:${e.label ?? ""}`));
+    const tagOf = await tagsOfRun(t, runId);
+    const box = after.els.find((e) => (e.role === "textbox" || e.role === "combobox") && !e.secret && e.label && !isSearchBox(e.role, e.label)
+      && !had.has(`${e.role}:${e.label}`) && savedLabel(e.label, tagOf) === e.label);
+    if (box) out.ready = { role: box.role, name: box.label! };
+  }
+  return out;
 }
 
 /**
@@ -1266,10 +1396,25 @@ async function gateChecked(l: Live, snap: Snapshot) {
   const after = afterGate(g0, snap);
   if (after.shown) logGate(l.runId, snap, after.shown);
   if (after.t === "reopen") return openTrainingGate(l, after.kind, { announce: after.announce });
+  // CORE2-4 (SPEC-5 §5.3, 6.1 WAIT_APPROVE): Send / Submit is done only when the page shows it (the message in the
+  // chat and an empty box; a new page or a receipt). "I pressed Send" or a Yes click is not the proof.
+  const post = g0.kind === "SUBMIT" ? sendPost(cur.tr, g0) : undefined;
+  if (post) {
+    const v = await db(l, async (t) => post.kind === "submit"
+      ? (snap.page_sig !== g0.sig ? { pass: true as const } : checkPost(post, await postPage(l, t, snap)))
+      : checkPost(post, await postPage(l, t, snap)));
+    const n = l.polls ?? 0;
+    if (!v.pass && n < POST_POLL_MS.length) { l.polls = n + 1; askSnapshot(l, POST_POLL_MS[n]); return; }
+    l.polls = 0;
+    if (!v.pass) return notSent(l, post.kind);
+  }
   const still = after.next;
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
-      if (isStepGate(g0.kind)) await saveStep(t, l, tr, ls, approveStep(gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), g0), "gate");
+      if (isStepGate(g0.kind)) {
+        const step = approveStep(gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), g0);
+        await saveStep(t, l, tr, ls, post ? { ...step, post: post as NonNullable<RecipeStep["post"]> } : step, "gate");
+      }
       tr.gate = undefined;
       tr.phase = "explore";
       tr.tries = 0;
@@ -1281,6 +1426,75 @@ async function gateChecked(l: Live, snap: Snapshot) {
   if (now) sendProgress(l, now.tr);
   if (still) return openTrainingGate(l, still, { announce: false }); // OTP after login: a new gate on a new page
   return advance(l);
+}
+
+/** CORE2-4: what this process holds of a live training run (checkWaitPostcondition reads it; never a value). */
+export function trainingHeld(runId: string): {
+  userId: string; page(): { snap?: Snapshot; host?: string }; look(ms: number): Promise<{ snap?: Snapshot; host?: string } | undefined>;
+} | undefined {
+  const l = lives.get(runId);
+  if (!l) return undefined;
+  const page = () => { const n = lives.get(runId) ?? l; return { ...(n.snap ? { snap: n.snap } : {}), ...(n.host ? { host: n.host } : {}) }; };
+  return { userId: l.userId, page, look: (ms) => freshLook(runId, ms) };
+}
+
+/**
+ * CORE2-4: one fresh snapshot of a live training run's tab after `ms` (a `do WAIT`; onSnapshot handles it as any
+ * plain look). Undefined when no new snapshot came within `ms` + LOOK_GRACE_MS (no socket, tab away).
+ */
+function freshLook(runId: string, ms: number): Promise<{ snap?: Snapshot; host?: string } | undefined> {
+  const l = lives.get(runId);
+  if (!l) return Promise.resolve(undefined);
+  const before = l.snap;
+  askSnapshot(l, ms);
+  let left = Math.ceil((ms + LOOK_GRACE_MS) / LOOK_TICK_MS);
+  return new Promise((res) => {
+    const tick = () => {
+      const n = lives.get(runId);
+      if (n?.snap && n.snap !== before) return res({ snap: n.snap, ...(n.host ? { host: n.host } : {}) });
+      if (left-- <= 0) return res(undefined);
+      setTimeout(tick, LOOK_TICK_MS);
+    };
+    tick();
+  });
+}
+const LOOK_GRACE_MS = 3_000;
+const LOOK_TICK_MS = 25;
+
+/** CORE2-4: the postcondition of a training run's open gate: Send / Submit as `sendPost`; any other gate = it is gone. */
+export function trainingGatePost(tr: TrainingLoopState, kind: string): Post | undefined {
+  if (kind === "SUBMIT") return tr.gate ? sendPost(tr, tr.gate) : undefined;
+  return { kind: "gate", gate: kind };
+}
+
+/**
+ * CORE2-4: the postcondition of a SUBMIT gate. A Send (its control says send) = the value the run typed last outside a
+ * search box is a text on the page and that box is empty again; any other submit = a new page or a receipt.
+ */
+function sendPost(tr: TrainingLoopState, g: NonNullable<TrainingLoopState["gate"]>): Post | undefined {
+  if (!/\bsend\b/i.test(g.target?.label ?? "")) return { kind: "submit" };
+  const typed = [...tr.steps].reverse().find((s) => s.op === "TYPE" && s.value?.startsWith("session.") && s.target && !isSearchBox(s.target.role, s.target.label[0]));
+  if (!typed?.value) return undefined;
+  const name = typed.target!.label[0]!;
+  const made = /^(#|\w+ \d+$)/.test(name) || /[{}]/.test(name);
+  return { kind: "send", contains: `{${typed.value.slice("session.".length)}}`, ...(made ? {} : { composer: { role: typed.target!.role, name } }) };
+}
+
+/**
+ * CORE2-4 (6.1 WAIT_APPROVE, "I pressed Send"): the page does not show the Send / Submit done: no step is saved, no
+ * tick, the run waits again at the same place (the user presses it in the site, then "I pressed Send" again).
+ */
+async function notSent(l: Live, kind: string) {
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, (tr) => { tr.phase = "review"; });
+    await moveTo(l, t, S.ready_to_submit);
+    await appendRunCard(t, l.userId, l.sessionId, textCard(kind === "send"
+      ? "I do not see the message sent in the chat yet: the message box still holds text, or the message is not there. Press Send in the site, then press “I pressed Send” again."
+      : "I do not see the result page yet. Press Submit in the site, then press “I submitted” again."), l.runId);
+  });
+  await notify(l);
+  const cur = await current(l);
+  if (cur) sendProgress(l, cur.tr);
 }
 
 // ── Human step (FX5.5, TRAINING_LOOP §5) ───────────────────────────────────
@@ -1965,6 +2179,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   if (cur.tr.inFlight) {
     if (!l.result) return; // a snapshot without the act's result: wait for it (or the timeout)
     if (lookAgain(l, cur.tr.inFlight, p.data.snapshot)) return;
+    if (await postPolled(l, cur.tr.inFlight, p.data.snapshot)) return;
     await settleAct(l, p.data.snapshot);
   } else {
     l.changedFrom = undefined; // a plain fresh look: no act of ours is behind this page

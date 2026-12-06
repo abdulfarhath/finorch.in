@@ -276,7 +276,7 @@ async function brainOrder(
           : await firstOrder(tx, user, chatId, { text: goal, agentId, sessionId: where.sessionId, echo: false });
       }
       // Owner 6 Dec 2026: the plan the reply showed becomes the run card's live checklist (words only, checked in tools.ts).
-      const runId = (started as OrderOut | null)?.start?.run_id;
+      const runId = (started as OrderOut | null)?.start?.run_id ?? (started as OrderOut | null)?.site?.start?.run_id; // CORE2-4: a learning start sits in `site`
       if (plan?.length && runId) {
         const [r] = await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).for("update");
         if (r) await tx.update(runs).set({ loopState: { ...(r.ls ?? {}), plan: plan.slice(0, 8), planDone: 0 } }).where(eq(runs.id, runId));
