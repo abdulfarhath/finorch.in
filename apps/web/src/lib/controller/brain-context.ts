@@ -21,6 +21,7 @@ const STATE_WORDS: Record<StateKey, string> = {
   "wait:manual": "The task waits for the user to do one step in the site tab (payment, signing or a setup step).",
   "wait:stuck": "The hands could not do a step; the user can do it in the tab or tell how.",
   "wait:approve": "The task waits for the user's Yes to click Send / Submit. On Yes the app clicks it; on No it does not.",
+  "wait:review": "The task waits for the user to check the filled values before the final Send / Submit. Nothing is clicked from here.",
   needs_repair: "A saved skill could not do a step on a changed page; it needs a hint, one more try, or the user's step.",
   parked: "The task is paused (by the user, or for a side task).",
   done: "The task ended; the result card with a name field and Save is open.",

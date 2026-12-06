@@ -12,8 +12,11 @@ import type { RunMode, RunStatus } from "@orchesh/shared";
 /** A1: why a `paused` run is paused. page_changed -> needs_repair; setup (token cap, site rule, could not open) -> a wait. */
 export type PauseReason = "user" | "take_over" | "side_task" | "page_changed" | "setup";
 
-/** What the user is waited for (A8: a rule card is an `answer`). */
-export const WAIT_KINDS = ["answer", "login", "code", "manual", "stuck", "approve"] as const;
+/**
+ * What the user is waited for (A8: a rule card is an `answer`). `approve`: an open SUBMIT gate (the approve card, D-cc2).
+ * `review`: the learning field review with no gate yet ("check, then you press Send", D-152): no click from here.
+ */
+export const WAIT_KINDS = ["answer", "login", "code", "manual", "stuck", "approve", "review"] as const;
 export type WaitKind = (typeof WAIT_KINDS)[number];
 
 export const STATE_NAMES = ["idle", "starting", "running", "waiting_user", "needs_repair", "parked", "done", "failed"] as const;
@@ -22,7 +25,7 @@ export type StateName = (typeof STATE_NAMES)[number];
 /** A row of the transition table: the state name, with the wait kind for `waiting_user`. */
 export const STATE_KEYS = [
   "idle", "starting", "running",
-  "wait:answer", "wait:login", "wait:code", "wait:manual", "wait:stuck", "wait:approve",
+  "wait:answer", "wait:login", "wait:code", "wait:manual", "wait:stuck", "wait:approve", "wait:review",
   "needs_repair", "parked", "done", "failed",
 ] as const;
 export type StateKey = (typeof STATE_KEYS)[number];
@@ -42,6 +45,8 @@ export type ControllerFacts = {
     pauseReason?: PauseReason | null;
     /** The run ended `done` and its result card was closed (a new order, or saved): the chat is idle again. */
     reviewClosed?: boolean;
+    /** D-rev10: the run's page has a password / secret field (pageHasSecret, lib/brain/load.ts liveSnap). */
+    secretField?: boolean;
   };
   /** chat_task_state.parked_run_id while that run can still go on (J7). */
   parkedRunId: string | null;
@@ -64,6 +69,8 @@ export type ControllerState = {
   gateKind: string | null;
   /** wait:stuck on the page-load step ([try again] = load the page again). */
   stuckLoad: boolean;
+  /** The open run's page has a password field (with or without a gate): the R2 guard applies (context.ts secretWaitOpen). */
+  secretField: boolean;
   /** Only for `parked`: parked for a side task (resume = unpark, J7) or paused by the user (resume = control). */
   parkKind: "side_task" | "pause" | null;
   /** A parked run of the chat that is not `runId` (a side task runs now). */
@@ -83,7 +90,7 @@ function waitOf(r: NonNullable<ControllerFacts["run"]>): WaitKind {
   if (gate === "MISSING_DATA") return "answer";
   // PAYMENT, DSC, EVC, GSK (R4), BLOCKED, PORTAL_DOWN, SETUP (A1): the user does it on the page, then continue.
   if (gate) return "manual";
-  if (r.status === "ready_to_submit" || r.phase === "review") return "approve"; // D-cc2: the field review is an approve wait
+  if (r.status === "ready_to_submit" || r.phase === "review") return "review"; // no gate row: nothing to click yet
   if (r.phase === "ask" || r.phase === "rule") return "answer"; // A8: the rule card folds into answer
   if (r.phase === "stuck") return "stuck";
   return "manual"; // away (outside page), or a wait with no known cause
@@ -94,7 +101,7 @@ const TERMINAL: ReadonlySet<string> = new Set(["done", "failed", "stopped"]);
 /** SPEC-5 §6.1 + A1: the state of a chat. Derived on read; never stored. */
 export function deriveState(f: ControllerFacts): ControllerState {
   const r = f.run;
-  const base = { wait: null, gateId: null, gateKind: null, stuckLoad: false, parkKind: null, chatSkill: !!f.chatSkill };
+  const base = { wait: null, gateId: null, gateKind: null, stuckLoad: false, secretField: false, parkKind: null, chatSkill: !!f.chatSkill };
   const parked = f.parkedRunId && f.parkedRunId !== r?.id ? f.parkedRunId : null;
   const at = (name: StateName, extra: Partial<ControllerState> = {}): ControllerState =>
     ({ ...base, name, mode: r?.mode ?? null, runId: r?.id ?? null, parkedRunId: parked, ...extra });
@@ -102,12 +109,13 @@ export function deriveState(f: ControllerFacts): ControllerState {
     at("waiting_user", { wait, gateId: r?.openGate?.id ?? null, gateKind: r?.openGate?.kind ?? null, stuckLoad: wait === "stuck" && !!r?.stuckLoad });
 
   if (r && !TERMINAL.has(r.status) && r.status !== "paused") {
+    const open = (s: ControllerState): ControllerState => ({ ...s, secretField: !!r.secretField });
     switch (r.status) {
-      case "queued": return at("starting");
-      case "running": return at("running");
+      case "queued": return open(at("starting"));
+      case "running": return open(at("running"));
       // SPEC-5 §6.4: a learning run never needs repair: its stuck step is a manual step "by you".
-      case "needs_repair": return r.mode === "training" ? waiting("stuck") : at("needs_repair");
-      default: return waiting(waitOf(r)); // waiting_human, ready_to_submit
+      case "needs_repair": return open(r.mode === "training" ? waiting("stuck") : at("needs_repair"));
+      default: return open(waiting(waitOf(r))); // waiting_human, ready_to_submit
     }
   }
   if (r?.status === "paused") {
@@ -128,7 +136,8 @@ export function deriveState(f: ControllerFacts): ControllerState {
 /** The table row of a state. */
 export const stateKey = (s: ControllerState): StateKey => (s.name === "waiting_user" ? `wait:${s.wait ?? "manual"}` : s.name) as StateKey;
 
-/** Rows where a run is active (the mode differences of SPEC-5 §6.4 apply there). */
-export const ACTIVE_KEYS: ReadonlySet<StateKey> = new Set<StateKey>([
-  "running", "wait:answer", "wait:login", "wait:code", "wait:manual", "wait:stuck", "wait:approve", "needs_repair",
-]);
+/**
+ * Rows where the mode differences of SPEC-5 §6.4 apply. D-rev19: never at a login, code or manual wait (R4: the page
+ * check stays; a demo / prepare "done" there must not skip it), nor at the field review.
+ */
+export const MODE_KEYS: ReadonlySet<StateKey> = new Set<StateKey>(["running", "wait:answer", "wait:stuck", "wait:approve", "needs_repair"]);

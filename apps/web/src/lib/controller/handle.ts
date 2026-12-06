@@ -5,24 +5,35 @@
  * through the existing effect functions (`Effects`). Every chat message gets exactly one reply, written after the action
  * result is known, so it never promises what did not happen (I8).
  *
- * Phase 1: the effects and the brain come in as `HandleDeps` (unit tests pass fakes). Phase 2 binds them to the real
- * functions named on each `Effects` member and moves the call sites here (chat/actions.ts brainOrder + runAction,
- * runs/[id]/actions.ts, the panel frames). No word list decides anything here.
+ * D-rev19: the effects of one event run in ONE transaction that locks the chat's task row; the state is derived again
+ * under that lock (words picked on an older view run nothing when it moved), and each event id runs once (a double
+ * click does nothing). A multi-step action (park, then start) rolls back as a whole.
+ *
+ * Phase 1: the effects, the lock and the brain come in as `HandleDeps` (unit tests pass fakes). Phase 2 binds them to
+ * the real functions named on each `Effects` member and moves the call sites here (loop/DECISIONS.md, CORE2-2 phase 2
+ * list). No word list decides an action here.
  */
 import { CONTROL_TERMS, type ControlAction } from "@orchesh/shared";
 import { looksLikeSecretReply, SECRET_IN_CHAT, SECRET_NOT_KEPT } from "../brain/context";
 import { bare, zIntent, type Intent, type IntentName } from "./intent";
-import { deriveState, type ControllerFacts, type ControllerState } from "./state";
+import { deriveState, stateKey, type ControllerFacts, type ControllerState } from "./state";
 import { allowedIntents, decide, type Action, type ActionKind } from "./table";
 
 /** The side panel frames that carry a user act (packages/shared ext-protocol.ts zClientFrame). */
 export type PanelFrame = { t: "continue"; auto?: true } | { t: "control"; action: ControlAction };
 
+/**
+ * One user act. `id`: its idempotency key (the stored message id; the card's message id + its action for a button;
+ * the frame's run id + seq for the panel): the same id runs once.
+ */
 export type UserEvent =
-  | { via: "words"; text: string }
-  /** A card button: the card names the intent (zod-checked here; a bad one runs nothing). */
-  | { via: "button"; intent: unknown }
-  | { via: "panel"; frame: PanelFrame };
+  | { via: "words"; id: string; text: string }
+  /** A card button: the card names the intent (zod-checked here; a bad one runs nothing). [Yes] / [No] carry their gate id. */
+  | { via: "button"; id: string; intent: unknown }
+  | { via: "panel"; id: string; frame: PanelFrame };
+
+/** A button under the controller's own reply (phase 2 maps it to a card action that sends this intent back). */
+export type ReplyButton = { label: string; intent: Intent };
 
 /** What one effect did. `say`: a code line that replaces the brain's words (a fact the user must read). */
 export type EffectOut = { ok: boolean; say?: string };
@@ -54,8 +65,8 @@ export interface Effects {
   steerRun(runId: string, words: string): Promise<EffectOut>;
   /** engine/training.ts abortCurrentStep:1147. */
   abortCurrentStep(runId: string): Promise<boolean>;
-  /** D-cc2: engine/approve.ts approveCheck:19 + the approve_click frame (chat/actions.ts:1338); no gate row: the saved run's review confirm (confirmFieldReview:1002). */
-  approveClick(runId: string, gateId: string | null): Promise<EffectOut>;
+  /** D-cc2: engine/approve.ts approveCheck:19 (this open SUBMIT gate) + the approve_click frame (chat/actions.ts:1338). */
+  approveClick(runId: string, gateId: string): Promise<EffectOut>;
   /** engine/training.ts declineSubmit:1122. */
   declineSubmit(runId: string, instead: string | undefined): Promise<EffectOut>;
   /** The open question: chat/actions.ts answerSite:890, lib/chat-answer.ts answerWaiting:70, the rule card (siteRuleDecided). */
@@ -90,8 +101,21 @@ export interface Effects {
   showCopyCard(runId: string): Promise<EffectOut>;
 }
 
+/** The chat inside one transaction, its chat_task_state row locked (SELECT … FOR UPDATE). */
+export type LockedChat = {
+  /** The facts read again under the lock. */
+  facts: ControllerFacts;
+  /** Marks the event id as done in this transaction. false: it ran before (the act is not done again). */
+  claim(eventId: string): Promise<boolean>;
+  /** The effects, bound to this transaction. */
+  effects: Effects;
+};
+
 export interface HandleDeps {
+  /** The brain's view (no lock): the state the allowed list is built from. */
   facts(chatId: string): Promise<ControllerFacts>;
+  /** One DB transaction for the act (withRequestUser + chat_task_state FOR UPDATE). A throw rolls it back. */
+  transaction<T>(chatId: string, fn: (t: LockedChat) => Promise<T>): Promise<T>;
   /** ORCHESH_BRAIN (brain.ts brainOn). Off: buttons and "/" commands only. */
   brainOn: boolean;
   /**
@@ -101,9 +125,8 @@ export interface HandleDeps {
   classify(chatId: string, text: string, view: { state: ControllerState; allowed: IntentName[] }): Promise<{ intent: unknown; reply: string } | null>;
   /** Stores the user's words when no model call does it ("/" command, brain off, a secret not kept). */
   appendUser(chatId: string, text: string): Promise<void>;
-  /** The one reply to a chat message. */
-  reply(chatId: string, text: string): Promise<void>;
-  effects: Effects;
+  /** The one reply to a chat message (with the controller's own buttons, when it gives some). */
+  reply(chatId: string, text: string, buttons?: ReplyButton[]): Promise<void>;
 }
 
 export type Handled = {
@@ -113,10 +136,31 @@ export type Handled = {
   ok: boolean;
   /** The reply (chat words), or the status line for a button / panel act ("" = nothing to show). */
   reply: string;
+  buttons?: ReplyButton[];
 };
 
-/** Gates whose answer is a password, a code or a PIN: a short chat message then is never kept (D-rev10, R2). */
+/** Gates whose answer is a password, a code or a PIN (D-rev10, R2; as lib/brain/context.ts secretWaitOpen). */
 const SECRET_GATES: ReadonlySet<string> = new Set(["LOGIN", "OTP", "CAPTCHA", "AADHAAR", "EVC", "DSC", "PAYMENT"]);
+
+/** A token with a digit: maybe an OTP, a PIN, a password. */
+const CODE_TOKEN = /\p{N}/u;
+/** A question: a "?" or a question word first. Questions go to the brain (blinded there), even short ones. */
+const QUESTION = /\?|^\s*(?:which|why|what|where|when|who|whose|how)\b/i;
+
+/**
+ * D-rev19 (R2): at a login / OTP / captcha / payment / signing wait, or on a page with a password field: `code` = a
+ * token with a digit (never kept, never sent); `question` = goes to the brain; `words` = 1-2 non-command words (maybe
+ * the secret: never kept, never sent, nothing closes). null: no guard (a known command word, a sentence, no secret wait).
+ */
+export function secretGuard(s: ControllerState, text: string): "code" | "question" | "words" | null {
+  if (!s.secretField && !(s.gateKind && SECRET_GATES.has(s.gateKind))) return null;
+  if (CODE_TOKEN.test(text)) return "code";
+  if (QUESTION.test(text)) return "question";
+  return looksLikeSecretReply(text) ? "words" : null;
+}
+
+const DONE_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.done, intent: bare("confirm_done") });
+const STOP_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.stop, intent: bare("stop") });
 
 /** A panel frame as an intent. take_over and skip keep their own path in phase 1 (null here). */
 export function panelIntent(f: PanelFrame): Intent | null {
@@ -156,8 +200,7 @@ const NO_ACTIVE_RUN: ReadonlySet<string> = new Set(["idle", "done", "failed", "p
 
 const notNow = (allowed: readonly IntentName[]) => CONTROL_TERMS.notNow(allowed.map((i) => CONTROL_TERMS.intent[i]).join(", "));
 
-/** `guarded`: words not kept (R2 guard); a failed or refused action answers SECRET_IN_CHAT. */
-type Picked = { intent: Intent; words?: string; guarded?: boolean } | { reply: string };
+type Picked = { intent: Intent; words?: string } | { reply: string; buttons?: ReplyButton[] };
 
 /** The one intent of this event, or the one reply when there is none. Words: guard, "/" command, then the brain. */
 async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: IntentName[], deps: HandleDeps): Promise<Picked> {
@@ -170,12 +213,14 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
     return intent ? { intent } : { reply: "" };
   }
   const text = ev.text;
-  // D-rev10 (R2): a login / OTP / captcha-like step waits and the words are 1-2 non-command words: maybe the secret
-  // itself. Not stored, not sent to the model. They may also be "ok sorted": the only meaning that needs no words is
-  // "I did my step", so code checks the page (confirm_done). No pass: one honest line (SECRET_IN_CHAT).
-  if (s.gateKind && SECRET_GATES.has(s.gateKind) && looksLikeSecretReply(text)) {
+  // D-rev19 (R2): maybe the secret itself. Not stored, not sent to the model, and nothing closes: the user's step is
+  // checked only by the [done] button (a real page check comes with CORE2-4).
+  const guard = secretGuard(s, text);
+  if (guard === "code" || guard === "words") {
     await deps.appendUser(chatId, SECRET_NOT_KEPT);
-    return { intent: bare("confirm_done"), guarded: true };
+    return guard === "code"
+      ? { reply: SECRET_IN_CHAT, buttons: [DONE_BUTTON()] }
+      : { reply: CONTROL_TERMS.typeOnPage, buttons: [DONE_BUTTON(), STOP_BUTTON()] };
   }
   if (/^\s*\//.test(text)) {
     await deps.appendUser(chatId, text);
@@ -207,14 +252,17 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
     case "park_and_start": {
       if (!id) return no;
       const parked = await fx.parkRun(chatId, id);
-      return parked.ok ? fx.start(chatId, order) : parked;
+      if (!parked.ok) return parked;
+      const started = await fx.start(chatId, order);
+      if (!started.ok) throw new Rollback(started); // one transaction: no park without the new task
+      return started;
     }
     case "check_step": return id ? fx.checkPost(id, "step") : no;
     case "check_wait": {
       if (!id) return no;
       if (s.wait === "stuck" && s.stuckLoad) return fx.pageLoadAgain(id); // "I opened it" on the page-load step
       if (s.wait === "stuck") return (await fx.humanDone(id)) ?? fx.checkPost(id, "wait");
-      if (s.wait === "approve") return (await fx.userSubmitted(id)) ?? fx.checkPost(id, "wait"); // "I pressed Send"
+      if (s.wait === "review") return (await fx.userSubmitted(id)) ?? fx.checkPost(id, "wait"); // D-152 "I pressed Send"
       return fx.checkPost(id, "wait");
     }
     case "redo_step": {
@@ -243,7 +291,7 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       if (!back.ok || kind === "resume") return back;
       return kind === "resume_check" ? fx.checkPost(id, "step") : fx.redoStep(id);
     }
-    case "approve_click": return id ? fx.approveClick(id, s.gateId) : no;
+    case "approve_click": return id && s.gateId ? fx.approveClick(id, s.gateId) : no;
     case "decline": return id ? fx.declineSubmit(id, intent.intent === "decline" ? intent.instead : undefined) : no;
     case "answer": return fx.answer(chatId, id, text, intent.intent === "answer" ? intent.option : undefined);
     case "say": return { ok: true };
@@ -267,32 +315,60 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
   }
 }
 
+/** A later step of a multi-step action failed: the transaction rolls back and the user reads `out`. */
+class Rollback extends Error {
+  constructor(readonly out: EffectOut) {
+    super("controller: rolled back");
+  }
+}
+
+/** [Yes] / [No] of another gate than the open one (an old card, another tab); a button must name its gate. */
+function oldCard(ev: UserEvent, intent: Intent, s: ControllerState): boolean {
+  if (intent.intent !== "approve" && intent.intent !== "decline") return false;
+  if (intent.gateId) return intent.gateId !== s.gateId;
+  return ev.via === "button";
+}
+
+/** The run, gate and row the words were picked for. */
+const sameView = (a: ControllerState, b: ControllerState) => stateKey(a) === stateKey(b) && a.runId === b.runId && a.gateId === b.gateId && a.mode === b.mode;
+
 /**
  * The one entry: chat words, a card button or a side panel frame for one chat. Words get exactly one reply
  * (`deps.reply`); a button or a frame returns its status line instead (the card or the panel shows it).
  */
 export async function handleUserEvent(chatId: string, event: UserEvent, deps: HandleDeps): Promise<Handled> {
-  const state = deriveState(await deps.facts(chatId));
-  const allowed = allowedIntents(state);
+  const view = deriveState(await deps.facts(chatId));
+  const allowed = allowedIntents(view);
   const words = event.via === "words";
-  const done = async (h: Omit<Handled, "state">): Promise<Handled> => {
-    if (words && h.reply) await deps.reply(chatId, h.reply);
+  const done = async (state: ControllerState, h: Omit<Handled, "state">): Promise<Handled> => {
+    if (words && h.reply) await deps.reply(chatId, h.reply, h.buttons);
     return { state, ...h };
   };
 
-  const picked = await pick(chatId, event, state, allowed, deps);
-  if ("reply" in picked) return done({ intent: null, action: null, ok: false, reply: picked.reply });
+  const picked = await pick(chatId, event, view, allowed, deps);
+  if ("reply" in picked) return done(view, { intent: null, action: null, ok: false, reply: picked.reply, ...(picked.buttons ? { buttons: picked.buttons } : {}) });
+  const intent = picked.intent;
 
-  const action = decide(state, picked.intent);
-  if (action.kind === "not_allowed") {
-    return done({ intent: picked.intent, action, ok: false, reply: picked.guarded ? SECRET_IN_CHAT : notNow(action.allowed) });
+  type Locked = { state: ControllerState; action: Action | null; ok: boolean; reply: string };
+  let locked: Locked;
+  try {
+    locked = await deps.transaction(chatId, async (t): Promise<Locked> => {
+      const state = deriveState(t.facts);
+      // Words were picked on the view: when the run moved under the lock, they no longer mean the same.
+      if (words && !sameView(view, state)) return { state, action: null, ok: false, reply: CONTROL_TERMS.movedOn };
+      if (oldCard(event, intent, state)) return { state, action: null, ok: false, reply: CONTROL_TERMS.oldQuestion };
+      const action = decide(state, intent);
+      if (action.kind === "not_allowed") return { state, action, ok: false, reply: notNow(action.allowed) };
+      if (!(await t.claim(event.id))) return { state, action, ok: false, reply: "" };
+      const out = await runAction(action.kind, intent, state, chatId, words ? event.text : "", t.effects);
+      // The reply is written after the result: a code fact first, then the brain's words (only when it worked), then ours.
+      const reply = out.ok ? out.say ?? picked.words ?? CONTROL_TERMS.done[action.kind] : out.say ?? CONTROL_TERMS.failed;
+      return { state, action, ok: out.ok, reply };
+    });
+  } catch (e) {
+    if (!(e instanceof Rollback)) throw e;
+    const state = deriveState(await deps.facts(chatId));
+    return done(state, { intent, action: decide(state, intent), ok: false, reply: e.out.say ?? CONTROL_TERMS.failed });
   }
-  // Guarded words are never passed on: the effects get no text.
-  const text = words && !picked.guarded ? event.text : "";
-  const out = await runAction(action.kind, picked.intent, state, chatId, text, deps.effects);
-  // The reply is written after the result: a code fact first, then the brain's words (only when it worked), then ours.
-  const reply = out.ok
-    ? out.say ?? picked.words ?? CONTROL_TERMS.done[action.kind]
-    : picked.guarded ? SECRET_IN_CHAT : out.say ?? CONTROL_TERMS.failed;
-  return done({ intent: picked.intent, action, ok: out.ok, reply });
+  return done(locked.state, { intent, action: locked.action, ok: locked.ok, reply: locked.reply });
 }

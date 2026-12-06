@@ -11,3 +11,61 @@ Every major choice the spec did not make. The owner reads this at each milestone
 | 5 | 2026-12-06 | M13.2: the server names the step to thumbnail in the `progress` frame (`thumb_step`, optional) instead of a new frame; a lost thumbnail is quiet (no missed count, no `evidence/missing` audit row) | One optional field keeps old extensions working; reporting every lost thumbnail would flood the run's missing-evidence list, which is for the two FX7.4 moments | Drop `thumb_step` from `zServerFrame` progress and `progressFrame`, and the progress-handler branch in `background.ts` |
 | 6 | 2026-12-06 | M14.1: Recorder export writes your-turn steps as `customStep` rows named `finorch.your_turn` ({gate, intent}); selectors are `aria/<label>[role="<role>"]`; a SELECT saved with a fixed `option` (no `session.x`) exports that option text | JSON has no comments and Recorder replay skips custom steps; the role in the selector lets import (14.2) tell TYPE / SELECT / UPLOAD apart and give back the same steps; the option is a site constant already in the signed recipe, not a session value | Drop gates from `toStep` (or export them as nothing), drop the `[role=...]` suffix in `ariaSelector`, return null for option-only SELECT in `changeValue` (`apps/web/src/lib/recorder-json.ts`) |
 | 7 | 2026-12-06 | M14.2: export adds a `finorch` note per step (id, intent, page, op, expect, by; Recorder ignores unknown keys); import uses it when present. A foreign recording's steps get page `imported`, by "you", and any typed text becomes `UNBOUND` (named and asked by the demo path). Import runs as a `demo` run in a new chat and reuses the demo path's end (`stepsToDraft`, factored out of `demoToDraft`); the start page is kept only if its site already has a confirmed allow rule | Without page signatures and ids an import cannot give back "the same steps"; the demo path already turns unnamed steps into asked values and ends on the result card; a foreign file is untrusted so no raw text is kept (R2, R3) and `checkSavedSteps` turns login / pay / submit controls into your-turn steps (R4) | Drop `metaOf` from `toStep` in `apps/web/src/lib/recorder-json.ts`; delete `app/(app)/library/{actions.ts,ImportRow.tsx}` and the row in `library/page.tsx`; inline `stepsToDraft` back into `demoToDraft` |
+| 8 | 2026-12-06 | CORE2-2 phase 1 (D-core2-2a, D-rev19): the controller (`apps/web/src/lib/controller/`) is built and tested with fakes; no live call site moved. Phase 2 (after the CORE2-0 bench) moves the call sites and deletes the word-list paths in the list below (SPEC-5 §6.5) | The bench is the gate for changes to the live chat paths; the table, the R2 guard, the gate-id check and the lock are proved first | Delete `apps/web/src/lib/controller/` (nothing calls it yet) |
+
+## CORE2-2 phase 2 list (SPEC-5 §6.5: every path and its fate)
+
+Line numbers are on 05ff5a4. "→ controller" = the call site sends a `UserEvent` to `handleUserEvent` (with its event
+id) and the old body becomes the bound `Effects` member.
+
+### Call sites that move to `handleUserEvent`
+
+| Path | Event | Fate |
+|---|---|---|
+| `app/(app)/chat/actions.ts` placeOrder 177-221 + brainOrder 246-407 | words | → controller; `classify` = brainChat with `intentTool(allowed)` |
+| actions.ts brain-off path 183-219 (`isDoneWords`, `answerSite`, `waitingAsk`, `teach`, `chatTurn`, `takeTurn`) | words | → controller ("/" commands + buttons); the path is deleted |
+| actions.ts runAction `continue` / `done_anyway` 1157 | button | → controller `confirm_done` (`done_anyway` = humanDone force: a `force` arg on confirm_done or its own effect) |
+| actions.ts `field_review_confirm` 1215 | button | → controller `confirm_done` at wait:review (D-152) |
+| actions.ts `run_pause` / `run_stop` 1208, `take_over` 1221 | button | → controller `pause` / `stop`; take_over: own intent or `pause` with reason (A1) |
+| actions.ts `run_retry` 1237 | button | → controller `resume` (parked) / `retry_step` (ended) |
+| actions.ts `load_retry` / `load_opened` 1192 | button | → controller `retry_step` / `confirm_done` at wait:stuck (stuckLoad) |
+| actions.ts `approve_click` 1338, `reject_click` 1350 | button | → controller `approve` / `decline` WITH `gateId` (D-rev19) |
+| actions.ts `confirm_rule` 1255, `rule_save` 1271 | button | → controller `answer` at wait:answer (A8); `siteRuleDecided` (training.ts 1559) becomes the bound effect |
+| actions.ts `missing_data_submit` 1304 | button | → controller `answer`; the button event needs a payload (`values`, `fileKeys`, `keep`) so the typed values are kept (vault path, never in the intent) |
+| actions.ts `say` 1230 | button | → controller as words |
+| actions.ts `stop_other` 1168, `otherOpenRun` 480-491, `replyOtherChat` | button | DELETE (RN-4; with CORE2-5) |
+| `app/(app)/runs/[id]/actions.ts` 44-56 (continue = closeGate only, A10) | button | → controller |
+| `app/(app)/runs/[id]/review/actions.ts` 39 ("Run not found") | button | → controller (`summary` in done, never "Run not found") |
+| `app/api/runs/[id]/{pause,resume,stop}` → `lib/runs.ts` userRunControl 52 | button | → controller |
+| `app/api/extension/runs/[runId]/{pause,stop}` → `lib/runs.ts` deviceRunControl 66 | panel | → controller |
+| side panel frames: `continue` (training.ts 1934, loop.ts 1137), `control` (training.ts onControl 1756, gateway.ts defaultControl 153) | panel | → controller; `take_over` and `skip` need an intent (today null in `panelIntent`) |
+| `manual_step` frame (training.ts 1935, gateway.ts 187) | panel | stays a data frame (the recorded step), not an intent |
+| `park.ts` backToParked 50 ("Back to …?" card) | button | its [resume] sends `resume` to the controller |
+| `lib/brain/tools.ts` fixed `BRAIN_TOOLS` enum 15 + `runBrainTools`, `hands.control` / `hands.steer` (actions.ts 293-335) | words | replaced by `intentTool(allowed)` + the controller; keep the R2 text checks (`unsafe`, `cleanList`) |
+| `lib/brain/context.ts` stateText 251 | - | gets `controllerText(state, allowed)` in a new `<controller>` slot of brain.md |
+
+### Word-list paths that are deleted
+
+| Path | Fate |
+|---|---|
+| `lib/done-words.ts` DONE_PHRASES / isDoneWords (+ test); uses brain.ts 94, actions.ts 183 | DELETE; move `normaliseDone` into context.ts first (KNOWN_SHORT needs it) |
+| actions.ts doneTurn 608-630, D-152 branch 1006 | DELETE (controller `check_wait`) |
+| actions.ts takeTurn 499-523 + canned lines 581-591 (`notPassedWords`, `waitingStepWords`, `GOING_ON`, `HINT_TAKEN`), 229-236 | DELETE (one reply from the action result) |
+| `lib/brain/brain.ts` code-first block 94-101 (`via: "code"`) | DELETE |
+| `lib/chat-answer.ts` looksLikeOrder 33 | DELETE (`/` stays explicit syntax) |
+| actions.ts answerSite ORDINAL 839 + prefix match 895-901 | DELETE the word match; the brain gives `answer {option}` |
+| `lib/memory/memory.ts` teachingFrom LEAD / NOT_A_RULE 28-30 as a router (actions.ts teach 556) | DELETE as a router; the brain gives `rule`; keepRule (PII check) stays |
+| `lib/engine/hints.ts` steerWay `reopen` branch 70-72 ("type it again", D-149) | DELETE (`retry_step` → `redoStep`) |
+| hints.ts steerWords 82 | DELETE |
+| KNOWN_SHORT + looksLikeSecretReply (context.ts 177-195) | KEEP (A6, R2 guard; used by `secretGuard`) |
+| declinedWords, DECLINED_WORDS, closedWords | KEEP (A5: reply texts) |
+
+### Gaps phase 2 must close
+
+| Gap | Note |
+|---|---|
+| "type it again" in replay | `abortCurrentStep` is training-only (training.ts 1149) and steerRun returns `no` for replay: `redoStep` needs a replay redo (loop.ts) |
+| `checkPost` | until CORE2-4: "wait" = closeGate (today's continue), "step" = humanDone; then the postcondition registry |
+| event id store | `LockedChat.claim`: the message id for words, card message id + action for buttons, run id + seq for frames; needs a place (with CORE2-5's migrations or a column on `messages`) |
+| facts loader | `ControllerFacts` from load.ts brainRun + chat_task_state + CORE2-5 fields (`needs_repair`, `chats.subagent_id`, pause reason A1) + `secretField` (liveSnap) |
+| stale reaper (A3) | `lib/jobs/stale-runs.ts` LIVE 19 must skip waiting_human, paused, needs_repair (CORE2-5 owns the file) |

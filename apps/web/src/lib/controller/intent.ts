@@ -15,6 +15,7 @@ export const INTENT_NAMES = [
 export type IntentName = (typeof INTENT_NAMES)[number];
 
 const words = (max: number) => z.string().trim().min(1).max(max);
+const gateId = z.string().min(1).max(64);
 
 /** One intent with its args (SPEC-5 §6.2). A7: `new_order` = a new chat, `side_task` ("first do …") = park this run. */
 export const zIntent = z.discriminatedUnion("intent", [
@@ -26,10 +27,13 @@ export const zIntent = z.discriminatedUnion("intent", [
   z.object({ intent: z.literal("confirm_done") }),
   /** "type it again", "try again". `step`: 1-based step number, when the user named one. */
   z.object({ intent: z.literal("retry_step"), step: z.number().int().min(1).max(500).optional() }),
-  /** "yes", "send it" on the approve card (D-cc2). */
-  z.object({ intent: z.literal("approve") }),
-  /** "no", "no, change the message to hello": `instead` = the words of what to do instead. */
-  z.object({ intent: z.literal("decline"), instead: words(200).optional() }),
+  /**
+   * "yes", "send it" on the approve card (D-cc2). `gateId`: the card's gate; a [Yes] button always carries it and an
+   * old card (another gate) is refused. Words have none: they mean the card open now.
+   */
+  z.object({ intent: z.literal("approve"), gateId: gateId.optional() }),
+  /** "no", "no, change the message to hello": `instead` = the words of what to do instead. `gateId` as for approve. */
+  z.object({ intent: z.literal("decline"), instead: words(200).optional(), gateId: gateId.optional() }),
   /** A new, unrelated order (A7: a new chat while a run is open here). */
   z.object({ intent: z.literal("new_order"), order: words(400) }),
   /** "first check my email", "meanwhile …" (A7: park this run, do the order here, then "Back to …?"). */

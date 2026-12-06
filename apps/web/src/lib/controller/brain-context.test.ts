@@ -15,7 +15,7 @@ function stateFor(key: StateKey, mode: RunMode | null): ControllerState {
   const wait = key.startsWith("wait:") ? (key.slice(5) as ControllerState["wait"]) : null;
   return {
     name: wait ? "waiting_user" : (key as ControllerState["name"]), wait, mode, runId: "6f1c2a4e-run", gateId: "g-77", gateKind: null,
-    stuckLoad: false, parkKind: null, parkedRunId: null, chatSkill: true,
+    stuckLoad: false, secretField: false, parkKind: null, parkedRunId: null, chatSkill: true,
   };
 }
 

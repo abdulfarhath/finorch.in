@@ -1,37 +1,49 @@
-// CORE2-2 (SPEC-5 §6, I8; D-core2-2a): handleUserEvent with FAKE effects and a FAKE brain (no DB, no model). The
-// owner's own phrases: the fake brain plays the model (it picks an intent from the list it is offered: the phrase ->
-// intent map lives in this test only, never in shipped code). Checks: the right existing effect runs, exactly one
-// reply per message, no canned refusal, the brain is never offered a disallowed intent, and a disallowed pick runs nothing.
+// CORE2-2 (SPEC-5 §6, I8; D-core2-2a, D-rev19): handleUserEvent with FAKE effects, a FAKE lock and a FAKE brain (no
+// DB, no model). Behaviour, not a copy of the table: every state row x every intent -> the effects that ran. The owner's
+// phrases: the fake brain plays the model (the phrase -> intent map lives in this test only, never in shipped code).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONTROL_TERMS } from "@orchesh/shared";
-import { looksLikeSecretReply, SECRET_IN_CHAT, SECRET_NOT_KEPT } from "../brain/context";
-import { handleUserEvent, panelIntent, slashIntent, type EffectOut, type Effects, type HandleDeps, type UserEvent } from "./handle";
-import type { Intent, IntentName } from "./intent";
-import { deriveState, type ControllerFacts } from "./state";
+import { SECRET_IN_CHAT, SECRET_NOT_KEPT } from "../brain/context";
+import { handleUserEvent, panelIntent, secretGuard, slashIntent, type Effects, type HandleDeps, type ReplyButton, type UserEvent } from "./handle";
+import { INTENT_NAMES, type Intent, type IntentName } from "./intent";
+import { deriveState, STATE_KEYS, stateKey, type ControllerFacts, type StateKey } from "./state";
 import { allowedIntents } from "./table";
 
 type Call = [string, ...unknown[]];
+type Over = Partial<Record<keyof Effects, unknown>>;
 
-/** Every effect records its call and answers ok (or what `over` gives). */
-function fakeEffects(calls: Call[], over: Partial<Record<keyof Effects, unknown>> = {}): Effects {
-  return new Proxy({} as Effects, {
-    get: (_t, name: string) => async (...args: unknown[]) => {
+const EFFECT_NAMES: (keyof Effects)[] = [
+  "start", "newChat", "parkRun", "unparkRun", "controlRun", "dropStart", "humanDone", "userSubmitted", "pageLoadAgain", "steerRun",
+  "abortCurrentStep", "approveClick", "declineSubmit", "answer", "fillLogin", "runAgain", "sendStart", "repost", "keepRule", "saveSkill",
+  "summary", "checkPost", "redoStep", "heal", "repairNote", "endRecording", "recordAgain", "stepByYou", "showCopyCard",
+];
+
+/** Every effect records its call and answers ok, or what `over` gives (failures too). */
+function fakeEffects(calls: Call[], over: Over): Effects {
+  const fx = {} as Record<string, (...a: unknown[]) => Promise<unknown>>;
+  for (const name of EFFECT_NAMES) {
+    fx[name] = async (...args: unknown[]) => {
       calls.push([name, ...args]);
-      if (name in over) return over[name as keyof Effects];
-      return name === "abortCurrentStep" ? true : ({ ok: true } satisfies EffectOut);
-    },
-  });
+      if (name in over) return over[name];
+      return name === "abortCurrentStep" ? true : { ok: true };
+    };
+  }
+  return fx as unknown as Effects;
 }
 
-type World = { calls: Call[]; replies: string[]; users: string[]; offered: IntentName[][]; deps: HandleDeps };
+type World = {
+  calls: Call[]; replies: string[]; buttons: (ReplyButton[] | undefined)[]; users: string[]; offered: IntentName[][];
+  txs: number; rolledBack: number; claimed: Set<string>; deps: HandleDeps;
+};
 
 /**
- * One chat. `brain`: what the fake model picks for a phrase (null: no answer). The fake respects the tool enum like a
- * real forced tool call would, except when `ignoreEnum` (a broken model).
+ * One chat. `brain`: what the fake model picks for a phrase (null: no answer); it respects the tool enum like a forced
+ * tool call, except with `ignoreEnum`. `locked`: the facts the lock reads (default: the same as the view).
  */
-function world(f: ControllerFacts, brain: (text: string) => Intent | null, o: { brainOn?: boolean; over?: Partial<Record<keyof Effects, unknown>>; ignoreEnum?: boolean } = {}): World {
-  const w: World = { calls: [], replies: [], users: [], offered: [], deps: undefined as unknown as HandleDeps };
+function world(f: ControllerFacts, brain: (text: string) => Intent | null, o: { brainOn?: boolean; over?: Over; ignoreEnum?: boolean; locked?: ControllerFacts } = {}): World {
+  const w: World = { calls: [], replies: [], buttons: [], users: [], offered: [], txs: 0, rolledBack: 0, claimed: new Set(), deps: undefined as unknown as HandleDeps };
+  const effects = fakeEffects(w.calls, o.over ?? {});
   w.deps = {
     facts: async () => f,
     brainOn: o.brainOn ?? true,
@@ -44,255 +56,412 @@ function world(f: ControllerFacts, brain: (text: string) => Intent | null, o: { 
       return { intent, reply: `brain: ${intent.intent}` };
     },
     appendUser: async (_c, t) => { w.users.push(t); },
-    reply: async (_c, t) => { w.replies.push(t); },
-    effects: fakeEffects(w.calls, o.over),
+    reply: async (_c, t, b) => { w.replies.push(t); w.buttons.push(b); },
+    transaction: async (_chat, fn) => {
+      w.txs += 1;
+      const before = w.calls.length;
+      try {
+        return await fn({ facts: o.locked ?? f, claim: async (id) => (w.claimed.has(id) ? false : (w.claimed.add(id), true)), effects });
+      } catch (e) {
+        w.rolledBack += 1;
+        w.calls.splice(before); // the fake DB drops what the transaction did
+        throw e;
+      }
+    },
   };
   return w;
 }
 
-/** The owner's phrases as the model would read them (test-only stand-in for the real model). */
-const OWNER: Record<string, Intent> = {
-  "its done": { intent: "confirm_done" },
-  "ok sorted": { intent: "confirm_done" },
-  "I pressed Send": { intent: "confirm_done" },
-  "type it again": { intent: "retry_step" },
-  "stop that": { intent: "stop" },
-  "first check my email": { intent: "side_task", order: "check my email" },
-  "play husn song on youtube": { intent: "new_order", order: "play husn song on youtube" },
-  "yes": { intent: "approve" },
-  "no, change the message to hello": { intent: "decline", instead: "change the message to hello" },
-  "search for chinnu first": { intent: "steer", hint: "search for chinnu first" },
-  "always search before you open a chat": { intent: "rule", rule: "always search before you open a chat" },
-  "what are you doing?": { intent: "question" },
-};
-const ownerBrain = (t: string) => OWNER[t] ?? null;
+let seq = 0;
+const say = (text: string): UserEvent => ({ via: "words", id: `m-${++seq}`, text });
+const press = (intent: unknown, id = `b-${++seq}`): UserEvent => ({ via: "button", id, intent });
+const names = (calls: Call[]) => calls.map((c) => c[0]);
 
 type RunF = NonNullable<ControllerFacts["run"]>;
 const R = (r: Partial<RunF> & Pick<RunF, "status">): ControllerFacts => ({ run: { id: "run-1", mode: "training", ...r }, parkedRunId: null });
-const SAMPLES: Record<string, ControllerFacts> = {
-  idle: { run: null, parkedRunId: null },
+
+/** One sample chat per table row. */
+const ROWS: Record<StateKey, ControllerFacts> = {
+  idle: { run: null, parkedRunId: null, chatSkill: true },
   starting: R({ status: "queued" }),
   running: R({ status: "running", phase: "explore" }),
-  waitAnswer: R({ status: "waiting_human", phase: "ask" }),
-  waitLogin: R({ status: "waiting_human", openGate: { id: "g-login", kind: "LOGIN" } }),
-  waitCode: R({ status: "waiting_human", openGate: { id: "g-otp", kind: "OTP" } }),
-  waitManual: R({ status: "waiting_human", openGate: { id: "g-pay", kind: "PAYMENT" } }),
-  waitStuck: R({ status: "waiting_human", phase: "stuck" }),
-  waitApprove: R({ status: "waiting_human", phase: "gate", openGate: { id: "g-submit", kind: "SUBMIT" } }),
-  review: R({ status: "ready_to_submit", phase: "review" }),
-  needsRepair: R({ status: "needs_repair", mode: "replay" }),
+  "wait:answer": R({ status: "waiting_human", phase: "ask" }),
+  "wait:login": R({ status: "waiting_human", openGate: { id: "g-login", kind: "LOGIN" } }),
+  "wait:code": R({ status: "waiting_human", openGate: { id: "g-otp", kind: "OTP" } }),
+  "wait:manual": R({ status: "waiting_human", openGate: { id: "g-pay", kind: "PAYMENT" } }),
+  "wait:stuck": R({ status: "waiting_human", phase: "stuck" }),
+  "wait:approve": R({ status: "waiting_human", phase: "gate", openGate: { id: "g-submit", kind: "SUBMIT" } }),
+  "wait:review": R({ status: "ready_to_submit", phase: "review" }),
+  needs_repair: R({ status: "needs_repair", mode: "replay" }),
   parked: R({ status: "paused", pauseReason: "user" }),
   done: R({ status: "done" }),
   failed: R({ status: "failed" }),
 };
 
-const say = (text: string): UserEvent => ({ via: "words", text });
-/** The R2 guard takes this message (a secret-like wait and 1-2 unknown words): no model call. */
-const guarded = (at: keyof typeof SAMPLES, phrase: string) => {
-  const s = deriveState(SAMPLES[at]!);
-  return ["LOGIN", "OTP", "CAPTCHA", "AADHAAR", "EVC", "DSC", "PAYMENT"].includes(s.gateKind ?? "") && looksLikeSecretReply(phrase);
+/** A sample of each intent as the brain would give it (approve / decline from words: no gate id, the open card's). */
+const SAMPLE: Record<IntentName, Intent> = {
+  answer: { intent: "answer" }, steer: { intent: "steer", hint: "search the name first" }, confirm_done: { intent: "confirm_done" },
+  retry_step: { intent: "retry_step" }, approve: { intent: "approve" }, decline: { intent: "decline", instead: "change the message to hello" },
+  new_order: { intent: "new_order", order: "play husn song on youtube" }, side_task: { intent: "side_task", order: "check my email" },
+  stop: { intent: "stop" }, pause: { intent: "pause" }, resume: { intent: "resume" }, rule: { intent: "rule", rule: "always search first" },
+  save: { intent: "save", name: "message chinnu" }, question: { intent: "question" },
 };
-const names = (calls: Call[]) => calls.map((c) => c[0]);
-const CANNED = [/did not pass your words on/i, /is still working, so/i, /Run not found/i, /Another run is still open/i];
 
-// ── the owner's phrases → the right existing effect ──
+/**
+ * What runs, per row and intent (columns in INTENT_NAMES order). "x" = not allowed: nothing runs; "." = allowed,
+ * words only; else the effect names in order. Written from SPEC-5 §6.3 + D-rev19 as behaviour.
+ */
+const RUNS: Record<StateKey, string> = {
+  idle: "x x x runAgain x x start start x x x keepRule x .",
+  starting: "answer steerRun x sendStart x x newChat newChat controlRun x x keepRule x .",
+  running: "x steerRun checkPost abortCurrentStep+redoStep x x newChat parkRun+start controlRun controlRun x keepRule x .",
+  "wait:answer": "answer steerRun checkPost repost x x newChat parkRun+start controlRun controlRun x keepRule x .",
+  "wait:login": "x steerRun checkPost fillLogin x x newChat parkRun+start controlRun controlRun x keepRule x .",
+  "wait:code": "x steerRun checkPost repost x x newChat parkRun+start controlRun controlRun x keepRule x .",
+  "wait:manual": "x steerRun checkPost repost x x newChat parkRun+start controlRun controlRun x keepRule x .",
+  "wait:stuck": "x steerRun humanDone abortCurrentStep+redoStep x x newChat parkRun+start controlRun controlRun x keepRule x .",
+  "wait:approve": "x steerRun checkPost abortCurrentStep+redoStep approveClick declineSubmit newChat parkRun+start controlRun controlRun x keepRule x .",
+  "wait:review": "x steerRun userSubmitted abortCurrentStep+redoStep x x newChat parkRun+start controlRun controlRun x keepRule x .",
+  needs_repair: "x heal repairNote heal x x newChat parkRun+start controlRun controlRun x keepRule x .",
+  parked: "x steerRun controlRun+checkPost controlRun+redoStep x x parkRun+start parkRun+start controlRun x controlRun keepRule x .",
+  done: "saveSkill x summary runAgain x x start start x x x keepRule saveSkill .",
+  failed: "x x summary runAgain x x start start x x x keepRule x .",
+};
 
-const CASES: { phrase: string; at: keyof typeof SAMPLES; calls: Call[]; over?: Partial<Record<keyof Effects, unknown>> }[] = [
-  { phrase: "its done", at: "waitStuck", calls: [["humanDone", "run-1"]] },
-  { phrase: "its done", at: "waitManual", calls: [["checkPost", "run-1", "wait"]] },
-  { phrase: "its done", at: "running", calls: [["checkPost", "run-1", "step"]] },
-  { phrase: "its done", at: "parked", calls: [["controlRun", "run-1", "resume"], ["checkPost", "run-1", "step"]] },
-  { phrase: "ok sorted", at: "waitLogin", calls: [["checkPost", "run-1", "wait"]] },
-  { phrase: "ok sorted", at: "waitCode", calls: [["checkPost", "run-1", "wait"]] },
-  { phrase: "ok sorted", at: "waitStuck", calls: [["humanDone", "run-1"], ["checkPost", "run-1", "wait"]], over: { humanDone: null } },
-  { phrase: "I pressed Send", at: "review", calls: [["userSubmitted", "run-1"]] },
-  { phrase: "I pressed Send", at: "waitApprove", calls: [["userSubmitted", "run-1"], ["checkPost", "run-1", "wait"]], over: { userSubmitted: null } },
-  { phrase: "I pressed Send", at: "done", calls: [["summary", "run-1"]] },
-  { phrase: "I pressed Send", at: "failed", calls: [["summary", "run-1"]] },
-  { phrase: "type it again", at: "running", calls: [["abortCurrentStep", "run-1"], ["redoStep", "run-1"]] },
-  { phrase: "type it again", at: "waitApprove", calls: [["abortCurrentStep", "run-1"], ["redoStep", "run-1"]] },
-  { phrase: "type it again", at: "waitLogin", calls: [["fillLogin", "run-1"]] },
-  { phrase: "type it again", at: "failed", calls: [["runAgain", "chat-1", "run-1"]] },
-  { phrase: "type it again", at: "needsRepair", calls: [["heal", "run-1", undefined]] },
-  { phrase: "stop that", at: "running", calls: [["controlRun", "run-1", "stop"]] },
-  { phrase: "stop that", at: "waitApprove", calls: [["controlRun", "run-1", "stop"]] },
-  { phrase: "first check my email", at: "running", calls: [["parkRun", "chat-1", "run-1"], ["start", "chat-1", "check my email"]] },
-  { phrase: "first check my email", at: "waitApprove", calls: [["parkRun", "chat-1", "run-1"], ["start", "chat-1", "check my email"]] },
-  { phrase: "play husn song on youtube", at: "running", calls: [["newChat", "play husn song on youtube"]] },
-  { phrase: "play husn song on youtube", at: "waitLogin", calls: [["newChat", "play husn song on youtube"]] },
-  { phrase: "play husn song on youtube", at: "idle", calls: [["start", "chat-1", "play husn song on youtube"]] },
-  { phrase: "play husn song on youtube", at: "done", calls: [["start", "chat-1", "play husn song on youtube"]] },
-  { phrase: "yes", at: "waitApprove", calls: [["approveClick", "run-1", "g-submit"]] },
-  { phrase: "no, change the message to hello", at: "waitApprove", calls: [["declineSubmit", "run-1", "change the message to hello"]] },
-  { phrase: "search for chinnu first", at: "running", calls: [["steerRun", "run-1", "search for chinnu first"]] },
-  { phrase: "search for chinnu first", at: "waitLogin", calls: [["steerRun", "run-1", "search for chinnu first"]] },
-  { phrase: "search for chinnu first", at: "needsRepair", calls: [["heal", "run-1", "search for chinnu first"]] },
-  { phrase: "always search before you open a chat", at: "waitApprove", calls: [["keepRule", "chat-1", "always search before you open a chat"]] },
-  { phrase: "what are you doing?", at: "running", calls: [] },
-];
+/** Words that pass every guard (no digit, no "?", 3+ words) so the fake brain decides. */
+const PLAIN = "please do that for me";
 
-for (const c of CASES) {
-  test(`owner: "${c.phrase}" at ${c.at} -> ${c.calls.map((x) => x[0]).join(" + ") || "words only"}`, async () => {
-    const w = world(SAMPLES[c.at]!, ownerBrain, c.over ? { over: c.over } : {});
-    const h = await handleUserEvent("chat-1", say(c.phrase), w.deps);
-    assert.deepEqual(w.calls, c.calls);
-    assert.equal(h.intent?.intent, OWNER[c.phrase]!.intent);
-    assert.equal(w.replies.length, 1, "exactly one reply");
-    if (guarded(c.at, c.phrase)) assert.equal(w.offered.length, 0, "R2 guard: no model call, the page check decides");
-    else assert.equal(w.replies[0], `brain: ${OWNER[c.phrase]!.intent}`, "the brain's words, after the action worked");
-  });
-}
-
-test("the brain is never offered a disallowed intent; a model that ignores the list runs nothing (every sample x phrase)", async () => {
-  for (const [at, f] of Object.entries(SAMPLES)) {
-    const allowed = allowedIntents(deriveState(f));
-    for (const phrase of Object.keys(OWNER)) {
-      const w = world(f, ownerBrain, { ignoreEnum: true });
-      const h = await handleUserEvent("chat-1", say(phrase), w.deps);
-      if (guarded(at as keyof typeof SAMPLES, phrase)) {
-        assert.deepEqual(w.offered, [], `${at} "${phrase}": guarded, no model call`);
-        assert.ok(w.calls.every((c) => c[0] === "checkPost" || c[0] === "stepByYou" || c[0] === "humanDone"), "only a page check");
-        assert.equal(w.replies.length, 1);
-        continue;
-      }
-      assert.deepEqual(w.offered, [allowed], `${at}: the offered list is allowedIntents`);
-      assert.ok(w.offered[0]!.every((i) => allowed.includes(i)));
-      const want = OWNER[phrase]!.intent;
-      if (!allowed.includes(want)) {
-        assert.deepEqual(w.calls, [], `${at} "${phrase}": nothing runs`);
-        assert.equal(h.ok, false);
-        assert.match(w.replies[0]!, /^I cannot do that now\. You can /);
-      }
-      assert.equal(w.replies.length, 1, `${at} "${phrase}": one reply`);
-      for (const re of CANNED) assert.doesNotMatch(w.replies[0]!, re);
+test("behaviour of every cell: each state row x each intent runs the right effects (or nothing)", async () => {
+  for (const key of STATE_KEYS) {
+    assert.equal(stateKey(deriveState(ROWS[key])), key, `sample for ${key}`);
+    const want = RUNS[key].split(" ");
+    assert.equal(want.length, INTENT_NAMES.length, key);
+    for (const [i, intent] of INTENT_NAMES.entries()) {
+      const w = world(ROWS[key], () => SAMPLE[intent], { ignoreEnum: true });
+      const h = await handleUserEvent("chat-1", say(PLAIN), w.deps);
+      const got = w.calls.length ? names(w.calls).join("+") : h.action && h.action.kind !== "not_allowed" ? "." : "x";
+      assert.equal(got, want[i], `${key} x ${intent}`);
+      assert.equal(w.replies.length, 1, `${key} x ${intent}: one reply`);
+      if (got !== "x") assert.equal(w.txs, 1, `${key} x ${intent}: one transaction`);
     }
   }
 });
 
-test("approve is offered only at the approve wait: \"yes\" elsewhere is never a click", async () => {
-  for (const [at, f] of Object.entries(SAMPLES)) {
-    const w = world(f, ownerBrain);
-    await handleUserEvent("chat-1", say("yes"), w.deps);
-    const offered = w.offered[0]!;
-    assert.equal(offered.includes("approve"), at === "waitApprove" || at === "review", at);
-    if (!offered.includes("approve")) assert.ok(!names(w.calls).includes("approveClick"), at);
+// ── the owner's phrases ──
+
+const OWNER: Record<string, Intent> = {
+  "its done now": { intent: "confirm_done" },
+  "ok sorted it": { intent: "confirm_done" },
+  "I pressed Send": { intent: "confirm_done" },
+  "type it again": { intent: "retry_step" },
+  "please stop that": { intent: "stop" },
+  "first check my email": { intent: "side_task", order: "check my email" },
+  "play husn song on youtube": { intent: "new_order", order: "play husn song on youtube" },
+  "yes": { intent: "approve" },
+  "no, change the message to hello": { intent: "decline", instead: "change the message to hello" },
+};
+const ownerBrain = (t: string) => OWNER[t] ?? { intent: "question" };
+
+const CASES: { phrase: string; at: StateKey; calls: Call[]; over?: Over }[] = [
+  { phrase: "its done now", at: "wait:stuck", calls: [["humanDone", "run-1"]] },
+  { phrase: "its done now", at: "running", calls: [["checkPost", "run-1", "step"]] },
+  { phrase: "ok sorted it", at: "wait:stuck", calls: [["humanDone", "run-1"], ["checkPost", "run-1", "wait"]], over: { humanDone: null } },
+  { phrase: "I pressed Send", at: "wait:review", calls: [["userSubmitted", "run-1"]] },
+  { phrase: "I pressed Send", at: "wait:approve", calls: [["checkPost", "run-1", "wait"]] },
+  { phrase: "I pressed Send", at: "done", calls: [["summary", "run-1"]] },
+  { phrase: "type it again", at: "running", calls: [["abortCurrentStep", "run-1"], ["redoStep", "run-1"]] },
+  { phrase: "type it again", at: "wait:login", calls: [["fillLogin", "run-1"]] },
+  { phrase: "type it again", at: "failed", calls: [["runAgain", "chat-1", "run-1"]] },
+  { phrase: "please stop that", at: "wait:approve", calls: [["controlRun", "run-1", "stop"]] },
+  { phrase: "first check my email", at: "running", calls: [["parkRun", "chat-1", "run-1"], ["start", "chat-1", "check my email"]] },
+  { phrase: "play husn song on youtube", at: "running", calls: [["newChat", "play husn song on youtube"]] },
+  { phrase: "play husn song on youtube", at: "parked", calls: [["parkRun", "chat-1", "run-1"], ["start", "chat-1", "play husn song on youtube"]] },
+  { phrase: "yes", at: "wait:approve", calls: [["approveClick", "run-1", "g-submit"]] },
+  { phrase: "no, change the message to hello", at: "wait:approve", calls: [["declineSubmit", "run-1", "change the message to hello"]] },
+];
+
+for (const c of CASES) {
+  test(`owner: "${c.phrase}" at ${c.at} -> ${c.calls.map((x) => x[0]).join(" + ")}`, async () => {
+    const w = world(ROWS[c.at], ownerBrain, c.over ? { over: c.over } : {});
+    const h = await handleUserEvent("chat-1", say(c.phrase), w.deps);
+    assert.deepEqual(w.calls, c.calls);
+    assert.equal(h.intent?.intent, OWNER[c.phrase]!.intent);
+    assert.deepEqual(w.replies, [`brain: ${OWNER[c.phrase]!.intent}`], "one reply: the brain's words, after the action worked");
+  });
+}
+
+test("the brain is offered exactly allowedIntents; a model that ignores the list runs nothing", async () => {
+  for (const key of STATE_KEYS) {
+    const allowed = allowedIntents(deriveState(ROWS[key]));
+    for (const name of INTENT_NAMES) {
+      const w = world(ROWS[key], () => SAMPLE[name], { ignoreEnum: true });
+      const h = await handleUserEvent("chat-1", say(PLAIN), w.deps);
+      assert.deepEqual(w.offered, [allowed], key);
+      if (!allowed.includes(name)) {
+        assert.deepEqual(w.calls, [], `${key} ${name}`);
+        assert.equal(w.txs, 0, "no transaction for a refused pick");
+        assert.equal(h.ok, false);
+        assert.match(w.replies[0]!, /^I cannot do that now\. You can /);
+      }
+    }
   }
 });
 
-test("[Yes] button, side panel and the word yes / done give the same transition", async () => {
-  const f = SAMPLES.waitApprove!;
-  const runs = async (ev: UserEvent) => {
-    const w = world(f, ownerBrain);
-    await handleUserEvent("chat-1", ev, w.deps);
-    return w;
-  };
-  const yesWords = await runs(say("yes"));
-  const yesButton = await runs({ via: "button", intent: { intent: "approve" } });
-  assert.deepEqual(yesButton.calls, yesWords.calls);
-  assert.deepEqual(yesButton.replies, [], "a button gets its status line back, no chat card");
-  const doneWords = await runs(say("I pressed Send"));
-  const panel = await runs({ via: "panel", frame: { t: "continue" } });
-  assert.deepEqual(panel.calls, doneWords.calls);
-  const stopPanel = await runs({ via: "panel", frame: { t: "control", action: "stop" } });
-  const stopWords = await runs(say("stop that"));
-  assert.deepEqual(stopPanel.calls, stopWords.calls);
+test("\"yes\" at a field review with no gate is not a click and records no user submit", async () => {
+  const w = world(ROWS["wait:review"], ownerBrain);
+  await handleUserEvent("chat-1", say("yes"), w.deps);
+  assert.ok(!w.offered[0]!.includes("approve"));
+  assert.deepEqual(w.calls, []);
+  const slash = world(ROWS["wait:review"], ownerBrain);
+  await handleUserEvent("chat-1", say("/yes"), slash.deps);
+  assert.deepEqual(slash.calls, [], "/yes there is refused");
+  const button = world(ROWS["wait:review"], ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-submit" }), button.deps);
+  assert.deepEqual(button.calls, []);
 });
 
-test("a button result returns the status line; a bad button and take_over / skip frames run nothing", async () => {
-  const w = world(SAMPLES.running!, ownerBrain);
-  const h = await handleUserEvent("chat-1", { via: "button", intent: { intent: "pause" } }, w.deps);
-  assert.equal(h.reply, CONTROL_TERMS.done.pause);
+// ── D-rev19 item 1: the R2 guard at login / OTP / captcha / payment / signing waits and on a password page ──
+
+const SECRET_WAITS: Record<string, ControllerFacts> = Object.fromEntries(
+  ["LOGIN", "OTP", "CAPTCHA", "PAYMENT", "DSC", "EVC", "AADHAAR"].map((k) => [k, R({ status: "waiting_human", openGate: { id: `g-${k}`, kind: k } })]),
+);
+SECRET_WAITS.secretField = R({ status: "running", secretField: true });
+
+test("a code-like token is never kept, never sent to the model, and closes nothing", async () => {
+  for (const [at, f] of Object.entries(SECRET_WAITS)) {
+    for (const text of ["482913", "my otp is 482913", "x7Kp2", "is it 4829?"]) {
+      const w = world(f, ownerBrain);
+      const h = await handleUserEvent("chat-1", say(text), w.deps);
+      assert.deepEqual(w.offered, [], `${at} "${text}": no model call`);
+      assert.deepEqual(w.users, [SECRET_NOT_KEPT], "not stored");
+      assert.deepEqual(w.calls, [], "nothing runs");
+      assert.equal(w.txs, 0);
+      assert.deepEqual(w.replies, [SECRET_IN_CHAT]);
+      assert.deepEqual(w.buttons[0]!.map((b) => b.intent.intent), ["confirm_done"], "the card's [done] button");
+      assert.equal(h.ok, false);
+    }
+  }
+});
+
+test("1-2 unknown words (\"ok sorted\", \"not received\", \"stop please\", \"no wait\" …) close nothing: a fixed reply with [done] [stop]", async () => {
+  for (const [at, f] of Object.entries(SECRET_WAITS)) {
+    for (const text of ["ok sorted", "its done", "not received", "resend otp", "cancel it", "stop please", "no wait", "sunshine"]) {
+      const w = world(f, ownerBrain);
+      await handleUserEvent("chat-1", say(text), w.deps);
+      assert.deepEqual(w.offered, [], `${at} "${text}": no model call`);
+      assert.deepEqual(w.users, [SECRET_NOT_KEPT]);
+      assert.deepEqual(w.calls, [], `${at} "${text}": nothing runs, no gate closes`);
+      assert.deepEqual(w.replies, [CONTROL_TERMS.typeOnPage]);
+      assert.deepEqual(w.buttons[0]!.map((b) => b.intent.intent), ["confirm_done", "stop"]);
+    }
+  }
+});
+
+test("a stop word still stops (never by closing the gate)", async () => {
+  for (const text of ["stop", "cancel"]) {
+    const w = world(SECRET_WAITS.OTP!, () => ({ intent: "stop" }));
+    await handleUserEvent("chat-1", say(text), w.deps);
+    assert.deepEqual(w.calls, [["controlRun", "run-1", "stop"]], text);
+  }
+  // the [stop] button of the fixed reply
+  const b = world(SECRET_WAITS.OTP!, ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "stop" }), b.deps);
+  assert.deepEqual(b.calls, [["controlRun", "run-1", "stop"]]);
+});
+
+test("short questions reach the brain at a secret wait", async () => {
+  for (const [at, f] of Object.entries(SECRET_WAITS)) {
+    for (const text of ["which number?", "why otp?", "number?", "otp where?", "where is it"]) {
+      const w = world(f, () => ({ intent: "question" }));
+      await handleUserEvent("chat-1", say(text), w.deps);
+      assert.equal(w.offered.length, 1, `${at} "${text}"`);
+      assert.deepEqual(w.calls, []);
+    }
+  }
+});
+
+test("secretGuard: code, question, words, or nothing; only at a secret wait", () => {
+  const otp = deriveState(SECRET_WAITS.OTP!);
+  assert.equal(secretGuard(otp, "482913"), "code");
+  assert.equal(secretGuard(otp, "which number?"), "question");
+  assert.equal(secretGuard(otp, "not received"), "words");
+  assert.equal(secretGuard(otp, "stop"), null, "a known command word goes on");
+  assert.equal(secretGuard(otp, "I did not get the code yet"), null, "a sentence goes to the brain (blinded there)");
+  assert.equal(secretGuard(deriveState(ROWS.running), "482913"), null, "no secret wait");
+  assert.equal(secretGuard(deriveState(ROWS["wait:approve"]), "not received"), null, "SUBMIT is no secret wait");
+});
+
+// ── D-rev19 item 2: [Yes] carries its gate id ──
+
+test("[Yes] / [No] with an old gate id (an old card, another tab) are refused: nothing is clicked", async () => {
+  const old = world(ROWS["wait:approve"], ownerBrain);
+  const h = await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-old" }), old.deps);
+  assert.deepEqual(old.calls, []);
+  assert.equal(h.reply, CONTROL_TERMS.oldQuestion);
+  const none = world(ROWS["wait:approve"], ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "approve" }), none.deps);
+  assert.deepEqual(none.calls, [], "a button without its gate id is refused");
+  const no = world(ROWS["wait:approve"], ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "decline", gateId: "g-old" }), no.deps);
+  assert.deepEqual(no.calls, []);
+  // Two tabs: the card of tab A (gate g-a) while the chat's run now waits at tab B's gate (g-b).
+  const twoTabs = world(R({ status: "waiting_human", phase: "gate", openGate: { id: "g-b", kind: "SUBMIT" } }), ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-a" }), twoTabs.deps);
+  assert.deepEqual(twoTabs.calls, []);
+  await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-b" }), twoTabs.deps);
+  assert.deepEqual(twoTabs.calls, [["approveClick", "run-1", "g-b"]]);
+});
+
+test("[Yes] button and the word yes give the same click; panel continue = \"I pressed Send\"", async () => {
+  const words = world(ROWS["wait:approve"], ownerBrain);
+  await handleUserEvent("chat-1", say("yes"), words.deps);
+  const button = world(ROWS["wait:approve"], ownerBrain);
+  const h = await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-submit" }), button.deps);
+  assert.deepEqual(button.calls, words.calls);
+  assert.deepEqual(button.replies, [], "a button gets its status line back, no chat card");
+  assert.equal(h.reply, CONTROL_TERMS.done.approve_click);
+  const panel = world(ROWS["wait:approve"], ownerBrain);
+  await handleUserEvent("chat-1", { via: "panel", id: "f-1", frame: { t: "continue" } }, panel.deps);
+  const sent = world(ROWS["wait:approve"], ownerBrain);
+  await handleUserEvent("chat-1", say("I pressed Send"), sent.deps);
+  assert.deepEqual(panel.calls, sent.calls);
+});
+
+// ── D-rev19 item 3: one transaction, the state checked again under the lock, one event once ──
+
+test("a double click does nothing the second time (idempotency key per event)", async () => {
+  const w = world(ROWS.running, ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "pause" }, "card-7:run_pause"), w.deps);
+  const again = await handleUserEvent("chat-1", press({ intent: "pause" }, "card-7:run_pause"), w.deps);
   assert.deepEqual(w.calls, [["controlRun", "run-1", "pause"]]);
-  const bad = world(SAMPLES.running!, ownerBrain);
-  const b = await handleUserEvent("chat-1", { via: "button", intent: { intent: "click_anything" } }, bad.deps);
-  assert.equal(b.ok, false);
-  assert.deepEqual(bad.calls, []);
-  for (const action of ["take_over", "skip"] as const) {
-    assert.equal(panelIntent({ t: "control", action }), null);
-    const p = world(SAMPLES.running!, ownerBrain);
-    const r = await handleUserEvent("chat-1", { via: "panel", frame: { t: "control", action } }, p.deps);
-    assert.deepEqual(p.calls, []);
-    assert.equal(r.reply, "");
+  assert.equal(again.ok, false);
+  assert.equal(again.reply, "");
+});
+
+test("the state moved between the brain's view and the lock: nothing runs, one honest line", async () => {
+  const w = world(ROWS["wait:approve"], ownerBrain, { locked: R({ status: "running", phase: "explore" }) });
+  const h = await handleUserEvent("chat-1", say("yes"), w.deps);
+  assert.deepEqual(w.calls, [], "no click: the approve wait is gone");
+  assert.deepEqual(w.replies, [CONTROL_TERMS.movedOn]);
+  assert.equal(h.ok, false);
+  // A button is checked against the locked state only.
+  const b = world(ROWS.running, ownerBrain, { locked: R({ status: "done" }) });
+  await handleUserEvent("chat-1", press({ intent: "pause" }), b.deps);
+  assert.deepEqual(b.calls, [], "pause after the end is refused under the lock");
+});
+
+test("park_and_start is one transaction: a failed start undoes the park", async () => {
+  const w = world(ROWS.running, ownerBrain, { over: { start: { ok: false, say: "I could not start that." } } });
+  const h = await handleUserEvent("chat-1", say("first check my email"), w.deps);
+  assert.equal(w.txs, 1);
+  assert.equal(w.rolledBack, 1);
+  assert.deepEqual(w.calls, [], "the park is rolled back with the failed start");
+  assert.deepEqual(w.replies, ["I could not start that."]);
+  assert.equal(h.ok, false);
+});
+
+// ── D-rev19 item 4: demo / prepare never skip the check at login, code, manual waits ──
+
+test("demo: auto-continue at a LOGIN wait checks the page (no end of recording)", async () => {
+  const w = world(R({ status: "waiting_human", mode: "demo", openGate: { id: "g", kind: "LOGIN" } }), ownerBrain);
+  await handleUserEvent("chat-1", { via: "panel", id: "f-2", frame: { t: "continue", auto: true } }, w.deps);
+  assert.deepEqual(w.calls, [["checkPost", "run-1", "wait"]]);
+});
+
+test("prepare: a secret typed at a captcha wait marks no step done", async () => {
+  const w = world(R({ status: "waiting_human", mode: "prepare", openGate: { id: "g", kind: "CAPTCHA" } }), () => ({ intent: "confirm_done" }));
+  await handleUserEvent("chat-1", say("x7Kp2"), w.deps);
+  await handleUserEvent("chat-1", say("done it"), w.deps);
+  assert.deepEqual(w.calls, []);
+  const button = world(R({ status: "waiting_human", mode: "prepare", openGate: { id: "g", kind: "CAPTCHA" } }), ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "confirm_done" }), button.deps);
+  assert.deepEqual(button.calls, [["checkPost", "run-1", "wait"]], "the [done] button checks, never step_by_you");
+});
+
+test("demo / prepare on their own rows: done ends the recording, again shows the copy card", async () => {
+  const demo = world(R({ status: "running", mode: "demo" }), () => ({ intent: "confirm_done" }));
+  await handleUserEvent("chat-1", say(PLAIN), demo.deps);
+  assert.deepEqual(demo.calls, [["endRecording", "run-1"]]);
+  const prep = world(R({ status: "running", mode: "prepare" }), () => ({ intent: "retry_step" }));
+  await handleUserEvent("chat-1", say(PLAIN), prep.deps);
+  assert.deepEqual(prep.calls, [["showCopyCard", "run-1"]]);
+});
+
+// ── failures and words ──
+
+const CODE_WORDS = /\b(gate|session|run_id|runId|null|undefined|error|exception|stack)\b/i;
+
+test("every effect failure is told in plain words (the brain's promise never shows)", async () => {
+  for (const key of STATE_KEYS) {
+    for (const name of INTENT_NAMES) {
+      const fails: Over = Object.fromEntries(EFFECT_NAMES.map((n) => [n, n === "abortCurrentStep" ? false : { ok: false }]));
+      const w = world(ROWS[key], () => SAMPLE[name], { ignoreEnum: true, over: fails });
+      const h = await handleUserEvent("chat-1", say(PLAIN), w.deps);
+      if (!w.calls.length) continue;
+      assert.equal(h.ok, false, `${key} ${name}`);
+      assert.deepEqual(w.replies, [CONTROL_TERMS.failed], `${key} ${name}`);
+      assert.doesNotMatch(w.replies[0]!, CODE_WORDS);
+    }
   }
+  const said = world(ROWS.running, ownerBrain, { over: { newChat: { ok: false, say: "The browser is busy with another task." } } });
+  await handleUserEvent("chat-1", say("play husn song on youtube"), said.deps);
+  assert.deepEqual(said.replies, ["The browser is busy with another task."]);
+});
+
+test("a code fact replaces the brain's words; no model answer is one honest line", async () => {
+  const said = world(ROWS.running, ownerBrain, { over: { newChat: { ok: true, say: "I started it in chat 2." } } });
+  await handleUserEvent("chat-1", say("play husn song on youtube"), said.deps);
+  assert.deepEqual(said.replies, ["I started it in chat 2."]);
+  const none = world(ROWS.running, () => null);
+  const h = await handleUserEvent("chat-1", say(PLAIN), none.deps);
+  assert.deepEqual(none.calls, []);
+  assert.deepEqual(none.replies, [CONTROL_TERMS.noThink]);
+  assert.equal(h.ok, false);
 });
 
 test("resume: a parked side task is unparked (J7); a user pause resumes in place", async () => {
   const side = world({ run: { id: "run-2", mode: "training", status: "done" }, parkedRunId: "run-1" }, () => ({ intent: "resume" }));
-  await handleUserEvent("chat-1", say("go back to it"), side.deps);
+  await handleUserEvent("chat-1", say(PLAIN), side.deps);
   assert.deepEqual(side.calls, [["unparkRun", "chat-1", "run-1"]]);
-  const mine = world(SAMPLES.parked!, () => ({ intent: "resume" }));
-  await handleUserEvent("chat-1", say("go on"), mine.deps);
-  assert.deepEqual(mine.calls, [["controlRun", "run-1", "resume"]]);
+  const sideNew = world({ run: { id: "run-2", mode: "training", status: "done" }, parkedRunId: "run-1" }, () => SAMPLE.new_order);
+  await handleUserEvent("chat-1", say(PLAIN), sideNew.deps);
+  assert.deepEqual(sideNew.calls, [["start", "chat-1", "play husn song on youtube"]], "already parked: just start");
+  const busy = world({ run: { id: "run-2", mode: "training", status: "running" }, parkedRunId: "run-1" }, () => SAMPLE.side_task);
+  await handleUserEvent("chat-1", say(PLAIN), busy.deps);
+  assert.deepEqual(busy.calls, [["newChat", "check my email"]], "one parked run per chat: a second side task goes to a new chat");
 });
 
-test("with a parked run already, a side task starts in a new chat (one parked run per chat, never blocks)", async () => {
-  const w = world({ run: { id: "run-2", mode: "training", status: "running" }, parkedRunId: "run-1" }, ownerBrain);
-  await handleUserEvent("chat-1", say("first check my email"), w.deps);
-  assert.deepEqual(w.calls, [["newChat", "check my email"]]);
-});
-
-test("the reply is written after the result: a failed effect never shows the brain's promise", async () => {
-  const w = world(SAMPLES.waitApprove!, ownerBrain, { over: { approveClick: { ok: false } } });
-  const h = await handleUserEvent("chat-1", say("yes"), w.deps);
-  assert.equal(h.ok, false);
-  assert.deepEqual(w.replies, [CONTROL_TERMS.failed]);
-  const said = world(SAMPLES.running!, ownerBrain, { over: { newChat: { ok: true, say: "I started it in chat 2." } } });
-  await handleUserEvent("chat-1", say("play husn song on youtube"), said.deps);
-  assert.deepEqual(said.replies, ["I started it in chat 2."], "a code fact replaces the brain's words");
-  const failSaid = world(SAMPLES.running!, ownerBrain, { over: { parkRun: { ok: false, say: "This task cannot wait now." } } });
-  await handleUserEvent("chat-1", say("first check my email"), failSaid.deps);
-  assert.deepEqual(names(failSaid.calls), ["parkRun"], "no start after a failed park");
-  assert.deepEqual(failSaid.replies, ["This task cannot wait now."]);
-});
-
-test("no model answer: one honest line, nothing runs", async () => {
-  const w = world(SAMPLES.running!, () => null);
-  const h = await handleUserEvent("chat-1", say("its done"), w.deps);
-  assert.deepEqual(w.calls, []);
-  assert.deepEqual(w.replies, [CONTROL_TERMS.noThink]);
-  assert.equal(h.ok, false);
-});
-
-test("R2: a short secret-like reply at a login / OTP / payment wait is not kept, not sent to the model; code checks the page", async () => {
-  for (const at of ["waitLogin", "waitCode", "waitManual"] as const) {
-    // The page still shows the step: the honest line, and the words reach no effect.
-    const w = world(SAMPLES[at]!, ownerBrain, { over: { checkPost: { ok: false, say: "The login is still on the page." } } });
-    await handleUserEvent("chat-1", say("sunshine2"), w.deps);
-    assert.deepEqual(w.offered, [], `${at}: no model call`);
-    assert.deepEqual(w.users, [SECRET_NOT_KEPT]);
-    assert.deepEqual(w.replies, [SECRET_IN_CHAT]);
-    assert.deepEqual(w.calls, [["checkPost", "run-1", "wait"]], "only the page check runs; it gets no words");
+test("panel frames: take_over and skip keep their own path; a bad button runs nothing", async () => {
+  for (const action of ["take_over", "skip"] as const) {
+    assert.equal(panelIntent({ t: "control", action }), null);
+    const p = world(ROWS.running, ownerBrain);
+    const r = await handleUserEvent("chat-1", { via: "panel", id: `f-${action}`, frame: { t: "control", action } }, p.deps);
+    assert.deepEqual(p.calls, []);
+    assert.equal(r.reply, "");
   }
-  // "ok sorted" at the login: the same guard (two unknown words), and the page check passes: the run goes on.
-  const ok = world(SAMPLES.waitLogin!, ownerBrain);
-  await handleUserEvent("chat-1", say("ok sorted"), ok.deps);
-  assert.deepEqual(ok.offered, []);
-  assert.deepEqual(ok.calls, [["checkPost", "run-1", "wait"]]);
-  assert.deepEqual(ok.replies, [CONTROL_TERMS.done.check_wait]);
-  // A known command word goes to the brain as usual.
-  const stop = world(SAMPLES.waitLogin!, ownerBrain);
-  await handleUserEvent("chat-1", say("stop"), stop.deps);
-  assert.equal(stop.offered.length, 1);
+  const bad = world(ROWS.running, ownerBrain);
+  const b = await handleUserEvent("chat-1", press({ intent: "click_anything" }), bad.deps);
+  assert.equal(b.ok, false);
+  assert.deepEqual(bad.calls, []);
 });
 
 test("ORCHESH_BRAIN=0: '/' commands and buttons only; plain words name the buttons (no word list)", async () => {
   const off = { brainOn: false };
-  const done = world(SAMPLES.waitStuck!, ownerBrain, off);
+  const done = world(ROWS["wait:stuck"], ownerBrain, off);
   await handleUserEvent("chat-1", say("/done"), done.deps);
   assert.deepEqual(names(done.calls), ["humanDone"]);
   assert.deepEqual(done.offered, [], "no model call");
-  const words = world(SAMPLES.waitStuck!, ownerBrain, off);
-  await handleUserEvent("chat-1", say("its done"), words.deps);
+  const words = world(ROWS["wait:stuck"], ownerBrain, off);
+  await handleUserEvent("chat-1", say("its done now"), words.deps);
   assert.deepEqual(words.calls, []);
   assert.deepEqual(words.replies, [CONTROL_TERMS.useButtons]);
-  const order = world(SAMPLES.idle!, ownerBrain, off);
+  const order = world(ROWS.idle, ownerBrain, off);
   await handleUserEvent("chat-1", say("message chinnu saying hi on whatsapp"), order.deps);
   assert.deepEqual(order.calls, [["start", "chat-1", "message chinnu saying hi on whatsapp"]]);
-  const slashOn = world(SAMPLES.waitApprove!, ownerBrain);
-  await handleUserEvent("chat-1", say("/no change the message to hello"), slashOn.deps);
-  assert.deepEqual(slashOn.calls, [["declineSubmit", "run-1", "change the message to hello"]]);
-  assert.deepEqual(slashOn.offered, [], "a / command never goes to the model");
-  const unknown = world(SAMPLES.running!, ownerBrain);
+  const no = world(ROWS["wait:approve"], ownerBrain);
+  await handleUserEvent("chat-1", say("/no change the message to hello"), no.deps);
+  assert.deepEqual(no.calls, [["declineSubmit", "run-1", "change the message to hello"]]);
+  const unknown = world(ROWS.running, ownerBrain);
   await handleUserEvent("chat-1", say("/frobnicate"), unknown.deps);
   assert.deepEqual(unknown.replies, [CONTROL_TERMS.useButtons]);
 });
@@ -307,41 +476,17 @@ test("slashIntent: the explicit syntax", () => {
   assert.equal(slashIntent("done"), null);
 });
 
-test("other actions: start question, page-load step, review save, rule everywhere", async () => {
+test("other actions: start question, page-load step, review name, a choice", async () => {
   const held = world({ run: null, parkedRunId: null, startAsk: true }, () => ({ intent: "stop" }));
-  await handleUserEvent("chat-1", say("forget it"), held.deps);
+  await handleUserEvent("chat-1", say(PLAIN), held.deps);
   assert.deepEqual(held.calls, [["dropStart", "chat-1"]]);
   const load = world(R({ status: "waiting_human", phase: "stuck", stuckLoad: true }), () => ({ intent: "retry_step" }));
-  await handleUserEvent("chat-1", say("try again"), load.deps);
+  await handleUserEvent("chat-1", say(PLAIN), load.deps);
   assert.deepEqual(load.calls, [["pageLoadAgain", "run-1"]]);
-  const name = world(SAMPLES.done!, () => ({ intent: "answer" }));
-  await handleUserEvent("chat-1", say("message chinnu"), name.deps);
-  assert.deepEqual(name.calls, [["saveSkill", "run-1", "message chinnu"]], "§6.3 REVIEW: an answer is the name for [Save]");
-  const value = world(SAMPLES.waitAnswer!, () => ({ intent: "answer", option: 2 }));
-  await handleUserEvent("chat-1", say("the second one"), value.deps);
-  assert.deepEqual(value.calls, [["answer", "chat-1", "run-1", "the second one", 2]]);
-  for (const [at, f] of Object.entries(SAMPLES)) {
-    const w = world(f, ownerBrain);
-    await handleUserEvent("chat-1", say("always search before you open a chat"), w.deps);
-    assert.deepEqual(w.calls, [["keepRule", "chat-1", "always search before you open a chat"]], at);
-  }
-});
-
-test("demo and prepare: 'its done' and 'type it again' follow §6.4", async () => {
-  const demo = world(R({ status: "running", mode: "demo" }), ownerBrain);
-  await handleUserEvent("chat-1", say("its done"), demo.deps);
-  assert.deepEqual(demo.calls, [["endRecording", "run-1"]]);
-  const again = world(R({ status: "running", mode: "demo" }), ownerBrain);
-  await handleUserEvent("chat-1", say("type it again"), again.deps);
-  assert.deepEqual(again.calls, [["recordAgain", "run-1"]]);
-  const prep = world(R({ status: "waiting_human", mode: "prepare", openGate: { id: "g", kind: "CAPTCHA" } }), ownerBrain);
-  await handleUserEvent("chat-1", say("its done"), prep.deps);
-  assert.deepEqual(prep.calls, [["stepByYou", "run-1"]]);
-  const copy = world(R({ status: "running", mode: "prepare" }), ownerBrain);
-  await handleUserEvent("chat-1", say("type it again"), copy.deps);
-  assert.deepEqual(copy.calls, [["showCopyCard", "run-1"]]);
-  const yes = world(R({ status: "waiting_human", mode: "prepare", openGate: { id: "g", kind: "SUBMIT" } }), ownerBrain);
-  await handleUserEvent("chat-1", say("yes"), yes.deps);
-  assert.ok(!yes.offered[0]!.includes("approve"), "prepare: approve is not used");
-  assert.deepEqual(yes.calls, []);
+  const name = world(ROWS.done, () => ({ intent: "answer" }));
+  await handleUserEvent("chat-1", say("message chinnu on whatsapp"), name.deps);
+  assert.deepEqual(name.calls, [["saveSkill", "run-1", "message chinnu on whatsapp"]], "§6.3 REVIEW: an answer is the name for [Save]");
+  const value = world(ROWS["wait:answer"], () => ({ intent: "answer", option: 2 }));
+  await handleUserEvent("chat-1", say("the second one please"), value.deps);
+  assert.deepEqual(value.calls, [["answer", "chat-1", "run-1", "the second one please", 2]]);
 });

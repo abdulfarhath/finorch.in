@@ -908,6 +908,17 @@ export const CONTROL_TERMS = {
   noThink: "I could not think about that just now. Please say it again in a moment.",
   /** A disallowed intent: what the user can do now instead (`can` = the allowed intents in plain words). */
   notNow: (can: string) => `I cannot do that now. You can ${can}.`,
+  /**
+   * D-rev19: 1-2 unknown words while a login / code / payment step waits: maybe the secret itself, so not kept, not
+   * passed on, and nothing closes. The buttons under it: [done] and [stop] (`buttons`).
+   */
+  typeOnPage: "I did not keep that, in case it is a password or code. Do your step in the site tab, then press done.",
+  /** D-rev19: a [Yes] / [No] of an older card (another question, another tab). */
+  oldQuestion: "This question is old. Use the newest card.",
+  /** D-rev19: the task changed while I read your message (checked again under the lock): nothing was done. */
+  movedOn: "The task changed just now, so I did nothing. Look at the newest card and say it again.",
+  /** Button labels of the controller's own replies. */
+  buttons: { done: "done", stop: "stop" },
   /** No model (ORCHESH_BRAIN=0) and no command: the buttons are the way. */
   useButtons: "Use the buttons on the card, or type a command that starts with /, for example /done or /stop.",
   /** The allowed intents in plain words (for notNow). */

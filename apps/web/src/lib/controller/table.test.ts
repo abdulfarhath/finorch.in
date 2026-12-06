@@ -5,30 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ENUMS, type RunMode } from "@orchesh/shared";
 import { INTENT_NAMES, zIntent, type Intent, type IntentName } from "./intent";
-import { ACTIVE_KEYS, deriveState, STATE_KEYS, stateKey, type ControllerFacts, type ControllerState, type StateKey } from "./state";
-import { ACTION_KINDS, allowedIntents, cellOf, decide, MODE_CELLS, TABLE, type TableRow } from "./table";
-
-// Columns: answer steer confirm_done retry_step approve decline new_order side_task stop pause resume rule save question
-const GRID = `
-idle         | -          | -          | -            | run_again*   | -             | -       | start    | start          | -    | -     | -      | keep_rule | -          | say
-starting     | answer     | keep_hint  | -            | start_again  | -             | -       | new_chat | new_chat       | stop | -     | -      | keep_rule | -          | say
-running      | -          | steer      | check_step   | redo_step    | -             | -       | new_chat | park_and_start | stop | pause | -      | keep_rule | -          | say
-wait:answer  | answer     | keep_hint  | check_wait   | reask        | -             | -       | new_chat | park_and_start | stop | pause | -      | keep_rule | -          | say
-wait:login   | -          | keep_hint  | check_wait   | refill_login | -             | -       | new_chat | park_and_start | stop | pause | -      | keep_rule | -          | say
-wait:code    | -          | keep_hint  | check_wait   | reask        | -             | -       | new_chat | park_and_start | stop | pause | -      | keep_rule | -          | say
-wait:manual  | -          | keep_hint  | check_wait   | reask        | -             | -       | new_chat | park_and_start | stop | pause | -      | keep_rule | -          | say
-wait:stuck   | -          | hint_retry | check_wait   | redo_step    | -             | -       | new_chat | park_and_start | stop | pause | -      | keep_rule | -          | say
-wait:approve | -          | keep_hint  | check_wait   | redo_step    | approve_click | decline | new_chat | park_and_start | stop | pause | -      | keep_rule | -          | say
-needs_repair | -          | hint_retry | repair_note  | heal         | -             | -       | new_chat | park_and_start | stop | pause | -      | keep_rule | -          | say
-parked       | -          | keep_hint  | resume_check | resume_retry | -             | -       | start    | start          | stop | -     | resume | keep_rule | -          | say
-done         | save_skill | -          | summary      | run_again    | -             | -       | start    | start          | -    | -     | -      | keep_rule | save_skill | say
-failed       | -          | -          | summary      | run_again    | -             | -       | start    | start          | -    | -     | -      | keep_rule | -          | say
-`;
-
-const EXPECTED = new Map<StateKey, string[]>(GRID.trim().split("\n").map((line) => {
-  const [key, ...cells] = line.split("|").map((c) => c.trim());
-  return [key as StateKey, cells];
-}));
+import { deriveState, STATE_KEYS, stateKey, type ControllerFacts, type ControllerState, type StateKey } from "./state";
+import { ACTION_KINDS, allowedIntents, cellOf, decide, MODE_CELLS, MODE_KEYS, TABLE, type TableRow } from "./table";
 
 const MODES = ENUMS.runMode;
 
@@ -38,7 +16,7 @@ function stateFor(key: StateKey, mode: RunMode | null, o: { chatSkill?: boolean;
   return {
     name: wait ? "waiting_user" : (key as ControllerState["name"]), wait, mode, runId: key === "idle" ? null : "run-1",
     gateId: key === "wait:approve" ? "gate-1" : null, gateKind: key === "wait:approve" ? "SUBMIT" : null, stuckLoad: false,
-    parkKind: key === "parked" ? "pause" : null, parkedRunId: o.parkedRunId ?? null, chatSkill: o.chatSkill ?? false,
+    parkKind: key === "parked" ? "pause" : null, secretField: false, parkedRunId: o.parkedRunId ?? null, chatSkill: o.chatSkill ?? false,
   };
 }
 
@@ -51,11 +29,10 @@ const SAMPLE: Record<IntentName, Intent> = {
   save: { intent: "save", name: "message chinnu" }, question: { intent: "question" },
 };
 
-test("the table has every state row and every intent column (13 x 14 = 182 cells)", () => {
+test("the table has every state row and every intent column (14 x 14 = 196 cells)", () => {
   assert.deepEqual(Object.keys(TABLE), [...STATE_KEYS]);
   for (const k of STATE_KEYS) assert.deepEqual(Object.keys(TABLE[k]), [...INTENT_NAMES], k);
-  assert.equal(STATE_KEYS.length * INTENT_NAMES.length, 182);
-  assert.deepEqual([...EXPECTED.keys()], [...STATE_KEYS], "the grid names every row");
+  assert.equal(STATE_KEYS.length * INTENT_NAMES.length, 196);
 });
 
 test("a row with a missing cell is a compile error (pnpm typecheck checks this file)", () => {
@@ -65,34 +42,21 @@ test("a row with a missing cell is a compile error (pnpm typecheck checks this f
   assert.equal(Object.keys(broken.idle).length, INTENT_NAMES.length - 1);
 });
 
-test("every cell of SPEC-5 §6.3 in replay and training mode (chat with a skill, nothing parked)", () => {
-  for (const mode of ["replay", "training"] as const) {
-    for (const key of STATE_KEYS) {
-      const row = EXPECTED.get(key)!;
-      INTENT_NAMES.forEach((intent, i) => {
-        const want = row[i]!.replace("*", "");
-        const got = cellOf(stateFor(key, mode, { chatSkill: true }), intent);
-        assert.equal(got ?? "-", want, `${mode} ${key} x ${intent}`);
-      });
-    }
-  }
-});
-
-test("every cell in demo and prepare mode: §6.4 changes confirm_done, retry_step, approve, decline on active rows only", () => {
+test("demo / prepare change confirm_done, retry_step, approve, decline on MODE_KEYS rows only (never login, code, manual)", () => {
   for (const mode of ["demo", "prepare"] as const) {
     for (const key of STATE_KEYS) {
-      const row = EXPECTED.get(key)!;
-      INTENT_NAMES.forEach((intent, i) => {
-        let want: string | null = row[i]!.replace("*", "");
-        if (ACTIVE_KEYS.has(key) && (intent === "confirm_done" || intent === "retry_step" || intent === "approve" || intent === "decline")) {
-          want = MODE_CELLS[mode][intent];
-        }
+      for (const intent of INTENT_NAMES) {
+        const base = cellOf(stateFor(key, "replay", { chatSkill: true }), intent);
         const got = cellOf(stateFor(key, mode, { chatSkill: true }), intent);
-        assert.equal(got ?? "-", want ?? "-", `${mode} ${key} x ${intent}`);
-      });
+        const changes = MODE_KEYS.has(key) && (intent === "confirm_done" || intent === "retry_step" || intent === "approve" || intent === "decline");
+        assert.equal(got, changes ? MODE_CELLS[mode][intent] : base, `${mode} ${key} x ${intent}`);
+      }
     }
   }
-  // Spelled out once, so MODE_CELLS itself is pinned to §6.4.
+  for (const key of ["wait:login", "wait:code", "wait:manual"] as const) {
+    assert.ok(!MODE_KEYS.has(key), key);
+    for (const mode of ["demo", "prepare"] as const) assert.equal(cellOf(stateFor(key, mode), "confirm_done"), "check_wait", `${mode} ${key}`);
+  }
   assert.deepEqual(MODE_CELLS.demo, { confirm_done: "end_recording", retry_step: "record_again", approve: null, decline: null });
   assert.deepEqual(MODE_CELLS.prepare, { confirm_done: "step_by_you", retry_step: "show_copy_card", approve: null, decline: null });
 });
@@ -180,7 +144,8 @@ test("deriveState: no run / start question / working", () => {
 test("deriveState: each wait kind from the open gate, then the training phase", () => {
   const w = (o: Partial<NonNullable<ControllerFacts["run"]>>) => key(facts(run({ status: "waiting_human", ...o })));
   assert.equal(w({ openGate: { id: "g", kind: "SUBMIT" } }), "wait:approve");
-  assert.equal(key(facts(run({ status: "ready_to_submit", phase: "review" }))), "wait:approve", "D-cc2: the field review is an approve wait");
+  assert.equal(key(facts(run({ status: "ready_to_submit", phase: "review" }))), "wait:review", "a field review with no gate is not an approve wait");
+  assert.equal(key(facts(run({ status: "ready_to_submit", phase: "gate", openGate: { id: "g", kind: "SUBMIT" } }))), "wait:approve");
   assert.equal(w({ openGate: { id: "g", kind: "LOGIN" } }), "wait:login");
   for (const k of ["CAPTCHA", "OTP", "AADHAAR"]) assert.equal(w({ openGate: { id: "g", kind: k } }), "wait:code", k);
   for (const k of ["PAYMENT", "DSC", "EVC", "GSK", "BLOCKED", "PORTAL_DOWN", "SETUP"]) assert.equal(w({ openGate: { id: "g", kind: k } }), "wait:manual", k);
@@ -226,6 +191,20 @@ test("deriveState: ended runs, review closed, and a parked run after the side ta
   assert.equal(stateKey(side), "running");
   assert.equal(side.parkedRunId, "run-0");
   assert.equal(cellOf(side, "side_task"), "new_chat", "one parked run per chat");
+});
+
+test("deriveState: a password field on the page (no gate) is a secret field, only for an open run", () => {
+  assert.equal(deriveState(facts(run({ status: "running", secretField: true }))).secretField, true);
+  assert.equal(deriveState(facts(run({ status: "running" }))).secretField, false);
+  assert.equal(deriveState(facts(run({ status: "done", secretField: true }))).secretField, false);
+});
+
+test("parked: a user pause + a new order parks the paused run first (\"Back to …?\" comes); an already parked side task just starts", () => {
+  assert.equal(cellOf(stateFor("parked", "training"), "new_order"), "park_and_start");
+  assert.equal(cellOf(stateFor("parked", "training"), "side_task"), "park_and_start");
+  const side = { ...stateFor("parked", null), parkKind: "side_task" as const };
+  assert.equal(cellOf(side, "new_order"), "start");
+  assert.equal(cellOf(side, "side_task"), "start");
 });
 
 test("deriveState: the mode and the chat's skill pass through", () => {
