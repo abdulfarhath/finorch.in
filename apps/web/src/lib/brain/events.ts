@@ -6,47 +6,61 @@
  * Call sites (after the card's own tx committed): engine/training.ts askFor (value), openTrainingGate (gate),
  * humanStep (stuck), finish (done / failed), pauseWith (failed); engine/loop.ts the replay your_turn (gate),
  * missing_data (value), result (done) and paused error (failed) cards. Use `brainEventLater(userId, runId, kind)`
- * there: it opens its own tx so the model call never holds the loop's run lock.
+ * there. D-rev10: facts are read in one short tx, the model call has its own tx (call() needs one for the caps and
+ * the ai_usage row; the run's `runId` is in it, so the run's token cap counts it), the card goes in a second short
+ * tx. A pause for a token limit or a missing key gets no sentence (it would spend or fail one more call).
  */
+import { AiError } from "@orchesh/ai-proxy";
 import { chatOfRun, eq, runs, withUser, type Tx } from "@orchesh/db";
 import { appDb } from "../db";
+import { runTokenCap } from "../engine/explorer";
 import { appendCard, textCard } from "../orchestrator-chat";
-import { brainOn, brainSentence, modelThink, type Think } from "./brain";
+import { brainOn, modelThink } from "./brain";
 import type { BrainEventKind } from "./context";
+import { brainEventFlow, eventAfterPause, type EventSteps } from "./event-flow";
 import { loadBrainFacts } from "./load";
 
-/** One sentence per run + kind within this window (a gate re-sent after a reconnect, a repeated stuck card). */
-const QUIET_MS = 60_000;
-const g = globalThis as unknown as { orcheshBrainEvents?: Map<string, number> };
-const lastSaid = (g.orcheshBrainEvents ??= new Map());
+export { brainEventFlow, eventAfterPause, type EventFacts, type EventSteps } from "./event-flow";
 
-/**
- * Posts the brain's one sentence for `kind` in the run's chat (text card, `by: "ai"`). False: the flag is off, the run
- * has no chat, the same event (+ `tag`: the gate kind, the step) was said just now, or the model gave no answer.
- * `think` is for tests.
- */
-export async function brainEvent(tx: Tx, runId: string, kind: BrainEventKind, o: { tag?: string; think?: Think } = {}): Promise<boolean> {
-  if (!brainOn()) return false;
-  const key = `${runId}|${kind}|${o.tag ?? ""}`;
-  const at = lastSaid.get(key) ?? 0;
-  if (Date.now() - at < QUIET_MS) return false;
-  const chatId = await chatOfRun(tx, runId);
-  if (!chatId) return false;
-  const [r] = await tx.select({ userId: runs.userId, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
-  if (!r) return false;
-  lastSaid.set(key, Date.now());
-  if (lastSaid.size > 500) for (const k of [...lastSaid.keys()].slice(0, 250)) lastSaid.delete(k);
-  const loaded = await loadBrainFacts(tx, chatId);
-  const s = await brainSentence({ ...loaded.facts, event: kind }, loaded.isValue, o.think ?? modelThink({ tx, userId: r.userId, sessionId: r.sessionId }));
-  if (!s) return false;
-  await appendCard(tx, r.userId, "assistant", textCard(s.text), { by: "ai", tok: s.tok, chatId });
-  return true;
+/** The real steps: each DB part is its own RLS tx as the run's user, so no tx waits on the model's answer. */
+function realSteps(userId: string, runId: string): EventSteps {
+  const db = <T>(fn: (tx: Tx) => Promise<T>) => withUser(appDb(), userId, fn);
+  return {
+    read: () => db(async (tx) => {
+      const chatId = await chatOfRun(tx, runId);
+      if (!chatId) return null;
+      const [r] = await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, runId)).limit(1);
+      if (!r) return null;
+      const loaded = await loadBrainFacts(tx, chatId);
+      return { userId, sessionId: r.sessionId, chatId, mode: r.mode, facts: loaded.facts, isValue: loaded.isValue };
+    }),
+    think: (f) => async (vars) => {
+      // An AiError is caught inside the tx so it commits: the failed request's ai_usage row is kept (call.ts note).
+      const r = await db(async (tx) => {
+        const cap = f.mode === "training" ? await runTokenCap(tx, userId) : undefined;
+        try {
+          return { ok: await modelThink({ tx, userId, runId, sessionId: f.sessionId, ...(cap ? { runTokenCap: cap } : {}) })(vars) };
+        } catch (e) {
+          if (e instanceof AiError) return { err: e };
+          throw e;
+        }
+      });
+      if ("err" in r) throw r.err;
+      return r.ok;
+    },
+    post: (f, text, tok) => db(async (tx) => {
+      await appendCard(tx, userId, "assistant", textCard(text), { by: "ai", tok, chatId: f.chatId });
+    }),
+  };
 }
 
-/** Fire and forget from the run loop: its own RLS tx as the run's user; errors are logged (ids only), never thrown. */
-export function brainEventLater(userId: string, runId: string, kind: BrainEventKind, tag?: string): void {
-  if (!brainOn()) return;
-  void withUser(appDb(), userId, (t) => brainEvent(t, runId, kind, tag ? { tag } : {})).catch((e: unknown) => {
+/**
+ * Fire and forget from the run loop; errors are logged (ids only), never thrown. `o.pause`: the code of the pause
+ * that posted the card (a token limit or key pause gets no sentence).
+ */
+export function brainEventLater(userId: string, runId: string, kind: BrainEventKind, tag?: string, o: { pause?: string } = {}): void {
+  if (!brainOn() || !eventAfterPause(o.pause)) return;
+  void brainEventFlow(runId, kind, tag, realSteps(userId, runId)).catch((e: unknown) => {
     console.error(`brain: event ${kind} for run ${runId} failed: ${e instanceof Error ? e.name : typeof e}`);
   });
 }

@@ -6,6 +6,7 @@
 import { and, chatTaskStateOf, desc, eq, gateEvents, isNull, messages, rulesFor, runs, type Tx } from "@orchesh/db";
 import { labelOfName } from "@orchesh/shared";
 import { NOT_KEPT } from "../chat-turn";
+import { pageHasSecret } from "../engine/hints";
 import { siteKey } from "../memory/memory";
 import { valueCheck } from "../memory/server";
 import { BRAIN_TURNS, cardLine, type BrainFacts, type BrainRun, type BrainTurn, type IsValue } from "./context";
@@ -37,6 +38,7 @@ export async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { ses
   else if (tr?.phase === "away" && tr.away) waitingFor = { kind: "away", host: tr.away.host };
   else if (tr?.phase === "rule" && tr.rule) waitingFor = { kind: "rule", host: tr.rule };
   const current = tr?.inFlight?.reason;
+  const secretField = pageHasSecret(liveSnap(runId));
   return {
     status: r.status, mode: r.mode, sessionId: r.sessionId,
     ...(tr?.phase ? { phase: tr.phase } : {}),
@@ -45,8 +47,16 @@ export async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { ses
     ...(tr?.lastError ? { lastError: tr.lastError } : {}),
     ...(waitingFor ? { waitingFor } : {}),
     ...(tr?.hints?.length ? { hints: tr.hints } : {}),
+    ...(secretField ? { secretField } : {}),
   };
 }
+
+/**
+ * D-rev10: the training loop's last page of this run (engine/training.ts keeps its live runs in this globalThis map,
+ * same server process), read here so the chat knows the page has a password field. No page known: undefined.
+ */
+const liveSnap = (runId: string) =>
+  (globalThis as unknown as { orcheshTraining?: Map<string, { snap?: { els: readonly { secret?: boolean }[] } }> }).orcheshTraining?.get(runId)?.snap;
 
 /** Everything the brain reads for one chat: the last turns, the task, its run, the taught rules. */
 export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFacts> {

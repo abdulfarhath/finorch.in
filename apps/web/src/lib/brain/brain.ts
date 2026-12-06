@@ -11,7 +11,9 @@ import { AiError, call, type CallCtx } from "@orchesh/ai-proxy";
 import { zAiPurpose } from "@orchesh/shared";
 import { isDoneWords } from "../done-words";
 import { hintHasSecret } from "../engine/hints";
-import { brainVars, runIsOpen, typedValues, type BrainFacts, type IsValue } from "./context";
+import {
+  asksForSecret, brainVars, looksLikeSecretReply, runIsOpen, SECRET_IN_CHAT, SECRET_NOT_KEPT, secretWaitOpen, typedValues, type BrainFacts, type IsValue,
+} from "./context";
 import { brainTool, runBrainTools, zBrainOut, type BrainButton, type BrainHands, type BrainOut, type ToolResult } from "./tools";
 
 /** One model turn: the prompt's vars in, the checked `brain_reply` out (+ tokens for the card's `tok`). */
@@ -25,13 +27,13 @@ export const THINK_FAILED = "I could not think about that just now. Your run kee
 export const THINK_FAILED_IDLE = "I could not think about that just now. Please say it again in a moment.";
 export const THINK_FAILED_START = "I could not think about that just now, so I start your task as you wrote it.";
 
-/** The stored user message when it looked like a password or a code (never kept, never sent). */
-export const SECRET_NOT_KEPT = "(Message not kept: it looked like a password or a code.)";
+export { SECRET_IN_CHAT, SECRET_NOT_KEPT };
 const SECRET_FOR_BRAIN = "(the user typed something that looked like a password or a code; it was not kept and you cannot see it)";
 
 /**
  * The real model: prompts/system/brain.md, purpose `chat` (MODEL_SMALL by the prompt's class), forced tool, one
- * ai_usage row per request (call.ts). No `runId` in ctx on purpose: chat words do not use the run's token cap.
+ * ai_usage row per request (call.ts). D-rev10: the caller puts the open run's `runId` (and its cap) in ctx, so the
+ * run's token cap counts brain calls too.
  */
 export function modelThink(ctx: CallCtx): Think {
   return async (vars) => {
@@ -47,9 +49,12 @@ export interface ChatDeps<R> {
   answer(): Promise<R | null>;
   /** "remember …" / "always …" / "never …": an approved rule (plain code). null: not a rule command. */
   teach(): Promise<R | null>;
-  /** The brain's context, read BEFORE this message is stored. `first`: the chat has no task yet (order mark). */
-  facts(): Promise<{ facts: BrainFacts; isValue?: IsValue; first: boolean }>;
-  /** I4: keep typed values in the session vault (the missing_data path). Returns the names saved. */
+  /**
+   * The brain's context, read BEFORE this message is stored. `first`: the chat has no task yet (order mark).
+   * `filled`: value NAMES the session already holds (a typed value never replaces one without claim words).
+   */
+  facts(): Promise<{ facts: BrainFacts; isValue?: IsValue; first: boolean; filled?: ReadonlySet<string> }>;
+  /** I4: keep typed values in the session vault (the missing_data path). Returns the names really saved (`filled`). */
   saveValues(found: { name: string; value: string; label: string }[]): Promise<string[]>;
   appendUser(text: string, o: { order: boolean }): Promise<void>;
   /** The brain's reply: a text card, role assistant, `by: "ai"`. */
@@ -64,6 +69,10 @@ export type BrainChatResult<R> =
 
 /** Tools that post a card of their own (run card, value box, rule question): the reply goes above it. */
 const CARD_TOOLS: ReadonlySet<string> = new Set(["start", "ask_value", "remember"]);
+
+/** The model's texts the user would read (reply, a rule to keep, a value ask's label) ask for a secret in the chat. */
+const outAsksForSecret = (out: BrainOut) =>
+  asksForSecret(out.reply) || out.tools.some((t) => (t.name === "remember" && asksForSecret(t.rule ?? "")) || (t.name === "ask_value" && asksForSecret(`${t.label ?? ""}. ${t.why ?? ""}`)));
 
 /** Reply text + the notes of tools that could not run (one card). */
 const withNotes = (reply: string, results: readonly ToolResult[]) =>
@@ -86,12 +95,22 @@ export async function brainChat<R>(raw: string, deps: ChatDeps<R>): Promise<Brai
   const taught = await deps.teach();
   if (taught) return { via: "code", result: taught };
 
-  const tv = typedValues(raw.trim());
-  const secret = hintHasSecret(tv.forBrain.replace(/\[session\.[a-z0-9_]+\]/g, " "));
-  const { facts, isValue, first } = await deps.facts();
+  const { facts, isValue, first, filled } = await deps.facts();
+  // D-rev10 (review bug 1): a login / OTP / captcha waits (or the page has a password field) and the message is 1-2
+  // words that are no command: it is the secret itself. Not stored, not sent to the model, one honest line.
+  if (secretWaitOpen(facts.run) && looksLikeSecretReply(raw)) {
+    await deps.appendUser(SECRET_NOT_KEPT, { order: first });
+    await deps.appendReply(SECRET_IN_CHAT, { tok: 0, by: "code" });
+    return { via: "brain", reply: SECRET_IN_CHAT, tools: [], vars: {}, gave: [], failed: false };
+  }
+  const asked = new Set(facts.run?.waitingFor?.kind === "value" ? facts.run.waitingFor.items.map((i) => i.name) : []);
+  const tv = typedValues(raw.trim(), { asked, ...(filled ? { filled } : {}) });
+  const secret = hintHasSecret(tv.render([]).forBrain.replace(/\[session\.[a-z0-9_]+\]/g, " "));
+  // D-rev10 (review bug 2): only claimed / asked values are saved; the texts are built from what the vault took.
   const gave = !secret && tv.found.length ? await deps.saveValues(tv.found) : [];
-  await deps.appendUser(secret ? SECRET_NOT_KEPT : tv.forChat, { order: first });
-  const message = secret ? SECRET_FOR_BRAIN : tv.forBrain;
+  const typed = tv.render(gave);
+  await deps.appendUser(secret ? SECRET_NOT_KEPT : typed.forChat, { order: first });
+  const message = secret ? SECRET_FOR_BRAIN : typed.forBrain;
   const vars = brainVars({ ...facts, gave }, message, isValue);
   const runOpen = runIsOpen(facts.run);
   // The first message of a chat is its order: `start` gets the user's own (masked) words, as today's first order did.
@@ -103,6 +122,9 @@ export async function brainChat<R>(raw: string, deps: ChatDeps<R>): Promise<Brai
   } catch (e) {
     if (!(e instanceof AiError)) throw e;
   }
+  // D-rev10 (review bug 5): a reply that asks for a password / OTP / PIN / code in the chat is dropped with its tools
+  // (a page text may have steered the model): the same path as no answer.
+  if (thought && outAsksForSecret(thought.out)) thought = null;
   if (!thought) {
     // No answer from the model: one honest line. A first order still starts (today's path), so the user is not stuck.
     if (first && !secret && !runOpen) {
@@ -133,12 +155,14 @@ export async function brainChat<R>(raw: string, deps: ChatDeps<R>): Promise<Brai
 
 /**
  * I8: one sentence for a run event (stuck, needs a value, hand-off, done, failed). No tools run from an event (the
- * card below already has its buttons). null: the model gave no answer (the card alone says what to do).
+ * card below already has its buttons). null: the model gave no answer, or its sentence asked for a password / code in
+ * the chat (D-rev10): the card alone says what to do.
  */
 export async function brainSentence(facts: BrainFacts, isValue: IsValue | undefined, think: Think): Promise<{ text: string; tok: number; vars: Record<string, string> } | null> {
   const vars = brainVars(facts, "", isValue);
   try {
     const { out, tok } = await think(vars);
+    if (asksForSecret(out.reply)) return null; // D-rev10: dropped, the card alone says what to do
     return { text: out.reply.slice(0, 400), tok, vars };
   } catch (e) {
     if (e instanceof AiError) return null;

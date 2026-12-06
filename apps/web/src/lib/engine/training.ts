@@ -1401,7 +1401,7 @@ async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_
     await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, message, code, true));
   });
   await notify(l);
-  brainEventLater(l.userId, l.runId, "failed"); // M10 I8
+  brainEventLater(l.userId, l.runId, "failed", undefined, { pause: code }); // M10 I8; D-rev10: none for a limit / key pause
 }
 
 // ── Finish (FX5.6) ─────────────────────────────────────────────────────────

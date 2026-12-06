@@ -52,7 +52,8 @@ import { saveCardResult, saveDraft, SaveRefused, zSave } from "@/lib/save-subage
 import { withRequestUser } from "@/lib/session";
 import { chatContext, REFUSED_WORDS, rememberedWords, siteKey, teachingFrom } from "@/lib/memory/memory";
 import { keepRule, userTextsOf, valueCheck } from "@/lib/memory/server";
-import { SessionActionError, addAskedValue, forgetOrderValues } from "@/lib/sessions";
+import { SessionActionError, addAskedValue, forgetOrderValues, sessionValueNames } from "@/lib/sessions";
+import { runTokenCap } from "@/lib/engine/explorer";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
 import { guessStartUrl, subagentStartUrl, trainingStartUrl } from "@/lib/start-url";
@@ -306,7 +307,12 @@ async function brainOrder(
       return { chatId, checking: [], answer: { userId: user.id, runId: w.runId, ...r } };
     },
     teach: () => teach(tx, user, chatId, raw),
-    facts,
+    // D-rev10: + the value names the session already holds (a typed value never replaces one without claim words).
+    facts: async () => {
+      const f = await facts();
+      const filled = new Set((await sessionValueNames(tx, await sessionOf())).filter((v) => v.filled).map((v) => v.name));
+      return { ...f, filled };
+    },
     // I4: a value typed in plain chat: the same vault path and checks as the missing_data card ("save and continue").
     saveValues: async (found) => {
       const runId = openRun() ?? undefined;
@@ -317,7 +323,12 @@ async function brainOrder(
     appendUser: (text, o) => appendCard(tx, user.id, "user", textCard(text), { chatId, ...(o.order ? { order: true as const } : {}) }),
     appendReply: (text, o) => appendCard(tx, user.id, "assistant",
       { t: "text", v: 1, data: { markdown: text.slice(0, 1200), ...(o.buttons ? { buttons: o.buttons } : {}) } }, { chatId, by: o.by, tok: o.tok }),
-    think: async (vars) => modelThink({ tx, userId: user.id, sessionId: await sessionOf() })(vars),
+    // D-rev10: the open run's id (and its cap) in ctx, so brain calls count against the run's token cap.
+    think: async (vars) => {
+      const runId = openRun();
+      const cap = runId && loaded?.facts.run?.mode === "training" ? await runTokenCap(tx, user.id) : undefined;
+      return modelThink({ tx, userId: user.id, sessionId: await sessionOf(), ...(runId ? { runId } : {}), ...(cap ? { runTokenCap: cap } : {}) })(vars);
+    },
     hands,
   };
   const r = await brainChat(raw, deps);

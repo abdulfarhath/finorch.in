@@ -321,7 +321,7 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
     return r;
   });
   notify(st.runId, run.status);
-  brainEventLater(st.userId, st.runId, "failed"); // M10 I8: one sentence below the error card
+  brainEventLater(st.userId, st.runId, "failed", undefined, { pause: code }); // M10 I8: one sentence below the error card (D-rev10: not for LIMIT_REACHED)
 }
 
 /**
