@@ -130,7 +130,7 @@ rows (`DECISIONS_TAKEN.md`, v1) = `archive/history/` (same tag).
 |---|---|
 | FINORCH (the main agent you chat with) | `orchestrator` |
 | agent | `agent` |
-| subagent (a saved task) | `subagent` (tables and routes may say `skill`) |
+| skill (a saved task; D-167, "subagent" is banned on screen) | `subagent` (tables and routes may say `skill`) |
 | helper (internal AI roles) | explorer, resolver, router, recipe-tidy |
 
 All screen words live in `packages/shared/src/terms.ts`. Old words (commander, officer, soldier, "orchesh") are

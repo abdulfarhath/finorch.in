@@ -1,7 +1,7 @@
 /**
  * All UI words in one place (F-06). Components import from here; no hard-coded labels.
- * Code names stay orchestrator / agent / subagent. Screen words follow specs/SPEC-2-ui.md §2:
- * Orchesh / agent / subagent / helper; never commander, officer, soldier, skill, session, gate, sign, draft,
+ * Code names stay orchestrator / agent / subagent. Screen words follow specs/SPEC-2-ui.md §2, with D-167:
+ * FINORCH / agent / skill / helper; never commander, officer, soldier, subagent, session, gate, sign, draft,
  * version or mission (terms.test.ts scans every value). The work session is not shown; where a page still
  * needs a word for it, it says "work" (D-124).
  */
@@ -10,8 +10,9 @@ export const TERMS = {
   orchestrator: "FINORCH",
   agent: "agent",
   agents: "agents",
-  subagent: "subagent",
-  subagents: "subagents",
+  // D-167 (owner, 6 Dec): a saved task is a "skill" on screen; code, tables and routes keep `subagent`.
+  subagent: "skill",
+  subagents: "skills",
   helper: "helper",
   helpers: "helpers",
   run: "run",
@@ -113,7 +114,7 @@ export const SHELL_TERMS = {
   },
   /** Row title when a run waits without a real your-turn step (stuck, paused, field review). */
   waitTitle: {
-    waiting_human: "The subagent needs one step from you",
+    waiting_human: `The ${TERMS.subagent} needs one step from you`,
     paused: "Paused, continue when ready",
     ready_to_submit: "Check fields, then submit",
   },
@@ -127,7 +128,7 @@ export const STATE_TERMS = {
   giveOrder: "give an order",
   error: (what: string) => `${what} did not load. The server did not answer.`,
   offline: "You are offline. What you see may be old.",
-  noKey: "Add your Anthropic API key to give orders. Saved subagents can still run.",
+  noKey: `Add your Anthropic API key to give orders. Saved ${TERMS.subagents} can still run.`,
   thisPage: "This page",
   notFoundTitle: "page not found",
   notFound: "This page does not exist, or it was moved.",
@@ -846,7 +847,7 @@ export const PAGES_TERMS = {
     { head: "1. Give an order", text: "Type what you want in plain words, for example: register a client for GST." },
     { head: "2. FINORCH works in your tab", text: "It opens the site in your browser and does the steps. Each step that works is saved." },
     { head: "3. Your turn", text: "Login, captcha, OTP, Aadhaar, DSC, EVC, payment and the final submit are always yours. FINORCH waits, then goes on." },
-    { head: "4. Next time, one click", text: "The saved agent runs the same steps again. It asks the AI only when the page changed." },
+    { head: "4. Next time, one click", text: `The saved ${TERMS.subagent} runs the same steps again. It asks the AI only when the page changed.` },
   ],
   helpExtension: "The FINORCH extension must be on in this browser. It connects by itself while this app is open.",
   helpValues: "The AI never sees your values. It only names them; code types them into the page.",
