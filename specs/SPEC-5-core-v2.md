@@ -276,6 +276,30 @@ state gets one reply that names the buttons. No word list.
 
 CORE2-2 lists every other word-list path it finds in `loop/DECISIONS.md` with its fate.
 
+### 6.6 Amendments from the CORE2-2 / CORE2-5 research (binding; they win over 5.4 and 6.1-6.5 where they differ)
+Source: the other chat's read-only research (6 Dec 2026), checked against this spec at 134fdc7.
+
+| # | Amendment |
+|---|---|
+| A1 | "paused" has 7 causes, not 3: user pause, take over, side task (parked), page changed, token cap / no key, site rule, could not open. Each gets its own state: token cap, site rule and could not open become `waiting_human` with gate kind `SETUP` (`gate_events.kind` is text: no migration); page changed becomes `needs_repair`; user pause, take over and side task stay `paused` with their reason. |
+| A2 | One active run per chat must fit the extension, which runs one run at a time (`apps/extension/src/socket.ts`). Rule: one **hands-run** per browser at a time; other open runs wait and reconnect on demand when their chat is used. |
+| A3 | The stale-run reaper (`stale-runs.ts`) must skip `waiting_human`, `paused` and `needs_repair` runs, or per-chat runs die after 30 min without a socket. |
+| A4 | The tab pin lives in a column `runs.tab_id` (written once, from the first snapshot), plus `chat_task_state.tab_id` for the chat's next run; never in `loop_state` (the loop rewrites it under its lock). |
+| A5 | `declinedWords`, `DECLINED_WORDS` and `closedWords` are reply texts, not input word lists: keep them. |
+| A6 | `KNOWN_SHORT` (`context.ts`) is the R2 secret guard: keep it. |
+| A7 | One answer per intent in 6.3: `new_order` = a new chat; `side_task` ("meanwhile", "first do") = park the current run. The brain picks the intent. |
+| A8 | `WAIT_RULE` folds into the `wait:answer` transition. |
+| A9 | `prompts/system/brain.md` still says Submit/Send is the user's: CORE2-2 rewrites it to D-cc2 ("Click Submit?" Yes, then FINORCH clicks). |
+| A10 | The run page "continue" (`runs/[id]/actions.ts`) and the chat "done" both go through the controller (today the run page only closes the gate, the chat first marks the step done). |
+The controller is a hand-written typed transition table (no new dependency).
+
+### 5.6 Migration numbers
+| Number | Item | What |
+|---|---|---|
+| 0019 | CORE2-1 | order/run-scoped values + profile scope |
+| 0020, 0021 | CORE2-5 (other chat) | `runs.chat_id`, `runs.tab_id`, `chats.agent_id` / `skill_id`, per-chat slot index |
+| 0022+ | CORE2-3 / CORE2-4 (this chat), only if needed | recipe v2 lives in the skill files (format 4); a migration only if a column is needed |
+
 ## 7. The bench (CORE2-0)
 
 Design: `docs/product/RESEARCH-core-v2.md` Part B. Summary:
