@@ -461,9 +461,9 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       out.after.push(() => sendToRun(d.run.id, { t: "gate_closed" }));
       return ok(declinedWords(d.steered));
     },
-    answer: async (c, _runId, words) => {
+    answer: async (c, _runId, words, option) => {
       // The open question: the site question of a start, else the value a run asks for (lib/chat-answer.ts).
-      const site = await answerSite(tx, user, c, words);
+      const site = await answerSite(tx, user, c, words, option);
       if (site) {
         out.site = site;
         return ok(site.status);
@@ -991,7 +991,6 @@ const openAsk = (userId: string, chatId: string): SiteAsk | null => {
   return a && a.at + PENDING_MS >= Date.now() ? a : null;
 };
 const optionLabel = (c: SiteCandidate) => `${c.name} — ${c.host}${c.allowed ? " (allowed)" : ""}`.slice(0, 80);
-const ORDINAL: Record<string, number> = { "1": 0, first: 0, one: 0, "2": 1, second: 1, two: 1, "3": 2, third: 2, three: 2 };
 
 /** Hosts of the user's confirmed allow rules (context for the site resolver; host names only). */
 async function allowedHosts(tx: Tx): Promise<string[]> {
@@ -1038,18 +1037,18 @@ async function pickSite(tx: Tx, user: { id: string }, chatId: string, t: TrainIn
 }
 
 /**
- * A reply (order box or the card) while a training start waits for its site. Code first, no AI: an option's name,
- * host, label or position ("the first one"), or an address in the reply; else the resolver with the order so far.
- * null when nothing waits in this chat. A reply that looks like personal data is not sent to the AI.
+ * A reply (order box or the card) while a training start waits for its site: the card's option label, the brain's
+ * `answer {option}` (1-based; CORE2-2 phase 2: no ordinal word list), an option's name or host in the reply, or an
+ * address; else the resolver with the order so far. null when nothing waits in this chat. A reply that looks like
+ * personal data is not sent to the AI.
  */
-async function answerSite(tx: Tx, user: { id: string }, chatId: string, reply: string): Promise<ChatResult | null> {
+async function answerSite(tx: Tx, user: { id: string }, chatId: string, reply: string, option?: number): Promise<ChatResult | null> {
   const ask = openAsk(user.id, chatId);
   if (!ask) return null;
   const r = reply.trim().slice(0, 300);
   const low = r.toLowerCase();
-  const word = low.replace(/^(the|use|on|it'?s|its|for|in)\s+/g, "").replace(/\s+(one|site)$/, "").trim();
   const opt = ask.options.find((o) => optionLabel(o) === r)
-    ?? (ORDINAL[word] !== undefined ? ask.options[ORDINAL[word]!] : undefined)
+    ?? (option !== undefined ? ask.options[option - 1] : undefined)
     ?? ask.options.find((o) => {
       const n = o.name.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
       return low.includes(o.host) || (n.length >= 2 && new RegExp(`\\b${n}\\b`).test(low));
@@ -1507,9 +1506,12 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "missing_data_submit": {
         const siteAnswer = !a.runId ? a.values.find((v) => (v.key === SITE_PICK || v.key === SITE_KEY) && v.value.trim())?.value : undefined;
         if (siteAnswer !== undefined) {
-          // The site card (no run yet): a button or a typed name / address, like a reply in the order box.
-          const r = await inChat((tx, user, c) => answerSite(tx, user, c, siteAnswer));
-          return r ? paths(r) : { error: "This question is closed. Give the order again." };
+          // The site card (no run yet): a button or a typed name / address = the controller's `answer` at starting
+          // (the same path as a reply in the order box). Closed question: the controller refuses (not starting).
+          const c = await inChat(async (_tx, user, id) => (openAsk(user.id, id) ? id : null));
+          // The card's own question is closed: its words never answer another wait (a value the run asks now).
+          if (!c) return { error: "This question is closed. Give the order again." };
+          return controlChat({ ...where, chatId: c }, () => ({ via: "button", id: `b:${randomUUID()}`, intent: bare("answer"), text: siteAnswer.slice(0, 300) }));
         }
         const r = await inChat(async (tx, user) => {
           const [run] = a.runId ? await tx.select({ sessionId: runs.sessionId, mode: runs.mode }).from(runs).where(eq(runs.id, a.runId)).limit(1) : [];

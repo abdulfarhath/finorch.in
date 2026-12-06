@@ -25,12 +25,6 @@ type WaitingAsk = {
 };
 
 
-// shortcut: a reply is an answer unless it starts with "/", "order " or "new order" — upgrade: a visible "not an answer" switch on the order box
-/**
- * A reply that starts like this is not an answer to the waiting value: "/…", "order …", "new order …". M6 (D-chat1):
- * it then goes on as ordinary chat text (a turn of the chat's run), never as a new order: a new order is a new chat.
- */
-export const looksLikeOrder = (text: string) => /^\s*(\/|new order\b|order\s)/i.test(text);
 
 /** The newest run of this chat that waits for a value, with what it asks. null when none waits. */
 export async function waitingAsk(tx: Tx, chatId: string): Promise<WaitingAsk | null> {

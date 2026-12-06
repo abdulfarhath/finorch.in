@@ -30,7 +30,15 @@ export type PanelFrame = { t: "continue"; auto?: true } | { t: "control"; action
 export type UserEvent =
   | { via: "words"; id: string; text: string }
   /** A card button: the card names the intent (zod-checked here; a bad one runs nothing). [Yes] / [No] carry their gate id. */
-  | { via: "button"; id: string; intent: unknown }
+  | {
+    via: "button"; id: string; intent: unknown;
+    /**
+     * CORE2-2 phase 2: a card's typed answer (the site card's name or address) for `answer`. Never a value of the
+     * session: a value card (missing_data with a run) saves through its data path, in any state (R2, a password at
+     * a login wait); only the site question of a start is a controller `answer`.
+     */
+    text?: string;
+  }
   | { via: "panel"; id: string; frame: PanelFrame };
 
 /** A button under the controller's own reply (phase 2 maps it to a card action that sends this intent back). */
@@ -373,7 +381,8 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       const action = decide(state, intent);
       if (action.kind === "not_allowed") return { state, action, ok: false, reply: notNow(action.allowed) };
       if (!(await t.claim(event.id))) return { state, action, ok: false, reply: "" };
-      const out = await runAction(action.kind, intent, state, chatId, words ? event.text : "", t.effects);
+      const said = event.via === "words" ? event.text : event.via === "button" ? event.text ?? "" : "";
+      const out = await runAction(action.kind, intent, state, chatId, said, t.effects);
       // The reply is written after the result: a code fact first, then the brain's words (only when it worked), then ours.
       const reply = out.ok ? out.say ?? picked.words ?? CONTROL_TERMS.done[action.kind] : out.say ?? CONTROL_TERMS.failed;
       return { state, action, ok: out.ok, reply };

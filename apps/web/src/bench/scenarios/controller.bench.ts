@@ -112,6 +112,16 @@ scenario("starting:site-question-row-and-stop-drops-the-start", { invariants: fa
   await w.human.say("what now?");
   assert.deepEqual(offered(w, after), ["new_order", "question", "rule"], "the start is dropped: no task here");
   assert.equal((await w.allRuns()).length, 0);
+  // Again; this time the site card is answered (an address): the controller's `answer` at starting starts the run.
+  await w.human.say("check my invoices");
+  const claimed = Number((await q<{ n: string }>(w, `select count(*) as n from controller_events`))[0]!.n);
+  await w.human.answer({ site_address: "https://whatsapp.test/" });
+  assert.equal((await w.allRuns()).length, 1, "the site answer starts the run");
+  assert.equal(Number((await q<{ n: string }>(w, `select count(*) as n from controller_events`))[0]!.n), claimed + 1, "one controller event");
+  // The card answered once: a second press is refused (the question is closed), and nothing more starts.
+  const again = await w.human.action({ type: "missing_data_submit", values: [{ key: "site_address", value: "https://whatsapp.test/" }], fileKeys: [] });
+  assert.ok(again.error, "a closed site question is refused");
+  assert.equal((await w.allRuns()).length, 1);
 });
 
 scenario("needs-repair:row-try-again-and-stop", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
