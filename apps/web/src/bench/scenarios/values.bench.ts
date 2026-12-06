@@ -156,12 +156,10 @@ scenario("values:profile-pan-kept", { world: { values: { "session.pan": { value:
 // learning run saves the clicked result's label "husn song (official video)" (it holds the value; only a label EQUAL
 // to a value is dropped today) in the recipe, and the tidy request sends it to the model. CORE2-3 RC-3 / RC-10
 // (labels become {param}; a recipe never holds a value) fixes it. Learnings: loop/LEARNINGS.md (CORE2-0).
-// CORE2-3 landed RC-3 / RC-10: I9 holds now (no recipe_tidy leak). Still red on the page-table check below: the FIRST
-// explorer look of the WhatsApp learning run comes before the order's values are extracted (they are read lazily, when
-// a step needs one), so "chinnu" is not masked yet, and the list shows the contact "husn" (not a value of any run then).
-// Open: values from the order before the first look (V-2 at start) and whether list rows (user content) are masked
-// for the explorer (R3): owner / CORE2-1 follow-up (loop/fix_plan.json CORE2-3 notes).
-scenario("values:model-never-sees-values", { knownRed: "CORE2-3" }, async (w) => {
+// Owner decision 7 Dec 2026 (R3): list labels are NOT hidden; the explorer may see a row named after a contact ("husn").
+// R2 is unchanged: code-originated values never reach a model (typed values, session/profile values, tool arguments,
+// recipe_tidy / route / brain prompts, failure reasons). i9 allows only the quoted labels of the page-table rows.
+scenario("values:model-never-sees-values", {}, async (w) => {
   // Each order in its own chat (the same-chat leak is part of values:wa-then-yt-same-chat, CORE2-1).
   await waOrder(w, WA);
   await w.human.newChat();
@@ -169,8 +167,12 @@ scenario("values:model-never-sees-values", { knownRed: "CORE2-3" }, async (w) =>
   // I9 runs in the invariants too; here it is the scenario's own check, with the values named.
   assert.deepEqual(i9(w, await w.allRuns(), ["chinnu", "husn song"]), []);
   assert.ok(w.model.byTool("explore_act").length > 0, "the explorer was asked");
+  // Everything of an explorer request except the quoted row labels of its page table stays value-free (R2).
   for (const r of w.model.byTool("explore_act")) {
     const page = r.text.slice(r.text.lastIndexOf("<page>"));
-    assert.ok(!/chinnu|husn/i.test(page), `explorer request #${r.n}: the page table holds a value`);
+    const stateOnly = page.split("\n").map((l) => l.replace(/^(\[\d+\] \w+) "(?:[^"\\]|\\.)*"/, "$1")).join("\n");
+    assert.ok(!/chinnu|husn/i.test(stateOnly), `explorer request #${r.n}: the page table holds a value outside a row label`);
   }
+  // Tool arguments the explorer returned never carry a value (the model names session.x; code types it).
+  for (const a of w.model.byTool("explore_act")) assert.ok(!/chinnu|husn/i.test(JSON.stringify(a.answer ?? "")), `explorer answer #${a.n} holds a value`);
 });
