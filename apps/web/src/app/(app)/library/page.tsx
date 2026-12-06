@@ -24,7 +24,7 @@ export default function LibraryPage() {
               <span className="row-title">{a.name}</span>
               <span className="small muted one-line">{a.note}</span>
             </div>
-            <UseButton order={a.order} label={T.useLabel(a.name)} />
+            <UseButton order={a.order} label={T.labelForUse(a.name)} />
           </li>
         ))}
         <li>

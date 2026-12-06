@@ -52,3 +52,14 @@ test("new keys: nav subagents, saveSubagent, helper", () => {
   assert.equal(terms.TERMS.helper, "helper");
   assert.equal(terms.TERMS.orchestrator, "FINORCH");
 });
+
+// M9 H7: React's rules-of-hooks lint reads any call `X.useFoo(...)` as a hook call. A words function named like a hook
+// (`useLabel`) called inside `.map()` was flagged as a hook in a callback. Words functions never start with "use" + capital.
+test("no words function is named like a React hook", () => {
+  const hookLike: string[] = [];
+  for (const [group, value] of Object.entries(terms)) {
+    if (!value || typeof value !== "object") continue;
+    for (const [key, v] of Object.entries(value)) if (typeof v === "function" && /^use[A-Z0-9]/.test(key)) hookLike.push(`${group}.${key}`);
+  }
+  assert.deepEqual(hookLike, []);
+});

@@ -507,7 +507,8 @@
         {
           "id": "H7",
           "item": "Fix React conditional use() dev error on Home",
-          "passes": false
+          "passes": false,
+          "notes": "D-h7: not reproduced in about 140 scenarios on an own dev server (:3207). The warning comes only from a hook use() in Next's InnerLayoutRouter (use(rsc) on a new segment); app code has no use(). No rules-of-hooks violation in apps/web/src (only a false positive, T.useLabel, renamed). Next step: copy the overlay text and component stack when it shows again."
         },
         {
           "id": "H8",

@@ -818,7 +818,7 @@ export const PAGES_TERMS = {
   libraryTitle: "library",
   libraryNote: "Ready agents. Pick one: a new chat opens with the order filled in. Change it, then send.",
   use: "use",
-  useLabel: (name: string) => `Use ${name}`,
+  labelForUse: (name: string) => `Use ${name}`,
   makeOwn: "make your own",
   makeOwnNote: "Type any order in a new chat. FINORCH learns the steps and saves them.",
   /** M14.2: import a Chrome DevTools Recorder file (only steps with an aria name are kept). */
