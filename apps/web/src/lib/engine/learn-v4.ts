@@ -13,7 +13,7 @@
  */
 import { landmarksOf, pagePattern, templateOf, type Post, type TagOf } from "@orchesh/resolver";
 import {
-  paramsIn, validatorOfName, type Landmark, type Recipe, type RecipePage, type RecipeParam, type RecipeStep, type StepKind, type Trace, type TraceEvent,
+  isSecretName, paramsIn, validatorOfName, type Landmark, type Recipe, type RecipePage, type RecipeParam, type RecipeStep, type StepKind, type Trace, type TraceEvent,
 } from "@orchesh/shared";
 import { textHash, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { eq, profileValues, sessionNameOf, type Tx } from "@orchesh/db";
@@ -196,6 +196,20 @@ export function toFormat4(i: {
     }
   }
   return { format: 4, params: [...names.values()], start, pages, steps };
+}
+
+/**
+ * Shortcut 288: the `fact` flag of every param, from the tidy call's `facts` (value names the model judged to be facts
+ * about the user). Only a name a step really uses can be a fact (the model cannot invent one), and a secret never is.
+ * Every other param is a task input (`fact: false`). With no tidy answer (`facts` undefined) the params are left
+ * unmarked: scoping then uses the word list for them.
+ */
+// shortcut: only a learning run's tidy call sets `fact` (demo, Teach, import, the format 3 upgrade and old skills leave it unset: the word list decides) — upgrade: the recipe writer returns `facts` too; the upgrade copies the old flags (SHORTCUTS 297)
+export function markFacts<P extends { name: string }>(params: readonly P[], steps: readonly RecipeStep[], facts: readonly string[] | undefined): (P & { fact?: boolean })[] {
+  if (!facts) return [...params];
+  const used = new Set(steps.flatMap((s) => (s.value && s.value !== "UNBOUND" ? [s.value] : [])));
+  const ok = new Set(facts.filter((f) => used.has(f) && !isSecretName(f)));
+  return params.map((p) => ({ ...p, fact: ok.has(`session.${p.name}`) }));
 }
 
 /** A search box of the page: a text field whose label says search / find (never a password box). */

@@ -7,7 +7,7 @@
  * subject, date, id and text in the session vault and returns names and counts only. The reply text is a value the
  * user gave (`session.reply_text`), never words of the AI. Sending is kind "send": the approve card first (D-cc2).
  */
-import { type ConnectorTool } from "@orchesh/shared";
+import { type ConnectorTool, type ToolCtx } from "@orchesh/shared";
 import { z } from "zod";
 import { registerProvider, registerTools } from "../registry";
 import { GOOGLE_ID_RE, googleProvider, idOf, isValueName, okJson, plural, putOrClear } from "./google";
@@ -69,10 +69,15 @@ export function addressesOf(h: string): string {
 /** RFC 2047 for a header with non-ASCII text. */
 const encodeWord = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`);
 
+/** "Re: x" for a reply to a mail with subject "x" (kept when it already starts with Re:). */
+export function replySubject(subject: string): string {
+  const s = oneLine(subject);
+  return /^re:/i.test(s) ? s : `Re: ${s}`;
+}
+
 /** The reply as an RFC 5322 message (base64 text body), for Gmail's `raw`. */
 export function replyMime(o: { to: string; subject: string; messageId: string; references: string; text: string }): string {
-  const subject = oneLine(o.subject);
-  const re = /^re:/i.test(subject) ? subject : `Re: ${subject}`;
+  const re = replySubject(o.subject);
   const id = /^<[^<>\s]{1,500}>$/.test(oneLine(o.messageId)) ? oneLine(o.messageId) : "";
   const refs = id ? oneLine(`${o.references} ${id}`).split(" ").filter((r) => /^<[^<>\s]{1,500}>$/.test(r)).slice(-20).join(" ") : "";
   const body = Buffer.from(o.text.replace(/\r?\n/g, "\r\n"), "utf8").toString("base64").replace(/.{76}/g, "$&\r\n");
@@ -88,6 +93,14 @@ export function replyMime(o: { to: string; subject: string; messageId: string; r
   ].join("\r\n");
 }
 
+const MAIL_FIELDS = ["id", "from", "subject", "date", "text", "reply", "reply_to", "reply_subject"] as const;
+const LIST_MAX = 20;
+
+/** D-rev-conn-fix: after a shorter list, mail numbers past the new count must not keep the old mails' values. */
+async function clearFrom(ctx: ToolCtx, first: number): Promise<void> {
+  for (let k = first; k <= LIST_MAX; k++) for (const f of MAIL_FIELDS) await putOrClear(ctx, `mail_${k}_${f}`, `mail ${k} ${f}`, "");
+}
+
 // shortcut: unread inbox only, no search words, no next page — upgrade: a code-built query + page token (SHORTCUTS 290)
 const listUnread: ConnectorTool<{ max?: number }> = {
   name: "gmail.list_unread",
@@ -99,7 +112,10 @@ const listUnread: ConnectorTool<{ max?: number }> = {
     const q = new URLSearchParams({ q: "is:unread in:inbox", maxResults: String(max) });
     const list = await okJson<{ messages?: { id?: string }[] }>(await ctx.authFetch(`${GMAIL_API}/messages?${q}`), "gmail list");
     const ids = (list.messages ?? []).map((m) => m.id ?? "").filter((id) => GOOGLE_ID_RE.test(id)).slice(0, max);
-    if (!ids.length) return { stored: [], summary: "There is no unread mail." };
+    if (!ids.length) {
+      await clearFrom(ctx, 1);
+      return { stored: [], summary: "There is no unread mail." };
+    }
     let n = 0;
     for (const id of ids) {
       const meta = new URLSearchParams({ format: "metadata" });
@@ -114,7 +130,9 @@ const listUnread: ConnectorTool<{ max?: number }> = {
       await putOrClear(ctx, `mail_${n}_text`, `mail ${n} text`, "");
       await putOrClear(ctx, `mail_${n}_reply`, `prepared reply to mail ${n}`, "");
       await putOrClear(ctx, `mail_${n}_reply_to`, `mail ${n} reply address`, "");
+      await putOrClear(ctx, `mail_${n}_reply_subject`, `subject of the reply to mail ${n}`, "");
     }
+    await clearFrom(ctx, n + 1);
     const names = n === 1 ? "session.mail_1" : `session.mail_1 to session.mail_${n}`;
     return { stored: [], summary: `${plural(n, "unread mail")} saved as ${names} (sender, subject, date and id of each).` };
   },
@@ -165,6 +183,8 @@ const prepareReply: ConnectorTool<{ mail: string; text: string }> = {
     if (!made.id || !GOOGLE_ID_RE.test(made.id)) throw new Error("gmail prepare: no id");
     await ctx.putValue(`mail_${n}_reply`, `prepared reply to mail ${n}`, made.id);
     await ctx.putValue(`mail_${n}_reply_to`, `mail ${n} reply address`, to);
+    // The card names the reply's own subject (Re: ...), not the list's subject of whatever mail now holds this number.
+    await ctx.putValue(`mail_${n}_reply_subject`, `subject of the reply to mail ${n}`, replySubject(header(m, "Subject")));
     return { stored: [], summary: `Prepared a reply to mail ${n} in Gmail. It is not sent. Saved as session.mail_${n}_reply. To send it, use gmail.send_reply: the user says yes first.` };
   },
 };
@@ -179,7 +199,7 @@ const sendReply: ConnectorTool<{ reply: string; subject: string; to: string }> =
   input: z.strictObject({ reply: z.string().regex(REPLY_REF, "name a prepared reply: session.mail_<n>_reply"), subject: z.string().optional(), to: z.string().optional() })
     .transform((x: SendIn) => {
       const n = Number(REPLY_REF.exec(x.reply)![1]);
-      return { reply: `session.mail_${n}_reply`, subject: `session.mail_${n}_subject`, to: `session.mail_${n}_reply_to` };
+      return { reply: `session.mail_${n}_reply`, subject: `session.mail_${n}_reply_subject`, to: `session.mail_${n}_reply_to` };
     }),
   recipient: (input) => input.to,
   async run(ctx, input) {

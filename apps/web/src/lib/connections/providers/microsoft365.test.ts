@@ -368,20 +368,85 @@ test("D-162: nothing the brain or a card got holds a subject, name, address, amo
   for (const s of SECRETS) assert.ok(!brainView.includes(s), `"${s}" leaked`);
 });
 
-// review fix: a prepare tool must not put a file where other people see it (that is a send, which needs a Yes).
-test("D-162: onedrive.upload writes only to the user's own drive; a SharePoint or shared folder is refused with no upload", async () => {
+// review fix: a tool must not put a file where other people see it without a Yes.
+test("D-162: onedrive.upload takes no folder: it writes only to the top of the user's own drive", async () => {
   const { deps, calls } = depsWith([
-    graph(/\/me\/drive\?\$select=id$/, { id: "b!OWN-DRIVE" }),
-    (c) => (c.init.method === "PUT" ? json({ id: "NEWITEM", name: "r.pdf", file: { mimeType: "application/pdf" }, parentReference: { driveId: "b!own-drive" } }, 201) : undefined),
+    (c) => (c.init.method === "PUT" ? json({ id: "NEWITEM", name: "r.pdf", file: { mimeType: "application/pdf" } }, 201) : undefined),
+  ]);
+  files.set("file.r", { fileName: "r.pdf", mime: "application/pdf", bytes: Buffer.from("%PDF-1.7 r") });
+  vault.set("session.own_dir", { label: "OneDrive folder: Mine", value: JSON.stringify({ k: "onedrive_item", id: "DIR8", drive: "b!own-drive", kind: "dir" }) });
+  assert.equal((await use(deps, "onedrive.upload", { file: "file.r", folder: "session.own_dir" })).ok, false, "no folder on the private tool");
+  assert.equal(calls.length, 0);
+  const own = ok(await use(deps, "onedrive.upload", { file: "file.r" }));
+  assert.equal(own.summary, "Uploaded 1 file to OneDrive.");
+  assert.equal(own.asked, undefined, "no Yes for a private upload");
+  assert.equal(decodeURIComponent(new URL(calls.find((c) => c.init.method === "PUT")!.url).pathname), "/v1.0/me/drive/root:/r.pdf:/content");
+});
+
+test("review: onedrive.upload_shared (SharePoint or any folder) asks Yes first, then uploads into that drive (shortcut 294)", async () => {
+  const { deps, calls } = depsWith([
+    (c) => (c.init.method === "PUT" ? json({ id: "NEWITEM", name: "r.pdf", file: { mimeType: "application/pdf" }, parentReference: { driveId: "b!DRIVE-1" } }, 201) : undefined),
   ]);
   files.set("file.r", { fileName: "r.pdf", mime: "application/pdf", bytes: Buffer.from("%PDF-1.7 r") });
   vault.set("session.sp_dir", { label: "OneDrive folder: Tax", value: JSON.stringify({ k: "onedrive_item", id: "DIR9", drive: "b!DRIVE-1", kind: "dir" }) });
-  vault.set("session.own_dir", { label: "OneDrive folder: Mine", value: JSON.stringify({ k: "onedrive_item", id: "DIR8", drive: "b!own-drive", kind: "dir" }) });
-  const sp = ok(await use(deps, "onedrive.upload", { file: "file.r", folder: "session.sp_dir" }));
-  assert.match(sp.summary, /only to the user's own OneDrive/);
-  assert.equal(calls.filter((c) => c.init.method === "PUT").length, 0, "nothing uploaded to SharePoint");
-  const own = ok(await use(deps, "onedrive.upload", { file: "file.r", folder: "session.own_dir" }));
-  assert.equal(own.summary, "Uploaded 1 file to OneDrive.");
-  const put = calls.find((c) => c.init.method === "PUT")!;
-  assert.equal(decodeURIComponent(new URL(put.url).pathname), "/v1.0/drives/b!own-drive/items/DIR8:/r.pdf:/content");
+  vault.set("session.a_file", { label: "OneDrive: a.pdf", value: JSON.stringify({ k: "onedrive_item", id: "F1", kind: "file" }) });
+  const puts = () => calls.filter((c) => c.init.method === "PUT").length;
+  const ask = ok(await use(deps, "onedrive.upload_shared", { file: "file.r", folder: "session.sp_dir" }));
+  assert.ok(ask.asked, "the approve card first");
+  assert.equal(puts(), 0, "nothing is uploaded before the Yes");
+  const md = String((ask.card.data as { markdown: string }).markdown);
+  assert.match(md, /^Send the file into the folder with OneDrive\?/);
+  assert.match(md, /OneDrive folder: Tax/, "the card names the folder");
+  const done = ok(await run.runApproved(deps, asked.at(-1)!).then(keep));
+  assert.equal(done.summary, "Uploaded 1 file to OneDrive.");
+  assert.equal(decodeURIComponent(new URL(calls.find((c) => c.init.method === "PUT")!.url).pathname), "/v1.0/drives/b!DRIVE-1/items/DIR9:/r.pdf:/content");
+  // A file, or a value that is not a OneDrive ref, is not a folder.
+  assert.match(ok(await run.runApproved(deps, { tool: "onedrive.upload_shared", input: { file: "file.r", folder: "session.a_file" } }).then(keep)).summary, /not a OneDrive or SharePoint folder/);
+  assert.equal(puts(), 1);
+});
+
+test("review: no connector tool that can reach other people is a prepare tool (audit of every Microsoft tool)", () => {
+  const all = ["outlook", "onedrive", "microsoft-contacts", "teams"].flatMap((p) => reg.toolsFor([p]));
+  const kinds = Object.fromEntries(all.map((t) => [t.name, t.kind]));
+  for (const n of ["outlook.send", "outlook.send_mail", "teams.post", "onedrive.upload_shared"]) assert.equal(kinds[n], "send", n);
+  for (const [n, k] of Object.entries(kinds)) if (/send|post|shared|share/.test(n) && n !== "onedrive.shared_with_me") assert.equal(k, "send", n);
+  assert.equal(kinds["onedrive.upload"], "prepare");
+});
+
+test("review: outlook.prepare_reply with an empty draft takes To from the mail's Reply-To, else its sender; the card shows To:", async () => {
+  for (const [replyTo, want] of [[[{ emailAddress: { address: "billing@acme.example" } }], "billing@acme.example"], [undefined, "ravi@acme.example"]] as const) {
+    const { deps, calls } = depsWith([
+      graph(/\/createReply$/, { id: "REPLY1", subject: "RE: x", toRecipients: [] }, 201),
+      (c) => ((c.init.method ?? "GET") === "GET" && /\/me\/messages\/MAIL1\?\$select=from,replyTo/.test(decodeURIComponent(c.url))
+        ? json({ id: "MAIL1", from: { emailAddress: { name: "Ravi Kumar", address: "ravi@acme.example" } }, ...(replyTo ? { replyTo } : {}) }) : undefined),
+      (c) => (c.init.method === "PATCH" ? json({ id: "REPLY1" }) : undefined),
+      (c) => (c.init.method === "POST" && c.url.endsWith("/send") ? new Response(null, { status: 202 }) : undefined),
+    ]);
+    vault.delete("session.outlook_mail_1_reply_to");
+    vault.set("session.outlook_mail_1", { label: "Mail 1", value: JSON.stringify({ k: "outlook_mail", id: "MAIL1" }) });
+    vault.set("session.reply_text", { label: "Reply text", value: "Thanks." });
+    const r = ok(await use(deps, "outlook.prepare_reply", { mail: "session.outlook_mail_1", text: "session.reply_text" }));
+    assert.equal(r.summary, "Prepared 1 reply in Outlook. It is not sent.");
+    assert.equal(vault.get("session.outlook_mail_1_reply_to")!.value, want);
+    const patches = calls.filter((c) => c.init.method === "PATCH").map((c) => JSON.parse(String(c.init.body)) as Record<string, unknown>);
+    assert.deepEqual(patches.at(-1), { toRecipients: [{ emailAddress: { address: want } }] }, "the draft itself gets the recipient");
+    const ask = ok(await use(deps, "outlook.send", { reply: "session.outlook_mail_1_reply" }));
+    assert.match(String((ask.card.data as { markdown: string }).markdown), new RegExp(`To: ${want.replace(".", "\\.")}`));
+    out.pop();
+  }
+});
+
+test("review: outlook.prepare_reply with no address anywhere prepares nothing and drops the draft", async () => {
+  const { deps, calls } = depsWith([
+    graph(/\/createReply$/, { id: "REPLY2", toRecipients: [] }, 201),
+    (c) => ((c.init.method ?? "GET") === "GET" && /\$select=from,replyTo/.test(decodeURIComponent(c.url)) ? json({ id: "MAIL1" }) : undefined),
+    (c) => (c.init.method === "PATCH" || c.init.method === "DELETE" ? new Response(null, { status: 204 }) : undefined),
+  ]);
+  vault.delete("session.outlook_mail_1_reply");
+  vault.set("session.outlook_mail_1", { label: "Mail 1", value: JSON.stringify({ k: "outlook_mail", id: "MAIL1" }) });
+  vault.set("session.reply_text", { label: "Reply text", value: "Thanks." });
+  const r = ok(await use(deps, "outlook.prepare_reply", { mail: "session.outlook_mail_1", text: "session.reply_text" }));
+  assert.match(r.summary, /no address to reply to/);
+  assert.equal(vault.has("session.outlook_mail_1_reply"), false);
+  assert.ok(calls.some((c) => c.init.method === "DELETE"), "the empty draft is removed");
 });

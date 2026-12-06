@@ -110,6 +110,9 @@
           "profile": {
             "type": "string",
             "pattern": "^profile\\.[a-z0-9_]+$"
+          },
+          "fact": {
+            "type": "boolean"
           }
         }
       }

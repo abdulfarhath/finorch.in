@@ -15,7 +15,7 @@
  * folder listing, upload and Excel work there too. Search, shared, link and the download hand-off are copied from
  * firm-os (graph-files.ts, graph-http.ts).
  */
-import type { ConnectorTool, ToolCtx } from "@orchesh/shared";
+import type { ConnectorTool, ToolCtx, ToolResult } from "@orchesh/shared";
 import { z } from "zod";
 import { cleanFileName, FILE_MAX_BYTES } from "../../session-upload";
 import { registerProvider, registerTools } from "../registry";
@@ -123,7 +123,6 @@ const download: ConnectorTool<{ item: string }> = {
 };
 
 const TOO_BIG = "The file is larger than 10 MB. FINORCH did not keep it.";
-const NOT_OWN = "FINORCH uploads only to the user's own OneDrive. That folder is in SharePoint or someone else's OneDrive.";
 
 /** A Graph download link: https on a Microsoft file host. */
 export function downloadUrlOk(url: string): boolean {
@@ -138,34 +137,44 @@ export function downloadUrlOk(url: string): boolean {
 /** Characters OneDrive does not allow in a file name. */
 const driveName = (n: string) => cleanFileName(n).replace(/[*:<>?|#%]/g, "_");
 
-const upload: ConnectorTool<{ file: string; folder?: string }> = {
+/** Puts a chat file in `parent` ("/me/drive/root" or a folder path); null summary when refused before any write. */
+async function putUpload(ctx: ToolCtx, file: string, resolveParent: () => Promise<string | { refuse: string }>): Promise<ToolResult> {
+  const f = await ctx.fileOf?.(file);
+  if (!f) return { stored: [], summary: "There is no such file in this chat." };
+  // shortcut: simple upload only (4 MB) — upgrade: a Graph upload session (createUploadSession, 10 MB chunks) for larger files
+  if (f.bytes.length > SIMPLE_UPLOAD_MAX) return { stored: [], summary: "The file is larger than 4 MB. FINORCH cannot upload it to OneDrive yet." };
+  const parent = await resolveParent();
+  if (typeof parent !== "string") return { stored: [], summary: parent.refuse };
+  const it = await graphJson<Item>(ctx, `${parent}:/${encodeURIComponent(driveName(f.fileName))}:/content?@microsoft.graph.conflictBehavior=rename`, {
+    method: "PUT", headers: { "content-type": f.mime || "application/octet-stream" }, body: Buffer.from(f.bytes),
+  });
+  if (typeof it.id === "string") await ctx.putValue("onedrive_upload", itemLabel(it), itemValue(it));
+  return { stored: [], summary: "Uploaded 1 file to OneDrive." };
+}
+
+const FILE_RE = /^file\.[a-z][a-z0-9_]{0,59}$/;
+
+// D-rev-conn-fix: the top of the user's own OneDrive is private (prepare, no Yes). Any folder may be shared with
+// other people (and SharePoint is a team's), so saving into a folder is a send: onedrive.upload_shared.
+const upload: ConnectorTool<{ file: string }> = {
   name: "onedrive.upload",
-  description: "Upload a file of this chat (file.x) to the user's own OneDrive, at most 4 MB. Optional `folder`: a folder name from onedrive.list (else the top folder). A file with the same name is kept: the new one gets a new name. Saves the new file as session.onedrive_upload.",
+  description: "Upload a file of this chat (file.x) to the top folder of the user's own OneDrive (private), at most 4 MB. For a folder use onedrive.upload_shared. A file with the same name is kept: the new one gets a new name. Saves the new file as session.onedrive_upload.",
   kind: "prepare",
-  input: z.strictObject({ file: z.string().regex(/^file\.[a-z][a-z0-9_]{0,59}$/), folder: zRef.optional() }),
-  async run(ctx, { file, folder }) {
-    const f = await ctx.fileOf?.(file);
-    if (!f) return { stored: [], summary: "There is no such file in this chat." };
-    // shortcut: simple upload only (4 MB) — upgrade: a Graph upload session (createUploadSession, 10 MB chunks) for larger files
-    if (f.bytes.length > SIMPLE_UPLOAD_MAX) return { stored: [], summary: "The file is larger than 4 MB. FINORCH cannot upload it to OneDrive yet." };
-    let parent = "/me/drive/root";
-    if (folder) {
-      const ref = await readRef(ctx, folder, "onedrive_item");
-      if (!ref || ref.kind !== "dir") return { stored: [], summary: "That is not a OneDrive folder. Use a folder name from onedrive.list." };
-      // review fix: a folder in another drive (a SharePoint site, a folder someone shared) shows the file to other
-      // people, which is a send (it would need the user's Yes). This prepare tool writes only to the user's own drive.
-      if (typeof ref.drive === "string" && ref.drive) {
-        const own = await graphJson<{ id?: string }>(ctx, "/me/drive?$select=id");
-        if (typeof own.id !== "string" || own.id.toLowerCase() !== ref.drive.toLowerCase()) return { stored: [], summary: NOT_OWN };
-      }
-      parent = itemPath(ref);
-    }
-    const it = await graphJson<Item>(ctx, `${parent}:/${encodeURIComponent(driveName(f.fileName))}:/content?@microsoft.graph.conflictBehavior=rename`, {
-      method: "PUT", headers: { "content-type": f.mime || "application/octet-stream" }, body: Buffer.from(f.bytes),
-    });
-    if (typeof it.id === "string") await ctx.putValue("onedrive_upload", itemLabel(it), itemValue(it));
-    return { stored: [], summary: "Uploaded 1 file to OneDrive." };
-  },
+  input: z.strictObject({ file: z.string().regex(FILE_RE) }),
+  run: (ctx, { file }) => putUpload(ctx, file, async () => "/me/drive/root"),
+};
+
+const uploadShared: ConnectorTool<{ file: string; folder: string }> = {
+  name: "onedrive.upload_shared",
+  description: "Upload a file of this chat (file.x) into a OneDrive or SharePoint folder (`folder`: a folder name from onedrive.list or onedrive.search_all), at most 4 MB. Other people may see it there, so the user says yes first. A file with the same name is kept: the new one gets a new name. Saves the new file as session.onedrive_upload.",
+  kind: "send",
+  sendWhat: "the file into the folder",
+  input: z.strictObject({ file: z.string().regex(FILE_RE), folder: zRef }),
+  run: (ctx, { file, folder }) => putUpload(ctx, file, async () => {
+    const ref = await readRef(ctx, folder, "onedrive_item");
+    if (!ref || ref.kind !== "dir") return { refuse: "That is not a OneDrive or SharePoint folder. Use a folder name from onedrive.list." };
+    return itemPath(ref);
+  }),
 };
 
 /** A worksheet name: Excel allows up to 31 characters, none of [ ] : * ? / \ (and no quote here). */
@@ -242,6 +251,6 @@ const openLink: ConnectorTool<{ link: string }> = {
 };
 
 registerTools("onedrive", [
-  list as ConnectorTool, download as ConnectorTool, upload as ConnectorTool, readRange as ConnectorTool,
+  list as ConnectorTool, download as ConnectorTool, upload as ConnectorTool, uploadShared as ConnectorTool, readRange as ConnectorTool,
   searchAll as ConnectorTool, shared as ConnectorTool, openLink as ConnectorTool,
 ]);

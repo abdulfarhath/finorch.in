@@ -32,7 +32,7 @@ const SECRET_BITS = ["Acme Traders", "Zenith Mills", "27AAACA1234A1Z5", "AAACA12
 
 type Req = { method: string; url: URL; auth: string | null; body: string };
 
-function fakeZoho(o: { refresh?: "ok" | "dead"; empty?: boolean; more?: boolean } = {}) {
+function fakeZoho(o: { refresh?: "ok" | "dead"; empty?: boolean; more?: boolean; fieldsStatus?: number; total?: number } = {}) {
   const reqs: Req[] = [];
   let access = OLD;
   const f = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -50,6 +50,17 @@ function fakeZoho(o: { refresh?: "ok" | "dead"; empty?: boolean; more?: boolean 
     if (url.host !== "www.zohoapis.in" || !url.pathname.startsWith("/crm/v8/")) return json(404, {});
     if (new Headers(init?.headers).get("authorization") !== `Zoho-oauthtoken ${access}`) return json(401, { code: "INVALID_TOKEN" });
     const p = url.pathname.slice("/crm/v8".length);
+    if (p === "/settings/fields" && o.fieldsStatus) return json(o.fieldsStatus, { code: o.fieldsStatus === 400 ? "INVALID_MODULE" : "X", message: "Acme Traders secret" });
+    if (o.total && p === "/Contacts") {
+      // Zoho: `page` works up to 2,000 records; after that only the page_token of the last answer does.
+      const q = url.searchParams;
+      const tok = q.get("page_token");
+      const pg = tok ? Number(tok.slice(1)) : Number(q.get("page") ?? 1);
+      if (!tok && pg > 10) return json(400, { code: "DISCOVERY_LIMIT" });
+      const from = (pg - 1) * 200;
+      const data = Array.from({ length: Math.max(0, Math.min(200, o.total - from)) }, (_, i) => ({ First_Name: "P", Last_Name: `R${from + i}` }));
+      return json(200, { data, info: { more_records: from + 200 < o.total, ...(from + 200 < o.total ? { next_page_token: `t${pg + 1}` } : {}) } });
+    }
     if (p === "/settings/fields") return json(200, { fields: [{ api_name: "Account_Name" }, { api_name: "GSTIN_No" }, { api_name: "Industry" }, { api_name: "bad name; drop" }] });
     if (o.empty) return new Response(null, { status: 204 });
     const info = { more_records: !!o.more };
@@ -216,4 +227,52 @@ test("review: one user's 100 Zoho calls in a minute do not make another user wai
   clearTimeout(timer);
   assert.notEqual(r, "late", "a user waited on another user's minute");
   assert.ok(r !== "late" && r.ok);
+});
+
+test("review: taxFields: only 'no such field' (400) is an empty list; a limit, a server error or an expired link is an error the user sees", async () => {
+  const none = await setup(fakeZoho({ fieldsStatus: 400 }));
+  const r400 = await none.run("list_accounts", {});
+  assert.ok(r400.ok, "a missing module is no tax columns, still a list");
+  assert.ok(!none.files.get("file.zoho_crm_accounts")!.text.includes("GSTIN_No"));
+  for (const status of [429, 500, 503]) {
+    const z = fakeZoho({ fieldsStatus: status });
+    const s = await setup(z);
+    const r = await s.run("list_accounts", {});
+    assert.equal(r.ok, false, `status ${status} is an error`);
+    assert.equal(s.files.size, 0, "no half list is saved");
+    assert.ok(!z.reqs.some((q) => q.url.pathname === "/crm/v8/Accounts"), "the list is not read without the tax fields");
+    if (status === 429) assert.equal(z.reqs.filter((q) => q.url.pathname === "/crm/v8/settings/fields").length, 2, "retried once per client.ts, then given up");
+    noLeak(s.outs);
+  }
+  // An expired link (the token is refused twice) ends the link; it is not hidden as an empty field list.
+  const dead = await setup(fakeZoho({ refresh: "dead" }), Date.now() - 1000);
+  assert.equal((await dead.run("list_accounts", {})).ok, false);
+  assert.equal(dead.store.rows.get("zoho-crm")!.status, "expired");
+});
+
+test("review: pages reads many pages in one file, past 2,000 records with the page token (shortcut 296)", async () => {
+  const z = fakeZoho({ total: 2600 });
+  const s = await setup(z);
+  const r = await s.run("list_contacts", { pages: 14 });
+  assert.ok(r.ok);
+  assert.equal(r.summary, "2,600 contacts saved as file.zoho_crm_contacts (CSV, 6 columns).");
+  const calls = z.reqs.filter((q) => q.url.pathname === "/crm/v8/Contacts");
+  assert.equal(calls.length, 13);
+  assert.equal(calls[0]!.url.searchParams.get("page"), "1");
+  assert.equal(calls[0]!.url.searchParams.get("page_token"), null);
+  assert.equal(calls[1]!.url.searchParams.get("page_token"), "t2", "the token of the last answer, not a page number");
+  assert.equal(calls[1]!.url.searchParams.get("page"), null);
+  assert.equal(calls[12]!.url.searchParams.get("page_token"), "t13");
+  const lines = s.files.get("file.zoho_crm_contacts")!.text.replace(/^\uFEFF/, "").trim().split("\r\n");
+  assert.equal(lines.length, 2601);
+  assert.ok(lines.at(-1)!.includes("R2599"));
+  // A page limit short of the end says more are there.
+  const short = await (await setup(fakeZoho({ total: 2600 }))).run("list_contacts", { pages: 2 });
+  assert.ok(short.ok);
+  assert.match(short.summary, /400 contacts saved.* More are in Zoho CRM: ask for more pages\.$/);
+  // pages is a count of its own: no max or page with it, at most 50.
+  const before = z.reqs.length;
+  for (const input of [{ pages: 2, page: 2 }, { pages: 2, max: 10 }, { pages: 51 }, { pages: 0 }]) assert.equal((await s.run("list_contacts", input)).ok, false, JSON.stringify(input));
+  assert.equal(z.reqs.length, before);
+  noLeak(s.outs);
 });
