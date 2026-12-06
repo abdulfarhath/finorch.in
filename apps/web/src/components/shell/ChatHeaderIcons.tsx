@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { newChat } from "@/app/(app)/chat/actions";
 import { ShellChatsContext } from "./chats-context";
 import { ChatHeaderIconsView } from "./ChatHeaderIconsView";
-import { focusLeft } from "./shell-rules";
+import { escapeIsOurs, focusLeft } from "./shell-rules";
 
 /**
  * D-165 / U4: the chat header's two icons (ChatHeaderIconsView). New chat (M6 E1, the server action `newChat`): the
@@ -25,7 +25,9 @@ export function ChatHeaderIcons({ chatId }: { chatId?: string }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // D-rev18: not an Esc another control used, and only with focus in the popover or on its button
+      if (!escapeIsOurs(e, document.activeElement, [btn.current, box.current])) return;
+      e.preventDefault();
       setOpen(false);
       btn.current?.focus();
     };

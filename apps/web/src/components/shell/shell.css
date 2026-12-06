@@ -47,6 +47,7 @@
 .snav-me-name { color: var(--color-ink); text-transform: none; }
 .snav-icon { flex: none; display: grid; place-items: center; width: 24px; height: 28px; border-radius: 6px; color: var(--color-ink-2); transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out); }
 .snav-icon svg { width: 16px; height: 16px; }
+button.snav-icon { padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; }
 .snav-icon:hover { background: var(--color-paper-2); color: var(--color-ink); }
 .snav-icon:active { background: var(--color-paper-3); }
 .snav-icon[aria-current="page"] { background: var(--color-paper-3); color: var(--color-ink); }
@@ -74,6 +75,7 @@
   .snav-me-name { display: none; }
   /* the avatar opens settings (help is a link in its section list): no room for two more icons in a 390px bar */
   .snav-icon { display: none; }
+  .snav-dot { left: calc(50% + 4px); top: 4px; }
   /* D-165: on a phone the chat list is a full-width sheet under the top bar */
   .chats-panel { position: fixed; inset: 56px 0 0 0; z-index: 20; padding: var(--space-sm) var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); background: var(--color-paper); overflow-y: auto; }
 }
@@ -102,6 +104,11 @@
 .chat-mini-row[aria-current="page"] { background: var(--color-paper-3); color: var(--color-ink); font-weight: 600; }
 .chat-mini-row:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .chat-mini-all { color: var(--color-muted); }
+/* D-rev18 (replaces the your-turn count): a small accent dot on a chat whose run waits for you, and on the chats row */
+.chat-mini-row { position: relative; }
+.chat-mini-row:has(.chat-mini-dot) { padding-right: 20px; }
+.chat-mini-dot { position: absolute; right: 8px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--color-accent); }
+.snav-dot { position: absolute; left: 22px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-paper); }
 .chat-mini-empty { margin: 0; padding: 0 var(--space-xs); }
 /* /chats: the same rows, a bit taller, in a readable column */
 .chats-page-list { max-width: 40rem; }
@@ -117,6 +124,7 @@
   .snav.is-rail .snav-user { flex-direction: column; }
   .snav.is-rail .snav-me { width: 40px; padding: 0; justify-content: center; }
   .snav.is-rail .nav-ext { justify-content: center; padding: 0; }
+  .snav.is-rail .snav-dot { left: 25px; }
   .snav.is-rail .build-badge { display: none; } /* no room in the 56px rail; the open menu (hover) shows it */
   .snav.is-peek .snav-main { position: relative; z-index: 2; width: 184px; margin-right: -128px; box-shadow: 0 1px 2px oklch(10% 0.03 290 / 0.12), 0 8px 24px oklch(10% 0.03 290 / 0.16); }
   .shell .snav .chats-panel { flex: 1; padding: var(--space-sm) var(--space-xs); overflow-y: auto; height: 100dvh; }

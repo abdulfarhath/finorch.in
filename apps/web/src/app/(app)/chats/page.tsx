@@ -4,6 +4,7 @@ import { chatList } from "@orchesh/db";
 import { SHELL_TERMS } from "@orchesh/shared";
 import { ChatList } from "@/components/shell/ChatsPanel";
 import { ListEmpty } from "@/components/states";
+import { withWaiting } from "@/lib/shell-data";
 import { withRequestUser } from "@/lib/session";
 import { filterChats } from "./filter";
 
@@ -22,8 +23,8 @@ const zQ = z.string().trim().max(100).catch("");
  */
 export default async function ChatsPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const q = zQ.parse((await searchParams).q);
-  const all = await withRequestUser((tx) => chatList(tx, ALL_CHATS_MAX));
-  const rows = filterChats(all.map((c) => ({ id: c.id, name: c.name })), q);
+  const all = await withRequestUser(async (tx) => withWaiting(tx, await chatList(tx, ALL_CHATS_MAX)));
+  const rows = filterChats(all, q);
   return (
     <>
       <div className="section-head"><h1>{T.title}</h1></div>

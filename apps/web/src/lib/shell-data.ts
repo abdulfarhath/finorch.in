@@ -6,7 +6,7 @@
  * Every function takes the tx from `withRequestUser`, so all reads are under RLS (own rows only).
  */
 import {
-  aiUsage, and, agents, asc, chatList, eq, gateEvents, inArray, isNull, runs, skills, sql,
+  aiUsage, and, agents, asc, chatList, chatTaskState, eq, gateEvents, inArray, isNull, runs, skills, sql,
   subagents, users, workSessions, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type GateKind, type RunMode, type RunStatus, TERMS } from "@orchesh/shared";
@@ -65,8 +65,8 @@ export type ShellData = {
   agents: ShellAgent[];
   tokensThisMonth: number;
   keyLimit: KeyLimit;
-  /** Menu plan: the newest chats, shown in the menu (one chat = one agent). */
-  chats: { id: string; name: string }[];
+  /** Menu plan: the newest chats, shown in the chat list (one chat = one agent); `waiting`: a run waits for you. */
+  chats: { id: string; name: string; waiting: boolean }[];
 };
 
 const isGate = (k: string | null): k is GateKind => !!k && (ENUMS.gateKind as readonly string[]).includes(k);
@@ -146,6 +146,22 @@ async function loadKeyLimit(tx: Tx, userId: string, used: number): Promise<KeyLi
   return { used, limit, pct: Math.min(999, Math.round((used / limit) * 100)) };
 }
 
+/**
+ * D-rev18 (replaces the your-turn count): each chat with `waiting` = the run of its task waits for the user
+ * (waiting_human, paused, ready_to_submit). One query for all the chats, under RLS.
+ */
+export async function withWaiting(tx: Tx, chats: readonly { id: string; name: string }[]): Promise<{ id: string; name: string; waiting: boolean }[]> {
+  const ids = chats.map((c) => c.id);
+  const rows = ids.length
+    ? await tx.select({ chatId: chatTaskState.chatId })
+      .from(chatTaskState)
+      .innerJoin(runs, eq(runs.id, chatTaskState.runId))
+      .where(and(inArray(chatTaskState.chatId, ids), inArray(runs.status, WAITING)))
+    : [];
+  const waits = new Set(rows.map((r) => r.chatId));
+  return chats.map((c) => ({ id: c.id, name: c.name, waiting: waits.has(c.id) }));
+}
+
 /** Everything the shell shows, in one RLS transaction for the signed-in user. */
 export async function loadShell(): Promise<ShellData> {
   return withRequestUser(async (tx, user) => {
@@ -156,7 +172,7 @@ export async function loadShell(): Promise<ShellData> {
       user: { name: user.name, initials: initialsOf(user.name || user.email) },
       agents: agentList, tokensThisMonth,
       keyLimit: await loadKeyLimit(tx, user.id, tokensThisMonth),
-      chats: (await chatList(tx, MENU_CHATS)).map((c) => ({ id: c.id, name: c.name })),
+      chats: await withWaiting(tx, await chatList(tx, MENU_CHATS)),
     };
   });
 }

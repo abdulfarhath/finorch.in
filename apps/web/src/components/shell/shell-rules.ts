@@ -19,6 +19,19 @@ export const focusLeft = (box: { contains: (n: Node | null) => boolean }, next: 
   !!next && !box.contains(next as Node);
 
 /**
+ * D-rev18: a document-level Esc handler (the chat list, the header popover) acts only when no other control used the
+ * key (`defaultPrevented`) and focus is inside one of its boxes (the list or popover, and the button that opens it).
+ */
+export function escapeIsOurs(
+  e: { key: string; defaultPrevented: boolean },
+  active: Node | null,
+  boxes: readonly ({ contains: (n: Node | null) => boolean } | null | undefined)[],
+): boolean {
+  if (e.key !== "Escape" || e.defaultPrevented || !active) return false;
+  return boxes.some((b) => !!b && b.contains(active));
+}
+
+/**
  * W6: how loud the extension status is. "ok" = a small dot in the rail; "connecting" = a quiet dot too (it is not
  * broken yet); "broken" = a one-line banner at the top of the main column; "none" = nothing checked yet.
  * `said` is one of the EXT_LINK_TERMS lines (lib/tell-extension.ts); the two quiet lines are passed in so this

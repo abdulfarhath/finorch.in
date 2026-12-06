@@ -39,11 +39,17 @@ test("Esc closes the overlay first, then the list", () => {
   assert.deepEqual(railReduce(RAIL_CLOSED, { type: "escape" }), RAIL_CLOSED);
 });
 
-test("picking a chat keeps the list; picking another page closes it", () => {
-  assert.deepEqual(railReduce(peek, { type: "pick", href: "/?chat=0f3a" }), open);
-  assert.deepEqual(railReduce(open, { type: "pick", href: "/" }), open, "home is the chat");
-  assert.deepEqual(railReduce(peek, { type: "pick", href: "/agents" }), RAIL_CLOSED);
-  assert.deepEqual(railReduce(open, { type: "pick", href: "/settings" }), RAIL_CLOSED);
+test("wide screen: picking a chat keeps the list; picking another page closes it", () => {
+  assert.deepEqual(railReduce(peek, { type: "pick", href: "/?chat=0f3a", wide: true }), open);
+  assert.deepEqual(railReduce(open, { type: "pick", href: "/", wide: true }), open, "home is the chat");
+  assert.deepEqual(railReduce(peek, { type: "pick", href: "/agents", wide: true }), RAIL_CLOSED);
+  assert.deepEqual(railReduce(open, { type: "pick", href: "/settings", wide: true }), RAIL_CLOSED);
+});
+
+test("D-rev18 (1): phone: the list is a full-screen sheet, so any pick closes it (the chosen chat must show)", () => {
+  assert.deepEqual(railReduce(open, { type: "pick", href: "/?chat=0f3a", wide: false }), RAIL_CLOSED);
+  assert.deepEqual(railReduce(open, { type: "pick", href: "/", wide: false }), RAIL_CLOSED);
+  assert.deepEqual(railReduce(RAIL_CLOSED, { type: "pick", href: "/agents", wide: false }), RAIL_CLOSED);
 });
 
 test("the same state object comes back when nothing changes (no extra render)", () => {

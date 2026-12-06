@@ -61,6 +61,9 @@ export const SHELL_TERMS = {
   chatsHead: "chats",
   allChats: "all chats",
   noChats: "No chat yet. Type an order to start one.",
+  /** D-rev18: a chat whose run waits for the user (a dot on its row), and the dot on the chats row of the menu. */
+  waitsForYou: "waits for you",
+  chatWaits: "a chat waits for you",
   /** D-165: the /chats page ("all chats"): every chat, newest first, with a search. */
   chatsPage: {
     title: "chats",

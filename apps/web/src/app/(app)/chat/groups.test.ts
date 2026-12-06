@@ -160,3 +160,15 @@ test("J11: a result with [Save] asks; after Save (\"Saved as …\") it no longer
   assert.equal(actionable({ t: "result", data: { save, facts: { savedAs: null } } }), true);
   assert.equal(actionable({ t: "result", data: { save, facts: { savedAs: "Message chinnu" } } }), false);
 });
+
+// D-rev18 (2): the chat's live line prefers the newest line that waits for the user, so a newer streaming run does not
+// hide a run that needs you.
+import { shownLiveLine } from "./groups";
+
+test("D-rev18: live line: the newest waiting line wins over a newer working line; else the newest line", () => {
+  const l = (runId: string, status: string) => ({ runId, status, line: `${runId} ${status}` });
+  assert.equal(shownLiveLine([]), null);
+  assert.equal(shownLiveLine([l("a", "running"), l("b", "running")])?.runId, "b");
+  assert.equal(shownLiveLine([l("a", "waiting_human"), l("b", "running")])?.runId, "a");
+  assert.equal(shownLiveLine([l("a", "paused"), l("b", "ready_to_submit"), l("c", "running")])?.runId, "b");
+});

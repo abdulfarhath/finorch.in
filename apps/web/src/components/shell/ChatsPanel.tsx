@@ -3,7 +3,11 @@ import Link from "next/link";
 import { SHELL_TERMS as T } from "@orchesh/shared";
 import { ALL_CHATS_HREF, CHATS_PANEL_ID, chatHref } from "./nav";
 
-export type ChatRow = { id: string; name: string };
+/** `waiting`: a run of this chat waits for the user (D-rev18; replaces the your-turn count). */
+export type ChatRow = { id: string; name: string; waiting: boolean };
+
+/** D-rev18: some chat waits for the user (the dot on the menu's chats row). */
+export const anyWaiting = (chats: readonly ChatRow[]): boolean => chats.some((c) => c.waiting);
 
 /**
  * D-165 / U2 + U4: the recent chats as plain links (one line each, the chat open now marked), then "all chats". Used
@@ -27,6 +31,7 @@ export function ChatList({ chats, current, onPick, all = true }: {
             <li key={c.id}>
               <Link className="chat-mini-row" href={href} title={c.name} aria-current={c.id === current ? "page" : undefined} onClick={onPick ? () => onPick(href) : undefined}>
                 {c.name}
+                {c.waiting && <span className="chat-mini-dot" role="img" aria-label={T.waitsForYou} />}
               </Link>
             </li>
           );

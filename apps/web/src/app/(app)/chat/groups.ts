@@ -173,3 +173,17 @@ export function newestActionable(list: readonly CardMsg[], quiet: ReadonlyMap<st
   }
   return null;
 }
+
+/** Run statuses whose live line shows the waiting (amber) dot: the run needs the user (or waits in the queue). */
+export const WAITING_LINE: ReadonlySet<string> = new Set(["waiting_human", "paused", "ready_to_submit", "queued"]);
+
+/** Statuses where the run waits for the user (not "queued": that waits for the extension). */
+const NEEDS_YOU: ReadonlySet<string> = new Set(["waiting_human", "paused", "ready_to_submit"]);
+
+/**
+ * D-rev18: the one live line the chat shows. The newest line of a run that waits for the user wins, so a newer
+ * streaming run never hides a run that needs you; else the newest line; none: null.
+ */
+export function shownLiveLine<L extends { status: string }>(lines: readonly L[]): L | null {
+  return lines.findLast((l) => NEEDS_YOU.has(l.status)) ?? lines.at(-1) ?? null;
+}

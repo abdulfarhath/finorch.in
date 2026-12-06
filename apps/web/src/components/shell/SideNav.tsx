@@ -5,16 +5,19 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { SHELL_TERMS as T } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
-import { ChatsPanel, type ChatRow } from "./ChatsPanel";
+import { ChatsPanel, anyWaiting, type ChatRow } from "./ChatsPanel";
 import { BuildBadge } from "./BuildBadge";
 import { ExtDot, type ExtLink } from "./ExtensionLink";
 import { BrandMark, BrandWordmark, ICONS } from "./icons";
 import { BOTTOM_LINKS, CHATS_PANEL_ID, NAV, PROFILE_HREF } from "./nav";
 import { RAIL_CLOSED, railMode, railReduce } from "./rail";
-import { focusLeft } from "./shell-rules";
+import { escapeIsOurs, focusLeft } from "./shell-rules";
+import { SignOutButton } from "./SignOutButton";
 
 /** Hover opens the menu over the chat list only with a real pointer on a wide screen (not on a phone's tap). */
 const HOVER = "(hover: hover) and (min-width: 60.0625rem)";
+/** At and above this width the chat list sits beside the menu; below it is a full-screen sheet (shell.css). */
+const WIDE = "(min-width: 60.0625rem)";
 
 /**
  * M9 H8 (owner, 6 Dec: "the side navbar should be open. Not only icons, I need the names as well."): an open nav,
@@ -29,15 +32,20 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   const [rail, send] = useReducer(railReduce, RAIL_CLOSED);
   const mode = railMode(rail);
   const chatsBtn = useRef<HTMLButtonElement>(null);
+  const aside = useRef<HTMLElement>(null);
   const current = (href: string) => (href === "/" ? pathname === "/" && !rail.panel : pathname === href || pathname.startsWith(`${href}/`));
   const hover = (type: "enter" | "leave") => {
     if (window.matchMedia(HOVER).matches) send({ type });
   };
+  // D-rev18: a pick on a phone closes the sheet (rail.ts), so the page or chat picked shows
+  const pick = (href: string) => send({ type: "pick", href, wide: window.matchMedia(WIDE).matches });
 
   useEffect(() => {
     if (!rail.panel) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // D-rev18: not an Esc another control used, and only with focus in the menu or the list
+      if (!escapeIsOurs(e, document.activeElement, [aside.current])) return;
+      e.preventDefault();
       send({ type: "escape" });
       // the list closes: focus goes back to the button that opened it (after the escape, so its focus does not peek)
       if (!rail.peek) chatsBtn.current?.focus();
@@ -47,7 +55,7 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   }, [rail.panel, rail.peek]);
 
   return (
-    <aside className={`side snav is-${mode}`} aria-label={T.sideLabel}>
+    <aside ref={aside} className={`side snav is-${mode}`} aria-label={T.sideLabel}>
       <div
         className="snav-main"
         onMouseEnter={() => hover("enter")}
@@ -56,7 +64,7 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
         onFocus={() => send({ type: "enter" })}
         onBlur={(e) => { if (focusLeft(e.currentTarget, e.relatedTarget)) send({ type: "leave" }); }}
       >
-        <Link href="/" className="snav-brand" aria-label={T.brandHome} onClick={() => send({ type: "pick", href: "/" })}>
+        <Link href="/" className="snav-brand" aria-label={T.brandHome} onClick={() => pick("/")}>
           {/* final logo (F-23): the wordmark in the open menu, the O alone in the rail and the narrow top bar */}
           <span className="snav-brand-word" aria-hidden="true"><BrandWordmark height={22} /></span>
           <span className="snav-brand-o" aria-hidden="true"><BrandMark /></span>
@@ -76,9 +84,11 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
                   >
                     {ICONS[n.icon]}
                     <span className="nav-name">{n.label}</span>
+                    {/* D-rev18: replaces the your-turn count: a dot when a run of some chat waits for the user */}
+                    {anyWaiting(data.chats) && <span className="snav-dot" role="img" aria-label={T.chatWaits} />}
                   </button>
                 ) : (
-                  <Link className="snav-row" href={n.href} aria-current={current(n.href) ? "page" : undefined} onClick={() => send({ type: "pick", href: n.href })}>
+                  <Link className="snav-row" href={n.href} aria-current={current(n.href) ? "page" : undefined} onClick={() => pick(n.href)}>
                     {ICONS[n.icon]}
                     <span className="nav-name">{n.label}</span>
                   </Link>
@@ -89,14 +99,14 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
         </nav>
         <div className="snav-end">
           <ExtDot ext={ext} />
-          <UserBlock data={data} onPick={(href) => send({ type: "pick", href })} current={current} />
+          <UserBlock data={data} onPick={pick} current={current} />
           {/* CORE2-6 (D-live1): which build runs, muted, under the avatar + name */}
           <BuildBadge />
         </div>
       </div>
       {rail.panel && (
-        <Suspense fallback={<ChatsPanel chats={data.chats} onPick={(href) => send({ type: "pick", href })} />}>
-          <LiveChatsPanel chats={data.chats} onPick={(href) => send({ type: "pick", href })} />
+        <Suspense fallback={<ChatsPanel chats={data.chats} onPick={pick} />}>
+          <LiveChatsPanel chats={data.chats} onPick={pick} />
         </Suspense>
       )}
     </aside>
@@ -116,7 +126,7 @@ function LiveChatsPanel({ chats, onPick }: { chats: readonly ChatRow[]; onPick: 
 
 /**
  * D-168 (owner, 6 Dec night; like Claude and ChatGPT): the user's avatar + name opens the profile section of settings;
- * beside it a settings icon and a help icon (names as tooltips and aria-labels). The key-limit warning stays a ring on
+ * beside it a settings icon, a help icon and a sign-out icon (D-rev18) (names as tooltips and aria-labels). The key-limit warning stays a ring on
  * the avatar.
  */
 function UserBlock({ data, onPick, current }: { data: ShellData; onPick: (href: string) => void; current: (href: string) => boolean }) {
@@ -147,6 +157,8 @@ function UserBlock({ data, onPick, current }: { data: ShellData; onPick: (href: 
           {ICONS[l.icon]}
         </Link>
       ))}
+      {/* D-rev18: sign out back beside the user (also in Settings › Security) */}
+      <SignOutButton icon />
     </div>
   );
 }

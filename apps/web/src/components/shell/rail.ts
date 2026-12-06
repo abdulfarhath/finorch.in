@@ -11,7 +11,8 @@ export type RailEvent =
   | { type: "enter" }
   | { type: "leave" }
   | { type: "escape" }
-  | { type: "pick"; href: string };
+  /** `wide`: the list sits beside the menu (else it is a full-screen sheet on a phone). */
+  | { type: "pick"; href: string; wide: boolean };
 
 export const RAIL_CLOSED: RailState = { panel: false, peek: false };
 
@@ -31,6 +32,8 @@ export function railReduce(s: RailState, e: RailEvent): RailState {
       return s.panel ? RAIL_CLOSED : s;
     case "pick":
       if (!s.panel) return s;
+      // D-rev18: on a phone the sheet covers the page, so a pick always closes it (the chosen chat must show)
+      if (!e.wide) return RAIL_CLOSED;
       return keepsList(e.href) ? (s.peek ? { panel: true, peek: false } : s) : RAIL_CLOSED;
   }
 }

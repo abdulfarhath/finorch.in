@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SHELL_TERMS } from "@orchesh/shared";
 import { ChatHeaderIconsView, POPOVER_CHATS } from "./ChatHeaderIconsView";
 
-const chats = Array.from({ length: 10 }, (_, i) => ({ id: `c${i}`, name: `chat ${i}` }));
+const chats = Array.from({ length: 10 }, (_, i) => ({ id: `c${i}`, name: `chat ${i}`, waiting: false }));
 const view = (open: boolean, pending = false) => renderToStaticMarkup(createElement(ChatHeaderIconsView, {
   open, pending, chats, current: "c1", popId: "pop", onNew: () => {}, onToggle: () => {},
 }));

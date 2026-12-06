@@ -27,9 +27,9 @@ test("the page lists every chat (no menu-size limit) and has a search form", () 
 });
 
 const chats = [
-  { id: "a", name: "msg chinnu on WhatsApp" },
-  { id: "b", name: "play husn on youtube" },
-  { id: "c", name: "GSTR-1 Nov" },
+  { id: "a", name: "msg chinnu on WhatsApp", waiting: false },
+  { id: "b", name: "play husn on youtube", waiting: false },
+  { id: "c", name: "GSTR-1 Nov", waiting: false },
 ];
 
 test("search: every word must be in the name, case-blind; empty search shows all", () => {

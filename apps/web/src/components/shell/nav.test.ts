@@ -75,3 +75,10 @@ test("H8: on a phone the top bar is a tab bar no taller than 56px, names 11px un
   assert.match(phone, /\.shell \.side\.snav \{[^}]*height: 56px;/);
   assert.match(phone, /\.snav-row \{[^}]*flex-direction: column;[^}]*font-size: 0\.6875rem;/);
 });
+
+// D-rev18 (5): sign out is back in the avatar block, as an icon with a name for screen readers.
+test("D-rev18: the avatar block has a sign-out icon with an aria-label", () => {
+  assert.match(nav, /<SignOutButton icon \/>/);
+  const btn = readFileSync(new URL("./SignOutButton.tsx", import.meta.url), "utf8");
+  assert.match(btn, /aria-label=\{T\.signOut\} title=\{T\.signOut\}/);
+});

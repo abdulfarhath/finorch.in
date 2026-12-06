@@ -24,7 +24,7 @@ import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
-import { groupBySide, latestTurnsOnly, newestActionable, quietCards, quietLine } from "./groups";
+import { WAITING_LINE, groupBySide, latestTurnsOnly, newestActionable, quietCards, quietLine, shownLiveLine } from "./groups";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
 type ChatWaiting = { runId: string; runName: string; count: number; label: string } | null;
@@ -332,7 +332,7 @@ export function Chat({
       </div>
 
       {/* U9 (D-165): no right panel; the newest live line of this chat's run shows here, above the order box. */}
-      {live && <ChatLiveLine line={lines.at(-1) ?? null} />}
+      {live && <ChatLiveLine line={shownLiveLine(lines)} />}
       <UploadChips uploads={uploads} />
       <OrderBox
         ref={orderRef}
@@ -381,11 +381,8 @@ function MsgTime({ at, extra }: { at: string; extra?: string }) {
 }
 
 
-/** Run statuses whose live line shows the waiting (amber) dot; the words of the line say the rest. */
-const WAITING_LINE = new Set(["waiting_human", "paused", "ready_to_submit", "queued"]);
-
 /**
- * U9 (D-165, was the right panel's "now" slot): one live line, the newest, of this chat's run. A long step name is cut
+ * U9 (D-165, was the right panel's "now" slot): one live line, the newest (a waiting one first, D-rev18), of this chat's runs. A long step name is cut
  * with "…" on screen; the full text stays in the DOM. Names and step names only (R2, R3).
  */
 function ChatLiveLine({ line }: { line: LiveLine | null }) {

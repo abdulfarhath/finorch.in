@@ -16,6 +16,8 @@ export const ICONS = {
   chats: <svg {...P}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>,
   // U4 previous chats: a clock with a back arrow (as lucide History)
   history: <svg {...P}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5M12 7v5l4 2" /></svg>,
+  // D-rev18 sign out: a door with an arrow (as lucide LogOut)
+  signOut: <svg {...P}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></svg>,
   // D-168 help: a question mark in a circle (as lucide CircleHelp)
   help: <svg {...P}><circle cx="12" cy="12" r="10" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01" /></svg>,
   // D-156 connectors: a plug (as lucide Plug)
