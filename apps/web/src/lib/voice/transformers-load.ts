@@ -1,7 +1,8 @@
 /**
- * U11 (D-170): the real Whisper loader, used only inside the voice worker. The package import is optional:
- * `turbopackOptional` lets the app build while '@huggingface/transformers' is not installed (Next 16 Turbopack; the
- * mic button is hidden then, so this never runs). Model files come from the Hugging Face hub on first use and stay
+ * U11 (D-170): the real Whisper loader, used only inside the voice worker. With the feature off, the worker is not
+ * in the bundle at all (build-time branch in components/deck/use-voice.ts, D-rev17), so neither webpack nor
+ * Turbopack resolves this import. `turbopackOptional` is a second guard for Turbopack only (a build with
+ * NEXT_PUBLIC_VOICE=1 but no package still passes; the button stays hidden because NEXT_PUBLIC_VOICE_ENGINE=0). Model files come from the Hugging Face hub on first use and stay
  * in the browser's Cache API ("transformers-cache"); later loads read the cache.
  */
 import type { Loader } from "./worker-core";

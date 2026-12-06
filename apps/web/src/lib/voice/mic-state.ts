@@ -69,7 +69,13 @@ export function micLine(s: MicState): string {
   }
 }
 
-/** The button's name: "talk" when it would start, "stop" when it would stop or cancel. */
-export function micLabel(s: MicState): string {
-  return s.kind === "listening" || s.kind === "loading" ? V.stop : V.talk;
+/**
+ * D-rev17: the words a screen reader hears (aria-live). Model progress is said only at 0, 50 and 100%, so the
+ * reader is not flooded; the screen shows the exact % (`micLine`). Other states: the same words as the screen.
+ */
+export function micSpoken(s: MicState): string {
+  if (s.kind !== "loading") return micLine(s);
+  if (s.pct === null && !s.first) return "";
+  const p = s.pct ?? 0;
+  return V.loading(p >= 100 ? 100 : p >= 50 ? 50 : 0);
 }

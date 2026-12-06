@@ -890,8 +890,9 @@ export const DOWNLOADS_TERMS = {
 
 /** U11 (D-170): talk instead of typing. The mic button in the order box and its one status line. */
 export const VOICE_TERMS = {
+  /** The mic button's one name in every state (the state is aria-pressed / aria-busy). */
+  label: "voice input",
   talk: "Talk instead of typing",
-  stop: "Stop listening",
   loading: (pct: number | null) => `Getting the voice model ready…${pct === null ? "" : ` ${Math.round(pct)}%`}`,
   firstTime: "First time only: the voice model downloads once and stays in this browser.",
   listening: "Listening… Press the mic again to stop.",

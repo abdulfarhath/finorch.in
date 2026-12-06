@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { VOICE_TERMS as V } from "@orchesh/shared";
-import { micLabel, micLine, micStep, type MicEvent, type MicState } from "./mic-state";
+import { micLine, micSpoken, micStep, type MicEvent, type MicState } from "./mic-state";
 
 const run = (events: MicEvent[], from: MicState = { kind: "idle" }) => events.reduce(micStep, from);
 
@@ -75,9 +75,17 @@ test("progress is kept between 0 and 100 and never goes back", () => {
   assert.equal(micLine(s), V.loading(100), "no first-time note at 100%");
 });
 
-test("button label: talk, or stop while listening", () => {
-  assert.equal(micLabel({ kind: "idle" }), V.talk);
-  assert.equal(micLabel({ kind: "error", error: "blocked" }), V.talk);
-  assert.equal(micLabel({ kind: "listening" }), V.stop);
-  assert.equal(micLabel({ kind: "loading", pct: null, first: true }), V.stop);
+test("D-rev17: the screen reader hears progress only at 0, 50 and 100%; the screen shows the exact %", () => {
+  const at = (pct: number | null): MicState => ({ kind: "loading", pct, first: true });
+  assert.equal(micSpoken(at(null)), V.loading(0));
+  assert.equal(micSpoken(at(1)), V.loading(0));
+  assert.equal(micSpoken(at(49)), V.loading(0));
+  assert.equal(micSpoken(at(50)), V.loading(50));
+  assert.equal(micSpoken(at(99)), V.loading(50));
+  assert.equal(micSpoken(at(100)), V.loading(100));
+  assert.equal(micLine(at(42)), `${V.loading(42)} ${V.firstTime}`);
+  assert.equal(micSpoken({ kind: "loading", pct: null, first: false }), "", "model already loaded: nothing to say");
+  for (const s of [{ kind: "listening" }, { kind: "finishing" }, { kind: "error", error: "nomic" }, { kind: "idle", note: "nothing" }] as MicState[]) {
+    assert.equal(micSpoken(s), micLine(s), "other states: the same words");
+  }
 });

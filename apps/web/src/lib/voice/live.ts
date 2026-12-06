@@ -1,7 +1,7 @@
 /**
  * U11 (D-170): live partial text. 16 kHz audio comes in; about every 2 s of new audio the current segment is
- * transcribed again and the whole text so far goes out (`final` false). A segment closes at 25 s (Whisper reads
- * 30 s at most) and its text is kept. `finish` transcribes the rest and sends the final text. One engine call at a
+ * transcribed again and the whole text so far goes out (`final` false). A segment closes at 10 s and its text is
+ * kept (D-rev17: a partial run reads at most ~10 s, so it stays quick on WASM; Whisper could read 30 s). `finish` transcribes the rest and sends the final text. One engine call at a
  * time: audio that comes while the engine is busy waits for ONE next run.
  */
 import type { SpeechEngine } from "./engine";
@@ -36,7 +36,7 @@ export class LiveTranscriber {
 
   constructor(private readonly engine: SpeechEngine, private readonly o: LiveOptions) {
     this.step = Math.round((o.stepS ?? 2) * WHISPER_RATE);
-    this.max = Math.round((o.segmentS ?? 25) * WHISPER_RATE);
+    this.max = Math.round((o.segmentS ?? 10) * WHISPER_RATE);
   }
 
   push(samples: Float32Array): void {

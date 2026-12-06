@@ -6,17 +6,31 @@
  * same PII check as typed text (giveOrder -> scanPii in app/(app)/chat/actions.ts). The engine code loads only on
  * the first press, and only when the feature check passes.
  */
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { placeVoiceText, trackEdit, type Region } from "@/lib/voice/box-merge";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { mapCaret, placeVoiceText, trackEdit, type Region } from "@/lib/voice/box-merge";
 import { VoiceController } from "@/lib/voice/controller";
+import type { SpeechEngine } from "@/lib/voice/engine";
 import { voiceEnabled } from "@/lib/voice/engine";
-import { micLine, type MicState } from "@/lib/voice/mic-state";
+import { micLine, micSpoken, type MicState } from "@/lib/voice/mic-state";
 
 /** Inlined at build: NEXT_PUBLIC_VOICE from the env, NEXT_PUBLIC_VOICE_ENGINE from next.config.ts. */
 export const VOICE_ON = voiceEnabled({
   NEXT_PUBLIC_VOICE: process.env.NEXT_PUBLIC_VOICE,
   NEXT_PUBLIC_VOICE_ENGINE: process.env.NEXT_PUBLIC_VOICE_ENGINE,
 });
+
+/**
+ * D-rev17: the worker engine is imported only inside this build-time branch. With the feature off both values are
+ * constants that do not match, so webpack and Turbopack drop the branch: no voice worker and no
+ * '@huggingface/transformers' import is in the bundle (a webpack build then needs no package either).
+ */
+async function whisperEngine(): Promise<SpeechEngine> {
+  if (process.env.NEXT_PUBLIC_VOICE === "1" && process.env.NEXT_PUBLIC_VOICE_ENGINE === "1") {
+    const { createWhisperEngine } = await import("@/lib/voice/whisper-engine");
+    return createWhisperEngine();
+  }
+  throw new Error("voice input is off");
+}
 
 type Options = {
   text: string;
@@ -35,6 +49,14 @@ export function useVoice(o: Options) {
   const text = useRef(o.text);
   const region = useRef<Region | null>(null);
   const ctl = useRef<VoiceController | null>(null);
+  /** D-rev17: the caret to put back after a partial changed the box (else the browser moves it to the end). */
+  const caret = useRef<{ start: number; end: number } | null>(null);
+  useLayoutEffect(() => {
+    const c = caret.current;
+    const el = o.box.current;
+    caret.current = null;
+    if (c && el && document.activeElement === el) el.setSelectionRange(c.start, c.end);
+  }, [o.text, o.box]);
   useEffect(() => {
     latest.current = o;
     text.current = o.text;
@@ -49,8 +71,7 @@ export function useVoice(o: Options) {
   const controller = useCallback(() => {
     ctl.current ??= new VoiceController({
       loadEngine: async (onProgress) => {
-        const { createWhisperEngine } = await import("@/lib/voice/whisper-engine");
-        const engine = createWhisperEngine();
+        const engine = await whisperEngine();
         try {
           await engine.load(onProgress);
         } catch (e) {
@@ -70,6 +91,8 @@ export function useVoice(o: Options) {
         const r0 = region.current;
         if (!r0) return;
         const r = placeVoiceText(text.current, r0, voice, latest.current.max);
+        const el = latest.current.box.current;
+        if (el) caret.current = { start: mapCaret(el.selectionStart, r0, r.region), end: mapCaret(el.selectionEnd, r0, r.region) };
         region.current = final ? null : r.region;
         text.current = r.text;
         latest.current.setText(r.text);
@@ -82,7 +105,10 @@ export function useVoice(o: Options) {
   return {
     enabled: VOICE_ON,
     state,
+    /** What the screen shows (exact %). */
     line: micLine(state),
+    /** What a screen reader hears (progress only at 0, 50, 100%). */
+    spoken: micSpoken(state),
     press: () => controller().press(),
     /** The user changed the box while voice words are live: keep their edit, move the voice region. */
     edited: (next: string) => {
@@ -93,6 +119,19 @@ export function useVoice(o: Options) {
         if (e.cut) ctl.current?.cut();
       }
       text.current = next;
+    },
+    /**
+     * D-rev17: Enter while voice is on. Stops, waits for the last words, then sends through the box's own send
+     * (the next render, so the send sees the final text). True = it took over; the caller sends nothing now.
+     */
+    finishThenSend: (): boolean => {
+      const c = ctl.current;
+      if (!c || c.state.kind === "idle" || c.state.kind === "error") return false;
+      void c.finish().then((ok) => {
+        // "send at once" already sends on the final words; one send only.
+        if (ok && !latest.current.sendAtOnce) setSendTick((n) => n + 1);
+      });
+      return true;
     },
     /** The order was sent (or the box was cleared): stop listening, write nothing more. */
     cancel: () => {

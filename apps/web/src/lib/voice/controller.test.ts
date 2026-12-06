@@ -187,3 +187,50 @@ test("dispose closes the mic and the engine", async () => {
   assert.equal(t.stopped, 1);
   assert.equal(t.disposed, 1);
 });
+
+test("D-rev17: dispose while the model loads: the engine (its worker) is closed when the load ends", async () => {
+  const t = setup();
+  t.c.press();
+  t.c.dispose();
+  await tick();
+  await tick();
+  assert.equal(t.disposed, 1, "the late engine is disposed, not kept");
+  assert.equal(t.mics, 0);
+});
+
+test("D-rev17: finish (Enter while listening): the last words are written first, then it resolves true", async () => {
+  const t = setup();
+  t.c.press();
+  await until(() => t.c.state.kind === "listening", "listening");
+  t.feed(speech(1.3)); // under 2 s: no partial yet, only the final run has these words
+  assert.equal(t.texts.length, 0);
+  const ok = await t.c.finish();
+  assert.equal(ok, true);
+  assert.deepEqual(t.texts.at(-1), ["heard 1.3s", true]);
+  assert.equal(t.c.state.kind, "idle");
+});
+
+test("D-rev17: finish when idle resolves at once; while loading it cancels; after an error it is false", async () => {
+  const t = setup();
+  assert.equal(await t.c.finish(), true);
+  t.c.press();
+  assert.equal(t.c.state.kind, "loading");
+  assert.equal(await t.c.finish(), true);
+  assert.deepEqual(t.c.state, { kind: "idle" });
+  const b = setup({ micError: new VoiceError("blocked") });
+  b.c.press();
+  await until(() => b.c.state.kind === "error", "error");
+  assert.equal(await b.c.finish(), false);
+});
+
+test("D-rev17: finish while already finishing waits for the same end", async () => {
+  const t = setup();
+  t.c.press();
+  await until(() => t.c.state.kind === "listening", "listening");
+  t.feed(speech(0.5));
+  t.c.press();
+  assert.equal(t.c.state.kind, "finishing");
+  assert.equal(await t.c.finish(), true);
+  assert.equal(t.c.state.kind, "idle");
+  assert.equal(t.texts.at(-1)?.[1], true);
+});

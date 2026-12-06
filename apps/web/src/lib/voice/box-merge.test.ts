@@ -1,7 +1,7 @@
 /** U11 (D-170): live voice words go into the order box at the caret; what the user typed stays. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { placeVoiceText, trackEdit, type Region } from "./box-merge";
+import { mapCaret, placeVoiceText, trackEdit, type Region } from "./box-merge";
 
 test("words appear at the caret and each partial replaces the last one", () => {
   let r: Region = { at: 8, len: 0 };
@@ -67,4 +67,13 @@ test("the box limit (400) is kept: voice words are cut to fit", () => {
   assert.ok(text.length <= 400);
   assert.equal(text, `${before} one`);
   assert.equal(region.len, 4);
+});
+
+test("D-rev17: the caret stays where the user had it when a partial changes the voice words", () => {
+  const old = { at: 4, len: 4 };
+  assert.equal(mapCaret(2, old, { at: 4, len: 12 }), 2, "before the voice words: unchanged");
+  assert.equal(mapCaret(4, old, { at: 4, len: 12 }), 4, "at their start: unchanged");
+  assert.equal(mapCaret(10, old, { at: 4, len: 12 }), 18, "after them: moves by the change in length");
+  assert.equal(mapCaret(6, old, { at: 4, len: 12 }), 16, "inside them: to their end");
+  assert.equal(mapCaret(8, old, { at: 4, len: 12 }), 16, "at their end: follows the end");
 });

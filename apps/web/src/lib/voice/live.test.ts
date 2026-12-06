@@ -81,24 +81,27 @@ test("stop with no audio: empty final text, no engine call", async () => {
   assert.deepEqual(r.out, [["", true]]);
 });
 
-test("long talk: a segment closes at 25 s and its text is kept before the next one", async () => {
-  const { engine } = fakeEngine();
+test("long talk: a segment closes at 10 s (D-rev17: the partial window is at most ~10 s) and its text is kept", async () => {
+  const { engine, calls } = fakeEngine();
   const r = rec();
   const l = new LiveTranscriber(engine, { onText: r.onText, onError: noError });
-  for (let i = 0; i < 13; i++) l.push(audio(2)); // 26 s
-  await l.settled();
-  assert.equal(await l.finish(), "s26", "26 s in 2 s pushes: closed at 26 s");
+  for (let i = 0; i < 13; i++) {
+    l.push(audio(2)); // 26 s
+    await l.settled();
+  }
+  assert.equal(await l.finish(), "s10 s10 s6", "26 s in 2 s pushes: segments of 10 s");
+  assert.ok(Math.max(...calls) <= 10, `no engine call over 10 s: ${calls.join(",")}`);
   const l2 = new LiveTranscriber(engine, { onText: r.onText, onError: noError });
-  l2.push(audio(25));
+  l2.push(audio(10));
   l2.push(audio(3));
-  assert.equal(await l2.finish(), "s25 s3");
+  assert.equal(await l2.finish(), "s10 s3");
 });
 
 test("cut: audio before the cut is dropped; new text starts fresh", async () => {
   const { engine } = fakeEngine();
   const r = rec();
   const l = new LiveTranscriber(engine, { onText: r.onText, onError: noError });
-  l.push(audio(25));
+  l.push(audio(10));
   l.push(audio(2));
   await l.settled();
   l.cut();

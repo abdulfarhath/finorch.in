@@ -55,3 +55,35 @@ test("options: hold and threshold", () => {
   d.push(tone(0.3, 0.5));
   assert.equal(d.push(tone(0.6, 0.1)), true, "0.1 is under a 0.2 threshold");
 });
+
+test("D-rev17: auto gain lifts room noise over 0.01: the floor from the first 0.5 s sets the threshold, so silence still stops", () => {
+  const noise = (s: number) => Float32Array.from({ length: Math.round(RATE * s) }, (_, i) => 0.03 * Math.sin(i / 2));
+  const d = new SilenceDetector();
+  assert.equal(d.push(noise(0.5)), false, "calibration");
+  assert.equal(d.push(tone(1, 0.3)), false, "speech well over the noise");
+  assert.equal(d.push(noise(1.4)), false);
+  assert.equal(d.push(noise(0.15)), true, "1.5 s of noise-level audio after speech = silence");
+});
+
+test("D-rev17: speech in the first 0.5 s still counts as heard", () => {
+  const d = new SilenceDetector();
+  assert.equal(d.push(tone(0.5)), false);
+  assert.equal(d.heard, true);
+  assert.equal(d.push(quiet(1.55)), true);
+});
+
+test("D-rev17: noise only, never speech: the grace time still stops", () => {
+  const noise = Float32Array.from({ length: RATE * 7 }, (_, i) => 0.03 * Math.sin(i / 2));
+  const d = new SilenceDetector();
+  let at = -1;
+  for (let i = 0; i < noise.length && at < 0; i += 1600) if (d.push(noise.subarray(i, i + 1600))) at = i + 1600;
+  assert.equal(at, RATE * 6);
+  assert.equal(d.heard, false);
+});
+
+test("D-rev17: listening stops after 60 s even if the talk never pauses", () => {
+  const d = new SilenceDetector();
+  for (let s = 0; s < 59; s++) assert.equal(d.push(tone(1, 0.3)), false, `second ${s}`);
+  assert.equal(d.push(tone(1.1, 0.3)), true);
+  assert.equal(d.reason, "max");
+});

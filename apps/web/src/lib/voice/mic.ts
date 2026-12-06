@@ -30,46 +30,71 @@ export function micErrorKind(e: unknown): VoiceErrorKind {
   return "failed";
 }
 
-export async function openMic(onFrames: (frames: Float32Array) => void): Promise<MicHandle> {
-  if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined") throw new VoiceError("unsupported");
+/** The browser parts openMic uses (fakes in tests). */
+export type MicBrowser = {
+  getUserMedia: ((c: MediaStreamConstraints) => Promise<MediaStream>) | undefined;
+  hasWorklet: boolean;
+  newContext: () => AudioContext;
+  newTap: (ctx: AudioContext) => AudioWorkletNode;
+  workletUrl: () => string;
+  revoke: (url: string) => void;
+};
+
+function browser(): MicBrowser {
+  const md = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+  return {
+    getUserMedia: md?.getUserMedia ? (c) => md.getUserMedia(c) : undefined,
+    hasWorklet: typeof AudioWorkletNode !== "undefined",
+    newContext: () => new AudioContext(),
+    newTap: (ctx) => new AudioWorkletNode(ctx, "finorch-tap"),
+    workletUrl: () => URL.createObjectURL(new Blob([TAP_WORKLET], { type: "text/javascript" })),
+    revoke: (url) => URL.revokeObjectURL(url),
+  };
+}
+
+export async function openMic(onFrames: (frames: Float32Array) => void, b: MicBrowser = browser()): Promise<MicHandle> {
+  if (!b.getUserMedia || !b.hasWorklet) throw new VoiceError("unsupported");
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    stream = await b.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   } catch (e) {
     throw new VoiceError(micErrorKind(e));
   }
   const stopTracks = () => stream.getTracks().forEach((t) => t.stop());
-  const ctx = new AudioContext();
+  // D-rev17: from here on, ANY failure (also `new AudioContext()` itself) stops the mic tracks.
+  let ctx: AudioContext | null = null;
   try {
-    const url = URL.createObjectURL(new Blob([TAP_WORKLET], { type: "text/javascript" }));
+    ctx = b.newContext();
+    const url = b.workletUrl();
     try {
       await ctx.audioWorklet.addModule(url);
     } finally {
-      URL.revokeObjectURL(url);
+      b.revoke(url);
     }
-    const src = ctx.createMediaStreamSource(stream);
-    const tap = new AudioWorkletNode(ctx, "finorch-tap");
+    const c = ctx;
+    const src = c.createMediaStreamSource(stream);
+    const tap = b.newTap(c);
     // A silent gain to the speakers keeps the tap running in every browser; nothing is heard.
-    const mute = ctx.createGain();
+    const mute = c.createGain();
     mute.gain.value = 0;
     tap.port.onmessage = (e: MessageEvent<Float32Array>) => onFrames(e.data);
-    src.connect(tap).connect(mute).connect(ctx.destination);
-    if (ctx.state === "suspended") await ctx.resume();
+    src.connect(tap).connect(mute).connect(c.destination);
+    if (c.state === "suspended") await c.resume();
     return {
-      sampleRate: ctx.sampleRate,
+      sampleRate: c.sampleRate,
       stop() {
         tap.port.onmessage = null;
         src.disconnect();
         tap.disconnect();
         stopTracks();
-        void ctx.close();
+        void c.close();
       },
     };
   } catch {
     stopTracks();
-    void ctx.close();
+    void ctx?.close();
     throw new VoiceError("unsupported");
   }
 }

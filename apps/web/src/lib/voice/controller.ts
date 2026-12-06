@@ -35,6 +35,10 @@ export class VoiceController {
   private turn: Turn | null = null;
   /** Model progress goes to the newest press only (a cancelled press's load keeps going and is kept). */
   private progress: (pct: number) => void = () => {};
+  /** D-rev17: set by dispose; an engine whose load ends later is closed at once (its worker would leak). */
+  private disposed = false;
+  /** Waiting `finish` calls: told true when a turn ends idle, false when it ends in an error. */
+  private ends: Array<(ok: boolean) => void> = [];
 
   constructor(private readonly d: ControllerDeps) {}
 
@@ -52,6 +56,24 @@ export class VoiceController {
     }
   }
 
+  /**
+   * D-rev17: stop and wait for the last words (Enter while listening: the final run covers the audio since the
+   * last partial, so nothing is lost). Resolves true when the turn ended idle, false on an error.
+   * Idle: true at once. Loading: cancels, true. Error: false.
+   */
+  finish(): Promise<boolean> {
+    const k = this.state.kind;
+    if (k === "idle") return Promise.resolve(true);
+    if (k === "error") return Promise.resolve(false);
+    if (k === "loading") {
+      this.cancel();
+      return Promise.resolve(true);
+    }
+    const end = new Promise<boolean>((res) => this.ends.push(res));
+    if (k === "listening") void this.stop(false);
+    return end;
+  }
+
   /** The user took the voice words (edited inside them): drop the audio so far, keep listening. */
   cut(): void {
     this.turn?.live.cut();
@@ -65,6 +87,7 @@ export class VoiceController {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.cancel();
     this.engine?.dispose();
     this.engine = null;
@@ -79,6 +102,11 @@ export class VoiceController {
     if (next === this.state) return;
     this.state = next;
     this.d.onState(next);
+    if (next.kind === "idle" || next.kind === "error") {
+      const ends = this.ends;
+      this.ends = [];
+      for (const f of ends) f(next.kind === "idle");
+    }
   }
 
   private async start(run: number): Promise<void> {
@@ -129,7 +157,13 @@ export class VoiceController {
     if (this.engine) return Promise.resolve(this.engine);
     if (!this.loading) {
       this.loading = this.d.loadEngine((pct) => this.progress(pct)).then(
-        (e) => (this.engine = e),
+        (e) => {
+          if (this.disposed) {
+            e.dispose();
+            throw new Error("voice controller disposed");
+          }
+          return (this.engine = e);
+        },
         (err: unknown) => {
           this.loading = null;
           throw err;

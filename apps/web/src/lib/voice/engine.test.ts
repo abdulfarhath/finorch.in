@@ -1,7 +1,7 @@
 /** U11 (D-170): model choice, download progress, the feature check and the slow-device check. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MODELS, ProgressTracker, pickModel, slowDevice, voiceEnabled } from "./engine";
+import { MODELS, ProgressTracker, SLOW_DAYS, pickModel, slowDevice, slowFlagActive, voiceEnabled } from "./engine";
 
 test("default: multilingual whisper-base; WebGPU when the browser has it", () => {
   assert.deepEqual(pickModel({ webgpu: true, cores: 8, memoryGb: 8 }), { model: MODELS.base, device: "webgpu", dtype: { encoder_model: "fp32", decoder_model_merged: "q4" } });
@@ -41,4 +41,17 @@ test("feature check: on only with NEXT_PUBLIC_VOICE=1 AND the package installed"
   assert.equal(voiceEnabled({ NEXT_PUBLIC_VOICE_ENGINE: "1" }), false, "package there, flag off");
   assert.equal(voiceEnabled({ NEXT_PUBLIC_VOICE: "0", NEXT_PUBLIC_VOICE_ENGINE: "1" }), false);
   assert.equal(voiceEnabled({ NEXT_PUBLIC_VOICE: "1", NEXT_PUBLIC_VOICE_ENGINE: "1" }), true);
+});
+
+test("D-rev17: the 'too slow' note ends after 7 days (base is tried again)", () => {
+  const day = 24 * 3600 * 1000;
+  const now = Date.UTC(2026, 11, 6);
+  assert.equal(SLOW_DAYS, 7);
+  assert.equal(slowFlagActive(null, now), false);
+  assert.equal(slowFlagActive(String(now - day), now), true);
+  assert.equal(slowFlagActive(String(now - 7 * day + 1), now), true);
+  assert.equal(slowFlagActive(String(now - 7 * day), now), false);
+  assert.equal(slowFlagActive("1", now), false, "the old flag without a time is ignored");
+  assert.equal(slowFlagActive("junk", now), false);
+  assert.equal(slowFlagActive(String(now + day), now), false, "a time in the future is ignored");
 });

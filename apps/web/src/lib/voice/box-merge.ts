@@ -22,6 +22,16 @@ export function placeVoiceText(text: string, region: Region, voice: string, max 
   return { text: before + ins + after, region: { at: region.at, len: ins.length } };
 }
 
+/**
+ * D-rev17: where the caret goes when the voice words change from `old` to `next` (same start). Before or at their
+ * start: unchanged; inside them or at their end: their new end; after them: moved by the change in length.
+ */
+export function mapCaret(pos: number, old: Region, next: Region): number {
+  if (pos <= old.at) return pos;
+  if (pos <= old.at + old.len) return next.at + next.len;
+  return pos + next.len - old.len;
+}
+
 /** Moves the region after the user changed the box from `prev` to `next`. */
 export function trackEdit(prev: string, next: string, region: Region): { region: Region; cut: boolean } {
   if (prev === next) return { region, cut: false };

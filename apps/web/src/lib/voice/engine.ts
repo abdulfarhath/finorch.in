@@ -44,6 +44,16 @@ export function slowDevice(runs: { audioS: number; tookS: number }[]): boolean {
   return runs.filter((r) => r.tookS > r.audioS).length * 2 > runs.length;
 }
 
+/** D-rev17: the "base was too slow here" note lasts this many days; then base is tried again. */
+export const SLOW_DAYS = 7;
+
+/** `stored` = the time (ms) the device was found slow, as saved in localStorage. */
+export function slowFlagActive(stored: string | null, now: number): boolean {
+  if (!stored || !/^\d{10,}$/.test(stored)) return false;
+  const at = Number(stored);
+  return at <= now && now - at < SLOW_DAYS * 24 * 3600 * 1000;
+}
+
 /** A transformers.js `progress_callback` event (only the fields used here). */
 export type ProgressEvent = { status: string; file?: string; loaded?: number; total?: number };
 

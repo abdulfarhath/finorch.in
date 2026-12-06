@@ -112,6 +112,8 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
     e?.preventDefault();
     const t = text.trim();
     if (pending) return;
+    // D-rev17: Enter while listening: the last words are written first, then this send runs again.
+    if (voice.finishThenSend()) return;
     if (!t) {
       setStatus(T.orderEmpty);
       box.current?.focus();
@@ -241,7 +243,14 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
           <SendHorizontal aria-hidden="true" size={18} />
         </button>
       </div>
-      <p role="status" aria-live="polite" className="small muted order-status">{status || voice.line}</p>
+      <p role="status" aria-live="polite" className="small muted order-status">
+        {status || (
+          <>
+            <span aria-hidden="true">{voice.line}</span>
+            <span className="tpl-sr-only">{voice.spoken}</span>
+          </>
+        )}
+      </p>
     </form>
   );
 });
