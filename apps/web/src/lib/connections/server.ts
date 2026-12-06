@@ -2,7 +2,8 @@
  * C1 (D-conn1): the real deps of the connector core, in the caller's RLS transaction. Values a tool reads go to the
  * chat's work session: a short one (<= 4096 chars) as a session value (vault, source `connector`), a longer text as a
  * session file `file.<name>`. A file a tool gets (D-160, `ctx.putFile`, checked in run-tool) goes to the same session
- * file store as the user's upload, audited `session.file.add`. The brain gets names only (R2/R3).
+ * file store as the user's upload, audited `session.file.add`. D-162: `fileOf` reads a session file back for an upload
+ * tool. The brain gets names only (R2/R3).
  */
 import {
   claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, sessionFile, valueStamps,
@@ -76,7 +77,7 @@ function depsWith(run: TxRunner, store: ConnStore, userId: string, o: { chatId: 
       await putSessionBytes(tx, { id: userId }, { sessionId: o.sessionId, name, fileName, mime, bytes });
       await auditAs(tx, { userId, actor: "system" }, "session.file.add", o.sessionId, name);
     }),
-    // D-161: a session file for a tool that sends it (Drive upload, rows for a sheet); its blob must sit under the user.
+    // D-161, D-162: a session file for a tool that sends it (Drive / OneDrive upload, rows for a sheet); its blob must sit under the user.
     fileOf: (name) => run(async (tx) => {
       const f = await sessionFile(tx, o.sessionId, name);
       if (!f || !f.s3Key.startsWith(`u/${userId}/`)) return null;

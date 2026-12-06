@@ -31,6 +31,11 @@ export interface OAuthProvider {
   name?: string;
   /** Optional: how the scope list is joined in the authorize URL (default " "). */
   scopeSeparator?: string;
+  /**
+   * Optional (D-162): extra form fields of the refresh_token request (Microsoft wants `scope` again there). Never a
+   * secret: the client id and secret are added by code from the env vars.
+   */
+  refreshParams?: Record<string, string>;
 }
 
 export type ToolKind = "read" | "prepare" | "send";
@@ -64,10 +69,16 @@ export interface ToolCtx {
    */
   getValue?(name: string): Promise<string | null>;
   /**
-   * Optional (D-161): a session file the brain named in the input (`file.rows`), for code to send to the app (a Drive
-   * upload, rows for a sheet). null when there is none. Its content never goes in the summary (code checks it again).
+   * Optional (D-161, D-162): a session file the brain named in the input (`file.rows`), for code to send to the app
+   * (a Drive or OneDrive upload, rows for a sheet). null when there is none. Its content never goes in the summary
+   * (code checks it again) or to the AI.
    */
   fileOf?(name: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null>;
+  /**
+   * Optional (D-162): a request with NO token and no redirect followed, for a pre-signed link the app itself gave (a
+   * file download). https only. The tool checks the link's host first (graph-http.ts fetchHandOff).
+   */
+  fetchNoToken?(url: string, init?: RequestInit): Promise<Response>;
 }
 
 export interface ConnectorTool<I = unknown> {

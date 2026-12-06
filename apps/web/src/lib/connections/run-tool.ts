@@ -51,7 +51,10 @@ export interface ConnectorDeps {
    */
   putFile?(name: string, fileName: string, mime: string, bytes: Buffer): Promise<void>;
   getValue?(name: string): Promise<string | null>;
-  /** D-161: a session file by name (`file.x`), for a tool that sends it to the app. null when there is none. */
+  /**
+   * D-161, D-162: a session file by name (`file.x`): its file name, type and bytes, for a tool that sends it to the
+   * app. null when there is none.
+   */
   fileOf?(name: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null>;
   /** D-rev13: label and stamp (stored hash) of each named value / file of the session; never a value. */
   stamps?(names: readonly string[]): Promise<Map<string, { label: string; stamp: string }>>;
@@ -215,6 +218,15 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
         return v;
       },
     } : {}),
+    // D-162: a pre-signed download link: no token, no headers the tool did not set, never a redirect followed.
+    async fetchNoToken(url, init) {
+      const u = new URL(url);
+      if (u.protocol !== "https:") throw new Error("https only");
+      const headers = new Headers(init?.headers);
+      headers.delete("authorization");
+      headers.delete("cookie");
+      return f(url, { ...init, headers, redirect: "manual" });
+    },
     ...(deps.fileOf ? {
       fileOf: async (name: string) => {
         const n = sessionFileNameOf(name);
