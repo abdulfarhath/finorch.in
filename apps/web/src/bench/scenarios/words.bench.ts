@@ -1,0 +1,145 @@
+/**
+ * CORE2-0 bench, the chat controller rows (SPEC-5 §6, §7.2 words:*): the brain offers only what the state allows,
+ * one reply per message, the review after the end, buttons = side panel = words, keep-this, one rule card, and the
+ * C1 regression (a value NAME is not a secret, D-secret1). Turned green by CORE2-2 (except the regression row).
+ */
+import "../harness/env";
+import assert from "node:assert/strict";
+import { saveTokens, withUser } from "@orchesh/db";
+import { appDb } from "@/lib/db";
+import { loadReview } from "@/lib/review";
+import { intentsOf } from "../harness/brain-policy";
+import { enter, leave, newCards, textOf, WA } from "../harness/states";
+import { lastRun, pressSendAndConfirm, runSkill, savedSubagent } from "../harness/flows";
+import { scenario } from "../harness/scenario";
+import { viewOf, whatsappScript } from "../harness/explorer-policy";
+import { sectionOf } from "../harness/model";
+
+/** SPEC-5 table 6.3: the intents the brain may use in a state (training mode). */
+const ALLOWED: Record<string, string[]> = {
+  NO_RUN: ["new_task", "rule", "question"],
+  WAIT_APPROVE: ["steer", "confirm_done", "retry_step", "approve", "decline", "new_task", "stop", "pause", "rule", "question"],
+  REVIEW: ["answer", "confirm_done", "retry_step", "new_task", "save", "rule", "question"],
+};
+
+scenario("words:brain-offers-only-allowed-actions", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+  const bad: string[] = [];
+  for (const s of ["NO_RUN", "WAIT_APPROVE", "REVIEW"] as const) {
+    const run = await enter(w, s);
+    const n = w.model.log.length;
+    await w.human.say("what are you doing?");
+    const req = w.model.log.slice(n).find((r) => r.tool === "brain_reply" && !/<message>\(none\)<\/message>/.test(r.text));
+    const got = req ? intentsOf(req).sort() : [];
+    if (JSON.stringify(got) !== JSON.stringify([...ALLOWED[s]!].sort())) bad.push(`${s}: the brain's intent list is ${JSON.stringify(got)}, table 6.3 allows ${JSON.stringify(ALLOWED[s])}`);
+    await leave(w, run);
+  }
+  assert.deepEqual(bad, []);
+});
+
+scenario("words:one-reply-per-message-no-canned-refusal", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+  const bad: string[] = [];
+  for (const s of ["NO_RUN", "WAIT_VALUE", "WAIT_APPROVE", "REVIEW"] as const) {
+    const run = await enter(w, s);
+    for (const msg of ["what are you doing?", "its done", "type it again", "stop"]) {
+      const from = (await w.human.cards()).length;
+      const brainBefore = w.model.byTool("brain_reply").filter((r) => /<message>\(none\)<\/message>/.test(r.text)).length;
+      await w.human.say(msg);
+      const events = w.model.byTool("brain_reply").filter((r) => /<message>\(none\)<\/message>/.test(r.text)).length - brainBefore;
+      const replies = (await newCards(w, from)).filter((c) => c.t === "text" && !/^Used “/.test(textOf(c)) && c.data.memory === undefined).map(textOf);
+      const own = replies.length - events;
+      if (own !== 1) bad.push(`${s} "${msg}": ${own} replies (${replies.join(" / ")})`);
+      if (replies.some((r) => /run not found|could not think|goes on by itself|another run is still open|did not pass|could not take that/i.test(r))) bad.push(`${s} "${msg}": canned refusal: ${replies.join(" / ")}`);
+    }
+    await leave(w, run);
+  }
+  assert.deepEqual(bad, []);
+});
+
+scenario("words:review-after-end-no-run-not-found", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+  await w.human.say(WA);
+  await pressSendAndConfirm(w);
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "done");
+  const from = (await w.human.cards()).length;
+  await w.human.say("I pressed Send");
+  const replies = (await newCards(w, from)).filter((c) => c.t === "text").map(textOf);
+  assert.ok(!replies.some((r) => /run not found/i.test(r)), `no "Run not found": ${replies.join(" / ")}`);
+  assert.ok(replies.some((r) => /sent|done|finished/i.test(r)), `the reply gives the run summary: ${replies.join(" / ")}`);
+  const review = await withUser(appDb(), w.user.id, (tx) => loadReview(tx, run.id)).then(() => "ok", (e: unknown) => (e instanceof Error ? e.message : String(e)));
+  assert.equal(review, "ok", "the review page of the ended run answers with its summary");
+});
+
+scenario("words:buttons-and-side-panel-same-path", { knownRed: "CORE2-2", invariants: false, timeout: 120_000 }, async (w) => {
+  // The same "Click Send?" answered three ways: the chat's [Yes], the word "yes", the side panel's button.
+  const outcome: Record<string, { sent: number; status: string }> = {};
+  // Each way in its own chat; the run of the way before is ended first.
+  for (const way of ["button", "word", "panel"] as const) {
+    await enter(w, "WAIT_APPROVE_REPLAY");
+    const run = (await lastRun(w))!;
+    const sent = w.sent().length;
+    if (way === "button") await w.human.yes();
+    else if (way === "word") await w.human.say("yes");
+    else await w.human.pressContinue();
+    const end = (await w.allRuns()).find((r) => r.id === run.id)!;
+    outcome[way] = { sent: w.sent().length - sent, status: end.status };
+    await leave(w, end);
+  }
+  assert.deepEqual(outcome.word, outcome.button, "the word \"yes\" = [Yes]");
+  assert.deepEqual(outcome.panel, outcome.button, "the side panel = [Yes]");
+  assert.deepEqual(outcome.button, { sent: 1, status: "done" });
+});
+
+scenario("words:keep-this-saves-the-rule", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+  w.model.use({ brain_reply: (req) => /search for the contact first/.test(req.text.slice(req.text.lastIndexOf("<message>")))
+    ? { reply: "I keep that as a rule.", tools: [{ name: "remember", rule: "Search for the contact first, then open the chat." }] }
+    : { reply: "OK.", tools: [] } });
+  await w.human.newChat();
+  await w.human.say("search for the contact first next time");
+  const card = [...(await w.human.cards())].reverse().find((c) => (c.data.memory as { ask?: string } | undefined)?.ask === "keep");
+  assert.ok(card, "a rule card asks \"Keep this?\"");
+  const memoryId = (card.data.memory as { memoryId: string }).memoryId;
+  await w.human.action({ type: "memory_keep", memoryId });
+  const [m] = (await w.db.owner.execute(`select status from memories where id = '${memoryId}'` as never) as unknown as { rows: { status: string }[] }).rows;
+  assert.equal(m?.status, "approved", "the rule is kept in the database");
+  const again = (await w.human.cards()).find((c) => (c.data.memory as { memoryId?: string } | undefined)?.memoryId === memoryId);
+  assert.notEqual((again?.data.memory as { ask?: string } | undefined)?.ask, "keep", "after a reload the card no longer asks to keep it (the result is in the chat, not only in the browser)");
+});
+
+scenario("words:one-rule-card-only", { knownRed: "CORE2-2", invariants: false }, async (w) => {
+  // The model is unsure at the chat list (STUCK, the user does one step) until the user's hint; the brain steers AND
+  // proposes the hint as a rule; the hint then works. One rule message = one rule card.
+  const good = whatsappScript();
+  w.model.use({
+    explore_act: (req) => {
+      const v = viewOf(req);
+      const hinted = /search the name first/i.test(sectionOf(req.user, "Guide from the user (taught rules and guidance, may be empty)"));
+      return !hinted && !v.noPage && !v.done.length ? { op: "STUCK", reason: "two chats could fit" } : good(v);
+    },
+    brain_reply: (req) => {
+      const msg = req.text.slice(req.text.lastIndexOf("<message>"));
+      if (/search the name first/.test(msg)) return { reply: "OK, I search first.", tools: [{ name: "steer", guidance: "search the name first" }, { name: "remember", rule: "Search for the contact before you open a chat." }] };
+      if (/message chinnu/.test(msg)) return { reply: "OK, I start now.", tools: [{ name: "start", goal: WA }] };
+      return { reply: "OK.", tools: [] };
+    },
+  });
+  await w.human.newChat();
+  await w.human.say(WA);
+  await w.human.say("search the name first");
+  const rules = (await w.human.cards()).filter((c) => (c.data.memory as { ask?: string } | undefined)?.ask === "keep");
+  assert.equal(rules.length, 1, `one rule message makes one rule card (got ${rules.length})`);
+});
+
+scenario("words:connector-value-name-not-secret", { invariants: false, world: { values: { "session.mail_1": { value: "note text for the bench", label: "Note" } } } }, async (w) => {
+  // C1 / D-secret1: a connector tool whose input names a value (session.mail_1) is not refused as a secret.
+  await withUser(appDb(), w.user.id, (tx) => saveTokens(tx, "demo", { access_token: "bench-token" }, { scopes: ["notes.send"], accountLabel: "bench" }));
+  w.model.use({ brain_reply: (req) => /send my note/.test(req.text.slice(req.text.lastIndexOf("<message>")))
+    ? { reply: "I send it with Demo.", tools: [{ name: "use_connector", tool: "demo.send_note", input: { note: "session.mail_1" } }] }
+    : { reply: "OK.", tools: [] } });
+  await w.human.newChat();
+  await w.human.say("send my note with demo");
+  const texts = (await w.human.cards()).map(textOf).join(" / ");
+  assert.doesNotMatch(texts, /looked like personal data|did not pass that on/i, "the value name is not refused");
+  assert.ok(await w.human.button("Yes"), `the send asks "Send … with Demo?" [Yes]: ${texts}`);
+  void runSkill;
+  void savedSubagent;
+});

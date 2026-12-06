@@ -33,6 +33,7 @@ import {
 } from "@orchesh/shared";
 import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
+import { later } from "../later";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { askForSiteRule, hostState } from "../site-check";
@@ -1958,7 +1959,7 @@ if (!hooked.orcheshTrainingHooked) {
       sendToRun(runId, { t: "abort_step" }); // M12 J6: "stop" also cuts the act that runs now (no-op when the socket is gone)
       clearTimeout(l.timer); clearTimeout(l.awayTimer); lives.delete(runId); return;
     }
-    if (status === S.running) void enqueue(l, "resume", () => onRunning(l));
+    if (status === S.running) later("training resume", () => enqueue(l, "resume", () => onRunning(l)));
   });
 }
 
@@ -1971,12 +1972,12 @@ export function kickTraining(runId: string, status: (typeof S)[keyof typeof S] =
   const tick = () => {
     const l = lives.get(runId);
     if (!l || n++ > 5) return;
-    void enqueue(l, "kick", async () => {
+    return enqueue(l, "kick", async () => {
       const cur = await current(l);
       if (!cur) return;
-      if (cur.status !== status) { setTimeout(tick, 1000); return; }
+      if (cur.status !== status) { later("training kick", tick, 1000); return; }
       await onRunning(l);
     });
   };
-  setTimeout(tick, 300);
+  later("training kick", tick, 300);
 }

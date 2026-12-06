@@ -700,8 +700,8 @@
             "contract:failure-codes-match-contract"
           ],
           "owner_chat": "fix-run-send-and-agents",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "Built on lane/core2-bench (from lane/core2-spec 134fdc7). pnpm bench: 47 scenarios, 8 green, 39 known red (node:test TODO with the reason; a known red that passes fails the bench). About 35-45 s (10 files in parallel; one PGlite per file, one user per scenario). Green: whatsapp:send-only-after-yes, whatsapp:lexical-box-typed-read-back, postcond:typed-tick-only-when-box-holds-text, words:connector-value-name-not-secret, runs:new-chat-and-run-names, lite:login-fill-captcha-submit-yes, contract:fake-extension-frames-pass-zClientFrame, contract:failure-codes-match-contract. Deviation from SPEC-5 7.2: values:model-never-sees-values is RED on 3ee61c1 (R2 leak: a clicked label holding the value is saved in the recipe and sent to tidy) -> knownRed CORE2-3. Two-item rows: values:wa-then-yt-same-chat, values:yt-then-wa-same-chat, values:side-task-values-isolated = CORE2-1+CORE2-5; values:run-button-other-contact, values:api-runs-start-same-path = CORE2-1+CORE2-3. values:*-new-chat and values:profile-pan-kept are red on the CORE2-1 contract only (run_values / profile_values): the symptom does not show on that path on 3ee61c1. Hosts whatsapp.test / youtube.test (guessStartUrl needs the label). Not in CORE2-0: words matrix modes demo/prepare and state WORKING; live:* (CORE2-6) and ui:* (CORE2-UI). Findings list: loop/LEARNINGS.md (CORE2-0). Decision D-bench1."
         },
         {
           "id": "CORE2-1",
