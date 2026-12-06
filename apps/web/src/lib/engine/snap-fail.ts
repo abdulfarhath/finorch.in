@@ -45,3 +45,14 @@ export function snapFailStep(
   // Review 6 Dec: a new run is still `queued` while it waits for its first page: it must get the card too.
   return run && WORKING.has(run.status) && run.phase === "explore" ? { do: "pause", fails: 0 } : { do: "quiet", fails: 0 };
 }
+
+/**
+ * D-core2-5h: the replay loop's look again after a lost look (`no_page` / `snapshot_failed`: the run has no page).
+ * The first NO_PAGE_PAUSE_AT - 1 lost looks in a row look again; the next one holds the run for its tab ("the tab
+ * closed": waiting_human, gate SETUP `~hold:tab`), so a run whose tab is gone never polls for ever. A good look resets
+ * the count (the caller keeps it).
+ */
+export function lostLook(fails: number): { do: "retry"; fails: number } | { do: "hold"; fails: 0 } {
+  const n = fails + 1;
+  return n < NO_PAGE_PAUSE_AT ? { do: "retry", fails: n } : { do: "hold", fails: 0 };
+}

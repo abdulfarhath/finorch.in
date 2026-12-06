@@ -756,6 +756,8 @@ export const SKILL_MSG_TERMS = {
   learnedNothing: `Training ended before any step was saved, so there is no ${TERMS.subagent} to save.`,
   notTurned: `The saved steps could not be turned into a ${TERMS.subagent}. Stop the run, or resume to try again.`,
   hasSaved: `This run has a saved ${TERMS.subagent}: use its field review.`,
+  /** D-core2-5g: one line in the chat when a run that waited for a fix in Settings goes on by itself. */
+  setupFixed: { key: "Your API key works now, so this task goes on.", limit: "Your monthly token limit is higher now, so this task goes on." },
 } as const;
 
 /** Menu plan (owner, 6 Dec 2026): the help page and the recorder import (U3: no your-turn page; D-166: no library page). */

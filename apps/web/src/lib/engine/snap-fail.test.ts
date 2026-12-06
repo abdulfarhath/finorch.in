@@ -3,7 +3,7 @@
 // run tab" while the page was fine. Only a real no-page reply counts now; a held tab or a gate is looked at again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { failureClass, NO_PAGE_PAUSE_AT, RELOOK_MS, snapFailStep } from "./snap-fail";
+import { failureClass, lostLook, NO_PAGE_PAUSE_AT, RELOOK_MS, snapFailStep } from "./snap-fail";
 
 const RUNNING = { status: "running", phase: "explore" } as const;
 
@@ -40,4 +40,18 @@ test("H2: a held tab of a run that ended (or is gone) is not looked at again", (
 test("review 6 Dec: a new run still queued gets the 'did not load' card after 4 failed looks", () => {
   assert.deepEqual(snapFailStep("no_page", 3, { status: "queued", phase: "explore" }), { do: "pause", fails: 0 });
   assert.deepEqual(snapFailStep("human_step", 0, { status: "waiting_human", phase: "stuck" }), { do: "quiet", fails: 0 }, "no polling while waiting");
+});
+
+// D-core2-5h: a replay whose tab is gone (no tab open at all, not pinned in the extension) got `no_page` on every
+// look and looked again every 5 s for ever (the bench never went idle). Now it looks again NO_PAGE_PAUSE_AT - 1
+// times, then the run waits for its tab (a tab hold); a good look in between starts the count again.
+test("D-core2-5h: replay lost looks: retry, then hold for the tab", () => {
+  let fails = 0;
+  for (let i = 1; i < NO_PAGE_PAUSE_AT; i++) {
+    const s = lostLook(fails);
+    assert.deepEqual(s, { do: "retry", fails: i });
+    fails = s.fails;
+  }
+  assert.deepEqual(lostLook(fails), { do: "hold", fails: 0 });
+  assert.deepEqual(lostLook(0), { do: "retry", fails: 1 }, "after the hold the count starts again");
 });

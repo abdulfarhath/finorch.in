@@ -7,11 +7,13 @@
  * Roles live in api_keys.status: `active` = the main key, `spare` = the fallback, `invalid` = a main key that failed
  * its test. packages/ai-proxy/src/call.ts uses the spare when the main key fails with an auth / credit error.
  */
-import { revalidatePath } from "next/cache";
 import { apiKeys, eq, users, uuidv7 } from "@orchesh/db";
 import { sealApiKey, testApiKey, testStoredKey } from "@orchesh/ai-proxy";
 import { SETTINGS_TERMS as T } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
+import { announceResumed, resumeFixed, type Resumed } from "@/lib/engine/setup-fixed";
+import { limitRaised } from "@/lib/engine/wait-kind";
+import { revalidate } from "@/lib/revalidate";
 import { withRequestUser } from "@/lib/session";
 import { fieldErrors } from "@/components/ui/field";
 import { zApiKeyForm, zLimitsForm, zRowId } from "@/lib/settings";
@@ -38,7 +40,8 @@ export async function addApiKey(input: unknown): Promise<KeyResult> {
   const tested = await tryKey(apiKey);
   if (tested === null) return { ok: false, message: T.addUnreachable };
   if (!tested) return { ok: false, message: T.addRejected, fields: { apiKey: T.testRejected } };
-  return withRequestUser(async (tx, user) => {
+  let resumed: Resumed[] = [];
+  const res = await withRequestUser(async (tx, user) => {
     const existing = await tx.select({ id: apiKeys.id }).from(apiKeys).where(eq(apiKeys.userId, user.id));
     if (existing.length >= MAX_KEYS) return { ok: false, message: T.tooMany };
     const role = existing.length === 0 ? "main" : "spare";
@@ -48,16 +51,20 @@ export async function addApiKey(input: unknown): Promise<KeyResult> {
       id, userId: user.id, label, ...sealed, status: role === "main" ? "active" : "spare", lastTestedAt: new Date(),
     });
     await auditAs(tx, who(user.id), "api_key.add", id, role);
-    revalidatePath("/settings", "layout");
+    resumed = await resumeFixed(tx, user.id, "key"); // D-core2-5g: runs that waited for a key go on
+    revalidate("/settings", "layout");
     return { ok: true, message: T.keyAdded(role) };
   });
+  announceResumed(resumed);
+  return res;
 }
 
 /** Test one stored key with one minimal request (a model list: no tokens, so no ai_usage row). Plain-words result. */
 export async function testApiKeyById(input: unknown): Promise<KeyResult> {
   const id = zRowId.safeParse(input);
   if (!id.success) return { ok: false, message: T.unknownKey };
-  return withRequestUser(async (tx, user) => {
+  let resumed: Resumed[] = [];
+  const res = await withRequestUser(async (tx, user) => {
     const [row] = await tx.select().from(apiKeys).where(eq(apiKeys.id, id.data)).limit(1);
     if (!row) return { ok: false, message: T.unknownKey };
     let tested: boolean | null;
@@ -74,9 +81,12 @@ export async function testApiKeyById(input: unknown): Promise<KeyResult> {
       .set({ ...(spare ? {} : { status: tested ? "active" : "invalid" }), lastTestedAt: new Date() })
       .where(eq(apiKeys.id, row.id));
     await auditAs(tx, who(user.id), "api_key.test", row.id, tested ? "ok" : "rejected");
-    revalidatePath("/settings", "layout");
+    if (tested) resumed = await resumeFixed(tx, user.id, "key"); // D-core2-5g: the key is valid now
+    revalidate("/settings", "layout");
     return tested ? { ok: true, message: T.testOk } : { ok: false, message: spare ? T.testSpareRejected : T.testRejected };
   });
+  announceResumed(resumed);
+  return res;
 }
 
 /** Remove: delete the row at once. Removing the main key promotes the spare to main. */
@@ -91,7 +101,7 @@ export async function removeApiKey(input: unknown): Promise<KeyResult> {
       if (spare) await tx.update(apiKeys).set({ status: "active" }).where(eq(apiKeys.id, spare.id));
     }
     await auditAs(tx, who(user.id), "api_key.remove", id.data);
-    revalidatePath("/settings", "layout");
+    revalidate("/settings", "layout");
     return { ok: true, message: `${T.keyRemoved} ${T.removeNote}` };
   });
 }
@@ -100,14 +110,19 @@ export async function removeApiKey(input: unknown): Promise<KeyResult> {
 export async function saveLimit(input: unknown): Promise<KeyResult> {
   const parsed = zLimitsForm.safeParse(input);
   if (!parsed.success) return { ok: false, message: "Check the fields below.", fields: fieldErrors(parsed.error.issues) };
-  return withRequestUser(async (tx, user) => {
+  let resumed: Resumed[] = [];
+  const res = await withRequestUser(async (tx, user) => {
     const [row] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, user.id)).limit(1);
     if (!row) return { ok: false, message: "Account not found." };
     await tx.update(users).set({ settings: { ...row.settings, ...parsed.data } }).where(eq(users.id, user.id));
     const { monthlyTokenLimit, alertPct } = parsed.data;
     await auditAs(tx, who(user.id), "settings.limits", user.id, `limit ${monthlyTokenLimit} · warn ${alertPct}%`);
-    revalidatePath("/settings", "layout");
-    revalidatePath("/settings/usage");
+    // D-core2-5g: a higher limit lets the runs that waited for it go on (once; still over it, they wait again).
+    if (limitRaised(row.settings.monthlyTokenLimit, monthlyTokenLimit)) resumed = await resumeFixed(tx, user.id, "limit");
+    revalidate("/settings", "layout");
+    revalidate("/settings/usage");
     return { ok: true, message: T.limitSaved };
   });
+  announceResumed(resumed);
+  return res;
 }
