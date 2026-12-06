@@ -10,3 +10,7 @@ infra/cdk.out/
 loop/logs/
 __pycache__/
 *.pyc
+# Generated (restructure D-restructure1): kept on disk, not in git
+docs/e2e-log.txt
+docs/progress.json
+loop/archive-*/run-*.log

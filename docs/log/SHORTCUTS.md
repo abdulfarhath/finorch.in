@@ -8,7 +8,7 @@ Every deliberate shortcut in the code has a comment:
 
 and one row here, added in the same change. The owner uses this list to plan testing and refactoring.
 `grep -rn "shortcut:" apps packages infra` must match this table: one row per comment.
-Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated; 60 went with the old usage query in FX8.3; at the training merge 156–161, 183, 184 went with the engine stubs, 182 was resolved, 28 merged into 177, 22 became 196; the flowprint port loop (loop/) resolved 38, 209 and 210; the UI refresh final check (loop 12.2) removed 14, 63, 134, 152 and 171, resolved earlier without their rows, and the stale duplicate rows of 132 and 133; M6 (D-chat1) resolved 246: the panel row opens the run's own chat).
+Numbers are stable (code and docs cite them); gaps are rows resolved or merged (3, 6, 7, 9, 10, 12, 15, 17, 18, 19, 20, 21, 25, 35, 42, 49, 53, 55, 58, 64–66, 76, 82–86, 88, 89, 97–100; FX1.1 removed 13, 33, 34, 48, 52, 54, 77, 78, 128 with their code; 136–141 were FX1.1→FX1.2/1.3 bridges, resolved; 8 and 81 went with the old RightPanel when the FX3.3 shell was integrated; 60 went with the old usage query in FX8.3; at the training merge 156–161, 183, 184 went with the engine stubs, 182 was resolved, 28 merged into 177, 22 became 196; the flowprint port loop (loop/) resolved 38, 209 and 210; the UI refresh final check (loop 12.2) removed 14, 63, 134, 152 and 171, resolved earlier without their rows, and the stale duplicate rows of 132 and 133; M6 (D-chat1) resolved 246: the panel row opens the run's own chat; the restructure (D-restructure1) removed 164 with its dead file `apps/web/src/lib/guide-text.ts`).
 
 | Severity | Meaning |
 |---|---|
@@ -114,7 +114,6 @@ data-loss handling, accessibility.
 | 155 | FX4.2 | apps/web/src/lib/cards/enrich.ts | result, field_review and chart are not enriched here | Add their enrichers next to the others | low (result and field_review resolved at integration; chart still open) |
 | 162 | FX8.5 | apps/web/src/lib/files-list.ts | Files page: newest 200 of each source, merged in JS, no paging | One union query with keyset paging | low |
 | 163 | FX8.5 | apps/web/src/lib/files-list.ts | Evidence size is not stored, shown as — | Add a size column when evidence is written (FX7.4) | low |
-| 164 | FX4.4 | apps/web/src/lib/guide-text.ts | Guide upload: naive PDF text extraction (no font encodings, ToUnicode maps, object streams) | A PDF text library, or reuse lib/pdf-text.ts | low |
 | 165 | FX4.5 | apps/web/src/lib/pdf-text.ts | Session PDF values: small reader of page content streams (raw or FlateDecode), no font maps | A PDF text library if real files need it | medium |
 | 166 | FX4.5 | apps/web/src/lib/pdf-text.ts | TJ spacing: a kerning number below -200 reads as a word space | Use glyph widths from the font | low |
 | 167 | FX8.1 | apps/web/src/lib/runs-list.ts | Runs page: newest 200 runs, no paging | Keyset paging on (created_at, id) with a "more" link | low |
