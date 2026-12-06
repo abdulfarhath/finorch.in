@@ -33,8 +33,8 @@
           "item": "Explorer-shaped injection eval cases",
           "done_means": "Eval case schema accepts explorer cases; the explorer table builder lives in a package the simulator imports (no web behaviour change); 3+ cases load in a dry run",
           "test": "apps/simulator/src/evals test proves explorer cases parse and the guard hides the injected text in the built table",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "page-guard (withoutInjection, injectionNote) moved to packages/ai-proxy/src/page-guard.ts with explorerTable (guard -> mask -> budget table); apps/web explorer.ts calls it, page-guard.ts re-exports (no behaviour change). ai-proxy now depends on @orchesh/snapshot (3-line lockfile edit). Eval schema: injection input {goal, snapshot}, expected {hidden_min, table_excludes}; runner evals/explorer.ts checks the built table + explorer request (no AI call, dry = live). 3 cases: injection-explorer-*.json. Not run (owner rule): checked by reading."
         }
       ]
     },

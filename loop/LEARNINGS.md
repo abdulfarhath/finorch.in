@@ -8,3 +8,4 @@ One line each: date, what happened, what to do instead.
 - 2026-12-06: since D-146 a PAN sample needs a valid 4th letter (P C H F A T B L J G), e.g. ABCPE1234F; "ABCDE1234F" is no longer a PAN.
 - 2026-12-06: never put invisible Unicode characters literally in source; write them as \uXXXX (eslint no-irregular-whitespace).
 - 2026-12-06: canary Aadhaar values changed in M11.1; a dev DB seeded before that still holds the old (bad-checksum) values until it is re-seeded.
+- 2026-12-06: `pnpm install --offline` (not frozen) rewrote ~1500 lockfile lines; to add a workspace dep, hand-add the importer's 3 lines in pnpm-lock.yaml, then `pnpm install --offline --frozen-lockfile` to relink.

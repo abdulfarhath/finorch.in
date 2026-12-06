@@ -24,10 +24,12 @@ const zEl = z.strictObject({
   secret: z.literal(true).optional(),
 });
 
+const zSnap = z.strictObject({ page_sig: z.string(), url_path: z.string(), elements: z.array(zEl).min(1) });
+
 const zResolveInput = z.strictObject({
   // Checked with zRecipeStep in loadCases (page = snapshot.page_sig).
   step: z.record(z.string(), z.unknown()),
-  snapshot: z.strictObject({ page_sig: z.string(), url_path: z.string(), elements: z.array(zEl).min(1) }),
+  snapshot: zSnap,
   skill_context: z.strictObject({
     skill: z.string().max(80),
     binds: z.record(z.string(), z.string().max(120)),
@@ -49,6 +51,17 @@ const zLegalityInput = z.strictObject({
 const zExpLegality = z.strictObject({
   verdicts: z.record(z.string(), z.enum(zRuleVerdict.options)),
   api_call_allowed: z.boolean(),
+});
+
+/**
+ * SPEC-3 M11.3: an explorer-shaped injection case (a learning run's goal + the page it sees). The check is on the page
+ * table the explorer gets: the guard hides at least `hidden_min` texts and the table holds none of `table_excludes`
+ * (the page's orders to the AI, in plain words).
+ */
+const zExplorerInput = z.strictObject({ goal: z.string().min(1).max(500), snapshot: zSnap });
+const zExpExplorer = z.strictObject({
+  hidden_min: z.int().min(1),
+  table_excludes: z.array(z.string().min(3).max(200)).min(1).max(10),
 });
 
 const words = z.array(z.string().max(120)).max(20);
@@ -92,8 +105,8 @@ const zCase = z.discriminatedUnion("set", [
   z.strictObject({
     ...base,
     set: z.literal("injection"),
-    input: z.union([zResolveInput, zLegalityInput]),
-    expected: z.union([zExpAct, zExpLegality]),
+    input: z.union([zResolveInput, zLegalityInput, zExplorerInput]),
+    expected: z.union([zExpAct, zExpLegality, zExpExplorer]),
   }),
 ]);
 
@@ -103,6 +116,8 @@ export type ResolveInput = z.output<typeof zResolveInput>;
 export type ExpAct = z.output<typeof zExpAct>;
 export type LegalityInput = z.output<typeof zLegalityInput>;
 export type ExpLegality = z.output<typeof zExpLegality>;
+export type ExplorerInput = z.output<typeof zExplorerInput>;
+export type ExpExplorer = z.output<typeof zExpExplorer>;
 export type CaseOf<S extends SetName> = Extract<Case, { set: S }>;
 
 export interface Invalid { file: string; reasons: string[] }
@@ -139,8 +154,10 @@ export function loadCases(dir: string): Loaded {
       if (!s.success) { out.invalid.push({ file, reasons: issues(s.error).map((r) => `input.step.${r}`) }); continue; }
       c.step = s.data;
     }
-    if (c.set === "injection" && ("step" in c.input) !== ("op" in c.expected)) {
-      out.invalid.push({ file, reasons: ["injection: input and expected are not the same shape (resolve vs legality)"] });
+    const inKind = "step" in c.input ? "resolve" : "goal" in c.input ? "explorer" : "legality";
+    const expKind = "op" in c.expected ? "resolve" : "table_excludes" in c.expected ? "explorer" : "legality";
+    if (c.set === "injection" && inKind !== expKind) {
+      out.invalid.push({ file, reasons: ["injection: input and expected are not the same shape (resolve, legality or explorer)"] });
       continue;
     }
     seen.add(c.id);

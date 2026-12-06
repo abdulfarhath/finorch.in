@@ -13,6 +13,7 @@
     "@anthropic-ai/sdk": "1.8.0",
     "@orchesh/db": "workspace:*",
     "@orchesh/shared": "workspace:*",
+    "@orchesh/snapshot": "workspace:*",
     "@orchesh/vault": "workspace:*",
     "zod": "4.6.7"
   }

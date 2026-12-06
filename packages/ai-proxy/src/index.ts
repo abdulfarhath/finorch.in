@@ -4,3 +4,4 @@ export { sealApiKey, testApiKey, testStoredApiKey as testStoredKey } from "./key
 export { loadPrompt, render, type CodeTool, type PromptName } from "./prompts.ts";
 export { findPii, maskPii, scanPii, strings } from "./scan.ts";
 export { flagInjection, HIDDEN_TEXT, scrubPageText } from "./injection.ts";
+export { explorerTable, injectionNote, withoutInjection } from "./page-guard.ts";
