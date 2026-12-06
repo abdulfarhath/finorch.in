@@ -48,13 +48,13 @@ export const CONNECTORS: readonly Connector[] = [
   c("quickbooks", "QuickBooks", "finance", "soon", "Invoices and reports from QuickBooks."),
   c("xero", "Xero", "finance", "soon", "Invoices and reports from Xero."),
   // Mail, calendar and contacts
-  c("gmail", "Gmail", "mail", "soon", "Read mail and prepare replies. You check every send."),
+  c("gmail", "Gmail", "mail", "connected", "Read mail and prepare replies. You check every send."),
   c("outlook", "Outlook", "mail", "soon", "Mail and calendar through Microsoft 365."),
-  c("google-calendar", "Google Calendar", "mail", "soon", "See and add due dates and meetings."),
-  c("google-contacts", "Google Contacts", "mail", "soon", "Find people and their mail addresses."),
+  c("google-calendar", "Google Calendar", "mail", "connected", "See your meetings and add due dates to your own calendar."),
+  c("google-contacts", "Google Contacts", "mail", "connected", "Find people and their mail addresses."),
   c("microsoft-contacts", "Microsoft Contacts", "mail", "soon", "Find people in Outlook and Microsoft 365."),
   // Files
-  c("google-drive", "Google Drive", "files", "soon", "Read and save files, Sheets and Docs."),
+  c("google-drive", "Google Drive", "files", "connected", "Read and save files, Sheets and Docs."),
   c("onedrive", "OneDrive and SharePoint", "files", "soon", "Read and save files and Excel 365."),
   c("dropbox", "Dropbox", "files", "soon", "Read and save files."),
   // CRM

@@ -120,7 +120,7 @@ const readMail: ConnectorTool<{ mail: string }> = {
   input: z.strictObject({ mail: zMailRef }),
   async run(ctx, input) {
     const n = mailNo(input.mail);
-    const id = await idOf(ctx.valueOf?.bind(ctx), `session.mail_${n}_id`);
+    const id = await idOf(ctx.getValue?.bind(ctx), `session.mail_${n}_id`);
     if (!id) return { stored: [], summary: `There is no mail ${n}. List the unread mail first.` };
     const m = await okJson<Message>(await ctx.authFetch(`${GMAIL_API}/messages/${id}?format=full`), "gmail message");
     const text = mailText(m.payload);
@@ -138,9 +138,9 @@ const prepareReply: ConnectorTool<{ mail: string; text: string }> = {
   input: z.strictObject({ mail: zMailRef, text: zValueName }),
   async run(ctx, input) {
     const n = mailNo(input.mail);
-    const id = await idOf(ctx.valueOf?.bind(ctx), `session.mail_${n}_id`);
+    const id = await idOf(ctx.getValue?.bind(ctx), `session.mail_${n}_id`);
     if (!id) return { stored: [], summary: `There is no mail ${n}. List the unread mail first.` };
-    const text = await ctx.valueOf?.(input.text);
+    const text = await ctx.getValue?.(input.text);
     if (!text?.trim()) return { stored: [], summary: `There is no reply text in ${input.text}. Ask the user for it.` };
     const meta = new URLSearchParams({ format: "metadata" });
     for (const h of ["From", "Reply-To", "Subject", "Message-ID", "References"]) meta.append("metadataHeaders", h);
@@ -177,7 +177,7 @@ const sendReply: ConnectorTool<{ reply: string; subject: string; to: string }> =
   recipient: (input) => input.to,
   async run(ctx, input) {
     const n = Number(REPLY_REF.exec(input.reply)![1]);
-    const id = await idOf(ctx.valueOf?.bind(ctx), input.reply);
+    const id = await idOf(ctx.getValue?.bind(ctx), input.reply);
     if (!id) return { stored: [], summary: `There is no prepared reply to mail ${n}.` };
     await okJson<{ id?: string }>(await ctx.authFetch(`${GMAIL_API}/drafts/send`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),

@@ -96,7 +96,7 @@ const list: ConnectorTool<{ name?: string; max?: number }> = {
   }),
   async run(ctx, input) {
     const max = input.max ?? 20;
-    const name = input.name && isValueName(input.name) ? ((await ctx.valueOf?.(input.name)) ?? "").trim().slice(0, 100) : input.name;
+    const name = input.name && isValueName(input.name) ? ((await ctx.getValue?.(input.name)) ?? "").trim().slice(0, 100) : input.name;
     if (input.name && !name) return { stored: [], summary: `There is no value ${input.name}.` };
     const q = ["trashed = false", ...(name ? [`name contains ${driveQuoted(name)}`] : [])].join(" and ");
     const params = new URLSearchParams({
@@ -124,7 +124,7 @@ const download: ConnectorTool<{ file: string }> = {
   input: z.strictObject({ file: zDriveRef }),
   async run(ctx, input) {
     const slug = slugOf(input.file);
-    const id = await idOf(ctx.valueOf?.bind(ctx), `session.${slug}`);
+    const id = await idOf(ctx.getValue?.bind(ctx), `session.${slug}`);
     if (!id) return { stored: [], summary: `There is no Drive file session.${slug}. List the files first.` };
     const meta = await okJson<{ name?: string; mimeType?: string; size?: string }>(
       await ctx.authFetch(`${DRIVE_API}/files/${id}?fields=name,mimeType,size&supportsAllDrives=true`), "drive file");
@@ -162,7 +162,7 @@ const upload: ConnectorTool<{ file: string; folder?: string }> = {
     const fileName = input.file.startsWith("file.") ? input.file : `file.${input.file}`;
     const f = await ctx.fileOf?.(fileName);
     if (!f) return { stored: [], summary: `There is no file ${fileName} in this chat.` };
-    const folder = input.folder ? await idOf(ctx.valueOf?.bind(ctx), `session.${slugOf(input.folder)}`) : null;
+    const folder = input.folder ? await idOf(ctx.getValue?.bind(ctx), `session.${slugOf(input.folder)}`) : null;
     if (input.folder && !folder) return { stored: [], summary: `There is no Drive folder ${input.folder}. List the files first.` };
     const boundary = `finorch-${randomBytes(12).toString("hex")}`;
     const meta = JSON.stringify({ name: f.fileName, ...(folder ? { parents: [folder] } : {}) });
@@ -192,7 +192,7 @@ const readRange: ConnectorTool<{ sheet: string; tab?: string; range: string }> =
   input: z.strictObject({ sheet: zDriveRef, tab: zTab, range: zRange }),
   async run(ctx, input) {
     const slug = slugOf(input.sheet);
-    const id = await idOf(ctx.valueOf?.bind(ctx), `session.${slug}`);
+    const id = await idOf(ctx.getValue?.bind(ctx), `session.${slug}`);
     if (!id) return { stored: [], summary: `There is no sheet session.${slug}. List the files first.` };
     const q = new URLSearchParams({ majorDimension: "ROWS", valueRenderOption: "FORMATTED_VALUE" });
     const r = await okJson<{ values?: unknown[][] }>(
@@ -221,7 +221,7 @@ const appendRows: ConnectorTool<{ sheet: string; tab?: string; range: string; ro
   input: z.strictObject({ sheet: zDriveRef, tab: zTab, range: zRange, rows: zFileName }),
   async run(ctx, input) {
     const slug = slugOf(input.sheet);
-    const id = await idOf(ctx.valueOf?.bind(ctx), `session.${slug}`);
+    const id = await idOf(ctx.getValue?.bind(ctx), `session.${slug}`);
     if (!id) return { stored: [], summary: `There is no sheet session.${slug}.` };
     const fileName = input.rows.startsWith("file.") ? input.rows : `file.${input.rows}`;
     const f = await ctx.fileOf?.(fileName);

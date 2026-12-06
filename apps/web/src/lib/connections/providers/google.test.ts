@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { CONNECTORS, canConnect, canNotify, connectorById } from "@orchesh/shared";
+import { canConnect, connectorById } from "@orchesh/shared";
 import { XLSX_MIME } from "../../session-upload";
 import { finishAuth, startAuth } from "../oauth";
 import { providerById, providerReady, toolsFor } from "../registry";
@@ -116,7 +116,7 @@ function setup(provider: "gmail" | "google-drive") {
     putValue: async (name, label, value) => { values.set(name, { label, value }); return name; },
     putFile: async (name, fileName, mime, bytes) => { files.set(name, { fileName, mime, bytes }); },
     fileOf: async (name) => files.get(name) ?? null,
-    valueOf: async (name) => values.get(name)?.value ?? null,
+    getValue: async (name) => values.get(name)?.value ?? null,
     stamps: async (names) => new Map(names.filter((n) => values.has(n)).map((n) => [n, { label: values.get(n)!.label, stamp: createHash("sha256").update(values.get(n)!.value).digest("hex") }])),
     createCall: async (tool, input, stamps) => { madeCalls.push({ tool, input, stamps }); return `call-${madeCalls.length}`; },
     token: async () => TOKEN,
@@ -136,8 +136,8 @@ function setup(provider: "gmail" | "google-drive") {
 const summaryOf = (r: ConnectorOutcome) => (r.ok ? r.summary : r.note);
 
 // ── provider set-up ──────────────────────────────────────────────────────────
-test("D-161: gmail and google-drive use one Google OAuth client, PKCE, offline access and the consent screen", () => {
-  for (const id of ["gmail", "google-drive"]) {
+test("D-161: gmail, google-drive, google-calendar and google-contacts use one Google OAuth client, PKCE, offline access and the consent screen", () => {
+  for (const id of ["gmail", "google-drive", "google-calendar", "google-contacts"]) {
     const p = providerById(id)!;
     assert.equal(p.authorizeUrl, "https://accounts.google.com/o/oauth2/v2/auth");
     assert.equal(p.tokenUrl, "https://oauth2.googleapis.com/token");
@@ -208,14 +208,13 @@ test("D-161: the account label is the email in the id_token; none or a bad token
   assert.ok(sent.get("code_verifier"), "PKCE verifier sent");
 });
 
-test("D-161: the catalog marks Gmail and Google Drive as linked with your account: [connect] when set up, else notify me", () => {
-  for (const id of ["gmail", "google-drive"]) {
+test("D-161: the catalog marks the four Google apps as built (D-169 state connected); the card shows [connect] when set up", () => {
+  for (const id of ["gmail", "google-drive", "google-calendar", "google-contacts"]) {
     const x = connectorById(id)!;
-    assert.equal(x.state, "oauth");
-    assert.equal(canNotify(x), true, "notify me until the server has the client id");
+    assert.equal(x.state, "connected", `${id}: the code is built`);
     assert.equal(canConnect(x), false, "not an app on this computer");
+    assert.ok(providerById(id), `${id} has a provider`);
   }
-  assert.ok(CONNECTORS.filter((x) => x.state === "oauth").every((x) => providerById(x.id)), "every oauth card has a provider");
 });
 
 // ── Gmail ────────────────────────────────────────────────────────────────────

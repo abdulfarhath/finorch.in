@@ -7,3 +7,5 @@ import "./demo";
 import "../mcp";
 import "./gmail";
 import "./google-drive";
+import "./google-calendar";
+import "./google-contacts";

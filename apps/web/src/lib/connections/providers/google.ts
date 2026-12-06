@@ -1,8 +1,8 @@
 /**
- * D-161: what the Google connectors share ("gmail" and "google-drive"): one Google OAuth client (env GOOGLE_CLIENT_ID /
+ * D-161: what the Google connectors share ("gmail", "google-drive", "google-calendar", "google-contacts"): one Google OAuth client (env GOOGLE_CLIENT_ID /
  * GOOGLE_CLIENT_SECRET), the OAuth URLs, the account label from the id_token, and small helpers. Own code against the
- * official Google APIs (plain fetch); no third-party code. Not a connector by itself: gmail.ts and google-drive.ts
- * import it (providers/index.ts lists those two).
+ * official Google APIs (plain fetch); no third-party code. Not a connector by itself: gmail.ts, google-drive.ts,
+ * google-calendar.ts and google-contacts.ts import it (providers/index.ts lists those four).
  *
  * PRIVACY (R2/R3): helpers here never put a value in a summary; tools store values with ctx.putValue / ctx.putFile
  * and return names and counts only.
@@ -74,8 +74,8 @@ export const isValueName = (n: string) => SESSION_VALUE_RE.test(n) && !isSecretN
 export const GOOGLE_ID_RE = /^[A-Za-z0-9_-]{6,200}$/;
 
 /** The real id behind a ref, or null when there is none or it is not an id shape. */
-export async function idOf(valueOf: ((name: string) => Promise<string | null>) | undefined, name: string): Promise<string | null> {
-  const v = (await valueOf?.(name))?.trim() ?? null;
+export async function idOf(getValue: ((name: string) => Promise<string | null>) | undefined, name: string): Promise<string | null> {
+  const v = (await getValue?.(name))?.trim() ?? null;
   return v && GOOGLE_ID_RE.test(v) ? v : null;
 }
 
