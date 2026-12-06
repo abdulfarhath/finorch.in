@@ -1,15 +1,19 @@
 /**
  * C1 (D-conn1): the real deps of the connector core, in the caller's RLS transaction. Values a tool reads go to the
  * chat's work session: a short one (<= 4096 chars) as a session value (vault, source `connector`), a longer text as a
- * session file `file.<name>`. The brain gets names only (R2/R3).
+ * session file `file.<name>`. A file a tool gets (D-160, `ctx.putFile`, checked in run-tool) goes to the same session
+ * file store as the user's upload, audited `session.file.add`. D-162: `fileOf` reads a session file back for an upload
+ * tool. The brain gets names only (R2/R3).
  */
 import {
-  claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, valueStamps,
+  claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, sessionFile, valueStamps,
   type ConnectorCall, type Tx,
 } from "@orchesh/db";
+import { blobStoreFromEnv } from "@orchesh/vault";
 import { connectorById, CONNECTOR_TERMS as T, isSecretName } from "@orchesh/shared";
 import { valueToType } from "../engine/swapin";
-import { putSessionText } from "../sessions-api";
+import { auditAs } from "../audit";
+import { putSessionBytes, putSessionText } from "../sessions-api";
 import "./providers";
 import { providerById, toolSources, toolsFor } from "./registry";
 import { runApproved, stampsChanged, type AvailableTool, type ClosedWhy, type ConnectorDeps, type ConnectorOutcome } from "./run-tool";
@@ -28,7 +32,7 @@ export async function availableTools(tx: Tx): Promise<AvailableTool[]> {
   for (const r of rows) {
     const p = providerById(r.provider);
     if (!p) continue;
-    for (const tool of toolsFor([r.provider])) out.push({ tool, provider: r.provider, app: appName(r.provider), apiHosts: p.apiHosts ?? [] });
+    for (const tool of toolsFor([r.provider])) out.push({ tool, provider: r.provider, app: appName(r.provider), apiHosts: p.apiHosts ?? [], ...(p.authScheme ? { authScheme: p.authScheme } : {}) });
   }
   for (const s of toolSources()) out.push(...s(rows));
   return out;
@@ -68,6 +72,17 @@ function depsWith(run: TxRunner, store: ConnStore, userId: string, o: { chatId: 
       const file = `file.${name.replace(/^session\./, "")}`;
       await putSessionText(tx, { id: userId }, { sessionId: o.sessionId, name: file, fileName: `${label}.txt`, text: value });
       return file;
+    }),
+    putFile: (name, fileName, mime, bytes) => run(async (tx) => {
+      await putSessionBytes(tx, { id: userId }, { sessionId: o.sessionId, name, fileName, mime, bytes });
+      await auditAs(tx, { userId, actor: "system" }, "session.file.add", o.sessionId, name);
+    }),
+    // D-161, D-162: a session file for a tool that sends it (Drive / OneDrive upload, rows for a sheet); its blob must sit under the user.
+    fileOf: (name) => run(async (tx) => {
+      const f = await sessionFile(tx, o.sessionId, name);
+      if (!f || !f.s3Key.startsWith(`u/${userId}/`)) return null;
+      const bytes = await blobStoreFromEnv().get(f.s3Key).catch(() => null);
+      return bytes ? { fileName: f.fileName, mime: f.mime, bytes } : null;
     }),
     // CORE2-1 (D-core2-12): a connector call is the chat's (its values stay in the chat session; a missing one falls back
     // to the user's profile value), not a run's task input.

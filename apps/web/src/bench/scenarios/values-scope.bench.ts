@@ -85,7 +85,11 @@ scenario("values:run-again-copies-own-values", { world: { wa: { rotate: false, n
   assert.ok(got.every((x) => x.source === "copied"), "copied values carry source copied");
 });
 
-/** Runs the data step of migration 0021 (temp tables to their drop) on the bench database, as the migration does. */
+/**
+ * Runs the data step of migration 0021 (temp tables to their drop) on the bench database, as the migration does, then
+ * what 0022 does to such a database next (CORE2-1b: on every real database 0022 runs after 0021): it marks 0021's
+ * profile session `kind = 'profile'` and takes moved task answers back to history (no profile fact is touched).
+ */
 async function migrationDataStep(w: Parameters<typeof q>[0]): Promise<void> {
   const text = readFileSync(resolve(import.meta.dirname, "../../../../../packages/db/migrations/0021_run_values.sql"), "utf8");
   const steps = text.split("--> statement-breakpoint").map((x) => x.trim());
@@ -93,6 +97,11 @@ async function migrationDataStep(w: Parameters<typeof q>[0]): Promise<void> {
   const to = steps.findIndex((x) => x.startsWith('DROP TABLE "core2_profile_cand"'));
   assert.ok(from >= 0 && to > from, "the migration's data step");
   for (const st of steps.slice(from, to + 1)) await q(w, st);
+  const next = readFileSync(resolve(import.meta.dirname, "../../../../../packages/db/migrations/0022_order_values_fix.sql"), "utf8")
+    .split("--> statement-breakpoint").map((x) => x.trim());
+  const fix = next.filter((x) => x.includes('UPDATE "work_sessions" w SET "kind"') || x.startsWith('UPDATE "pii_vault"') || x.startsWith('DELETE FROM "profile_values"'));
+  assert.equal(fix.length, 3, "0022's data steps");
+  for (const st of fix) await q(w, st);
 }
 
 scenario("values:migration-0021-moves-profile-list", {}, async (w) => {

@@ -31,6 +31,20 @@ export interface OAuthProvider {
   name?: string;
   /** Optional: how the scope list is joined in the authorize URL (default " "). */
   scopeSeparator?: string;
+  /**
+   * Optional (D-162): extra form fields of the refresh_token request (Microsoft wants `scope` again there). Never a
+   * secret: the client id and secret are added by code from the env vars.
+   */
+  refreshParams?: Record<string, string>;
+  /** Optional (D-172): the word before the token in the Authorization header (default "Bearer"; Zoho: "Zoho-oauthtoken"). */
+  authScheme?: string;
+  /** Optional (D-172): where revoke sends the token: the form body (default, RFC 7009) or the query (Zoho). */
+  revokeIn?: "body" | "query";
+  /**
+   * Optional (D-172): `error` codes of a token answer that mean the grant is dead (connect again), at any HTTP status.
+   * Zoho answers a dead refresh token with HTTP 200 + `{"error":"invalid_code"}`. Default: only a 400/401 `invalid_grant`.
+   */
+  deadGrantErrors?: readonly string[];
 }
 
 export type ToolKind = "read" | "prepare" | "send";
@@ -51,10 +65,29 @@ export interface ToolCtx {
   /** Saves a value in the chat's session vault as `name` (`session.x` or `x`). The AI later sees the name only. */
   putValue(name: string, label: string, value: string): Promise<void>;
   /**
+   * D-160: saves a file (a mail attachment, a report) in the chat's work session as `name` (`file.x` or `x`), the
+   * same store and checks as the user's upload: at most 10 MB, an allowed type by its bytes (pdf, image, csv, txt,
+   * xlsx, docx). `fileName` and `mime` are what the app said; code sniffs the type again. The content is never read
+   * into an AI prompt: the AI sees the name and the file name only. Throws when the file is refused.
+   * (Required, not optional: only code builds a ToolCtx, run-tool.ts; tools only call it.)
+   */
+  putFile(name: string, fileName: string, mime: string, bytes: Uint8Array): Promise<void>;
+  /**
    * Optional: the real value of a session value the brain named in the input (`session.client_email`), for code to
    * use (like typing it on a page). null when there is none. Never put it in the summary. Secrets are never given.
    */
   getValue?(name: string): Promise<string | null>;
+  /**
+   * Optional (D-161, D-162): a session file the brain named in the input (`file.rows`), for code to send to the app
+   * (a Drive or OneDrive upload, rows for a sheet). null when there is none. Its content never goes in the summary
+   * (code checks it again) or to the AI.
+   */
+  fileOf?(name: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null>;
+  /**
+   * Optional (D-162): a request with NO token and no redirect followed, for a pre-signed link the app itself gave (a
+   * file download). https only. The tool checks the link's host first (graph-http.ts fetchHandOff).
+   */
+  fetchNoToken?(url: string, init?: RequestInit): Promise<Response>;
 }
 
 export interface ConnectorTool<I = unknown> {
@@ -136,6 +169,12 @@ export function providerOfTool(tool: string): string | null {
   if (!TOOL_NAME_RE.test(tool)) return null;
   const head = tool.slice(0, tool.indexOf("."));
   return head === "mcp" ? null : head; // MCP tool names are resolved by the MCP connector (it knows the host)
+}
+
+/** D-160: "report" / "file.report" -> "file.report"; null when it is not a session file name. */
+export function sessionFileNameOf(name: string): string | null {
+  const n = name.startsWith("file.") ? name : `file.${name}`;
+  return SESSION_FILE_RE.test(n) ? n : null;
 }
 
 /** "invoices" / "session.invoices" -> "session.invoices"; null when it is not a session value name. */

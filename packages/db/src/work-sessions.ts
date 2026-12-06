@@ -15,7 +15,7 @@ import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Tx } from "./client.ts";
 import { audit } from "./audit.ts";
 import {
-  SESSION_RETENTION_DAYS, aiUsage, chatTaskState, evidence, gateEvents, messages, piiVault, profileValues, runFeedback, runSteps, runs, sessionFiles, sessionValues,
+  SESSION_RETENTION_DAYS, aiUsage, chatTaskState, chatValues, evidence, gateEvents, messages, piiVault, profileValues, runFeedback, runSteps, runs, sessionFiles, sessionValues,
   teachSessions, users, workSessions,
 } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
@@ -55,8 +55,9 @@ export async function createWorkSession(tx: Tx, s: { userId: string; title: stri
  * from before keeps the values of their last session; one removed by retention is made again on the next use.
  */
 export async function defaultWorkSession(tx: Tx, s: { userId: string; chatId?: string | null }) {
-  // CORE2-1: the profile work session (profile values' vault rows) is never the default one.
-  const [row] = await tx.select().from(workSessions).where(and(eq(workSessions.userId, s.userId), ne(workSessions.title, "profile")))
+  // CORE2-1: the profile work session (profile values' vault rows) is never the default one. CORE2-1b: found by its
+  // kind; a session the user's order titled "profile" is an ordinary session.
+  const [row] = await tx.select().from(workSessions).where(and(eq(workSessions.userId, s.userId), ne(workSessions.kind, "profile")))
     .orderBy(desc(workSessions.createdAt)).limit(1);
   return row ?? createWorkSession(tx, { userId: s.userId, title: "default", chatId: s.chatId ?? null });
 }
@@ -244,6 +245,7 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
   if (runIds.length) await tx.delete(runs).where(inArray(runs.id, runIds));
   await tx.update(teachSessions).set({ sessionId: null }).where(eq(teachSessions.sessionId, sessionId));
   const values = await tx.delete(sessionValues).where(eq(sessionValues.sessionId, sessionId)).returning({ id: sessionValues.id });
+  await tx.delete(chatValues).where(eq(chatValues.sessionId, sessionId)); // CORE2-1b: values waiting in a chat, sealed in this session
   await tx.delete(piiVault).where(eq(piiVault.sessionId, sessionId));
   const files = await tx.delete(sessionFiles).where(eq(sessionFiles.sessionId, sessionId)).returning({ key: sessionFiles.s3Key });
   keys.push(...files.map((f) => f.key));

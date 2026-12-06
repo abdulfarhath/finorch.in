@@ -44,26 +44,26 @@ const c = (id: string, name: string, group: ConnectorGroup, state: ConnectorStat
 export const CONNECTORS: readonly Connector[] = [
   // Accounting
   c("tally", "TallyPrime", "finance", "local", "Read ledgers and vouchers from Tally on your computer. Read only."),
-  c("zoho-books", "Zoho Books", "finance", "soon", "Invoices, bills and contacts from Zoho Books (India)."),
+  c("zoho-books", "Zoho Books", "finance", "connected", "Read invoices, bills and contacts from Zoho Books (India). Read only."),
   c("quickbooks", "QuickBooks", "finance", "soon", "Invoices and reports from QuickBooks."),
   c("xero", "Xero", "finance", "soon", "Invoices and reports from Xero."),
   // Mail, calendar and contacts
-  c("gmail", "Gmail", "mail", "soon", "Read mail and prepare replies. You check every send."),
-  c("outlook", "Outlook", "mail", "soon", "Mail and calendar through Microsoft 365."),
-  c("google-calendar", "Google Calendar", "mail", "soon", "See and add due dates and meetings."),
-  c("google-contacts", "Google Contacts", "mail", "soon", "Find people and their mail addresses."),
-  c("microsoft-contacts", "Microsoft Contacts", "mail", "soon", "Find people in Outlook and Microsoft 365."),
+  c("gmail", "Gmail", "mail", "connected", "Read mail and prepare replies. You check every send."),
+  c("outlook", "Outlook", "mail", "connected", "Mail and calendar through Microsoft 365."),
+  c("google-calendar", "Google Calendar", "mail", "connected", "See your meetings and add due dates to your own calendar."),
+  c("google-contacts", "Google Contacts", "mail", "connected", "Find people and their mail addresses."),
+  c("microsoft-contacts", "Microsoft Contacts", "mail", "connected", "Find people in Outlook and Microsoft 365."),
   // Files
-  c("google-drive", "Google Drive", "files", "soon", "Read and save files, Sheets and Docs."),
-  c("onedrive", "OneDrive and SharePoint", "files", "soon", "Read and save files and Excel 365."),
+  c("google-drive", "Google Drive", "files", "connected", "Read and save files, Sheets and Docs."),
+  c("onedrive", "OneDrive and SharePoint", "files", "connected", "Read and save files and Excel 365."),
   c("dropbox", "Dropbox", "files", "soon", "Read and save files."),
   // CRM
-  c("zoho-crm", "Zoho CRM", "crm", "soon", "Read and update clients and deals."),
+  c("zoho-crm", "Zoho CRM", "crm", "connected", "Read clients, contacts, deals and leads (India). Read only."),
   c("hubspot", "HubSpot", "crm", "soon", "Read and update contacts and deals."),
   c("salesforce", "Salesforce", "crm", "soon", "Read and update accounts and cases."),
   // Team chat
   c("slack", "Slack", "chat", "soon", "Post updates to a channel."),
-  c("teams", "Microsoft Teams", "chat", "soon", "Post updates to a chat or channel."),
+  c("teams", "Microsoft Teams", "chat", "connected", "Post updates to a chat or channel."),
   // Notes
   c("notion", "Notion", "notes", "soon", "Read and add pages and tasks."),
   // Custom

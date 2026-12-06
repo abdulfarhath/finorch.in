@@ -46,3 +46,50 @@ export function secretNameFor(host: string | null | undefined): string {
   const key = (host ?? "").toLowerCase().replace(/:\d+$/, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   return key ? `session.password_${key}`.slice(0, 68).replace(/_+$/, "") : "session.password";
 }
+
+// ── CORE2-1b: which values belong to the user's profile (everything else belongs to the order) ──
+
+/**
+ * Words of a value name that mark free text for ONE task (a search term, a chat contact, a message). A name with one
+ * of these as a whole word is never a profile fact (`session.contact_mobile`, `session.recipient_email`). Same list as
+ * migration 0021's filter and 0022's `orchesh_is_profile_fact` (tests check both).
+ */
+export const TASK_WORDS = [
+  "search", "query", "keyword", "keywords", "term", "terms", "message", "messages", "msg", "text", "texts", "note",
+  "notes", "comment", "comments", "contact", "contacts", "recipient", "recipients", "to", "subject", "body", "chat",
+  "chats", "reply",
+] as const;
+
+/**
+ * Last words (one or more) of a profile fact's name: ids, contact details and identity words of the user or firm
+ * (`session.pan`, `session.promoter1_pan`, `session.signatory_first_name`). A one-word key that is generic on its own
+ * (`name`, `city`) is in PROFILE_FACT_KEYS instead, so `session.song_name` is NOT a profile fact.
+ */
+export const PROFILE_FACT_SUFFIXES = [
+  "pan", "gstin", "tan", "cin", "din", "aadhaar", "email", "mobile", "phone", "ifsc", "pin", "pincode", "dob",
+  "first_name", "last_name", "middle_name", "full_name", "legal_name", "trade_name", "company_name", "business_name",
+  "firm_name", "father_name", "father_first_name", "mother_name", "date_of_birth", "birth_date", "gender", "designation",
+  "user_name", "username", "login_id", "account_number", "bank_name", "incorporation_date", "commencement_date",
+] as const;
+
+/** Whole keys that are profile facts only as the whole name (`session.name`, not `session.song_name`). */
+export const PROFILE_FACT_KEYS = ["name", "city", "state", "district", "nationality", "occupation"] as const;
+
+const TASK_WORD_SET = new Set<string>(TASK_WORDS);
+const FACT_KEYS = new Set<string>(PROFILE_FACT_KEYS);
+
+/**
+ * CORE2-1b (D-core2-1b1): is `name` (`session.x` or `profile.x`) a long-lived fact of the user (PAN, GSTIN, name,
+ * address, ...) that may go to the profile without a run? Everything else is a task input and belongs to an order: its
+ * run, or the chat's next run. The default is "the order's": an unknown name is asked again next time, which is safe;
+ * the other default leaked one order's words ("husn song") into every later order. Names only, never a value.
+ */
+export function isProfileFactName(name: string): boolean {
+  if (!/^(session|profile)\./.test(name)) return false;
+  const key = name.replace(/^(session|profile)\./, "").replace(/(_[0-9]+)+$/, "");
+  if (!/^[a-z][a-z0-9_]*$/.test(key)) return false;
+  const words = key.split("_");
+  if (words.some((w) => TASK_WORD_SET.has(w))) return false;
+  if (FACT_KEYS.has(key) || words.includes("address")) return true;
+  return PROFILE_FACT_SUFFIXES.some((s) => key === s || key.endsWith(`_${s}`));
+}

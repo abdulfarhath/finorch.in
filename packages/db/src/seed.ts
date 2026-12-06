@@ -87,7 +87,7 @@ const DEMO_VALUES = Object.entries(CANARY_CLIENTS[0]!)
 async function resetDemoData(tx: Tx, userId: string) {
   const del = (t: string) => tx.execute(sql`delete from ${sql.identifier(t)} where user_id = ${userId}`);
   await tx.execute(sql`update ai_usage set run_id = null, session_id = null where user_id = ${userId}`);
-  for (const t of ["evidence", "gate_events", "run_steps", "run_values", "profile_values", "runs", "session_values", "session_files", "pii_vault", "teach_sessions",
+  for (const t of ["evidence", "gate_events", "run_steps", "run_values", "profile_values", "chat_values", "runs", "session_values", "session_files", "pii_vault", "teach_sessions",
     "work_sessions", "messages", "chats", "resolver_cache", "skill_files", "skills", "subagents", "agents", "rules"]) await del(t);
 }
 

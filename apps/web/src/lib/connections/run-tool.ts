@@ -10,13 +10,14 @@
  * cardLine). The values' stamps (their stored hashes) are kept with the call; a Yes after a value changed is refused.
  * A Yes runs in steps (`approveSteps`): claim + commit, the send outside any transaction, then done / failed.
  * A run gets a ToolCtx: `authFetch` adds the token (only to the app's own hosts), `putValue` saves into the chat's
- * session vault. The brain and the chat get the value NAMES and a summary that code checks again: a summary that holds
+ * session vault, `putFile` (D-160) saves a checked file (10 MB, allowed type by its bytes) as a session file. The brain and the chat get the value NAMES and a summary that code checks again: a summary that holds
  * a stored value, a token, a PII shape or a secret is replaced by a count.
  */
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  CONNECTOR_TERMS as T, inputValueNames, isSecretName, sessionNameOf, type ConnectorTool, type ToolCtx, type ToolResult,
+  CONNECTOR_TERMS as T, inputValueNames, isSecretName, sessionFileNameOf, sessionNameOf, type ConnectorTool, type ToolCtx, type ToolResult,
 } from "@orchesh/shared";
+import { checkFileBytes, cleanFileName } from "../session-upload";
 import type { TemplateCardValue } from "../../components/templates/parse";
 import { hintHasSecret } from "../engine/hints";
 import { ConnectionError, accessTokenIn, type ConnStore } from "./tokens";
@@ -30,6 +31,8 @@ export interface AvailableTool {
   app: string;
   /** Hosts the token may go to; empty = any https host (registry providers without `apiHosts`). */
   apiHosts: readonly string[];
+  /** D-172: the Authorization word before the token (default "Bearer"; Zoho: "Zoho-oauthtoken"). */
+  authScheme?: string;
   /** C4: the user marked this tool "ask me before it runs" (it then works like kind "send"). */
   ask?: boolean;
 }
@@ -44,7 +47,17 @@ export interface ConnectorDeps {
   available(): Promise<AvailableTool[]>;
   /** Saves a value; returns the name it was saved as (`session.x`, or `file.x` for a long text). */
   putValue(name: string, label: string, value: string): Promise<string>;
+  /**
+   * D-160: stores a file the tool got (bytes already checked: size and type) as the session file `name` (`file.x`).
+   * Absent (tests, a context without a work session): `ctx.putFile` throws.
+   */
+  putFile?(name: string, fileName: string, mime: string, bytes: Buffer): Promise<void>;
   getValue?(name: string): Promise<string | null>;
+  /**
+   * D-161, D-162: a session file by name (`file.x`): its file name, type and bytes, for a tool that sends it to the
+   * app. null when there is none.
+   */
+  fileOf?(name: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null>;
   /** D-rev13: label and stamp (stored hash) of each named value / file of the session; never a value. */
   stamps?(names: readonly string[]): Promise<Map<string, { label: string; stamp: string }>>;
   /** Keeps a "send" call until the user's Yes, with the stamps of the values it names; returns its one-time id. */
@@ -142,6 +155,8 @@ export function approveToolCard(
 
 async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): Promise<ConnectorOutcome> {
   const put: { name: string; label: string; value: string }[] = [];
+  const fileTexts: string[] = []; // a text file's content: the summary must not hold it either
+  const stored: { name: string; label: string }[] = []; // values and files, in the order the tool saved them
   const secrets: string[] = [];
   const getToken = deps.token ?? ((p: string, failed?: string) =>
     accessTokenIn(deps.store, p, { ...(deps.env ? { env: deps.env } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(failed ? { failed } : {}) }));
@@ -158,7 +173,7 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       const go = (token: string) => {
         if (token) secrets.push(token);
         const headers = new Headers(init?.headers);
-        if (token) headers.set("authorization", `Bearer ${token}`);
+        if (token) headers.set("authorization", `${a.authScheme ?? "Bearer"} ${token}`);
         return f(url, { ...init, headers, redirect: "error" });
       };
       const token = await getToken(a.provider);
@@ -179,7 +194,22 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       if (!value.trim()) return; // nothing to keep
       const l = clip(clean(label), LABEL_MAX) || n;
       const saved = await deps.putValue(n, unsafe(l) ? n : l, value);
-      put.push({ name: saved, label: unsafe(l) ? saved : l, value });
+      const item = { name: saved, label: unsafe(l) ? saved : l, value };
+      put.push(item);
+      stored.push({ name: item.name, label: item.label });
+    },
+    async putFile(name, fileName, mime, bytes) {
+      const n = sessionFileNameOf(name);
+      if (!n) throw new Error("bad file name");
+      if (!deps.putFile) throw new Error("files cannot be saved here");
+      const { body, mime: type } = checkFileBytes(bytes, fileName, mime); // throws UploadError: empty, > 10 MB, type
+      const shown = cleanFileName(fileName);
+      const l = clip(clean(shown), LABEL_MAX);
+      await deps.putFile(n, shown, type, body);
+      // The AI may see the file name (not the content); a name that looks like personal data is shown as `file.x`.
+      const item = { name: n, label: !l || unsafe(l) ? n : l };
+      if (type === "text/csv" || type === "text/plain") fileTexts.push(body.toString("utf8"));
+      stored.push(item);
     },
     ...(deps.getValue ? {
       getValue: async (name: string) => {
@@ -188,6 +218,25 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
         const v = await deps.getValue!(n);
         if (v) secrets.push(v);
         return v;
+      },
+    } : {}),
+    // D-162: a pre-signed download link: no token, no headers the tool did not set, never a redirect followed.
+    async fetchNoToken(url, init) {
+      const u = new URL(url);
+      if (u.protocol !== "https:") throw new Error("https only");
+      const headers = new Headers(init?.headers);
+      headers.delete("authorization");
+      headers.delete("cookie");
+      return f(url, { ...init, headers, redirect: "manual" });
+    },
+    ...(deps.fileOf ? {
+      fileOf: async (name: string) => {
+        const n = sessionFileNameOf(name);
+        if (!n) return null;
+        const f = await deps.fileOf!(n);
+        // D-161: a text file's content must not come back in the summary either.
+        if (f && (f.mime === "text/csv" || f.mime === "text/plain")) fileTexts.push(Buffer.from(f.bytes).toString("utf8"));
+        return f;
       },
     } : {}),
   };
@@ -202,8 +251,7 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
   }
   await deps.store.touch(a.provider).catch(() => undefined);
   // The names really saved (code's list), not the tool's claim.
-  const stored = put.map((p) => ({ name: p.name, label: p.label }));
-  const summary = safeSummary(r.summary, [...put.map((p) => p.value), ...secrets], stored.length);
+  const summary = safeSummary(r.summary, [...put.map((p) => p.value), ...fileTexts, ...secrets], stored.length);
   return { ok: true, card: resultCard(a.app, summary, stored), stored, summary };
 }
 

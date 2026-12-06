@@ -8,10 +8,10 @@
  * (encrypted); the one decrypt stays `readRunValueForTyping`. Audit rows carry ids, value names and counts only.
  */
 import {
-  addAskedRunValue, and, asc, clearRunValues, eq, getWorkSession, inArray, isBuiltInValue, profileValues, putProfileValue, putRunValue,
-  runValueRows, runValues, runs, sessionFiles, sessionNameOf, type RunValueRow, type SessionValueSource, type Tx,
+  addAskedRunValue, and, asc, chatValues, chats, clearRunValues, eq, getWorkSession, inArray, isBuiltInValue, profileValues, putChatValue,
+  putProfileValue, putRunValue, runValueRows, runValues, runs, sessionFiles, sessionNameOf, type RunValueRow, type SessionValueSource, type Tx,
 } from "@orchesh/db";
-import { FIELD_VALIDATORS, isSessionFileName, isSessionValueName, isSecretName, validatorOfName } from "@orchesh/shared";
+import { FIELD_VALIDATORS, TASK_WORDS, isProfileFactName, isSessionFileName, isSessionValueName, isSecretName, validatorOfName } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
 import { auditAs } from "./audit";
 import type { Found } from "./value-extract";
@@ -41,13 +41,9 @@ export const FROM_ORDER = " (from your order)";
  * a chat contact, a message). A value name is task-only when one of these is a whole word of it (`session.search_query`,
  * `session.message_text`, `session.contact_name`, `session.send_to`). Everything else is kept: Orchesh serves CA firms,
  * and names, company names, dates of birth, account numbers, user names and designations must not be asked again
- * on every order.
+ * on every order. CORE2-1b: the list lives in @orchesh/shared (TASK_WORDS, also read by isProfileFactName).
  */
-export const TASK_ONLY_WORDS = [
-  "search", "query", "keyword", "keywords", "term", "terms", "message", "messages", "msg", "text", "texts", "note",
-  "notes", "comment", "comments", "contact", "contacts", "recipient", "recipients", "to", "subject", "body", "chat",
-  "chats", "reply",
-] as const;
+export const TASK_ONLY_WORDS = TASK_WORDS;
 const TASK_ONLY = new Set<string>(TASK_ONLY_WORDS);
 const isTaskOnly = (name: string) => name.replace(/^session\./, "").split("_").some((w) => TASK_ONLY.has(w));
 
@@ -117,12 +113,40 @@ export async function runValueNames(tx: Tx, runId: string): Promise<{ name: stri
 
 /**
  * D-rev10 + CORE2-1: the value names that hold a valid value for the brain's facts: the open run's (its own, then the
- * profile's), or with no run the profile's (as `session.` names). Names only.
+ * profile's), or with no run the profile's (as `session.` names) and, CORE2-1b, the values waiting in this chat for its
+ * next run. Names only.
  */
-export async function filledValueNames(tx: Tx, userId: string, runId: string | null): Promise<string[]> {
+export async function filledValueNames(tx: Tx, userId: string, runId: string | null, chatId?: string | null): Promise<string[]> {
   if (runId) return (await runValueNames(tx, runId)).filter((v) => v.filled).map((v) => v.name);
   const rows = await tx.select({ name: profileValues.name, valid: profileValues.valid }).from(profileValues).where(eq(profileValues.userId, userId));
-  return rows.filter((r) => r.valid).map((r) => sessionNameOf(r.name));
+  const out = new Set(rows.filter((r) => r.valid).map((r) => sessionNameOf(r.name)));
+  if (chatId) {
+    for (const r of await tx.select({ name: chatValues.name, valid: chatValues.valid }).from(chatValues).where(eq(chatValues.chatId, chatId))) {
+      if (r.valid) out.add(r.name);
+    }
+  }
+  return [...out].sort();
+}
+
+/**
+ * CORE2-1b (D-core2-1b2): where a value given with NO run open goes. A profile fact (PAN, GSTIN, name, address:
+ * isProfileFactName) goes to the user's profile; any other name is a task input and waits in the chat for its next
+ * run (chat_values). With no chat it is refused: a task input always belongs to an order.
+ */
+export type NoRunScope = { kind: "profile" } | { kind: "chat"; chatId: string } | { kind: "refused" };
+export const noRunScope = (name: string, chatId: string | null | undefined): NoRunScope =>
+  isProfileFactName(name) ? { kind: "profile" } : chatId ? { kind: "chat", chatId } : { kind: "refused" };
+
+/** A chat of the caller (RLS: own chats only), or a plain-words error. */
+async function ownChat(tx: Tx, chatId: string): Promise<void> {
+  const [c] = await tx.select({ id: chats.id }).from(chats).where(eq(chats.id, chatId)).limit(1);
+  if (!c) throw new SessionActionError("This chat is not yours.");
+}
+
+/** A run of the caller in this session (RLS), or a plain-words error. */
+export async function runOfSession(tx: Tx, runId: string, sessionId: string): Promise<void> {
+  const [r] = await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (!r || r.sessionId !== sessionId) throw new SessionActionError("This run is not part of the session.");
 }
 
 /**
@@ -142,16 +166,26 @@ export async function sessionFileNames(tx: Tx, sessionId: string): Promise<{ nam
 }
 
 /**
- * Saves values found in a file (value-extract.ts) with source `upload`: into the RUN the file was given for (its
- * missing_data card), else into the user's profile (a file the user attached outside a run: V-5, the user's own write).
- * Never overwrites a value: a value already there (same text hash) is skipped; a name in use gets a numeric suffix
- * (`session.pan_2`); a name the run asked for and that is still empty is filled. Returns the names saved.
+ * Saves values found in a file (value-extract.ts) with source `upload`. CORE2-1b (D-core2-1b3): a file belongs to an
+ * order when it was given for one: into the RUN the file was given for (its missing_data card, `runId`), else into the
+ * CHAT's next run (attached in a chat with no run open, `chatId`: chat_values), and only a file given outside any
+ * order goes to the user's profile, and then only profile facts (V-5, the user's own write). Client A's PAN from a file
+ * of one order never fills client B's run. Never overwrites a value: a value already there (same text hash) is
+ * skipped; a name in use gets a numeric suffix (`session.pan_2`); a name the run asked for and that is still empty is
+ * filled. Returns the names saved.
  */
-export async function saveExtractedValues(tx: Tx, user: User, s: { sessionId: string; runId?: string; file: string; found: Found[] }): Promise<string[]> {
+export async function saveExtractedValues(
+  tx: Tx, user: User, s: { sessionId: string; runId?: string; chatId?: string; file: string; found: Found[] },
+): Promise<string[]> {
   if (!s.found.length) return [];
+  if (s.runId) await runOfSession(tx, s.runId, s.sessionId);
+  else if (s.chatId) await ownChat(tx, s.chatId);
+  const scope = s.runId ? "run" : s.chatId ? "chat" : "profile";
   const byName = new Map<string, string | null>();
   if (s.runId) {
     for (const r of await tx.select({ name: runValues.name, h: runValues.textHash }).from(runValues).where(eq(runValues.runId, s.runId))) byName.set(r.name, r.h);
+  } else if (s.chatId) {
+    for (const r of await tx.select({ name: chatValues.name, h: chatValues.textHash }).from(chatValues).where(eq(chatValues.chatId, s.chatId))) byName.set(r.name, r.h);
   } else {
     for (const r of await tx.select({ name: profileValues.name, h: profileValues.textHash }).from(profileValues).where(eq(profileValues.userId, user.id))) byName.set(sessionNameOf(r.name), r.h);
   }
@@ -166,11 +200,13 @@ export async function saveExtractedValues(tx: Tx, user: User, s: { sessionId: st
     else for (let k = 1; k <= 9 && !name; k++) { const n = k === 1 ? f.base : `${f.base}_${k}`; if (!byName.has(n)) name = n; }
     if (!name || !isSessionValueName(name) || isBuiltInValue(name)) continue;
     if (s.runId) await putRunValue(tx, { userId: user.id, runId: s.runId, name, value: f.value, source: "upload", label });
-    else await putProfileValue(tx, { userId: user.id, name, value: f.value, source: "upload", label });
+    else if (s.chatId) await putChatValue(tx, { userId: user.id, chatId: s.chatId, sessionId: s.sessionId, name, value: f.value, source: "upload", label });
+    else if (isProfileFactName(name)) await putProfileValue(tx, { userId: user.id, name, value: f.value, source: "upload", label });
+    else continue;
     byName.set(name, h);
     saved.push(name);
   }
-  if (saved.length) await auditAs(tx, { userId: user.id, actor: "system" }, "session.value.extract", s.runId ?? s.sessionId, `${s.file} · ${s.runId ? "run" : "profile"} · ${saved.join(" ")}`.slice(0, 500));
+  if (saved.length) await auditAs(tx, { userId: user.id, actor: "system" }, "session.value.extract", s.runId ?? s.sessionId, `${s.file} · ${scope} · ${saved.join(" ")}`.slice(0, 500));
   return saved;
 }
 
@@ -239,21 +275,21 @@ export interface MissingDataResult {
 /**
  * The `missing_data` card's values (FX4.5 e), each checked again here and saved encrypted. CORE2-1: with a run (the
  * card asks for that run) a value is a RUN value: source `you`, or `ai_ask` when the run asked for it (askAnswerSource,
- * L2). With no run (a value typed in plain chat with no run open, the brain's ask) it is a PROFILE value of the user
- * (V-5: the user's own write). `keep` ("save for next time") also saves each value to the profile. File keys are
- * checked against the session's files (the page uploads them first through POST /api/sessions/:id/files). A runId must
- * be a run of this session.
+ * L2). CORE2-1b (D-core2-1b2): with no run (the brain's ask, a value typed in plain chat with no run open) a profile
+ * fact goes to the profile (V-5: the user's own write) and a task input waits in the chat (`chatId`) for its next run;
+ * a task input with no chat is refused (noRunScope). `keep` ("save for next time") also saves each value to the
+ * profile (the user's explicit choice). File keys are checked against the session's files (the page uploads them
+ * first through POST /api/sessions/:id/files). A runId must be a run of this session; a chatId a chat of the user.
  */
 export async function saveMissingData(
   tx: Tx,
   user: User,
-  s: { sessionId: string; runId?: string; values: { key: string; value: string }[]; fileKeys: string[]; keep?: boolean },
+  s: { sessionId: string; runId?: string; chatId?: string; values: { key: string; value: string }[]; fileKeys: string[]; keep?: boolean },
 ): Promise<MissingDataResult> {
   await getWorkSession(tx, s.sessionId);
-  if (s.runId) {
-    const [r] = await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, s.runId)).limit(1);
-    if (!r || r.sessionId !== s.sessionId) throw new SessionActionError("This run is not part of the session.");
-  }
+  if (s.runId) await runOfSession(tx, s.runId, s.sessionId);
+  else if (s.chatId) await ownChat(tx, s.chatId);
+  const where: string[] = [];
   const filled: string[] = [];
   const errors: MissingDataResult["errors"] = [];
   for (const { key, value } of s.values) {
@@ -265,8 +301,17 @@ export async function saveMissingData(
         .where(and(eq(runValues.runId, s.runId), eq(runValues.name, key))).limit(1);
       const src = askAnswerSource(old && old.source === "ai_ask" ? { source: "ai_ask", label: old.label } : undefined);
       await putRunValue(tx, { userId: user.id, runId: s.runId, name: key, value: c.value, source: src.source === "ai_ask" ? "ai_ask" : "you", ...(src.label ? { label: src.label } : {}) });
+      if (s.keep) await putProfileValue(tx, { userId: user.id, name: key, value: c.value, source: "you" });
+    } else {
+      const scope = noRunScope(key, s.chatId);
+      if (scope.kind === "refused" || (scope.kind === "chat" && isSecretName(key))) {
+        errors.push({ key, error: "Give this with an order: it belongs to a task." });
+        continue;
+      }
+      if (scope.kind === "chat") await putChatValue(tx, { userId: user.id, chatId: scope.chatId, sessionId: s.sessionId, name: key, value: c.value, source: "you" });
+      else await putProfileValue(tx, { userId: user.id, name: key, value: c.value, source: "you" });
+      where.push(`${scope.kind} ${key}`);
     }
-    if (!s.runId || s.keep) await putProfileValue(tx, { userId: user.id, name: key, value: c.value, source: "you" });
     filled.push(key);
   }
   const keys = s.fileKeys.filter(isSessionFileName);
@@ -280,7 +325,7 @@ export async function saveMissingData(
     }
   }
   if (filled.length) {
-    await auditAs(tx, who(user), "session.value.save", s.sessionId, `${s.runId ? `run ${s.runId} · ` : "profile · "}${s.keep && s.runId ? "kept · " : ""}${filled.join(" ")}`.slice(0, 500));
+    await auditAs(tx, who(user), "session.value.save", s.sessionId, `${s.runId ? `run ${s.runId} · ${s.keep ? "kept · " : ""}${filled.join(" ")}` : where.join(" ")}`.slice(0, 500));
   }
   return { filled, errors };
 }

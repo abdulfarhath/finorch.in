@@ -27,18 +27,20 @@ A card on the page shows ONE control: [connect] (the provider's client id and se
 | Group | Connector (id) | How | Status |
 |---|---|---|---|
 | Mail, calendar and contacts | Gmail (`gmail`) | Google OAuth (restricted scope: Google security review) | A |
-| | Outlook mail + calendar (`outlook`) | Microsoft Graph | A |
+| | Outlook mail + calendar (`outlook`) | Microsoft Graph | **now** (D-162) |
 | | Google Calendar (`google-calendar`) | Google OAuth | A |
 | | Google Contacts (`google-contacts`) | Google People API, OAuth | A / API |
-| | Microsoft Contacts (`microsoft-contacts`) | Microsoft Graph contacts / people | A / API |
+| | Microsoft Contacts (`microsoft-contacts`) | Microsoft Graph contacts / people | **now** (D-162) |
 | Files | Google Drive, Sheets, Docs (`google-drive`) | Google OAuth | A |
-| | OneDrive, SharePoint, Excel 365 (`onedrive`) | Microsoft Graph | A |
+| | OneDrive, SharePoint, Excel 365 (`onedrive`) | Microsoft Graph | **now** (D-162) |
 | | Dropbox (`dropbox`) | OAuth | A |
 | Accounting | TallyPrime (`tally`) | XML/JSON over HTTP on the user's PC (`localhost:9000`) through the extension (C3a, D-157) | **now** (local) |
-| | Zoho Books India (`zoho-books`) | REST v4, `zohoapis.in`, 100 calls/min | A + API |
+| | Zoho Books India (`zoho-books`) | REST v3, `zohoapis.in`, 100 calls/min; read only: orgs, invoices, bills, contacts (D-163, D-172) | **built** (C1 OAuth) |
 | | QuickBooks (`quickbooks`), Xero (`xero`) | REST + OAuth | A |
-| CRM | Zoho CRM (`zoho-crm`), HubSpot (`hubspot`), Salesforce (`salesforce`) | OAuth | A |
-| Team chat | Slack (`slack`), Microsoft Teams (`teams`) | OAuth | A |
+| CRM | Zoho CRM India (`zoho-crm`) | REST v8, `zohoapis.in`; read only: accounts (with GSTIN / PAN), contacts, deals, leads (D-172) | **built** (C1 OAuth) |
+| | HubSpot (`hubspot`), Salesforce (`salesforce`) | OAuth | A |
+| Team chat | Slack (`slack`) | OAuth | A |
+| | Microsoft Teams (`teams`) | Microsoft Graph (work or school accounts) | **now** (D-162) |
 | Notes | Notion (`notion`) | OAuth | A |
 | Custom | Custom MCP server (`mcp`) | Paste a link; our MCP client (C4, D-conn4) | **now** |
 
