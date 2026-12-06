@@ -66,6 +66,15 @@ test("review 2: a pinned run with no tab never opens or picks another one: OPEN 
   assert.equal(noTabFailure({ pinned: false, away: undefined, open: true }), null, "not pinned: OPEN may open the page");
 });
 
+test("D-rev23: a run that had a tab and now finds none (no allowed tab open at all) answers `tab_gone`, a fact", () => {
+  // The server pins a run from its first snapshot; the extension's view may not know that pin (its start had none).
+  // Its tab closed and no allowed tab is open: that is no tab, not a slow page (`no_page`).
+  assert.equal(noTabFailure({ pinned: false, away: undefined, open: false, hadTab: true }), "tab_gone");
+  assert.equal(noTabFailure({ pinned: false, away: undefined, open: false, hadTab: false }), "no_page", "no tab yet (a new run): no_page as before");
+  assert.equal(noTabFailure({ pinned: false, away: "accounts.google.com", open: false, hadTab: true }), "away", "a sign-in page: the run waits there");
+  assert.equal(noTabFailure({ pinned: false, away: undefined, open: true, hadTab: true }), null, "not pinned: OPEN may open the page");
+});
+
 test("review 1 (busy rule): a new run's start always takes the browser; the same run's start only reconnects", () => {
   assert.equal(startKind(undefined, "run-a"), "new");
   assert.equal(startKind("run-a", "run-a"), "same");

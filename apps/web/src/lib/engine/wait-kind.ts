@@ -24,3 +24,27 @@ export function setupLines(reason: string): string[] {
   if (cur) out.push(cur);
   return ["Waiting for you: fix this, then press done.", ...out].slice(0, 6);
 }
+
+/**
+ * D-core2-5g: the cause of a SETUP wait, kept in its gate's step id (no recipe step has it, like `~hold:`; a marker is
+ * read as "no step" by the replay's continue). null: not a SETUP wait.
+ */
+export function setupStep(code: PauseCode, o: { runCap?: boolean } = {}): string | null {
+  if (code === "KEY_FAILED") return "~setup:key";
+  if (code === "LIMIT_REACHED") return o.runCap ? "~setup:cap" : "~setup:limit";
+  if (code === "RULE_STOP") return "~setup:rule";
+  if (code === "OPEN_FAILED") return "~setup:open";
+  return null;
+}
+
+export const isSetupStep = (stepId: string | null | undefined): boolean => !!stepId && stepId.startsWith("~setup:");
+
+/** D-core2-5g: what the user fixed in Settings: an API key (added or tested valid) or a higher monthly limit. */
+export type SetupFix = "key" | "limit";
+
+/** True when fixing `fix` ends this open gate: a SETUP wait with exactly that cause (never a hold, never a run cap). */
+export const fixedBy = (fix: SetupFix, kind: string | null | undefined, stepId: string | null | undefined): boolean =>
+  kind === "SETUP" && stepId === `~setup:${fix}`;
+
+/** D-rev23: true when the new monthly limit is above the tokens used this month (only then a limit wait goes on). */
+export const limitFixes = (limit: number, used: number): boolean => limit > used;

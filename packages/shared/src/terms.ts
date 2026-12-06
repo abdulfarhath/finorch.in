@@ -197,6 +197,8 @@ export const SETTINGS_TERMS = {
   warnAt: "warn at (%)",
   limitHint: "One limit for all AI calls. AI calls stop for the month when it is reached.",
   limitSaved: "Limit saved.",
+  /** D-rev23: the new limit is still at or below what this month used (waiting tasks keep waiting). */
+  limitBelowUsed: (used: number) => `Limit saved, but it is still below the ${used.toLocaleString("en-IN")} tokens used this month, so tasks waiting for it keep waiting.`,
   keyAdded: (role: "main" | "spare") => `Key tested and saved as the ${role} key.`,
   keyRemoved: "Key removed.",
   testOk: "Anthropic accepted this key.",
@@ -773,6 +775,10 @@ export const SKILL_MSG_TERMS = {
   learnedNothing: `Training ended before any step was saved, so there is no ${TERMS.subagent} to save.`,
   notTurned: `The saved steps could not be turned into a ${TERMS.subagent}. Stop the run, or resume to try again.`,
   hasSaved: `This run has a saved ${TERMS.subagent}: use its field review.`,
+  /** D-rev23: a replay whose page did not answer for minutes (A1 could-not-open SETUP wait). */
+  pageLost: "The page of this task did not answer for several minutes. Check its tab (reload it or open the page), then press done.",
+  /** D-core2-5g: one line in the chat when a run that waited for a fix in Settings goes on by itself. */
+  setupFixed: { key: "Your API key works now, so this task goes on.", limit: "Your monthly token limit is higher now, so this task goes on." },
   /** CORE2-3 (RC-8): a replay found a changed control again and saved it as the next version. */
   healed: (steps: number) =>
     `The page had changed, so I found ${steps === 1 ? "one step" : `${steps} steps`} again and updated this ${TERMS.subagent}: the next run uses it.`,

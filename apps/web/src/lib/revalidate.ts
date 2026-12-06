@@ -7,9 +7,9 @@ import { revalidatePath } from "next/cache";
 
 const NO_STORE = /static generation store missing/i;
 
-export function revalidate(path: string): void {
+export function revalidate(path: string, type?: "layout" | "page"): void {
   try {
-    revalidatePath(path);
+    revalidatePath(path, type);
   } catch (e) {
     if (!(e instanceof Error && NO_STORE.test(e.message))) throw e;
   }

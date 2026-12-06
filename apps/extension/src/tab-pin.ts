@@ -48,11 +48,16 @@ export function pinnedTab(
  * D-rev20 (review 2): the failure for an act of a run that has no usable tab now. A pinned run never opens or picks
  * another tab: `tab_gone` (the server holds the run: "the tab closed"), except a sign-in page in its own tab for a
  * plain act (`away`: the run waits there, X13). null: not pinned and an OPEN, which may open the page.
+ * `hadTab`: the run's view remembers a tab (it had one before).
  */
-export function noTabFailure(o: { pinned: boolean; away: string | undefined; open: boolean }): "tab_gone" | "away" | "no_page" | null {
+export function noTabFailure(o: { pinned: boolean; away: string | undefined; open: boolean; hadTab?: boolean }): "tab_gone" | "away" | "no_page" | null {
   if (o.pinned) return o.open || o.away === undefined ? "tab_gone" : "away";
   if (o.open) return null;
-  return o.away !== undefined ? "away" : "no_page";
+  if (o.away !== undefined) return "away";
+  // D-rev23: the run had a tab and no allowed tab is open now (an unpinned run picks any allowed tab first): a fact,
+  // `tab_gone` (the server holds it: "the tab closed"). The server may have pinned the run from its first snapshot
+  // while this view has no pin. A run with no tab yet keeps `no_page` (a new run, a page still loading).
+  return o.hadTab ? "tab_gone" : "no_page";
 }
 
 /**
