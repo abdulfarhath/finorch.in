@@ -44,7 +44,7 @@ const c = (id: string, name: string, group: ConnectorGroup, state: ConnectorStat
 export const CONNECTORS: readonly Connector[] = [
   // Accounting
   c("tally", "TallyPrime", "finance", "local", "Read ledgers and vouchers from Tally on your computer. Read only."),
-  c("zoho-books", "Zoho Books", "finance", "soon", "Invoices, bills and contacts from Zoho Books (India)."),
+  c("zoho-books", "Zoho Books", "finance", "connected", "Read invoices, bills and contacts from Zoho Books (India). Read only."),
   c("quickbooks", "QuickBooks", "finance", "soon", "Invoices and reports from QuickBooks."),
   c("xero", "Xero", "finance", "soon", "Invoices and reports from Xero."),
   // Mail, calendar and contacts
@@ -58,7 +58,7 @@ export const CONNECTORS: readonly Connector[] = [
   c("onedrive", "OneDrive and SharePoint", "files", "connected", "Read and save files and Excel 365."),
   c("dropbox", "Dropbox", "files", "soon", "Read and save files."),
   // CRM
-  c("zoho-crm", "Zoho CRM", "crm", "soon", "Read and update clients and deals."),
+  c("zoho-crm", "Zoho CRM", "crm", "connected", "Read clients, contacts, deals and leads (India). Read only."),
   c("hubspot", "HubSpot", "crm", "soon", "Read and update contacts and deals."),
   c("salesforce", "Salesforce", "crm", "soon", "Read and update accounts and cases."),
   // Team chat

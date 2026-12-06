@@ -116,9 +116,11 @@ export async function tokenRequest(p: OAuthProvider, body: URLSearchParams, f: t
       signal: AbortSignal.timeout(15_000),
     });
     const json = (await r.json().catch(() => null)) as unknown;
-    if (r.ok) return { ok: true, json };
     const error = json && typeof json === "object" ? (json as { error?: unknown }).error : undefined;
-    return { ok: false, invalidGrant: (r.status === 400 || r.status === 401) && error === "invalid_grant" };
+    // D-172: an answer with an `error` is a failure even at HTTP 200 (Zoho); its code may say the grant is dead.
+    if (r.ok && error === undefined) return { ok: true, json };
+    const dead = typeof error === "string" && !!p.deadGrantErrors?.includes(error);
+    return { ok: false, invalidGrant: dead || ((r.status === 400 || r.status === 401) && error === "invalid_grant") };
   } catch {
     return { ok: false, invalidGrant: false };
   }
@@ -133,9 +135,12 @@ export async function tokenCall(p: OAuthProvider, body: URLSearchParams, f: type
 /** Best effort: tells the provider to end the token (RFC 7009). Never throws. */
 export async function revokeToken(p: OAuthProvider, token: string, env: Env, f: typeof fetch = fetch): Promise<boolean> {
   if (!p.revokeUrl) return false;
-  const body = new URLSearchParams({ token, client_id: env[p.clientIdEnv] ?? "", client_secret: env[p.clientSecretEnv] ?? "" });
+  // D-172: Zoho takes only the token, as a query parameter; RFC 7009 apps take the form body with the client.
+  const query = p.revokeIn === "query";
+  const url = query ? `${p.revokeUrl}${p.revokeUrl.includes("?") ? "&" : "?"}${new URLSearchParams({ token })}` : p.revokeUrl;
+  const body = query ? "" : new URLSearchParams({ token, client_id: env[p.clientIdEnv] ?? "", client_secret: env[p.clientSecretEnv] ?? "" }).toString();
   try {
-    const r = await f(p.revokeUrl, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString(), redirect: "error", signal: AbortSignal.timeout(10_000) });
+    const r = await f(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body, redirect: "error", signal: AbortSignal.timeout(10_000) });
     return r.ok;
   } catch {
     return false;

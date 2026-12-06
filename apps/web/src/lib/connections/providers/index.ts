@@ -13,3 +13,5 @@ import "./gmail";
 import "./google-drive";
 import "./google-calendar";
 import "./google-contacts";
+import "./zoho-books";
+import "./zoho-crm";

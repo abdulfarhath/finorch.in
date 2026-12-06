@@ -94,3 +94,12 @@ test("C3a: Tally words name the way to turn on its HTTP server and say read only
   assert.match(TALLY_TERMS.ask.lead, /never changes/i);
   assert.equal(TALLY_TERMS.saved("file.tally_ledgers", 3, ["name", "group"]), "Saved file.tally_ledgers: 3 rows. Columns: name, group.");
 });
+
+test("D-163, D-172: Zoho Books and Zoho CRM are built (OAuth account links), read only, no extension connect", () => {
+  for (const id of ["zoho-books", "zoho-crm"]) {
+    const z = connectorById(id)!;
+    assert.equal(z.state, "connected", `${id}: the code is built`);
+    assert.equal(canConnect(z), false, `${id}: its [connect] is the OAuth link (env set), not the extension`);
+    assert.match(z.how, /Read only/);
+  }
+});

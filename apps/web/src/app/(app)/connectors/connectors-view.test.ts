@@ -148,3 +148,19 @@ test("C4: a custom MCP server shows its tools with allow / ask-first marks; serv
   assert.match(html, /Search &lt;b&gt;it&lt;\/b&gt;/, "server text is escaped");
   assert.equal(renderToStaticMarkup(createElement(McpServers, { servers: [], pending: false, onMark: () => {}, onDisconnect: () => {} })), "");
 });
+
+test("D-163, D-172: Zoho Books and Zoho CRM say 'not set up' with no button until their keys are set, then [connect], then [disconnect]", () => {
+  for (const [id, name] of [["zoho-books", "Zoho Books"], ["zoho-crm", "Zoho CRM"]] as const) {
+    const shown = CONNECTORS.filter((x) => x.id === id);
+    const card = (links: Record<string, LinkState>) => renderToStaticMarkup(createElement(ConnectorsGrid, { shown, pending: false, links }));
+    const off = card({});
+    assert.match(off, /class="small muted conn-off">not set up</);
+    assert.doesNotMatch(off, /<button|<a /, "no connect without the app keys");
+    const ready = card({ [id]: { ready: true } });
+    assert.ok(ready.includes(`<a class="btn btn--secondary btn--sm conn-btn" href="/api/connect/${id}/start" aria-label="connect ${name}">connect</a>`));
+    assert.doesNotMatch(ready, /not set up/);
+    const linked = card({ [id]: { ready: true, connected: { label: null, status: "connected" } } });
+    assert.match(linked, /<span class="small muted">connected<\/span>/);
+    assert.ok(linked.includes(`aria-label="disconnect ${name}"`));
+  }
+});

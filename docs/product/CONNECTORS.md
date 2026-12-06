@@ -35,9 +35,10 @@ A card on the page shows ONE control: [connect] (the provider's client id and se
 | | OneDrive, SharePoint, Excel 365 (`onedrive`) | Microsoft Graph | **now** (D-162) |
 | | Dropbox (`dropbox`) | OAuth | A |
 | Accounting | TallyPrime (`tally`) | XML/JSON over HTTP on the user's PC (`localhost:9000`) through the extension (C3a, D-157) | **now** (local) |
-| | Zoho Books India (`zoho-books`) | REST v4, `zohoapis.in`, 100 calls/min | A + API |
+| | Zoho Books India (`zoho-books`) | REST v3, `zohoapis.in`, 100 calls/min; read only: orgs, invoices, bills, contacts (D-163, D-172) | **built** (C1 OAuth) |
 | | QuickBooks (`quickbooks`), Xero (`xero`) | REST + OAuth | A |
-| CRM | Zoho CRM (`zoho-crm`), HubSpot (`hubspot`), Salesforce (`salesforce`) | OAuth | A |
+| CRM | Zoho CRM India (`zoho-crm`) | REST v8, `zohoapis.in`; read only: accounts (with GSTIN / PAN), contacts, deals, leads (D-172) | **built** (C1 OAuth) |
+| | HubSpot (`hubspot`), Salesforce (`salesforce`) | OAuth | A |
 | Team chat | Slack (`slack`) | OAuth | A |
 | | Microsoft Teams (`teams`) | Microsoft Graph (work or school accounts) | **now** (D-162) |
 | Notes | Notion (`notion`) | OAuth | A |

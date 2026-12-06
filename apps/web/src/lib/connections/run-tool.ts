@@ -31,6 +31,8 @@ export interface AvailableTool {
   app: string;
   /** Hosts the token may go to; empty = any https host (registry providers without `apiHosts`). */
   apiHosts: readonly string[];
+  /** D-172: the Authorization word before the token (default "Bearer"; Zoho: "Zoho-oauthtoken"). */
+  authScheme?: string;
   /** C4: the user marked this tool "ask me before it runs" (it then works like kind "send"). */
   ask?: boolean;
 }
@@ -171,7 +173,7 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       const go = (token: string) => {
         if (token) secrets.push(token);
         const headers = new Headers(init?.headers);
-        if (token) headers.set("authorization", `Bearer ${token}`);
+        if (token) headers.set("authorization", `${a.authScheme ?? "Bearer"} ${token}`);
         return f(url, { ...init, headers, redirect: "error" });
       };
       const token = await getToken(a.provider);

@@ -32,7 +32,7 @@ export async function availableTools(tx: Tx): Promise<AvailableTool[]> {
   for (const r of rows) {
     const p = providerById(r.provider);
     if (!p) continue;
-    for (const tool of toolsFor([r.provider])) out.push({ tool, provider: r.provider, app: appName(r.provider), apiHosts: p.apiHosts ?? [] });
+    for (const tool of toolsFor([r.provider])) out.push({ tool, provider: r.provider, app: appName(r.provider), apiHosts: p.apiHosts ?? [], ...(p.authScheme ? { authScheme: p.authScheme } : {}) });
   }
   for (const s of toolSources()) out.push(...s(rows));
   return out;

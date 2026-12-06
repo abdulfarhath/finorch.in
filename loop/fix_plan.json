@@ -663,8 +663,8 @@
         {
           "id": "C3",
           "item": "Local: TallyPrime through the extension (localhost:9000), Zoho Books India (zohoapis.in)",
-          "passes": false,
-          "notes": "C3a TallyPrime done in lane/tally (D-157): extension optional permission + read-only whitelist (companies, ledgers, day book), CSV into session files, AI sees name/rows/columns only, [connect] on /connectors. Open: export from chat waits for the C1 tool interface (seam: exportTallyToSession in apps/web/src/lib/tally-link.ts); not yet tried against a real TallyPrime. Zoho next (C3b)."
+          "passes": true,
+          "notes": "C3a TallyPrime done in lane/tally (D-157): extension optional permission + read-only whitelist (companies, ledgers, day book), CSV into session files, AI sees name/rows/columns only, [connect] on /connectors. Open: export from chat waits for the C1 tool interface (seam: exportTallyToSession in apps/web/src/lib/tally-link.ts); not yet tried against a real TallyPrime. C3b Zoho Books done in lane/conn-zoho (D-163): C1 provider zoho-books (accounts.zoho.in, read scopes, comma separator, offline + consent), read-only GET tools list_orgs / list_invoices / list_bills / list_contacts (CSV via putFile) and get_invoice (values), org refs session.zoho_org_<letter>, one retry on 429; catalog state 'account'. Tests: providers/zoho-books.test.ts (fake Zoho, no network). D-172 (7 Dec): Zoho CRM added (zoho-crm: list_accounts with GSTIN/PAN, list_contacts, list_deals, list_leads), both on the owner's copied vcfo-suite Zoho client/dc/ids/crm; Zoho-oauthtoken header, revoke by query, dead grant = connect again; catalog zoho-books + zoho-crm 'connected'. Not tried against a real Zoho org; owner sets ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET (api-console.zoho.in, both redirect URIs)."
         },
         {
           "id": "C4",
