@@ -25,9 +25,10 @@ import {
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
-  FAILURE_GATE, FAILURES, checkExpect, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
+  FAILURE_GATE, FAILURES, POST_POLL_MS, asPost, checkExpect, checkPost, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
 } from "@orchesh/resolver";
-import { v4Deps, v4Of, v4Pages, healNote, type V4 } from "./replay-v4";
+import { gateStepPost, paramHashes, v4Deps, v4Of, v4Pages, healNote, type V4 } from "./replay-v4";
+import { planDoneAfter } from "../brain/plan";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
@@ -172,6 +173,11 @@ interface RunState {
   needsRepair?: string;
   /** Durable (CORE2-3, RC-5): the page signature a format 4 approve gate opened on. */
   approveSig?: string;
+  /** Durable: the chat's plan (the run card's checklist) and the items done (CORE2-4: a step whose check passed). */
+  plan?: string[];
+  planDone?: number;
+  /** CORE2-4: looks taken for a Send / Submit gate step's postcondition after the user's go-ahead (memory only). */
+  postPolls?: number;
 }
 
 // The socket-bound part of a run (reply queue, last snapshot, caches) lives in the process that holds the run's
@@ -193,6 +199,7 @@ const saveState = (t: Tx, st: RunState) => {
     valuesUsed: valuesUsed(st.recipe, st.off),
     draftSkillId: st.drafted && st.drafted !== "none" ? st.drafted : undefined,
     reset: st.reset, needsRepair: st.needsRepair, approveSig: st.approveSig,
+    ...(st.plan ? { plan: st.plan, planDone: st.planDone ?? 0 } : {}),
   };
   return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
 };
@@ -390,12 +397,50 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
 }
 
+/**
+ * CORE2-4: the postcondition of a format 4 gate step after the gate closed (the user's Yes click, own press or done).
+ * Send = its `post` (the message is on the page, the box is empty); submit = the page moved off the step's page, or
+ * its `post` (a receipt); login / OTP / captcha / payment = that gate is gone from the page (`gateStepPost`). Not yet:
+ * looked at again at POST_POLL_MS ("poll"); still not: "fail".
+ */
+async function gatePost(st: RunState, step: RecipeStep, snap: Snapshot, at: ReadonlySet<string> | undefined): Promise<"pass" | "poll" | "fail"> {
+  const post = gateStepPost(step);
+  if (!st.v4 || !post) return "pass";
+  const moved = post.kind === "submit" && !!at && !at.has(step.page);
+  const hashes = await tx(st, (t) => paramHashes(t, st.runId, st.v4!.params));
+  const v = moved ? { pass: true } : checkPost(post, { snap, ...(st.host ? { host: st.host } : {}), hashes, pages: st.v4.pages });
+  if (v.pass) { st.postPolls = 0; return "pass"; }
+  const n = st.postPolls ?? 0;
+  if (n < POST_POLL_MS.length) { st.postPolls = n + 1; poll(st, POST_POLL_MS[n]!); return "poll"; }
+  st.postPolls = 0;
+  return "fail";
+}
+
+/** CORE2-4 (PC-1, Prepare + check): a step the user did counts only when its postcondition holds on the page. */
+async function postHolds(st: RunState, step: RecipeStep, snap: Snapshot): Promise<boolean> {
+  const post = asPost(step.post);
+  if (!st.v4 || !post || step.gate) return true;
+  const hashes = await tx(st, (t) => paramHashes(t, st.runId, st.v4!.params));
+  return checkPost(post, { snap, ...(st.host ? { host: st.host } : {}), hashes, pages: st.v4.pages }).pass;
+}
+
+/** CORE2-4 (6.1 WAIT_APPROVE): the page does not show the gate step done: the gate is asked again (no tick, no row). */
+async function notDone(st: RunState, kind: HandoverKind, step: RecipeStep) {
+  const k = gateStepPost(step)?.kind;
+  await tx(st, (t) => writeReplayCard(t, st.userId, st.sessionId, textCard(k === "send"
+    ? "I do not see the message sent in the chat yet: the message box still holds text, or the message is not there."
+    : k === "submit" ? "I do not see the result page yet." : "I still see that step on the page.")));
+  return handToHuman(st, kind, step.id);
+}
+
 async function confirmHuman(st: RunState, list: RecipeStep[], pageSig: string | undefined) {
+  for (const s of list) tick(st, s, "user");
   await tx(st, async (t) => {
     for (const s of list) {
       await rec(t, st, s.id, HUMAN_OK(pageSig));
       await confirmStep(t, st.runId, s.id);
     }
+    if (st.plan?.length) await saveState(t, st);
   });
 }
 
@@ -449,6 +494,8 @@ async function steps(st: RunState): Promise<void> {
       if (st.repairs.length && !st.drafted) await draftVersion(st);
       const run = await tx(st, async (t) => {
         if (rp.status !== S.running) await transition(t, st.runId, S.running);
+        // CORE2-4 (PC-1): every saved step passed its check, so every checklist item is done.
+        if (st.plan?.length) { st.planDone = st.plan.length; await saveState(t, st); }
         const r = await transition(t, st.runId, S.done);
         await writeReplayCard(t, st.userId, st.sessionId, await resultCard(t, st.runId, `${st.recipe.name}: all saved steps done.`));
         return r;
@@ -491,7 +538,14 @@ async function steps(st: RunState): Promise<void> {
     const gk = gateOf(st, step);
     if (gk) {
       const g0 = v.lastGate;
-      if (g0?.stepId === step.id && g0.closedAt) { await confirmHuman(st, [step], snap.page_sig); continue; }
+      if (g0?.stepId === step.id && g0.closedAt) {
+        // CORE2-4 (SPEC-5 §5.3): a Send / Submit is done when the page shows it, not when the gate closed.
+        const post = await gatePost(st, step, snap, at);
+        if (post === "poll") return;
+        if (post === "fail") return notDone(st, gk, step);
+        await confirmHuman(st, [step], snap.page_sig);
+        continue;
+      }
       // The gate's page is not up yet (the human is still on an earlier page): ask there, not here.
       if (behind) return poll(st, WATCH_POLL_MS);
       // F-09: the user checks the fields (field_review) once before final submit. Resume → the SUBMIT gate.
@@ -511,7 +565,8 @@ async function steps(st: RunState): Promise<void> {
     if (st.mode === M.prepare) {
       // Prepare + check and suggest: no acts. Steps tick when code sees their expect on the page.
       if (await retakeWithSet(st, snap)) return;
-      if (!behind && humanDone(step, snap)) { await confirmHuman(st, [step], snap.page_sig); continue; }
+      // CORE2-4 (PC-1): the step the user did ticks only when its postcondition holds too (format 4).
+      if (!behind && humanDone(step, snap) && (await postHolds(st, step, snap))) { await confirmHuman(st, [step], snap.page_sig); continue; }
       // A changed recipe page (portal release): no step of this skill can be ticked there, so watching would never
       // end. Stay paused until the skill is fixed; Resume only looks at the page again (A-76).
       if (await changedPage(st, snap)) {
@@ -633,8 +688,25 @@ const healContext = (st: RunState, step: RecipeStep) => {
     site: st.recipe.domains[0],
     host: () => st.host,
     aiError: (e: AiError) => { st.aiError = e; },
+    look: (waitMs: number) => look(st, waitMs),
   };
 };
+
+/** CORE2-4: a fresh snapshot after `waitMs` for a postcondition poll (undefined when none came: halt, timeout). */
+function look(st: RunState, waitMs: number): Promise<Snapshot | undefined> {
+  return new Promise((res) => {
+    const w = enqueue(st, true, (r, s) => res(r.ok && s ? s : undefined));
+    const sig = st.snap?.page_sig;
+    const { frame, extra } = waitDo(st.current, waitMs, sig, sig ? st.staticSets.get(sig) : undefined);
+    if (!sendToRun(st.runId, frame, extra)) settle(st, w, { ok: false, failure: "halt" });
+  });
+}
+
+/** CORE2-4 (PC-1): the checklist after a replay step passed its check (by the step's words; a user's step by "you"). */
+function tick(st: RunState, step: RecipeStep, by: "code" | "user") {
+  if (!st.plan?.length) return;
+  st.planDone = planDoneAfter(st.plan, st.planDone ?? 0, step.intent, { aiStep: by === "code" });
+}
 
 /** Resolves and runs one action step. Returns true when the loop must stop (gate, pause, lost act). */
 async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<boolean> {
@@ -651,10 +723,12 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   const base = { pageSig: snap.page_sig, method, ms, aiTurns: st.stepTurns };
 
   if (r.ok) {
+    tick(st, step, "code");
     await tx(st, async (t) => {
       await rec(t, st, step.id, { ...base, ok: true, failureClass: null });
       await confirmStep(t, st.runId, step.id);
-      if (st.inFlight === step.id) { st.inFlight = undefined; await saveState(t, st); }
+      if (st.inFlight === step.id) st.inFlight = undefined;
+      await saveState(t, st);
     });
     // M5 D4: the AI repair found the target under a new label: saved in the draft new version at the end of the run.
     // CORE2-3 (RC-8): a format 4 self-heal: the healed target (its label as a template) is the next skill version.
@@ -787,6 +861,25 @@ async function askMissing(st: RunState, step: RecipeStep, known: boolean): Promi
   notify(st.runId, status);
   brainEventLater(st.userId, st.runId, "value", step.id); // M10 I8
   return true;
+}
+
+/**
+ * CORE2-4: what this process holds of a live replay run (checkWaitPostcondition reads it; never a value): the page
+ * last seen, the recipe step a gate is on, the format 4 params and pages (undefined params = format 3).
+ */
+export function replayHeld(runId: string): {
+  userId: string; page(): { snap?: Snapshot; host?: string }; step(id: string | null): RecipeStep | undefined;
+  params?: V4["params"]; pages?: V4["pages"]; look(ms: number): Promise<{ snap?: Snapshot; host?: string } | undefined>;
+} | undefined {
+  const st: RunState | undefined = states.get(runId);
+  if (!st) return undefined;
+  return {
+    userId: st.userId,
+    page: () => { const n: RunState = states.get(runId) ?? st; return { ...(n.snap ? { snap: n.snap } : {}), ...(n.host ? { host: n.host } : {}) }; },
+    step: (id) => (id ? st.recipe.steps.find((s: RecipeStep) => s.id === id) : undefined),
+    look: async (ms) => { const n: RunState = states.get(runId) ?? st; const s = await look(n, ms); return s ? { snap: s, ...(n.host ? { host: n.host } : {}) } : undefined; },
+    ...(st.v4 ? { params: st.v4.params, pages: st.v4.pages } : {}),
+  };
 }
 
 /**
@@ -1006,6 +1099,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
     v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig,
+    ...(ls.plan ? { plan: ls.plan, planDone: ls.planDone ?? 0 } : {}),
   };
 }
 

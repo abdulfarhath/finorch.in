@@ -33,7 +33,7 @@ const usersItem = (t: string | undefined) => /^you\b/i.test(t ?? "");
  * `intent` was saved. Best word match among the open items (ties: the earlier one); else the next item if it is the
  * user's. Never goes down, never past the list.
  */
-export function planDoneAfter(plan: readonly string[], planDone: number, intent: string): number {
+export function planDoneAfter(plan: readonly string[], planDone: number, intent: string, o: { aiStep?: boolean } = {}): number {
   const done = Math.max(0, Math.min(planDone, plan.length));
   const step = words(intent);
   let best = -1;
@@ -43,5 +43,7 @@ export function planDoneAfter(plan: readonly string[], planDone: number, intent:
     if (s > bestScore) { best = i; bestScore = s; }
   }
   if (best >= 0) return best + 1;
+  // CORE2-4: an AI step whose postcondition passed ticks only the item its words match, never the user's next item.
+  if (o.aiStep) return done;
   return done < plan.length && usersItem(plan[done]) ? done + 1 : done;
 }

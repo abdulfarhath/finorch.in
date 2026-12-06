@@ -135,3 +135,34 @@ test("RC-9: two replays in a row that needed repair make the next order learn ag
   assert.match(guide, /1\. search the contact/);
   assert.match(guide, /Start from https:\/\/whatsapp\.test\//);
 });
+
+// ── CORE2-4 (SPEC-5 §5.3): the postcondition a learning run checked goes into the format 4 step ─────────────────
+
+test("CORE2-4 PC-4: the learnt post (ready box, searched row, sent message) is kept in format 4, templates only", () => {
+  const withPost = learned.map((s): RecipeStep => {
+    if (s.id === "s01") return { ...s, post: { kind: "search", query: "{contact}", item: "{contact}" } };
+    if (s.id === "s02") return { ...s, post: { kind: "open_item", header: "{contact}", ready: { role: "textbox", name: "Type a message" } } };
+    if (s.id === "s04") return { ...s, post: { kind: "send", contains: "{message}", composer: { role: "textbox", name: "Type a message" } } };
+    return s;
+  });
+  const v4 = toFormat4({ steps: normaliseSteps(withPost, tagOf), startUrl: "https://whatsapp.test/", host: "whatsapp.test", pageOf, tagOf })!;
+  const r: Recipe = { ...v4, name: "message a contact", domains: ["whatsapp.test"], questions: [] };
+  assert.equal(zRecipe.safeParse(r).success, true, JSON.stringify(zRecipe.safeParse(r).error?.issues));
+  assert.deepEqual(r.steps[0]!.post, { kind: "search", query: "{contact}", item: "{contact}" });
+  assert.deepEqual(r.steps[1]!.post, { kind: "open_item", header: "{contact}", ready: { role: "textbox", name: "Type a message" }, page: "p2" });
+  assert.deepEqual(r.steps[3]!.post, { kind: "send", contains: "{message}", composer: { role: "textbox", name: "Type a message" } });
+  assert.ok(!JSON.stringify(r).includes("chinnu") && !JSON.stringify(r).includes("\"hi\""), "RC-10: no value");
+});
+
+test("CORE2-4 PC-3: the replay check fails a step whose page does not show its postcondition (open_item: another chat)", () => {
+  const r = wa();
+  const v4 = v4Of(r)!;
+  const hashes = (p: string) => (p === "contact" ? new Set([textHash("chinnu")]) : undefined);
+  const check = v4Check(v4, () => "whatsapp.test", hashes);
+  const open = { ...r.steps[1]!, post: { kind: "open_item", header: "{contact}" } };
+  const chat = (h: string) => snap([{ role: "textbox", label: "Search" }, { role: "heading", label: h }, { role: "textbox", label: "Type a message" }, { role: "button", label: "Send" }]);
+  assert.equal(check(open, chat("chinnu"), undefined).ok, true);
+  const bad = check(open, chat("New chat 1"), undefined);
+  assert.equal(bad.ok, false);
+  assert.ok(!bad.ok && bad.failure === "expect_failed" && /postcondition/.test(bad.detail ?? ""), "a miss for the self-heal (RC-8)");
+});

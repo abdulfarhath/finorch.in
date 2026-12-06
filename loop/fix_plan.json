@@ -771,8 +771,8 @@
             "whatsapp:wrong-row-is-not-ticked"
           ],
           "owner_chat": "fix-run-send-and-agents",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/core2-4 (on core2-3 + core2-1): registry packages/resolver/src/postcond.ts (D-core2-40/41); ticks only on a passed postcondition (D-core2-42); learning, replay v4, self-heal, gate steps, prepare covered (D-core2-43/44); checkWaitPostcondition(runId) for the controller's check_wait (D-core2-45, call line = chat 2, shortcut 289); demo has none (287). Acceptance rows green + 3 new postcond rows; words:one-reply-per-message unflagged (D-core2-46)."
         },
         {
           "id": "CORE2-5",

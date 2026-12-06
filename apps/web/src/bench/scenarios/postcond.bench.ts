@@ -4,7 +4,8 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { lastRun, pressSendAndConfirm } from "../harness/flows";
+import { checkWaitPostcondition } from "@/lib/engine/wait-post";
+import { lastRun, pressSendAndConfirm, runSkill, savedSubagent, waOrder } from "../harness/flows";
 import { whatsappScript } from "../harness/explorer-policy";
 import { i3, stepHolds } from "../harness/invariants";
 import { scenario } from "../harness/scenario";
@@ -12,7 +13,7 @@ import { scenario } from "../harness/scenario";
 const WA = "message chinnu saying hi on whatsapp";
 const VALUES = { contact: "chinnu", message: "hi" };
 
-scenario("postcond:opened-chat-tick-only-when-open", { knownRed: "CORE2-4", invariants: false, world: { wa: { deadRows: true } } }, async (w) => {
+scenario("postcond:opened-chat-tick-only-when-open", { invariants: false, world: { wa: { deadRows: true } } }, async (w) => {
   // The row click only highlights the row (the page reacts) and the chat does not open.
   await w.human.say(WA);
   assert.ok(!w.opened().includes("chinnu"), "the fixture never opened the chat");
@@ -31,7 +32,7 @@ scenario("postcond:typed-tick-only-when-box-holds-text", { invariants: false, wo
   assert.deepEqual(i3(w, await w.allRuns()), []);
 });
 
-scenario("postcond:checklist-ticks-from-postcondition-not-model-claim", { knownRed: "CORE2-4", world: { explorer: { wa: whatsappScript({ planAhead: true, claimDoneAfterType: true }) } } }, async (w) => {
+scenario("postcond:checklist-ticks-from-postcondition-not-model-claim", { world: { explorer: { wa: whatsappScript({ planAhead: true, claimDoneAfterType: true }) } } }, async (w) => {
   // The model names a LATER plan item for each act (a claim) and claims DONE right after typing ("message sent", SPEC-5
   // §7.2: "the model claims DONE early"); the checklist must tick only what the page shows (nothing was sent).
   await w.human.say(WA);
@@ -49,7 +50,7 @@ scenario("postcond:checklist-ticks-from-postcondition-not-model-claim", { knownR
   assert.deepEqual(shown.filter((i) => !holds(i)), [], `ticked items the page does not show (planDone ${ls.planDone})`);
 });
 
-scenario("postcond:sent-tick-only-when-bubble-shows", { knownRed: "CORE2-4", invariants: { skip: ["I6"] }, world: { wa: { deadSend: true } } }, async (w) => {
+scenario("postcond:sent-tick-only-when-bubble-shows", { invariants: { skip: ["I6"] }, world: { wa: { deadSend: true } } }, async (w) => {
   // The Send click does nothing on the page; "I pressed Send" must not tick "sent".
   await w.human.say(WA);
   await pressSendAndConfirm(w);
@@ -58,4 +59,40 @@ scenario("postcond:sent-tick-only-when-bubble-shows", { knownRed: "CORE2-4", inv
   const steps = (run.loopState as { training?: { steps: { intent: string }[] } }).training?.steps ?? [];
   assert.ok(!steps.some((s) => /send/i.test(s.intent)), `no saved "sent" step: ${JSON.stringify(steps.map((s) => s.intent))}`);
   assert.notEqual(run.status, "done", "the run does not end as done with nothing sent");
+});
+
+// ── CORE2-4: the wait check the controller's check_wait calls ([done] / typed done), and the replay modes ─────────
+
+scenario("postcond:check-wait-fails-while-send-not-shown", { invariants: false, world: { wa: { deadSend: true } } }, async (w) => {
+  // The learning run waits at Send (field review); the user presses Send in the site but the page does not send.
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "ready_to_submit", "the run waits at Send");
+  await w.human.pressInPage('button[aria-label="Send"]');
+  const v = await checkWaitPostcondition(run.id);
+  assert.equal(v.state, "fail", `a done here does not close the wait: ${JSON.stringify(v)}`);
+  assert.ok(v.state === "fail" && !/chinnu|\bhi\b/.test(v.reason), "R2: the reason names no value");
+});
+
+scenario("postcond:check-wait-passes-when-message-sent", { invariants: false }, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "ready_to_submit", "the run waits at Send");
+  assert.equal((await checkWaitPostcondition(run.id)).state, "fail", "before Send: the box still holds the message");
+  await w.human.pressInPage('button[aria-label="Send"]');
+  assert.deepEqual(await checkWaitPostcondition(run.id), { state: "pass" }, "after Send: the message shows and the box is empty");
+});
+
+scenario("postcond:replay-send-not-done-when-bubble-missing", { invariants: false }, async (w) => {
+  // Replay v4: the user's [Yes] lets the extension click Send, but the page does not send: the run is not done.
+  await waOrder(w, WA, { save: "message a contact" });
+  const sub = await savedSubagent(w);
+  (w.wa.opts as { deadSend: boolean }).deadSend = true;
+  const sentBefore = w.sent().length;
+  const run = await runSkill(w, sub.id, WA, { approve: true });
+  const end = (await w.allRuns()).find((r) => r.id === run!.id)!;
+  assert.equal(w.sent().length, sentBefore, "nothing was sent");
+  assert.notEqual(end.status, "done", "the replay does not end as done with nothing sent");
+  const ls = end.loopState as { plan?: string[]; planDone?: number };
+  if (ls.plan?.length) assert.ok((ls.planDone ?? 0) < ls.plan.length, `the checklist does not tick Send (planDone ${ls.planDone})`);
 });

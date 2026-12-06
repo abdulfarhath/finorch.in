@@ -31,7 +31,7 @@ scenario("whatsapp:list-order-changes-opens-right-row", {}, async (w) => {
   assert.equal((await lastRun(w))?.status, "done");
 });
 
-scenario("whatsapp:wrong-row-is-not-ticked", { knownRed: "CORE2-4", invariants: { skip: ["I2"] }, world: { explorer: { wa: whatsappScript({ clickFirstRow: true }) } } }, async (w) => {
+scenario("whatsapp:wrong-row-is-not-ticked", { invariants: { skip: ["I2"] }, world: { explorer: { wa: whatsappScript({ clickFirstRow: true }) } } }, async (w) => {
   // A "bad model" clicks the first row ("New chat 1"): that is no "opened chinnu's chat".
   await w.human.say(WA);
   const bad = i3(w, await w.allRuns());

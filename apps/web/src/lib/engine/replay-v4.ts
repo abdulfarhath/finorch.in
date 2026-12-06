@@ -15,8 +15,8 @@
 import { AiError } from "@orchesh/ai-proxy";
 import { runValueTags, withUser, type RepairNote, type Tx } from "@orchesh/db";
 import {
-  checkExpect, nameMatches, pageMatches, pagesOf, stepCacheKey, strictMatch, targetHasParam, urlMatches,
-  type Check, type ParamHashes, type ResolveDeps,
+  asPost, checkExpect, checkPost, nameMatches, pageMatches, pagesOf, stepCacheKey, strictMatch, targetHasParam, urlMatches,
+  type Check, type ParamHashes, type Post, type ResolveDeps,
 } from "@orchesh/resolver";
 import { zActOp, type Act, type Recipe, type RecipePage, type RecipeParam, type RecipeStart, type RecipeStep } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
@@ -76,6 +76,8 @@ export interface HealContext {
   host(): string | undefined;
   /** An AiError of the self-heal (caps: the loop pauses instead of handing over). */
   aiError(e: AiError): void;
+  /** CORE2-4: a fresh look at the page after `waitMs` (the postcondition poll). */
+  look?(waitMs: number): Promise<Snapshot | undefined>;
 }
 
 const FIELD_OPS: readonly string[] = [zActOp.enum.TYPE, zActOp.enum.SELECT, zActOp.enum.UPLOAD];
@@ -83,10 +85,12 @@ const FIELD_OPS: readonly string[] = [zActOp.enum.TYPE, zActOp.enum.SELECT, zAct
 /**
  * The step's check after an act (format 4): a field as before (filled, no field error); a click whose step names the
  * page after it (`post.page`) passes when the page is that recipe page; any other click as before minus the exact
- * signature (RC-5: `next_page` is not used).
+ * signature (RC-5: `next_page` is not used). CORE2-4 (SPEC-5 §5.3): then the step's postcondition (`post`, the
+ * registry in @orchesh/resolver, `{param}` by the run's value hashes): a failure is `expect_failed`, so the resolver
+ * looks again (~5 s), then self-heals (RC-8), then the step needs repair (PC-3).
  */
-export function v4Check(v4: V4, host: () => string | undefined) {
-  return (step: RecipeStep, after: Snapshot, fp: Parameters<typeof checkExpect>[2]): Check => {
+export function v4Check(v4: V4, host: () => string | undefined, hashes?: ParamHashes) {
+  const base = (step: RecipeStep, after: Snapshot, fp: Parameters<typeof checkExpect>[2]): Check => {
     if (step.op && FIELD_OPS.includes(step.op)) return checkExpect(step, after, fp);
     const next = step.post?.page;
     if (typeof next === "string" && v4.pages[next]) {
@@ -95,6 +99,26 @@ export function v4Check(v4: V4, host: () => string | undefined) {
     const { next_page: _sig, ...expect } = step.expect ?? {};
     return checkExpect({ ...step, expect }, after, fp);
   };
+  return (step: RecipeStep, after: Snapshot, fp: Parameters<typeof checkExpect>[2]): Check => {
+    const c = base(step, after, fp);
+    if (!c.ok || !hashes) return c; // no value hashes given: the page check only (CORE2-3)
+    const h = host();
+    const v = checkPost(asPost(step.post), { snap: after, ...(h ? { host: h } : {}), hashes, pages: v4.pages });
+    return v.pass ? c : { ok: false, failure: "expect_failed", detail: `postcondition: ${v.reason}`.slice(0, 200) };
+  };
+}
+
+/**
+ * CORE2-4 (SPEC-5 §5.3): the postcondition of a gate step the user did (a closed gate is not the proof): send /
+ * submit as stored; any other gate (login, OTP, captcha, payment …) = that gate is gone from the page. Undefined =
+ * no postcondition (a format 3 step, or not a gate step).
+ */
+export function gateStepPost(step: RecipeStep): Post | undefined {
+  const post = asPost(step.post);
+  if (!post || !step.gate) return undefined;
+  if (post.kind === "send" || post.kind === "submit") return post;
+  if (post.kind === "gate") return { ...post, gate: post.gate ?? step.gate };
+  return undefined;
 }
 
 /** The self-heal goal (RC-8): the skill and the step's intent template; never a value. */
@@ -122,7 +146,8 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
     ...base,
     strict: (st, s) => strictMatch(st, s, hashes),
     cacheKey: targetHasParam(step) ? undefined : { page: step.page, key: stepCacheKey(step) },
-    check: v4Check(v4, c.host),
+    check: v4Check(v4, c.host, hashes),
+    ...(c.look ? { look: c.look } : {}),
     aiResolve: async (input) => {
       if (!c.sessionId || !input.snapshot) return { op: zActOp.enum.BLOCKED, reason: "no page to look at" };
       const sessionId = c.sessionId;

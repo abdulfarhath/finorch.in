@@ -83,8 +83,8 @@ export interface RunLoopState {
   valuesUsed?: string[];
   /**
    * Owner 6 Dec 2026: the plan the chat showed ("Open WhatsApp", "Search chinnu", …, "You press Send"), max 8 items,
-   * drawn as a live checklist on the run card. `planDone`: the highest item whose action worked; `planAt`: the item of
-   * the act in flight. Words only, never a value.
+   * drawn as a live checklist on the run card. `planDone`: the highest item a step with a PASSED postcondition matched
+   * (CORE2-4 PC-1: never the model's claim); `planAt`: the item of the act in flight. Words only, never a value.
    */
   plan?: string[];
   planDone?: number;
@@ -125,9 +125,21 @@ export interface TrainingLoopState {
   inFlight?: {
     id: string; op: string; reason: string; targetId?: number; value?: string; option?: string; file?: string; url?: string;
     beforeSig?: string; epoch?: number;
-    /** The plan item (1-based) the explorer said this act belongs to. */
+    /** The plan item (1-based) the explorer said this act belongs to (shown as worked on; never a tick, PC-1). */
     planStep?: number;
+    /**
+     * CORE2-4 (SPEC-5 §5.3): the act's postcondition (resolver `Post`: kind + templates such as "{contact}", never a
+     * value). The step is saved and its checklist item ticked only when it holds on the page after the act.
+     */
+    post?: { kind: string; [k: string]: unknown };
+    /** CORE2-4: this act is the code's one self-heal of a failed postcondition (no second heal for it). */
+    heal?: true;
   };
+  /**
+   * CORE2-4 (PC-3): a postcondition failed after the explorer's act; code heals it once before the explorer goes on:
+   * `name` = the value name the item is for (session.contact), `intent` = the step's words, `kind` = open_item / play.
+   */
+  heal?: { name: string; intent: string; kind: string };
   /**
    * M12 J10: what the run looked at when it sent the last act (apps/web lib/engine/seen.ts): the page's first heading
    * and the label + role of the control. Value-blind: labels only, a label equal to a session value is dropped.

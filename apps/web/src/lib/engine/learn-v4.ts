@@ -11,7 +11,7 @@
  * | RC-6  | `toFormat4`: `target.name` (strict name) and Recorder-style `selectors` for a click on a param. |
  * | RC-10 | nothing here holds a value: hashes in, templates and names out. |
  */
-import { landmarksOf, pagePattern, templateOf, type TagOf } from "@orchesh/resolver";
+import { landmarksOf, pagePattern, templateOf, type Post, type TagOf } from "@orchesh/resolver";
 import { paramsIn, validatorOfName, type Landmark, type Recipe, type RecipePage, type RecipeParam, type RecipeStep, type StepKind } from "@orchesh/shared";
 import { textHash, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import type { Tx } from "@orchesh/db";
@@ -69,7 +69,7 @@ export function startOf(startUrl: string | undefined, host: string | undefined):
   return { url, url_pattern: `${u.protocol}//${u.host.toLowerCase()}/*`, reset: "reload" };
 }
 
-const isSearchBox = (role: string, name: string | undefined) => (role === "textbox" || role === "combobox") && /\b(search|find)\b/i.test(name ?? "");
+export const isSearchBox = (role: string, name: string | undefined) => (role === "textbox" || role === "combobox") && /\b(search|find)\b/i.test(name ?? "");
 
 /** The step kind (SPEC-5 §5.3 table) from what the step does. */
 export function kindOf(s: RecipeStep): StepKind {
@@ -135,11 +135,14 @@ export function toFormat4(i: {
     }
     const nextId = next !== undefined ? idForSig(next) : undefined;
     const name = s.target?.name;
-    const post: NonNullable<RecipeStep["post"]> = { kind };
+    // CORE2-4 (PC-4): the postcondition the learning run checked (ready / box / item / composer, templates only) is
+    // kept; the kind and the page id are this recipe's. Its WebArena-style checks are `checksOf(post)` (D-core2-41).
+    const { checks: _c, page: _p, kind: _k, ...learnt } = (s0.post ?? {}) as Post;
+    const post: Post = { ...learnt, kind };
     if (kind === "search" && s.value) post.query = `{${s.value.replace(/^session\./, "")}}`;
     if (kind === "open_item" && name) post.header = name;
     if (nextId) post.page = nextId;
-    s.post = post;
+    s.post = post as NonNullable<RecipeStep["post"]>;
     if (!s.gate && s.op === "CLICK" && name && paramsIn(name).length) s.selectors = [[`aria/${name}`], [`text/${name}`]];
     return s;
   });
@@ -183,11 +186,16 @@ export function searchFirst(
 // shortcut: the value name of a searched row that is no value yet comes from the brain's plan words ("Search the contact" -> session.contact) — upgrade: one order-values call that names the value for the row text
 /** A value name for a row label the run has no value for yet: the noun of the plan's "Search the <noun>" item. */
 export function searchNameFrom(plan: readonly string[] | undefined): string {
+  return searchItemName(plan) ?? "session.search_text";
+}
+
+/** The value name of the plan's "Search the <noun>" item, or undefined when the plan has none (CORE2-4: no guess). */
+export function searchItemName(plan: readonly string[] | undefined): string | undefined {
   for (const item of plan ?? []) {
     const m = /^search(?: for)? (?:the |a |an )?([a-z][a-z ]{1,30})$/i.exec(item.trim());
     if (m) return `session.${m[1]!.trim().toLowerCase().replace(/\s+/g, "_")}`;
   }
-  return "session.search_text";
+  return undefined;
 }
 
 /** True when `label` is the text of value `name` of this run (by hash). */
