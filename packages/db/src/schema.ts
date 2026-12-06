@@ -483,7 +483,10 @@ export const evidence = pgTable("evidence", {
   s3Key: text("s3_key").notNull(),
   sha256: text("sha256").notNull(),
   masked: boolean("masked").notNull().default(true),
-});
+}, (t) => [
+  // M13.1: one thumbnail per saved step (migration 0014); the run-level screenshot and receipt are counted in apps/web
+  uniqueIndex("evidence_one_screenshot_per_step").on(t.runId, t.stepId).where(sql`${t.kind} = 'screenshot' and ${t.stepId} is not null`),
+]);
 
 /** loop 8.5: thumbs on the `result` card. Codes only, no free text; never sent to the AI. One vote per user and run. */
 export const runFeedback = pgTable("run_feedback", {

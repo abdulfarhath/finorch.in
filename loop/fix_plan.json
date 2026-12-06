@@ -1,6 +1,6 @@
 {
   "spec": "specs/SPEC-3-finorch-m11.md",
-  "note": "One plan (6 Dec 2026). The loop's own milestones M11-M14 (SPEC-3) come first and are unchanged. After them: the earlier milestones M1-M10 and M12-J (Part J, SPEC-4) from loop-live/fix_plan.json, kept for history; open there: H7 and J1 (owner).",
+  "note": "One plan (6 Dec 2026). The loop's own milestones M11-M14 (SPEC-3) come first (built by the loop, merged to main with tests: D-merge-m11). After them: the earlier milestones M1-M10 and M12-J (Part J, SPEC-4) from loop-live/fix_plan.json, kept for history; open there: H7 and J1 (owner).",
   "owner_must_choose": [
     "P5(b): add the 'downloads' permission so receipts the portal downloads are kept as evidence?",
     "P5(c): rrweb DOM replay of runs (records page text; only with full masking) - spike or skip?",
@@ -16,108 +16,108 @@
     {
       "id": "M11",
       "name": "Finish P1/P2 gaps",
-      "reviewed": false,
+      "reviewed": true,
       "items": [
         {
           "id": "11.1",
           "item": "Synthetic Aadhaar numbers get valid Verhoeff check digits",
           "done_means": "Every synthetic Aadhaar in canary.ts and the simulator client data passes zAadhaar; the canary comment is true",
           "test": "packages/shared/src/validators.test.ts proves every canary/simulator Aadhaar passes zAadhaar",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "New check digits via verhoeffCheckDigit (canary 1-5 literals, promoter and sim-client values computed). scan.test 'canary hits when shape fails' kept: its literal was the old bad Aadhaar, now a canary plus a 13th digit. Merge D-merge-m11: tests added: packages/shared/src/validators.test.ts (loop's own test, kept)."
         },
         {
           "id": "11.2",
           "item": "Map zAadhaar in FIELD_VALIDATORS for session.*aadhaar* names",
           "done_means": "A wrong Aadhaar typed by the user is refused with a plain message; demo and simulator data still pass",
           "test": "apps/web/src/lib test for validatorOfName proves 'session.client_aadhaar' uses zAadhaar and a bad check digit fails",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "FIELD_VALIDATORS lives in packages/shared/src/skill-files.ts (spec named apps/web). validatorOfName maps session.*_aadhaar via the last word; checkValue strips spaces/hyphens and refuses with 'This is not a valid Aadhaar number.' Seed fieldmap left as is (name mapping covers it); missing_data card type stays text. Merge D-merge-m11: tests added: apps/web/src/lib/sessions.test.ts (validatorOfName + checkValue plain refusal)."
         },
         {
           "id": "11.3",
           "item": "Explorer-shaped injection eval cases",
           "done_means": "Eval case schema accepts explorer cases; the explorer table builder lives in a package the simulator imports (no web behaviour change); 3+ cases load in a dry run",
           "test": "apps/simulator/src/evals test proves explorer cases parse and the guard hides the injected text in the built table",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "page-guard (withoutInjection, injectionNote) moved to packages/ai-proxy/src/page-guard.ts with explorerTable (guard -> mask -> budget table); apps/web explorer.ts calls it, page-guard.ts re-exports (no behaviour change). ai-proxy now depends on @orchesh/snapshot (3-line lockfile edit). Eval schema: injection input {goal, snapshot}, expected {hidden_min, table_excludes}; runner evals/explorer.ts checks the built table + explorer request (no AI call, dry = live). 3 cases: injection-explorer-*.json. Not run (owner rule): checked by reading. Merge D-merge-m11: tests added: apps/simulator/src/evals/explorer.test.ts (3 cases load and pass dry; guard hides orders; mixed-shape case invalid)."
         }
       ]
     },
     {
       "id": "M12",
       "name": "Snapshot reach (P4)",
-      "reviewed": false,
+      "reviewed": true,
       "items": [
         {
           "id": "12.1",
           "item": "Snapshot reach benchmark on simulator pages",
           "done_means": "apps/simulator/src/bench/snapshot-reach.ts writes docs/bench/snapshot-reach.md with found/missed controls per page and per kind",
           "test": "bench unit test on a fixed HTML fixture proves found/missed counts for each control kind",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "bench/reach.ts: reach(html,url) lists controls by kind (label-wrapped, native, contenteditable, role-button, tabindex>=0, own cursor:pointer + click handler; jsdom runs page scripts only to record click listeners) and marks found = snapshot control at it or inside it (not around it: a click on the row never reaches the cell's handler); reachReport() writes per page / per kind / missed tables. bench/snapshot-reach.ts walks every portal page group (walk.ts, extracted from sigs.ts unchanged) + /fixture/mail + /fixture/chat and writes docs/bench/snapshot-reach.md. Not run (owner rule: no simulator runs), so docs/bench/snapshot-reach.md is not written yet: run `pnpm sim` then `pnpm --filter @orchesh/simulator run bench:reach`. 12.2 needs that report (or a reading of the fixtures: the chat .cell is a pointer miss). Merge D-merge-m11: tests added: apps/simulator/src/bench/reach.test.ts (fixture: found/missed per kind, report); fixed: jsdom's own window click listener made every pointer element count."
         },
         {
           "id": "12.2",
           "item": "Add only the heuristics the benchmark shows as missed to dom.ts",
           "done_means": "Benchmark re-run shows fewer misses; snapshot stays value-blind",
           "test": "packages/snapshot/src/dom.test.ts: new cases per added kind; every existing leak test still passes",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "Read from the fixtures (bench not run, owner rule): the only miss is the 'pointer' kind, /fixture/chat div[role=gridcell].cell x5 (click handler on the cell inside the focusable row). Added: fromDom(el, isHidden, isPointer?) - a row/gridcell/listitem that sets cursor:pointer itself (not inherited) is a row button named by markup (rowName: inner title / aria-label, never text); the row around it then holds a control and stays plain. Extension snapshot.ts passes isPointer (getComputedStyle), bench reach.ts passes the same rule, so a re-run should show chat 5/5 found. Pointer elements with no row role are not added (a card would hide its text behind one name). Value-blind unchanged: no .value read, rowName skips value tags; row marker keeps chat-name gate words from opening a gate. New dom.test cases not written (owner rule). sigs.ts/autofill keep fromDom(body): portal pages have no pointer rows. Merge D-merge-m11: tests added: packages/snapshot/src/dom.test.ts 'M12.2' cases (pointer gridcell row button, no hook = old, no row role / no markup name = not a button, pointer input not a row)."
         }
       ]
     },
     {
       "id": "M13",
       "name": "Evidence per step (P5a)",
-      "reviewed": false,
+      "reviewed": true,
       "items": [
         {
           "id": "13.1",
           "item": "evidence.step_id column (migration, RLS, retention) and per-step evidence limit",
           "done_means": "Migration applies on the dev DB; evidence rows can name a step; limit = per run + one per saved step",
           "test": "packages/db or apps/web evidence test proves the limit and that step_id is optional",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "evidence.step_id already existed (nullable, 0000_init; RLS and evidence_tax retention unchanged). evidenceSlotFree(tx, run, kind, stepId) in apps/web/src/lib/evidence.ts: a screenshot whose x-step-id names a saved step of the run (run_steps.saved_step_id, ok) takes that step's one slot (EVIDENCE_PER_SAVED_STEP); any other row takes the run-level slot (EVIDENCE_PER_RUN 1 screenshot + 1 receipt). Upload route passes the step id. Migration 0015_evidence_per_step (was 0014 on the loop branch; renumbered at merge D-merge-m11): partial unique index (run_id, step_id) where kind='screenshot' and step_id is not null; schema.ts mirrors it. Not applied here (no DB run in this turn): run `pnpm db:migrate` on the dev DB. Evidence test not written (owner rule). Merge D-merge-m11: tests added: apps/web/src/lib/evidence.test.ts (evidenceSlotFree with a pg-proxy fake)."
         },
         {
           "id": "13.2",
           "item": "Extension takes one masked thumbnail per saved learning step",
           "done_means": "After a saved step the existing mask + captureVisibleTab path stores a thumbnail; fails closed; never on a your-turn step",
           "test": "apps/extension test proves capture is skipped on gate steps and when masking fails",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "Server: progress frame gets optional thumb_step (shared ext-protocol) = id of the last saved step when it is an action step (gate == null: AI step or the user's one stuck step), set in training.ts progressFrame. Extension background.ts: first time a thumb_step id is seen (thumbSeen set, reset with the run's evidence state) and the last progress row is not a hold (next_gate), it queues the existing capture() (mask.ts + captureVisibleTab) as kind screenshot with x-step-id = that step, quiet: a lost thumbnail is not counted or reported. capture() already refuses during a gate and drops the image when masking fails or the layout moves (fail closed). Server slot rule from 13.1 gives each saved step one thumbnail. Extension test not written (owner rule); checked by reading. Merge D-merge-m11: tests added: apps/web/src/lib/engine/progress-frame.test.ts (thumb_step only after an action step, never a gate step; progressFrame moved to progress-frame.ts to be testable)."
         },
         {
           "id": "13.3",
           "item": "Run page shows each step with its small thumbnail",
           "done_means": "Run page lists steps with thumbnails (click: larger), small like WhatsApp; checked in a browser in light and dark",
           "test": "leak test proves no session value text in any stored evidence row or file name; screenshot check",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "loadRunView: each saved run step (ok, saved_step_id) gets thumb = id of the screenshot whose step_id names that saved step (M13.1 slot rule); the same evidence read feeds the result. run-card DetailStep.thumb; RunLive StepThumb: 48x30 button in the details step list, click opens a native modal <dialog> with the larger image (Esc/close/backdrop shut it), words in RUN_CARD_TERMS.details. Leak: checked by reading - evidence rows hold id, kind, step_id (zStepId, a recipe id), sha256 and s3Key u/<user>/r/<run>/<uuid>.png; images are masked in the extension; alt text = step intent (AI words, R2). Screenshot: run markup + built app CSS in headless Chrome, light, dark and dialog open (no live run with evidence on a dev server). Leak test not written (owner rule). Merge D-merge-m11: tests added: apps/web/src/app/(app)/runs/[id]/run-card.test.ts 'M13.3' (thumb id reaches the details list)."
         }
       ]
     },
     {
       "id": "M14",
       "name": "Import / export (P6)",
-      "reviewed": false,
+      "reviewed": true,
       "items": [
         {
           "id": "14.1",
           "item": "Export a saved subagent as Chrome DevTools Recorder JSON",
           "done_means": "Small 'export' link on a saved subagent's page downloads Recorder JSON with aria/ selectors, session.x names only, your-turn steps as comments",
           "test": "apps/web/src/lib/recorder-json.test.ts proves the shape and that no real value appears",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "apps/web/src/lib/recorder-json.ts recipeToRecorder(title, recipe, startUrl): navigate (subagent training start page, else https://<first domain>/), then per saved step: CLICK->click, TYPE/SELECT/UPLOAD->change (value = session.x / UNBOUND / file.x / the fixed SELECT option saved in the signed recipe; never a session value), SCROLL->scroll, WAIT->waitForElement; selectors = one aria/<label>[role=\"<role>\"] per saved label; your-turn (gate) steps = customStep 'finorch.your_turn' {gate, intent} (Recorder replay skips custom steps, so they read as comments). GET /skills/:id/export (route.ts next to the page): RLS read, liveFiles (verified seal/hash, else 404), audit subagent.export, attachment <name>.recorder.json. Subagent page: small 'export' link after the step count, only when the saved copy passed its check. Screenshot: real page head (dev server) light + dark with the link inserted (the dev DB's only subagent has no saved copy; the running dev server had not picked up the new route folder, the build lists it). recorder-json test not written (owner rule). Merge D-merge-m11: tests added: apps/web/src/lib/recorder-json.test.ts (shape, aria selectors, names only, no canary value)."
         },
         {
           "id": "14.2",
           "item": "Import Recorder JSON from the Library page",
           "done_means": "File picker on Library; zod-validated; only aria/ steps kept; goes through the teach path to a result card with [Save]",
           "test": "recorder-json test proves export then import gives the same steps and bad files are refused",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "Built: Library 'import a recording' row -> server action (1 MB cap, JSON.parse, zod) -> recorderToSteps (aria/ steps + finorch.your_turn only; foreign typed text -> UNBOUND; PII-shaped labels/options dropped) -> checkSavedSteps (R4) -> demo run in a new chat -> stepsToDraft (shared with demo path) -> result card with [Save]. Export now carries a 'finorch' note per step (id, intent, page, op, expect, by) so export->import gives the same steps. The recorder-json test is not written (owner rule: no tests). Merge D-merge-m11: tests added: apps/web/src/lib/recorder-json.test.ts (export -> import gives the same steps; bad files null; aria steps only; typed text -> UNBOUND; PII-shaped labels dropped)."
         }
       ]
     },

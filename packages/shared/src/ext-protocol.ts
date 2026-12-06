@@ -141,6 +141,8 @@ export const zServerFrame = z.discriminatedUnion("t", [
     total: z.int().min(0).max(1000).optional(),
     tokens: z.int().min(0).optional(),
     steps: z.array(zProgressStep).max(12),
+    /** M13.2: id of the step just saved (an action step, never a gate step): the extension takes its one masked thumbnail. */
+    thumb_step: zStepId.optional(),
   }),
 ]);
 export type ServerFrame = z.infer<typeof zServerFrame>;

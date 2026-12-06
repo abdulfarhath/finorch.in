@@ -41,12 +41,12 @@ function stepsFromTrace(trace: Trace): RecipeStep[] {
 }
 
 /** Unbound / unknown names become asked session names; returns the asks for the missing_data card. */
-async function bindLeniently(tx: Tx, userId: string, sessionId: string, steps: RecipeStep[]) {
+async function bindLeniently(tx: Tx, userId: string, sessionId: string, steps: RecipeStep[], keepBy = false) {
   const asks = new Map<string, string>();
   const have = new Map((await sessionValueNames(tx, sessionId)).map((v) => [v.name, v.filled]));
   const out = steps.map((s): RecipeStep => {
     if (s.gate) return { ...s, by: "gate" };
-    let step: RecipeStep = { ...s, by: "you" };
+    let step: RecipeStep = { ...s, by: keepBy && s.by ? s.by : "you" };
     if ((s.op === "TYPE" || (s.op === "SELECT" && s.option === undefined)) && (!s.value || s.value === "UNBOUND" || !isSessionValueName(s.value))) {
       const label = s.target?.label[0] ?? "value";
       const name = nameFrom("session", s.value && s.value !== "UNBOUND" ? s.value : label);
@@ -78,26 +78,39 @@ export async function demoToDraft(userId: string, runId: string, trace: Trace): 
       note = "The recipe writer failed, so the steps are named after what you clicked and typed.";
     }
     const raw = recipe?.steps ?? stepsFromTrace(trace);
-    if (!raw.length) {
-      await appendRunCard(tx, userId, run.sessionId, errorCard(runId, "The recording had no steps, so there is no subagent to save.", "UNKNOWN", true));
-      return;
-    }
-    const { steps, asks } = await bindLeniently(tx, userId, run.sessionId, raw);
     const hosts = trace.events.flatMap((e) => (e.type === "NAVIGATE" ? [e.host.replace(/:\d+$/, "")] : []));
-    const domains = [...new Set([...(recipe?.domains ?? []), ...hosts, ...(run.ls.training?.domains ?? [])])];
-    if (!domains.length) {
-      await appendRunCard(tx, userId, run.sessionId, errorCard(runId, "FINORCH does not know which site the recording was on. Record again with a start page.", "UNKNOWN", true));
-      return;
-    }
-    if (asks.length) {
-      await appendRunCard(tx, userId, run.sessionId, {
-        t: "missing_data", v: 1, data: { runId, items: asks.slice(0, 10).map((a) => ({ ...a, label: `${a.label}: what you entered, so I can type it next time`.slice(0, 120) })) },
-      });
-    }
-    const labels = new Map((await sessionValueNames(tx, run.sessionId)).map((v) => [v.name, v.label]));
-    await writeDraft(tx, {
-      userId, runId, sessionId: run.sessionId, goal: run.goal ?? recipe?.name ?? "Demonstration", steps, domains,
-      agentId: run.ls.training?.agentId, name: recipe?.name, labels, note,
+    await stepsToDraft(tx, userId, runId, { steps: raw, domains: [...(recipe?.domains ?? []), ...hosts], name: recipe?.name, note });
+  });
+}
+
+/**
+ * The shared end of the demo and Recorder-import paths (M14.2): lenient binding (unbound names become asked values,
+ * a missing_data card), then the draft skill and the result card with the name field and [Save] (finish.ts).
+ * `keepBy`: a step that says who did it keeps it (an import of an export); else every step is the user's.
+ */
+export async function stepsToDraft(
+  tx: Tx, userId: string, runId: string, d: { steps: RecipeStep[]; domains: string[]; name?: string; note?: string; keepBy?: boolean },
+): Promise<void> {
+  const [run] = await tx.select({ sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
+  if (!run) return;
+  if (!d.steps.length) {
+    await appendRunCard(tx, userId, run.sessionId, errorCard(runId, "The recording had no steps, so there is no subagent to save.", "UNKNOWN", true));
+    return;
+  }
+  const { steps, asks } = await bindLeniently(tx, userId, run.sessionId, d.steps, d.keepBy);
+  const domains = [...new Set([...d.domains, ...(run.ls.training?.domains ?? [])])];
+  if (!domains.length) {
+    await appendRunCard(tx, userId, run.sessionId, errorCard(runId, "FINORCH does not know which site the recording was on. Record again with a start page.", "UNKNOWN", true));
+    return;
+  }
+  if (asks.length) {
+    await appendRunCard(tx, userId, run.sessionId, {
+      t: "missing_data", v: 1, data: { runId, items: asks.slice(0, 10).map((a) => ({ ...a, label: `${a.label}: what you entered, so I can type it next time`.slice(0, 120) })) },
     });
+  }
+  const labels = new Map((await sessionValueNames(tx, run.sessionId)).map((v) => [v.name, v.label]));
+  await writeDraft(tx, {
+    userId, runId, sessionId: run.sessionId, goal: run.goal ?? d.name ?? "Demonstration", steps, domains,
+    agentId: run.ls.training?.agentId, name: d.name, labels, note: d.note,
   });
 }

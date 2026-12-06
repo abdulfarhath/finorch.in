@@ -23,8 +23,8 @@ function view(over: Over = {}): RunView {
     extension: { connected: false, device: "Brave on Linux" },
     site: "web.whatsapp.com",
     steps: [
-      { stepId: "s1", intent: "open whatsapp", method: "ai", turns: 1, tokens: 900, state: "saved", failure: null, gate: null, ms: 1200, waitingSince: null },
-      { stepId: "s2", intent: "type [session.search_query] in search", method: "ai", turns: 1, tokens: 800, state: "working", failure: null, gate: null, ms: null, waitingSince: null },
+      { stepId: "s1", intent: "open whatsapp", method: "ai", turns: 1, tokens: 900, state: "saved", failure: null, gate: null, ms: 1200, waitingSince: null, thumb: null },
+      { stepId: "s2", intent: "type [session.search_query] in search", method: "ai", turns: 1, tokens: 800, state: "working", failure: null, gate: null, ms: null, waitingSince: null, thumb: null },
     ],
     stepsSaved: 1,
     stepsDone: 1,
@@ -196,4 +196,11 @@ test("6 Dec: a run that waits for an answer says so, not 'Working in the tab'", 
   const c = runCard(view({ run: { status: "waiting_human" } }), { state: "connected" } as never);
   assert.equal(c.title, "Waiting for you");
   assert.equal(c.primary?.words, "answer in chat");
+});
+
+test("M13.3: a saved step's thumbnail id reaches the details step list; other steps have none", () => {
+  const thumb = "00000000-0000-4000-8000-0000000000e1";
+  const base = view();
+  const v = view({ steps: [{ ...base.steps[0]!, thumb }, base.steps[1]!] });
+  assert.deepEqual(runCard(v, "ok").details.steps.map((s) => s.thumb), [thumb, null]);
 });

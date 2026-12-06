@@ -56,6 +56,17 @@ function isHidden(n: DomLike): boolean | "self" {
   return false;
 }
 
+/**
+ * This element sets `cursor:pointer` itself (its parent does not: the cursor is inherited). A page script's click
+ * handler is not visible to a content script; a site's own pointer cursor is the next best sign (SPEC-3 M12). fromDom
+ * asks only for list / grid rows and cells.
+ */
+function isPointer(n: DomLike): boolean {
+  if (!(n instanceof Element) || getComputedStyle(n).cursor !== "pointer") return false;
+  const p = n.parentElement;
+  return !p || getComputedStyle(p).cursor !== "pointer";
+}
+
 // Per snapshot: is this element inside a part that a visibility:hidden wrapper shows again by its own style?
 let reshownMemo = new WeakMap<Element, boolean>();
 const isVisHidden = (v: string) => v === "hidden" || v === "collapse";
@@ -94,7 +105,7 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
   const set = new Set(req.staticSet);
   try {
     reshownMemo = new WeakMap();
-    const res = snapshot(fromDom(document.body, isHidden), {
+    const res = snapshot(fromDom(document.body, isHidden, isPointer), {
       url: location.href,
       staticSet: (sig) => (req.page_sig === undefined || req.page_sig === sig ? set : undefined),
     });

@@ -70,6 +70,7 @@ import { planDoneAfter } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
+import { progressFrame, type ProgressStep } from "./progress-frame";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -193,21 +194,10 @@ const notify = (l: Live) => db(l, async (t) => (await t.select({ status: runs.st
 
 // ── Frames to the extension ────────────────────────────────────────────────
 
-type ProgressStep = { intent: string; state: "working" | "saved" | "done" | "failed" | "next_gate" | "you"; method?: "ai" | "human" };
+export { progressFrame };
 
 /** Side panel text for a run that waits for values in the chat (no gate frame: the tab is not the user's turn). */
 export const WAITING_FOR_DATA = "waiting for data in the chat";
-
-/** `progress` (CONTRACT §4.1, X8): saved count and the last steps; `waiting` = a last row for the current hold. */
-export function progressFrame(saved: RecipeStep[], current?: ProgressStep) {
-  const steps: ProgressStep[] = saved.slice(-11).map((s) => ({
-    intent: (s.intent || "step").slice(0, 120),
-    state: s.by === "you" ? "you" : "saved",
-    method: s.by === "ai" ? "ai" : "human",
-  }));
-  if (current) steps.push({ ...current, intent: current.intent.slice(0, 120) || "working" });
-  return { t: "progress" as const, saved: Math.min(1000, saved.length), steps: steps.slice(-12) };
-}
 
 function sendProgress(l: Live, tr: TrainingLoopState) {
   const current: ProgressStep | undefined = tr.inFlight ? { intent: tr.inFlight.reason, state: "working", method: "ai" }

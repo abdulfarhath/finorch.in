@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit -p .",
     "evals": "tsx src/evals.ts",
     "sigs": "tsx src/sigs.ts",
+    "bench:reach": "tsx src/bench/snapshot-reach.ts",
     "e2e": "tsx src/e2e/run.ts",
     "autofill": "tsx src/autofill.ts"
   },

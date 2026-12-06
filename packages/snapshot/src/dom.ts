@@ -124,6 +124,14 @@ function innerName(n: DomLike, depth = 0): string | undefined {
 const ROW_ROLES = new Set(["row", "gridcell", "listitem"]);
 const ROW_DEPTH = 10;
 
+/**
+ * Tags never taken as a pointer row: native controls and labels (their own rules name them), the page roots, and
+ * nodes the snapshot skips. Idea from browser-use `buildDomTree.js` (MIT: `cursor: pointer` marks an interactive
+ * element); no code copied. The adapter cannot see click handlers, so the caller's `isPointer` says "this element
+ * sets cursor:pointer itself" (its parent does not: the cursor is inherited).
+ */
+const PLAIN_NOT = new Set([...VALUE_TAGS, "button", "label", "summary", "option", "body", "html", "svg", "img"]);
+
 /** First inner `title` (page markup, e.g. a chat name), else the first inner `aria-label`, of a row. Never text content. */
 function rowName(n: DomLike): string | undefined {
   const find = (c: DomLike, a: string, depth: number): string | undefined => {
@@ -198,9 +206,16 @@ function isFilled(el: DomLike, tag: string): boolean {
 /**
  * Converts a DOM-like tree for `snapshot()`. `isHidden` lets the content script pass a
  * computed-style check: `true` = not rendered (the whole subtree is skipped), `"self"` = this element is not shown
- * but a child may be (`visibility:hidden` parent of a `visibility:visible` child). Refs point back to the source nodes.
+ * but a child may be (`visibility:hidden` parent of a `visibility:visible` child). `isPointer` (optional, computed
+ * style) = this element sets `cursor:pointer` itself: a list / grid row or cell with a markup name becomes a row
+ * button. Refs point
+ * back to the source nodes.
  */
-export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean | "self"): SnapNode<DomLike> {
+export function fromDom(
+  el: DomLike,
+  isHidden?: (el: DomLike) => boolean | "self",
+  isPointer?: (el: DomLike) => boolean,
+): SnapNode<DomLike> {
   const tag = (el.tagName ?? "").toLowerCase();
   const attrs: Record<string, string | undefined> = {};
   for (const a of ATTRS) {
@@ -216,7 +231,7 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean | "self
   if (!valueBearing) {
     for (const c of kids(el)) {
       if (c.nodeType === TEXT) text += ` ${c.nodeValue ?? ""}`;
-      else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden));
+      else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden, isPointer));
     }
   }
   let label = labelOf(el, tag);
@@ -233,7 +248,13 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean | "self
   }
   // A focusable list / grid row: a button named by its markup (core keeps it only when it holds no other control).
   const focusable = el.getAttribute?.("tabindex") != null || el.getAttribute?.("aria-selected") != null;
-  const row = ROW_ROLES.has(role) && focusable && !!(label ??= rowName(el));
+  // A list / grid row or cell that sets cursor:pointer itself (SPEC-3 M12, reach bench: the WhatsApp chat cell holds
+  // the click handler inside the focusable row): a row button too, named the same way (markup only, never text
+  // content). The row around it then holds a control and stays plain. Only row roles: a pointer card with no role
+  // would hide its text behind one markup name.
+  const pointer = () => !PLAIN_NOT.has(tag) && el.isContentEditable !== true && !(tag === "a" && attrs.href !== undefined)
+    && isPointer?.(el) === true;
+  const row = ROW_ROLES.has(role) && (focusable || pointer()) && !!(label ??= rowName(el));
   const hid = isHidden?.(el);
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
   if (row) node.row = true;

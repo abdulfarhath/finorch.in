@@ -146,6 +146,41 @@ test("a row that holds its own control is not a button: the control inside is ke
   assert.deepEqual(s.els.filter((e) => e.role === "button").map((b) => b.label), ["Pin chat"]);
 });
 
+// ── Pointer rows (SPEC-3 M12.2, D-reach1) ─────────────
+// The WhatsApp chat cell holds the click handler and sets cursor:pointer itself; the row around it may not be focusable.
+// `isPointer` (computed style in the extension) marks it; only row / gridcell / listitem roles count, named by markup.
+const pointerPage = (pointers: Set<DomLike>, ...rows: DomLike[]) =>
+  fromDom(el("body", {}, [el("div", { role: "grid" }, rows)]), undefined, (n) => pointers.has(n));
+
+test("M12.2: a gridcell that sets cursor:pointer itself is one button named by its markup title, not its text", () => {
+  const row = chatRow("chinnu", "see you", { role: "row" });
+  const cell = row.childNodes[0]!.childNodes[1]!; // listitem > row > gridcell 2 (the chat name cell)
+  const { snapshot: s } = snapshot(pointerPage(new Set([cell]), row), { url: "https://web.whatsapp.com/" });
+  const buttons = s.els.filter((e) => e.role === "button");
+  assert.deepEqual(buttons.map((b) => [b.label, b.row]), [["chinnu", true]]);
+  assert.ok(!s.els.some((e) => e.label === "see you"), "the preview text is not a label");
+});
+
+test("M12.2: without the pointer hook the same row stays page text (old behaviour)", () => {
+  const { snapshot: s } = snapshot(pointerPage(new Set(), chatRow("chinnu", "see you", { role: "row" })), { url: "https://web.whatsapp.com/" });
+  assert.equal(s.els.filter((e) => e.role === "button").length, 0);
+});
+
+test("M12.2: a pointer element with no row role, or a pointer cell with no markup name, is not a button", () => {
+  const card = el("div", { class: "card" }, [el("span", { title: "Offer" }, [txt("Big offer")])]);
+  const bare = el("div", { role: "gridcell" }, [txt("Ravi Kumar")]);
+  const { snapshot: s } = snapshot(pointerPage(new Set([card, bare]), card, bare), { url: "https://example.in/" });
+  assert.equal(s.els.filter((e) => e.role === "button").length, 0);
+  assert.ok(!s.els.some((e) => e.label === "Ravi Kumar" && e.role === "button"), "cell text never names a button");
+});
+
+test("M12.2: a pointer input is never taken as a row (value tags keep their own rules)", () => {
+  const box = el("input", { type: "text", role: "gridcell", title: "Name", value: "Ravi Kumar" });
+  const { snapshot: s } = snapshot(pointerPage(new Set([box]), box), { url: "https://example.in/" });
+  assert.ok(!s.els.some((e) => e.row), "no row marker on an input");
+  assert.ok(!JSON.stringify(s).includes("Ravi Kumar"), "the value is not in the snapshot");
+});
+
 // ── Row buttons only guard (R2 review fix, 6 Dec 2026) ─────────────
 // A chat row is named by the chat's title. Chat names are user content: "Amazon Pay" or "Login help" in the chat list
 // opened a PAYMENT / LOGIN gate, every button on the page became the user's turn, and the WhatsApp flow stalled.

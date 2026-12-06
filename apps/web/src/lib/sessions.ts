@@ -331,6 +331,8 @@ export async function addAskedValue(tx: Tx, user: User, s: { sessionId: string; 
 
 const UPPER = new Set(["pan", "gstin", "ifsc", "tan", "cin"]);
 const VALUE_MAX = 500;
+/** Plain words for the refusal message; the rest read as their upper-case code (PAN, GSTIN). */
+const VALIDATOR_WORD: Partial<Record<string, string>> = { pin: "PIN code", date: "date", aadhaar: "Aadhaar number" };
 
 /** Server check of one value by its name's validator. Free text (no validator) is allowed (CARRY_OVER §3). */
 export function checkValue(name: string, raw: string): { value: string } | { error: string } {
@@ -339,8 +341,8 @@ export function checkValue(name: string, raw: string): { value: string } | { err
   if (!value) return { error: "Enter a value." };
   if (value.length > VALUE_MAX) return { error: "The value is too long." };
   if (v && UPPER.has(v)) value = value.toUpperCase().replace(/\s+/g, "");
-  if (v === "pin" || v === "mobile" || v === "din") value = value.replace(/[\s-]/g, "");
-  if (v && !FIELD_VALIDATORS[v].safeParse(value).success) return { error: `This is not a valid ${v === "pin" ? "PIN code" : v === "date" ? "date" : v.toUpperCase()}.` };
+  if (v === "pin" || v === "mobile" || v === "din" || v === "aadhaar") value = value.replace(/[\s-]/g, "");
+  if (v && !FIELD_VALIDATORS[v].safeParse(value).success) return { error: `This is not a valid ${VALIDATOR_WORD[v] ?? v.toUpperCase()}.` };
   return { value };
 }
 

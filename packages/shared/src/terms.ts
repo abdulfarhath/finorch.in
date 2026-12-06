@@ -550,6 +550,8 @@ export const SUBAGENT_TERMS = {
   savedSteps: "saved steps",
   stepsCount: (n: number, yours: number) => `${n} steps, ${yours} yours`,
   stepsCaption: "Saved steps in order",
+  export: "export",
+  exportAria: "export the saved steps as a Chrome Recorder file",
   cols: { no: "no.", step: "step", page: "page", target: "target", valueFrom: "value from", who: "who" },
   label: (l: string) => `label “${l}”`,
   sessionFile: (name: string) => `file: ${name}`,
@@ -895,6 +897,11 @@ export const RUN_CARD_TERMS = {
     time: "time and tokens",
     ext: { ok: "connected", connecting: "connecting…", broken: "not connected" },
     noSteps: "No steps yet.",
+    /** M13.3: a saved step's small masked screenshot; click opens it larger. */
+    thumb: (step: string) => `Screenshot after: ${step}`,
+    thumbOpen: (step: string) => `Show the screenshot after: ${step}`,
+    thumbClose: "close",
+    thumbMasked: "Values on the page are covered.",
   },
   stopConfirm: "Stop this run? Steps already saved stay saved.",
 } as const;
@@ -927,6 +934,18 @@ export const PAGES_TERMS = {
   useLabel: (name: string) => `Use ${name}`,
   makeOwn: "make your own",
   makeOwnNote: "Type any order in a new chat. FINORCH learns the steps and saves them.",
+  /** M14.2: import a Chrome DevTools Recorder file (only steps with an aria name are kept). */
+  importTitle: "import a recording",
+  importNote: "A Chrome Recorder file (.json). FINORCH keeps the named steps; you check and save them.",
+  importPick: "choose file",
+  importLabel: "Choose a Chrome Recorder file to import",
+  importBad: "This file is not a Chrome Recorder recording.",
+  importTooBig: "This file is too big: 1 MB at most.",
+  importNoSteps: "No step in this file has an aria name, so there is nothing to keep.",
+  importNoSite: "This file opens no https page, so FINORCH does not know the site.",
+  importFailed: "The steps in this file could not be saved. Try another file.",
+  importCardNote: (left: number) =>
+    `Imported from a Chrome Recorder file.${left ? ` ${left} step(s) with no aria name were left out.` : ""}`,
   /** Starter agents. The order text is a template: words in [brackets] are for the user to replace. */
   library: [
     { code: "GST", name: "GST registration", note: "New GST number on the GST portal, up to the ARN.", order: "Register [client name] for GST on the GST portal" },

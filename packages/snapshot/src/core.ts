@@ -23,8 +23,9 @@ export interface SnapNode<R = unknown> {
   /** `label` is the name of an inner icon (alt / aria-label / title of a child node), not the control's own name. */
   iconName?: boolean;
   /**
-   * A focusable list / grid row (`role=listitem|row|gridcell`) with a markup name in `label` (adapter): a button when it
-   * holds no other control (a WhatsApp chat row in the chat list or the search results).
+   * A list / grid row (`role=listitem|row|gridcell`) that is focusable or sets `cursor:pointer` itself, with a markup
+   * name in `label` (adapter): a button when it holds no other control (a WhatsApp chat row or its
+   * clickable cell in the chat list or the search results).
    */
   row?: boolean;
   /**
