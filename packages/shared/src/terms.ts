@@ -754,6 +754,16 @@ export const FEEDBACK_TERMS = {
 } as const;
 
 /** D-167: run and save messages that name a skill (moved here from the engine and actions so the word is in one place). */
+/** D-rev25: a saved skill whose last 2 replays needed repair (RC-9) is learned again, never replayed a third time. */
+export const RELEARN_TERMS = {
+  start: (name: string) => `Re-learning ${name}: the old steps stopped working. I learn it again from the start page.`,
+  ask: (name: string) => `${name}: its saved steps stopped working, and the last re-learn was not saved. Learn it again?`,
+  due: (name: string) => `${name}: its saved steps stopped working (2 runs in a row needed repair). Learn it again?`,
+  learnAgain: "learn again",
+  stop: "stop",
+  refused: "This saved task needs to be learned again: its last 2 runs needed repair. Give the order in the chat.",
+} as const;
+
 export const SKILL_MSG_TERMS = {
   notFound: `${TERMS.subagent[0]!.toUpperCase()}${TERMS.subagent.slice(1)} not found.`,
   noSavedToRunAgain: `This run has no saved ${TERMS.subagent} to run again.`,

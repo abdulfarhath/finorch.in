@@ -188,8 +188,11 @@ export const resolverPolicy: Policy = (req) => {
 export const routeSkillPolicy: Policy = (req) => {
   const order = tagOf(req.text, "order").toLowerCase().trim();
   const head = order.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!;
-  const site = /\bwhatsapp\b/.test(head) ? "whatsapp.test" : /\byoutube\b/.test(head) ? "youtube.test"
-    : /\b(portal|lite)\b/.test(head) ? "portal.test" : /\bsignal\b/.test(head) ? "signal.org" : "none";
+  // D-core2-2g: the site is named before the message body, or as the order's last words after it ("... saying hi
+  // on whatsapp"), as a careful model reads it; a site word inside the body ("saying check amazon") is not.
+  const where = `${head} ${/\s(?:on|in|via|using)\s+(\w+)\s*$/.exec(order)?.[1] ?? ""}`;
+  const site = /\bwhatsapp\b/.test(where) ? "whatsapp.test" : /\byoutube\b/.test(where) ? "youtube.test"
+    : /\b(portal|lite)\b/.test(where) ? "portal.test" : /\bsignal\b/.test(where) ? "signal.org" : "none";
   const action = /\b(e-?mail|mail)\b/.test(head) ? "send_email"
     : /\b(money|rupees|rs\.?|pay)\b/.test(head) ? "pay"
     : /^(play|watch|listen)\b/.test(head) ? "play"

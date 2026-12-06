@@ -25,7 +25,8 @@ const YT = "play husn song on youtube";
 // CORE2-3 landed (recipe format 4: {param} labels, start page, strict targets): the new-chat rows, the [run] button
 // and POST /api/runs are green (their flags are removed).
 // land13 (CORE2-1 + CORE2-3 merged onto CORE2-5 phase 2, D-land13): wa-then-yt-same-chat and side-task-values-isolated
-// are green (flags removed); yt-then-wa-same-chat stays red under CORE2-5.
+// are green (flags removed). D-core2-2g: yt-then-wa-same-chat is green: the WhatsApp order's own site (route_skill)
+// makes it a new site (WhatsApp's start page, its own tab), never the YouTube run's tab.
 
 scenario("values:wa-then-yt-same-chat", {}, async (w) => {
   await waOrder(w, WA);
@@ -50,7 +51,7 @@ scenario("values:wa-then-yt-new-chat", {}, async (w) => {
   assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
-scenario("values:yt-then-wa-same-chat", { knownRed: "CORE2-5" }, async (w) => {
+scenario("values:yt-then-wa-same-chat", {}, async (w) => {
   await ytOrder(w, YT);
   await waOrder(w, WA);
   assert.ok(!typedOn(w, HOSTS.wa).some((t) => /husn/i.test(t)), "no husn in WhatsApp");
@@ -110,13 +111,45 @@ scenario("values:side-task-values-isolated", {}, async (w) => {
   const wa = (await lastRun(w))!;
   assert.equal(wa.status, "ready_to_submit");
   await w.human.say(`first ${YT}`);
+  // D-rev25 (7): the side task ran in the SAME chat while the WhatsApp run was PARKED (paused, the chat's parked run).
+  const yt = (await w.allRuns()).find((r) => r.id !== wa.id)!;
+  assert.equal(yt.chatId, wa.chatId, "the side task is in the same chat");
+  const during = (await w.allRuns()).find((r) => r.id === wa.id)!;
+  assert.equal(during.status, "paused", "the WhatsApp run is parked (paused), not stopped");
+  const [parked] = await q<{ id: string | null }>(w, `select parked_run_id as id from chat_task_state where chat_id = '${wa.chatId}'`);
+  assert.equal(parked?.id, wa.id, "and it is the chat's parked run");
+  assert.doesNotMatch(yt.goal ?? "", /^first\b/i, "no \"first\" left in the side task's order");
+  const ytValues = await q<{ name: string }>(w, `select name from run_values where run_id = '${yt.id}'`);
+  assert.ok(ytValues.length > 0 && ytValues.every((v) => !/first/i.test(v.name)), `the side task's values: ${JSON.stringify(ytValues)}`);
   const back = await w.human.button(/^resume$|back|go back/i);
   assert.ok(back, "the side task ended with a [resume] for the parked run");
   await w.human.click(back.label);
   await approveSend(w);
   assert.ok(!typedOn(w, HOSTS.yt).some((t) => /chinnu|^hi$/i.test(t)), `no WhatsApp value in YouTube: ${JSON.stringify(typedOn(w, HOSTS.yt))}`);
-  assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"]);
+  assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"], "no \"first\" typed as a value");
   assert.deepEqual(w.sent().map((s) => [s.contact, s.text]), [["chinnu", "hi"]], "the parked run sent hi to chinnu");
+  assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
+  assert.deepEqual(i1(w, await w.allRuns()), []);
+});
+
+scenario("values:plain-order-while-waiting-opens-new-chat", {}, async (w) => {
+  // D-rev25 (7, A7): a plain YouTube order while the WhatsApp run waits at Send is a new chat. The WhatsApp run is
+  // untouched (still at Send, not parked) and none of its values reaches the new run.
+  await w.human.say(WA);
+  const wa = (await lastRun(w))!;
+  assert.equal(wa.status, "ready_to_submit");
+  await w.human.say(YT);
+  const runs = await w.allRuns();
+  const yt = runs.find((r) => r.id !== wa.id)!;
+  assert.ok(yt, "the YouTube order started a run");
+  assert.notEqual(yt.chatId, wa.chatId, "in a new chat");
+  assert.equal(runs.find((r) => r.id === wa.id)!.status, "ready_to_submit", "the WhatsApp run still waits at Send");
+  const [parked] = await q<{ id: string | null }>(w, `select parked_run_id as id from chat_task_state where chat_id = '${wa.chatId}'`);
+  assert.equal(parked?.id ?? null, null, "nothing parked");
+  assert.ok(!typedOn(w, HOSTS.yt).some((t) => /chinnu|^hi$/i.test(t)), "no WhatsApp value in YouTube");
+  assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"]);
+  assert.deepEqual(w.sent(), [], "nothing sent on WhatsApp");
+  assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
 scenario("values:api-runs-start-same-path", { world: STABLE }, async (w) => {

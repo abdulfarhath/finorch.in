@@ -40,6 +40,8 @@ const zTemplateOwnAction = [
     taskText: z.string().max(200),
     agentId: Id.optional(),
     startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+    /** D-rev25: re-learn this saved skill (its old steps as the guide; a save is its next version). */
+    relearn: Id.optional(),
   }),
   z.strictObject({ type: z.literal("teach_upload_guide"), taskText: z.string().max(200), agentId: Id.optional() }),
   // run_progress / your_turn

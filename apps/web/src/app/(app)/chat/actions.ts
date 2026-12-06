@@ -19,7 +19,7 @@ import {
   saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -33,21 +33,20 @@ import { hintHasSecret, steerWords } from "@/lib/engine/hints";
 import { abortCurrentStep, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
-import { relearnDue, relearnGuideOf } from "@/lib/engine/relearn";
+import { relearnGuideOf, relearnStartOf, relearnState } from "@/lib/engine/relearn";
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { hasSocket, sendToRun } from "@/lib/ws/gateway";
 import { needsStartAgain } from "@/lib/ws/socket-gone";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
-import { chatTurn, keptGoal, siteStartUrl } from "@/lib/chat-turn";
+import { chatTurn, keptGoal, nextRunSite, siteStartUrl } from "@/lib/chat-turn";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
 import { knownCard } from "@/lib/known-subagent";
 import { routeSkill } from "@/lib/route-skill";
-import { sameHost } from "@/lib/route-skill-check";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -476,7 +475,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       // D-rev24 (3): [run it] on "I know this one" (the router's offer): this saved skill, in this chat.
       const r = await savepoint((sp) => startSubagentRun(sp, user, c, subagentId, order));
       if (r instanceof RunError) return fail(r.message);
-      out.start = r;
+      if (r) out.start = r; // null: the skill needs re-learning; its [learn again] card is in the chat (D-rev25)
       return ok();
     },
     takeOver: async (runId) => {
@@ -571,7 +570,8 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
         : (await chatAgentSkill(tx, c))?.subagentId ?? null;
       if (skill) {
         // CORE2-1 V-4: run again with the source run's own values (keepRunId).
-        out.start = await startSubagentRun(tx, user, c, skill, undefined, runId ?? undefined);
+        const start = await startSubagentRun(tx, user, c, skill, undefined, runId ?? undefined);
+        if (start) out.start = start; // null: re-learn due, its card is in the chat (D-rev25)
         return ok();
       }
       return runId ? retryOf(c, runId) : fail();
@@ -742,6 +742,11 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
   const chatAgent = (await chatAgentSkill(tx, chatId))?.agentId ?? null;
   const pick = await routeSkill(tx, { userId: user.id, sessionId: session.id }, text);
   if (pick.skill) {
+    // D-rev25 (1, RC-9): a due skill is learned again here too (a new chat), never offered with [run it].
+    const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: text, agentId: agentId ?? chatAgent ?? undefined, site: pick.site });
+    if (r) return { chatId, checking: [] as string[], site: r };
+  }
+  if (pick.skill) {
     const k = { subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 };
     await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }), { chatId });
     return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: k.subagentId }) };
@@ -822,17 +827,13 @@ async function nextRun(
   // never a word of the message body ("message ravi saying check amazon" stays in the chat's site).
   const chat = await chatAgentSkill(tx, chatId);
   const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site });
-  if (!n.newSite && pick.site) {
-    const cur = n.site ? siteStartUrl(n.site) : undefined;
-    const curHost = cur ? new URL(cur).hostname : null;
-    if (!curHost || !sameHost(pick.site, curHost)) n = { ...n, site: pick.site, newSite: true };
-  }
-  if (pick.skill && pick.skill.id === chat?.subagentId && !n.newSite && (await relearnDue(tx, pick.skill.id))) {
-    // D-core2-2e (CORE2-3 RC-9): two replays in a row ended in repair: the order is learned again from the start page,
-    // with the old steps as the guide (relearnGuideOf: masked with the new run's values, R2), not a third replay.
-    const startUrl = n.site ? siteStartUrl(n.site) : undefined;
-    const r = await startTraining(tx, user, chatId, { taskText: n.text, agentId: n.agentId ?? chat.agentId ?? undefined, startUrl, relearn: pick.skill.id });
-    return { chatId, checking: [] as string[], site: r };
+  n = { ...n, ...nextRunSite({ site: n.site, newSite: !!n.newSite }, pick.site) }; // D-core2-2g
+  if (pick.skill) {
+    // D-core2-2e / D-rev25 (CORE2-3 RC-9): the picked skill (this chat's own or another) whose last 2 replays needed
+    // repair is learned again (or, after a re-learn that was not saved, asked about once), never replayed or offered.
+    const context = chatContext({ prevGoal: n.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: n.text });
+    const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: n.text, agentId: n.agentId ?? chat?.agentId ?? undefined, site: n.site, context });
+    if (r) return { chatId, checking: [] as string[], site: r };
   }
   if (pick.skill && pick.skill.id === chat?.subagentId && !n.newSite) {
     // RN-3: the chat's own skill (same task, new values) replays; never a new learning run for it.
@@ -840,7 +841,8 @@ async function nextRun(
       await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
       return { chatId, checking: [] as string[] };
     }
-    return { chatId, checking: [] as string[], start: await startSubagentRun(tx, user, chatId, pick.skill.id, n.text) };
+    const start = await startSubagentRun(tx, user, chatId, pick.skill.id, n.text);
+    return { chatId, checking: [] as string[], ...(start ? { start } : {}) };
   }
   if (pick.skill) {
     // D-rev20: a skill this chat does not own is offered ("I know this one"), never replayed unasked.
@@ -957,14 +959,62 @@ async function startAgain(tx: Tx, runId: string): Promise<ExtStart | undefined> 
   return { run_id: runId, mode: r.mode, ...(r.tabId !== null ? { tab_id: r.tabId, ...(r.tabOrigin ? { tab_origin: r.tabOrigin } : {}) } : {}) };
 }
 
+/** D-rev25: "<name>: its steps stopped working … Learn it again?" with [learn again] (teach_start, relearn) and [stop]. */
+function relearnAskCard(name: string, subagentId: string, taskText: string, state: "due" | "tried", agentId?: string) {
+  const learn = { type: "teach_start" as const, mode: "training" as const, taskText: taskText || name, relearn: subagentId, ...(agentId ? { agentId } : {}) };
+  return {
+    t: "text" as const, v: 1 as const,
+    data: {
+      markdown: state === "tried" ? RELEARN_TERMS.ask(name) : RELEARN_TERMS.due(name),
+      buttons: [{ label: RELEARN_TERMS.learnAgain, action: learn }, { label: RELEARN_TERMS.stop, action: { type: "dismiss" as const } }],
+    },
+  };
+}
+
+/**
+ * D-rev25 (CORE2-3 RC-9 in routing): null when the skill is not due. Due: a learning run of the order from the old
+ * recipe's start page (origin + path; else the order's site) with the old steps as the guide, after one line that
+ * says why. Tried (a re-learn after the failed replays was not saved): ask once, never re-learn by itself.
+ */
+async function relearnRoute(
+  tx: Tx, user: { id: string }, chatId: string, subagentId: string,
+  o: { taskText: string; agentId?: string; site?: string | null; context?: string },
+): Promise<ChatResult | null> {
+  const state = await relearnState(tx, subagentId);
+  if (state === "none") return null;
+  const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
+  if (!s) return null;
+  if (state === "tried") {
+    await appendCard(tx, user.id, "assistant", relearnAskCard(s.name, subagentId, o.taskText.slice(0, 200), "tried", o.agentId ?? s.agentId), { chatId });
+    return { status: RELEARN_TERMS.ask(s.name) };
+  }
+  return relearnStart(tx, user, chatId, subagentId, s.name, o);
+}
+
+async function relearnStart(
+  tx: Tx, user: { id: string }, chatId: string, subagentId: string, name: string,
+  o: { taskText: string; agentId?: string; site?: string | null; context?: string },
+): Promise<ChatResult> {
+  await appendCard(tx, user.id, "assistant", textCard(RELEARN_TERMS.start(name)), { chatId });
+  const startUrl = (await relearnStartOf(tx, subagentId)) ?? (o.site ? siteStartUrl(o.site) : undefined);
+  return startTraining(tx, user, chatId, { taskText: o.taskText, agentId: o.agentId, startUrl, ...(o.context ? { context: o.context } : {}), relearn: subagentId });
+}
+
 /**
  * Replay (or prepare, R11) run of a saved soldier in the user's default session (loop 11.2), with a run_progress card. `order`: the order
  * text that started it (stored as runs.goal): the soldier's values are first taken from it (a new order wins over a
  * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
  */
-async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string): Promise<ExtStart> {
+async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string): Promise<ExtStart | null> {
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
   if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
+  // D-rev25 (2, RC-9): [run it], the skill page's [Run], [run again]: a skill whose last 2 replays needed repair is not
+  // replayed a third time. One line with [learn again] (carrying the skill) and [stop]; no run.
+  const due = await relearnState(tx, subagentId);
+  if (due !== "none") {
+    await appendCard(tx, user.id, "assistant", relearnAskCard(s.name, subagentId, (order ?? s.name).slice(0, 200), due, s.agentId), { chatId });
+    return null;
+  }
   const session = await sessionHere(tx, user, chatId);
   // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
@@ -1243,7 +1293,10 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   if (t.relearn && !demo) {
     // D-core2-2e: after the run's values are scoped, so they are masked out of the old intents (R2).
     const old = await relearnGuideOf(tx, t.relearn, runId);
-    if (old) await updateTraining(tx, runId, (tr) => { tr.guide = [tr.guide, old].filter(Boolean).join("\n\n").slice(0, 4000); });
+    await updateTraining(tx, runId, (tr) => {
+      tr.relearnOf = t.relearn; // D-rev25 (3): a save is the next version of that skill
+      if (old) tr.guide = [tr.guide, old].filter(Boolean).join("\n\n").slice(0, 4000);
+    });
   }
   await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · ${demo ? "demo" : "training"}${t.guide ? " · guide" : ""}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId } }, { chatId });
@@ -1474,12 +1527,12 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "run_again": {
         // D-rev24 (3, A10): [run again] on the chat's current (ended) run = the controller's retry_step (run_again,
         // with the source run's values). An older card keeps the path below.
-        const old = async (): Promise<ChatResult> => paths({ start: await inChat(async (tx, user, c) => {
+        const old = async (): Promise<ChatResult> => paths({ start: (await inChat(async (tx, user, c) => {
           const [r] = await tx.select({ subagentId: skills.subagentId }).from(runs)
             .innerJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, a.runId)).limit(1);
           if (!r) throw new RunError("not_found", SKILL_MSG_TERMS.noSavedToRunAgain);
           return startSubagentRun(tx, user, c, r.subagentId, undefined, a.runId); // CORE2-1 V-4: the source run's values
-        }) });
+        })) ?? undefined });
         return runButton(a.runId, where, { intent: "retry_step" }, { other: old });
       }
 
@@ -1691,7 +1744,14 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
 
       case "teach_start": {
         // "i will show you" (F-03 b) = a demo run keyed by run id: the extension records, the trace becomes a draft.
-        const r = await inChat((tx, user, c) => startTraining(tx, user, c, { taskText: a.taskText, agentId: a.agentId, startUrl: a.startUrl, mode: a.mode }));
+        const r = await inChat(async (tx, user, c) => {
+          // D-rev25: [learn again] on a skill that stopped working: the user's explicit re-learn (asked or not).
+          if (a.relearn && a.mode === "training") {
+            const [s] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, a.relearn)).limit(1);
+            if (s) return relearnStart(tx, user, c, a.relearn, s.name, { taskText: a.taskText, agentId: a.agentId, site: a.startUrl ?? null });
+          }
+          return startTraining(tx, user, c, { taskText: a.taskText, agentId: a.agentId, startUrl: a.startUrl, mode: a.mode });
+        });
         return paths(r);
       }
     }

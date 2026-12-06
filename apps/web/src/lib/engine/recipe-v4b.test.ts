@@ -7,7 +7,7 @@ import { textHash, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { draftSteps, pageOfTrace, searchFirst, toFormat4, upgradeFormat3 } from "./learn-v4";
 import { HEAL_TURNS, v4Of } from "./replay-v4";
 import { v4HumanDone } from "./prepare-v4";
-import { relearnGuide } from "./relearn";
+import { relearnGuide, relearnStartUrl, relearnStateOf } from "./relearn";
 import { newSeen, noteSeen, seenAll } from "./upgrade-v4";
 import { teachFormat4 } from "../teach";
 
@@ -137,6 +137,21 @@ test("relearnGuide: the old recipe's steps and start, value-blind for an old for
   assert.match(other, /2\. click button/);
   const v4 = toFormat4({ steps: recorded, startUrl: "https://whatsapp.test/", host: "whatsapp.test", pageOf: {}, tagOf })!;
   assert.match(relearnGuide({ ...v4 }), /Start from https:\/\/whatsapp\.test\//);
+  // D-rev25 (5, R2): the start page goes in as origin + path only: a query holds the learned order's value.
+  const yt = relearnGuide({ ...v4, start: { ...v4.start!, url: "https://youtube.test/results?search_query=husn+song#x" } });
+  assert.match(yt, /Start from https:\/\/youtube\.test\/results\./);
+  assert.ok(!/husn|search_query/.test(yt), "no value of the old order in the guide");
+  assert.equal(relearnStartUrl({ start: { ...v4.start!, url: "https://youtube.test/results?search_query=husn" } }), "https://youtube.test/results");
+  assert.equal(relearnStartUrl({}), undefined);
+});
+
+test("D-rev25 (3): relearn state: due after two failed replays; tried once a re-learn ran after them (ask, not again)", () => {
+  const bad = { status: "needs_repair", loopState: null };
+  assert.equal(relearnStateOf([bad, bad], []), "due");
+  assert.equal(relearnStateOf([bad, { status: "done", loopState: null }], []), "none");
+  const t0 = new Date("2026-12-07T10:00:00Z"), t1 = new Date("2026-12-07T11:00:00Z");
+  assert.equal(relearnStateOf([{ ...bad, createdAt: t0 }, { ...bad, createdAt: t0 }], [{ createdAt: t1 }]), "tried");
+  assert.equal(relearnStateOf([{ ...bad, createdAt: t1 }, { ...bad, createdAt: t1 }], [{ createdAt: t0 }]), "due", "an older re-learn does not count");
 });
 
 // Review fixes (evaluator): the paths the builder's tests did not cover.
