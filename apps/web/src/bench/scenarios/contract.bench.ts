@@ -38,7 +38,7 @@ scenario("contract:failure-codes-match-contract", {}, async (w) => {
   assert.ok(documented.size >= 15, "CONTRACT.md §5.3 lists the failure codes");
   for (const code of FAILURE_CODES) {
     assert.ok(documented.has(code), `the fake's failure "${code}" is in CONTRACT.md §5.3`);
-    assert.ok(zExecFailure.safeParse(code).success || code === "no_effect" || code === "not_typed", `the server knows "${code}"`);
+    assert.ok(zExecFailure.safeParse(code).success, `the server knows "${code}"`);
   }
   // And every failure the fake really sent in a flow is one of them.
   await waOrder(w, "message chinnu saying hi on whatsapp");

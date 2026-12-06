@@ -48,7 +48,7 @@ scenario("words:one-reply-per-message-no-canned-refusal", { knownRed: "CORE2-2",
       const replies = (await newCards(w, from)).filter((c) => c.t === "text" && !/^Used “/.test(textOf(c)) && c.data.memory === undefined).map(textOf);
       const own = replies.length - events;
       if (own !== 1) bad.push(`${s} "${msg}": ${own} replies (${replies.join(" / ")})`);
-      if (replies.some((r) => /run not found|could not think|goes on by itself|another run is still open|did not pass|could not take that/i.test(r))) bad.push(`${s} "${msg}": canned refusal: ${replies.join(" / ")}`);
+      if (replies.some((r) => /run not found|could not think|goes on by itself|another run is still open|other chat is still working|did not pass|could not take that/i.test(r))) bad.push(`${s} "${msg}": canned refusal: ${replies.join(" / ")}`);
     }
     await leave(w, run);
   }

@@ -6,8 +6,10 @@
  * CORE2-n fixes. It RUNS every time. When it fails (the bug is still there) it is reported as a node:test TODO with
  * the reason, so `pnpm test` stays green for both chats. When it PASSES, the bench FAILS: "known red but passed:
  * remove knownRed" — the item that fixes the bug removes the flag in the same commit, and the scenario is then a normal
- * test that must pass. A known-red scenario is not a skip: it can never turn green silently.
+ * test that must pass. A known-red scenario is not a skip: it can never turn green silently. Only an assertion counts
+ * as the known bug: a crash (TypeError, a harness "bench: …" error, world not idle) fails the bench.
  */
+import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { assertInvariants, type CheckOptions } from "./invariants";
 import { world, type World, type WorldOptions } from "./world";
@@ -36,6 +38,11 @@ export function scenario(name: string, o: ScenarioOptions, fn: (w: World, t: Tes
       await w.close();
     }
     if (o.knownRed) {
+      // Only a failed CHECK is the known bug. A crash of the scenario or the harness (TypeError, "bench: no … card",
+      // world not idle) would hide a broken bench behind the TODO, so it fails the bench even when known red.
+      if (err && !(err instanceof assert.AssertionError)) {
+        throw new Error(`"${name}" (known red ${o.knownRed}) failed with a crash, not a check: ${short(err)}`, { cause: err });
+      }
       if (err) {
         t.todo(`known red (${o.knownRed}): ${short(err)}`);
         return;

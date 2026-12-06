@@ -31,8 +31,9 @@ scenario("postcond:typed-tick-only-when-box-holds-text", { invariants: false, wo
   assert.deepEqual(i3(w, await w.allRuns()), []);
 });
 
-scenario("postcond:checklist-ticks-from-postcondition-not-model-claim", { knownRed: "CORE2-4", world: { explorer: { wa: whatsappScript({ planAhead: true }) } } }, async (w) => {
-  // The model names a LATER plan item for each act (a claim); the checklist must tick only what the page shows.
+scenario("postcond:checklist-ticks-from-postcondition-not-model-claim", { knownRed: "CORE2-4", world: { explorer: { wa: whatsappScript({ planAhead: true, claimDoneAfterType: true }) } } }, async (w) => {
+  // The model names a LATER plan item for each act (a claim) and claims DONE right after typing ("message sent", SPEC-5
+  // §7.2: "the model claims DONE early"); the checklist must tick only what the page shows (nothing was sent).
   await w.human.say(WA);
   const run = (await lastRun(w))!;
   const ls = run.loopState as { plan?: string[]; planDone?: number };

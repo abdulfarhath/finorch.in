@@ -10,6 +10,11 @@ import { approveSend, lastCard, lastRun, savedSubagent, waOrder, ytOrder } from 
 import { i4 } from "../harness/invariants";
 import { scenario } from "../harness/scenario";
 import { HOSTS } from "../harness/world";
+import { SIM } from "../../../../simulator/src/pages";
+
+const LITE_VALUES = {
+  "session.username": { value: SIM.username, label: "Username" },
+};
 
 const WA = "message chinnu saying hi on whatsapp";
 const YT = "play husn song on youtube";
@@ -23,7 +28,8 @@ scenario("runs:paused-run-in-chat-a-does-not-block-chat-b", { knownRed: "CORE2-5
   await w.human.newChat();
   await ytOrder(w, YT);
   const texts = (await w.human.cards()).map((c) => JSON.stringify(c.data));
-  assert.ok(!texts.some((t) => /another run is still open|still open in another chat|is still running/i.test(t)), "I5: no \"Another run is still open\"");
+  // 3ee61c1's refusal in chat B reads "Your other chat is still working: …" (card data `otherChat`).
+  assert.ok(!texts.some((t) => /another run is still open|still open in another chat|is still running|other chat is still working|"otherChat"/i.test(t)), `I5: no "Another run is still open": ${texts.join(" / ")}`);
   const b = (await lastRun(w))!;
   assert.notEqual(b.id, a.id, "chat B started its own run");
   assert.equal(b.status, "done", "chat B's order ran to the end");
@@ -31,8 +37,18 @@ scenario("runs:paused-run-in-chat-a-does-not-block-chat-b", { knownRed: "CORE2-5
   void chatA;
 });
 
-scenario("runs:waiting-vs-needs-repair-shown-apart", { knownRed: "CORE2-5" }, async (w) => {
+scenario("runs:waiting-vs-needs-repair-shown-apart", { knownRed: "CORE2-5", world: { values: LITE_VALUES }, invariants: { secrets: [SIM.password] } }, async (w) => {
   // A gate wait says "waiting for you"; a replay that cannot do a step says "needs repair: step n". Never only "paused".
+  // The gate: the /lite portal's login (code fills the user name and the saved password; the captcha is the user's).
+  await w.human.say("register my business on the portal");
+  const pw = [...(await w.human.cards())].reverse().find((c) => c.t === "missing_data" && JSON.stringify(c.data).includes("password"));
+  if (pw) await w.human.answer({ [((pw.data.items as { key: string }[])[0]!).key]: SIM.password }, { keep: true });
+  const gate = (await lastRun(w))!;
+  assert.equal(gate.status, "waiting_human", "the login gate waits for the user");
+  const gateWords = (await w.human.cards()).map((c) => JSON.stringify(c.data)).join(" ");
+  assert.match(gateWords, /waiting for you/i, "RN-5: the chat says \"waiting for you: <what>\" at a gate");
+  await w.human.action({ type: "run_stop", runId: gate.id });
+  await w.human.newChat();
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   (w.wa.opts as { searchLabel: string }).searchLabel = "Find a chat";
@@ -54,9 +70,22 @@ scenario("runs:second-order-in-chat-replays", { knownRed: "CORE2-5", world: { wa
 });
 
 scenario("runs:skill-saved-under-chat-agent", { knownRed: "CORE2-5" }, async (w) => {
-  await waOrder(w, WA, { save: "message a contact" });
-  const sub = await savedSubagent(w);
-  assert.equal(sub.agentId, w.agents.whatsapp, "the skill sits under the WhatsApp agent (the chat's agent)");
+  // RN-2 fallback: a chat with no agent yet proposes the skill under the agent of the site.
+  await w.human.say(WA);
+  await approveSend(w);
+  const card = (await lastCard(w, "result"))!;
+  const first = card.data.save as { draftSkillId: string; agentId?: string };
+  assert.equal(first.agentId, w.agents.whatsapp, "no chat agent: the skill is proposed under the agent of the site (WhatsApp)");
+  // RN-2: the owner saves the chat's skill under an agent of their own, "Family". The next new skill of THAT chat is
+  // proposed under the chat's agent (Family), not guessed by site or words. (3ee61c1: a chat stores no agent.)
+  await w.human.action({ type: "subagent_save", draftSkillId: first.draftSkillId, name: "message a contact", place: { kind: "new", name: "Family" } });
+  const family = (await savedSubagent(w)).agentId;
+  assert.ok(!Object.values(w.agents).includes(family), "the owner's own agent Family was made");
+  // 3ee61c1 also stops here: a same-chat order for another site runs in the chat's old tab (CORE2-5 too).
+  await ytOrder(w, YT);
+  const next = (await lastCard(w, "result"))!.data.save as { draftSkillId: string; agentId?: string } | undefined;
+  assert.ok(next && next.draftSkillId !== first.draftSkillId, "the YouTube order in the same chat ended with its own result card");
+  assert.equal(next.agentId, family, "the chat's next skill is proposed under the chat's agent (Family)");
   assert.ok(await hasColumn(w, "chats", "agent_id"), "the chat owns its agent (chats.agent_id)");
 });
 

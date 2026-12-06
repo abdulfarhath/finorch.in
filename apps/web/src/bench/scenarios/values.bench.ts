@@ -4,7 +4,7 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { profileTable, q, subagentOf } from "../harness/checks";
+import { profileTable, q, runValuesProblems, subagentOf } from "../harness/checks";
 import { approveSend, lastCard, lastRun, runSkill, typedOn, waOrder, ytOrder } from "../harness/flows";
 import { i1, i9 } from "../harness/invariants";
 import { scenario } from "../harness/scenario";
@@ -28,7 +28,7 @@ scenario("values:wa-then-yt-same-chat", { knownRed: "CORE2-1+CORE2-5" }, async (
   assert.equal(runs.length, 2);
   assert.deepEqual(runs.map((r) => r.status), ["done", "done"]);
   // CORE2-1: each order's values belong to its run (run_values), not to the user's hidden session.
-  assert.ok(await profileTable(w, "run_values"), "run_values: the values of an order are stored with its run");
+  assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
 scenario("values:wa-then-yt-new-chat", { knownRed: "CORE2-1" }, async (w) => {
@@ -38,7 +38,7 @@ scenario("values:wa-then-yt-new-chat", { knownRed: "CORE2-1" }, async (w) => {
   assert.deepEqual(typedOn(w, HOSTS.wa), ["chinnu", "hi"]);
   assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"]);
   assert.equal((await w.chats()).length, 2);
-  assert.ok(await profileTable(w, "run_values"), "run_values: the values of an order are stored with its run");
+  assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
 scenario("values:yt-then-wa-same-chat", { knownRed: "CORE2-1+CORE2-5" }, async (w) => {
@@ -48,7 +48,7 @@ scenario("values:yt-then-wa-same-chat", { knownRed: "CORE2-1+CORE2-5" }, async (
   assert.ok(!typedOn(w, HOSTS.yt).some((t) => /chinnu/i.test(t)), "no chinnu in YouTube");
   assert.deepEqual(typedOn(w, HOSTS.wa), ["chinnu", "hi"]);
   assert.deepEqual(w.sent().map((s) => [s.contact, s.text]), [["chinnu", "hi"]]);
-  assert.ok(await profileTable(w, "run_values"), "run_values: the values of an order are stored with its run");
+  assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
 scenario("values:yt-then-wa-new-chat", { knownRed: "CORE2-1" }, async (w) => {
@@ -57,7 +57,7 @@ scenario("values:yt-then-wa-new-chat", { knownRed: "CORE2-1" }, async (w) => {
   await waOrder(w, WA);
   assert.ok(!typedOn(w, HOSTS.wa).some((t) => /husn/i.test(t)), "no husn in WhatsApp");
   assert.deepEqual(typedOn(w, HOSTS.wa), ["chinnu", "hi"]);
-  assert.ok(await profileTable(w, "run_values"), "run_values: the values of an order are stored with its run");
+  assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
 // The page stays the same between loads here (no rotation, no new chat on top): this row is about values only; the
@@ -132,7 +132,14 @@ scenario("values:profile-pan-kept", { knownRed: "CORE2-1", world: { values: { "s
   await waOrder(w, WA);
   const [pan] = await q<{ n: number }>(w, `select count(*)::int as n from profile_values where user_id = '${w.user.id}' and name = 'profile.pan' and valid`);
   assert.equal(pan!.n, 1, "profile.pan is still set after a WhatsApp order");
+  // V-5: nothing writes a run value into the profile. The WhatsApp order's values stay with its run.
+  const names = await q<{ name: string }>(w, `select name from profile_values where user_id = '${w.user.id}' order by name`);
+  assert.deepEqual(names.map((r) => r.name), ["profile.pan"], "no run wrote a profile value");
+  assert.deepEqual(await runValuesProblems(w), [], "the order's values are run values");
 });
+// Open for CORE2-1: the seed above writes the PAN through the OLD user work session (setValues), because 3ee61c1 has
+// no profile write path. CORE2-1 adds the profile write path (settings / profile card) and switches this seed to it;
+// it also adds the /lite run that reads profile.pan (SPEC-5 §7.2: "/lite run uses profile.pan").
 
 // SPEC-5 §7.2 expected this row green on 3ee61c1. The bench found an R2 leak on the owner's YouTube order: the
 // learning run saves the clicked result's label "husn song (official video)" (it holds the value; only a label EQUAL

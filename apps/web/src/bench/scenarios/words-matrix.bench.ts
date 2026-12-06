@@ -11,7 +11,7 @@ import { enter, leave, newCards, textOf, type StateName } from "../harness/state
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
-const CANNED = /run not found|could not think|goes on by itself|another run is still open|did not pass/i;
+const CANNED = /run not found|could not think|goes on by itself|another run is still open|other chat is still working|did not pass|could not take that/i;
 
 /** confirm_done ("its done", "ok sorted", "I pressed Send"): table 6.3 per state. */
 async function confirmDone(w: World, word: string): Promise<string[]> {
