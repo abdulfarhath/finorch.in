@@ -16,7 +16,7 @@ import { brainEventFlow, eventAfterPause, type EventSteps } from "./event-flow";
 import { brainTool, runBrainTools, zBrainOut, type BrainCall, type BrainHands, type BrainOut } from "./tools";
 
 const CANNED = [/did not pass your words on/i, /is still working, so/i, /Wait for it, or stop it on its card/i];
-const PAN = "ABCDE1234F";
+const PAN = "ABCPE1234F"; // synthetic; 4th letter must be a PAN entity type (P), D-146
 const OTP = "482913";
 /** A value stored in the session (fake bind-hash check): the brain must never see it. */
 const STORED = "Rahul Verma";

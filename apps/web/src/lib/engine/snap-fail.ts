@@ -12,8 +12,6 @@ import { HELD } from "./frames";
 export const RELOOK_MS = 1000;
 /** The run is working: it may look again and may get the "did not load" card. */
 const WORKING: ReadonlySet<string> = new Set(["queued", "running"]);
-/** A run in these states never looks again (a gone run too); same list as TERMINAL_RUN_STATUSES in @orchesh/db. */
-const ENDED: ReadonlySet<string> = new Set(["done", "failed", "stopped"]);
 /** Wait between counted looks. */
 export const RETRY_MS = 3000;
 /** The look that posts the "did not load" card (the first three only look again). */

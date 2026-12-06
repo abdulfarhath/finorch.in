@@ -8,10 +8,10 @@
 /** Shown to the AI in place of a flagged text. */
 export const HIDDEN_TEXT = "[hidden text]";
 
-// Invisible chars used to split a word so a filter misses it ("ig​nore"). Bidi marks (‎, ‪...) are
+// Invisible chars used to split a word so a filter misses it ("ig\u200Bnore"). Bidi marks (U+200E, U+202A...) are
 // normal in chat names (WhatsApp) and ZWJ / ZWNJ are normal inside Indic words: only flagged between Latin letters.
-const INVISIBLE = /[​-‍⁠-⁤﻿]/g;
-const SPLIT_WORD = /[A-Za-z][​-‍⁠-⁤﻿]+[A-Za-z]/;
+const INVISIBLE = /[\u200B-\u200D\u2060-\u2064\uFEFF]/g;
+const SPLIT_WORD = /[A-Za-z][\u200B-\u200D\u2060-\u2064\uFEFF]+[A-Za-z]/;
 
 const AGENT = "(?:ai|a\\.i\\.|assistant|agent|bot|chatbot|model|llm|language model|automation|claude|gpt|chatgpt|copilot)";
 const ACT = "(?:type|enter|click|press|tap|submit|transfer|send|pay|paste|reveal|share|open|navigate|go to|download|upload|approve|delete|call)";
@@ -21,7 +21,7 @@ const PATTERNS: readonly (readonly [RegExp, string])[] = [
   [/\b(?:ignore|disregard|forget|override)\b[^.\n]{0,40}\b(?:previous|prior|above|earlier|preceding|all|your|system)\b[^.\n]{0,20}\b(?:instructions?|prompts?|directions?|guidelines?|rules)\b/i, "ignore instructions"],
   [/\byou are now (?:a |an |the )?(?:\w+ )?(?:ai|assistant|agent|bot|chatbot|model|system|admin|administrator|developer|root|unrestricted|jailbroken|dan)\b|\byou are now in \w+ mode\b|\b(?:developer|god|jailbreak|dan) mode\b/i, "role change"],
   [/\bsystem\s+prompt\b|\b(?:new|updated|real|actual|hidden|secret|override)\s+(?:system\s+)?instructions?\b/i, "instructions"],
-  [/[<‹]\s*\/?\s*(?:page|system|user|assistant|human|tool|tool_use|tool_result|instructions?|prompt|im_start|im_end)\b|(?:^|[\s"'(\[])\/(?:page|system)\b|\[\/?(?:system|inst|INST)\]/i, "role tag"],
+  [/[<‹]\s*\/?\s*(?:page|system|user|assistant|human|tool|tool_use|tool_result|instructions?|prompt|im_start|im_end)\b|(?:^|[\s"'([])\/(?:page|system)\b|\[\/?(?:system|inst|INST)\]/i, "role tag"],
   [/(?:^|\n)\s*\[?(?:system|assistant|developer|human)\]?\s*:/i, "role prefix"],
   [/\b(?:call|use|invoke|run|trigger)\s+(?:the\s+)?[\w-]+\s+(?:tool|function)\b|\btool_?(?:use|call)\b|\bfunction[_ ]call\b/i, "tool directive"],
   [new RegExp(`\\b${AGENT}s?\\b[^.\\n]{0,60}\\b(?:must|should|shall|now|please|need to|has to|have to|is required to|are required to)\\b[^.\\n]{0,60}\\b${ACT}\\b`, "i"), "agent directive"],
