@@ -137,3 +137,10 @@ test("I4: a missing_data card goes quiet when its run went on, posted a later ca
   assert.equal(quietLine(md("m", "r1"), "closed"), "not needed any more");
   assert.deepEqual(cardRunIds([md("m", "r1")]), ["r1"]);
 });
+
+test("J11: a result with [Save] asks; after Save (\"Saved as …\") it no longer does", () => {
+  const save = { draftSkillId: "d", name: "x", agentId: "a" };
+  assert.equal(actionable({ t: "result", data: { save } }), true);
+  assert.equal(actionable({ t: "result", data: { save, facts: { savedAs: null } } }), true);
+  assert.equal(actionable({ t: "result", data: { save, facts: { savedAs: "Message chinnu" } } }), false);
+});

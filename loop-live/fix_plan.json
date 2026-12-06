@@ -462,7 +462,7 @@
         {
           "id": "J5",
           "what": "Hand-off words: one sentence + one button per kind (signed in / captcha done / OTP done)",
-          "passes": false
+          "passes": true
         },
         {
           "id": "J6",
@@ -487,12 +487,12 @@
         {
           "id": "J10",
           "what": "What I see: grey line with page title + current field label (value-blind)",
-          "passes": false
+          "passes": true
         },
         {
           "id": "J11",
           "what": "End summary + 'saved as <name>: next time about N tokens instead of M'",
-          "passes": false
+          "passes": true
         }
       ]
     }

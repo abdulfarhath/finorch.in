@@ -12,14 +12,16 @@ import { REGISTRY } from "./registry";
 const ID = "00000000-0000-4000-8000-000000000001";
 const noop = () => {};
 
-test("C4: the button names what the user did, from the gate kind", () => {
-  assert.equal(handoffWords("LOGIN", "web.whatsapp.com").button, "I signed in");
-  assert.equal(handoffWords("OTP", null).button, "I entered the code");
-  assert.equal(handoffWords("AADHAAR", null).button, "I entered the code");
-  assert.equal(handoffWords("AADHAAR_OTP", null).button, "I entered the code");
+test("J5: the ONE button per hand-off kind, like a Claude Code agent", () => {
+  assert.equal(handoffWords("LOGIN", "services.gst.gov.in").button, "signed in");
+  assert.equal(handoffWords("LOGIN", "web.whatsapp.com").button, "signed in");
   assert.equal(handoffWords("CAPTCHA", "services.gst.gov.in").button, "captcha done");
-  assert.equal(handoffWords("PAYMENT", "www.myntra.com").button, "I paid");
+  assert.equal(handoffWords("OTP", null).button, "OTP done");
+  assert.equal(handoffWords("AADHAAR", null).button, "OTP done");
+  assert.equal(handoffWords("AADHAAR_OTP", null).button, "OTP done");
+  assert.equal(handoffWords("PAYMENT", "www.myntra.com").button, "paid");
   assert.equal(handoffWords("SUBMIT", "services.gst.gov.in").button, "I submitted");
+  assert.equal(handoffWords("DSC", null).button, "done");
   assert.equal(handoffWords("OTHER", null).button, "done");
   assert.equal(handoffWords("BLOCKED", null).button, "done");
   assert.equal(handoffWords("anything new", null).button, "done");
@@ -31,15 +33,28 @@ test("C4: Send on a mail or message site is \"I pressed Send\"", () => {
   assert.equal(handoffWords("SUBMIT", "outlook.live.com").button, "I pressed Send");
 });
 
-test("C4: one short line says what to do, with the site's name", () => {
-  assert.equal(handoffWords("LOGIN", "web.whatsapp.com").line, "Sign in to WhatsApp in the tab, then press the button.");
-  assert.equal(handoffWords("CAPTCHA", "services.gst.gov.in").line, "Fill the captcha on the GST portal in the tab, then press the button.");
-  assert.equal(handoffWords("LOGIN", null).line, "Sign in to the site in the tab, then press the button.");
+test("J5: one sentence per kind says what to do, in the site (by its name)", () => {
+  assert.equal(handoffWords("LOGIN", "services.gst.gov.in").line, "I filled your login. Type the captcha and press Login in the GST portal.");
+  assert.equal(handoffWords("LOGIN", null).line, "I filled your login. Type the captcha and press Login in the site.");
+  assert.equal(handoffWords("CAPTCHA", null).line, "Type the captcha in the site.");
+  assert.equal(handoffWords("CAPTCHA", "services.gst.gov.in").line, "Type the captcha in the GST portal.");
+  assert.equal(handoffWords("OTP", null).line, "Type the OTP you got in the site.");
+  assert.equal(handoffWords("AADHAAR_OTP", null).line, "Type the Aadhaar OTP you got in the site.");
+  assert.equal(handoffWords("PAYMENT", null).line, "Pay in the site. I never pay.");
+  assert.equal(handoffWords("DSC", "services.gst.gov.in").line, "Sign with your DSC in the GST portal.");
+  assert.equal(handoffWords("SUBMIT", "web.whatsapp.com").line, "Press Send in WhatsApp.");
+  assert.equal(handoffWords("OTHER", null).line, "Do this step in the site.");
   for (const k of ["LOGIN", "OTP", "CAPTCHA", "PAYMENT", "SUBMIT", "DSC", "EVC", "GSK", "REVIEW", "OTHER"]) {
-    const w = handoffWords(k, "web.whatsapp.com");
+    const w = handoffWords(k, "services.gst.gov.in");
     assert.ok(w.line.length <= 90, `${k}: ${w.line}`);
-    assert.match(w.line, /press the button\.$/, k);
+    assert.doesNotMatch(w.line, /press the button|side panel|session\./, k);
   }
+});
+
+test("J5: a QR sign-in site (WhatsApp) is not told about a filled login or a captcha", () => {
+  const w = handoffWords("LOGIN", "web.whatsapp.com");
+  assert.equal(w.line, "Scan the QR code to sign in to WhatsApp.");
+  assert.doesNotMatch(w.line, /filled|captcha/i);
 });
 
 test("C4: site names: known sites by name, else the host without www", () => {
@@ -97,9 +112,9 @@ test("C4: the your_turn card has ONE primary button named for the gate, and a sm
   const b = buttons(html);
   const primary = b.filter((x) => x.cls.includes("btn--primary"));
   assert.equal(primary.length, 1);
-  assert.equal(primary[0]!.text, "I signed in");
+  assert.equal(primary[0]!.text, "signed in");
   assert.ok(b.some((x) => x.text === "go to tab" && !x.cls.includes("btn--primary")));
-  assert.match(html, /Sign in to WhatsApp in the tab, then press the button\./);
+  assert.match(html, /Scan the QR code to sign in to WhatsApp\./);
 });
 
 test("C4: a stuck step keeps its own words and the button says done", () => {
@@ -143,7 +158,7 @@ test("D4: the \"I know this one\" card: [run it] is the one primary, [learn agai
 
 test("F6: chat words send the user to the site tab and the button here, never to the side panel", () => {
   assert.equal(handoffChatLine("web.whatsapp.com", "done"), "Do it in the WhatsApp tab, then press “done” here.");
-  assert.equal(handoffChatLine(null, "I signed in"), "Do it in the site tab, then press “I signed in” here.");
+  assert.equal(handoffChatLine(null, "signed in"), "Do it in the site tab, then press “signed in” here.");
   assert.doesNotMatch(handoffChatLine("mail.google.com", handoffWords("SUBMIT", "mail.google.com").button), /side panel|i did it, continue/i);
 });
 

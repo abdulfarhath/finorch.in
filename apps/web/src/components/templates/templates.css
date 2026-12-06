@@ -102,6 +102,8 @@
 .tpl-line__x { color: var(--color-error); }
 @keyframes tpl-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .tpl-line.is-work .tpl-line__mark::before { animation: none; } }
+/* M12 J10: "on <page> · <control>": what the run looks at, one muted line under the steps, aligned with their text */
+.tpl-seen { margin: 0; padding-left: var(--space-md); color: var(--color-muted); overflow-wrap: anywhere; }
 /* small text buttons of a run ([pause] [stop], "+N more"); 24px tall targets, words line up with the step text */
 .tpl-run__acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); padding-left: var(--space-sm); }
 .tpl-run > .tpl-tiny { margin-left: var(--space-sm); }

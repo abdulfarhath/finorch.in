@@ -126,6 +126,8 @@ export const runProgress = withFacts(
     elapsedSec: z.number().int().min(0),
     /** M5 C6: the intent of the step the run works on now (running only); the card shows it as "searching …". */
     now: Short.nullable().optional(),
+    /** M12 J10: "on <page> · <control>" (say.ts seenLine) from the last act's value-blind facts; null once ended. */
+    seen: Short.nullable().optional(),
   }),
 );
 
@@ -248,6 +250,13 @@ export const result = withFacts(
         }),
       )
       .max(50),
+    /** M12 J11 (all optional: older cards): the run's mode and host, its saved steps (intents, value-blind), the
+     * estimate for a replay of the saved script (about N tokens), and the saved subagent's name once [Save] ran. */
+    mode: z.enum(ENUMS.runMode).optional(),
+    site: z.string().max(253).nullable().optional(),
+    did: z.array(z.strictObject({ text: Short, by: z.enum(["ai", "you", "gate"]), gate: Short.optional() })).max(200).optional(),
+    replayTokens: Tokens.nullable().optional(),
+    savedAs: Short.nullable().optional(),
   }),
 );
 
