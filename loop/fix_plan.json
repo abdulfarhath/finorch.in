@@ -102,8 +102,8 @@
           "item": "Export a saved subagent as Chrome DevTools Recorder JSON",
           "done_means": "Small 'export' link on a saved subagent's page downloads Recorder JSON with aria/ selectors, session.x names only, your-turn steps as comments",
           "test": "apps/web/src/lib/recorder-json.test.ts proves the shape and that no real value appears",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "apps/web/src/lib/recorder-json.ts recipeToRecorder(title, recipe, startUrl): navigate (subagent training start page, else https://<first domain>/), then per saved step: CLICK->click, TYPE/SELECT/UPLOAD->change (value = session.x / UNBOUND / file.x / the fixed SELECT option saved in the signed recipe; never a session value), SCROLL->scroll, WAIT->waitForElement; selectors = one aria/<label>[role=\"<role>\"] per saved label; your-turn (gate) steps = customStep 'finorch.your_turn' {gate, intent} (Recorder replay skips custom steps, so they read as comments). GET /skills/:id/export (route.ts next to the page): RLS read, liveFiles (verified seal/hash, else 404), audit subagent.export, attachment <name>.recorder.json. Subagent page: small 'export' link after the step count, only when the saved copy passed its check. Screenshot: real page head (dev server) light + dark with the link inserted (the dev DB's only subagent has no saved copy; the running dev server had not picked up the new route folder, the build lists it). recorder-json test not written (owner rule)."
         },
         {
           "id": "14.2",

@@ -546,6 +546,8 @@ export const SUBAGENT_TERMS = {
   savedSteps: "saved steps",
   stepsCount: (n: number, yours: number) => `${n} steps, ${yours} yours`,
   stepsCaption: "Saved steps in order",
+  export: "export",
+  exportAria: "export the saved steps as a Chrome Recorder file",
   cols: { no: "no.", step: "step", page: "page", target: "target", valueFrom: "value from", who: "who" },
   label: (l: string) => `label “${l}”`,
   sessionFile: (name: string) => `file: ${name}`,

@@ -108,7 +108,13 @@ export default async function SubagentPage({
       <section className="panel" aria-labelledby="subagent-steps">
         <div className="section-head">
           <h2 id="subagent-steps">{T.savedSteps}</h2>
-          {files && <span className="readout">{T.stepsCount(steps.length, yours)}</span>}
+          {files && (
+            <span className="readout">
+              {T.stepsCount(steps.length, yours)}
+              {" · "}
+              <a className="link" href={`/skills/${sub.id}/export`} download aria-label={T.exportAria}>{T.export}</a>
+            </span>
+          )}
         </div>
         {steps.length === 0 ? <ListEmpty text={T.noSteps} who={who} /> : (
           <div className="well tablebox">

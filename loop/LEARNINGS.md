@@ -11,3 +11,4 @@ One line each: date, what happened, what to do instead.
 - 2026-12-06: `pnpm install --offline` (not frozen) rewrote ~1500 lockfile lines; to add a workspace dep, hand-add the importer's 3 lines in pnpm-lock.yaml, then `pnpm install --offline --frozen-lockfile` to relink.
 - 2026-12-06: jsdom getComputedStyle inherits `cursor` (a child of a cursor:pointer element reads pointer too); compare with the parent to find the element that sets it.
 - 2026-12-06: Tailwind preflight sets `margin: 0` on `<dialog>`, so a modal sticks to the top left; give the dialog `margin: auto`. Headless screenshots of file:// CSS need page.goto(file://...), not setContent.
+- 2026-12-06: the running dev server (Turbopack) did not pick up a NEW route folder (404 HTML) though the build lists it; check new routes in the build output, do not restart a server you did not start.
