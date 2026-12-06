@@ -119,9 +119,25 @@ const prepareReply: ConnectorTool<{ mail: string; text: string }> = {
       body: JSON.stringify({ body: { contentType: "Text", content: body } }),
     });
     const base = refBase(mail);
+    let to = (reply.toRecipients ?? []).map(addr).filter(Boolean).join(", ");
+    if (!to) {
+      // D-rev-conn-fix: a draft with no recipients (Graph left it empty): the reply goes to the mail's Reply-To, else its sender.
+      const orig = await graphJson<Mail & { replyTo?: Address[] }>(ctx, `/me/messages/${seg(ref.id)}?$select=from,replyTo`);
+      const first = (orig.replyTo ?? []).map(addr).filter(Boolean);
+      to = (first.length ? first : [addr(orig.from)].filter(Boolean)).slice(0, 10).join(", ");
+      if (to) {
+        await graph(ctx, `/me/messages/${seg(reply.id)}`, {
+          method: "PATCH", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ toRecipients: to.split(", ").map((address) => ({ emailAddress: { address } })) }),
+        });
+      }
+    }
+    if (!to) {
+      await graph(ctx, `/me/messages/${seg(reply.id)}`, { method: "DELETE" }).catch(() => undefined);
+      return { stored: [], summary: "That mail has no address to reply to. Nothing was prepared." };
+    }
     await ctx.putValue(`${base}_reply`, `Prepared reply to ${spaced(base)}`, JSON.stringify({ k: "outlook_reply", id: reply.id, subject: reply.subject ?? "" }));
-    const to = (reply.toRecipients ?? []).map(addr).filter(Boolean).join(", ");
-    if (to) await ctx.putValue(`${base}_reply_to`, `Address of the reply to ${spaced(base)}`, to);
+    await ctx.putValue(`${base}_reply_to`, `Address of the reply to ${spaced(base)}`, to);
     return { stored: [], summary: "Prepared 1 reply in Outlook. It is not sent." };
   },
 };
