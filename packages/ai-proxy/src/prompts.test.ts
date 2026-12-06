@@ -25,3 +25,15 @@ test("the orchestrator prompt text has none of the banned words outside backtick
 test("the v2.1 prompt stays for the evals runner under its own name", () => {
   assert.equal(loadPrompt("orchestrator-v21").id, "orchestrator-v21");
 });
+
+test("CORE2-6: prompt and schema files are read only through readLive (dev hot reload, D-live1)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./prompts.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /readFileSync|statSync/, "no direct file read that would skip the mtime check");
+  assert.match(src, /readLive\(join\(dir, "prompts", "system"/);
+  assert.match(src, /readLive\(join\(dir, schema\), parseToolFile\)/);
+  const a = loadPrompt("legality");
+  const b = loadPrompt("legality");
+  assert.equal(a.stable, b.stable);
+  assert.equal(a.tool, b.tool, "an unchanged schema file is parsed once");
+});
