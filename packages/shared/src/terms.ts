@@ -1,6 +1,6 @@
 /**
  * All UI words in one place (F-06). Components import from here; no hard-coded labels.
- * Code names stay orchestrator / agent / subagent. Screen words follow loop/SPEC-2-ui.md §2:
+ * Code names stay orchestrator / agent / subagent. Screen words follow specs/SPEC-2-ui.md §2:
  * Orchesh / agent / subagent / helper; never commander, officer, soldier, skill, session, gate, sign, draft,
  * version or mission (terms.test.ts scans every value). The work session is not shown; where a page still
  * needs a word for it, it says "work" (D-124).

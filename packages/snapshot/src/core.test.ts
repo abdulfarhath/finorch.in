@@ -1,4 +1,4 @@
-// Tests for the stable key in the value-blind snapshot (loop 3.2, SPEC.md milestone 3).
+// Tests for the stable key in the value-blind snapshot (loop 3.2, specs/SPEC-1-flowprint.md milestone 3).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { escapeTags, fnv64, fnv64Prefixes, snapshot, toBudgetTable, toTable, type Snapshot, type SnapNode } from "./core.ts";

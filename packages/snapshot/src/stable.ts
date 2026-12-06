@@ -1,4 +1,4 @@
-// "Is this id stable?" filters, ported from flowprint content/lib/selectors.js:14-54 (loop/SPEC.md milestone 3).
+// "Is this id stable?" filters, ported from flowprint content/lib/selectors.js:14-54 (specs/SPEC-1-flowprint.md milestone 3).
 // Orchesh does not replay by selector; these only decide whether an attribute the site wrote
 // (data-testid, id, name) is safe to keep as an element key across page loads.
 

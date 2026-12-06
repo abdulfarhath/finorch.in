@@ -1,7 +1,7 @@
 # UI.md — how to build the screens
 
 Updated 1 Dec 2026 for DECISIONS F-21 (names, avatars, smaller app). Sources: `archive/history/avatar-refactor/PLAN.md`,
-`archive/history/SIMPLIFY_BRIEF.md`, `loop/SPEC-2-ui.md`.
+`archive/history/SIMPLIFY_BRIEF.md`, `specs/SPEC-2-ui.md`.
 
 ## 1. Source of the look
 

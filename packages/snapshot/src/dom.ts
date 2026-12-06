@@ -168,7 +168,7 @@ function containerLabel(el: DomLike): string | undefined {
   return t && t.length < SIBLING_MAX ? t : undefined;
 }
 
-/** Site-written ids a control can be keyed by, in order (loop/SPEC.md milestone 3). */
+/** Site-written ids a control can be keyed by, in order (specs/SPEC-1-flowprint.md milestone 3). */
 const KEY_ATTRS = ["data-testid", "id", "name"] as const;
 /** A key is a short plain token (the trust-boundary schemas check the same shape). */
 const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;

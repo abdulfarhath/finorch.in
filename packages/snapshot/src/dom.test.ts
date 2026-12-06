@@ -98,7 +98,7 @@ test("a button gets no container label", () => {
   assert.equal(fieldOf(box)?.label, undefined);
 });
 
-// ── Stable key for a control with no label (loop 3.2, SPEC.md milestone 3) ─────────────
+// ── Stable key for a control with no label (loop 3.2, specs/SPEC-1-flowprint.md milestone 3) ─────────────
 test("a control with no label of its own gets the first stable of data-testid, id, name", () => {
   assert.equal(fromDom(el("button", { "data-testid": "submitBtn", id: "b1" })).key, "submitBtn");
   assert.equal(fromDom(el("button", { id: "mat-button-3", name: "pan-field" })).key, "pan-field");
