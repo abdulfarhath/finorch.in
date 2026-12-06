@@ -10,7 +10,7 @@
     {
       "id": "M11",
       "name": "Finish P1/P2 gaps",
-      "reviewed": false,
+      "reviewed": true,
       "items": [
         {
           "id": "11.1",
@@ -41,7 +41,7 @@
     {
       "id": "M12",
       "name": "Snapshot reach (P4)",
-      "reviewed": false,
+      "reviewed": true,
       "items": [
         {
           "id": "12.1",
@@ -64,7 +64,7 @@
     {
       "id": "M13",
       "name": "Evidence per step (P5a)",
-      "reviewed": false,
+      "reviewed": true,
       "items": [
         {
           "id": "13.1",
@@ -95,7 +95,7 @@
     {
       "id": "M14",
       "name": "Import / export (P6)",
-      "reviewed": false,
+      "reviewed": true,
       "items": [
         {
           "id": "14.1",
@@ -115,5 +115,6 @@
         }
       ]
     }
-  ]
+  ],
+  "owner_rule": "Owner, 6 Dec 2026: no review stops, no tests. Build every milestone in a row; gate = ./loop/gate-build.sh (typecheck, lint, build). The 'test' field says what proves the item; do not write or run tests."
 }
