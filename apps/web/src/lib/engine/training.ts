@@ -64,6 +64,7 @@ import {
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
 import { autoGoOnWords, handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { waitingWhat } from "@/components/templates/waiting";
+import { setupLines, waitKind } from "./wait-kind";
 import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { sessionValueCheck } from "../session-value-check";
@@ -536,7 +537,7 @@ async function noSite(l: Live, intent: string) {
   const host = openHost(url) ?? url.slice(0, 80);
   if (cur.tr.tries >= MAX_TRIES) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
-    return pauseWith(l, `FINORCH could not open ${host}. Open it in a tab yourself, then press resume: the run goes on from that page.`, "UNKNOWN");
+    return pauseWith(l, `FINORCH could not open ${host}. Open it in a tab yourself, then press continue: the run goes on from that page.`, "OPEN_FAILED");
   }
   await openStep(l, { op: "OPEN", url, reason: `open ${host}`.slice(0, 120) }, intent === "the next step" ? `open ${host}` : intent);
 }
@@ -682,7 +683,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
       }
       if (next.do === "quiet") return;
       const host = (cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null) ?? "the site";
-      return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press resume.`, "UNKNOWN");
+      return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press continue.`, "OPEN_FAILED");
     }
     return;
   }
@@ -1672,10 +1673,18 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
   return "go";
 }
 
-async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "UNKNOWN") {
+async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN") {
   await db(l, async (t) => {
+    if (waitKind(code) === "setup") {
+      // CORE2-5 phase 2 (SPEC-5 A1): token cap / no key, a site rule, a page FINORCH could not open: the run waits
+      // for the user (waiting_human, gate SETUP); continue on the card goes on. Never a plain "paused".
+      await moveTo(l, t, S.running);
+      await openGate(t, l.runId, { kind: "SETUP" });
+      await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, 0, "OTHER", setupLines(message)));
+      return;
+    }
     await moveTo(l, t, S.paused);
-    await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, message, code, true));
+    await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, message, code === "OPEN_FAILED" ? "UNKNOWN" : code, true));
   });
   await notify(l);
   brainEventLater(l.userId, l.runId, "failed", undefined, { pause: code }); // M10 I8; D-rev10: none for a limit / key pause

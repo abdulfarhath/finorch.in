@@ -33,6 +33,7 @@ import {
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
   SKILL_MSG_TERMS, NEEDS_REPAIR_LINE,
 } from "@orchesh/shared";
+import { setupLines, waitKind } from "./wait-kind";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "../gov";
@@ -325,6 +326,7 @@ const stepWords = (st: RunState, stepId: string | null | undefined) => {
  * `needs_repair` ("needs repair: step n", RN-5) when its status allows it (from running), else it pauses as before.
  */
 async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>, code: "PAGE_CHANGED" | "LIMIT_REACHED" | "RULE_STOP" | "UNKNOWN" = "UNKNOWN") {
+  if (waitKind(code) === "setup") return setupWait(st, reason, extra, code);
   const run = await tx(st, async (t) => {
     if (extra) await extra(t);
     const [cur] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)).for("update");
@@ -338,6 +340,26 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
   });
   notify(st.runId, run.status);
   brainEventLater(st.userId, st.runId, "failed", undefined, { pause: code }); // M10 I8: one sentence below the error card (D-rev10: not for LIMIT_REACHED)
+}
+
+/**
+ * CORE2-5 phase 2 (SPEC-5 A1): token cap and site rule are not a pause: the run waits for the user (waiting_human,
+ * gate SETUP) and its chat says what to fix; continue on the card goes on (the step is tried again).
+ */
+async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promise<unknown>) | undefined, code: string) {
+  const status = await tx(st, async (t) => {
+    if (extra) await extra(t);
+    await openGate(t, st.runId, { kind: G.SETUP, stepId: null }); // no step: continue does not mark a step done
+    await audit(t, { userId: st.userId, actor: "system", action: "run.wait_setup", target: st.runId, detail: `${code}: ${reason}`.slice(0, 200) });
+    await writeReplayCard(t, st.userId, st.sessionId, {
+      t: "your_turn", v: 1,
+      data: { runId: st.runId, stepNo: Math.max(0, stepNoOf(st, st.current?.id)), kind: "OTHER", instructions: setupLines(reason) },
+    });
+    const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
+    return r!.status;
+  });
+  notify(st.runId, status);
+  brainEventLater(st.userId, st.runId, "failed", undefined, { pause: code }); // M10 I8 (as pauseRun)
 }
 
 /**
