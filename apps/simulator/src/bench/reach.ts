@@ -88,7 +88,13 @@ export function reach(html: string, url: string): Reach[] {
       return undefined;
     };
 
-    const r = snapshot(fromDom(doc.body as unknown as DomLike), { url });
+    // Same pointer rule as the extension's snapshot (own cursor:pointer, not inherited).
+    const ownPointer = (n: DomLike) => {
+      const e = n as unknown as Element;
+      const parent = e.parentElement;
+      return style(e).cursor === "pointer" && (!parent || style(parent).cursor !== "pointer");
+    };
+    const r = snapshot(fromDom(doc.body as unknown as DomLike, undefined, ownPointer), { url });
     const at = new Set<Element>();
     const around = new Set<Element>();
     r.snapshot.els.forEach((e, i) => {

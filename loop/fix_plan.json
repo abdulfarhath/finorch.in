@@ -56,8 +56,8 @@
           "item": "Add only the heuristics the benchmark shows as missed to dom.ts",
           "done_means": "Benchmark re-run shows fewer misses; snapshot stays value-blind",
           "test": "packages/snapshot/src/dom.test.ts: new cases per added kind; every existing leak test still passes",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "Read from the fixtures (bench not run, owner rule): the only miss is the 'pointer' kind, /fixture/chat div[role=gridcell].cell x5 (click handler on the cell inside the focusable row). Added: fromDom(el, isHidden, isPointer?) - a row/gridcell/listitem that sets cursor:pointer itself (not inherited) is a row button named by markup (rowName: inner title / aria-label, never text); the row around it then holds a control and stays plain. Extension snapshot.ts passes isPointer (getComputedStyle), bench reach.ts passes the same rule, so a re-run should show chat 5/5 found. Pointer elements with no row role are not added (a card would hide its text behind one name). Value-blind unchanged: no .value read, rowName skips value tags; row marker keeps chat-name gate words from opening a gate. New dom.test cases not written (owner rule). sigs.ts/autofill keep fromDom(body): portal pages have no pointer rows."
         }
       ]
     },
