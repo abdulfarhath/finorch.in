@@ -18,7 +18,7 @@ extension toolbar icon (`manifest.json`) and side panel header. UI copies live i
 `apps/web/public/brand/` and `apps/extension/static/brand/`.
 
 Rebuild after any change to the master: `python3 -I docs/design/logo/final/derive.py`.
-Earlier drafts: `pre-cleanup-2026-12-06:archive/fix-kit-v3/reference/old-logo/`.
+Earlier drafts: `archive/fix-kit-v3/reference/old-logo/`.
 
 Tagline lockup (F-24): `finorch-lockup-on-dark.png` and `finorch-lockup-on-light.png` = the wordmark as it is +
 "THE WEB, AUTOMATED..." under it, transparent background. Rebuild: `./make-lockup.sh` (renders `tagline.html`).
