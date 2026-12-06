@@ -1,7 +1,7 @@
 /**
  * All UI words in one place (F-06). Components import from here; no hard-coded labels.
- * Code names stay orchestrator / agent / subagent. Screen words follow specs/SPEC-2-ui.md §2:
- * Orchesh / agent / subagent / helper; never commander, officer, soldier, skill, session, gate, sign, draft,
+ * Code names stay orchestrator / agent / subagent. Screen words follow specs/SPEC-2-ui.md §2, with D-167:
+ * FINORCH / agent / skill / helper; never commander, officer, soldier, subagent, session, gate, sign, draft,
  * version or mission (terms.test.ts scans every value). The work session is not shown; where a page still
  * needs a word for it, it says "work" (D-124).
  */
@@ -10,8 +10,9 @@ export const TERMS = {
   orchestrator: "FINORCH",
   agent: "agent",
   agents: "agents",
-  subagent: "subagent",
-  subagents: "subagents",
+  // D-167 (owner, 6 Dec): a saved task is a "skill" on screen; code, tables and routes keep `subagent`.
+  subagent: "skill",
+  subagents: "skills",
   helper: "helper",
   helpers: "helpers",
   run: "run",
@@ -53,8 +54,8 @@ export const SHELL_TERMS = {
   extension: "extension",
   nav: {
     home: TERMS.home, agents: TERMS.agents, runs: TERMS.runs, subagents: TERMS.subagents, settings: "settings",
-    // menu plan (owner, 6 Dec): library and activity rows; U2: chats row; U10: settings and help icons at the bottom
-    library: "library", activity: "activity", help: "help", chats: "chats",
+    // menu plan (owner, 6 Dec): activity row; U2: chats row; U10: settings and help icons at the bottom
+    activity: "activity", help: "help", chats: "chats",
   },
   /** U2: the chat list beside the menu (and the header popover), and the link to all of them. */
   chatsHead: "chats",
@@ -92,6 +93,8 @@ export const SHELL_TERMS = {
     memorySearch: "search memory",
     memorySearchButton: "search",
     memoryNoMatch: (q: string) => `No rule has “${q}” in it.`,
+    /** Where a remembered rule applies (Settings › Memory). */
+    memoryWhere: { me: "everywhere", site: "on", subagent: `for a ${TERMS.subagent}` },
   },
 } as const;
 
@@ -103,7 +106,7 @@ export const STATE_TERMS = {
   giveOrder: "give an order",
   error: (what: string) => `${what} did not load. The server did not answer.`,
   offline: "You are offline. What you see may be old.",
-  noKey: "Add your Anthropic API key to give orders. Saved subagents can still run.",
+  noKey: `Add your Anthropic API key to give orders. Saved ${TERMS.subagents} can still run.`,
   thisPage: "This page",
   notFoundTitle: "page not found",
   notFound: "This page does not exist, or it was moved.",
@@ -139,7 +142,6 @@ export const USAGE_TERMS = {
   overWarn: (pct: number) => `past your ${pct}% warning`,
   underWarn: (pct: number) => `under your ${pct}% warning`,
   meterLabel: "tokens used this month against the monthly limit",
-  limitLink: "change limit",
   runLabel: (when: string) => `run, ${when}`,
 } as const;
 
@@ -297,12 +299,8 @@ export const DECK_TERMS = {
   routeSite: "the site",
   routeSiteNote: "in your browser",
   routeStep: (n: number) => `step ${n}`,
-  agentsTitle: `your ${TERMS.agents}`,
-  agentsCount: (o: number, s: number) =>
-    `${o} ${o === 1 ? TERMS.agent : TERMS.agents}, ${s} ${s === 1 ? TERMS.subagent : TERMS.subagents}`,
   subagentCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
   trainSubagent: `train a ${TERMS.subagent}`,
-  noAgents: `No ${TERMS.agents} yet. Give an order and I learn it with you.`,
   /** Home empty state (loop 8.4): mascot + up to 4 suggestion cards; a card fills the order box. */
   emptyTitle: "What should I do first?",
   suggestionsLabel: "suggestions",
@@ -368,62 +366,20 @@ export const RUNS_TERMS = {
   yesterday: "yesterday",
 } as const;
 
-/** Agents page (loop 9.3, vcfo-export/Agents.dc.html): cards, chips, activity line, helpers footer. */
+/** Agents page (U5/U6, D-166): a chart. FINORCH on top, its agents below, an agent's skills open under it. */
 export const AGENTS_TERMS = {
   pageTitle: "Agents",
-  lede: `Each ${TERMS.agent} keeps the ${TERMS.subagents} it has learned. Give an order on ${TERMS.home} and ${TERMS.orchestrator} picks one.`,
-  rule: "Agents prepare. You do the rest.",
-  ruleDetail: "No agent logs in, types a captcha, OTP, DSC or EVC, pays or makes the final submit. Those steps are always yours.",
-  subagentCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
-  working: (subagent: string) => `${subagent} running`,
-  waiting: (subagent: string) => `${subagent} waiting on you`,
-  idleSince: (day: string) => `Idle. Last run on ${day}`,
-  idleNever: "Idle. No runs yet",
-  nothingWaiting: "nothing waiting",
-  /** One-line card description from the subagent names (no description column on agents). */
-  describe: (names: readonly string[]) =>
-    names.length === 0
-      ? `No ${TERMS.subagents} learned yet.`
-      : `Does ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}.`,
-  open: "open",
-  openAria: (agent: string) => `open the ${agent} ${TERMS.agent}`,
-  empty: `No ${TERMS.agents} yet. Give an order and ${TERMS.orchestrator} learns your first ${TERMS.subagent}.`,
-  helpersTitle: `Shared ${TERMS.helpers}`,
-  helpersNote: `Every ${TERMS.agent} uses these. You do not give them orders.`,
-  helpers: { explorer: "explorer", resolver: "resolver", "recipe-tidy": "recipe tidy", router: "router" },
-  /** M6 E5: the user's chats (one chat = one agent being built), newest first. */
-  chatsTitle: "Your chats",
-  chatsNote: "One chat builds one agent. Open one to go on.",
-  noOutcome: "No run yet.",
-} as const;
-
-/** Old agents list (FX8.2, Officers.html), now the per-agent subagent list behind /agents/[id]. */
-export const SUBAGENT_LIST_TERMS = {
-  pageTitle: TERMS.agents,
-  allAgents: `all ${TERMS.agents}`,
-  summary: (agents: number, subagents: number) =>
-    `${agents} ${agents === 1 ? TERMS.agent : TERMS.agents}, ${subagents} ${subagents === 1 ? TERMS.subagent : TERMS.subagents}`,
-  subagentCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
-  subagents: TERMS.subagents,
-  subagentsOf: (agent: string) => `${TERMS.subagents} of ${agent}`,
-  showAll: `show all ${TERMS.agents}`,
-  trainSubagent: `teach a ${TERMS.subagent}`,
-  filterNote: (agent: string) => `Showing the ${agent} ${TERMS.agent} only.`,
-  cols: {
-    subagent: TERMS.subagent, agent: TERMS.agent, version: "saved", runs: TERMS.runs, avgTokens: "avg tokens",
-    state: "state", action: "action",
-  },
-  version: (_v: number) => "saved",
-  draft: "not saved",
-  noVersion: "not saved",
-  state: { ready: "ready", save: "your turn, save", failed: "failed, last run", none: "not trained" },
-  open: "open",
-  review: "review",
-  openAria: (name: string) => `open ${name}`,
-  reviewAria: (name: string) => `review ${name} before saving`,
-  empty: `No ${TERMS.agents} yet. Give an order and ${TERMS.orchestrator} learns your first ${TERMS.subagent}.`,
-  noSubagents: `No ${TERMS.subagents} here yet.`,
-  unknownAgent: `There is no ${TERMS.agent} with that name. Showing all ${TERMS.agents}.`,
+  lede: `Open an ${TERMS.agent} to see its ${TERMS.subagents}. Open a ${TERMS.subagent} to run it, see its history or forget it.`,
+  treeLabel: `${TERMS.orchestrator}, its ${TERMS.agents} and their ${TERMS.subagents}`,
+  skillCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
+  /** A ready-made task (the old library): grey until the user teaches it once. */
+  notLearned: "not learned yet",
+  readyTasks: (n: number) => `${n} ready ${n === 1 ? "task" : "tasks"}`,
+  /** Screen-reader hint on a grey skill: what a click does. */
+  startHint: "opens a new chat with the order filled in",
+  state: { working: "running", waiting: "waiting on you", idle: "" },
+  starting: "opening a new chat",
+  startFailed: "The new chat did not open. Try again.",
 } as const;
 
 /** Subagent page (FX8.2, Soldier.html). Value names only, never values (R2, R3). No autonomy (F-09). */
@@ -471,7 +427,6 @@ export const SUBAGENT_TERMS = {
   control: "control",
   run: "run",
   running: "starting",
-  changeSteps: "change steps",
   runFailed: "The run did not start.",
 } as const;
 
@@ -500,32 +455,18 @@ export const HISTORY_TERMS = {
 /** Save a new subagent (FX8.2, SaveSoldier.html). */
 export const SAVE_SUBAGENT_TERMS = {
   pageTitle: `save the new ${TERMS.subagent}`,
-  newVersionTitle: (name: string) => `save ${name.toLowerCase()} again`,
-  crumbSave: "save",
-  trainingDone: (n: string) => `${TERMS.training} run ${n} done`,
   name: `${TERMS.subagent} name`,
-  putUnder: "put it under",
   agentName: (name: string) => `${name} ${TERMS.agent}`,
   best: (pct: number, why: string | null) => `best match ${pct} %${why ? `, ${why}` : ""}`,
-  alsoFits: (pct: number) => `also fits ${pct} %`,
-  samePortal: "same portal",
-  sameWords: "same words",
-  newAgent: `new ${TERMS.agent}`,
-  newAgentName: `new ${TERMS.agent} name`,
-  nameIt: "name it",
   savedSteps: "saved steps",
-  nextRun: "next run: about 0–2k tok",
   gates: "your turn steps",
   values: "value names",
   noValues: "No value names.",
   save: TERMS.saveSubagent,
   saving: "saving",
-  discard: "discard",
-  discardConfirm: "Discard this? It is not saved, and no run can use it.",
   notDraft: "This is already saved or discarded.",
   notFound: "This was not found.",
   checkFailed: "The saved steps failed their check. Teach the task again.",
-  needName: `Enter a name for the new ${TERMS.agent}.`,
   agentGone: `That ${TERMS.agent} is gone. Pick another one.`,
   invalid: "Check the form and try again.",
 } as const;
@@ -785,14 +726,32 @@ export const FEEDBACK_TERMS = {
   thanks: "Thanks. Noted for this run.",
 } as const;
 
-/** Menu plan (owner, 6 Dec 2026): the library and help pages (U3: the your-turn page is gone). Plain words. */
+/** D-167: run and save messages that name a skill (moved here from the engine and actions so the word is in one place). */
+export const SKILL_MSG_TERMS = {
+  notFound: `${TERMS.subagent[0]!.toUpperCase()}${TERMS.subagent.slice(1)} not found.`,
+  noSavedToRunAgain: `This run has no saved ${TERMS.subagent} to run again.`,
+  imported: `Imported ${TERMS.subagent}`,
+  integrityFailed: `This saved ${TERMS.subagent} failed its integrity check.`,
+  recordingNotSaved: `The recording could not be turned into a ${TERMS.subagent}. Record again.`,
+  /** Screen-reader name of a skill circle ("LUT skill, GST agent"). */
+  circleLabel: (acronym: string, agent?: string) => `${acronym} ${TERMS.subagent}${agent ? `, ${agent}` : ""}`.trim(),
+  siteVisited: `site the ${TERMS.subagent} visits`,
+  olderAnswer: `An older answer. Open the ${TERMS.subagent} page for details.`,
+  noRetry: `This run has no ${TERMS.subagent} to retry.`,
+  demoNoSteps: `The recording had no steps, so there is no ${TERMS.subagent} to save.`,
+  newName: `New ${TERMS.subagent}`,
+  /** A short name made longer: "<name> skill". */
+  nameWithWord: (name: string) => `${name} ${TERMS.subagent}`,
+  checkFailed: `This ${TERMS.subagent}'s saved steps failed their check, so the run did not start. Save the ${TERMS.subagent} again.`,
+  offSite: (host: string) =>
+    `the tab is on ${host}, a site this ${TERMS.subagent} does not use and that has no confirmed rule. Confirm the site rule, then resume`,
+  learnedNothing: `Training ended before any step was saved, so there is no ${TERMS.subagent} to save.`,
+  notTurned: `The saved steps could not be turned into a ${TERMS.subagent}. Stop the run, or resume to try again.`,
+  hasSaved: `This run has a saved ${TERMS.subagent}: use its field review.`,
+} as const;
+
+/** Menu plan (owner, 6 Dec 2026): the help page and the recorder import (U3: no your-turn page; D-166: no library page). */
 export const PAGES_TERMS = {
-  libraryTitle: "library",
-  libraryNote: "Ready agents. Pick one: a new chat opens with the order filled in. Change it, then send.",
-  use: "use",
-  labelForUse: (name: string) => `Use ${name}`,
-  makeOwn: "make your own",
-  makeOwnNote: "Type any order in a new chat. FINORCH learns the steps and saves them.",
   /** M14.2: import a Chrome DevTools Recorder file (only steps with an aria name are kept). */
   importTitle: "import a recording",
   importNote: "A Chrome Recorder file (.json). FINORCH keeps the named steps; you check and save them.",
@@ -805,20 +764,27 @@ export const PAGES_TERMS = {
   importFailed: "The steps in this file could not be saved. Try another file.",
   importCardNote: (left: number) =>
     `Imported from a Chrome Recorder file.${left ? ` ${left} step(s) with no aria name were left out.` : ""}`,
-  /** Starter agents. The order text is a template: words in [brackets] are for the user to replace. */
+  /**
+   * Ready-made tasks (the old library, D-166): grey "not learned yet" skills under their agent on the Agents chart.
+   * `agent` names the agent they sit under. The order text is a template: words in [brackets] are for the user to replace.
+   */
   library: [
-    { code: "GST", name: "GST registration", note: "New GST number on the GST portal, up to the ARN.", order: "Register [client name] for GST on the GST portal" },
-    { code: "LUT", name: "LUT renewal", note: "Yearly export letter (LUT) on the GST portal.", order: "File the LUT for [client name] for this year on the GST portal" },
-    { code: "TDS", name: "TDS challan", note: "Fills the TDS challan. You make the payment.", order: "Fill the TDS challan for [client name] for this month" },
-    { code: "ITR", name: "Income tax login check", note: "Opens the income tax portal and checks the return status.", order: "Check the income tax return status of [client name]" },
-    { code: "ROC", name: "Company master data", note: "Looks up a company on the MCA portal.", order: "Look up the master data of [company name] on the MCA portal" },
+    { code: "GST", agent: "GST", name: "GST registration", note: "New GST number on the GST portal, up to the ARN.", order: "Register [client name] for GST on the GST portal" },
+    { code: "LUT", agent: "GST", name: "LUT filing", note: "Yearly export letter (LUT) on the GST portal.", order: "File the LUT for [client name] for this year on the GST portal" },
+    { code: "R1", agent: "GST", name: "GSTR-1", note: "Monthly sales return on the GST portal.", order: "Prepare GSTR-1 for [client name] for [month] on the GST portal" },
+    { code: "R9", agent: "GST", name: "GSTR-9", note: "Yearly GST return on the GST portal.", order: "Prepare GSTR-9 for [client name] for [year] on the GST portal" },
+    { code: "R9C", agent: "GST", name: "GSTR-9C", note: "Yearly GST reconciliation on the GST portal.", order: "Prepare GSTR-9C for [client name] for [year] on the GST portal" },
+    { code: "TDS", agent: "TDS", name: "TDS challan", note: "Fills the TDS challan. You make the payment.", order: "Fill the TDS challan for [client name] for this month" },
+    { code: "ITR", agent: "Income tax", name: "Income tax return status", note: "Opens the income tax portal and checks the return status.", order: "Check the income tax return status of [client name]" },
+    { code: "ROC", agent: "MCA", name: "Company master data", note: "Looks up a company on the MCA portal.", order: "Look up the master data of [company name] on the MCA portal" },
+    { code: "LLP", agent: "MCA", name: "LLP registration", note: "New LLP on the MCA portal, up to the form filing.", order: "Register the LLP [LLP name] on the MCA portal" },
   ],
   helpTitle: "help",
   helpSteps: [
     { head: "1. Give an order", text: "Type what you want in plain words, for example: register a client for GST." },
     { head: "2. FINORCH works in your tab", text: "It opens the site in your browser and does the steps. Each step that works is saved." },
     { head: "3. Your turn", text: "Login, captcha, OTP, Aadhaar, DSC, EVC, payment and the final submit are always yours. FINORCH waits, then goes on." },
-    { head: "4. Next time, one click", text: "The saved agent runs the same steps again. It asks the AI only when the page changed." },
+    { head: "4. Next time, one click", text: `The saved ${TERMS.subagent} runs the same steps again. It asks the AI only when the page changed.` },
   ],
   helpExtension: "The FINORCH extension must be on in this browser. It connects by itself while this app is open.",
   helpValues: "The AI never sees your values. It only names them; code types them into the page.",

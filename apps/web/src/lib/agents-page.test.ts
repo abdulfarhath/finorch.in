@@ -65,6 +65,8 @@ test("page loader gives counts and chip numbers for a seeded user", async () => 
   assert.equal(gst!.name, "GST");
   assert.equal(gst!.code, "A1");
   assert.deepEqual(gst!.subagentNames, ["LUT renewal", "GSTR-1"]);
+  assert.deepEqual(gst!.skillList, [{ id: id(11), name: "LUT renewal" }, { id: id(12), name: "GSTR-1" }]);
+  assert.equal(gst!.slug, "gst");
   assert.equal(gst!.palette, "gst");
   assert.equal(gst!.subagents, 2);
   assert.equal(gst!.running, 2);

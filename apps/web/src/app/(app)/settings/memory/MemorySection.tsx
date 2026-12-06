@@ -4,9 +4,9 @@ import { ListEmpty } from "@/components/states";
 import { withRequestUser } from "@/lib/session";
 import { ForgetAll, ForgetOne } from "./MemoryControls";
 
-const WHERE = { me: "everywhere", site: "on", subagent: "for a subagent" } as const;
 
 const S = SHELL_TERMS.settings;
+const WHERE = S.memoryWhere;
 
 /**
  * M5 D6: Settings › What Orchesh remembers. D-168 / U10: the memory section of settings, with a search (`q`, a plain

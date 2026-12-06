@@ -30,6 +30,7 @@ import {
 import {
   isSecretName, labelOfName, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
+  SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
@@ -1688,7 +1689,7 @@ async function finish(l: Live, note?: string) {
     await db(l, async (t) => {
       await moveTo(l, t, S.running);
       await transition(t, l.runId, S.failed);
-      await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, "Training ended before any step was saved, so there is no subagent to save.", "UNKNOWN", true));
+      await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, SKILL_MSG_TERMS.learnedNothing, "UNKNOWN", true));
     });
     brainEventLater(l.userId, l.runId, "failed"); // M10 I8
     return void runStatusChanged(l.runId, S.failed);
@@ -1741,7 +1742,7 @@ async function finish(l: Live, note?: string) {
     });
   } catch (e) {
     logErr("draft", l.runId, e);
-    await pauseWith(l, "The saved steps could not be turned into a subagent. Stop the run, or resume to try again.", "UNKNOWN");
+    await pauseWith(l, SKILL_MSG_TERMS.notTurned, "UNKNOWN");
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
     return;
   }

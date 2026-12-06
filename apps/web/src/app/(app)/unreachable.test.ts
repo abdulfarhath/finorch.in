@@ -26,6 +26,10 @@ const GONE = [
   "chat/page.tsx",
   "chat/redirect.test.ts",
   "settings/rules/page.tsx",
+  // U6 + U9 audit (D-166): the library and the /skills list merge into the Agents chart; /agents/[id] was a dead redirect
+  "library",
+  "skills/page.tsx",
+  "agents/[id]",
 ];
 
 // U9: the right panel ("now" slot, your-turn block) and the router-pick diagram are gone; the live line is in the chat.
@@ -57,7 +61,7 @@ function files(dir: string): string[] {
   });
 }
 
-const LINK = /["'`](\/your-turn\b|\/sessions\b|\/teach\b|\/skills\/save\/|\/skills\/templates\b|\/welcome\b|\/after-login\b)|\/skills\/\$\{[^}]+\}\/change/;
+const LINK = /["'`](\/your-turn\b|\/sessions\b|\/teach\b|\/skills\/save\/|\/skills\/templates\b|\/welcome\b|\/after-login\b|\/library\b|\/skills["'`?])|\/skills\/\$\{[^}]+\}\/change|["'`]\/agents\/\$\{/;
 
 test("no source file links to a removed page", () => {
   const hits = files(SRC).filter((f) => LINK.test(readFileSync(f, "utf8")));

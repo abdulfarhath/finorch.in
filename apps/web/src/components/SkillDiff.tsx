@@ -1,3 +1,4 @@
+import { SKILL_MSG_TERMS } from "@orchesh/shared";
 import { Minus, PenLine, Plus } from "lucide-react";
 import type { Fieldmap, Gates, Recipe, RecipeStep } from "@orchesh/shared";
 import { Status } from "@/app/(app)/settings/Status";
@@ -108,7 +109,7 @@ export function SkillDiff({ before, after }: { before: SkillFilesView | null; af
   );
   const gateMap = (g: Gates) => new Map(g.map((x) => [`${x.kind}@${x.where.step_id}`, x]));
   const gates = keyedRows(gateMap(before?.gates ?? []), gateMap(after.gates), (k) => `Your turn: ${k.replace("@", " at step ")}`, (g) => `page ${g.where.page}`);
-  const domains = keyedRows(asSet(before?.recipe.domains ?? []), asSet(after.recipe.domains), (d) => `Domain ${d}`, () => "site the subagent visits");
+  const domains = keyedRows(asSet(before?.recipe.domains ?? []), asSet(after.recipe.domains), (d) => `Domain ${d}`, () => SKILL_MSG_TERMS.siteVisited);
   const branchMap = (r?: Recipe) => new Map((r?.branches ?? []).map((b) => [b.when, b.steps.join(", ")]));
   const branches = keyedRows(branchMap(before?.recipe), branchMap(after.recipe), (w) => `Branch when ${w}`, (s) => `steps ${s}`);
 

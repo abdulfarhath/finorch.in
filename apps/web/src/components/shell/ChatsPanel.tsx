@@ -8,7 +8,8 @@ export type ChatRow = { id: string; name: string };
 /**
  * D-165 / U2 + U4: the recent chats as plain links (one line each, the chat open now marked), then "all chats". Used
  * by the chat list beside the menu and by the "previous chats" popover in the chat header. Hook-free, so it renders in
- * a unit test. `all` false: no "all chats" link (the /chats page itself).
+ * a unit test, and in a server page (/chats: no `onPick`, so no event handler crosses to the client Link). `all`
+ * false: no "all chats" link (the /chats page itself).
  */
 export function ChatList({ chats, current, onPick, all = true }: {
   chats: readonly ChatRow[];
@@ -24,14 +25,14 @@ export function ChatList({ chats, current, onPick, all = true }: {
           const href = chatHref(c.id);
           return (
             <li key={c.id}>
-              <Link className="chat-mini-row" href={href} title={c.name} aria-current={c.id === current ? "page" : undefined} onClick={() => onPick?.(href)}>
+              <Link className="chat-mini-row" href={href} title={c.name} aria-current={c.id === current ? "page" : undefined} onClick={onPick ? () => onPick(href) : undefined}>
                 {c.name}
               </Link>
             </li>
           );
         })}
         {all && <li>
-          <Link className="chat-mini-row chat-mini-all" href={ALL_CHATS_HREF} onClick={() => onPick?.(ALL_CHATS_HREF)}>{T.allChats}</Link>
+          <Link className="chat-mini-row chat-mini-all" href={ALL_CHATS_HREF} onClick={onPick ? () => onPick(ALL_CHATS_HREF) : undefined}>{T.allChats}</Link>
         </li>}
       </ul>
     </>

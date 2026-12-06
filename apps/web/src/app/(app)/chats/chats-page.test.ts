@@ -46,3 +46,9 @@ test("on the page itself the list has no 'all chats' link to itself", () => {
   assert.doesNotMatch(html, /all chats/);
   assert.equal((html.match(/href="\/\?chat=/g) ?? []).length, 3);
 });
+
+test("a server page can render the list: no event handler without onPick (Next refuses one on a client Link)", () => {
+  const src = readFileSync(join(import.meta.dirname, "..", "..", "..", "components", "shell", "ChatsPanel.tsx"), "utf8");
+  assert.doesNotMatch(src, /onClick=\{\(\) => onPick\?\./);
+  assert.match(src, /onClick=\{onPick \? \(\) => onPick\(href\) : undefined\}/);
+});
