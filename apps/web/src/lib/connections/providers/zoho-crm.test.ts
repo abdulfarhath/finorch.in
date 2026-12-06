@@ -62,13 +62,13 @@ function fakeZoho(o: { refresh?: "ok" | "dead"; empty?: boolean; more?: boolean 
   return { f, reqs };
 }
 
-async function setup(z: ReturnType<typeof fakeZoho>, expiresAt = Date.now() + 3_600_000) {
+async function setup(z: ReturnType<typeof fakeZoho>, expiresAt = Date.now() + 3_600_000, userId = "u1") {
   const store = memStore();
   await store.saveTokens("zoho-crm", { access_token: OLD, refresh_token: REFRESH, expires_at: expiresAt }, { scopes: ["ZohoCRM.modules.accounts.READ"], accountLabel: null });
   const files = new Map<string, { fileName: string; mime: string; text: string }>();
   const p = providerById("zoho-crm")!;
   const deps: ConnectorDeps = {
-    store, userId: "u1", sessionId: "s1", chatId: "c1", env: ENV, fetch: z.f,
+    store, userId, sessionId: "s1", chatId: "c1", env: ENV, fetch: z.f,
     // As server.ts availableTools: the provider's apiHosts and authScheme.
     available: async () => (await store.list()).filter((r) => r.status === "connected").flatMap((r) =>
       toolsFor([r.provider]).map((tool): AvailableTool => ({ tool, provider: r.provider, app: "Zoho CRM", apiHosts: p.apiHosts ?? [], ...(p.authScheme ? { authScheme: p.authScheme } : {}) }))),
@@ -200,4 +200,20 @@ test("D-172: disconnect revokes the refresh token at accounts.zoho.in with the t
   assert.equal(rv.url.searchParams.get("token"), REFRESH);
   assert.equal(rv.body, "", "no client secret is sent to revoke");
   assert.equal(s.store.rows.has("zoho-crm"), false);
+});
+
+test("review: one user's 100 Zoho calls in a minute do not make another user wait (the limit is per user, not one bucket for the server)", async () => {
+  // The earlier tests here made calls as u1 in this minute; a fresh user still has its whole minute.
+  const work = (async () => {
+    const other = await setup(fakeZoho(), Date.now() + 3_600_000, "u-other");
+    for (let i = 0; i < 100; i++) assert.ok((await other.run("list_contacts", {})).ok);
+    const s = await setup(fakeZoho());
+    return s.run("list_leads", {});
+  })();
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<"late">((res) => { timer = setTimeout(() => res("late"), 5000); timer.unref(); });
+  const r = await Promise.race([work, late]);
+  clearTimeout(timer);
+  assert.notEqual(r, "late", "a user waited on another user's minute");
+  assert.ok(r !== "late" && r.ok);
 });

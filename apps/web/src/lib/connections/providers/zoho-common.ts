@@ -53,7 +53,8 @@ export const zohoTiming = { waitMs: (retryAfter: string | null) => Math.min(RETR
 /**
  * D-172: the copied Zoho client on the user's link. `ctx.authFetch` adds the token (only to www.zohoapis.in) and does
  * the one refresh after a 401, so the client sends no token and does not refresh. A 429 gets one more try after
- * Retry-After (at most 10 s); a second 429 throws. The shared limiter keeps each organization under 100 calls a minute.
+ * Retry-After (at most 10 s); a second 429 throws. The shared limiter keeps each user's calls to one organization (or to
+ * CRM, which has no org id here) under 100 a minute; keyed by user too, so one user never stalls another (review fix).
  */
 export function zohoClient(ctx: ToolCtx, baseUrl: string, orgId: string | null = null): ZohoClient {
   return new ZohoClient({
@@ -63,6 +64,7 @@ export function zohoClient(ctx: ToolCtx, baseUrl: string, orgId: string | null =
     getAccessToken: async () => "",
     fetchImpl: ((url: string | URL | Request, init?: RequestInit) => ctx.authFetch(String(url), { ...init, signal: AbortSignal.timeout(20_000) })) as typeof fetch,
     refreshOn401: false,
+    limitScope: ctx.userId,
     maxRetries: 1,
     backoffMs: (retryAfter) => zohoTiming.waitMs(retryAfter),
   });

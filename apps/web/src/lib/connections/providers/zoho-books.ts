@@ -14,7 +14,7 @@
  *
  * Limits: Zoho allows 100 requests a minute per organization. A 429 gets one more try after a short wait (Retry-After,
  * at most 10 s); a second 429 is a plain error ("That app did not answer"); the shared limiter keeps each organization
- * under 100 calls a minute. OAuth and the client: zoho-common.ts.
+ * under 100 calls a minute per user (review fix: not one bucket for the whole server). OAuth and the client: zoho-common.ts.
  */
 import { type ConnectorTool, type ToolCtx } from "@orchesh/shared";
 import { z } from "zod";

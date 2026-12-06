@@ -32,6 +32,12 @@ export interface ZohoClientOptions {
   refreshOn401?: boolean;
   /** D-172: the wait before 429 retry `attempt` (0, 1, ...). Default: Retry-After, else 1 s, 2 s, 4 s, 8 s. */
   backoffMs?: (retryAfter: string | null, attempt: number) => number;
+  /**
+   * D-172 (review): who the per-minute budget belongs to, added to the limiter key. vcfo served one firm, so
+   * `baseUrl|orgId` was enough; FINORCH serves many users, and a CRM call or a Books `/organizations` call has no org
+   * id, so every user would share one bucket (one user's calls would stall everyone else's).
+   */
+  limitScope?: string;
 }
 
 export class ZohoApiError extends Error {
@@ -110,7 +116,7 @@ export class ZohoClient {
   /** GET a JSON body. 204 reads as `{}`. */
   async get<T = Record<string, unknown>>(path: string, query: Query = {}): Promise<T> {
     const url = this.url(path, query);
-    const limitKey = `${this.opts.baseUrl}|${this.opts.orgId ?? '-'}`;
+    const limitKey = `${this.opts.baseUrl}|${this.opts.orgId ?? '-'}|${this.opts.limitScope ?? '-'}`; // D-172: + limitScope
     let refreshed = false;
     let forceRefresh = false;
     let attempt = 0;
