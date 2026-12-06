@@ -16,3 +16,4 @@ export * from "./live-line.ts";
 export * from "./connectors.ts";
 export * from "./connections.ts";
 export * from "./downloads.ts";
+export * from "./build-info.ts";

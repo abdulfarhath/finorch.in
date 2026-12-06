@@ -182,23 +182,37 @@ const randomToken = (t: string) =>
   !UUID.test(t) && /\d/.test(t) && /[A-Za-z]/.test(t) && (/^[0-9a-f]+$/i.test(t.replace(/[-_]/g, "")) || (/[a-z]/.test(t) && /[A-Z]/.test(t)));
 
 /**
+ * D-secret1: a value NAME (`session.<snake_case>`, `file.<snake_case>`: SESSION_VALUE_RE / SESSION_FILE_RE in
+ * packages/shared value-names.ts) is a reference the AI may write (R2), never a secret. It stands alone: start, space or
+ * plain punctuation before it; end, space or plain punctuation after it. "session.mail_1Tiger@123" is not one.
+ */
+const VALUE_NAME = /(?<=^|[\s,;:'"()[\]{}<>=])(?:session|file)\.[a-z][a-z0-9_]{0,59}(?=$|[\s.,;:!?'"()[\]{}<>])/g;
+
+/**
  * R1 (6 Dec 2026): true when the hint holds a secret-looking token. scanPii has no password pattern, so
  * "password is Tiger@123" passed before. Refused: a secret word (password, pwd, pin, otp, ...) followed by a token
  * with a digit or a symbol, or followed by "is" / ":" / "=" and any word that does not describe the field; and any
  * token that mixes letters, digits and a symbol.
  * G4 (D-146): also an OTP / verification code ("otp is 123456", "code: 4821"), an API key or token ("sk-ant-…",
  * "sk-…", "ghp_…", "Bearer …") and a long random-looking base64 / hex token (32+ characters).
+ * D-secret1: a value name (`session.mail_1`, also inside JSON such as `{"to":"session.mail_1"}`) is not a mixed token
+ * and is not the secret after a secret word ("password is session.password_x" names the vault value). The shape and
+ * long-token checks still run on the text as typed, so a real secret next to a name is still caught.
  */
 export function hintHasSecret(hint: string): boolean {
   if (SECRET_SHAPES.some((re) => re.test(hint))) return true;
   for (const m of hint.matchAll(LONG_TOKEN)) if (randomToken(m[0].replace(/=+$/, ""))) return true;
-  const raw = hint.toLowerCase().split(/\s+/).filter(Boolean);
+  // Each value name becomes its own word, so the JSON quotes and braces around it are separate words.
+  // A name counts only as typed (lower case), so "session.Abc1_x" is still checked as a word.
+  const names = new Set(hint.match(VALUE_NAME) ?? []);
+  const raw = hint.replace(VALUE_NAME, " $& ").toLowerCase().split(/\s+/).filter(Boolean);
   // "pwd=abc" / "password:abc" -> "pwd", "=", "abc"
   const toks = raw.flatMap((t) => {
     const m = /^([\p{L}]+)([:=])(.*)$/u.exec(t);
     return m ? [m[1]!, m[2]!, ...(m[3] ? [m[3]] : [])] : t.endsWith(":") && t.length > 1 ? [t.slice(0, -1), ":"] : [t];
   });
-  if (toks.some((t) => mixedToken(cutEdges(t)))) return true;
+  const isName = (t: string) => names.has(t);
+  if (toks.some((t) => !isName(t) && mixedToken(cutEdges(t)))) return true;
   for (let i = 0; i < toks.length; i++) {
     const two = i + 1 < toks.length ? `${cutEdges(toks[i]!)} ${cutEdges(toks[i + 1]!)}` : "";
     const word = SECRET_WORD.test(two) ? (i++, two) : cutEdges(toks[i]!);
@@ -207,7 +221,7 @@ export function hintHasSecret(hint: string): boolean {
     const sep = j < toks.length && SEPARATOR.has(toks[j]!);
     if (sep) j++;
     const next = j < toks.length ? cutEdges(toks[j]!) : "";
-    if (!next) continue;
+    if (!next || isName(toks[j]!)) continue;
     if (/[\p{N}]/u.test(next) || /[^\p{L}\p{N}]/u.test(next)) return true;
     if (sep && !NOT_SECRET.has(next)) return true;
   }

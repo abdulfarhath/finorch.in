@@ -852,3 +852,18 @@ export const DOWNLOADS_TERMS = {
     },
   },
 } as const;
+
+/** CORE2-6 (D-live1): which build runs. App BuildBadge and the extension side panel footer. */
+export const BUILD_TERMS = {
+  build: "build",
+  noGit: "no git",
+  started: (time: string) => `started ${time}`,
+  restartNeeded: "server runs older code: restart needed",
+  restartShort: "restart needed",
+  newer: "A newer FINORCH is running.",
+  reload: "reload",
+  ext: "extension",
+  app: "app",
+  appUnreachable: "app not reachable",
+  updateExt: (min: string) => `update the extension (the app needs ${min} or newer)`,
+} as const;

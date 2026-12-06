@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { SHELL_TERMS as T } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ExtDot, type ExtLink } from "./ExtensionLink";
+import { BuildBadge } from "./BuildBadge";
 import { BrandMark, BrandWordmark, ICONS } from "./icons";
 import { focusLeft } from "./shell-rules";
 import { NAV, USER_LINKS } from "./nav";
@@ -64,6 +65,7 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
       <div className="snav-end">
         <ExtDot ext={ext} />
         <UserMenu data={data} />
+        <BuildBadge />
       </div>
     </aside>
   );

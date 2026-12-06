@@ -27,7 +27,7 @@ export function McpServers({ servers, pending, onMark, onDisconnect }: {
         <li key={s.provider} className="conn-mcp-server">
           <div className="conn-mcp-head">
             <span className="conn-name">{s.host}</span>
-            <span className={`conn-chip is-${s.status === "connected" ? "connected" : "soon"}`}>{s.status === "connected" ? T.state.connected : T.expired}</span>
+            <span className={s.status === "connected" ? "small muted" : "small conn-err"}>{s.status === "connected" ? T.connectedNoLabel : T.expired}</span>
             <button type="button" className="btn btn--secondary btn--sm conn-btn" aria-label={T.disconnectLabel(s.host)} disabled={pending} onClick={() => onDisconnect(s.provider, s.host)}>
               {T.disconnect}
             </button>

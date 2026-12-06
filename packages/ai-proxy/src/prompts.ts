@@ -3,10 +3,11 @@
  * front matter from disk; never rewrites them. Splits each prompt for caching (docs/06 §5):
  * stable text (system, cached) first, then the variable sections, cut at `<!-- cache breakpoint -->`.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import type { TextBlockParam, Tool } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
+import { readLive } from "./live-file.ts";
 
 // orchestrator-v21.md (v2.1, was orchestrator.md) + card.schema.json stay only for the evals runner (apps/simulator evals/route.ts);
 // the app uses orchestrator.md (was commander.md, FX4.4 / loop 10.3).
@@ -91,59 +92,66 @@ export interface CodeTool {
 /** Front matter `schema:` names a file in the repo (else code must supply the tool). */
 const isSchemaFile = (s: string) => /^[\w./-]+\.json$/.test(s);
 
-const cache = new Map<PromptName, Prompt | Omit<Prompt, "tool">>();
-/** D-154: in dev a prompt file edit is read again on the next call (no server restart); production keeps the cache. */
-const DEV = process.env.NODE_ENV !== "production";
-const mtimes = new Map<PromptName, number>();
-const promptMtime = (name: PromptName) => {
-  try {
-    return statSync(join(repoRoot(), "prompts", "system", `${name}.md`)).mtimeMs;
-  } catch {
-    return 0;
-  }
+/**
+ * D-rev15: the absolute path of a front matter schema file, only inside `<root>/prompts/schemas/`. A `..` segment,
+ * an absolute path or anything that resolves outside that folder throws (a prompt file cannot read other files).
+ */
+export const schemaPath = (root: string, schema: string): string => {
+  if (schema.split(/[\\/]/).includes("..")) throw new Error(`schema path ${schema}: ".." is not allowed`);
+  const base = resolve(root, "prompts", "schemas") + sep;
+  const full = resolve(root, schema);
+  if (!full.startsWith(base)) throw new Error(`schema path ${schema}: must be under prompts/schemas/`);
+  return full;
 };
 
-/**
- * Loads a prompt. `codeTool` is required when the front matter names no schema file (orchestrator) and replaces
- * the file tool otherwise; the cached prompt text is shared either way.
- */
-export const loadPrompt = (name: PromptName, codeTool?: CodeTool): Prompt => {
-  const hit = cache.get(name);
-  if (hit && (!DEV || promptMtime(name) === mtimes.get(name))) return withTool(name, hit, codeTool);
-  const dir = repoRoot();
-  const raw = readFileSync(join(dir, "prompts", "system", `${name}.md`), "utf8").replace(/\r\n/g, "\n");
+type PromptText = Omit<Prompt, "tool" | "id"> & { fileId: string; schema: string };
+
+/** One prompt file: front matter + text split for caching. The name checks are in loadPrompt. */
+const parsePromptFile = (text: string): PromptText => {
+  const raw = text.replace(/\r\n/g, "\n");
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw);
-  if (!m) throw new Error(`prompt ${name}: no front matter`);
+  if (!m) throw new Error("no front matter");
   const meta = zMeta.parse(Object.fromEntries(m[1]!.split("\n").map((l) => {
     const i = l.indexOf(":");
     return [l.slice(0, i).trim(), l.slice(i + 1).trim()];
   })));
-  if (meta.id !== name) throw new Error(`prompt ${name}: front matter id is ${meta.id}`);
   const sections = m[2]!.split(/^(?=# )/m);
   const first = sections.findIndex((s) => s.includes("{{"));
-  if (first < 1) throw new Error(`prompt ${name}: needs stable text before its variables`);
-  const fileTool = isSchemaFile(meta.schema)
-    ? { tool: toTool(JSON.parse(readFileSync(join(dir, meta.schema), "utf8")) as JsonSchema) }
-    : {};
-  const p: Prompt | Omit<Prompt, "tool"> = {
-    id: name,
+  if (first < 1) throw new Error("needs stable text before its variables");
+  return {
+    fileId: meta.id,
+    schema: meta.schema,
     version: meta.version,
     modelClass: meta.model_class,
     thinking: meta.extended_thinking === "true",
     stable: sections.slice(0, first).join("").trim(),
     dynamic: sections.slice(first).join("").split(BREAKPOINT).map((s) => s.trim()),
-    ...fileTool,
   };
-  cache.set(name, p);
-  if (DEV) mtimes.set(name, promptMtime(name));
-  return withTool(name, p, codeTool);
 };
+const parseToolFile = (text: string): Tool => toTool(JSON.parse(text) as JsonSchema);
 
-function withTool(name: PromptName, p: Prompt | Omit<Prompt, "tool">, codeTool?: CodeTool): Prompt {
-  if (codeTool) return { ...p, tool: { ...codeTool, input_schema: { ...codeTool.input_schema, type: "object" } } };
-  if ("tool" in p) return p;
+/**
+ * Loads a prompt. `codeTool` is required when the front matter names no schema file (orchestrator) and replaces
+ * the file tool otherwise. The prompt file and its schema file are read through readLive (D-154, D-live1): in dev an
+ * edit of either is used on the next call (no server restart); production reads each once.
+ */
+export const loadPrompt = (name: PromptName, codeTool?: CodeTool): Prompt => loadPromptFrom(repoRoot(), name, codeTool);
+
+/** loadPrompt with the repo root given (tests use a temp folder with prompts/system and prompts/schemas). */
+export const loadPromptFrom = (dir: string, name: PromptName, codeTool?: CodeTool): Prompt => {
+  let p: PromptText;
+  try {
+    p = readLive(join(dir, "prompts", "system", `${name}.md`), "prompt", parsePromptFile);
+  } catch (e) {
+    throw new Error(`prompt ${name}: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+  }
+  if (p.fileId !== name) throw new Error(`prompt ${name}: front matter id is ${p.fileId}`);
+  const { fileId: _f, schema, ...text } = p;
+  const base = { id: name, ...text };
+  if (codeTool) return { ...base, tool: { ...codeTool, input_schema: { ...codeTool.input_schema, type: "object" } } };
+  if (isSchemaFile(schema)) return { ...base, tool: readLive(schemaPath(dir, schema), "tool", parseToolFile) };
   throw new Error(`prompt ${name}: front matter names no schema file; the caller must pass the tool schema`);
-}
+};
 
 /** Fills `{{name}}` slots. Every slot needs a variable and every variable needs a slot. */
 export const render = (p: Prompt, vars: Record<string, string>) => {
