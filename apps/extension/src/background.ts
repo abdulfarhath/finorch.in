@@ -618,12 +618,18 @@ async function startV3(m: StartMsg): Promise<AppReply> {
   // CORE2-5 phase 2 [use this tab]: a run held for its closed tab (or after a browser restart: tab ids are new) re-pins
   // to the allowed tab in front. The server cleared runs.tab_id; the first snapshot pins this tab and ends the hold.
   if (m.use_tab) {
-    const pick = useThisTab(await tabsSeen(), (u) => isAllowedUrl(u, hosts));
+    const pick = useThisTab(await tabsSeen(), (u) => isAllowedUrl(u, hosts), m.tab_origin);
     if (!pick) return { ok: false, error: "no_tab", detail: hosts.join(", ").slice(0, 300) };
     runTabId = pick.tab;
     const view: RunView = { runId: m.run_id, mode: m.mode, phase: "running", tabId: pick.tab, pinned: true, pinOrigin: pick.origin };
     if (m.who) view.who = m.who;
     if (m.title) view.title = m.title;
+    // D-rev21: a replay restarts from its start page (the server sends it): load it unless the tab shows it already.
+    if (m.start_url && !(await onStartPage(pick.tab, m.start_url))) {
+      const c = await checkUrl(m.start_url);
+      if (!c.ok) return { ok: false, error: START_ERROR[c.failure], ...(c.host ? { detail: c.host } : {}) };
+      if ((await openUrl(c.url, pick.tab)) === undefined) return { ok: false, error: "open_failed" };
+    }
     await beginRun(m.run_id, view);
     await chrome.tabs.update(pick.tab, { active: true }).catch(() => undefined);
     await sendFresh(m.run_id).catch(() => undefined);

@@ -14,7 +14,7 @@
  */
 import { runName } from "../list-format";
 import {
-  agents, aiUsage, and, asc, chatOfRun, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
+  agents, aiUsage, and, asc, chatOfRun, desc, eq, evidence, messages, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type HandoverKind, type Recipe, type StepMethod, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
@@ -74,6 +74,18 @@ export async function writeReplayCard(tx: Tx, userId: string, sessionId: string 
 export async function appendRunCard(tx: Tx, userId: string, sessionId: string, card: TemplateCardValue, runId?: string): Promise<void> {
   const chatId = await runCardChat(tx, userId, sessionId, card, runId);
   await appendCard(tx, userId, "assistant", card, { by: "code", chatId });
+}
+
+/**
+ * D-rev21 (A1): true when the run's newest your_turn card already says these lines. A setup wait whose cause did not
+ * change (the user pressed done, the cap is still reached) keeps its one card: no second card.
+ */
+export async function sameTurnCard(tx: Tx, runId: string, lines: readonly string[]): Promise<boolean> {
+  const [m] = await tx.select({ card: messages.card }).from(messages)
+    .where(sql`${messages.card}->>'t' = 'your_turn' and ${messages.card}->'data'->>'runId' = ${runId}`)
+    .orderBy(desc(messages.createdAt)).limit(1);
+  const ins = (m?.card as { data?: { instructions?: unknown } } | undefined)?.data?.instructions;
+  return Array.isArray(ins) && JSON.stringify(ins) === JSON.stringify(lines);
 }
 
 /** Plain error card for a training / demo run: which step failed, in plain words (CARRY_OVER §3). */

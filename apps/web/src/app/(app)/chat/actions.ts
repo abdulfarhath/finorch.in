@@ -43,7 +43,9 @@ import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/li
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
-import { knownCard, knownSubagent, routeChatOrder } from "@/lib/known-subagent";
+import { knownCard } from "@/lib/known-subagent";
+import { routeSkill } from "@/lib/route-skill";
+import { sameHost } from "@/lib/route-skill-check";
 import { errorCard, route } from "@/lib/orchestrator";
 import { answerWaiting, looksLikeOrder, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -407,14 +409,18 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
     return { chatId, checking: [] as string[] };
   }
   const session = sessionId ? { id: sessionId } : await userSession(tx, user.id);
-  // CORE2-5 RN-1: known skill first (this chat's own skill, else a known skill of the user), then the router; a
-  // learning start goes under the chat's agent (RN-2).
-  // CORE2-5 phase 2 (RN-1, runs:known-skill-routed-first): a new chat's order that clearly fits a known skill replays it
-  // (the D-rev20 "I know this one" card stays for a chat that already has its own task: nextRun).
-  const routed = await routeChatOrder(tx, chatId, text);
-  const reply = "skillId" in routed
-    ? { run: { subagentId: routed.skillId, agentId: routed.agentId }, by: "router" as const, tok: 0 }
-    : await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? routed.agentId ?? undefined });
+  // CORE2-5 RN-1 / D-rev21 (SPEC-5 A7): known skill first. The model picks the saved skill (route_skill), code checks
+  // the pick (real id, the order's site is the skill's site, same action). A new chat owns no skill, so a known skill
+  // is only offered ("I know this one": [run it] [learn again], D-rev20); it never runs unasked. A learning start goes
+  // under the chat's agent (RN-2).
+  const chatAgent = (await chatAgentSkill(tx, chatId))?.agentId ?? null;
+  const pick = await routeSkill(tx, { userId: user.id, sessionId: session.id }, text);
+  if (pick.skill) {
+    const k = { subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 };
+    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }), { chatId });
+    return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: k.subagentId }) };
+  }
+  const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? chatAgent ?? undefined });
   if ("card" in reply) await appendCard(tx, user.id, "assistant", reply.card, { by: reply.by, tok: reply.tok, chatId });
   const linked = extractHosts(text);
   const fromSkill = ("run" in reply ? await savedSkillHosts(tx, reply.run.subagentId) : []).filter((h) => !linked.includes(h));
@@ -426,23 +432,17 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
   const dispatch = await dispatchFor(tx, "run" in reply ? reply.run : "learn" in reply ? reply : reply.card);
   if ("learn" in reply) {
     const learn = { ...reply.learn, taskText: reply.learn.taskText || text };
-    // M5 D4: a saved subagent that does this by intent (goal + site): offer it instead of learning again.
-    const known = await knownSubagent(tx, text);
-    if (known) {
-      await appendCard(tx, user.id, "assistant", knownCard(known, learn), { chatId });
-      return { chatId, checking, dispatch: await dispatchFor(tx, { subagentId: known.subagentId }) };
-    }
+    // D-rev21: a saved skill that does this was already asked for above (route_skill); no word-overlap guess here.
     const r = await startTraining(tx, user, chatId, learn);
     return { chatId, checking: [] as string[], dispatch, site: { ...r, checking: [...checking, ...(r.checking ?? [])] } };
   }
   if (!("run" in reply)) return { chatId, checking, dispatch };
-  // loop 9.4: a saved subagent that fits runs at once (no agent choice card), unless one of its sites still waits
-  // for the user's allow (the rule card above): then the user runs it from the saved list after allowing.
-  if (checking.length || !(await sitesAllowed(tx, hosts.map((h) => h.host)))) {
-    await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
-    return { chatId, checking, dispatch };
-  }
-  return { chatId, checking, dispatch, start: await startSubagentRun(tx, user, chatId, reply.run.subagentId, text) };
+  // D-rev21 (D-rev20 rule): the router's keyword pick in a new chat is offered too ("I know this one"), never run
+  // unasked: only the chat that owns a skill replays it without asking (nextRun).
+  const [sub] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, reply.run.subagentId)).limit(1);
+  const k = { subagentId: reply.run.subagentId, agentId: reply.run.agentId, name: sub?.name ?? "a saved skill", score: 0 };
+  await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }), { chatId });
+  return { chatId, checking, dispatch };
 }
 
 /** M3 C1: run statuses that have not ended: a message then is a turn of that run. */
@@ -523,31 +523,31 @@ async function nextRun(
   }
   // CORE2-5 RN-3: the next order of this chat routes "known skill first": the chat's own skill (same intent, new
   // values) replays; never a new learning run for a task the chat already saved.
-  // CORE2-5 phase 2: a site the order names by its word ("on youtube", no dot; an allowed site) that is not the
-  // chat's site is a new site too: its start page opens in its own tab, never in the chat's tab.
-  if (!n.newSite) {
-    const guess = await guessStartUrl(tx, n.text);
-    const named = guess ? new URL(guess).hostname : null;
+  // D-rev21 (SPEC-5 A7): the model reads the order once (route_skill): the saved skill that does it (code-checked:
+  // real id, the skill's site, same action) and the order's site. The site is where the order says the task is done,
+  // never a word of the message body ("message ravi saying check amazon" stays in the chat's site).
+  const chat = await chatAgentSkill(tx, chatId);
+  const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site });
+  if (!n.newSite && pick.site) {
     const cur = n.site ? siteStartUrl(n.site) : undefined;
     const curHost = cur ? new URL(cur).hostname : null;
-    const same = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
-    if (named && (!curHost || !same(named, curHost))) n = { ...n, site: named, newSite: true };
+    if (!curHost || !sameHost(pick.site, curHost)) n = { ...n, site: pick.site, newSite: true };
   }
-  // D-rev20: a site the chat did not work on (turn.newSite) skips the chat's own skill.
-  const routed = await routeChatOrder(tx, chatId, n.text, { newSite: n.newSite });
-  if ("skillId" in routed && routed.via === "known") {
-    // D-rev20: a skill found by intent only is offered ("I know this one"), never replayed unasked.
-    const learn = { taskText: n.text, ...(n.agentId ?? routed.chatAgentId ? { agentId: n.agentId ?? routed.chatAgentId! } : {}) };
-    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: routed.skillId, agentId: routed.agentId, name: routed.name ?? "a saved skill", score: 0 }, learn), { chatId });
-    return { chatId, checking: [] as string[] };
-  }
-  if ("skillId" in routed) {
-    if (!(await sitesAllowed(tx, await savedSkillHosts(tx, routed.skillId)))) {
+  if (pick.skill && pick.skill.id === chat?.subagentId && !n.newSite) {
+    // RN-3: the chat's own skill (same task, new values) replays; never a new learning run for it.
+    if (!(await sitesAllowed(tx, pick.skill.sites))) {
       await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
       return { chatId, checking: [] as string[] };
     }
-    return { chatId, checking: [] as string[], start: await startSubagentRun(tx, user, chatId, routed.skillId, n.text) };
+    return { chatId, checking: [] as string[], start: await startSubagentRun(tx, user, chatId, pick.skill.id, n.text) };
   }
+  if (pick.skill) {
+    // D-rev20: a skill this chat does not own is offered ("I know this one"), never replayed unasked.
+    const learn = { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}) };
+    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 }, learn), { chatId });
+    return { chatId, checking: [] as string[] };
+  }
+  const routed = { agentId: chat?.agentId ?? null };
   const startUrl = n.site ? siteStartUrl(n.site) : undefined;
   const context = chatContext({ prevGoal: n.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: n.text });
   // The task's own site: the open tab is used (no start_url). A newly named host: its start page opens.

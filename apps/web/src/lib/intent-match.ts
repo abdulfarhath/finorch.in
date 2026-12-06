@@ -45,19 +45,6 @@ const siteWords = (sites: readonly string[]) =>
   new Set(sites.flatMap((h) => h.toLowerCase().split(".")).filter((w) => w.length > 1 && !HOST_NOISE.has(w)));
 const sameHost = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 
-/**
- * CORE2-5 phase 2 (RN-1): the same task in other words. Each word maps to one canonical word ("send" = "message",
- * "hi" = "hello"); joining words ("saying") are dropped. Small and hand-made: only common order verbs and greetings.
- */
-// shortcut: a hand-made word list — upgrade: learn the words from orders that were run with [run it] on "I know this one"
-const SAME_WORD: Record<string, string> = {
-  send: "message", text: "message", msg: "message", ping: "message", write: "message", dm: "message", tell: "message",
-  hi: "hello", hey: "hello", hii: "hello", namaste: "hello", greet: "hello",
-  watch: "play", listen: "play", find: "search", look: "search",
-};
-const JOIN_WORDS = new Set(["saying", "say", "says", "that", "as"]);
-const canon = (toks: readonly string[]) => toks.filter((t) => !JOIN_WORDS.has(t)).map((t) => SAME_WORD[t] ?? t);
-
 /** Dice overlap of two token sets (0..1). */
 function dice(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   if (!a.size || !b.size) return 0;
@@ -77,14 +64,14 @@ export function intentScore(order: string, c: IntentCandidate, vocab: ReadonlySe
   if (hosts.length && !hosts.some((h) => sites.some((s) => sameHost(h, s)))) return 0;
   const words = siteWords(sites);
   for (const [say, host] of Object.entries(SITE_ALIAS)) if (words.has(host)) words.add(say); // "gmail" names mail.google.com
-  const all = canon(tokens(order.replace(HOST_RE, " ")));
+  const all = tokens(order.replace(HOST_RE, " "));
   // D-rev20: a site named without a dot ("on instagram") that this candidate does not use: not this skill.
   if (all.some((t) => vocab.has(t) && !words.has(t))) return 0;
   const own = new Set(all.filter((t) => !words.has(t)));
   if (!own.size) return 0;
   let best = 0;
   for (const p of [c.goal, c.name, ...c.examples, c.keywords.join(" ")]) {
-    best = Math.max(best, dice(own, new Set(canon(tokens(p)).filter((t) => !words.has(t)))));
+    best = Math.max(best, dice(own, new Set(tokens(p).filter((t) => !words.has(t)))));
   }
   if (!best) return 0;
   const named = hosts.length > 0 || all.some((t) => words.has(t));

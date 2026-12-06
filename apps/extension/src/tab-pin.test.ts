@@ -90,3 +90,13 @@ test("CORE2-5 phase 2 [use this tab]: the run re-pins to the allowed tab the use
   assert.deepEqual(useThisTab(tabs, ok), { tab: 9, origin: "web.whatsapp.com" });
   assert.equal(useThisTab([{ id: 7, url: "https://news.example.com/", lastAccessed: 5 }], ok), undefined, "no allowed tab: nothing to pin");
 });
+
+test("D-rev21 [use this tab]: only a tab on the run's own site: a GST tab cannot take a WhatsApp run", () => {
+  const ok = () => true;
+  const tabs: TabSeen[] = [
+    { id: 4, url: "https://web.whatsapp.com/", lastAccessed: 10 },
+    { id: 7, url: "https://services.gst.gov.in/", lastAccessed: 50 },
+  ];
+  assert.deepEqual(useThisTab(tabs, ok, "web.whatsapp.com"), { tab: 4, origin: "web.whatsapp.com" });
+  assert.equal(useThisTab([tabs[1]!], ok, "web.whatsapp.com"), undefined, "the GST tab in front is not used");
+});

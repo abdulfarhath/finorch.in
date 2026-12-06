@@ -108,8 +108,10 @@ export class FakeExtension {
       const hosts = await this.allowed();
       // CORE2-5 phase 2 [use this tab] (background.ts startV3): re-pin to the allowed tab in front, then a fresh snapshot.
       if (m.use_tab) {
-        const p = useThisTab(this.browser.liveTabs().map((t) => ({ id: t.id, url: t.url, lastAccessed: t.lastAccessed })), (u) => this.isAllowed(u, hosts));
+        const p = useThisTab(this.browser.liveTabs().map((t) => ({ id: t.id, url: t.url, lastAccessed: t.lastAccessed })), (u) => this.isAllowed(u, hosts), m.tab_origin);
         if (!p) return { ok: false as const, error: "no_tab", detail: hosts.join(", ") };
+        const t = this.browser.tab(p.tab)!;
+        if (m.start_url && needsNavigate(t.url, m.start_url)) await this.browser.load(t, m.start_url, "GET", new URLSearchParams());
         const open = this.runId === m.run_id && this.socket?.readyState === 1;
         if (open) { this.runTab = p.tab; this.runTabs.set(m.run_id, p.tab); } else this.switchTo(m.run_id, m.mode, p.tab);
         this.pinned = true;

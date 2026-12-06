@@ -47,7 +47,7 @@ import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import { notePage, staticSetIfGrown } from "./pages";
 import {
-  errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, writeReplayCard, yourTurnCard,
+  errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, sameTurnCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
 import { approveCard, clickedWords, reaskWords } from "./hands-cards";
@@ -351,9 +351,9 @@ async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promis
     if (extra) await extra(t);
     await openGate(t, st.runId, { kind: G.SETUP, stepId: null }); // no step: continue does not mark a step done
     await audit(t, { userId: st.userId, actor: "system", action: "run.wait_setup", target: st.runId, detail: `${code}: ${reason}`.slice(0, 200) });
-    await writeReplayCard(t, st.userId, st.sessionId, {
-      t: "your_turn", v: 1,
-      data: { runId: st.runId, stepNo: Math.max(0, stepNoOf(st, st.current?.id)), kind: "OTHER", instructions: setupLines(reason) },
+    // D-rev21: one card while the cause stays the same (pressing done again does not add a card).
+    if (!(await sameTurnCard(t, st.runId, setupLines(reason)))) await writeReplayCard(t, st.userId, st.sessionId, {
+      t: "your_turn", v: 1, data: { runId: st.runId, stepNo: 0, kind: "OTHER", instructions: setupLines(reason) },
     });
     const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
     return r!.status;

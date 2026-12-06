@@ -16,7 +16,7 @@ import { laterIdle } from "@/lib/later";
 import "@/lib/engine/loop";
 import "@/lib/engine/training";
 import { benchDb, type BenchDb } from "./db";
-import { brainPolicy, orderSitePolicy, orderValuesPolicy, resolverPolicy, routePolicy, summaryPolicy, tidyPolicy, type BrainWords } from "./brain-policy";
+import { brainPolicy, orderSitePolicy, orderValuesPolicy, resolverPolicy, routePolicy, routeSkillPolicy, summaryPolicy, tidyPolicy, type BrainWords } from "./brain-policy";
 import { liteScript, siteScript, whatsappScript, youtubeScript, type ExplorerScript } from "./explorer-policy";
 import { Browser, type Tab } from "./browser";
 import { FakeExtension } from "./ext";
@@ -72,6 +72,7 @@ export class World {
       recipe_tidy: tidyPolicy,
       chat_summary: summaryPolicy,
       order_site: orderSitePolicy,
+      route_skill: routeSkillPolicy,
       act: resolverPolicy,
       ...(o.model ?? {}),
     });

@@ -213,3 +213,11 @@ test("CORE2-5 phase 2: a run held for its tab offers [use this tab] instead of [
   assert.ok(b.includes("use this tab"), JSON.stringify(b));
   assert.ok(!b.includes("go to tab"));
 });
+
+test("D-rev21 (R2): a stuck step card never shows the resolver's detail line (page text can hold a value)", () => {
+  const data = { runId: ID, stepNo: 3, kind: "OTHER", instructions: ["I could not do step 3. Do this one step yourself on the portal tab.", "needs repair: step 3. error after \"PAN\": ABCPE1234F is not valid", "Then press the button here."] };
+  const html = renderToStaticMarkup(REGISTRY.your_turn.versions[1]!.render(data, noop)!);
+  assert.match(html, /needs repair: step 3\./);
+  assert.doesNotMatch(html, /ABCPE1234F/);
+  assert.doesNotMatch(html, /error after/);
+});

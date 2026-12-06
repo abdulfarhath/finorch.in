@@ -2,7 +2,7 @@
 // the user (waiting_human, gate SETUP) instead of being lost; input in its chat sends its `start` again.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BROWSER_GRACE_MS, holdLine, holdStep, holdsOnLoss, heldResult, isHoldGate, needsStartAgain, nextInQueue, toldStep } from "./socket-gone.ts";
+import { BROWSER_GRACE_MS, holdLine, holdStep, holdsOnLoss, heldResult, isHoldGate, needsStartAgain, nextInQueue, lateStep, TOLD_TURN_MS, toldStep } from "./socket-gone.ts";
 
 test("review 1: a running or waiting run that loses its socket is held; paused, repair, review and ended runs are not", () => {
   assert.equal(holdsOnLoss("running"), true);
@@ -45,17 +45,33 @@ test("phase 2: a browser/tab hold is marked on its SETUP gate; an A1 SETUP wait 
   assert.notEqual(holdStep("browser"), holdStep("tab"));
 });
 
-test("phase 2: when the browser is free, only the oldest run waiting for it is told, once", () => {
-  const t0 = new Date("2026-12-07T10:00:00Z");
-  const at = (s: number) => new Date(t0.getTime() + s * 1000);
+test("D-rev21: the browser queue tells the oldest waiting run; paused runs are passed over, never a stop", () => {
+  const t0 = new Date("2026-12-07T10:00:00Z").getTime();
+  const at = (s: number) => new Date(t0 + s * 1000);
+  const B = holdStep("browser");
   const rows = [
-    { runId: "b", stepId: holdStep("browser"), openedAt: at(20) },
-    { runId: "a", stepId: holdStep("browser"), openedAt: at(10) },
-    { runId: "t", stepId: holdStep("tab"), openedAt: at(1) },
-    { runId: "s", stepId: null, openedAt: at(0) },
+    { runId: "p", stepId: B, openedAt: at(0), status: "paused" },
+    { runId: "b", stepId: B, openedAt: at(20), status: "waiting_human" },
+    { runId: "a", stepId: B, openedAt: at(10), status: "waiting_human" },
+    { runId: "t", stepId: holdStep("tab"), openedAt: at(1), status: "waiting_human" },
+    { runId: "s", stepId: null, openedAt: at(0), status: "waiting_human" },
   ];
-  assert.equal(nextInQueue(rows), "a");
-  assert.equal(nextInQueue([{ runId: "a", stepId: toldStep(holdStep("browser")), openedAt: at(10) }, rows[0]!]), null, "one told run at a time");
-  assert.equal(isHoldGate("SETUP", toldStep(holdStep("browser"))), true, "a told hold still ends on reconnect");
-  assert.equal(nextInQueue([]), null);
+  assert.deepEqual(nextInQueue(rows, t0 + 60_000), { tell: "a", late: [] });
+  assert.deepEqual(nextInQueue([], t0), { tell: null, late: [] });
 });
+
+test("D-rev21: one told run at a time; after TOLD_TURN_MS it loses its turn and the next one is told", () => {
+  const t0 = new Date("2026-12-07T10:00:00Z").getTime();
+  const B = holdStep("browser");
+  const rows = [
+    { runId: "a", stepId: toldStep(B, t0), openedAt: new Date(t0 - 5000), status: "waiting_human" },
+    { runId: "b", stepId: B, openedAt: new Date(t0 - 1000), status: "waiting_human" },
+  ];
+  assert.deepEqual(nextInQueue(rows, t0 + 60_000), { tell: null, late: [] }, "a still has its turn");
+  assert.deepEqual(nextInQueue(rows, t0 + TOLD_TURN_MS), { tell: "b", late: ["a"] }, "a waited too long: b is told");
+  assert.deepEqual(nextInQueue([{ ...rows[0]!, stepId: lateStep(B) }], t0), { tell: "a", late: [] }, "a late run gets a turn again when it is the only one");
+  assert.deepEqual(nextInQueue([{ ...rows[0]!, status: "stopped" }, rows[1]!], t0 + 1000), { tell: "b", late: [] }, "a told run that ended does not block");
+  assert.equal(isHoldGate("SETUP", toldStep(B, t0)), true, "a told hold still ends on reconnect");
+  assert.equal(isHoldGate("SETUP", lateStep(B)), true);
+});
+

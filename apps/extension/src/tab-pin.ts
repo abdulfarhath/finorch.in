@@ -97,9 +97,13 @@ export function needsNavigate(tabUrl: string | undefined, startUrl: string): boo
 
 /**
  * CORE2-5 phase 2 [use this tab]: the tab a held run re-pins to: the allowed tab the user used last (the one in front),
- * with its host for the pin's origin. undefined: no allowed tab is open.
+ * with its host for the pin's origin. `origin` (D-rev21): the run's site; only a tab on it. undefined: none is open.
  */
-export function useThisTab(tabs: readonly TabSeen[], allowed: (url?: string) => boolean): { tab: number; origin: string } | undefined {
-  const t = tabs.filter((x) => allowed(x.url) && x.url && URL.canParse(x.url)).sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
+export function useThisTab(
+  tabs: readonly TabSeen[], allowed: (url?: string) => boolean, origin?: string,
+): { tab: number; origin: string } | undefined {
+  // D-rev21: only a tab on the run's own site (runs.tab_origin): a GST tab never takes a WhatsApp run.
+  const t = tabs.filter((x) => allowed(x.url) && x.url && URL.canParse(x.url) && (!origin || sameSite(new URL(x.url).hostname, origin.split(":")[0]!)))
+    .sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
   return t ? { tab: t.id, origin: new URL(t.url!).host } : undefined;
 }

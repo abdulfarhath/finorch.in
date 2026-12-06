@@ -76,15 +76,3 @@ test("D-rev20: the skill's own site word still matches; a site word of another c
   assert.equal(knownMatch("export the day book on tallysite", [tally])?.subagentId, "s-t");
   assert.equal(knownMatch("message ravi saying hello on tallysite", [wa, tally]), null, "a site word of another candidate is a site too");
 });
-
-// CORE2-5 phase 2 (RN-1, runs:known-skill-routed-first): the owner gives the same task in other words.
-test("phase 2: the same task in other words matches (send = message, hi = hello; 'saying' is a joining word)", () => {
-  const saved: IntentCandidate = {
-    subagentId: "s-msg", name: "message a contact", goal: "message chinnu saying hi on whatsapp",
-    examples: ["message chinnu saying hi on whatsapp"], keywords: ["bench", "task", "saved"], sites: ["whatsapp.test"],
-  };
-  assert.equal(knownMatch("send hello to husn on whatsapp", [saved])?.subagentId, "s-msg");
-  assert.equal(knownMatch("text hey to ravi on whatsapp", [saved])?.subagentId, "s-msg");
-  assert.equal(knownMatch("search husn on whatsapp", [saved]), null, "another task on the same site still does not match");
-  assert.equal(knownMatch("send hello to husn on instagram", [saved]), null, "another site still does not match");
-});

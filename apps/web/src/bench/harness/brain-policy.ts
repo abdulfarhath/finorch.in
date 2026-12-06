@@ -153,3 +153,35 @@ export const resolverPolicy: Policy = (req) => {
   if (hits.length !== 1) return { op: "BLOCKED", reason: hits.length ? "two elements match equally" : "no element matches" };
   return { op, target_id: hits[0]!.id, ...(op === "TYPE" || op === "SELECT" ? { bind: step.value } : {}), reason: `matched ${hits[0]!.label ?? role}`.slice(0, 120) };
 };
+
+/**
+ * D-rev21: the known-skill router (route-skill.md, tool `route_skill`), answered the way a careful small model reads an
+ * order: the site is where the task is done ("on whatsapp"), never a word inside the message body; the action is what
+ * the order does (a chat message, an email, money, play, search, a form); a skill is picked only for the same action on
+ * the same site. "send money to ravi", "write an email to ravi" and "send hi to ravi on signal" pick no skill.
+ */
+export const routeSkillPolicy: Policy = (req) => {
+  const order = tagOf(req.text, "order").toLowerCase().trim();
+  const head = order.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!;
+  const site = /\bwhatsapp\b/.test(head) ? "whatsapp.test" : /\byoutube\b/.test(head) ? "youtube.test"
+    : /\b(portal|lite)\b/.test(head) ? "portal.test" : /\bsignal\b/.test(head) ? "signal.org" : "none";
+  const action = /\b(e-?mail|mail)\b/.test(head) ? "send_email"
+    : /\b(money|rupees|rs\.?|pay)\b/.test(head) ? "pay"
+    : /^(play|watch|listen)\b/.test(head) ? "play"
+    : /^(search|find|look up)\b/.test(head) ? "search"
+    : /^(register|apply|file)\b/.test(head) ? "fill_form"
+    : /\bsms\b/.test(head) ? "other"
+    : /^(message|send|text|write|tell|ping)\b/.test(head) ? "send_message" : "other";
+  const skills = tagOf(req.text, "skills").split("\n").map((l) => /^- id=(\S+) .* sites: ([^;]*); params: (.*)$/.exec(l.trim()))
+    .filter((m): m is RegExpExecArray => !!m)
+    .map((m) => {
+      const sites = m[2]!.split(",").map((x) => x.trim());
+      const params = m[3]!;
+      const kind = /session\.contact/.test(params) && /session\.message/.test(params) ? "send_message"
+        : /session\.search_query|session\.song/.test(params) ? (sites.some((x) => /youtube/.test(x)) ? "play" : "search") : "fill_form";
+      return { id: m[1]!, sites, kind };
+    });
+  const pick = action === "other" ? undefined
+    : skills.find((s) => s.kind === action && (site === "none" || s.sites.some((x) => x === site || x.endsWith(`.${site}`))));
+  return { skill_id: pick?.id ?? "none", site, order_action: action, skill_action: pick?.kind ?? "other" };
+};

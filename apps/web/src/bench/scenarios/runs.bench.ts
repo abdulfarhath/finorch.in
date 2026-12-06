@@ -94,9 +94,18 @@ scenario("runs:known-skill-routed-first", { world: { wa: { rotate: false, newOnT
   await waOrder(w, WA, { save: "message a contact" });
   await w.human.newChat();
   const asked = w.model.byTool("explore_act").length;
+  const before = (await lastRun(w))!.id;
   await w.human.say("send hello to husn on whatsapp");
+  // D-rev21: the model picks the known skill (route_skill, code-checked). A new chat owns no skill, so it is offered
+  // ("I know this one", D-rev20) and runs only on [run it]: no run and no learning before the user's answer.
+  const card = [...(await w.human.cards())].reverse().find((c) => c.data.known);
+  const known = card?.data.known as { subagentId: string; taskText: string } | undefined;
+  assert.ok(known, "a new chat with a known order offers the known skill");
+  assert.equal((await lastRun(w))!.id, before, "nothing runs before [run it]");
+  assert.equal(w.model.byTool("explore_act").length, asked, "no learning (no explorer call)");
+  await w.human.action({ type: "run_start", subagentId: known.subagentId, taskText: known.taskText });
   const run = (await lastRun(w))!;
-  assert.equal(run.mode, "replay", "a new chat with a known order replays the known skill");
+  assert.equal(run.mode, "replay", "[run it] replays the known skill");
   assert.equal(w.model.byTool("explore_act").length, asked, "no learning (no explorer call)");
 });
 

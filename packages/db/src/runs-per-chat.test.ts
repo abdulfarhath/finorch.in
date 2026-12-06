@@ -327,3 +327,10 @@ test("A1: a changed page sends a running run to needs_repair; other holds (and a
   assert.equal(holdStatus("waiting_human", true), "paused", "waiting_human cannot move to needs_repair");
   assert.equal(holdStatus("ready_to_submit", true), "paused");
 });
+
+test("D-rev21: POST /api/runs with another user's chatId: RLS hides that chat, so createRun says not_found (no run)", async () => {
+  // RLS (chats_owner) returns no row for a chat of another user: the fake answers the chat lock with no rows.
+  const f = fakeDb([], [], (q) => (q.includes(`from "chats"`) ? [] : undefined));
+  await assert.rejects(startIn(f.tx, CHAT_B), (e: unknown) => e instanceof RunError && e.code === "not_found");
+  assert.equal(f.seen.some((s) => s.sql.startsWith(`insert into "runs"`)), false, "no run is written");
+});

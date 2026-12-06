@@ -22,5 +22,5 @@ export function setupLines(reason: string): string[] {
     if (next.length > 120 && cur) { out.push(cur); cur = w.slice(0, 120); } else cur = next.slice(0, 120);
   }
   if (cur) out.push(cur);
-  return ["Waiting for you: fix this, then press the button here.", ...out].slice(0, 6);
+  return ["Waiting for you: fix this, then press done.", ...out].slice(0, 6);
 }

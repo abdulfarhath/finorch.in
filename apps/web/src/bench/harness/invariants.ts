@@ -96,12 +96,18 @@ export function i3(w: World, runs: RunRow[]): string[] {
   return bad;
 }
 
-/** I4: every act of a run goes to the run's pinned tab (the first tab the run acted on). */
+/**
+ * I4: every act of a run goes to the run's pinned tab (the first tab the run acted on). D-rev21: only the user moves a
+ * pin ([use this tab]): after that press, the run's next act pins it again, and every later act must use that tab.
+ */
 export function i4(w: World): string[] {
   const bad: string[] = [];
   const pinned = new Map<string, number>();
-  for (const a of w.ext.acts) {
+  const rePins = [...w.human.rePins];
+  for (const a of [...w.ext.acts].sort((x, y) => x.at - y.at)) {
     if (a.tabId === undefined) continue;
+    const moved = rePins.findIndex((r) => r.runId === a.runId && r.at < a.at);
+    if (moved >= 0) { rePins.splice(moved, 1); pinned.delete(a.runId); }
     const p = pinned.get(a.runId);
     if (p === undefined) pinned.set(a.runId, a.tabId);
     else if (p !== a.tabId) bad.push(`I4: run ${a.runId.slice(-6)} acted (${a.op} ${a.label ?? ""}) on tab ${a.tabId}, not its tab ${p}`);

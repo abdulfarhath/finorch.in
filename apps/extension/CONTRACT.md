@@ -106,7 +106,7 @@ host, a sub-host, or the same base domain), else `tab_gone`. A pinned run with n
 OPEN included (also an OPEN while its tab is on a sign-in page), with `result {ok:false, failure: "tab_gone"}` and
 never opens or picks another tab; a WS `start` of a pinned run whose tab is gone sends the same result. The server
 then holds the run ("the tab closed"; a snapshot from another tab is held the same way) and hands the act to the
-loop as held (`paused`: it did not run). CORE2-5 phase 2: the hold card offers [use this tab]: the server clears the pin and the app sends `start` with `use_tab: true`; the worker pins the allowed tab in front (`useThisTab`: the allowed tab used last) and sends a fresh snapshot; the first snapshot from it pins it (`runs.tab_id`) and ends the hold. This is also how a run goes on after a browser restart (tab ids are new, so the old pin is `tab_gone`).
+loop as held (`paused`: it did not run). CORE2-5 phase 2: the hold card offers [use this tab]: the server clears the pin and the app sends `start` with `use_tab: true`; the start carries the run's site (`tab_origin`, kept on the server) and, for a replay, its `start_url`; the worker pins the allowed tab used last ON THAT SITE only (`useThisTab`; no such tab: `no_tab`), loads the start page in it when it shows another page (the replay restarts from its start, D-rev21), and sends a fresh snapshot; the first snapshot from it pins it (`runs.tab_id`; the server pins only a tab on the kept site) and ends the hold. Only a tab hold offers the button (a run waiting for the browser goes on by its own `start`).
 
 | `error` | Plain meaning |
 |---|---|

@@ -184,7 +184,12 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
   const words = handoffWords(data.kind, f?.site);
   // A step handed over (stuck, outside page) keeps its own words: they say which step it is. CORE2-5 (RN-5, A1): all
   // of them ("needs repair: step n", a setup wait's whole reason), less the button line the card shows itself.
-  const own = data.kind === "OTHER" ? data.instructions.filter((l) => l !== "Then press the button here.").join(" ") : undefined;
+  // D-rev21 (R2): value-blind lines only. A step card (stepNo > 0) shows its first line and the "needs repair: step n."
+  // words; never the resolver's detail (page text can hold a value). A step-0 card (setup wait, hold) is all code words.
+  const repair = data.instructions.map((l) => /^needs repair: step \d+\./i.exec(l)?.[0]).find(Boolean);
+  const own = data.kind !== "OTHER" ? undefined
+    : data.stepNo > 0 ? [data.instructions[0], repair].filter(Boolean).join(" ")
+    : data.instructions.filter((l) => l !== "Then press the button here.").join(" ");
   // CORE2-5 RN-5: a gate card says what the run waits for ("Waiting for you: sign in to WhatsApp.").
   const waiting = data.kind !== "OTHER" ? data.instructions.find((l) => /^waiting for you:/i.test(l)) : undefined;
   // Step 0 is not a step: a setup wait or a browser/tab hold. It has no "do this step" line.

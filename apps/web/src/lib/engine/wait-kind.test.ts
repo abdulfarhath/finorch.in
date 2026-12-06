@@ -16,7 +16,7 @@ test("A1: a changed page needs repair; anything else stays a plain pause", () =>
 test("A1: the SETUP card says what to fix in full (lines of at most 120 characters, never cut mid-word)", () => {
   const long = `Step "open the inbox": your site rule for mail.example.com is stop, so FINORCH does not open it. Change it in Settings → Site rules, then resume.`;
   const lines = setupLines(long);
-  assert.equal(lines[0], "Waiting for you: fix this, then press the button here.");
+  assert.equal(lines[0], "Waiting for you: fix this, then press done.", "D-rev21: one word, the card's button (done)");
   assert.ok(lines.every((l) => l.length <= 120));
   assert.equal(lines.slice(1).join(" "), long);
   assert.ok(lines.length <= 6);

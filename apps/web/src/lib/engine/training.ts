@@ -40,7 +40,7 @@ import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { askForSiteRule, hostState } from "../site-check";
 import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
-import { appendRunCard, runErrorCard as errorCard } from "./replay-cards";
+import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
 import { fillFromOrder } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, tidy } from "./explorer";
@@ -336,7 +336,7 @@ async function advance(l: Live): Promise<void> {
       if (res.code === "cap_run" || res.code === "cap_month") {
         return pauseWith(l, res.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED");
       }
-      if (res.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then resume the training run.", "KEY_FAILED");
+      if (res.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then press done.", "KEY_FAILED");
       if (res.code === "pii_blocked") return humanStep(l, "the next step (the page looked like it held personal data, so the AI did not see it)");
       await failTry(l, `The AI answer could not be used (${res.code}).`);
       continue;
@@ -508,8 +508,8 @@ async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"agai
   const allowed = await db(l, (t) => allowedHosts(t));
   if (!allowed.includes(host)) {
     const state = await db(l, (t) => hostState(t, host));
-    if (state === "stop") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is stop, so FINORCH does not open it. Change it in Settings → Site rules, then resume.`, "RULE_STOP");
-    else if (state === "human") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is “you do it”, so FINORCH does not work there. Change it in Settings → Site rules to let training open it, then resume.`, "RULE_STOP");
+    if (state === "stop") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is stop, so FINORCH does not open it. Change it in Settings → Site rules, then press done.`, "RULE_STOP");
+    else if (state === "human") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is “you do it”, so FINORCH does not work there. Change it in Settings → Site rules to let training open it, then press done.`, "RULE_STOP");
     else await ruleFlow(l, host, act.url!, intent);
     return "done";
   }
@@ -537,7 +537,7 @@ async function noSite(l: Live, intent: string) {
   const host = openHost(url) ?? url.slice(0, 80);
   if (cur.tr.tries >= MAX_TRIES) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
-    return pauseWith(l, `FINORCH could not open ${host}. Open it in a tab yourself, then press continue: the run goes on from that page.`, "OPEN_FAILED");
+    return pauseWith(l, `FINORCH could not open ${host}. Open it in a tab yourself, then press done: the run goes on from that page.`, "OPEN_FAILED");
   }
   await openStep(l, { op: "OPEN", url, reason: `open ${host}`.slice(0, 120) }, intent === "the next step" ? `open ${host}` : intent);
 }
@@ -683,7 +683,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
       }
       if (next.do === "quiet") return;
       const host = (cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null) ?? "the site";
-      return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press continue.`, "OPEN_FAILED");
+      return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press done.`, "OPEN_FAILED");
     }
     return;
   }
@@ -710,7 +710,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   }
   if (failure === "open_not_granted") {
     await clearInFlight(l, undefined, false);
-    return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the FINORCH side panel, then resume.`, "RULE_STOP");
+    return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the FINORCH side panel, then press done.`, "RULE_STOP");
   }
   await clearInFlight(l, `"${inf.reason}" did not work: ${failure.replace(/_/g, " ")}.`, true);
   setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
@@ -1680,7 +1680,8 @@ async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_
       // for the user (waiting_human, gate SETUP); continue on the card goes on. Never a plain "paused".
       await moveTo(l, t, S.running);
       await openGate(t, l.runId, { kind: "SETUP" });
-      await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, 0, "OTHER", setupLines(message)));
+      // D-rev21: one card while the cause stays the same (pressing done again does not add a card).
+      if (!(await sameTurnCard(t, l.runId, setupLines(message)))) await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, 0, "OTHER", setupLines(message)));
       return;
     }
     await moveTo(l, t, S.paused);
