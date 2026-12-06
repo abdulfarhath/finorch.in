@@ -54,7 +54,7 @@ export interface ToolCtx {
    * Optional: the real value of a session value the brain named in the input (`session.client_email`), for code to
    * use (like typing it on a page). null when there is none. Never put it in the summary. Secrets are never given.
    */
-  valueOf?(name: string): Promise<string | null>;
+  getValue?(name: string): Promise<string | null>;
 }
 
 export interface ConnectorTool<I = unknown> {

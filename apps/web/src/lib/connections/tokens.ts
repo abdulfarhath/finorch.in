@@ -6,7 +6,7 @@
  * The store is a seam (`ConnStore`): `dbStore(tx)` in the app (RLS tx), an in-memory store in tests.
  */
 import {
-  deleteConnection, getConnection, listConnections, openTokens, replaceTokens, saveTokens, setStatus, touchConnection,
+  deleteConnection, getConnection, listConnections, openTokens, replaceTokens, saveTokens, setConnectionConfig, setStatus, touchConnection,
   type ConnectionInfo, type ConnectionRow, type Tx,
 } from "@orchesh/db";
 import { tokenSetOf, zTokenAnswer, type ConnectionStatus, type TokenSet } from "@orchesh/shared";
@@ -23,6 +23,8 @@ export interface ConnStore {
   setStatus(provider: string, status: ConnectionStatus): Promise<void>;
   remove(provider: string): Promise<boolean>;
   touch(provider: string): Promise<void>;
+  /** C4: the provider's settings (no secrets). */
+  setConfig(provider: string, config: Record<string, unknown>): Promise<void>;
 }
 
 export const dbStore = (tx: Tx): ConnStore => ({
@@ -33,6 +35,7 @@ export const dbStore = (tx: Tx): ConnStore => ({
   setStatus: (p, s) => setStatus(tx, p, s),
   remove: (p) => deleteConnection(tx, p),
   touch: (p) => touchConnection(tx, p),
+  setConfig: (p, c) => setConnectionConfig(tx, p, c),
 });
 
 /** Why a token is not there. The words for the user come from CONNECTOR_TERMS; no token is ever in the message. */

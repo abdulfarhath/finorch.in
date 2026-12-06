@@ -9,8 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
-import type { ConnectionInfo, ConnectionRow } from "@orchesh/db";
-import type { ConnectionStatus, TokenSet } from "@orchesh/shared";
+import { memStore } from "./testkit";
 
 process.env.KEY_PROVIDER = "local";
 process.env.LOCAL_MASTER_KEY = randomBytes(32).toString("base64");
@@ -78,31 +77,6 @@ const server = createServer(async (req, res) => {
   }
   return json(404, {});
 });
-
-// ── in-memory connection store with the real vault sealing (the DB store is tested in packages/db) ──
-type Db = typeof import("@orchesh/db");
-function memStore(db: Pick<Db, "sealTokens">) {
-  const rows = new Map<string, ConnectionRow>();
-  let ids = 0;
-  return {
-    rows,
-    get: async (p: string) => rows.get(p) ?? null,
-    list: async (): Promise<ConnectionInfo[]> => [...rows.values()].map(({ tokenCiphertext: _t, ...r }) => r),
-    saveTokens: async (p: string, t: TokenSet, m: { scopes: readonly string[]; accountLabel: string | null }) => {
-      const id = rows.get(p)?.id ?? `0190a000-0000-7000-8000-${String(++ids).padStart(12, "0")}`;
-      rows.set(p, { id, provider: p, status: "connected", scopes: [...m.scopes], accountLabel: m.accountLabel, config: null, lastUsedAt: null, tokenCiphertext: await db.sealTokens(id, t) });
-      return id;
-    },
-    replaceTokens: async (r: { id: string }, t: TokenSet) => {
-      const row = [...rows.values()].find((x) => x.id === r.id)!;
-      row.tokenCiphertext = await db.sealTokens(r.id, t);
-      row.status = "connected";
-    },
-    setStatus: async (p: string, s: ConnectionStatus) => { rows.get(p)!.status = s; },
-    remove: async (p: string) => rows.delete(p),
-    touch: async (p: string) => { const r = rows.get(p); if (r) r.lastUsedAt = new Date(); },
-  };
-}
 
 // Every text that leaves code in this test: prompt vars, cards, notes, logs.
 const out: string[] = [];
@@ -172,7 +146,7 @@ test("the demo connector: connect, read, brain sees names, send on Yes, refresh,
   assert.deepEqual(await finish({}), { ok: false, why: "exchange_failed" }, "a code works once");
 
   // 3. saved sealed.
-  const store = memStore(db);
+  const store = memStore();
   await store.saveTokens("demo", f.tokens, { scopes: f.scopes, accountLabel: f.accountLabel });
   const row = store.rows.get("demo")!;
   assert.ok(!row.tokenCiphertext.includes(fake.access) && !row.tokenCiphertext.includes(fake.refresh), "no token as plain text");
@@ -186,7 +160,7 @@ test("the demo connector: connect, read, brain sees names, send on Yes, refresh,
     available: async () => (await store.list()).filter((r) => r.status === "connected")
       .flatMap((r) => reg.toolsFor([r.provider]).map((tool) => ({ tool, provider: r.provider, app: "Demo", apiHosts: reg.providerById(r.provider)!.apiHosts ?? [] }))),
     putValue: async (name: string, label: string, value: string) => { vault.set(name, { label, value }); return name; },
-    valueOf: async (name: string) => vault.get(name)?.value ?? null,
+    getValue: async (name: string) => vault.get(name)?.value ?? null,
     createCall: async (tool: string, input: unknown) => { calls.push({ tool, input }); return "0190a000-0000-7000-8000-0000000000e1"; },
   };
   const read = keep(await useConnector(deps, { tool: "demo.list_invoices", input: {} }));

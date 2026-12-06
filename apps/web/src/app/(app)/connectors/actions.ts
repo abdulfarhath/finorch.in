@@ -6,9 +6,17 @@
  */
 import { revalidatePath } from "next/cache";
 import { toggleConnectorInterest as toggle } from "@orchesh/db";
-import { notifiable, zProviderId } from "@orchesh/shared";
+import { CONNECTOR_TERMS as T, notifiable, zProviderId } from "@orchesh/shared";
+import { z } from "zod";
 import "@/lib/connections";
+import { addMcpServer, McpError, setMcpTool } from "@/lib/connections/mcp";
 import { dbStore, disconnectIn } from "@/lib/connections/tokens";
+
+const zMcpForm = z.strictObject({ url: z.string().trim().min(8).max(2000), token: z.string().max(8192).optional() });
+const zMcpMark = z.strictObject({
+  provider: z.string().regex(/^mcp:[a-z0-9.-]{1,253}(?::\d{1,5})?$/), tool: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/),
+  allowed: z.boolean(), ask: z.boolean(),
+});
 import { auditAs } from "@/lib/audit";
 import { withRequestUser } from "@/lib/session";
 
@@ -42,4 +50,43 @@ export async function disconnect(provider: unknown): Promise<DisconnectResult> {
   });
   revalidatePath("/connectors");
   return gone ? { ok: true } : { error: "unknown" };
+}
+
+export type McpResult = { ok: true; provider: string } | { error: string };
+
+/** Local http MCP servers only in dev with ORCHESH_MCP_ALLOW_LOCAL=1 (a test server on the same machine). */
+const allowLocalHttp = () => process.env.NODE_ENV !== "production" && process.env.ORCHESH_MCP_ALLOW_LOCAL === "1";
+
+/**
+ * C4 (D-conn4): add a custom MCP server: the link (https) and an optional access token from the form. Code lists its
+ * tools (tools/list) and saves the link; the token is sealed like an OAuth token (RLS: the caller's row only).
+ */
+export async function connectMcp(input: unknown): Promise<McpResult> {
+  const p = zMcpForm.safeParse(input);
+  if (!p.success) return { error: T.mcpBadUrl };
+  try {
+    const r = await withRequestUser(async (tx, user) => {
+      const out = await addMcpServer(dbStore(tx), { url: p.data.url, token: p.data.token }, { allowLocalHttp: allowLocalHttp() });
+      await auditAs(tx, { userId: user.id, actor: "user" }, "connector.connect", out.provider, `${out.tools.length} tools`);
+      return out;
+    });
+    revalidatePath("/connectors");
+    return { ok: true, provider: r.provider };
+  } catch (e) {
+    if (e instanceof McpError) return { error: e.why === "bad_url" ? T.mcpBadUrl : T.mcpFailed };
+    throw e;
+  }
+}
+
+/** C4: the user's marks for one tool of a connected MCP server: allowed, and "ask me before it runs". */
+export async function markMcpTool(input: unknown): Promise<{ ok: true } | { error: "unknown" }> {
+  const p = zMcpMark.safeParse(input);
+  if (!p.success) return { error: "unknown" };
+  const ok = await withRequestUser(async (tx, user) => {
+    const done = await setMcpTool(dbStore(tx), p.data.provider, p.data.tool, { allowed: p.data.allowed, ask: p.data.ask });
+    if (done) await auditAs(tx, { userId: user.id, actor: "user" }, "connector.mcp_tool", p.data.provider, `${p.data.tool} allowed=${p.data.allowed} ask=${p.data.ask}`.slice(0, 300));
+    return done;
+  });
+  revalidatePath("/connectors");
+  return ok ? { ok: true } : { error: "unknown" };
 }

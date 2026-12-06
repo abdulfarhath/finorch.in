@@ -86,7 +86,7 @@ test("J4: only the typing paths decrypt a value (and so a secret)", () => {
   ]);
   assert.match(src("apps/web/src/app/api/extension/runs/[runId]/sheet/copy/route.ts"), /isSecretName\(bind\)/);
   assert.match(src("apps/web/src/lib/engine/swapin.ts"), /isSecretName\(bind\)\) throw new SwapInError/);
-  assert.match(src("apps/web/src/lib/connections/server.ts"), /valueOf: \(name\) => \(isSecretName\(name\) \? Promise\.resolve\(null\) : valueToType\(/);
+  assert.match(src("apps/web/src/lib/connections/server.ts"), /getValue: \(name\) => \(isSecretName\(name\) \? Promise\.resolve\(null\) : valueToType\(/);
   assert.match(src("apps/web/src/lib/connections/run-tool.ts"), /if \(!n \|\| isSecretName\(n\)\) return null;/);
 });
 

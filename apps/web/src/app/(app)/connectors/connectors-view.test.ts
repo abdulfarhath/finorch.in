@@ -53,3 +53,20 @@ test("C1: a connected app shows its account and [disconnect]; a set-up app shows
   assert.doesNotMatch(html, /notify me when Gmail/);
   assert.match(html, /aria-label="notify me when Notion is ready"/);
 });
+
+test("C4: a custom MCP server shows its tools with allow / ask-first marks; server text is plain text", async () => {
+  const { McpServers } = await import("./McpServers");
+  const html = renderToStaticMarkup(createElement(McpServers, {
+    servers: [{ provider: "mcp:tools.example.com", host: "tools.example.com", status: "connected", tools: [
+      { name: "search_ledger", description: "Search <b>it</b>", allowed: true, ask: false },
+      { name: "post_entry", description: "", allowed: false, ask: true },
+    ] }],
+    pending: false, onMark: () => {}, onDisconnect: () => {},
+  }));
+  assert.match(html, /tools\.example\.com/);
+  assert.match(html, /aria-label="disconnect tools\.example\.com"/);
+  assert.match(html, /aria-label="allow search_ledger" checked=""/);
+  assert.match(html, /aria-label="ask me before it runs: post_entry" disabled="" checked=""/, "ask-first cannot change while the tool is not allowed");
+  assert.match(html, /Search &lt;b&gt;it&lt;\/b&gt;/, "server text is escaped");
+  assert.equal(renderToStaticMarkup(createElement(McpServers, { servers: [], pending: false, onMark: () => {}, onDisconnect: () => {} })), "");
+});

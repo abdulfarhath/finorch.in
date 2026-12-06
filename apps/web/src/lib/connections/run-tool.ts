@@ -40,7 +40,7 @@ export interface ConnectorDeps {
   available(): Promise<AvailableTool[]>;
   /** Saves a value; returns the name it was saved as (`session.x`, or `file.x` for a long text). */
   putValue(name: string, label: string, value: string): Promise<string>;
-  valueOf?(name: string): Promise<string | null>;
+  getValue?(name: string): Promise<string | null>;
   /** Keeps a "send" call until the user's Yes; returns its one-time id. */
   createCall(tool: string, input: unknown): Promise<string>;
   /** Gets the access token (default: accessTokenIn on the store; MCP passes its own). */
@@ -126,11 +126,11 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       const saved = await deps.putValue(n, unsafe(l) ? n : l, value);
       put.push({ name: saved, label: unsafe(l) ? saved : l, value });
     },
-    ...(deps.valueOf ? {
-      valueOf: async (name: string) => {
+    ...(deps.getValue ? {
+      getValue: async (name: string) => {
         const n = sessionNameOf(name);
         if (!n || isSecretName(n)) return null;
-        const v = await deps.valueOf!(n);
+        const v = await deps.getValue!(n);
         if (v) secrets.push(v);
         return v;
       },
