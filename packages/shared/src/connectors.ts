@@ -121,6 +121,11 @@ export const CONNECTOR_TERMS = {
   sendNo: "No, do this instead",
   sendDeclined: "OK, I did not send it. Tell me what to do instead.",
   sendClosed: "This question is closed.",
+  /** D-rev13: the approve card's lines: what goes (value labels, never a value) and to whom. */
+  sendValues: (labels: string) => `It sends: ${labels}.`,
+  sendTo: (who: string) => `To: ${who}`,
+  sendStale: "This question is more than 30 minutes old. Ask again.",
+  sendChanged: "The values changed after the question. Ask again.",
   toolFailed: "That app did not answer. Try again later.",
   notConnected: "That app is not connected. Connect it on the connectors page.",
   // C4 (D-conn4): a custom MCP server.

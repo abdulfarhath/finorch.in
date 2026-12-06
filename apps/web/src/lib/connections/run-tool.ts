@@ -5,13 +5,17 @@
  * Code checks, in order: the tool belongs to an app the user connected (and allowed, C4); the input passes the tool's
  * zod schema and holds no value or secret (R2: the brain names values, `session.x`); a "send" tool only posts the
  * approve card "Send <what> with <app>?" [Yes] [No, do this instead] (D-cc2) and runs on Yes (`runApproved`).
+ * D-rev13: the card also says what goes (the LABELS of the values the input names, never a value) and, for a tool
+ * with a `recipient`, to whom (the user's card only: the brain's view of it is the first line, see brain/context.ts
+ * cardLine). The values' stamps (their stored hashes) are kept with the call; a Yes after a value changed is refused.
+ * A Yes runs in steps (`approveSteps`): claim + commit, the send outside any transaction, then done / failed.
  * A run gets a ToolCtx: `authFetch` adds the token (only to the app's own hosts), `putValue` saves into the chat's
  * session vault. The brain and the chat get the value NAMES and a summary that code checks again: a summary that holds
  * a stored value, a token, a PII shape or a secret is replaced by a count.
  */
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  CONNECTOR_TERMS as T, isSecretName, sessionNameOf, type ConnectorTool, type ToolCtx, type ToolResult,
+  CONNECTOR_TERMS as T, inputValueNames, isSecretName, sessionNameOf, type ConnectorTool, type ToolCtx, type ToolResult,
 } from "@orchesh/shared";
 import type { TemplateCardValue } from "../../components/templates/parse";
 import { hintHasSecret } from "../engine/hints";
@@ -41,10 +45,15 @@ export interface ConnectorDeps {
   /** Saves a value; returns the name it was saved as (`session.x`, or `file.x` for a long text). */
   putValue(name: string, label: string, value: string): Promise<string>;
   valueOf?(name: string): Promise<string | null>;
-  /** Keeps a "send" call until the user's Yes; returns its one-time id. */
-  createCall(tool: string, input: unknown): Promise<string>;
-  /** Gets the access token (default: accessTokenIn on the store; MCP passes its own). */
-  token?(provider: string): Promise<string>;
+  /** D-rev13: label and stamp (stored hash) of each named value / file of the session; never a value. */
+  stamps?(names: readonly string[]): Promise<Map<string, { label: string; stamp: string }>>;
+  /** Keeps a "send" call until the user's Yes, with the stamps of the values it names; returns its one-time id. */
+  createCall(tool: string, input: unknown, stamps: Record<string, string>): Promise<string>;
+  /**
+   * Gets the access token (default: accessTokenIn on the store; MCP passes its own). `failed`: the token the app just
+   * refused with a 401 (get a new one, D-rev13).
+   */
+  token?(provider: string, failed?: string): Promise<string>;
   fetch?: typeof fetch;
   env?: Record<string, string | undefined>;
 }
@@ -68,8 +77,13 @@ export async function useConnector(deps: ConnectorDeps, call: { tool: string; in
   if (!parsed.success) return { ok: false, note: note("I could not use that app: the input was not right.") };
   if (unsafe(JSON.stringify(parsed.data ?? {}))) return { ok: false, note: note("I did not pass that on: it looked like personal data.") };
   if (found.tool.kind === "send" || found.ask) {
-    const callId = await deps.createCall(found.tool.name, parsed.data ?? {});
-    return { ok: true, card: approveToolCard(deps.chatId, callId, found), stored: [], summary: "", asked: callId };
+    const names = inputValueNames(parsed.data);
+    const meta = names.length && deps.stamps ? await deps.stamps(names) : new Map<string, { label: string; stamp: string }>();
+    const stamps = Object.fromEntries([...meta].map(([n, m]) => [n, m.stamp]));
+    const callId = await deps.createCall(found.tool.name, parsed.data ?? {}, stamps);
+    const to = await recipientOf(deps, found.tool, parsed.data);
+    const labels = names.map((n) => meta.get(n)?.label ?? n);
+    return { ok: true, card: approveToolCard(deps.chatId, callId, found, { labels, ...(to ? { to } : {}) }), stored: [], summary: "", asked: callId };
   }
   return runTool(deps, found, parsed.data);
 }
@@ -83,13 +97,32 @@ export async function runApproved(deps: ConnectorDeps, call: { tool: string; inp
   return runTool(deps, found, parsed.data);
 }
 
-/** D-cc2: "Send the note with Demo?" [Yes] [No, do this instead]. Code-built (T6); the card holds only the call id. */
-export function approveToolCard(chatId: string, callId: string, a: Pick<AvailableTool, "tool" | "app">): TemplateCardValue {
+/** For the user's card only: the tool's recipient, read from the vault when it is a value name. */
+async function recipientOf(deps: ConnectorDeps, tool: ConnectorTool, input: unknown): Promise<string | undefined> {
+  const r = tool.recipient?.(input);
+  if (!r) return undefined;
+  const n = sessionNameOf(r);
+  if (r.startsWith("session.") && n && !isSecretName(n)) return (await deps.valueOf?.(n)) ?? undefined;
+  return r;
+}
+
+/**
+ * D-cc2: "Send the note with Demo?" [Yes] [No, do this instead]. Code-built (T6); the card holds only the call id.
+ * D-rev13: then "It sends: <labels>." and "To: <recipient>" (for the user; the brain reads only the first line).
+ */
+export function approveToolCard(
+  chatId: string, callId: string, a: Pick<AvailableTool, "tool" | "app">, o: { labels?: readonly string[]; to?: string } = {},
+): TemplateCardValue {
   const what = a.tool.sendWhat ? clip(clean(a.tool.sendWhat), 40) : a.tool.name.startsWith("mcp.") ? `"${clip(a.tool.name.split(".").at(-1) ?? "this", 40)}"` : "this";
+  const lines = [
+    T.sendAsk(what, clip(clean(a.app), 60)),
+    ...(o.labels?.length ? [T.sendValues(clip(o.labels.map((l) => clip(clean(l), LABEL_MAX)).join(", "), 400))] : []),
+    ...(o.to ? [T.sendTo(clip(clean(o.to), 200))] : []),
+  ];
   return {
     t: "text", v: 1,
     data: {
-      markdown: T.sendAsk(what, clip(clean(a.app), 60)),
+      markdown: lines.join("\n\n"),
       buttons: [
         { label: T.sendYes, action: { type: "approve_tool", chatId, callId } },
         { label: T.sendNo, action: { type: "reject_tool", chatId, callId } },
@@ -101,7 +134,8 @@ export function approveToolCard(chatId: string, callId: string, a: Pick<Availabl
 async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): Promise<ConnectorOutcome> {
   const put: { name: string; label: string; value: string }[] = [];
   const secrets: string[] = [];
-  const getToken = deps.token ?? ((p: string) => accessTokenIn(deps.store, p, { ...(deps.env ? { env: deps.env } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}) }));
+  const getToken = deps.token ?? ((p: string, failed?: string) =>
+    accessTokenIn(deps.store, p, { ...(deps.env ? { env: deps.env } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(failed ? { failed } : {}) }));
   const f = deps.fetch ?? fetch;
   const ctx: ToolCtx = {
     userId: deps.userId,
@@ -112,11 +146,23 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
       if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error("https only");
       if (a.apiHosts.length && !a.apiHosts.includes(u.host)) throw new Error("host not allowed for this app");
+      const go = (token: string) => {
+        if (token) secrets.push(token);
+        const headers = new Headers(init?.headers);
+        if (token) headers.set("authorization", `Bearer ${token}`);
+        return f(url, { ...init, headers, redirect: "error" });
+      };
       const token = await getToken(a.provider);
-      if (token) secrets.push(token);
-      const headers = new Headers(init?.headers);
-      if (token) headers.set("authorization", `Bearer ${token}`);
-      return f(url, { ...init, headers, redirect: "error" });
+      const r = await go(token);
+      if (r.status !== 401 || !token) return r;
+      // D-rev13: a 401 gets one new token and one more try; a second 401 means the link ended (connect again).
+      const again = await getToken(a.provider, token);
+      if (again && again !== token) {
+        const r2 = await go(again);
+        if (r2.status !== 401) return r2;
+      }
+      await deps.store.setStatus(a.provider, "expired").catch(() => undefined);
+      throw new ConnectionError("expired");
     },
     async putValue(name, label, value) {
       const n = sessionNameOf(name);
@@ -140,7 +186,9 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
   try {
     r = await a.tool.run(ctx, input);
   } catch (e) {
-    if (e instanceof ConnectionError) return { ok: false, note: note(e.why === "expired" ? `${a.app}: ${T.expired}` : T.notConnected) };
+    if (e instanceof ConnectionError) {
+      return { ok: false, note: note(e.why === "expired" ? `${a.app}: ${T.expired}` : e.why === "unavailable" ? T.toolFailed : T.notConnected) };
+    }
     return { ok: false, note: note(T.toolFailed) };
   }
   await deps.store.touch(a.provider).catch(() => undefined);
@@ -168,4 +216,31 @@ export function safeSummary(raw: string, values: readonly string[], n: number): 
 export function resultCard(app: string, summary: string, stored: readonly { name: string; label: string }[]): TemplateCardValue {
   const saved = stored.length ? ` Saved: ${stored.map((s) => `${s.label} [${s.name}]`).join(", ")}.` : "";
   return { t: "text", v: 1, data: { markdown: clip(`${clip(clean(app), 60)}: ${summary}${saved}`, 1200) } };
+}
+
+/** D-rev13: a value the call names changed (or went) after the approve card was posted. */
+export function stampsChanged(saved: Readonly<Record<string, string>> | null | undefined, now: ReadonlyMap<string, { stamp: string }>): boolean {
+  return Object.entries(saved ?? {}).some(([n, h]) => now.get(n)?.stamp !== h);
+}
+
+/** Why a Yes did not run: answered already, older than 30 minutes, or a value changed after the question. */
+export type ClosedWhy = "closed" | "expired" | "changed";
+
+/**
+ * D-rev13: the user's Yes in three steps, so the send never runs inside a database transaction: `claim` takes the
+ * call and commits (pending -> running; a server that stops after the send leaves it running, so a second Yes never
+ * sends twice), `run` calls the app outside any transaction (each store call commits on its own), `finish` marks it
+ * done / failed and posts the card in a new transaction.
+ */
+export async function approveSteps<C>(s: {
+  claim(): Promise<{ call: C } | { why: ClosedWhy }>;
+  run(call: C): Promise<ConnectorOutcome>;
+  finish(ok: boolean, card: TemplateCardValue): Promise<void>;
+}): Promise<{ card: TemplateCardValue } | { why: ClosedWhy }> {
+  const c = await s.claim();
+  if ("why" in c) return c;
+  const r = await s.run(c.call).catch((): ConnectorOutcome => ({ ok: false, note: note(T.toolFailed) }));
+  const card: TemplateCardValue = r.ok ? r.card : { t: "text", v: 1, data: { markdown: r.note } };
+  await s.finish(r.ok, card);
+  return { card };
 }

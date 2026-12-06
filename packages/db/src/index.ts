@@ -25,7 +25,7 @@ export {
   type MemoryRow,
 } from "./memories.ts";
 export {
-  claimConnectorCall, createConnectorCall, declineConnectorCall, deleteConnection, finishConnectorCall, getConnection,
-  listConnections, openTokens, replaceTokens, saveTokens, sealTokens, setConnectionConfig, setStatus, touchConnection,
+  CALL_TTL_MS, claimConnectorCall, createConnectorCall, declineConnectorCall, deleteConnection, finishConnectorCall, getConnection,
+  listConnections, openTokens, replaceTokens, saveTokens, sealTokens, setConnectionConfig, setStatus, touchConnection, valueStamps,
   type ConnectionInfo, type ConnectionRow, type ConnectorCall,
 } from "./connections.ts";

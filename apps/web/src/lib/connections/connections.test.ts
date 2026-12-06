@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { ConnectionInfo, ConnectionRow } from "@orchesh/db";
 import type { ConnectionStatus, TokenSet } from "@orchesh/shared";
+import type { ConnStore, LockedConn } from "./tokens";
 
 process.env.KEY_PROVIDER = "local";
 process.env.LOCAL_MASTER_KEY = randomBytes(32).toString("base64");
@@ -29,6 +30,9 @@ const INVOICES = [{ no: "INV-7781", party: "Acme Traders Pvt", amount: 11800 }, 
 const fake = {
   codes: new Map<string, { challenge: string; redirect: string }>(),
   access: "", refresh: "", n: 0, failRefresh: false, revoked: [] as string[], notes: [] as string[], issued: [] as string[],
+  // D-rev13: refresh calls seen, a refresh answer status to force (503), a delay, a refresh answer without expires_in,
+  // and API calls to refuse with 401 even with the right token.
+  refreshes: 0, refreshStatus: 0, refreshDelayMs: 0, noExpiresIn: false, api401: 0,
 };
 const body = (req: IncomingMessage) => new Promise<string>((ok) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => ok(b)); });
 const server = createServer(async (req, res) => {
@@ -51,7 +55,10 @@ const server = createServer(async (req, res) => {
       fake.access = `AT-${fake.n}-${randomBytes(8).toString("hex")}`;
       if (withRefresh) fake.refresh = `RT-${fake.n}-${randomBytes(8).toString("hex")}`;
       fake.issued.push(fake.access, fake.refresh);
-      return { access_token: fake.access, token_type: "Bearer", expires_in: 3600, ...(withRefresh ? { refresh_token: fake.refresh } : {}), scope: "invoices.read notes.send", account: "ca@firm.example" };
+      return {
+        access_token: fake.access, token_type: "Bearer", ...(fake.noExpiresIn ? {} : { expires_in: 3600 }), ...(withRefresh ? { refresh_token: fake.refresh } : {}),
+        scope: "invoices.read notes.send", account: "ca@firm.example",
+      };
     };
     if (f.get("grant_type") === "authorization_code") {
       const c = fake.codes.get(f.get("code") ?? "");
@@ -61,6 +68,9 @@ const server = createServer(async (req, res) => {
       return json(200, issue(true));
     }
     if (f.get("grant_type") === "refresh_token") {
+      fake.refreshes++;
+      if (fake.refreshDelayMs) await new Promise((ok) => setTimeout(ok, fake.refreshDelayMs));
+      if (fake.refreshStatus) return json(fake.refreshStatus, { error: "temporarily_unavailable" });
       if (fake.failRefresh || f.get("refresh_token") !== fake.refresh) return json(400, { error: "invalid_grant" });
       return json(200, issue(false));
     }
@@ -71,6 +81,7 @@ const server = createServer(async (req, res) => {
     return json(200, {});
   }
   if (req.headers.authorization !== `Bearer ${fake.access}`) return json(401, { error: "bad token" });
+  if (fake.api401 > 0) { fake.api401--; return json(401, { error: "token revoked" }); }
   if (url.pathname === "/api/invoices") return json(200, INVOICES);
   if (url.pathname === "/api/notes" && req.method === "POST") {
     fake.notes.push(await body(req));
@@ -84,7 +95,8 @@ type Db = typeof import("@orchesh/db");
 function memStore(db: Pick<Db, "sealTokens">) {
   const rows = new Map<string, ConnectionRow>();
   let ids = 0;
-  return {
+  let lock: Promise<unknown> = Promise.resolve();
+  const store: Omit<ConnStore, "locked"> & { rows: typeof rows } = {
     rows,
     get: async (p: string) => rows.get(p) ?? null,
     list: async (): Promise<ConnectionInfo[]> => [...rows.values()].map(({ tokenCiphertext: _t, ...r }) => r),
@@ -101,6 +113,15 @@ function memStore(db: Pick<Db, "sealTokens">) {
     setStatus: async (p: string, s: ConnectionStatus) => { rows.get(p)!.status = s; },
     remove: async (p: string) => rows.delete(p),
     touch: async (p: string) => { const r = rows.get(p); if (r) r.lastUsedAt = new Date(); },
+  };
+  return {
+    ...store,
+    // Like SELECT … FOR UPDATE: one locked section at a time.
+    locked: <T>(_p: string, fn: (s: LockedConn) => Promise<T>): Promise<T> => {
+      const next = lock.then(() => fn(store));
+      lock = next.catch(() => undefined);
+      return next;
+    },
   };
 }
 
@@ -180,14 +201,19 @@ test("the demo connector: connect, read, brain sees names, send on Yes, refresh,
 
   // 4. a read tool: the invoices go to the vault, the card and the brain get names and counts.
   const vault = new Map<string, { label: string; value: string }>();
-  const calls: { tool: string; input: unknown }[] = [];
+  const calls: { tool: string; input: unknown; stamps: Record<string, string> }[] = [];
   const deps = {
     store, userId: USER, sessionId: "s1", chatId: CHAT, env,
     available: async () => (await store.list()).filter((r) => r.status === "connected")
       .flatMap((r) => reg.toolsFor([r.provider]).map((tool) => ({ tool, provider: r.provider, app: "Demo", apiHosts: reg.providerById(r.provider)!.apiHosts ?? [] }))),
     putValue: async (name: string, label: string, value: string) => { vault.set(name, { label, value }); return name; },
     valueOf: async (name: string) => vault.get(name)?.value ?? null,
-    createCall: async (tool: string, input: unknown) => { calls.push({ tool, input }); return "0190a000-0000-7000-8000-0000000000e1"; },
+    // Labels and stamps of named values (the app keeps text_hash; here a sha256), never the value.
+    stamps: async (names: readonly string[]) => new Map(names.flatMap((n) => {
+      const v = vault.get(n);
+      return v ? [[n, { label: v.label, stamp: createHash("sha256").update(v.value).digest("hex") }] as const] : [];
+    })),
+    createCall: async (tool: string, input: unknown, stamps: Record<string, string>) => { calls.push({ tool, input, stamps }); return "0190a000-0000-7000-8000-0000000000e1"; },
   };
   const read = keep(await useConnector(deps, { tool: "demo.list_invoices", input: {} }));
   assert.ok(read.ok);
@@ -238,10 +264,10 @@ test("the demo connector: connect, read, brain sees names, send on Yes, refresh,
   const sendRes = keep(await runBrainTools([{ name: "use_connector", tool: "demo.send_note", input: { note: "session.demo_invoices" } }], hands, { runOpen: false }));
   assert.deepEqual(sendRes.map((r) => r.ok), [true]);
   const ask = posted.at(-1) as { data: { markdown: string; buttons: { label: string; action: { type: string; callId: string } }[] } };
-  assert.equal(ask.data.markdown, "Send the note with Demo?");
+  assert.equal(ask.data.markdown, "Send the note with Demo?\n\nIt sends: Invoices from Demo.", "D-rev13: the card says what goes (a label)");
   assert.deepEqual(ask.data.buttons.map((b) => [b.label, b.action.type]), [["Yes", "approve_tool"], ["No, do this instead", "reject_tool"]]);
   assert.equal(fake.notes.length, 0, "not sent before Yes");
-  assert.deepEqual(calls, [{ tool: "demo.send_note", input: { note: "session.demo_invoices" } }]);
+  assert.deepEqual(calls.map((c) => [c.tool, c.input, Object.keys(c.stamps)]), [["demo.send_note", { note: "session.demo_invoices" }, ["session.demo_invoices"]]]);
   const sent = keep(await runApproved(deps, calls[0]!));
   assert.ok(sent.ok);
   assert.equal(fake.notes.length, 1, "sent on Yes, with the real value typed by code");
@@ -285,4 +311,138 @@ test("summaries are checked again: a tool that puts a value or a token in its su
   assert.equal(safeSummary("PAN ABCDE1234F found", [], 2), "Saved 2 values.");
   assert.equal(safeSummary("", [], 0), "Done.");
   assert.match(JSON.stringify(resultCard("Demo", "Read 2.", [{ name: "session.a", label: "A" }])), /Demo: Read 2\. Saved: A \[session\.a\]\./);
+});
+
+test("D-rev13: the approve card says what goes and to whom (the brain never sees it); a Yes runs in three steps", async () => {
+  const db = await import("@orchesh/db");
+  const reg = await import("./index");
+  const { useConnector, stampsChanged, approveSteps } = await import("./run-tool");
+  const { cardLine } = await import("../brain/context");
+  const store = memStore(db);
+  await store.saveTokens("demo", { access_token: "AT-x" }, { scopes: [], accountLabel: null });
+  const vault = new Map([
+    ["session.demo_invoices", { label: "Invoices from Demo", value: "[{\"no\":\"INV-9001\"}]" }],
+    ["session.client_email", { label: "Client mail", value: "ca@client.example" }],
+  ]);
+  const stampOf = (v: string) => createHash("sha256").update(v).digest("hex");
+  const calls: Record<string, string>[] = [];
+  const deps = {
+    store, userId: USER, sessionId: "s1", chatId: CHAT, env,
+    available: async () => reg.toolsFor(["demo"]).map((tool) => ({ tool, provider: "demo", app: "Demo", apiHosts: [] })),
+    putValue: async (name: string) => name,
+    valueOf: async (name: string) => vault.get(name)?.value ?? null,
+    stamps: async (names: readonly string[]) => new Map(names.flatMap((n) => {
+      const v = vault.get(n);
+      return v ? [[n, { label: v.label, stamp: stampOf(v.value) }] as const] : [];
+    })),
+    createCall: async (_t: string, _i: unknown, stamps: Record<string, string>) => { calls.push(stamps); return "0190a000-0000-7000-8000-0000000000e2"; },
+  };
+  const r = await useConnector(deps, { tool: "demo.send_note", input: { note: "session.demo_invoices", to: "session.client_email" } });
+  assert.ok(r.ok);
+  const md = (r.card.data as { markdown: string }).markdown;
+  assert.equal(md, "Send the note with Demo?\n\nIt sends: Invoices from Demo, Client mail.\n\nTo: ca@client.example", "the user sees labels and the recipient");
+  assert.ok(!md.includes("INV-9001"), "never the value that goes");
+  // The brain's view of the stored card: the first line only (no recipient, no labels, no value).
+  const line = cardLine(r.card);
+  assert.equal(line, "[approve card: Send the note with Demo? Yes / No]");
+  assert.equal(r.summary, "");
+  // Stamps were kept at ask time; a changed value is caught before Yes runs.
+  assert.deepEqual(Object.keys(calls[0]!), ["session.demo_invoices", "session.client_email"]);
+  assert.equal(stampsChanged(calls[0], await deps.stamps(Object.keys(calls[0]!))), false);
+  vault.set("session.client_email", { label: "Client mail", value: "other@client.example" });
+  assert.equal(stampsChanged(calls[0], await deps.stamps(Object.keys(calls[0]!))), true, "a changed recipient");
+  vault.delete("session.demo_invoices");
+  assert.equal(stampsChanged(calls[0], await deps.stamps(Object.keys(calls[0]!))), true, "a value that went");
+
+  // Three steps: the send runs with no transaction open; a closed / old / changed call never runs.
+  let open = false;
+  const seen: string[] = [];
+  const tx = async <T>(what: string, fn: () => Promise<T>) => { open = true; seen.push(what); try { return await fn(); } finally { open = false; } };
+  const ok = await approveSteps({
+    claim: () => tx("claim", async () => ({ call: 1 })),
+    run: async () => { assert.equal(open, false, "no transaction during the send"); seen.push("send"); return { ok: true, card: { t: "text", v: 1, data: { markdown: "Demo: Sent 1 note." } }, stored: [], summary: "Sent 1 note." }; },
+    finish: (done, card) => tx("finish", async () => { seen.push(`${done}:${(card.data as { markdown: string }).markdown}`); }),
+  });
+  assert.deepEqual(seen, ["claim", "send", "finish", "true:Demo: Sent 1 note."]);
+  assert.ok("card" in ok);
+  for (const why of ["closed", "expired", "changed"] as const) {
+    const out = await approveSteps({ claim: async () => ({ why }), run: async () => assert.fail("must not run"), finish: async () => assert.fail("must not finish") });
+    assert.deepEqual(out, { why });
+  }
+  const { closedWords } = await import("./server");
+  assert.match(closedWords("expired"), /30 minutes old\. Ask again/);
+  assert.match(closedWords("changed"), /values changed.*Ask again/);
+});
+
+test("D-rev13: refresh under a lock (one refresh for two callers); only invalid_grant ends the link; a 401 gets one retry", async () => {
+  const db = await import("@orchesh/db");
+  const reg = await import("./index");
+  const { startAuth, finishAuth } = await import("./oauth");
+  const { accessTokenIn, ConnectionError } = await import("./tokens");
+  const { useConnector } = await import("./run-tool");
+  const p = reg.providerById("demo")!;
+  const s = startAuth(p, { userId: USER, appUrl: APP_URL, secret: SECRET, env });
+  assert.ok(s.ok);
+  const back = new URL((await fetch(s.location, { redirect: "manual" })).headers.get("location")!);
+  const f = await finishAuth(p, { userId: USER, appUrl: APP_URL, secret: SECRET, env, query: back.searchParams, cookie: s.cookie.value });
+  assert.ok(f.ok);
+  const store = memStore(db);
+  await store.saveTokens("demo", f.tokens, { scopes: f.scopes, accountLabel: f.accountLabel });
+  const t0 = await db.openTokens(store.rows.get("demo")!);
+  const late = t0.expires_at! - 30_000;
+
+  // Fix 3: two requests find the token stale at once: one refresh; the second uses the winner's token.
+  fake.refreshes = 0;
+  fake.refreshDelayMs = 50;
+  const [a, b] = await Promise.all([accessTokenIn(store, "demo", { env, now: late }), accessTokenIn(store, "demo", { env, now: late })]);
+  fake.refreshDelayMs = 0;
+  assert.equal(fake.refreshes, 1, "one refresh");
+  assert.equal(a, b);
+  assert.equal(a, fake.access);
+
+  // Fix 4: a 5xx or a network error is "did not answer": the link stays connected.
+  const t1 = await db.openTokens(store.rows.get("demo")!);
+  fake.refreshStatus = 503;
+  await assert.rejects(accessTokenIn(store, "demo", { env, now: t1.expires_at! - 1000 }), (e: unknown) => e instanceof ConnectionError && e.why === "unavailable");
+  fake.refreshStatus = 0;
+  assert.equal(store.rows.get("demo")!.status, "connected");
+  const down: typeof fetch = async () => { throw new TypeError("fetch failed"); };
+  await assert.rejects(accessTokenIn(store, "demo", { env, now: t1.expires_at! - 1000, fetch: down }), (e: unknown) => e instanceof ConnectionError && e.why === "unavailable");
+  assert.equal(store.rows.get("demo")!.status, "connected");
+  const deps = {
+    store, userId: USER, sessionId: "s1", chatId: CHAT, env,
+    available: async () => reg.toolsFor(["demo"]).map((tool) => ({ tool, provider: "demo", app: "Demo", apiHosts: [] })),
+    putValue: async (name: string) => name,
+    valueOf: async () => null, // (else TS takes Object.prototype.valueOf)
+    createCall: async () => "0190a000-0000-7000-8000-0000000000e3",
+  };
+  fake.refreshStatus = 503;
+  const t2 = await db.openTokens(store.rows.get("demo")!);
+  const failing = await useConnector({ ...deps, token: (pr: string, failed?: string) => accessTokenIn(store, pr, { env, now: t2.expires_at! - 1000, ...(failed ? { failed } : {}) }) }, { tool: "demo.list_invoices", input: {} });
+  fake.refreshStatus = 0;
+  assert.deepEqual(failing, { ok: false, note: "(That app did not answer. Try again later.)" });
+  assert.equal(store.rows.get("demo")!.status, "connected");
+
+  // Fix 6: a refresh answer without expires_in keeps the old end.
+  fake.noExpiresIn = true;
+  const t3 = await db.openTokens(store.rows.get("demo")!);
+  await accessTokenIn(store, "demo", { env, now: t3.expires_at! - 1000 });
+  fake.noExpiresIn = false;
+  assert.equal((await db.openTokens(store.rows.get("demo")!)).expires_at, t3.expires_at);
+  // The next call refreshes again (the old end is near), and gets a normal answer with an end.
+  await accessTokenIn(store, "demo", { env, now: t3.expires_at! - 1000 });
+
+  // Fix 6: an API 401 gets one new token and one more try.
+  const before = fake.refreshes;
+  fake.api401 = 1;
+  const again = await useConnector(deps, { tool: "demo.list_invoices", input: {} });
+  assert.ok(again.ok, "the retry with a new token worked");
+  assert.equal(fake.refreshes, before + 1);
+  assert.equal(store.rows.get("demo")!.status, "connected");
+  // A second 401 after the new token: the link ended; the card says connect again.
+  fake.api401 = 2;
+  const ended = await useConnector(deps, { tool: "demo.list_invoices", input: {} });
+  fake.api401 = 0;
+  assert.deepEqual(ended, { ok: false, note: "(Demo: the link ended: connect again)" });
+  assert.equal(store.rows.get("demo")!.status, "expired");
 });

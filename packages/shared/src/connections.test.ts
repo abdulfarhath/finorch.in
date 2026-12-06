@@ -1,7 +1,7 @@
 /** C1 (D-conn1): the connector interface helpers: ids, token sets, value-blind summaries. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blindSummary, PROVIDER_RE, providerOfTool, sessionNameOf, TOOL_NAME_RE, tokenSetOf, zTokenAnswer } from "./connections.ts";
+import { blindSummary, inputValueNames, PROVIDER_RE, providerOfTool, sessionNameOf, TOOL_NAME_RE, tokenSetOf, zTokenAnswer } from "./connections.ts";
 
 test("provider ids: catalog ids and mcp:<host>", () => {
   for (const ok of ["gmail", "demo", "zoho-books", "mcp:tools.example.com", "mcp:localhost:8443"]) assert.ok(PROVIDER_RE.test(ok), ok);
@@ -22,6 +22,17 @@ test("token answers become a sealed set; a refresh keeps the old refresh token",
   const b = zTokenAnswer.parse({ access_token: "A2", expires_in: 60 });
   assert.deepEqual(tokenSetOf(b, 0, { access_token: "A1", refresh_token: "R1" }), { access_token: "A2", refresh_token: "R1", expires_at: 60_000 });
   assert.equal(zTokenAnswer.safeParse({ error: "invalid_grant" }).success, false);
+  // D-rev13: a refresh answer without expires_in keeps the old end (never "no end").
+  const c = zTokenAnswer.parse({ access_token: "A3" });
+  assert.deepEqual(tokenSetOf(c, 99, { access_token: "A2", refresh_token: "R1", expires_at: 60_000 }), { access_token: "A3", refresh_token: "R1", expires_at: 60_000 });
+  assert.deepEqual(tokenSetOf(c, 99), { access_token: "A3" }, "a first answer without expires_in has no end");
+});
+
+test("D-rev13: the value names in a tool input (for the approve card's labels and the value check)", () => {
+  assert.deepEqual(inputValueNames({ note: "session.pan", to: "session.client_email", files: ["file.gstr1", "session.pan"], n: 3, x: "plain words" }),
+    ["session.pan", "session.client_email", "file.gstr1"]);
+  assert.deepEqual(inputValueNames({}), []);
+  assert.deepEqual(inputValueNames("ABCDE1234F"), [], "a value is not a name");
 });
 
 test("value names and blind summaries", () => {

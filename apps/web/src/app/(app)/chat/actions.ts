@@ -30,8 +30,8 @@ import { missingDataSaved } from "@/lib/engine/loop";
 import { hintHasSecret, steerWords } from "@/lib/engine/hints";
 import { declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, turnTraining, userSubmitted, waitsOnHumanStep } from "@/lib/engine/training";
 import { approveCheck } from "@/lib/engine/approve";
-import { approveConnectorCall, connectorDeps, declineConnector, DECLINED_WORDS } from "@/lib/connections/server";
-import { useConnector } from "@/lib/connections/run-tool";
+import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
+import { approveSteps, useConnector } from "@/lib/connections/run-tool";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { sendToRun } from "@/lib/ws/gateway";
 import { isDoneWords } from "@/lib/done-words";
@@ -1371,16 +1371,26 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
 
       // ── C1 connectors (D-conn1, D-cc2): "Send <what> with <app>?" ──
       case "approve_tool": {
-        // Yes: the one-time call id is taken (pending -> running) under RLS; a replayed Yes finds nothing and does nothing.
-        const out = await inChat(async (tx, user, c) => {
-          if (c !== a.chatId) return null;
-          const card = await approveConnectorCall(tx, user.id, c, a.callId);
-          if (!card) return null;
-          await appendCard(tx, user.id, "assistant", card, { chatId: c, by: "code" });
-          await auditAs(tx, who(user), "connector.approve", a.callId);
-          return card;
+        // Yes (D-rev13): three transactions. 1: the one-time call id is taken (pending -> running) under RLS and
+        // committed; a replayed Yes finds nothing, an old call expires, changed values are refused. 2: the app is
+        // called outside any transaction. 3: done / failed + the card + the audit row.
+        let me = "";
+        const out = await approveSteps({
+          claim: () => inChat(async (tx, user, c) => {
+            me = user.id;
+            if (c !== a.chatId) return { why: "closed" as const };
+            const r = await claimForYes(tx, c, a.callId);
+            if ("why" in r && r.why !== "closed") await appendCard(tx, user.id, "assistant", textCard(closedWords(r.why)), { chatId: c, by: "code" });
+            return r;
+          }),
+          run: (call) => runClaimed((fn) => withRequestUser((tx) => fn(tx)), me, call),
+          finish: (ok, card) => withRequestUser(async (tx, user) => {
+            await finishClaimed(tx, a.callId, ok);
+            await appendCard(tx, user.id, "assistant", card, { chatId: a.chatId, by: "code" });
+            await auditAs(tx, who(user), "connector.approve", a.callId);
+          }),
         });
-        if (!out) return { error: "This question is closed." };
+        if ("why" in out) return out.why === "closed" ? { error: closedWords("closed") } : paths({ status: closedWords(out.why) });
         return paths({ status: "Done." });
       }
       case "reject_tool": {

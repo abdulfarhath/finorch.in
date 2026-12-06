@@ -200,7 +200,13 @@ export function cardLine(card: { t?: unknown; data?: unknown }, isValue?: IsValu
   const d = (card.data ?? {}) as Record<string, unknown>;
   const str = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
   switch (card.t) {
-    case "text": return blind(str("markdown"), isValue);
+    case "text": {
+      // D-rev13: a connector approve card (D-cc2) tells the USER what goes and to whom; the brain reads only its
+      // first line ("Send the note with Demo?"), never the value labels' neighbours or the recipient.
+      const buttons = Array.isArray(d.buttons) ? (d.buttons as { action?: { type?: unknown } }[]) : [];
+      if (buttons.some((b) => b?.action?.type === "approve_tool")) return `[approve card: ${blind(str("markdown").split("\n")[0] ?? "", isValue, 120)} Yes / No]`;
+      return blind(str("markdown"), isValue);
+    }
     case "run_progress": return "[the task card: live steps]";
     case "your_turn": return `[your-turn card: ${blind(String(d.kind ?? "a step"), isValue, 40)}]`;
     case "missing_data": {

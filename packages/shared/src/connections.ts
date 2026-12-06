@@ -9,7 +9,7 @@
  * The interface is fixed (other lanes code against it): add optional fields only.
  */
 import { z } from "zod";
-import { SESSION_VALUE_RE } from "./value-names.ts";
+import { SESSION_FILE_RE, SESSION_VALUE_RE } from "./value-names.ts";
 
 export interface OAuthProvider {
   /** = a CONNECTORS id (packages/shared/src/connectors.ts). */
@@ -67,6 +67,11 @@ export interface ConnectorTool<I = unknown> {
   run(ctx: ToolCtx, input: I): Promise<ToolResult>;
   /** Optional, kind "send": the words after "Send" on the approve card ("the mail"). Default "this". */
   sendWhat?: string;
+  /**
+   * Optional, kind "send" (D-rev13): who gets it, for the approve card only ("To: …"): a value name (`session.x`,
+   * code reads the value for the user's card) or a plain address. Never put in the brain's view of the card.
+   */
+  recipient?(input: I): string | undefined;
 }
 
 // ── Helpers every connector and the core share ──────────────────────────────
@@ -98,14 +103,32 @@ export const zTokenAnswer = z.looseObject({
   scope: z.string().max(4000).optional(),
 });
 
-/** A token answer -> the sealed set. A refresh answer without a new refresh token keeps the old one. */
+/**
+ * A token answer -> the sealed set. A refresh answer without a new refresh token keeps the old one; without
+ * `expires_in` it keeps the old `expires_at` (D-rev13: never "no end" just because the answer left it out).
+ */
 export function tokenSetOf(answer: z.infer<typeof zTokenAnswer>, now: number, old?: TokenSet): TokenSet {
   const refresh = answer.refresh_token ?? old?.refresh_token;
+  const ends = answer.expires_in ? now + Math.round(answer.expires_in * 1000) : old?.expires_at;
   return {
     access_token: answer.access_token,
     ...(refresh ? { refresh_token: refresh } : {}),
-    ...(answer.expires_in ? { expires_at: now + Math.round(answer.expires_in * 1000) } : {}),
+    ...(ends !== undefined ? { expires_at: ends } : {}),
   };
+}
+
+/** D-rev13: every value / file NAME (`session.x`, `file.x`) in a tool input, once each, in order. Never a value. */
+export function inputValueNames(input: unknown): string[] {
+  const out: string[] = [];
+  const walk = (x: unknown, depth: number) => {
+    if (depth > 8) return;
+    if (typeof x === "string") {
+      if ((SESSION_VALUE_RE.test(x) || SESSION_FILE_RE.test(x)) && !out.includes(x)) out.push(x);
+    } else if (Array.isArray(x)) for (const y of x) walk(y, depth + 1);
+    else if (x && typeof x === "object") for (const y of Object.values(x)) walk(y, depth + 1);
+  };
+  walk(input, 0);
+  return out.slice(0, 20);
 }
 
 /** The provider part of a tool name ("demo.list_invoices" -> "demo"; "mcp.x.y.tool" -> "mcp:x.y"). */

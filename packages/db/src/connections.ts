@@ -6,11 +6,11 @@
  * PRIVACY (R2): the token set is sealed here (vault envelope, aad = the row id) and opened only by `openTokens`, which
  * only apps/web/src/lib/connections/tokens.ts calls. Nothing here logs or returns a token in a list.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { CONNECTION_STATUSES, PROVIDER_RE, zTokenSet, type ConnectionStatus, type TokenSet } from "@orchesh/shared";
 import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import type { Tx } from "./client.ts";
-import { connections, connectorCalls } from "./schema.ts";
+import { connections, connectorCalls, sessionFiles, sessionValues } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
 const sealedOf = (text: string): { ciphertext: string; dataKeyId: string } => {
@@ -53,10 +53,15 @@ export async function openTokens(row: { id: string; tokenCiphertext: string }): 
   return zTokenSet.parse(JSON.parse(plain));
 }
 
-export async function getConnection(tx: Tx, provider: string): Promise<ConnectionRow | null> {
+/**
+ * One link with its sealed token. `forUpdate` (D-rev13): locks the row until the transaction ends, so two refreshes
+ * of the same link run one after the other (the second sees the first one's new token).
+ */
+export async function getConnection(tx: Tx, provider: string, o: { forUpdate?: boolean } = {}): Promise<ConnectionRow | null> {
   checkProvider(provider);
-  const [r] = await tx.select({ ...info, tokenCiphertext: connections.tokenCiphertext }).from(connections)
+  const q = tx.select({ ...info, tokenCiphertext: connections.tokenCiphertext }).from(connections)
     .where(eq(connections.provider, provider)).limit(1);
+  const [r] = o.forUpdate ? await q.for("update") : await q;
   return r ?? null;
 }
 
@@ -122,23 +127,43 @@ export async function deleteConnection(tx: Tx, provider: string): Promise<boolea
 
 // ── connector "send" calls waiting for the user's Yes (D-cc2) ───────────────
 
-export interface ConnectorCall { id: string; chatId: string; sessionId: string; runId: string | null; tool: string; input: unknown }
+export interface ConnectorCall {
+  id: string; chatId: string; sessionId: string; runId: string | null; tool: string; input: unknown;
+  /** D-rev13: name -> the value's hash when the approve card was posted. */
+  valueStamps: Record<string, string> | null;
+}
+
+/** D-rev13: a pending send call older than this is closed as `expired` when someone presses Yes. */
+export const CALL_TTL_MS = 30 * 60_000;
 
 export async function createConnectorCall(
-  tx: Tx, c: { chatId: string; sessionId: string; runId?: string | null; tool: string; input: unknown },
+  tx: Tx, c: { chatId: string; sessionId: string; runId?: string | null; tool: string; input: unknown; valueStamps?: Record<string, string> },
 ): Promise<string> {
   const id = uuidv7();
   await tx.insert(connectorCalls).values({
     id, userId: sql`app_user_id()`, chatId: c.chatId, sessionId: c.sessionId, runId: c.runId ?? null, tool: c.tool, input: c.input,
+    valueStamps: c.valueStamps ?? null,
   });
   return id;
 }
 
-/** Takes a pending call of this chat ONCE (pending -> running). null: unknown, another chat, or answered already. */
-export async function claimConnectorCall(tx: Tx, id: string, chatId: string): Promise<ConnectorCall | null> {
-  const [r] = await tx.update(connectorCalls).set({ status: "running" })
-    .where(and(eq(connectorCalls.id, id), eq(connectorCalls.chatId, chatId), eq(connectorCalls.status, "pending")))
-    .returning({ id: connectorCalls.id, chatId: connectorCalls.chatId, sessionId: connectorCalls.sessionId, runId: connectorCalls.runId, tool: connectorCalls.tool, input: connectorCalls.input });
+/**
+ * Takes a pending call of this chat ONCE (pending -> running). null: unknown, another chat, or answered already.
+ * "expired" (D-rev13): it waited more than 30 minutes; it is closed as `expired` and never runs.
+ */
+export async function claimConnectorCall(tx: Tx, id: string, chatId: string, now = Date.now()): Promise<ConnectorCall | "expired" | null> {
+  const open = and(eq(connectorCalls.id, id), eq(connectorCalls.chatId, chatId), eq(connectorCalls.status, "pending"));
+  const [c] = await tx.select({ createdAt: connectorCalls.createdAt }).from(connectorCalls).where(open).limit(1);
+  if (!c) return null;
+  if (now - c.createdAt.getTime() > CALL_TTL_MS) {
+    const gone = await tx.update(connectorCalls).set({ status: "expired" }).where(open).returning({ id: connectorCalls.id });
+    return gone.length ? "expired" : null;
+  }
+  const [r] = await tx.update(connectorCalls).set({ status: "running" }).where(open)
+    .returning({
+      id: connectorCalls.id, chatId: connectorCalls.chatId, sessionId: connectorCalls.sessionId, runId: connectorCalls.runId,
+      tool: connectorCalls.tool, input: connectorCalls.input, valueStamps: connectorCalls.valueStamps,
+    });
   return r ?? null;
 }
 
@@ -150,6 +175,28 @@ export async function declineConnectorCall(tx: Tx, id: string, chatId: string): 
   return r.length > 0;
 }
 
+/** The end of a running call. A call left `running` (the server stopped mid-send) is never taken again. */
 export async function finishConnectorCall(tx: Tx, id: string, status: "done" | "failed"): Promise<void> {
-  await tx.update(connectorCalls).set({ status }).where(eq(connectorCalls.id, id));
+  await tx.update(connectorCalls).set({ status }).where(and(eq(connectorCalls.id, id), eq(connectorCalls.status, "running")));
+}
+
+/**
+ * D-rev13: the label and a stamp (the hash kept at write time: session_values.text_hash, session_files.sha256) of
+ * each named value / file of the session. Never a value. A name with no value is left out.
+ */
+export async function valueStamps(tx: Tx, sessionId: string, names: readonly string[]): Promise<Map<string, { label: string; stamp: string }>> {
+  const out = new Map<string, { label: string; stamp: string }>();
+  const vals = names.filter((n) => n.startsWith("session."));
+  const files = names.filter((n) => n.startsWith("file."));
+  if (vals.length) {
+    const rows = await tx.select({ name: sessionValues.name, label: sessionValues.label, stamp: sessionValues.textHash }).from(sessionValues)
+      .where(and(eq(sessionValues.sessionId, sessionId), inArray(sessionValues.name, vals)));
+    for (const r of rows) out.set(r.name, { label: r.label, stamp: r.stamp });
+  }
+  if (files.length) {
+    const rows = await tx.select({ name: sessionFiles.name, label: sessionFiles.fileName, stamp: sessionFiles.sha256 }).from(sessionFiles)
+      .where(and(eq(sessionFiles.sessionId, sessionId), inArray(sessionFiles.name, files)));
+    for (const r of rows) out.set(r.name, { label: r.label, stamp: r.stamp });
+  }
+  return out;
 }

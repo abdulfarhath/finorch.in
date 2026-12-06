@@ -10,8 +10,8 @@ import { test } from "node:test";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import { withUser, type Db } from "./client.ts";
 import {
-  claimConnectorCall, createConnectorCall, declineConnectorCall, deleteConnection, getConnection, listConnections,
-  openTokens, saveTokens, setStatus,
+  CALL_TTL_MS, claimConnectorCall, createConnectorCall, declineConnectorCall, deleteConnection, finishConnectorCall, getConnection,
+  listConnections, openTokens, saveTokens, setStatus, valueStamps,
 } from "./connections.ts";
 import * as schema from "./schema.ts";
 
@@ -34,6 +34,11 @@ test("migration 0017: owned tables, provider and status checks, one link per use
   // The migration is in the journal at its index (a later migration may follow it).
   assert.equal(journal.entries.find((e) => e.tag === "0017_connections")?.idx, 17);
   assert.deepEqual(journal.entries.map((e) => e.idx), journal.entries.map((_, i) => i), "indexes run 0..n with no gap");
+  // D-rev13 (0018): value stamps and the 'expired' call status.
+  const m18 = mig("0018_connector_call_checks.sql");
+  assert.match(m18, /ADD COLUMN "value_stamps" jsonb/);
+  assert.match(m18, /CHECK \("status" IN \('pending', 'running', 'done', 'declined', 'failed', 'expired'\)\)/);
+  assert.equal(journal.entries.find((e) => e.tag === "0018_connector_call_checks")?.idx, 18);
 });
 
 type Row = Record<string, unknown>;
@@ -44,13 +49,18 @@ type Row = Record<string, unknown>;
  * `"col" = $n` conditions joined by `and`. It applies owner_only with the transaction's `app.user_id`.
  */
 function fakeDb() {
-  const tables: Record<string, Row[]> = { connections: [], connector_calls: [] };
+  const tables: Record<string, Row[]> = { connections: [], connector_calls: [], session_values: [], session_files: [] };
+  const sqls: string[] = [];
   let me: string | null = null;
-  const conds = (where: string | undefined, params: unknown[]) =>
-    [...(where ?? "").matchAll(/"(\w+)"\."(\w+)" = \$(\d+)/g)].map((m) => [m[2]!, params[Number(m[3]) - 1]] as const);
-  const match = (r: Row, cs: (readonly [string, unknown])[]) => r.user_id === me && cs.every(([k, v]) => r[k] === v);
+  // `"t"."c" = $n` and (D-rev13) `"t"."c" in ($n, $m)` joined by `and`.
+  const conds = (where: string | undefined, params: unknown[]): (readonly [string, unknown[]])[] => [
+    ...[...(where ?? "").matchAll(/"(\w+)"\."(\w+)" = \$(\d+)/g)].map((m) => [m[2]!, [params[Number(m[3]) - 1]]] as [string, unknown[]]),
+    ...[...(where ?? "").matchAll(/"(\w+)"\."(\w+)" in \(([^)]*)\)/g)].map((m) => [m[2]!, [...m[3]!.matchAll(/\$(\d+)/g)].map((x) => params[Number(x[1]) - 1])] as [string, unknown[]]),
+  ];
+  const match = (r: Row, cs: (readonly [string, unknown[]])[]) => r.user_id === me && cs.every(([k, vs]) => vs.includes(r[k]));
   const cols = (list: string) => [...list.matchAll(/"(\w+)"/g)].map((m) => m[1]!);
   const db = drizzle(async (sql, params) => {
+    sqls.push(sql);
     if (/^(begin|commit|rollback)/i.test(sql)) { me = null; return { rows: [] }; }
     if (sql.includes("set_config('app.user_id'")) { me = params[0] as string; return { rows: [] }; }
     let m = /^insert into "(\w+)" \(([^)]*)\) values \((.*)\)$/.exec(sql);
@@ -65,11 +75,12 @@ function fakeDb() {
       if (!me || r.user_id !== me) throw new Error("new row violates row-level security policy");
       const t = tables[m[1]!]!;
       if (m[1] === "connections" && t.some((x) => x.user_id === r.user_id && x.provider === r.provider)) throw new Error("duplicate key");
-      r.status ??= m[1] === "connections" ? "connected" : "pending";
+      if (m[1] === "connections" || m[1] === "connector_calls") r.status ??= m[1] === "connections" ? "connected" : "pending";
+      r.created_at ??= new Date().toISOString();
       t.push(r);
       return { rows: [] };
     }
-    m = /^select (.*?) from "(\w+)"(?: where (.*?))?(?: order by .*?)?(?: limit \$\d+)?$/.exec(sql);
+    m = /^select (.*?) from "(\w+)"(?: where (.*?))?(?: order by .*?)?(?: limit \$\d+)?(?: for update)?$/.exec(sql);
     if (m) {
       const out = tables[m[2]!]!.filter((r) => match(r, conds(m![3], params)));
       return { rows: out.map((r) => cols(m![1]!).map((k) => r[k] ?? null)) };
@@ -90,7 +101,7 @@ function fakeDb() {
     }
     throw new Error(`unexpected query: ${sql}`);
   }, { schema });
-  return { db: { transaction: (fn: (tx: typeof db) => Promise<unknown>) => { me = null; return fn(db); } } as unknown as Db, tables };
+  return { db: { transaction: (fn: (tx: typeof db) => Promise<unknown>) => { me = null; return fn(db); } } as unknown as Db, tables, sqls };
 }
 
 test("tokens are sealed with the row id; a user sees and changes only own links", async () => {
@@ -130,9 +141,45 @@ test("a send call is taken once, only in its chat; a declined call cannot run", 
   assert.equal(await as(A, (tx) => claimConnectorCall(tx, id, "0190a000-0000-7000-8000-0000000000c2")), null, "another chat");
   assert.equal(await as(B, (tx) => claimConnectorCall(tx, id, chat)), null, "another user");
   const got = await as(A, (tx) => claimConnectorCall(tx, id, chat));
-  assert.equal(got?.tool, "demo.send_note");
+  assert.ok(got && got !== "expired");
+  assert.equal(got.tool, "demo.send_note");
   assert.equal(await as(A, (tx) => claimConnectorCall(tx, id, chat)), null, "a replayed Yes does nothing");
   const id2 = await as(A, (tx) => createConnectorCall(tx, { chatId: chat, sessionId: "s1", tool: "demo.send_note", input: {} }));
   assert.equal(await as(A, (tx) => declineConnectorCall(tx, id2, chat)), true);
   assert.equal(await as(A, (tx) => claimConnectorCall(tx, id2, chat)), null, "No closes it");
+});
+
+test("D-rev13: an old call expires on Yes; a running call is never taken again; stamps travel with the call; rows lock for a refresh", async () => {
+  const { db, tables, sqls } = fakeDb();
+  const as = <T>(u: string, fn: Parameters<typeof withUser<T>>[2]) => withUser(db, u, fn);
+  const chat = "0190a000-0000-7000-8000-0000000000c1";
+  // Older than 30 minutes: closed as expired, never runs, a second Yes finds nothing.
+  const old = await as(A, (tx) => createConnectorCall(tx, { chatId: chat, sessionId: "s1", tool: "demo.send_note", input: {} }));
+  assert.equal(await as(A, (tx) => claimConnectorCall(tx, old, chat, Date.now() + CALL_TTL_MS + 1000)), "expired");
+  assert.equal(tables.connector_calls!.find((r) => r.id === old)!.status, "expired");
+  assert.equal(await as(A, (tx) => claimConnectorCall(tx, old, chat)), null);
+  // The stamps taken at ask time come back with the claim.
+  const id = await as(A, (tx) => createConnectorCall(tx, { chatId: chat, sessionId: "s1", tool: "demo.send_note", input: { note: "session.pan" }, valueStamps: { "session.pan": "h1" } }));
+  const got = await as(A, (tx) => claimConnectorCall(tx, id, chat));
+  assert.ok(got && got !== "expired");
+  assert.deepEqual(got.valueStamps, { "session.pan": "h1" });
+  // A crash after the send leaves it running: never pending again, so a second Yes never sends twice.
+  assert.equal(tables.connector_calls!.find((r) => r.id === id)!.status, "running");
+  assert.equal(await as(A, (tx) => claimConnectorCall(tx, id, chat)), null);
+  await as(A, (tx) => finishConnectorCall(tx, id, "done"));
+  assert.equal(tables.connector_calls!.find((r) => r.id === id)!.status, "done");
+  await as(A, (tx) => finishConnectorCall(tx, id, "failed"));
+  assert.equal(tables.connector_calls!.find((r) => r.id === id)!.status, "done", "only a running call finishes");
+
+  // Labels and stamps of named values (never the value), own rows only.
+  tables.session_values!.push({ user_id: A, session_id: "s1", name: "session.pan", label: "PAN", text_hash: "h1" });
+  tables.session_files!.push({ user_id: A, session_id: "s1", name: "file.gstr1", file_name: "gstr1.json", sha256: "f1" });
+  tables.session_values!.push({ user_id: B, session_id: "s1", name: "session.gstin", label: "GSTIN", text_hash: "h2" });
+  const st = await as(A, (tx) => valueStamps(tx, "s1", ["session.pan", "file.gstr1", "session.gstin", "session.none"]));
+  assert.deepEqual([...st], [["session.pan", { label: "PAN", stamp: "h1" }], ["file.gstr1", { label: "gstr1.json", stamp: "f1" }]]);
+
+  // A refresh reads the link FOR UPDATE.
+  await as(A, (tx) => saveTokens(tx, "demo", { access_token: "AT-1" }, { scopes: [], accountLabel: null }));
+  assert.ok(await as(A, (tx) => getConnection(tx, "demo", { forUpdate: true })));
+  assert.match(sqls.at(-1)!, / for update$/);
 });

@@ -102,8 +102,11 @@ function checkState(providerId: string, o: { userId: string; secret: string; que
     && typeof s.x === "number" && s.x >= Math.floor((o.now ?? Date.now()) / 1000);
 }
 
-/** POST to the token URL (form body, JSON answer). null on any failure: the caller says "did not connect". */
-export async function tokenCall(p: OAuthProvider, body: URLSearchParams, f: typeof fetch): Promise<unknown> {
+/**
+ * POST to the token URL (form body, JSON answer). D-rev13: says why it failed: `invalidGrant` only for a 400/401
+ * `invalid_grant` answer (the grant is dead: connect again); a timeout, a 5xx or a network error is not that.
+ */
+export async function tokenRequest(p: OAuthProvider, body: URLSearchParams, f: typeof fetch): Promise<{ ok: true; json: unknown } | { ok: false; invalidGrant: boolean }> {
   try {
     const r = await f(p.tokenUrl, {
       method: "POST",
@@ -112,11 +115,19 @@ export async function tokenCall(p: OAuthProvider, body: URLSearchParams, f: type
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
-    if (!r.ok) return null;
-    return (await r.json()) as unknown;
+    const json = (await r.json().catch(() => null)) as unknown;
+    if (r.ok) return { ok: true, json };
+    const error = json && typeof json === "object" ? (json as { error?: unknown }).error : undefined;
+    return { ok: false, invalidGrant: (r.status === 400 || r.status === 401) && error === "invalid_grant" };
   } catch {
-    return null;
+    return { ok: false, invalidGrant: false };
   }
+}
+
+/** The token URL's answer, or null on any failure: the caller says "did not connect". */
+export async function tokenCall(p: OAuthProvider, body: URLSearchParams, f: typeof fetch): Promise<unknown> {
+  const r = await tokenRequest(p, body, f);
+  return r.ok ? r.json : null;
 }
 
 /** Best effort: tells the provider to end the token (RFC 7009). Never throws. */

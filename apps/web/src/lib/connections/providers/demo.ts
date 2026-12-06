@@ -43,16 +43,18 @@ if (on) {
     },
   };
 
-  const sendNote: ConnectorTool<{ note: string }> = {
+  const sendNote: ConnectorTool<{ note: string; to?: string }> = {
     name: "demo.send_note",
-    description: "Send a saved value as a note to Demo. Give the value name in `note`.",
+    description: "Send a saved value as a note to Demo. Give the value name in `note`; optional `to`: the value name of the address.",
     kind: "send",
     sendWhat: "the note",
-    input: z.strictObject({ note: z.string().regex(/^session\.[a-z][a-z0-9_]{0,59}$/) }),
+    input: z.strictObject({ note: z.string().regex(/^session\.[a-z][a-z0-9_]{0,59}$/), to: z.string().regex(/^session\.[a-z][a-z0-9_]{0,59}$/).optional() }),
+    recipient: (input) => input.to,
     async run(ctx, input) {
       const value = await ctx.valueOf?.(input.note);
       if (!value) return { stored: [], summary: "There is no value to send." };
-      const r = await ctx.authFetch(`${base}/api/notes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: value }) });
+      const to = input.to ? await ctx.valueOf?.(input.to) : null;
+      const r = await ctx.authFetch(`${base}/api/notes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: value, ...(to ? { to } : {}) }) });
       if (!r.ok) throw new Error(`demo api ${r.status}`);
       return { stored: [], summary: "Sent 1 note." };
     },

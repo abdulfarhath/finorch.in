@@ -4,16 +4,16 @@
  * session file `file.<name>`. The brain gets names only (R2/R3).
  */
 import {
-  claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, type Tx,
+  claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, valueStamps,
+  type ConnectorCall, type Tx,
 } from "@orchesh/db";
 import { connectorById, CONNECTOR_TERMS as T, isSecretName } from "@orchesh/shared";
-import type { TemplateCardValue } from "../../components/templates/parse";
 import { valueToType } from "../engine/swapin";
 import { putSessionText } from "../sessions-api";
 import "./providers";
 import { providerById, toolsFor } from "./registry";
-import { runApproved, type AvailableTool, type ConnectorDeps } from "./run-tool";
-import { dbStore } from "./tokens";
+import { runApproved, stampsChanged, type AvailableTool, type ClosedWhy, type ConnectorDeps, type ConnectorOutcome } from "./run-tool";
+import { dbStore, runnerStore, type ConnStore, type TxRunner } from "./tokens";
 
 const VALUE_MAX = 4096;
 
@@ -48,14 +48,25 @@ export async function connectorToolList(tx: Tx): Promise<{ name: string; kind: s
 }
 
 export function connectorDeps(tx: Tx, userId: string, o: { chatId: string; sessionId: string; runId?: string | null }): ConnectorDeps {
+  return depsWith((fn) => fn(tx), dbStore(tx), userId, o);
+}
+
+/**
+ * D-rev13: the deps for a send after Yes: outside any transaction; every store call (token refresh included) runs in
+ * its own short RLS transaction and commits on its own.
+ */
+export const connectorDepsOutside = (run: TxRunner, userId: string, o: { chatId: string; sessionId: string; runId?: string | null }): ConnectorDeps =>
+  depsWith(run, runnerStore(run), userId, o);
+
+function depsWith(run: TxRunner, store: ConnStore, userId: string, o: { chatId: string; sessionId: string; runId?: string | null }): ConnectorDeps {
   return {
-    store: dbStore(tx),
+    store,
     userId,
     sessionId: o.sessionId,
     chatId: o.chatId,
     ...(o.runId ? { runId: o.runId } : {}),
-    available: () => availableTools(tx),
-    async putValue(name, label, value) {
+    available: () => run((tx) => availableTools(tx)),
+    putValue: (name, label, value) => run(async (tx) => {
       if (value.trim().length <= VALUE_MAX) {
         await putSessionValue(tx, { userId, sessionId: o.sessionId, name, value, source: "connector", label });
         return name;
@@ -63,23 +74,39 @@ export function connectorDeps(tx: Tx, userId: string, o: { chatId: string; sessi
       const file = `file.${name.replace(/^session\./, "")}`;
       await putSessionText(tx, { id: userId }, { sessionId: o.sessionId, name: file, fileName: `${label}.txt`, text: value });
       return file;
-    },
-    valueOf: (name) => (isSecretName(name) ? Promise.resolve(null) : valueToType(tx, o.sessionId, name)), // never a secret (J4)
-    createCall: (tool, input) => createConnectorCall(tx, { chatId: o.chatId, sessionId: o.sessionId, runId: o.runId ?? null, tool, input }),
+    }),
+    valueOf: (name) => (isSecretName(name) ? Promise.resolve(null) : run((tx) => valueToType(tx, o.sessionId, name))), // never a secret (J4)
+    stamps: (names) => run((tx) => valueStamps(tx, o.sessionId, names)),
+    createCall: (tool, input, stamps) => run((tx) => createConnectorCall(tx, { chatId: o.chatId, sessionId: o.sessionId, runId: o.runId ?? null, tool, input, valueStamps: stamps })),
   };
 }
 
 /**
- * The approve card's Yes: takes the one-time call (pending -> running; a replayed Yes gets null) and runs the tool.
- * Returns the card to post, or null when the question is closed.
+ * The approve card's Yes, step 1 (its own transaction, D-rev13): takes the one-time call (pending -> running; a
+ * replayed Yes gets "closed"), closes a call older than 30 minutes ("expired") and refuses one whose values changed
+ * after the question ("changed", marked failed).
  */
-export async function approveConnectorCall(tx: Tx, userId: string, chatId: string, callId: string): Promise<TemplateCardValue | null> {
+export async function claimForYes(tx: Tx, chatId: string, callId: string): Promise<{ call: ConnectorCall } | { why: ClosedWhy }> {
   const call = await claimConnectorCall(tx, callId, chatId);
-  if (!call) return null;
-  const r = await runApproved(connectorDeps(tx, userId, { chatId, sessionId: call.sessionId, runId: call.runId }), { tool: call.tool, input: call.input });
-  await finishConnectorCall(tx, callId, r.ok ? "done" : "failed");
-  return r.ok ? r.card : { t: "text", v: 1, data: { markdown: r.note } };
+  if (call === "expired") return { why: "expired" };
+  if (!call) return { why: "closed" };
+  const names = Object.keys(call.valueStamps ?? {});
+  if (names.length && stampsChanged(call.valueStamps, await valueStamps(tx, call.sessionId, names))) {
+    await finishConnectorCall(tx, callId, "failed");
+    return { why: "changed" };
+  }
+  return { call };
 }
+
+/** Step 2: runs the claimed call outside any transaction (the input is checked again). */
+export const runClaimed = (run: TxRunner, userId: string, call: ConnectorCall): Promise<ConnectorOutcome> =>
+  runApproved(connectorDepsOutside(run, userId, { chatId: call.chatId, sessionId: call.sessionId, runId: call.runId }), { tool: call.tool, input: call.input });
+
+/** Step 3 (its own transaction): done / failed. */
+export const finishClaimed = (tx: Tx, callId: string, ok: boolean) => finishConnectorCall(tx, callId, ok ? "done" : "failed");
+
+/** The words of a Yes that did not run. */
+export const closedWords = (why: ClosedWhy) => (why === "expired" ? T.sendStale : why === "changed" ? T.sendChanged : T.sendClosed);
 
 /** "No, do this instead": the call closes unrun. False when it was not open. */
 export const declineConnector = (tx: Tx, chatId: string, callId: string) => declineConnectorCall(tx, callId, chatId);

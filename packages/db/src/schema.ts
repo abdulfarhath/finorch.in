@@ -695,5 +695,7 @@ export const connectorCalls = pgTable("connector_calls", {
   runId: uuid("run_id"),
   tool: text("tool").notNull(),
   input: jsonb("input").notNull(),
-  status: text("status").$type<"pending" | "running" | "done" | "declined" | "failed">().notNull().default("pending"),
+  status: text("status").$type<"pending" | "running" | "done" | "declined" | "failed" | "expired">().notNull().default("pending"),
+  /** D-rev13 (0018): name -> the value's hash when the approve card was posted (never a value). */
+  valueStamps: jsonb("value_stamps").$type<Record<string, string>>(),
 });
