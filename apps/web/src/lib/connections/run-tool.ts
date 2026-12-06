@@ -215,6 +215,15 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
         return v;
       },
     } : {}),
+    // D-162: a pre-signed download link: no token, no headers the tool did not set, never a redirect followed.
+    async fetchNoToken(url, init) {
+      const u = new URL(url);
+      if (u.protocol !== "https:") throw new Error("https only");
+      const headers = new Headers(init?.headers);
+      headers.delete("authorization");
+      headers.delete("cookie");
+      return f(url, { ...init, headers, redirect: "manual" });
+    },
     ...(deps.fileOf ? {
       fileOf: async (name: string) => {
         const n = sessionFileNameOf(name);

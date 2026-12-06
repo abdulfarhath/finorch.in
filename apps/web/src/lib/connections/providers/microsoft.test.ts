@@ -45,8 +45,12 @@ const graphFetch: typeof fetch = async (input, init) => {
   const headers = new Headers(init?.headers);
   const method = init?.method ?? "GET";
   const body = init?.body instanceof Uint8Array ? Buffer.from(init.body) : (init?.body as string | undefined);
+  // D-162: a pre-signed download link (ctx.fetchNoToken) goes to the test's stubbed global fetch, with no token.
+  if (url.host !== "graph.microsoft.com") {
+    assert.equal(headers.get("authorization"), null, "no token outside Graph");
+    return globalThis.fetch(input, init);
+  }
   calls.push({ method, url, headers, body });
-  assert.equal(url.host, "graph.microsoft.com", "the token goes to Graph only");
   if (headers.get("authorization") !== `Bearer ${TOKEN}`) return ok({ error: "no token" }, 401);
   const p = decodeURIComponent(url.pathname);
   if (method === "GET" && p === "/v1.0/me/mailFolders/inbox/messages") return ok({ value: [MAIL, MAIL2].slice(0, Number(url.searchParams.get("$top"))) });
@@ -111,8 +115,8 @@ const use = (tool: string, input: unknown) => run.useConnector(deps, { tool, inp
 test("D-162: Outlook and OneDrive: one Entra app, tenant common, PKCE, the right scopes; not set up without env", async () => {
   const { startAuth } = await import("../oauth");
   for (const [id, scope] of [
-    ["outlook", "openid email offline_access User.Read Mail.ReadWrite Mail.Send"],
-    ["onedrive", "openid email offline_access User.Read Files.ReadWrite"],
+    ["outlook", "openid email offline_access User.Read Mail.ReadWrite Mail.Send Calendars.Read"],
+    ["onedrive", "openid email offline_access User.Read Files.ReadWrite.All"],
   ] as const) {
     const p = reg.providerById(id)!;
     assert.ok(p, `${id} is registered`);
@@ -134,9 +138,12 @@ test("D-162: Outlook and OneDrive: one Entra app, tenant common, PKCE, the right
   }
   assert.deepEqual(reg.toolsFor(["outlook"]).map((t) => [t.name, t.kind]), [
     ["outlook.list_unread", "read"], ["outlook.read", "read"], ["outlook.prepare_reply", "prepare"], ["outlook.send", "send"],
+    ["outlook.search", "read"], ["outlook.save_attachments", "read"], ["outlook.calendar", "read"], ["outlook.prepare_mail", "prepare"],
+    ["outlook.send_mail", "send"],
   ]);
   assert.deepEqual(reg.toolsFor(["onedrive"]).map((t) => [t.name, t.kind]), [
     ["onedrive.list", "read"], ["onedrive.download", "read"], ["onedrive.upload", "prepare"], ["onedrive.excel_read_range", "read"],
+    ["onedrive.search_all", "read"], ["onedrive.shared_with_me", "read"], ["onedrive.open_link", "read"],
   ]);
 });
 
@@ -187,7 +194,7 @@ test("D-162: a refresh sends the scopes again (Microsoft wants them) and keeps t
   }) as typeof fetch });
   assert.equal(t, "NEW");
   assert.equal(sent!.get("grant_type"), "refresh_token");
-  assert.equal(sent!.get("scope"), "openid email offline_access User.Read Files.ReadWrite");
+  assert.equal(sent!.get("scope"), "openid email offline_access User.Read Files.ReadWrite.All");
   assert.equal(sent!.get("refresh_token"), "RT-1");
   assert.equal((await db.openTokens(rows.get("onedrive")!)).refresh_token, "RT-1");
 });

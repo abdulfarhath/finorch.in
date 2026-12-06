@@ -73,6 +73,11 @@ export interface ToolCtx {
    * null when there is none. The content never goes in the summary (code checks it again) or to the AI.
    */
   fileOf?(name: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null>;
+  /**
+   * Optional (D-162): a request with NO token and no redirect followed, for a pre-signed link the app itself gave (a
+   * file download). https only. The tool checks the link's host first (graph-http.ts fetchHandOff).
+   */
+  fetchNoToken?(url: string, init?: RequestInit): Promise<Response>;
 }
 
 export interface ConnectorTool<I = unknown> {

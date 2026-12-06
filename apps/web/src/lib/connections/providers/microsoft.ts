@@ -1,13 +1,15 @@
 /**
- * D-162: what the Microsoft connectors share ("outlook" and "onedrive"): one Entra app (env MS_CLIENT_ID /
+ * D-162: what the Microsoft connectors share ("outlook", "onedrive", "microsoft-contacts", "teams"): one Entra app (env MS_CLIENT_ID /
  * MS_CLIENT_SECRET), tenant `common` (work, school and personal accounts), OAuth 2.0 code flow with PKCE, and the
- * Microsoft Graph v1.0 API. Our own fetch calls to the official endpoints; no third-party code.
+ * Microsoft Graph v1.0 API. Our own fetch calls to the official endpoints; the Graph helpers in graph-http.ts, graph-files.ts and graph-mail.ts
+ * are copied from the owner's firm-os and vcfo-suite code.
  *
  * Refs (R2): a list tool saves each mail / file as a session value (JSON with the Graph id and a kind tag `k`); the
  * brain passes the value NAME (`session.outlook_mail_1`) to the next tool, and code reads the id from the vault.
  * The brain never sees the id, a subject, an address or a file's content.
  */
 import { UploadError } from "../../session-upload";
+import { errorForStatus } from "./graph-http";
 import type { OAuthProvider, ToolCtx } from "@orchesh/shared";
 import { z } from "zod";
 
@@ -18,7 +20,7 @@ export const GRAPH_HOST = "graph.microsoft.com";
 export const MS_CLIENT_ID_ENV = "MS_CLIENT_ID";
 export const MS_CLIENT_SECRET_ENV = "MS_CLIENT_SECRET";
 
-/** One Microsoft provider (the same Entra app for both; each link has its own scopes and token). */
+/** One Microsoft provider (the same Entra app for all four; each link has its own scopes and token). */
 export function msProvider(id: string, name: string, scopes: readonly string[]): OAuthProvider {
   return {
     id,
@@ -32,7 +34,7 @@ export function msProvider(id: string, name: string, scopes: readonly string[]):
     clientIdEnv: MS_CLIENT_ID_ENV,
     clientSecretEnv: MS_CLIENT_SECRET_ENV,
     pkce: true,
-    // The user picks the account (one Entra app for Outlook and OneDrive: the user may link two accounts).
+    // The user picks the account (one Entra app for every Microsoft card: the user may link different accounts).
     extraAuthorizeParams: { prompt: "select_account" },
     apiHosts: [GRAPH_HOST],
     accountLabel: msAccountLabel,
@@ -64,20 +66,26 @@ export const refBase = (ref: string) => ref.slice("session.".length);
 /** "outlook_mail_3" -> "outlook mail 3" (for a label). */
 export const spaced = (base: string) => base.replace(/_/g, " ");
 
-/** Graph ids: base64 / base64url (mail), "01ABC…" or "ABC!123" (drive items). */
-const GRAPH_ID_RE = /^[A-Za-z0-9!+/=_.-]{1,1024}$/;
+/** Graph ids: base64 / base64url (mail), "01ABC…" or "ABC!123" (drive items), "b!…" (drive ids). */
+export const GRAPH_ID_RE = /^[A-Za-z0-9!+/=_.-]{1,1024}$/;
+/** Teams ids: a team GUID, a channel "19:…@thread.tacv2", a chat "19:…@thread.v2" / "19:a_b@unq.gbl.spaces". */
+export const TEAMS_ID_RE = /^[A-Za-z0-9:@._-]{1,400}$/;
 
 /** The kinds of refs the Microsoft tools save. */
-export type RefKind = "outlook_mail" | "outlook_reply" | "onedrive_item";
+export type RefKind = "outlook_mail" | "outlook_reply" | "outlook_new" | "onedrive_item" | "teams_channel" | "teams_chat";
 
-/** Reads a ref the brain named: its value must be our JSON with this kind tag and a Graph id. null otherwise. */
-export async function readRef(ctx: ToolCtx, ref: string, kind: RefKind): Promise<Record<string, unknown> & { id: string } | null> {
+/**
+ * Reads a ref the brain named: its value must be our JSON with this kind tag and an id that passes `idRe`. null
+ * otherwise (a value the user typed, another kind, a bad id).
+ */
+export async function readRef(ctx: ToolCtx, ref: string, kind: RefKind | readonly RefKind[], idRe: RegExp = GRAPH_ID_RE): Promise<Record<string, unknown> & { id: string; k: RefKind } | null> {
   const raw = await ctx.getValue?.(ref);
   if (!raw) return null;
+  const kinds: readonly string[] = typeof kind === "string" ? [kind] : kind;
   try {
     const j = JSON.parse(raw) as Record<string, unknown>;
-    if (j.k !== kind || typeof j.id !== "string" || !GRAPH_ID_RE.test(j.id)) return null;
-    return j as Record<string, unknown> & { id: string };
+    if (typeof j.k !== "string" || !kinds.includes(j.k) || typeof j.id !== "string" || !idRe.test(j.id)) return null;
+    return j as Record<string, unknown> & { id: string; k: RefKind };
   } catch {
     return null;
   }
@@ -86,7 +94,11 @@ export async function readRef(ctx: ToolCtx, ref: string, kind: RefKind): Promise
 /** A Graph call with the user's token; a refused call throws (run-tool says "That app did not answer"). */
 export async function graph(ctx: ToolCtx, path: string, init?: RequestInit): Promise<Response> {
   const r = await ctx.authFetch(`${GRAPH}${path}`, { ...init, signal: init?.signal ?? AbortSignal.timeout(30_000) });
-  if (!r.ok) throw new Error(`graph ${r.status}`);
+  const failure = errorForStatus(r.status);
+  if (failure) {
+    await r.body?.cancel().catch(() => undefined);
+    throw failure; // run-tool: "That app did not answer" (never the reply body)
+  }
   return r;
 }
 
@@ -94,6 +106,10 @@ export const graphJson = async <T>(ctx: ToolCtx, path: string, init?: RequestIni
 
 /** Path segment of an id. */
 export const seg = (id: string) => encodeURIComponent(id);
+
+/** A drive item's Graph path: in its own drive (SharePoint, shared) when the ref names one, else the user's OneDrive. */
+export const itemPath = (ref: { id: string; drive?: unknown }): string =>
+  typeof ref.drive === "string" && ref.drive && GRAPH_ID_RE.test(ref.drive) ? `/drives/${seg(ref.drive)}/items/${seg(ref.id)}` : `/me/drive/items/${seg(ref.id)}`;
 
 /** ctx.putFile, but a refused file (type, size) becomes a plain line for the summary instead of "did not answer". */
 export async function putFileOr(ctx: ToolCtx, name: string, fileName: string, mime: string, bytes: Uint8Array): Promise<string | null> {
