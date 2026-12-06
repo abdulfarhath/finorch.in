@@ -79,8 +79,8 @@ scenario("recipes:self-heal-writes-new-version", {}, async (w) => {
 
 // CORE2-3 landed RC-9 (a replay that could not do a step after self-heal is marked in loop_state.needsRepair; two in a
 // row make the next order a learning run from start: lib/engine/relearn.ts, checked with this flow on lane/core2-3).
-// Still red for CORE2-5 only: the replay's status is `waiting_human`, not `needs_repair` (the state CORE2-5 adds).
-scenario("recipes:relearn-after-two-failed-runs", { knownRed: "CORE2-5", invariants: false }, async (w) => {
+// D-core2-2e: the chat's own skill due a re-learn is learned again (guide: the old steps, masked), not replayed.
+scenario("recipes:relearn-after-two-failed-runs", { invariants: false }, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
   (w.wa.opts as { searchLabel: string }).searchLabel = "Find a chat";
@@ -94,7 +94,11 @@ scenario("recipes:relearn-after-two-failed-runs", { knownRed: "CORE2-5", invaria
   await w.human.say(WA);
   const next = (await lastRun(w))!;
   assert.equal(next.mode, "training", "the next order is a learning run");
-  assert.ok((next.loopState as { training?: { startUrl?: string } }).training?.startUrl, "it starts from start");
+  const tr = (next.loopState as { training?: { startUrl?: string; guide?: string } }).training;
+  assert.ok(tr?.startUrl, "it starts from start");
+  // D-core2-2e: the old steps are its guide (relearnGuideOf), with the order's values masked out (R2).
+  assert.match(tr?.guide ?? "", /saved steps of this task no longer work/);
+  assert.doesNotMatch(tr?.guide ?? "", /chinnu/i);
 });
 
 scenario("youtube:play-right-result-past-sponsored-row", {}, async (w) => {

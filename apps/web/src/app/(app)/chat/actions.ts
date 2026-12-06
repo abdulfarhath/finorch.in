@@ -15,7 +15,7 @@ import { revalidate } from "@/lib/revalidate";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  and, approveMemory, chatHead, controllerEvents, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
+  and, approveMemory, chatHead, controllerEvents, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, updateTraining, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
   saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
@@ -33,6 +33,7 @@ import { hintHasSecret, steerWords } from "@/lib/engine/hints";
 import { abortCurrentStep, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
+import { relearnDue, relearnGuideOf } from "@/lib/engine/relearn";
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
 import { declinedWords } from "@/lib/engine/hands-cards";
@@ -826,6 +827,13 @@ async function nextRun(
     const curHost = cur ? new URL(cur).hostname : null;
     if (!curHost || !sameHost(pick.site, curHost)) n = { ...n, site: pick.site, newSite: true };
   }
+  if (pick.skill && pick.skill.id === chat?.subagentId && !n.newSite && (await relearnDue(tx, pick.skill.id))) {
+    // D-core2-2e (CORE2-3 RC-9): two replays in a row ended in repair: the order is learned again from the start page,
+    // with the old steps as the guide (relearnGuideOf: masked with the new run's values, R2), not a third replay.
+    const startUrl = n.site ? siteStartUrl(n.site) : undefined;
+    const r = await startTraining(tx, user, chatId, { taskText: n.text, agentId: n.agentId ?? chat.agentId ?? undefined, startUrl, relearn: pick.skill.id });
+    return { chatId, checking: [] as string[], site: r };
+  }
   if (pick.skill && pick.skill.id === chat?.subagentId && !n.newSite) {
     // RN-3: the chat's own skill (same task, new values) replays; never a new learning run for it.
     if (!(await sitesAllowed(tx, pick.skill.sites))) {
@@ -1026,6 +1034,8 @@ type TrainInput = {
   context?: string;
   /** M3 C1: a follow-up on the site the chat works on: the extension uses the open tab (no start_url, no second tab). */
   followUp?: boolean;
+  /** D-core2-2e: a re-learn of this skill (subagent id): its old steps become the run's guide (relearnGuideOf). */
+  relearn?: string;
 };
 
 /**
@@ -1230,6 +1240,11 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   // value is never typed ("husn song" bug): it belongs to that order's run.
   await scopeRunValues(tx, { sessionId: session.id, runId, keepRunId: null, chatId }); // CORE2-1b: + the chat's waiting values
   if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
+  if (t.relearn && !demo) {
+    // D-core2-2e: after the run's values are scoped, so they are masked out of the old intents (R2).
+    const old = await relearnGuideOf(tx, t.relearn, runId);
+    if (old) await updateTraining(tx, runId, (tr) => { tr.guide = [tr.guide, old].filter(Boolean).join("\n\n").slice(0, 4000); });
+  }
   await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · ${demo ? "demo" : "training"}${t.guide ? " · guide" : ""}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId } }, { chatId });
   const hint = await chatTab(tx, chatId);

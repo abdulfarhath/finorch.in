@@ -40,7 +40,7 @@ export async function relearnDue(tx: Tx, subagentId: string): Promise<boolean> {
   return relearnFrom(rows as ReplayRow[]);
 }
 
-// shortcut: the re-learning run starts from the order (routing skips the skill), without the old recipe as its guide: the chat routing that would pass `relearnGuideOf` as the guide is the other chat's (CORE2-5 routeChatOrder) — upgrade: routeChatOrder returns { learn, guide: await relearnGuideOf(tx, subagentId, runId) } when relearnDue
+// D-core2-2e: the chat routing (chat/actions.ts nextRun) learns a due skill again with `relearnGuideOf` as the guide.
 /**
  * The guide of the re-learning run (RC-9), for the chat routing to pass as the learning run's guide when `relearnDue`
  * (routeChatOrder, the other chat's file, calls it): the old recipe's step intents and its start page. Value-blind:
