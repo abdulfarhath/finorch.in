@@ -15,6 +15,10 @@ Every major choice the spec did not make. The owner reads this at each milestone
 
 ## CORE2-2 phase 2 list (SPEC-5 §6.5: every path and its fate)
 
+Status 7 Dec 2026 (D-core2-2b, D-core2-2c): done except the side panel frames, the device routes
+(`/api/extension/runs/:id/{pause,stop}`), `take_over` and value cards (a data path, R2). Bench
+`words:buttons-and-side-panel-same-path` stays known red until the panel sends `approve`.
+
 Line numbers are on 05ff5a4. "→ controller" = the call site sends a `UserEvent` to `handleUserEvent` (with its event
 id) and the old body becomes the bound `Effects` member.
 
