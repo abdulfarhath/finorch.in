@@ -435,12 +435,12 @@ function oldCard(ev: UserEvent, intent: Intent, s: ControllerState): boolean {
 }
 
 /**
- * CORE2-2f: the waits where a fresh look at the page is possible before the wait closes: a Send / Submit (the run's
- * extension has no gate held there, or the learning run's field review). At a login / code / payment wait the extension
- * refuses every look until Continue (R1), and a refused look disturbs the engine; the engine checks the page after the
- * gate closes (training afterGate / gateChecked, replay gatePost).
+ * CORE2-2f: the waits where a fresh look at the page is possible before the wait closes: only the learning run's field
+ * review (no gate is held in the extension). At a login / code / payment / approve (SUBMIT) wait the extension refuses
+ * every look until Continue (R1), and a refused look disturbs the engine; there the wait closes first and the engine
+ * checks the page after (training afterGate / gateChecked, replay gatePost), reopening it with a reply if not done.
  */
-const LOOKABLE_WAITS: ReadonlySet<string> = new Set(["approve", "review"]);
+const LOOKABLE_WAITS: ReadonlySet<string> = new Set(["review"]);
 
 /** The run, gate and row the words were picked for. */
 const sameView = (a: ControllerState, b: ControllerState) => stateKey(a) === stateKey(b) && a.runId === b.runId && a.gateId === b.gateId && a.mode === b.mode;
@@ -487,14 +487,17 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
           ...(event.skill ? { skill: event.skill } : {}), pressed: true,
         }
         : {};
-      const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra, deps.checkWait, waitFailed && state.runId === view.runId);
+      const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra, deps.checkWait, waitFailed && sameView(view, state));
       // D-rev22 (5): the event is claimed only when its effect worked: a failed effect rolls back (the claim too), so
       // the same press or message may be tried again; the reply says what went wrong in plain words.
       if (!out.ok) throw new Rollback(out);
       // D-rev22 (6): the brain's card tools run here: after the allowed check, after the action, under the lock.
       const brainSaid = picked.tools && t.cardTools ? (await t.cardTools(picked.tools, picked.words ?? "")).trim() || undefined : picked.words;
       // The reply is written after the result: a code fact first, then the brain's words (only when it worked), then ours.
-      const reply = out.say ?? brainSaid ?? CONTROL_TERMS.done[action.kind];
+      // D-rev29: a done at an approve (Send / Submit) wait closes it and the engine answers (the run goes on, or asks
+      // [Yes] again with "I do not see it sent yet"): one reply to one message, so none from here.
+      const engineAnswers = action.kind === "check_wait" && state.wait === "approve" && !out.say;
+      const reply = engineAnswers ? "" : out.say ?? brainSaid ?? CONTROL_TERMS.done[action.kind];
       return { state, action, ok: out.ok, reply };
     });
   } catch (e) {

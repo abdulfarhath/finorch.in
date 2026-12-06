@@ -395,6 +395,33 @@ scenario("replay:redo-at-submit-gate-asks-again-then-yes-sends", { invariants: f
   assert.equal((await w.allRuns()).find((r) => r.id === run.id)!.status, "done");
 });
 
+// D-rev29: at "Click Send?" the user sends it by hand in the tab and says "its done": the wait closes and the run goes on
+// (the engine saw the send). Nothing sent: the wait stays, one reply that fits the wait, [Yes] still asked, nothing is sent.
+scenario("replay:approve-done-after-hand-send-goes-on", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const run = (await enter(w, "WAIT_APPROVE_REPLAY"))!;
+  const sent = w.sent().length;
+  await w.human.pressInPage('button[aria-label="Send"]');
+  assert.equal(w.sent().length, sent + 1, "the user sent it by hand");
+  await w.human.say("its done");
+  assert.equal(w.sent().length, sent + 1, "nothing is sent twice");
+  assert.equal((await w.allRuns()).find((r) => r.id === run.id)!.status, "done", "the run goes on");
+});
+
+scenario("replay:approve-done-with-nothing-sent-keeps-the-wait", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const run = (await enter(w, "WAIT_APPROVE_REPLAY"))!;
+  const sent = w.sent().length;
+  const from = (await w.human.cards()).length;
+  await w.human.say("its done");
+  assert.equal(w.sent().length, sent, "nothing is sent: only [Yes] clicks Send (D-cc2)");
+  const now = (await w.allRuns()).find((r) => r.id === run.id)!;
+  assert.ok(!["done", "stopped", "failed"].includes(now.status), `the wait stays (${now.status})`);
+  const texts = (await w.human.cards()).slice(from).map(textOf).join(" ");
+  assert.match(texts, /not see|no sent/i, "one reply says it is not sent");
+  assert.ok(await w.human.button("Yes"), "[Yes] is still asked");
+  await w.human.yes();
+  assert.equal(w.sent().length, sent + 1, "[Yes] sends it once");
+});
+
 // D-rev22 (5): a card press is one event (its card's message id + the action): a double click runs it once.
 scenario("press:double-click-continue-and-stop-run-once", { world: { values: LITE_VALUES }, invariants: { secrets: [SIM.password, SIM.captcha] } }, async (w) => {
   await w.human.say("register my business on the portal");

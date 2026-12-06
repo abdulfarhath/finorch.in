@@ -35,7 +35,7 @@ import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
-  SKILL_MSG_TERMS, NEEDS_REPAIR_LINE,
+  SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS,
 } from "@orchesh/shared";
 import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
 import { lostLook } from "./snap-fail";
@@ -494,7 +494,8 @@ async function postHolds(st: RunState, step: RecipeStep, snap: Snapshot): Promis
 /** CORE2-4 (6.1 WAIT_APPROVE): the page does not show the gate step done: the gate is asked again (no tick, no row). */
 async function notDone(st: RunState, kind: HandoverKind, step: RecipeStep) {
   const k = gateStepPost(step)?.kind;
-  await tx(st, (t) => writeReplayCard(t, st.userId, st.sessionId, textCard(k === "send"
+  // D-rev29: the one reply to the user's done (the controller says nothing at an approve wait); then [Yes] is asked again.
+  await tx(st, (t) => writeReplayCard(t, st.userId, st.sessionId, textCard(mayApprove(kind) ? CONTROL_TERMS.waitNotDone(kind, "approve") : k === "send"
     ? "I do not see the message sent in the chat yet: the message box still holds text, or the message is not there."
     : k === "submit" ? "I do not see the result page yet." : "I still see that step on the page.")));
   return handToHuman(st, kind, step.id);
@@ -607,7 +608,9 @@ async function steps(st: RunState): Promise<void> {
     if (gk) {
       const g0 = v.lastGate;
       // D-rev22 (1): a SUBMIT / SEND step is done only after [Yes] (the extension clicked) or a send seen on the page.
-      if (g0?.stepId === step.id && g0.closedAt && (!mayApprove(gk) || wasApproved(st.runId, step.id) || humanDone(step, snap))) {
+      // D-rev29: a format 4 step has its own `post` (gateStepPost): a chat done at the wait, with no [Yes], is judged by it
+      // (pass = the user sent it by hand; fail = notDone reopens the wait with a reply). Format 3: the old humanDone.
+      if (g0?.stepId === step.id && g0.closedAt && (!mayApprove(gk) || wasApproved(st.runId, step.id) || (st.v4 && !!gateStepPost(step)) || humanDone(step, snap))) {
         // CORE2-4 (SPEC-5 §5.3): a Send / Submit is done when the page shows it, not when the gate closed.
         const post = await gatePost(st, step, snap, at);
         if (post === "poll") return;

@@ -958,7 +958,8 @@ export const CONTROL_TERMS = {
    * `gate` = the open gate's kind (SUBMIT, LOGIN, OTP, CAPTCHA, PAYMENT ...) or null.
    */
   waitNotDone: (gate: string | null, wait: string | null): string => {
-    if (gate === "SUBMIT" || wait === "approve" || wait === "review") return "I do not see it sent yet. Please send it in the tab, then say done.";
+    if (wait === "review") return "I do not see it sent yet. Press \"I pressed Send\" on the card after you send it.";
+    if (gate === "SUBMIT" || wait === "approve") return "I do not see it sent yet. Press Yes and I click Send. Or send it yourself in the tab, then say done.";
     if (gate === "LOGIN" || wait === "login") return "I still see the login on the page. Please finish the login in the tab, then say done.";
     if (gate === "OTP" || gate === "CAPTCHA" || wait === "code") return "I still see the code step on the page. Please finish it in the tab, then say done.";
     if (gate === "PAYMENT") return "I do not see the payment finished yet. Please finish it in the tab, then say done.";

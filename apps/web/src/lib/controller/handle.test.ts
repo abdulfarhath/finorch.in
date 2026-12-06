@@ -147,7 +147,8 @@ test("behaviour of every cell: each state row x each intent runs the right effec
       const h = await handleUserEvent("chat-1", say(PLAIN), w.deps);
       const got = w.calls.length ? names(w.calls).join("+") : h.action && h.action.kind !== "not_allowed" ? "." : "x";
       assert.equal(got, want[i], `${key} x ${intent}`);
-      assert.equal(w.replies.length, 1, `${key} x ${intent}: one reply`);
+      // D-rev29: a done at an approve wait closes it and the engine is the one reply (sent: the run goes on; not sent: "I do not see it sent yet").
+      assert.equal(w.replies.length, key === "wait:approve" && intent === "confirm_done" ? 0 : 1, `${key} x ${intent}: one reply`);
       if (got !== "x") assert.equal(w.txs, 1, `${key} x ${intent}: one transaction`);
     }
   }
@@ -192,7 +193,7 @@ for (const c of CASES) {
     const h = await handleUserEvent("chat-1", say(c.phrase), w.deps);
     assert.deepEqual(w.calls, c.calls);
     assert.equal(h.intent?.intent, OWNER[c.phrase]!.intent);
-    assert.deepEqual(w.replies, [`brain: ${OWNER[c.phrase]!.intent}`], "one reply: the brain's words, after the action worked");
+    assert.deepEqual(w.replies, c.at === "wait:approve" && OWNER[c.phrase]!.intent === "confirm_done" ? [] : [`brain: ${OWNER[c.phrase]!.intent}`], "one reply: the brain's words, after the action worked (D-rev29: at an approve wait the engine answers a done)");
   });
 }
 
@@ -666,11 +667,19 @@ test("CORE2-2f: [done] and typed done call waitPost before the lock; fail keeps 
       }
     }
   }
+  // D-rev29: at approve (SUBMIT) no look is asked (the extension holds the gate); [done] goes to checkPost (the close path).
   const s = world(ROWS["wait:approve"]!, ownerBrain);
-  s.deps.waitPost = async () => ({ state: "fail", reason: "x" });
-  const h = await handleUserEvent("chat-1", press({ intent: "confirm_done" }), s.deps);
-  assert.match(h.reply, /I do not see it sent yet/);
-  assert.deepEqual(s.calls, []);
+  let seenApprove = 0;
+  s.deps.waitPost = async () => (seenApprove++, { state: "fail", reason: "x" });
+  await handleUserEvent("chat-1", press({ intent: "confirm_done" }), s.deps);
+  assert.equal(seenApprove, 0);
+  assert.deepEqual(s.calls, [["checkPost", "run-1", "wait"]]);
+  // checkPost models the engine's "not sent": one reply that fits the wait, nothing closes.
+  const f = world(ROWS["wait:approve"]!, () => ({ intent: "confirm_done" }), { over: { checkPost: { ok: false, say: CONTROL_TERMS.waitNotDone("SUBMIT", "approve") } } });
+  const hf = await handleUserEvent("chat-1", say("its done"), f.deps);
+  assert.equal(hf.ok, false);
+  assert.match(hf.reply, /Press Yes and I click Send/);
+  assert.match(CONTROL_TERMS.waitNotDone(null, "review"), /I pressed Send/);
   const login = world(ROWS["wait:login"]!, ownerBrain);
   let looked = 0;
   login.deps.waitPost = async () => (looked++, { state: "fail" });

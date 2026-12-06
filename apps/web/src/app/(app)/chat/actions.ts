@@ -182,7 +182,6 @@ const RULE_KEPT_ALREADY = "I follow this rule already.";
 const RULE_CARD_OPEN = "The rule card above is still open: press keep this or forget.";
 /** D-rev24 (3): the order words of [run it] when the card carries none (the skill id names the task). */
 const RUN_SAVED = "run the saved task";
-const SEND_NOT_SEEN = "I see no sent message on the page yet. Press Yes on the card and I click Send, or press Send in the tab yourself.";
 const REVIEW_PRESSED = "Thanks. I check the page, then you name and save the agent.";
 const REVIEW_NOT_SEEN = "I see no sent message on the page yet. Check the values on the card; then I ask you before I click Send.";
 const STILL_WORKING = "I am on this step now. I check the page when it is done.";
@@ -636,7 +635,9 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       // CORE2-4 hook: the postcondition registry replaces this check. Until then: a gate the user does closes on
       // their word (R1, as [done] did); a Send is never taken as done on words (the approve card clicks it, D-cc2).
       const g = await openGateOf(runId);
-      if (g?.kind === "SUBMIT") return fail(SEND_NOT_SEEN);
+      // D-rev29: at a Send / Submit wait [done] and a typed done close the wait like the panel's continue (the user sent it
+      // by hand); the engine then checks for a seen send (replay gatePost / training gateChecked) and reopens with a
+      // "not sent" reply if there is none. Never a click on Send here (D-cc2: only [Yes]).
       // D-152: the learning field review card's "I pressed Send" (the press, never words) goes on as before.
       if (o?.pressed && (await statusOf(runId))?.status === zRunStatus.enum.ready_to_submit) {
         const r = await confirmFieldReview(tx, user, runId);
