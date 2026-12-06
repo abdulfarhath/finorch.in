@@ -64,9 +64,12 @@ const STEER_PHASES = new Set(["explore", "ask", "stuck", "gate", "rule", "away",
  * paused): the words are kept for the rest of the run and the next explorer call uses them. An R4 gate is never ended
  * by words. "no": the run ended, is finishing, or is a replay / prepare run (no explorer to tell).
  */
-export type SteerWay = "resume" | "keep" | "no";
+export type SteerWay = "resume" | "reopen" | "keep" | "no";
 export function steerWay(r: { mode: string; status: string; phase: string | undefined; openGate: string | null }): SteerWay {
   if (r.mode !== "training" || !LIVE_STATUSES.has(r.status) || !STEER_PHASES.has(r.phase ?? "")) return "no";
+  // Owner 6 Dec 2026 ("type it again" did nothing): the field check before the final submit is not a gate yet (no
+  // gate row; the user has submitted nothing), so the user's words send the run back to work with them.
+  if (r.phase === "review" && r.status === "ready_to_submit" && !isUserGate(r.openGate)) return "reopen";
   return r.status !== "paused" && hintMayResume(r) ? "resume" : "keep";
 }
 
@@ -234,6 +237,26 @@ export function takeHint(tr: TrainingLoopState, hint: string): boolean {
   tr.recent = [];
   tr.repeatWarnedAt = undefined;
   tr.lastError = `"${intent.slice(0, 80)}": you could not do this. The user gave a hint for it (the last line of "The user's guidance" in the guide). Try this step again with the hint.`;
+  return true;
+}
+
+/**
+ * Owner 6 Dec 2026: the user's words at the field check before the final submit ("type it again", "you did not type
+ * anything", "search first"). The check is left, the run explores again with the words as the last guidance line;
+ * the loop guard forgets the acts so the same TYPE may run again. The SUBMIT gate opens again at the end.
+ */
+export function reopenHint(tr: TrainingLoopState, hint: string): boolean {
+  if (tr.phase !== "review") return false;
+  tr.hints = addHint(tr.hints, hint);
+  tr.ruleAsk = hint;
+  tr.ruleAskFrom = tr.acts;
+  tr.phase = "explore";
+  tr.gate = undefined;
+  tr.tries = 0;
+  tr.idle = undefined;
+  tr.recent = [];
+  tr.repeatWarnedAt = undefined;
+  tr.lastError = "The user stopped you before the final step and said what to fix (the last line of \"The user's guidance\"). Look at the page again: what you typed may not be in the box. Do it again with the guidance, then stop before the final send.";
   return true;
 }
 

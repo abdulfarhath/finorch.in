@@ -54,7 +54,7 @@ import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
-  cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, ruleAskDue, steerState, steerWay, takeHint,
+  cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, reopenHint, ruleAskDue, steerState, steerWay, takeHint,
   type SteerState, type SteerWay,
 } from "./hints";
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
@@ -318,7 +318,7 @@ async function advance(l: Live): Promise<void> {
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
-          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: guideWithHints(tr.guide, tr.hints),
+          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
           note: tr.domains.length ? undefined
@@ -569,7 +569,9 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
         id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch,
         ...(a.target_id !== undefined ? { targetId: a.target_id } : {}), ...(a.value ? { value: a.value } : {}),
         ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
+        ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
       };
+      if (act.plan_step && ls.plan) ls.planAt = Math.min(act.plan_step, ls.plan.length);
       if (a.value) ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), a.value])].slice(0, 200);
       ls.stepsExpected = Math.max(ls.stepsExpected ?? 0, tr.steps.length + 3);
       extra.step_id = stepIdOf(tr.nextNo);
@@ -752,6 +754,8 @@ async function settleAct(l: Live, after: Snapshot) {
         tr.recent = [...(tr.recent ?? []), { key, ...(moved ? { moved: true } : {}), ...(before ? { from: before.url_path } : {}) }].slice(-RECENT_KEEP);
       }
       if (!verdict.pass) return;
+      // Owner 6 Dec 2026: the live checklist ticks the plan item this working act belongs to (and every item before it).
+      if (inf.planStep && ls.plan) ls.planDone = Math.max(ls.planDone ?? 0, inf.planStep);
       if (inf.op === "OPEN") {
         const host = openHost(inf.url ?? "");
         if (host && !tr.domains.includes(host)) tr.domains.push(host);
@@ -859,6 +863,10 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
   if (cur) sendProgress(l, cur.tr); // side panel: "waiting for data in the chat" (no frame of its own, CONTRACT §8 c)
   return true;
 }
+
+/** The goal with the chat's plan under it, numbered, so the explorer can say which item an act belongs to (`plan_step`). */
+const withPlan = (goal: string, plan: readonly string[] | undefined) =>
+  plan?.length ? `${goal}\n\nPlan (the user sees it as a checklist):\n${plan.map((p, i) => `${i + 1}. ${p}`).join("\n")}` : goal;
 
 // ── Gates (FX7.1, TRAINING_LOOP §4) ────────────────────────────────────────
 
@@ -1187,6 +1195,7 @@ async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolea
  */
 export type SteerResult =
   | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>> }
+  | { took: "reopened"; run: Awaited<ReturnType<typeof transition>> }
   | { took: "kept"; state: SteerState }
   | { took: "no"; why: "not_live" | "refused" };
 
@@ -1206,7 +1215,7 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   if (!r || isTerminal(r.status)) return { took: "no", why: "not_live" };
   const openGate = open?.kind ?? null;
   const way = steerWay({ mode: r.mode, status: r.status, phase: r.ls.training?.phase, openGate });
-  if (way === "no" || (o.resumeOnly && way !== "resume")) return { took: "no", why: "not_live" };
+  if (way === "no" || (o.resumeOnly && way !== "resume" && way !== "reopen")) return { took: "no", why: "not_live" };
   if (pageHasSecret(lives.get(runId)?.snap) && !hintOkOnSecretPage(hint)) return { took: "no", why: "refused" };
   const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, r.sessionId));
   const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
@@ -1214,13 +1223,19 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return { took: "no", why: "refused" };
   // Re-checked under the run lock: the phase may have moved since the read above (takeHint: only on a stuck step;
   // a pending user-recorded step is kept, R7).
-  const done = await updateTraining(tx, runId, (tr): SteerWay => {
+  const done = await updateTraining(tx, runId, (tr, ls): SteerWay => {
     const now = steerWay({ mode: r.mode, status: r.status, phase: tr.phase, openGate });
     if (now === "resume") return takeHint(tr, hint) ? "resume" : "no";
+    if (now === "reopen") {
+      if (!reopenHint(tr, hint)) return "no";
+      if (ls.planDone) ls.planDone -= 1; // the checklist un-ticks the last item: it is done again
+      return "reopen";
+    }
     if (now === "keep" && !o.resumeOnly) { keepHint(tr, hint); return "keep"; }
     return "no";
   });
   if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId) };
+  if (done === "reopen") return { took: "reopened", run: await transition(tx, runId, S.running) };
   if (done === "keep") return { took: "kept", state: steerState(r.status) };
   return { took: "no", why: "not_live" };
 }
@@ -1233,7 +1248,7 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
  */
 export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}) {
   const s = await steerRun(tx, runId, words, o);
-  if (s.took === "resumed") return { resumed: s.run, took: s.took };
+  if (s.took === "resumed" || s.took === "reopened") return { resumed: s.run, took: s.took };
   if (s.took === "kept") return { noted: true as const, took: s.took, state: s.state };
   return null;
 }

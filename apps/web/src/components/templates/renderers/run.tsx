@@ -1,7 +1,7 @@
 "use client";
 /** @jsxRuntime automatic */
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { ChevronRight, Eye, EyeOff, ThumbsDown, ThumbsUp } from "lucide-react";
 import { DECK_TERMS, FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
@@ -9,7 +9,7 @@ import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
 } from "../schemas";
-import { handoffWords } from "../handoff";
+import { handoffWords, workingWord } from "../handoff";
 import { collapseLines, fieldName, maskValue, reviewWords, stepLines } from "../say";
 import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
 import {
@@ -23,16 +23,89 @@ import {
  * "+N more" opens the rest. [pause] and [stop] are small text buttons (seen on hover or focus; always on a touch
  * screen and when the run is the newest message, screens.css). No title bar, no chips, no progress bar.
  */
+/** Owner 6 Dec 2026: a working line whose words change every 2.5 s (still with reduced motion: the first line only). */
+function Working({ now }: { now: string | null | undefined }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const t = setInterval(() => setN((x) => x + 1), 2500);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <p className="tpl-working" role="status" aria-live="off">
+      <span className="tpl-working__spin" aria-hidden="true" />
+      <span key={n} className="tpl-working__word">{workingWord(now, n)}</span>
+    </p>
+  );
+}
+
+const PLAN_SR: Record<string, string> = { done: "done", now: "working on it", you: "your turn", todo: "to do" };
+
+/** Owner 6 Dec 2026: the plan the chat showed, as a live checklist (☐ to do, spinner now, ☑ done, your turn). */
+function PlanList({ plan }: { plan: NonNullable<NonNullable<RunProgressData["facts"]>["plan"]> }) {
+  return (
+    <ul className="tpl-plan" aria-label="plan">
+      {plan.map((it, i) => (
+        <li key={i} className={`tpl-plan__item is-${it.state}`}>
+          <span className="tpl-plan__box" aria-hidden="true" />
+          <span className="tpl-plan__text">{it.text}</span>
+          {it.state === "you" && <span className="tpl-plan__you">your turn</span>}
+          <span className="tpl-sr-only">, {PLAN_SR[it.state]}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) {
   const f = data.facts;
   const [open, setOpen] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [details, setDetails] = useState(false);
   if (!f) return <Say label={TERMS.run}><Pending what={TERMS.run} /></Say>;
   const lines = stepLines(f);
   const { shown, hidden } = collapseLines(lines, open);
   const live = !["done", "failed", "stopped"].includes(f.status);
+  const working = f.status === "running" || f.status === "queued";
+  // With a plan the checklist leads; the step lines are under "details". The end line ("stopped", "finished") stays.
+  if (f.plan?.length) {
+    const end = lines.find((l) => l.key === "end");
+    return (
+      <section className="tpl-run" aria-label={`${TERMS.run}: ${f.title}`}>
+        <PlanList plan={f.plan} />
+        {working && <Working now={f.now} />}
+        {end && <p className={`tpl-line is-${end.mark}`}><span className="tpl-line__mark" aria-hidden="true" /><span className="tpl-line__text">{end.text}</span></p>}
+        {details && (
+          <ol className="tpl-lines">
+            {lines.filter((l) => l.key !== "end").map((l) => (
+              <li key={l.key} className={`tpl-line is-${l.mark}`}>
+                <span className="tpl-line__mark" aria-hidden="true" />
+                <span className="tpl-line__text">{l.text}{l.mark === "ok" && <span className="tpl-line__tick" aria-hidden="true"> ✓</span>}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="tpl-run__acts">
+          {lines.length > 0 && <button type="button" className="tpl-tiny" aria-expanded={details} onClick={() => setDetails((d) => !d)}>{details ? "hide details" : "details"}</button>}
+          {live && (confirmStop ? (
+            <>
+              <span className="tpl-tiny-q">Stop the {TERMS.run}?</span>
+              <button type="button" className="tpl-tiny" onClick={() => onAction({ type: "run_stop", runId: data.runId })}>yes, stop</button>
+              <button type="button" className="tpl-tiny" onClick={() => setConfirmStop(false)}>keep going</button>
+            </>
+          ) : (
+            <>
+              {f.status !== "paused" && <button type="button" className="tpl-tiny" onClick={() => onAction({ type: "run_pause", runId: data.runId })}>pause</button>}
+              <button type="button" className="tpl-tiny" onClick={() => setConfirmStop(true)}>stop</button>
+            </>
+          ))}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="tpl-run" aria-label={`${TERMS.run}: ${f.title}`}>
+      {working && lines.every((l) => l.mark !== "work") && <Working now={f.now} />}
       {hidden > 0 && (
         <button type="button" className="tpl-tiny" aria-expanded={false} onClick={() => setOpen(true)}>+{hidden} more</button>
       )}

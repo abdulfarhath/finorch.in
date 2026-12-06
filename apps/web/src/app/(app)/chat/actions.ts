@@ -243,7 +243,7 @@ async function brainOrder(
   const sessionOf = async () => (await facts()).sessionId ?? (await userSession(tx, user.id)).id;
 
   const hands: BrainHands = {
-    start: async (goal) => {
+    start: async (goal, plan) => {
       const task = await chatTaskStateOf(tx, chatId);
       const chatRun = task?.runId ? await runOfChat(tx, user, task.runId, ended) : null;
       const turn = chatTurn({ text: goal, hosts: extractHosts(goal), task, chatRun });
@@ -257,6 +257,12 @@ async function brainOrder(
       started = turn.kind === "next"
         ? await nextRun(tx, user, chatId, { text: goal, agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: false })
         : await firstOrder(tx, user, chatId, { text: goal, agentId, sessionId: where.sessionId, echo: false });
+      // Owner 6 Dec 2026: the plan the reply showed becomes the run card's live checklist (words only, checked in tools.ts).
+      const runId = (started as OrderOut | null)?.start?.run_id;
+      if (plan?.length && runId) {
+        const [r] = await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).for("update");
+        if (r) await tx.update(runs).set({ loopState: { ...(r.ls ?? {}), plan: plan.slice(0, 8), planDone: 0 } }).where(eq(runs.id, runId));
+      }
       return { ok: true };
     },
     steer: async (guidance) => {

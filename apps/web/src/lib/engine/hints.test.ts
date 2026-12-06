@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { bindHash, type TrainingLoopState } from "@orchesh/db";
 import {
   addHint, cleanHint, GUIDANCE_HEADING, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayResume, hintOkOnSecretPage, isUserGate, keepHint,
-  MAX_HINTS, pageHasSecret, ruleAskDue, steerState, steerWay, steerWords, takeHint,
+  MAX_HINTS, pageHasSecret, reopenHint, ruleAskDue, steerState, steerWay, steerWords, takeHint,
 } from "./hints";
 
 test("cleanHint: one line, trimmed, control characters out", () => {
@@ -177,7 +177,7 @@ test("takeHint R7: the hint resumes the stuck step and keeps a pending manual st
 // M10 I3: guidance is taken in every live state. Stuck (no R4 gate): it resumes the step. Running, waiting at a gate,
 // a field review, a value ask, a site rule, an outside page, or paused: it is kept for the rest of the run. Ended,
 // finishing and replay runs: not live.
-test("I3 steerWay: resume on a stuck step, keep in every other live state, no when not live", () => {
+test("I3 steerWay: resume on a stuck step, reopen at the field review, keep in every other live state, no when not live", () => {
   const at = (phase: string | undefined, status = "running", openGate: string | null = null, mode = "training") => steerWay({ mode, status, phase, openGate });
   assert.equal(at("stuck", "waiting_human"), "resume");
   assert.equal(at("stuck", "waiting_human", "BLOCKED"), "resume");
@@ -185,7 +185,7 @@ test("I3 steerWay: resume on a stuck step, keep in every other live state, no wh
   for (const phase of ["explore", "ask", "rule", "away"]) assert.equal(at(phase), "keep", phase);
   assert.equal(at("explore", "queued"), "keep");
   assert.equal(at("gate", "waiting_human", "LOGIN"), "keep", "at a login gate: kept for after it");
-  assert.equal(at("review", "ready_to_submit"), "keep", "field review: kept");
+  assert.equal(at("review", "ready_to_submit"), "reopen", "field review before the final submit: the words send the run back to work (owner 6 Dec)");
   assert.equal(at("ask", "waiting_human"), "keep", "waiting for a value: kept");
   assert.equal(at("explore", "paused"), "keep", "paused: kept, used on resume");
   assert.equal(at("stuck", "paused"), "keep", "paused: never resumed by words");
@@ -268,4 +268,15 @@ test("F5 takeHint keeps the hint as a rule question for later; ruleAskDue gives 
   tr.phase = "stuck";
   takeHint(tr, "second");
   assert.equal(tr.ruleAsk, "second");
+});
+
+test("reopenHint: at the field review the words become guidance, the run explores again and may retype (owner 6 Dec)", () => {
+  const tr = { phase: "review", steps: [], domains: [], acts: 2, nextNo: 3, tries: 1, gate: { kind: "SUBMIT", sig: "x", stepId: "s03" },
+    recent: [{ key: "TYPE|textbox|box|session.message_text" }] } as unknown as Parameters<typeof reopenHint>[0];
+  assert.equal(reopenHint(tr, "type it again"), true);
+  assert.equal(tr.phase, "explore");
+  assert.equal(tr.gate, undefined);
+  assert.deepEqual(tr.recent, [], "the loop guard forgets the TYPE so it may run again");
+  assert.equal(tr.hints?.at(-1), "type it again");
+  assert.equal(reopenHint(tr, "again"), false, "only from the field review");
 });

@@ -1,6 +1,6 @@
 ---
 id: explorer
-version: 1.1.0
+version: 1.2.0
 model_class: large
 schema: prompts/schemas/explore-act.schema.json
 used_by: training runs (plan/TRAINING_LOOP.md §2)
@@ -46,6 +46,12 @@ every step that works, so next time the task replays with no AI.
 12. `reason` is the step's name for the saved recipe: short, plain, verb first, under 80 characters,
     for example "choose financial year". No values in it.
 13. If `last_error` is given, do not repeat the same action on the same element.
+14. To open a person, chat, contact or record by its name, TYPE the name into the site's search box
+    first, then act on the result. Click a row in a list directly only when it is tagged
+    [session.x] (the exact name). A row tagged only [starts with session.x] is not proof: search.
+15. If a TYPE did not show in the box (`last_error` says so), CLICK the box first, then TYPE again.
+16. If the goal shows a numbered plan, set `plan_step` to the number of the plan item this action
+    belongs to.
 
 # Goal
 {{goal}}

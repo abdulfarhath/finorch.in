@@ -87,7 +87,8 @@ export type ToolResult = { name: BrainToolName } & ToolOutcome;
 
 /** The real actions, given by the chat server action (DB + run loop). Each returns what happened. */
 export interface BrainHands {
-  start(goal: string): Promise<ToolOutcome>;
+  /** `plan`: the checked plan steps the reply showed; the run card draws them as a live checklist. */
+  start(goal: string, plan?: string[]): Promise<ToolOutcome>;
   steer(guidance: string): Promise<ToolOutcome>;
   askValue(v: { name: string; label: string; why: string }): Promise<ToolOutcome>;
   control(action: "pause" | "resume" | "stop"): Promise<ToolOutcome>;
@@ -95,7 +96,7 @@ export interface BrainHands {
 }
 
 /** Tool state the code checks: is a run open in this chat (steer / control) or none (start). */
-export type ToolState = { runOpen: boolean };
+export type ToolState = { runOpen: boolean; plan?: string[] };
 
 /** A text from the model that may not reach the hands or the store: PII shape or secret-looking. */
 const unsafe = (s: string) => scanPii([s]).length > 0 || hintHasSecret(s);
@@ -106,11 +107,14 @@ const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
  * Each step is one line: list marks, headings and bold marks are removed; a step with PII or a secret shape, a
  * `session.` name or a secret ask is dropped. "" when nothing is left.
  */
-export function stepsMarkdown(steps: readonly string[] | undefined, asksForSecret: (s: string) => boolean): string {
-  const ok = (steps ?? [])
+export function safeSteps(steps: readonly string[] | undefined, asksForSecret: (s: string) => boolean): string[] {
+  return (steps ?? [])
     .map((x) => clean(x).replace(/^(?:[-*+#>]+|\d{1,2}[.)])\s*/, "").replace(/[*`]/g, "").slice(0, STEP_MAX))
     .filter((x) => x && !unsafe(x) && !/session\./i.test(x) && !asksForSecret(x))
     .slice(0, STEPS_MAX);
+}
+export function stepsMarkdown(steps: readonly string[] | undefined, asksForSecret: (s: string) => boolean): string {
+  const ok = safeSteps(steps, asksForSecret);
   return ok.length ? `\n\n${ok.map((x, i) => `${i + 1}. ${x}`).join("\n")}` : "";
 }
 
@@ -138,7 +142,7 @@ export async function runBrainTools(calls: readonly BrainCall[], hands: BrainHan
         if (runOpen) { done({ ok: false, note: NOTES.runOpen }); break; }
         if (!goal) { done({ ok: false, note: NOTES.empty }); break; }
         if (unsafe(goal)) { done({ ok: false, note: NOTES.unsafe }); break; }
-        const r = await hands.start(goal);
+        const r = await hands.start(goal, state.plan);
         if (r.ok) runOpen = true;
         done(r);
         break;
