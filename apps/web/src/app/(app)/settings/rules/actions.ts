@@ -12,7 +12,7 @@ export async function checkSiteTerms(input: unknown): Promise<ActionResult> {
   if (!parsed.success) return { ok: false, error: "Check the fields below.", fields: fieldErrors(parsed.error.issues) };
   const res = await withRequestUser((tx, user) => checkSite(tx, user, parsed.data));
   if (!res.ok) return { ok: false, error: res.error };
-  revalidatePath("/settings");
+  revalidatePath("/settings", "layout");
   revalidatePath("/");
   return { ok: true };
 }
