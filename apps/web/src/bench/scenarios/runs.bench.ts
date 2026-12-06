@@ -60,7 +60,7 @@ scenario("runs:waiting-vs-needs-repair-shown-apart", { knownRed: "CORE2-5", worl
   assert.match(words, /needs repair: step \d/i, "the chat says needs repair: step n");
 });
 
-scenario("runs:second-order-in-chat-replays", { knownRed: "CORE2-5", world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+scenario("runs:second-order-in-chat-replays", { world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const asked = w.model.byTool("explore_act").length;
   await w.human.say("message husn saying hello on whatsapp");
