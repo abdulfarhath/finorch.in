@@ -47,7 +47,7 @@ export function ChatHeaderIcons({ chatId }: { chatId?: string }) {
         open={open}
         pending={pending}
         chats={chats}
-        current={chatId ?? chats[0]?.id}
+        current={chatId}
         popId={popId}
         btnRef={btn}
         boxRef={box}

@@ -8,7 +8,7 @@ import { SettingsNav } from "./SettingsNav";
 export default function SettingsLayout({ children }: { children: React.ReactNode }) {
   return (
     <>
-      <div className="section-head"><h1>{T.pageTitle}</h1></div>
+      <div className="section-head settings-title"><h1>{T.pageTitle}</h1></div>
       <div className="settings-grid">
         <SettingsNav />
         <div className="settings-body">{children}</div>

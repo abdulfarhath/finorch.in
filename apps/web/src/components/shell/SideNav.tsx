@@ -37,8 +37,9 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
     if (!rail.panel) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (!rail.peek) chatsBtn.current?.focus(); // the list closes: focus goes back to the button that opened it
       send({ type: "escape" });
+      // the list closes: focus goes back to the button that opened it (after the escape, so its focus does not peek)
+      if (!rail.peek) chatsBtn.current?.focus();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -99,11 +100,14 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   );
 }
 
-/** The chat list with the chat open now marked: `?chat=` on home, else the newest chat (home shows it). */
+/**
+ * The chat list with the chat open now marked: `?chat=` on home. Without it home shows the user's current chat, which
+ * may be a new empty one that is not in the list, so nothing is marked then.
+ */
 function LiveChatsPanel({ chats, onPick }: { chats: readonly ChatRow[]; onPick: (href: string) => void }) {
   const pathname = usePathname();
   const asked = useSearchParams().get("chat");
-  const current = pathname === "/" ? (asked ?? chats[0]?.id) : undefined;
+  const current = pathname === "/" ? (asked ?? undefined) : undefined;
   return <ChatsPanel chats={chats} current={current} onPick={onPick} />;
 }
 
