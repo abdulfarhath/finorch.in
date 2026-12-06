@@ -24,13 +24,23 @@ export function BrandMark({ size = 24 }: { size?: number }) {
   return <img className="brand-mark" src="/brand/finorch-icon-48.png" width={size} height={size} alt="" aria-hidden="true" />;
 }
 
-/** The full FINORCH wordmark (final logo, F-23): white letters on dark themes, charcoal letters on light. */
-export function BrandWordmark({ height = 28 }: { height?: number }) {
+/**
+ * The full FINORCH wordmark (final logo, F-23): white letters on dark themes, charcoal letters on light. `tagline`
+ * (F-24): the tagline as live text under it, right-aligned to the wordmark; the logo pixels are not changed.
+ */
+export function BrandWordmark({ height = 28, tagline }: { height?: number; tagline?: string }) {
   const w = Math.round((height * 873) / 120);
-  return (
+  const logo = (
     <span className="brand-logo" role="img" aria-label="FINORCH">
       <img className="on-dark" src="/brand/finorch-wordmark-on-dark.png" width={w} height={height} alt="" />
       <img className="on-light" src="/brand/finorch-wordmark-on-light.png" width={w} height={height} alt="" />
+    </span>
+  );
+  if (!tagline) return logo;
+  return (
+    <span className="brand-lockup" style={{ width: w, ["--lockup-h" as string]: `${height}px` }}>
+      {logo}
+      <span className="brand-tagline">{tagline}</span>
     </span>
   );
 }

@@ -22,7 +22,7 @@
    M4 W3 56px icon rail): an open nav of 184px, one 36px row per item (icon + 14px name). Right panel 280px (W4). */
 .app.shell { --side: 184px; --aside: 280px; max-width: none; } /* full-bleed: the nav sits on the window edge, like a messaging app */
 .shell .side.snav { overflow: visible; z-index: 10; /* sticky = own stacking context: keep its menu above main */ gap: var(--space-md); padding: var(--space-sm) var(--space-xs); }
-.snav-brand { display: flex; align-items: center; gap: var(--space-xs); height: 36px; padding-inline: var(--space-xs); border-radius: 8px; color: var(--color-ink); text-decoration: none; }
+.snav-brand { display: flex; align-items: center; gap: var(--space-xs); min-height: 36px; padding-block: var(--space-2xs); padding-inline: var(--space-xs); border-radius: 8px; color: var(--color-ink); text-decoration: none; }
 .snav-brand-word { display: inline-flex; }
 .snav-brand-o { display: none; }
 .snav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }

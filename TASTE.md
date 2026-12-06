@@ -14,7 +14,8 @@ Read before any design, UI, copy or product decision. The owner's own words come
   Owner: "Don't redesign it or don't come up with any changes. I want this exact logo to be used everywhere."
   Do: use the master and the files `derive.py` cuts from it; icons have no background (like the ChatGPT tab
   icon). Don't: redraw, restyle, add a tile behind the icon. Name on screen is always FINORCH.
-  Tagline chosen, not in the logo yet: "THE WEB, AUTOMATED...". (Replaces the 2026-12-02 lower-case logo rule.)
+  Tagline "THE WEB, AUTOMATED..." sits under the wordmark, right-aligned, small, muted, slanted (F-24).
+  Icons (tab, toolbar, extension) never have a background square. (Replaces the 2026-12-02 lower-case logo rule.)
 - **Plain words.** The owner finds complex English hard. Short sentences; one word per thing
   (SPEC-2 §2 word list).
 - **No military words.** commander, officer, soldier, mission are banned on screen (SPEC-2 §2).

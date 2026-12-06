@@ -19,3 +19,6 @@ extension toolbar icon (`manifest.json`) and side panel header. UI copies live i
 
 Rebuild after any change to the master: `python3 -I fix-kit/design/logo/final/derive.py`.
 Earlier drafts: `fix-kit/reference/old-logo/`.
+
+Tagline lockup (F-24): `finorch-lockup-on-dark.png` and `finorch-lockup-on-light.png` = the wordmark as it is +
+"THE WEB, AUTOMATED..." under it, transparent background. Rebuild: `./make-lockup.sh` (renders `tagline.html`).

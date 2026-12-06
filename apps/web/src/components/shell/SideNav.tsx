@@ -27,7 +27,7 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
     <aside className="side snav" aria-label={T.sideLabel}>
       <Link href="/" className="snav-brand" aria-label={T.brandHome}>
         {/* final logo (F-23): the wordmark in the open menu, the O alone in the narrow top bar */}
-        <span className="snav-brand-word" aria-hidden="true"><BrandWordmark height={22} /></span>
+        <span className="snav-brand-word" aria-hidden="true"><BrandWordmark height={22} tagline={T.tagline} /></span>
         <span className="snav-brand-o" aria-hidden="true"><BrandMark /></span>
       </Link>
       <nav aria-label={T.navLabel}>

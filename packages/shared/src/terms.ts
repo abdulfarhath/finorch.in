@@ -38,8 +38,12 @@ export const TERMS = {
  * Shell words (FX3.3, FX3.4): side nav, right panel. Lowercase per plan/UI.md §5, sentence case for row titles.
  * Functions build readouts from counts and names; never from a value the user typed.
  */
+/** F-24: the tagline under the FINORCH logo (owner 6 Dec 2026). The only copy of the words. */
+export const TAGLINE = "THE WEB, AUTOMATED...";
+
 export const SHELL_TERMS = {
   brand: "FINORCH",
+  tagline: TAGLINE,
   navLabel: "main",
   sideLabel: "navigation",
   asideLabel: "activity",
