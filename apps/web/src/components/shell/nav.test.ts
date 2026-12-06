@@ -8,7 +8,7 @@ import { NAV, USER_LINKS } from "./nav";
 
 // D-156 (owner, 6 Dec): connectors after library.
 test("nav list has exactly the 6 hrefs of the menu plan", () => {
-  assert.deepEqual(NAV.map((n) => n.href), ["/", "/your-turn", "/agents", "/library", "/connectors", "/runs"]);
+  assert.deepEqual(NAV.map((n) => n.href), ["/", "/your-turn", "/agents", "/connectors", "/runs"]);
 });
 
 test("the user menu links settings, files, usage, memory and help", () => {

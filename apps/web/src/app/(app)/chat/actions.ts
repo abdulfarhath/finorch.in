@@ -1119,7 +1119,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
             if (run) await nameChatOfRun(tx, run.id, input.data.name);
             return r;
           });
-          revalidatePath("/skills");
+          revalidatePath("/agents");
           revalidatePath("/runs");
           return paths(saveCardResult(saved, input.data.name));
         } catch (e) {

@@ -79,9 +79,9 @@ export default async function SubagentPage({
   return (
     <>
       <nav className="crumb" aria-label={T.crumb}>
-        <Link className="link readout" href="/skills">{TERMS.agents}</Link>
+        <Link className="link readout" href="/agents">{TERMS.agents}</Link>
         <span className="muted" aria-hidden="true">/</span>
-        <Link className="link readout" href={`/skills?agent=${encodeURIComponent(agent.slug)}`}>{agent.name.toLowerCase()}</Link>
+        <Link className="link readout" href={`/agents?open=${encodeURIComponent(agent.id)}`}>{agent.name.toLowerCase()}</Link>
         <span className="muted" aria-hidden="true">/</span>
         <span className="readout" aria-current="page">{sub.name.toLowerCase()}</span>
       </nav>

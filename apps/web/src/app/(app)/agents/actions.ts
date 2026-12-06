@@ -1,6 +1,6 @@
 "use server";
 /**
- * M14.2: import a Chrome DevTools Recorder file from the Library page. The file is untrusted: size cap, JSON parse and
+ * M14.2: import a Chrome DevTools Recorder file (Agents page button since D-166; was the Library page). The file is untrusted: size cap, JSON parse and
  * zod (`recorderToSteps`) before anything is written; only `aria/` steps are kept and no typed text from the file
  * becomes a value (R2, R3). Then the demo path's end (stepsToDraft): a demo run in a new chat, the draft, and the
  * result card with the name field and [Save]. Login, OTP, pay and submit controls become your-turn steps (R4).

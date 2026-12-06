@@ -3,24 +3,20 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { PAGES_TERMS as T } from "@orchesh/shared";
-import { SubagentCircle } from "@/components/Avatar";
 import { RECORDER_MAX_BYTES } from "@/lib/recorder-json-size";
 import { importRecorder } from "./actions";
 
-/** M14.2: the Library row that picks a Chrome Recorder file, sends its text to the import action, then opens the chat with the result card. */
-export function ImportRow() {
+/**
+ * M14.2, moved by D-166 from the Library row to one button on the Agents page: pick a Chrome Recorder file, send its
+ * text to the import action, then open the chat with the result card ([Save] makes it a skill).
+ */
+export function ImportButton() {
   const router = useRouter();
   const file = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   return (
-    <li>
-      <SubagentCircle size={32} decorative />
-      <div className="row-text">
-        <span className="row-title">{T.importTitle}</span>
-        <span className="small muted one-line">{T.importNote}</span>
-        {error && <span className="errline" role="alert">{error}</span>}
-      </div>
+    <div className="agents-import">
       <input
         ref={file}
         type="file"
@@ -44,12 +40,14 @@ export function ImportRow() {
         type="button"
         className="btn btn--secondary btn--sm"
         aria-label={T.importLabel}
+        title={T.importNote}
         disabled={pending}
         aria-busy={pending}
         onClick={() => file.current?.click()}
       >
-        {T.importPick}
+        {T.importTitle}
       </button>
-    </li>
+      {error && <span className="errline" role="alert">{error}</span>}
+    </div>
   );
 }

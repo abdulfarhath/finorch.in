@@ -20,6 +20,10 @@ const GONE = [
   "skills/[subagentId]/actions.ts",
   "welcome",
   "after-login",
+  // U6 + U9 audit (D-166): the library and the /skills list merge into the Agents chart; /agents/[id] was a dead redirect
+  "library",
+  "skills/page.tsx",
+  "agents/[id]",
 ];
 
 for (const dir of GONE) {
@@ -36,7 +40,7 @@ function files(dir: string): string[] {
   });
 }
 
-const LINK = /["'`](\/sessions\b|\/teach\b|\/skills\/save\/|\/skills\/templates\b|\/welcome\b|\/after-login\b)|\/skills\/\$\{[^}]+\}\/change/;
+const LINK = /["'`](\/sessions\b|\/teach\b|\/skills\/save\/|\/skills\/templates\b|\/welcome\b|\/after-login\b|\/library\b|\/skills["'`?])|\/skills\/\$\{[^}]+\}\/change|["'`]\/agents\/\$\{/;
 
 test("no source file links to a removed page", () => {
   const hits = files(SRC).filter((f) => LINK.test(readFileSync(f, "utf8")));
