@@ -1,0 +1,50 @@
+/** D-156: the connectors catalog is valid, unique, in known groups, and its words are plain screen words. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CONNECTOR_GROUPS, CONNECTOR_TERMS, CONNECTORS, canNotify, connectorById, zConnector } from "./connectors.ts";
+
+// The same banned screen words as terms.test.ts (kept in step by hand: a short list).
+const BANNED = ["commander", "officer", "soldier", "skill", "skills", "session", "sessions", "gate", "gates", "sign", "signed",
+  "draft", "drafts", "version", "versions", "mission", "missions", "orchesh"];
+const ALLOWED = [/\bsign (in|out|up)\b/g];
+const bannedIn = (s: string) => {
+  let t = s.toLowerCase();
+  for (const re of ALLOWED) t = t.replace(re, " ");
+  return BANNED.filter((w) => new RegExp(`\\b${w}\\b`).test(t));
+};
+
+test("every connector parses, has a unique id and a known group", () => {
+  const ids = new Set<string>();
+  for (const x of CONNECTORS) {
+    assert.ok(zConnector.safeParse(x).success, `${x.id} parses`);
+    assert.ok(!ids.has(x.id), `${x.id} is unique`);
+    ids.add(x.id);
+  }
+  for (const g of CONNECTOR_GROUPS) assert.ok(CONNECTORS.some((x) => x.group === g.id), `${g.id} has connectors`);
+});
+
+test("what works today is connected: the browser extension and uploads", () => {
+  assert.deepEqual(CONNECTORS.filter((x) => x.state === "connected").map((x) => x.id).sort(), ["browser", "uploads"]);
+  assert.equal(connectorById("gst")?.state, "browser");
+  assert.equal(connectorById("nope"), undefined);
+});
+
+test("notify me only for connectors that do not work yet", () => {
+  assert.equal(canNotify(connectorById("gmail")!), true);
+  assert.equal(canNotify(connectorById("income-tax")!), true);
+  assert.equal(canNotify(connectorById("browser")!), false);
+  assert.equal(canNotify(connectorById("traces")!), false);
+});
+
+test("connector words are plain screen words (no banned word)", () => {
+  const words = [
+    ...CONNECTORS.flatMap((x) => [x.name, x.how]),
+    ...CONNECTOR_GROUPS.map((g) => g.name),
+    ...Object.values(CONNECTOR_TERMS).flatMap((v) => (typeof v === "function" ? [v("x")] : typeof v === "string" ? [v] : Object.values(v))),
+  ];
+  assert.deepEqual(words.flatMap((w) => bannedIn(w).map((b) => `"${b}" in "${w}"`)), []);
+});
+
+test("payment connectors never pay", () => {
+  for (const id of ["razorpay", "cashfree"]) assert.match(connectorById(id)!.how, /never pays/);
+});
