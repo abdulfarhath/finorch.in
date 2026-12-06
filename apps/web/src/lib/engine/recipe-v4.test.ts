@@ -1,0 +1,137 @@
+// CORE2-3 (SPEC-5 §5.2): recipe v2 = file format 4, learning and replay parts that need no DB, no browser, no model.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { RepairNote } from "@orchesh/db";
+import { zRecipe, type Recipe, type RecipeStep } from "@orchesh/shared";
+import { textHash, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { kindOf, normaliseSteps, searchFirst, searchNameFrom, startOf, toFormat4 } from "./learn-v4";
+import { healAct, healGoal, v4Check, v4Of } from "./replay-v4";
+import { endedInRepair, relearnFrom, relearnGuide } from "./relearn";
+import { applyNotes } from "./repair-notes";
+
+const snap = (els: Omit<SnapEl, "id">[], url_path = "/", page_sig = "aaaaaaaaaaaaaaaa"): Snapshot =>
+  ({ page_sig, url_path, els: els.map((e, id) => ({ id, ...e })), text_hashes: [] });
+const tags = (v: Record<string, string>) => {
+  const m = new Map(Object.entries(v).map(([tag, text]) => [textHash(text), tag]));
+  return (h: string) => m.get(h);
+};
+const step = (s: Partial<RecipeStep> & Pick<RecipeStep, "id" | "intent" | "page">): RecipeStep => ({ gate: null, by: "ai", ...s }) as RecipeStep;
+
+// The owner's WhatsApp order as the training loop saved it (format 3 steps, page signatures, a value label).
+const SIG_LIST = "1111111111111111";
+const SIG_CHAT = "2222222222222222";
+const learned: RecipeStep[] = [
+  step({ id: "s01", intent: "search the contact", page: SIG_LIST, op: "TYPE", target: { role: "textbox", label: ["Search"] }, value: "session.contact", expect: { state: "filled", no_field_error: true } }),
+  step({ id: "s02", intent: "open chinnu's chat", page: SIG_LIST, op: "CLICK", target: { role: "button", label: ["chinnu"] }, expect: { next_page: SIG_CHAT } }),
+  step({ id: "s03", intent: "type the message", page: SIG_CHAT, op: "TYPE", target: { role: "textbox", label: ["Type a message"] }, value: "session.message", expect: { state: "filled", no_field_error: true } }),
+  { id: "s04", intent: "approve: click Send", page: SIG_CHAT, target: { role: "button", label: ["Send"] }, gate: "SUBMIT", by: "gate" },
+];
+const pageOf = {
+  [SIG_LIST]: { url_pattern: "https://whatsapp.test/", landmarks: [{ role: "textbox", name: "Search" }, { role: "heading", name: "chinnu" }, { role: "heading", name: "WhatsApp test" }] },
+  [SIG_CHAT]: { url_pattern: "https://whatsapp.test/", landmarks: [{ role: "textbox", name: "Search" }, { role: "textbox", name: "Type a message" }, { role: "button", name: "Send" }] },
+};
+const tagOf = tags({ "session.contact": "chinnu", "session.message": "hi" });
+
+function wa(): Recipe {
+  const v4 = toFormat4({ steps: normaliseSteps(learned, tagOf), startUrl: "https://whatsapp.test/", host: "whatsapp.test", pageOf, tagOf })!;
+  return { ...v4, name: "message a contact", domains: ["whatsapp.test"], questions: [] };
+}
+
+test("RC-3: learning saves a value label and intent as {param}, never the value", () => {
+  const out = normaliseSteps(learned, tagOf);
+  assert.deepEqual(out[1]!.target!.label, ["{contact}"]);
+  assert.equal(out[1]!.intent, "open {contact}'s chat");
+  assert.ok(!JSON.stringify(out).includes("chinnu"));
+  const other = normaliseSteps([step({ id: "s1", intent: "click Amma", page: SIG_LIST, op: "CLICK", target: { role: "button", label: ["Amma"] }, expect: {} })], tags({ "a value of an earlier order": "Amma" }));
+  assert.ok(!JSON.stringify(other).includes("Amma"), "another order's value is dropped, not templated");
+});
+
+test("RC-1, RC-4, RC-5, RC-6: the format 4 recipe: params, start, pages by landmarks, strict names, kinds, selectors", () => {
+  const r = wa();
+  assert.equal(zRecipe.safeParse(r).success, true, JSON.stringify(zRecipe.safeParse(r).error?.issues));
+  assert.equal(r.format, 4);
+  assert.deepEqual(r.params!.map((p) => p.name), ["contact", "message"]);
+  assert.deepEqual(r.start, { url: "https://whatsapp.test/", url_pattern: "https://whatsapp.test/*", reset: "reload" });
+  assert.deepEqual(Object.keys(r.pages!), ["p1", "p2"]);
+  assert.deepEqual(r.pages!.p1!.landmarks, [{ role: "textbox", name: "Search" }, { role: "heading", name: "WhatsApp test" }], "a landmark that is a value is dropped at the end");
+  assert.deepEqual(r.steps.map((s) => s.page), ["p1", "p1", "p2", "p2"]);
+  assert.deepEqual(r.steps.map((s) => s.kind), ["search", "open_item", "type", "send"]);
+  const open = r.steps[1]!;
+  assert.equal(open.target!.name, "{contact}");
+  assert.deepEqual(open.selectors, [["aria/{contact}"], ["text/{contact}"]]);
+  assert.deepEqual(open.post, { kind: "open_item", header: "{contact}", page: "p2" });
+  assert.equal(open.expect?.next_page, undefined, "RC-5: no exact next page signature");
+  assert.deepEqual(r.steps[0]!.post, { kind: "search", query: "{contact}" });
+  assert.ok(!JSON.stringify(r).includes("chinnu"), "RC-10: the recipe holds no value");
+});
+
+test("RC-1: format 3 recipes still parse; format 4 refuses a {param} it does not declare and a page it does not have", () => {
+  assert.equal(zRecipe.safeParse({ name: "x", domains: ["a.test"], steps: learned, questions: [] }).success, true);
+  const r = wa();
+  assert.equal(zRecipe.safeParse({ ...r, params: r.params!.filter((p) => p.name !== "contact") }).success, false);
+  assert.equal(zRecipe.safeParse({ ...r, steps: r.steps.map((s) => ({ ...s, page: s.gate ? s.page : "p9" })) }).success, false);
+  assert.equal(zRecipe.safeParse({ ...r, start: undefined }).success, false);
+});
+
+test("start page: the learning run's start URL, else the host; kinds from what a step does", () => {
+  assert.deepEqual(startOf(undefined, "youtube.test"), { url: "https://youtube.test/", url_pattern: "https://youtube.test/*", reset: "reload" });
+  assert.equal(startOf(undefined, undefined), undefined);
+  assert.equal(kindOf(step({ id: "a", intent: "x", page: "p", op: "CLICK", target: { role: "link", label: ["{q} (official video)"], name: "{q} (official video)" }, expect: {} })), "play");
+  assert.equal(kindOf(step({ id: "a", intent: "x", page: "p", op: "CLICK", target: { role: "button", label: ["Next"] }, expect: {} })), "click");
+  assert.equal(kindOf({ id: "a", intent: "x", page: "p", target: { role: "button", label: ["Submit"] }, gate: "SUBMIT", by: "gate" }), "submit");
+});
+
+test("search before open: a row named by a value of the run, with no search yet, needs the search box first", () => {
+  const page = snap([{ role: "textbox", label: "Search" }, { role: "button", label: "chinnu", row: true }, { role: "button", label: "Send" }]);
+  assert.deepEqual(searchFirst(page, page.els[1], "session.contact", []), { boxId: 0, name: "session.contact" });
+  assert.equal(searchFirst(page, page.els[1], "session.contact", [learned[0]!]), undefined, "searched already");
+  assert.equal(searchFirst(page, page.els[2], "session.contact", []), undefined, "not a list row");
+  assert.equal(searchFirst(snap([{ role: "button", label: "chinnu", row: true }]), { id: 0, role: "button", label: "chinnu", row: true }, "session.contact", []), undefined, "no search box");
+  assert.equal(searchNameFrom(["Open WhatsApp", "Search the contact", "Open the chat"]), "session.contact");
+  assert.equal(searchNameFrom(undefined), "session.search_text");
+});
+
+test("RC-5 replay check: a click passes when the page after it is the step's next page id", () => {
+  const v4 = v4Of(wa())!;
+  const check = v4Check(v4, () => "whatsapp.test");
+  const open = wa().steps[1]!;
+  const chat = snap([{ role: "textbox", label: "Search" }, { role: "textbox", label: "Type a message" }, { role: "button", label: "Send" }]);
+  const list = snap([{ role: "textbox", label: "Search" }, { role: "heading", label: "WhatsApp test" }, { role: "button", label: "chinnu", row: true }]);
+  assert.equal(check(open, chat, undefined).ok, true);
+  assert.equal(check(open, list, undefined).ok, false);
+  assert.equal(v4Of({ name: "x", domains: ["a.test"], steps: learned, questions: [] }), undefined, "format 3: no v4 parts");
+});
+
+test("RC-8 self-heal: the explorer gets the intent template only; a non-step answer is BLOCKED", () => {
+  const goal = healGoal({ name: "message a contact", stepNo: 2 }, wa().steps[1]!);
+  assert.match(goal, /step 2: open \{contact\}'s chat/);
+  assert.deepEqual(healAct({ op: "TYPE", target_id: 3, value: "session.contact", reason: "search" }), { op: "TYPE", target_id: 3, bind: "session.contact", reason: "search" });
+  assert.equal(healAct({ op: "STUCK", reason: "two chats match" }).op, "BLOCKED");
+  assert.equal(healAct({ op: "OPEN", reason: "x" }).op, "BLOCKED");
+});
+
+test("RC-8: a healed target becomes the step's strict name and the page landmark in the next version", () => {
+  const r = wa();
+  const note: RepairNote = { kind: "target", before: "s01", role: "textbox", label: "Search or start a new chat" };
+  const after = applyNotes({ recipe: r, fieldmap: { "session.contact": { label: "Contact", role: "textbox", required: true }, "session.message": { label: "Message", role: "textbox", required: true } }, gates: [{ kind: "SUBMIT", where: { step_id: "s04", page: "p2" } }] }, [note]);
+  assert.equal(after.recipe.steps[0]!.target!.name, "Search or start a new chat");
+  assert.deepEqual(after.recipe.pages!.p1!.landmarks[0], { role: "textbox", name: "Search or start a new chat" });
+  assert.equal(zRecipe.safeParse(after.recipe).success, true);
+  // A gate note on a page signature lands on the step's page id.
+  const gated = applyNotes({ recipe: r, fieldmap: {}, gates: [] }, [{ kind: "gate", before: "s03", page: "9999999999999999", gate: "PAYMENT" }]);
+  assert.equal(gated.recipe.steps.find((s) => s.gate === "PAYMENT")!.page, "p2");
+});
+
+test("RC-9: two replays in a row that needed repair make the next order learn again", () => {
+  const rep = { status: "stopped", loopState: { needsRepair: "s01" } };
+  const ok = { status: "done", loopState: {} };
+  assert.ok(endedInRepair({ status: "failed", loopState: null }));
+  assert.ok(endedInRepair({ status: "needs_repair", loopState: {} }));
+  assert.ok(!endedInRepair({ status: "done", loopState: { needsRepair: "s01" } }), "a run that ended done healed itself");
+  assert.ok(relearnFrom([rep, rep]));
+  assert.ok(!relearnFrom([rep, ok]));
+  assert.ok(!relearnFrom([rep]));
+  const guide = relearnGuide(wa());
+  assert.match(guide, /1\. search the contact/);
+  assert.match(guide, /Start from https:\/\/whatsapp\.test\//);
+});

@@ -3,15 +3,20 @@
  * current chat's work session. CORE2-5: `chatId` = the run's chat (one active run per chat); without it the run has no
  * chat (one active no-chat run per user).
  * The run mode follows the government-portal switch (R11, lib/gov.ts): prepare unless the verified skill allows replay.
+ * CORE2-1 (SPEC-5 V-1, V-2): `values` (`session.<snake>` -> text) are THIS run's own values, stored through the same
+ * value step as every other start (scopeRunValues); they never reach the user's session or profile. Never logged.
  */
 import { createRun } from "@orchesh/db";
 import { zRunMode } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
 import { applyRunMode } from "@/lib/gov";
+import { scopeRunValues } from "@/lib/start-values";
 import { runSession } from "@/lib/orchestrator-chat";
 import { runErrorResponse } from "@/lib/runs";
 import { withRequestUser } from "@/lib/session";
 import { zCreateRun } from "@/lib/runs-create";
+
+class BadValues extends Error {}
 
 export async function POST(req: Request) {
   const p = zCreateRun.safeParse(await req.json().catch(() => null));
@@ -22,12 +27,16 @@ export async function POST(req: Request) {
       const session = await runSession(tx, user.id, p.data);
       // CORE2-5 phase 2: the run's chat (runs.chat_id; createRun checks that chat's slot and that it is the caller's).
       const created = await createRun(tx, { userId: user.id, sessionId: session.id, chatId: p.data.chatId ?? null, mode: zRunMode.enum.prepare, subagentId });
+      const scoped = await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: null, values: p.data.values ?? {} });
+      // A bad value refuses the start (the transaction rolls the run back); the reason names the value, never holds it.
+      if (scoped.errors.length) throw new BadValues(scoped.errors.map((x) => `${x.key}: ${x.error}`).join(" ").slice(0, 300));
       const r = { ...created, mode: await applyRunMode(tx, created) };
       await auditAs(tx, { userId: user.id, actor: "user" }, "run.create", r.id, `session ${session.id} · subagent ${subagentId} · skill ${r.skillId} · ${r.mode}`);
       return r;
     });
     return Response.json({ run: { id: run.id, status: run.status, mode: run.mode } }, { status: 201 });
   } catch (e) {
+    if (e instanceof BadValues) return Response.json({ error: e.message }, { status: 400 });
     return runErrorResponse(e);
   }
 }

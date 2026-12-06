@@ -11,7 +11,7 @@ import { labelOfName } from "@orchesh/shared";
 import type { MissingDataData } from "@/components/templates/schemas";
 import { runName } from "./list-format";
 import { appendCard, textCard } from "./orchestrator-chat";
-import { sessionValueRows } from "./sessions";
+import { runValueInfo } from "./sessions";
 import { submitMissingData } from "./sessions-api";
 
 type WaitingAsk = {
@@ -55,7 +55,7 @@ export async function waitingAsk(tx: Tx, chatId: string): Promise<WaitingAsk | n
       ? asked.map((n) => cardItems.find((i) => i.key === n) ?? { key: n, label: labelOfName(n).slice(0, 120), type: n.startsWith("file.") ? "file" : "text" })
       : cardItems;
     if (!items.length) continue;
-    const vals = await sessionValueRows(tx, r.sessionId);
+    const vals = await runValueInfo(tx, r.id); // CORE2-1: the run's own value names
     const one = items[0]!;
     const label = (vals.find((v) => v.name === one.key)?.label || one.label || labelOfName(one.key)).slice(0, 80);
     return { runId: r.id, runName: runName({ goal: r.goal }), sessionId: r.sessionId, items, label };

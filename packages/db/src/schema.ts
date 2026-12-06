@@ -64,6 +64,12 @@ export interface RunLoopState {
   repairs?: RepairNote[];
   /** Replay (FX6.1): id of the draft skill version made from `repairs` ("none" when no draft could be made). */
   drafted?: string;
+  /** CORE2-3 (RC-4): a format 4 replay reloaded its start page before its first step. */
+  reset?: boolean;
+  /** CORE2-3 (RC-8, RC-9): the step this replay could not do after self-heal (it went to repair); counts for a re-learn. */
+  needsRepair?: string;
+  /** CORE2-3 (RC-5): signature of the page a format 4 replay's approve gate opened on (the [Yes] click checks that page). */
+  approveSig?: string;
   // Keys the run page reads (apps/web/src/lib/run-view.ts checks them with zod on read; all optional).
   /** Draft skill the run's steps went into (training: runs.skill_id; replay: `drafted` when a repair draft exists). */
   draftSkillId?: string;
@@ -93,6 +99,15 @@ export interface RunLoopState {
 export interface TrainingLoopState {
   /** Saved steps (v3 recipe step format, TRAINING_LOOP §3), appended at once after each working act. */
   steps: RecipeStep[];
+  /**
+   * CORE2-3 (RC-5): what each page signature the run saw looked like (URL pattern + landmark candidates, labels only,
+   * re-checked against the run's values at the end); the saved recipe (format 4) names pages by these, not by signature.
+   */
+  pageOf?: Record<string, { url_pattern: string; landmarks: { role: string; name: string }[] }>;
+  /** CORE2-3 (RC-4): the start page was reloaded once before the first act (learning starts from `start`). */
+  reset?: boolean;
+  /** CORE2-3 follow-up: text hashes of the list rows code already typed a search for before a click (once per row per run). */
+  searched?: string[];
   /** Hosts the run opened (start URL, OPEN acts): the recipe's domains. */
   domains: string[];
   startUrl?: string;
@@ -351,6 +366,45 @@ export const sessionValues = pgTable("session_values", {
   textHash: text("text_hash").notNull(), // snapshot textHash: keeps an echoed value out of the static text set
   bindHash: text("bind_hash").notNull(), // teach bind hash with work_sessions.bind_salt
 }, (t) => [unique().on(t.sessionId, t.name)]);
+
+/** CORE2-1 (SPEC-5 §5.1): where a run value came from. */
+export const RUN_VALUE_SOURCES = ["order", "you", "ai_ask", "connector", "upload", "default", "copied"] as const;
+export type RunValueSource = (typeof RUN_VALUE_SOURCES)[number];
+/** CORE2-1: where a profile value came from (only the user writes one: settings, a profile card, a file, an app). */
+export const PROFILE_VALUE_SOURCES = ["you", "upload", "connector"] as const;
+export type ProfileValueSource = (typeof PROFILE_VALUE_SOURCES)[number];
+
+/**
+ * CORE2-1 (SPEC-5 §5.1, migration 0021): the task inputs of ONE run (`session.contact` = "chinnu"). They live only
+ * with their run; no other run reads them (V-2), except a retry, which copies them (V-4). The real value is only in
+ * pii_vault (vault_token, the run's work session). An asked value with no answer yet has no vault token and no hashes.
+ */
+export const runValues = pgTable("run_values", {
+  ...owned(),
+  runId: uuid("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  name: text("name").notNull(), // session.<snake>, checked in SQL too
+  label: text("label").notNull(),
+  vaultToken: uuid("vault_token").references(() => piiVault.token),
+  source: text("source").$type<RunValueSource>().notNull(),
+  valid: boolean("valid").notNull().default(false),
+  textHash: text("text_hash"), // null = asked, not given yet
+  bindHash: text("bind_hash"), // with the user's value salt (profile work session's bind_salt)
+}, (t) => [unique().on(t.runId, t.name)]);
+
+/**
+ * CORE2-1: long-lived values of the user (`profile.pan`), separate from any run (V-3: read when a run has no value
+ * of the same snake name; V-5: no run writes one). Vault rows live in the user's one profile work session.
+ */
+export const profileValues = pgTable("profile_values", {
+  ...owned(),
+  name: text("name").notNull(), // profile.<snake>, checked in SQL too
+  label: text("label").notNull(),
+  vaultToken: uuid("vault_token").notNull().references(() => piiVault.token),
+  source: text("source").$type<ProfileValueSource>().notNull(),
+  valid: boolean("valid").notNull().default(false),
+  textHash: text("text_hash").notNull(),
+  bindHash: text("bind_hash").notNull(),
+}, (t) => [unique().on(t.userId, t.name)]);
 
 /** Files the AI may name for UPLOAD (`file.pan_card`). Blob key `u/<user>/s/<session>/<id>`. */
 export const sessionFiles = pgTable("session_files", {

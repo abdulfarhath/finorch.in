@@ -6,14 +6,15 @@
  * text (PII-scanned when it entered the chat, and already the explorer's goal) and the asked value NAMES with their
  * labels. Never a session value, never page text. Output: per name an exact quote from the order, or null.
  * CODE verifies every quote (substring of the order, length, not the whole long order, the name's validator, a deny
- * list of secret / gate / identity names) before it is saved through the normal session-value write path.
+ * list of secret / gate / identity names) before it is saved as a value of THIS order's run (CORE2-1: run_values,
+ * source `order`; V-2: never another run's, never the profile).
  * Anything not verified -> the caller's missing_data path, unchanged. Nothing here logs a value.
  */
 import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
-import { putSessionValue, type Tx } from "@orchesh/db";
+import { putRunValue, runValues, eq, type Tx } from "@orchesh/db";
 import { isSessionValueName, zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
-import { FROM_ORDER, checkValue, sessionValueRows } from "./sessions";
+import { FROM_ORDER, checkValue } from "./sessions";
 
 export { FROM_ORDER };
 const QUOTE_MAX = 200;
@@ -148,22 +149,24 @@ const TO_VERB: ReadonlySet<string> = new Set([
 type OrderFilled = { name: string; label: string; quote: string };
 
 /**
- * Tries to fill `items` (session value names + labels) from `order`. M9 H3: a message-like value is first taken by
- * pattern (`messageFromOrder`, no AI). Then one AI call at most for the rest; none when the order is
- * empty or no item may be taken from an order. `replace`: also overwrite values that came from an earlier order
- * (replay with a new order); a value the user typed or a file gave is never overwritten. AiError -> [] (the
- * ai_usage row stays in the caller's tx). Returns what was saved (the quote is the user's own order text).
+ * Tries to fill `items` (value names + labels) of the run `ctx.runId` from `order`, that run's own order. M9 H3: a
+ * message-like value is first taken by pattern (`messageFromOrder`, no AI). Then one AI call at most for the rest;
+ * none when the order is empty or no item may be taken from an order. Only names the run does not hold a valid value
+ * of are filled (`replace`: also a value an order gave, source `order`); a value the user typed or a file gave is
+ * never overwritten. AiError -> [] (the ai_usage row stays in the caller's tx). Returns what was saved (the quote is
+ * the user's own order text).
  */
 export async function fillFromOrder(
   tx: Tx,
-  ctx: { userId: string; sessionId: string; runId?: string; runTokenCap?: number },
+  ctx: { userId: string; sessionId: string; runId: string; runTokenCap?: number },
   order: string,
   items: { name: string; label: string; why?: string }[],
   opts: { replace?: boolean } = {},
 ): Promise<OrderFilled[]> {
   const text = order.replace(/\s+/g, " ").trim().slice(0, 500);
   if (!text) return [];
-  const rows = new Map((await sessionValueRows(tx, ctx.sessionId)).map((r) => [r.name, r]));
+  const rows = new Map((await tx.select({ name: runValues.name, source: runValues.source, valid: runValues.valid, token: runValues.vaultToken })
+    .from(runValues).where(eq(runValues.runId, ctx.runId))).map((r) => [r.name, r]));
   const seen = new Set<string>();
   const todo = items.map((i) => ({
     name: i.name, label: i.label.replace(FROM_ORDER, "").trim().slice(0, 100) || i.name, why: i.why?.replace(/\s+/g, " ").trim().slice(0, 120),
@@ -171,8 +174,8 @@ export async function fillFromOrder(
     if (seen.has(i.name) || !isSessionValueName(i.name) || deniedName(i.name, i.label)) return false;
     seen.add(i.name);
     const r = rows.get(i.name);
-    if (!r || !r.filled || !r.valid) return true; // missing, asked or failing: may be filled
-    return !!opts.replace && r.label.endsWith(FROM_ORDER); // only a value an earlier order gave; never one the user typed
+    if (!r || !r.token || !r.valid) return true; // missing, asked or failing: may be filled
+    return !!opts.replace && r.source === "order"; // only a value the order gave; never one the user typed
   }).slice(0, 20);
   if (!todo.length) return [];
   // M9 H3: the message by pattern first (no AI call); the AI gets only the rest.
@@ -182,7 +185,7 @@ export async function fillFromOrder(
     for (const it of todo.filter((i) => isMessageValue(i.name, i.label))) {
       const c = checkValue(it.name, message);
       if ("error" in c) continue;
-      await putSessionValue(tx, { userId: ctx.userId, sessionId: ctx.sessionId, name: it.name, value: c.value, source: "ai_ask", label: `${it.label}${FROM_ORDER}`.slice(0, 120) });
+      await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: it.name, value: c.value, source: "order", label: it.label });
       saved.push({ name: it.name, label: it.label, quote: message });
     }
   }
@@ -198,7 +201,7 @@ export async function fillFromOrder(
         // did not tell the small model that "chinnu" in "message hi to chinnu on whatsapp" is the search term.
         vars: { order: text, values: rest.map((i) => `- ${i.name}: ${i.label}${i.why ? ` (step: ${i.why})` : ""}`).join("\n") },
       },
-      { tx, userId: ctx.userId, sessionId: ctx.sessionId, ...(ctx.runId ? { runId: ctx.runId } : {}), ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
+      { tx, userId: ctx.userId, sessionId: ctx.sessionId, runId: ctx.runId, ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
     ));
   } catch (e) {
     if (e instanceof AiError) return saved;
@@ -213,7 +216,7 @@ export async function fillFromOrder(
     if (!quote) continue;
     const c = checkValue(it.name, quote);
     if ("error" in c) continue;
-    await putSessionValue(tx, { userId: ctx.userId, sessionId: ctx.sessionId, name: it.name, value: c.value, source: "ai_ask", label: `${it.label}${FROM_ORDER}`.slice(0, 120) });
+    await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: it.name, value: c.value, source: "order", label: it.label });
     saved.push({ name: it.name, label: it.label, quote });
   }
   return saved;

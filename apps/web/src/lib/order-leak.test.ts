@@ -4,7 +4,8 @@
  * explorer saw the value as filled and typed "husn song" in the WhatsApp search, and the page text guard hid that
  * text, so the AI could not see why no chat matched.
  * Fix: values an earlier order gave are emptied at the next run start (forgetOrderValues); hidden page text is shown
- * as the value's name, not removed.
+ * as the value's name, not removed. CORE2-1 replaced the emptying: a value belongs to its order's run (run_values), so
+ * there is nothing to forget; the task-only word list now only keeps such old session values out of the profile (0021).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -91,4 +92,16 @@ test("R3: identity values a CA firm keeps stay; only task-only free text is wipe
   assert.deepEqual(staleOrderNames([...kept, ...wiped]), wiped.map((r) => r.name));
   // Whole words only: "contacted_by", "textile_unit", "notebook_id", "history" hold no task-only word.
   assert.deepEqual(staleOrderNames(["session.contacted_by", "session.textile_unit", "session.notebook_id", "session.history"].map((n) => ask(n))), []);
+});
+
+test("CORE2-1 (0021): the migration keeps the same task-only words out of the profile as TASK_ONLY_WORDS", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const { TASK_ONLY_WORDS } = await import("./sessions");
+  const sql = readFileSync(resolve(import.meta.dirname, "../../../../packages/db/migrations/0021_run_values.sql"), "utf8");
+  const m = /\(\^\|_\)\(([a-z|]+)\)\(_\|\$\)/.exec(sql);
+  assert.ok(m, "the migration has the task-only word pattern");
+  assert.deepEqual(m[1]!.split("|").sort(), [...TASK_ONLY_WORDS].sort());
+  // A value an order gave (old label mark) is never moved to the profile either.
+  assert.ok(sql.includes(`NOT LIKE '%${FROM_ORDER}'`));
 });

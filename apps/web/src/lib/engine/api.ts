@@ -5,14 +5,15 @@
  * (kickTraining re-reads a few times).
  */
 import {
-  and, createRun, eq, gateEvents, isNull, isTerminal, unpinRun, newTrainingState, putSessionValue, rules, isNotNull, RunError, runs, skills,
+  and, createRun, eq, gateEvents, isNull, isTerminal, unpinRun, newTrainingState, putRunValue, rules, isNotNull, RunError, runs, skills,
   transition, updateTraining, type Tx,
 } from "@orchesh/db";
 import { zRunMode, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { applyRunMode, modeForHosts } from "../gov";
 import { controlRun, runStatusChanged } from "../runs";
-import { sessionFileNames, sessionValueNames } from "../sessions";
+import { runValueNames, sessionFileNames } from "../sessions";
+import { scopeRunValues } from "../start-values";
 import { forgetPin, hasSocket, sendToRun } from "../ws/gateway";
 import { holdStep, isHoldGate } from "../ws/socket-gone";
 import type { ExtStart } from "../tell-extension";
@@ -122,20 +123,21 @@ export async function takeOverRun(tx: Tx, user: EngineUser, runId: string): Prom
 }
 
 /**
- * `gate_input_save` (your_turn needsInput, e.g. a challan number): stored encrypted in the run's session as
+ * `gate_input_save` (your_turn needsInput, e.g. a challan number): stored encrypted as a value of the RUN (CORE2-1)
  * `session.gate_input_<stepNo>` (source "you"), never in loop state, a log or the AI context.
  */
 export async function saveGateInput(tx: Tx, user: EngineUser, input: { runId: string; stepNo: number; value: string }): Promise<void> {
   const r = await runOf(tx, input.runId);
   const n = Math.max(1, Math.min(999, Math.trunc(input.stepNo)));
-  await putSessionValue(tx, { userId: user.id, sessionId: r.sessionId, name: `session.gate_input_${n}`, value: input.value, source: "you", label: `Input at step ${n}` });
+  await putRunValue(tx, { userId: user.id, runId: r.id, name: `session.gate_input_${n}`, value: input.value, source: "you", label: `Input at step ${n}` });
   await auditAs(tx, { userId: user.id, actor: "user" }, "run.gate_input", input.runId, `step ${n}`);
 }
 
 /**
  * `run_retry` ("try again" on an error card): a PAUSED run (token cap, site rule, grant, draft failure) is resumed
  * in place; a finished run gets a new run in the same session. Training: same order, start page and guide, fresh state (the steps of
- * the old run are not reused). Replay: the soldier's latest signed version.
+ * the old run are not reused). Replay: the soldier's latest signed version. CORE2-1 (V-4): the new run copies the
+ * retried run's values (source `copied`), never a newer order's.
  */
 // shortcut: `fromStep` is ignored (a retry starts from the beginning of the task) — upgrade: replay resumes at fromStep via confirmed_step_id
 export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string; fromStep?: number }): Promise<{ runId: string }> {
@@ -157,12 +159,14 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
         ...(host ? { site: host } : {}),
       },
     });
+    await scopeRunValues(tx, { sessionId: r.sessionId, runId: run.id, keepRunId: r.id }); // CORE2-1 V-4: the retried run's own values
     if (r.mode === "training") await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
     return { runId: run.id };
   }
   if (!r.skillId) throw new TrainingRefusedError(SKILL_MSG_TERMS.noRetry);
   const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId));
   const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: "prepare", subagentId: sk!.subagentId });
+  await scopeRunValues(tx, { sessionId: r.sessionId, runId: run.id, keepRunId: r.id }); // CORE2-1 V-4: the retried run's own values
   await applyRunMode(tx, { id: run.id, skillId: run.skillId });
   await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
   return { runId: run.id };
@@ -213,7 +217,7 @@ export async function valuesProvided(tx: Tx, user: EngineUser, input: { runId: s
   const r = await runOf(tx, input.runId);
   if (isTerminal(r.status)) return;
   if (r.mode === "training" && r.loopState.training) {
-    const values = new Map((await sessionValueNames(tx, r.sessionId)).map((v) => [v.name, v.filled]));
+    const values = new Map((await runValueNames(tx, r.id)).map((v) => [v.name, v.filled]));
     const files = new Set((await sessionFileNames(tx, r.sessionId)).map((f) => f.name));
     const go = await updateTraining(tx, input.runId, (tr) => {
       if (tr.phase !== "ask") return false;

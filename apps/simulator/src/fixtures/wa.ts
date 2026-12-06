@@ -25,9 +25,14 @@ export interface WaOptions {
   deadRows?: boolean;
   /** The Send button does nothing. */
   deadSend?: boolean;
+  /** The search box takes nothing (a script empties it on every input): a search that never sticks. */
+  deadSearch?: boolean;
   /** Label of the search box (a site update renames it). Default "Search". */
   searchLabel?: string;
-  /** The chat `contacts[0]` opened at page load ("chat already open"). */
+  /**
+   * This chat is open at the FIRST page load ("chat already open" in the user's tab). A reload shows the intro pane,
+   * as WhatsApp Web does (CORE2-3: a learning run reloads its start page first, RC-4).
+   */
   openAtLoad?: string;
 }
 
@@ -43,7 +48,7 @@ export function waWorld(o: WaOptions = {}): WaState {
   return {
     opts: {
       contacts: o.contacts ?? WA_CONTACTS, newOnTop: o.newOnTop ?? true, rotate: o.rotate ?? true, ignoreInput: o.ignoreInput ?? false,
-      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, searchLabel: o.searchLabel ?? "Search",
+      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search",
       ...(o.openAtLoad ? { openAtLoad: o.openAtLoad } : {}),
     },
     loads: 0,
@@ -68,7 +73,7 @@ export function waPage(s: WaState): string {
     `<div role="listitem" class="item"><div role="row" tabindex="-1" aria-selected="false" class="row">`
     + `<div role="gridcell" aria-colindex="2" class="cell" style="cursor:pointer" data-i="${i}"><span class="avatar" aria-hidden="true"></span>`
     + `<span class="name" title="${esc(n)}">${esc(n)}</span>${i === 0 && s.opts.newOnTop ? `<span class="unread" aria-label="1 unread message">1</span>` : ""}</div></div></div>`).join("");
-  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, openAtLoad: s.opts.openAtLoad ?? null });
+  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, deadSearch: s.opts.deadSearch, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WhatsApp test</title><style>
 body{font:14px system-ui;margin:0;display:flex;height:100vh}
 #side{width:340px;border-right:1px solid #ccc;overflow:auto}
@@ -166,6 +171,7 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
   const search = document.querySelector(".search input");
   let t = null;
   search.addEventListener("input", () => {
+    if (cfg.deadSearch) { search.value = ""; return; }
     clearTimeout(t);
     t = setTimeout(() => {
       const q = search.value.trim().toLowerCase();

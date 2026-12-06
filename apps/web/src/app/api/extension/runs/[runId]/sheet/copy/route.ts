@@ -34,7 +34,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
       }
       if (!sheet.fields.some((f) => f.bind === bind && f.valid)) throw new Refused("not_a_valid_row");
       if (isSecretName(bind)) throw new Refused("not_a_valid_row"); // M12 J4: a password is never copied to a page
-      const r = await readValueForTyping(tx, sheet.sessionId, bind);
+      const r = await readValueForTyping(tx, { runId: id.data }, bind); // CORE2-1: the run's own value (V-3)
       const v = r?.value ?? null;
       if (v === null || v.length > 4096) throw new Refused("no_value");
       await auditAs(tx, { userId: device.userId, actor: "extension" }, "run.sheet.copy", id.data, bind);

@@ -762,6 +762,9 @@ export const SKILL_MSG_TERMS = {
   pageLost: "The page of this task did not answer for several minutes. Check its tab (reload it or open the page), then press done.",
   /** D-core2-5g: one line in the chat when a run that waited for a fix in Settings goes on by itself. */
   setupFixed: { key: "Your API key works now, so this task goes on.", limit: "Your monthly token limit is higher now, so this task goes on." },
+  /** CORE2-3 (RC-8): a replay found a changed control again and saved it as the next version. */
+  healed: (steps: number) =>
+    `The page had changed, so I found ${steps === 1 ? "one step" : `${steps} steps`} again and updated this ${TERMS.subagent}: the next run uses it.`,
 } as const;
 
 /** Menu plan (owner, 6 Dec 2026): the help page and the recorder import (U3: no your-turn page; D-166: no library page). */

@@ -14,13 +14,14 @@
  */
 import { runName } from "../list-format";
 import {
-  agents, aiUsage, and, asc, chatOfRun, desc, eq, evidence, messages, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
+  agents, aiUsage, and, asc, chatOfRun, desc, eq, evidence, messages, runSteps, runValueMeta, runs, skills, sql, subagents, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type HandoverKind, type Recipe, type StepMethod, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
 import type * as T from "@/components/templates/schemas";
 import { waitingWhat } from "@/components/templates/waiting";
 import { KIND_LABEL } from "../evidence";
+import { cardSourceOf } from "../session-values";
 import { doneSteps, replayEstimate } from "./end-summary";
 import { appendCard, chatOf } from "../orchestrator-chat";
 
@@ -135,15 +136,15 @@ export const errorCard = (runId: string, code: T.ErrorData["code"], message: str
 
 export type ReviewField = { key: string; label: string };
 
-const SOURCE_NOTE: Record<(typeof ENUMS.sessionValueSource)[number], string> = { upload: "session file", you: "you", ai_ask: "you (asked in chat)", connector: "a connected app" };
-
-export async function fieldReviewFacts(tx: Tx, runId: string, sessionId: string | null, fields: ReviewField[]): Promise<Facts<T.FieldReviewData>> {
-  const meta = await sessionValueMeta(tx, sessionId);
+export async function fieldReviewFacts(tx: Tx, runId: string, _sessionId: string | null, fields: ReviewField[]): Promise<Facts<T.FieldReviewData>> {
+  const meta = await runValueMeta(tx, runId);
   const values: Facts<T.FieldReviewData>["values"] = {};
   for (const f of fields) {
     const v = meta.get(f.key);
-    values[f.key] = v
-      ? { valueMasked: MASK, source: v.source, sourceNote: SOURCE_NOTE[v.source], check: { ok: v.valid, word: v.valid ? "ok" : "check failed" } }
+    const ok = !!v?.filled && v.valid;
+    const src = v?.filled ? cardSourceOf(v) : null;
+    values[f.key] = v && src
+      ? { valueMasked: MASK, source: src.source, sourceNote: src.note, check: { ok, word: ok ? "ok" : "check failed" } }
       : { valueMasked: null, source: "you", sourceNote: "not given", check: { ok: false, word: "missing" } };
   }
   return { runLabel: await runLabel(tx, runId), values };
