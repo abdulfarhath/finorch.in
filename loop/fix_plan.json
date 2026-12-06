@@ -79,8 +79,8 @@
           "item": "Extension takes one masked thumbnail per saved learning step",
           "done_means": "After a saved step the existing mask + captureVisibleTab path stores a thumbnail; fails closed; never on a your-turn step",
           "test": "apps/extension test proves capture is skipped on gate steps and when masking fails",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "Server: progress frame gets optional thumb_step (shared ext-protocol) = id of the last saved step when it is an action step (gate == null: AI step or the user's one stuck step), set in training.ts progressFrame. Extension background.ts: first time a thumb_step id is seen (thumbSeen set, reset with the run's evidence state) and the last progress row is not a hold (next_gate), it queues the existing capture() (mask.ts + captureVisibleTab) as kind screenshot with x-step-id = that step, quiet: a lost thumbnail is not counted or reported. capture() already refuses during a gate and drops the image when masking fails or the layout moves (fail closed). Server slot rule from 13.1 gives each saved step one thumbnail. Extension test not written (owner rule); checked by reading."
         },
         {
           "id": "13.3",

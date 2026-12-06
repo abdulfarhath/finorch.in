@@ -202,7 +202,12 @@ export function progressFrame(saved: RecipeStep[], current?: ProgressStep) {
     method: s.by === "ai" ? "ai" : "human",
   }));
   if (current) steps.push({ ...current, intent: current.intent.slice(0, 120) || "working" });
-  return { t: "progress" as const, saved: Math.min(1000, saved.length), steps: steps.slice(-12) };
+  // M13.2: the last saved step, when it is an action step (AI or the user's one stuck step), may take one masked
+  // thumbnail. Never a gate step (login, OTP, payment...): those are the user's. The extension takes it only the
+  // first time it sees the id, and not while a hold row (next_gate) is the last row.
+  const last = saved.at(-1);
+  const thumb = last && !last.gate ? { thumb_step: last.id } : {};
+  return { t: "progress" as const, saved: Math.min(1000, saved.length), steps: steps.slice(-12), ...thumb };
 }
 
 function sendProgress(l: Live, tr: TrainingLoopState) {

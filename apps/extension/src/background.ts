@@ -1057,8 +1057,12 @@ let finalStep: string | undefined;
 let receipt: { sig: string; step: string | undefined } | undefined;
 /** FX7.4: the receipt is captured once per run. */
 let receiptTaken = false;
+/** M13.2: saved step ids already offered for a thumbnail (taken or skipped): one try per step. */
+// shortcut: the seen ids are worker memory, so a worker restart can try a step again (the server's one-per-step slot answers 409) — upgrade: keep them in storage.session
+const thumbSeen = new Set<string>();
 
 function resetEvidence(): void {
+  thumbSeen.clear();
   lastFields = undefined;
   page = receipt = finalSig = finalStep = lastStep = undefined;
   receiptTaken = finalOpen = false;
@@ -1103,11 +1107,14 @@ async function mask(tabId: number, req: MaskRequest): Promise<boolean> {
 
 const PNG_PREFIX = "data:image/png;base64,";
 
-/** Mask, wait for paint (the page does), capture, unmask, check nothing moved, upload, drop. */
-async function capture(runId: string, kind: z.infer<typeof zEvidenceKind>, stepId: string | undefined): Promise<void> {
+/** Mask, wait for paint (the page does), capture, unmask, check nothing moved, upload, drop. `quiet` (a step
+ * thumbnail, M13.2): a lost image is not counted or reported, there is just no thumbnail (still fail closed). */
+async function capture(runId: string, kind: z.infer<typeof zEvidenceKind>, stepId: string | undefined, quiet = false): Promise<void> {
   const p = page;
   if (!p || gateOpen || (await getGate()) !== undefined) return;
-  const lost = (reason: EvidenceMissing["reason"]) => noEvidence(runId, kind, stepId, reason);
+  const lost = async (reason: EvidenceMissing["reason"]) => {
+    if (!quiet) await noEvidence(runId, kind, stepId, reason);
+  };
   // captureVisibleTab shoots the window's active tab: it must be the run tab, before and after.
   const before = await chrome.tabs.get(p.tabId).catch(() => null);
   if (!before?.active || before.status !== "complete" || !isAllowedUrl(before.url, await loadAllowlist())) return lost("not_visible");
@@ -1180,11 +1187,18 @@ setFrameHandler((msg, raw) => {
   }
   if (msg.t === "start") return void queued(() => onStartFrame(msg));
   if (msg.t === "progress") {
-    const { run_id, saved, total, tokens, steps } = msg;
+    const { run_id, saved, total, tokens, steps, thumb_step } = msg;
     void updateRunView(run_id, (v) => ({
       ...v,
       progress: { saved, steps, ...(total !== undefined ? { total } : {}), ...(tokens !== undefined ? { tokens } : {}) },
     }));
+    // M13.2: one masked thumbnail per saved learning step, the first time its id is seen. Queued behind the act in
+    // flight, so it shows the page the step left. Not while the last row is a hold (the run waits for the user);
+    // capture() itself refuses during a gate and drops the image when the mask fails.
+    if (thumb_step && !thumbSeen.has(thumb_step)) {
+      thumbSeen.add(thumb_step);
+      if (steps.at(-1)?.state !== "next_gate") void queued(() => capture(run_id, zEvidenceKind.enum.screenshot, thumb_step, true));
+    }
     return;
   }
   if (msg.t === "stuck") {
