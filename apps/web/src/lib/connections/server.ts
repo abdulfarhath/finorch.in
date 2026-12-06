@@ -81,7 +81,7 @@ function depsWith(run: TxRunner, store: ConnStore, userId: string, o: { chatId: 
     // D-162: a session file for an upload tool (the same row and blob store as the user's upload).
     fileOf: (name) => run(async (tx) => {
       const f = await sessionFile(tx, o.sessionId, name);
-      if (!f) return null;
+      if (!f || !f.s3Key.startsWith(`u/${userId}/`)) return null; // the blob must sit under the user's prefix (as the view route)
       return { fileName: f.fileName, mime: f.mime, bytes: await blobStoreFromEnv().get(f.s3Key) };
     }),
     stamps: (names) => run((tx) => valueStamps(tx, o.sessionId, names)),

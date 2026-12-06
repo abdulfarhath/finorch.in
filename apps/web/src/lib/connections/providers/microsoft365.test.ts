@@ -160,7 +160,9 @@ test("D-162: outlook.calendar asks Graph in India time between two days; more th
   assert.equal(new Headers(c.init.headers).get("prefer"), 'outlook.timezone="India Standard Time"');
   const n = calls.length;
   assert.match(ok(await use(deps, "outlook.calendar", { from: "2026-01-01", to: "2026-03-01" })).summary, /at most 31 days/);
+  assert.match(ok(await use(deps, "outlook.calendar", { from: "2026-12-01", to: "2027-01-01" })).summary, /at most 31 days/, "32 days (both count)");
   assert.equal(calls.length, n);
+  assert.equal(ok(await use(deps, "outlook.calendar", { from: "2026-12-01", to: "2026-12-31" })).summary, "Read 1 calendar item.", "31 days is allowed");
 });
 
 // firm-os: "creates a draft (never sends)"
@@ -364,4 +366,22 @@ test("D-162: nothing the brain or a card got holds a subject, name, address, amo
   // The approve card's "To:" line is for the user (the brain reads only the first line): leave it out here.
   const brainView = all.replace(/To: [^"\\]*/g, "To: …");
   for (const s of SECRETS) assert.ok(!brainView.includes(s), `"${s}" leaked`);
+});
+
+// review fix: a prepare tool must not put a file where other people see it (that is a send, which needs a Yes).
+test("D-162: onedrive.upload writes only to the user's own drive; a SharePoint or shared folder is refused with no upload", async () => {
+  const { deps, calls } = depsWith([
+    graph(/\/me\/drive\?\$select=id$/, { id: "b!OWN-DRIVE" }),
+    (c) => (c.init.method === "PUT" ? json({ id: "NEWITEM", name: "r.pdf", file: { mimeType: "application/pdf" }, parentReference: { driveId: "b!own-drive" } }, 201) : undefined),
+  ]);
+  files.set("file.r", { fileName: "r.pdf", mime: "application/pdf", bytes: Buffer.from("%PDF-1.7 r") });
+  vault.set("session.sp_dir", { label: "OneDrive folder: Tax", value: JSON.stringify({ k: "onedrive_item", id: "DIR9", drive: "b!DRIVE-1", kind: "dir" }) });
+  vault.set("session.own_dir", { label: "OneDrive folder: Mine", value: JSON.stringify({ k: "onedrive_item", id: "DIR8", drive: "b!own-drive", kind: "dir" }) });
+  const sp = ok(await use(deps, "onedrive.upload", { file: "file.r", folder: "session.sp_dir" }));
+  assert.match(sp.summary, /only to the user's own OneDrive/);
+  assert.equal(calls.filter((c) => c.init.method === "PUT").length, 0, "nothing uploaded to SharePoint");
+  const own = ok(await use(deps, "onedrive.upload", { file: "file.r", folder: "session.own_dir" }));
+  assert.equal(own.summary, "Uploaded 1 file to OneDrive.");
+  const put = calls.find((c) => c.init.method === "PUT")!;
+  assert.equal(decodeURIComponent(new URL(put.url).pathname), "/v1.0/drives/b!own-drive/items/DIR8:/r.pdf:/content");
 });

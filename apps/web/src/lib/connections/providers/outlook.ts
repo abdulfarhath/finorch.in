@@ -184,7 +184,8 @@ const calendar: ConnectorTool<{ from: string; to: string; max: number }> = {
   input: z.strictObject({ from: zDay, to: zDay, max: z.number().int().min(1).max(50).default(20) }),
   async run(ctx, { from, to, max }) {
     if (from > to) return { stored: [], summary: "The first day is after the last day." };
-    if (Date.parse(to) - Date.parse(from) > 31 * DAY_MS) return { stored: [], summary: "Ask for at most 31 days." };
+    // Both days count: 1 to 31 Dec is 31 days, 1 Dec to 1 Jan is 32.
+    if (Date.parse(to) - Date.parse(from) >= 31 * DAY_MS) return { stored: [], summary: "Ask for at most 31 days." };
     const j = await graphJson<{ value?: Event[] }>(ctx, calendarQuery({ fromDate: from, toDate: to, top: max }), { headers: { prefer: CALENDAR_PREFER } });
     let n = 0;
     for (const e of (j.value ?? []).slice(0, max)) {

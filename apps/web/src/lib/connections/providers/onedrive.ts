@@ -123,6 +123,7 @@ const download: ConnectorTool<{ item: string }> = {
 };
 
 const TOO_BIG = "The file is larger than 10 MB. FINORCH did not keep it.";
+const NOT_OWN = "FINORCH uploads only to the user's own OneDrive. That folder is in SharePoint or someone else's OneDrive.";
 
 /** A Graph download link: https on a Microsoft file host. */
 export function downloadUrlOk(url: string): boolean {
@@ -151,6 +152,12 @@ const upload: ConnectorTool<{ file: string; folder?: string }> = {
     if (folder) {
       const ref = await readRef(ctx, folder, "onedrive_item");
       if (!ref || ref.kind !== "dir") return { stored: [], summary: "That is not a OneDrive folder. Use a folder name from onedrive.list." };
+      // review fix: a folder in another drive (a SharePoint site, a folder someone shared) shows the file to other
+      // people, which is a send (it would need the user's Yes). This prepare tool writes only to the user's own drive.
+      if (typeof ref.drive === "string" && ref.drive) {
+        const own = await graphJson<{ id?: string }>(ctx, "/me/drive?$select=id");
+        if (typeof own.id !== "string" || own.id.toLowerCase() !== ref.drive.toLowerCase()) return { stored: [], summary: NOT_OWN };
+      }
       parent = itemPath(ref);
     }
     const it = await graphJson<Item>(ctx, `${parent}:/${encodeURIComponent(driveName(f.fileName))}:/content?@microsoft.graph.conflictBehavior=rename`, {
