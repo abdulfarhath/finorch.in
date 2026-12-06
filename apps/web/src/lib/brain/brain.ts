@@ -68,11 +68,13 @@ export type BrainChatResult<R> =
   | { via: "brain"; reply: string; tools: ToolResult[]; vars: Record<string, string>; gave: string[]; failed: boolean };
 
 /** Tools that post a card of their own (run card, value box, rule question): the reply goes above it. */
-const CARD_TOOLS: ReadonlySet<string> = new Set(["start", "ask_value", "remember"]);
+const CARD_TOOLS: ReadonlySet<string> = new Set(["start", "ask_value", "remember", "plan", "ask_choice"]);
 
-/** The model's texts the user would read (reply, a rule to keep, a value ask's label) ask for a secret in the chat. */
+/** The model's texts the user would read (reply, a rule to keep, a value ask's label, a choice) ask for a secret in the chat. */
 const outAsksForSecret = (out: BrainOut) =>
-  asksForSecret(out.reply) || out.tools.some((t) => (t.name === "remember" && asksForSecret(t.rule ?? "")) || (t.name === "ask_value" && asksForSecret(`${t.label ?? ""}. ${t.why ?? ""}`)));
+  asksForSecret(out.reply) || out.tools.some((t) => (t.name === "remember" && asksForSecret(t.rule ?? ""))
+    || (t.name === "ask_value" && asksForSecret(`${t.label ?? ""}. ${t.why ?? ""}`))
+    || (t.name === "ask_choice" && asksForSecret([t.question ?? "", ...(t.options ?? [])].join(". "))));
 
 /** Reply text + the notes of tools that could not run (one card). */
 const withNotes = (reply: string, results: readonly ToolResult[]) =>
@@ -113,6 +115,7 @@ export async function brainChat<R>(raw: string, deps: ChatDeps<R>): Promise<Brai
   const message = secret ? SECRET_FOR_BRAIN : typed.forBrain;
   const vars = brainVars({ ...facts, gave }, message, isValue);
   const runOpen = runIsOpen(facts.run);
+  const toolState = { runOpen, parked: !!facts.parked }; // M12 J7
   // The first message of a chat is its order: `start` gets the user's own (masked) words, as today's first order did.
   const hands: BrainHands = first && !secret ? { ...deps.hands, start: () => deps.hands.start(message) } : deps.hands;
 
@@ -141,12 +144,12 @@ export async function brainChat<R>(raw: string, deps: ChatDeps<R>): Promise<Brai
   const { out, tok } = thought;
   if (out.tools.some((t) => CARD_TOOLS.has(t.name))) {
     await deps.appendReply(out.reply, { tok, by: "ai" });
-    const tools = await runBrainTools(out.tools, hands, { runOpen });
+    const tools = await runBrainTools(out.tools, hands, toolState);
     const notes = withNotes("", tools).trim();
     if (notes) await deps.appendReply(notes, { tok: 0, by: "code" });
     return { via: "brain", reply: out.reply, tools, vars, gave, failed: false };
   }
-  const tools = await runBrainTools(out.tools, hands, { runOpen });
+  const tools = await runBrainTools(out.tools, hands, toolState);
   const reply = withNotes(out.reply, tools);
   const buttons = tools.flatMap((t) => t.buttons ?? []).slice(0, 3);
   await deps.appendReply(reply, { tok, by: "ai", ...(buttons.length ? { buttons } : {}) });

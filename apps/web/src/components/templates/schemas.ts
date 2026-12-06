@@ -397,8 +397,22 @@ const textBase = withFacts(
  * (T6: a button never runs AI text; runAction checks it again). Code only: in `data`, not in the `ai` schema, so the
  * show_card tool never offers it and an AI card with it fails its check.
  */
-export const textButtons = z.array(z.strictObject({ label: z.string().min(1).max(40), action: zTemplateAction })).min(1).max(3);
+// M12 J8: max 4 (ask_choice gives 2-4 options, each a `say` button).
+export const textButtons = z.array(z.strictObject({ label: z.string().min(1).max(40), action: zTemplateAction })).min(1).max(4);
 export const text = { ...textBase, data: textBase.data.extend({ buttons: textButtons.optional() }) };
+
+// ---- M12 J2 plan ----
+/**
+ * The live plan of a run (like Claude Code's todo list): 2-8 short items from the brain's `plan` tool (value-blind,
+ * checked by code), ticked by code from run events. One card per run, updated in place. Code only.
+ */
+export const plan = withFacts(
+  z.strictObject({
+    runId: Id,
+    items: z.array(z.strictObject({ text: z.string().min(1).max(80), done: z.boolean() })).min(2).max(8),
+  }),
+  z.strictObject({}),
+);
 
 export type AgentSuggestData = z.infer<typeof agentSuggest.data>;
 export type AgentCreateData = z.infer<typeof agentCreate.data>;
@@ -417,3 +431,4 @@ export type ChartData = z.infer<typeof chart.data>;
 export type CompareData = z.infer<typeof compare.data>;
 export type FileCardData = z.infer<typeof fileCard.data>;
 export type TextData = z.infer<typeof text.data>;
+export type PlanData = z.infer<typeof plan.data>;

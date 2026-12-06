@@ -137,3 +137,19 @@ test("I4: a missing_data card goes quiet when its run went on, posted a later ca
   assert.equal(quietLine(md("m", "r1"), "closed"), "not needed any more");
   assert.deepEqual(cardRunIds([md("m", "r1")]), ["r1"]);
 });
+
+import { quietCards as quietM12, quietLine as quietLineM12 } from "./groups";
+
+test("M12 J8: an ask_choice card goes quiet (the question only, no options) once the user answered", () => {
+  const choice = {
+    id: "c", role: "assistant" as const,
+    card: { t: "text", data: { markdown: "Two chats match chinnu. Which one?\n\nOr type your answer.", buttons: [{ label: "A", action: { type: "say", text: "A" } }, { label: "B", action: { type: "say", text: "B" } }] } },
+  };
+  const said = { id: "u", role: "user" as const, card: { t: "text", data: { markdown: "A" } } };
+  assert.equal(quietM12([choice], {}).has("c"), false, "still open: the options stay");
+  const q = quietM12([choice, said], {});
+  assert.equal(q.get("c"), "answered");
+  assert.equal(quietLineM12(choice, "answered"), "Two chats match chinnu. Which one?");
+  const stop = { ...choice, card: { t: "text", data: { markdown: "Paused.", buttons: [{ label: "stop", action: { type: "run_stop", runId: "r" } }] } } };
+  assert.equal(quietM12([stop, said], {}).has("c"), false, "a brain [stop] button is not a choice");
+});

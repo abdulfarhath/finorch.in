@@ -46,9 +46,11 @@ test("the AI card schema rejects `chart` and every removed kind in both contexts
     assert.equal(s.safeParse(chart).success, false, `${ctx} accepts chart`);
     for (const t of REMOVED_CARDS) assert.ok(!AI_CONTEXT[ctx].includes(t), `${ctx} allows ${t}`);
   }
+  // M12 J2: + `plan` (the live plan list); code only, so no AI context offers it.
   assert.deepEqual([...KEPT_CARDS].sort(), [
-    "error", "field_review", "missing_data", "result", "rule_confirm", "run_progress", "text", "your_turn",
+    "error", "field_review", "missing_data", "plan", "result", "rule_confirm", "run_progress", "text", "your_turn",
   ]);
+  for (const ctx of ["orchestrator", "run"] as const) assert.ok(!AI_CONTEXT[ctx].includes("plan"));
 });
 
 test("the result card of a learning run has the name field and [Save]", () => {

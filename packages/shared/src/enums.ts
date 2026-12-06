@@ -17,11 +17,11 @@ export const ENUMS = {
   /** Resolver ops (replay/repair). */
   actOp: ["CLICK", "TYPE", "SELECT", "UPLOAD", "SCROLL", "WAIT", "DONE", "BLOCKED"] as const,
   fieldState: ["filled", "empty", "error", "disabled"] as const,
-  /** The 17 answer templates (plan/TEMPLATES.md). */
+  /** The 17 answer templates (plan/TEMPLATES.md) + M12 J2 `plan` (the live plan list, code only). */
   template: [
     "agent_suggest", "agent_create", "subagent_pick", "teach", "run_progress", "your_turn",
     "field_review", "rule_confirm", "save_subagent", "result", "error", "missing_data",
-    "table", "chart", "compare", "file_card", "text",
+    "table", "chart", "compare", "file_card", "text", "plan",
   ] as const,
   sessionValueSource: ["upload", "you", "ai_ask"] as const,
   evidenceKind: ["screenshot", "receipt", "download"] as const,

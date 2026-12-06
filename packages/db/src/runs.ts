@@ -8,7 +8,7 @@ import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-
 import { zRunStatus, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import { audit } from "./audit.ts";
 import type { Tx } from "./client.ts";
-import { gateEvents, runSteps, runs, skills, subagents, workSessions, type RunLoopState, type TrainingLoopState } from "./schema.ts";
+import { chatTaskState, gateEvents, runSteps, runs, skills, subagents, workSessions, type RunLoopState, type TrainingLoopState } from "./schema.ts";
 
 const S = zRunStatus.enum;
 
@@ -74,8 +74,12 @@ export async function createRun(
   // Lock the session row, so two starts cannot both pass the check below.
   const [s] = await tx.select({ id: workSessions.id }).from(workSessions).where(eq(workSessions.id, r.sessionId)).for("update");
   if (!s) throw new RunError("not_found", "Session not found.");
+  // M12 J7: a run parked for a side task (chat_task_state.parked_run_id, paused) does not block the side task's run.
   const [active] = await tx.select({ id: runs.id, status: runs.status, startedAt: runs.startedAt }).from(runs)
-    .where(and(eq(runs.sessionId, r.sessionId), notInArray(runs.status, [...TERMINAL_RUN_STATUSES]))).limit(1);
+    .where(and(
+      eq(runs.sessionId, r.sessionId), notInArray(runs.status, [...TERMINAL_RUN_STATUSES]),
+      sql`not (${runs.status} = 'paused' and exists (select 1 from ${chatTaskState} where ${chatTaskState.parkedRunId} = ${runs.id}))`,
+    )).limit(1);
   if (active && await neverStarted(tx, active)) {
     // loop 4.1: the extension never picked this run up (no tab, closed panel, page left), so it can never connect.
     await transition(tx, active.id, S.failed);

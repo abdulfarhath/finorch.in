@@ -228,6 +228,7 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
     await tx.update(aiUsage).set({ runId: null }).where(inArray(aiUsage.runId, runIds));
     // The chat's task keeps its goal and site; its run link goes (0013 sets it to null too, this is belt and braces).
     await tx.update(chatTaskState).set({ runId: null }).where(inArray(chatTaskState.runId, runIds));
+    await tx.update(chatTaskState).set({ parkedRunId: null }).where(inArray(chatTaskState.parkedRunId, runIds)); // M12 J7
   }
   await tx.update(aiUsage).set({ sessionId: null }).where(eq(aiUsage.sessionId, sessionId));
   if (runIds.length) await tx.delete(runs).where(inArray(runs.id, runIds));

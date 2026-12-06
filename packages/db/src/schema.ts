@@ -408,8 +408,9 @@ export const runs = pgTable("runs", {
   /** M5 D5: one line of what the run did, from step intents (never a value), <= 200 chars; written at its end. */
   outcome: text("outcome"),
 }, (t) => [
-  // One active run per work session.
-  uniqueIndex("runs_one_active_per_session").on(t.sessionId).where(sql`${t.status} not in ('done', 'failed', 'stopped')`),
+  // One active run per work session that is not paused (M12 J7, 0014: a parked run is paused while its side task runs;
+  // createRun refuses a new run next to a paused run that is not parked).
+  uniqueIndex("runs_one_active_per_session").on(t.sessionId).where(sql`${t.status} not in ('done', 'failed', 'stopped', 'paused')`),
 ]);
 
 export const runSteps = pgTable("run_steps", {
@@ -503,6 +504,11 @@ export const chatTaskState = pgTable("chat_task_state", {
   tabId: integer("tab_id"),
   summary: text("summary"),
   status: taskStateStatusEnum("status").notNull().default("open"),
+  /** M12 J7 (0014): the run parked for a side task in this chat (paused), or null. One per chat. */
+  parkedRunId: uuid("parked_run_id").references(() => runs.id, { onDelete: "set null" }),
+  /** M12 J9 (0014): the brain's rolling summary of the older turns (value-blind, scrubbed) and how many it covers. */
+  brainSummary: text("brain_summary"),
+  brainSummaryTurns: integer("brain_summary_turns").notNull().default(0),
 }, (t) => [index("chat_task_state_run_id_idx").on(t.runId)]);
 
 /**

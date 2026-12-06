@@ -65,6 +65,7 @@ import { sessionValueCheck } from "../session-value-check";
 import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { brainEventLater } from "../brain/events";
+import { tickRunPlan } from "../brain/plan-store";
 import { ruleAskWords, siteKey } from "../memory/memory";
 
 const S = zRunStatus.enum;
@@ -807,6 +808,7 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
     pageSig: step.page, method: by === "ai" ? "ai" : "human", ok: true, failureClass: null, ms: 0, aiTurns: 0,
     position: tr.steps.length - 1, savedStepId: step.id,
   });
+  await tickRunPlan(t, l.runId, { kind: "step", intent: step.intent }); // M12 J2: tick the plan (savepoint, never throws)
 }
 
 // ── ASK (missing_data) ─────────────────────────────────────────────────────

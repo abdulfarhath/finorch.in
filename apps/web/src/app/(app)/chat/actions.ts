@@ -15,7 +15,7 @@ import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
   and, approveMemory, chatHead, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, gateEvents, inArray, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
-  saveRunFeedback, subagents, transition, workSessions, type Tx,
+  saveRunFeedback, setParkedRun, subagents, transition, workSessions, chatTaskState, type Tx,
 } from "@orchesh/db";
 import {
   DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RunStatus,
@@ -42,9 +42,12 @@ import { answerWaiting, looksLikeOrder, waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
 import { otherChatCard, replyOtherChat, type OtherRun, type WriteCard } from "@/lib/other-chat";
 import { brainChat, brainOn, modelThink, type ChatDeps } from "@/lib/brain/brain";
+import { parkedRunOf, parkRun } from "@/lib/brain/park";
+import { attachHeldPlan, holdPlan, putPlan } from "@/lib/brain/plan-store";
+import { brainSummaryLater } from "@/lib/brain/summary-later";
 import { runIsOpen } from "@/lib/brain/context";
 import { loadBrainFacts, type LoadedFacts } from "@/lib/brain/load";
-import type { BrainHands } from "@/lib/brain/tools";
+import { choiceCard, type BrainHands } from "@/lib/brain/tools";
 import { loadReview, ReviewError } from "@/lib/review";
 import { confirmRule, RuleError } from "@/lib/rules";
 import { controlRun, runStatusChanged } from "@/lib/runs";
@@ -221,6 +224,9 @@ type OrderOut = {
 const STEER_NOT_TAKEN = "(The run could not take that right now.)";
 const CONTROL_FAILED = "(The run could not do that now.)";
 const RULE_REFUSED = "(I did not keep that rule: it looked like personal data or a secret.)";
+/** M12 notes. */
+const SIDE_PARKED = "(Another task is already parked for a side task. Finish or stop this one first.)";
+const NO_PLAN_RUN = "(There is no task to show a plan for yet.)";
 
 /**
  * M10 I2 + I4 (D-brain1): the chat's message through the brain (lib/brain/brain.ts brainChat). Code first, exact:
@@ -242,11 +248,24 @@ async function brainOrder(
   const sessionOf = async () => (await facts()).sessionId ?? (await userSession(tx, user.id)).id;
 
   const hands: BrainHands = {
-    start: async (goal) => {
+    start: async (goal, o) => {
       const task = await chatTaskStateOf(tx, chatId);
       const chatRun = task?.runId ? await runOfChat(tx, user, task.runId, ended) : null;
       const turn = chatTurn({ text: goal, hosts: extractHosts(goal), task, chatRun });
-      if (turn.kind === "turn") return { ok: false, note: "(A task is already open in this chat.)" };
+      if (turn.kind === "turn") {
+        if (!o?.side) return { ok: false, note: "(A task is already open in this chat.)" };
+        // M12 J7 (D-cc4): a side task. One parked run per chat; E4 (another chat's open run) is checked BEFORE the park.
+        if (await parkedRunOf(tx, chatId)) return { ok: false, note: SIDE_PARKED };
+        const other = await otherOpenRun(tx, user, turn.runId, ended);
+        if (other) {
+          await appendCard(tx, user.id, "assistant", otherChatCard(other, goal), { chatId });
+          return { ok: false };
+        }
+        ended.push(await parkRun(tx, who(user), chatId, turn.runId));
+        // The side task is a new task (routing, its own site), in this chat and work session.
+        started = await firstOrder(tx, user, chatId, { text: goal, agentId, sessionId: where.sessionId, echo: false });
+        return { ok: true };
+      }
       // E4: one open run per user: the other chat's card ([go to it] / [stop it] then this order).
       const other = await otherOpenRun(tx, user, chatRun?.id ?? null, ended);
       if (other) {
@@ -274,6 +293,18 @@ async function brainOrder(
       return { ok: true };
     },
     control: async (action) => {
+      // M12 J7: resume with the chat's parked run and no other open run = back to the parked task.
+      const parked = action === "resume" ? await parkedRunOf(tx, chatId) : null;
+      if (parked && (!openRun() || openRun() === parked.id)) {
+        try {
+          const start = await tx.transaction((sp) => unparkRun(sp, user, chatId, parked.id));
+          started = { chatId, checking: [], start };
+          return { ok: true };
+        } catch (e) {
+          if (e instanceof RunError) return { ok: false, note: CONTROL_FAILED };
+          throw e;
+        }
+      }
       const runId = openRun();
       if (!runId) return { ok: false, note: CONTROL_FAILED };
       try {
@@ -290,6 +321,27 @@ async function brainOrder(
       const kept = await keepRule(tx, user, { text: rule, scope: site ? "site" : "me", scopeKey: site, status: "proposed", source: "correction" }, rule);
       if (!("id" in kept)) return { ok: false, note: RULE_REFUSED };
       await appendCard(tx, user.id, "assistant", { t: "text", v: 1, data: { markdown: `Keep this as a rule for next time? ${rule}`.slice(0, 1200), memory: { memoryId: kept.id, ask: "keep" } } }, { chatId });
+      return { ok: true };
+    },
+    // M12 J2 (D-cc3): the plan card of the chat's open run (one per run, replaced in place). A start that waits (a new
+    // site's rule card, a "run it" card) keeps the plan until its run starts (rememberTask attaches it).
+    plan: async (items) => {
+      const task = await chatTaskStateOf(tx, chatId);
+      const runId = task?.runId && task.runId !== task.parkedRunId ? task.runId : null;
+      const [r] = runId ? await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1) : [];
+      if (runId && r && isActive(r.status)) {
+        await putPlan(tx, user.id, chatId, runId, items);
+        return { ok: true };
+      }
+      if (started) {
+        holdPlan(chatId, items);
+        return { ok: true };
+      }
+      return { ok: false, note: NO_PLAN_RUN };
+    },
+    // M12 J8 (D-cc5): the question with one `say` button per checked option (built by code: choiceCard).
+    askChoice: async (c) => {
+      await appendCard(tx, user.id, "assistant", choiceCard(c.question, c.options), { chatId, by: "code" });
       return { ok: true };
     },
   };
@@ -332,6 +384,7 @@ async function brainOrder(
     hands,
   };
   const r = await brainChat(raw, deps);
+  brainSummaryLater(user.id, chatId); // M12 J9: after commit (a short delay); one small call only when 8 more turns are old
   if (r.via === "code") return r.result;
   const out: OrderOut = started ?? { chatId, checking: [] };
   return answer ? { ...out, answer: { ...answer, status: r.reply.slice(0, 200) } } : out;
@@ -413,6 +466,9 @@ async function otherOpenRun(tx: Tx, user: { id: string }, ownRunId: string | nul
     .where(inArray(runs.status, [...ACTIVE_STATUSES])).orderBy(desc(runs.updatedAt)).limit(3);
   for (const r of rows) {
     if (r.id === ownRunId || (await failIfUnstarted(tx, user, r, ended))) continue;
+    // M12 J7: a run parked for a side task waits for its chat's [resume]; it is not "busy" in another chat.
+    const [parked] = r.status === zRunStatus.enum.paused ? await tx.select({ id: chatTaskState.id }).from(chatTaskState).where(eq(chatTaskState.parkedRunId, r.id)).limit(1) : [];
+    if (parked) continue;
     return { runId: r.id, chatId: await chatOfRun(tx, r.id), name: runName({ goal: r.goal }) };
   }
   return null;
@@ -605,6 +661,33 @@ async function sessionHere(tx: Tx, user: { id: string }, chatId: string) {
 async function rememberTask(tx: Tx, user: { id: string }, chatId: string, runId: string, goal: string, site: string | null) {
   const risky = scanPii([goal]).length > 0 || hintHasSecret(goal);
   await putTaskState(tx, { userId: user.id, chatId, runId, goal: keptGoal(goal, risky), site, status: "open" });
+  await attachHeldPlan(tx, user.id, chatId, runId); // M12 J2: a plan made while this start waited
+}
+
+/**
+ * M12 J7 (D-cc4): back to the chat's parked run: [resume] on "Back to …?" (run_retry) or the brain's resume. Refused
+ * while the side run is still open (one active run per chat and session). Unparks, makes it the chat's task again,
+ * resumes it (retryRun: paused -> running / waiting_human, the loop looks again after commit) and returns the
+ * extension's start (same run id: the extension reconnects it, no second tab).
+ */
+async function unparkRun(tx: Tx, user: { id: string }, chatId: string, runId: string): Promise<ExtStart> {
+  const task = await chatTaskStateOf(tx, chatId);
+  if (task?.parkedRunId !== runId) throw new RunError("not_found", "That task is not waiting here any more.");
+  const [p] = await tx.select({ status: runs.status, goal: runs.goal, mode: runs.mode, ls: runs.loopState, subagentId: skills.subagentId }).from(runs)
+    .leftJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, runId)).limit(1);
+  if (!p || isTerminal(p.status)) {
+    await setParkedRun(tx, chatId, null);
+    throw new RunError("conflict", "That task has ended. Give the order again to start it new.");
+  }
+  if (task.runId && task.runId !== runId) {
+    const [side] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, task.runId)).limit(1);
+    if (side && !isTerminal(side.status)) throw new RunError("conflict", "Finish or stop the side task first, then resume.");
+  }
+  await setParkedRun(tx, chatId, null);
+  await rememberTask(tx, user, chatId, runId, p.goal ?? "", p.ls.site ?? p.ls.training?.domains[0] ?? null);
+  if (p.status === zRunStatus.enum.paused) await retryRun(tx, user, { runId });
+  const url = trainingStartUrl(p.ls) ?? (p.subagentId ? await subagentStartUrl(tx, p.subagentId) : undefined);
+  return { run_id: runId, mode: p.mode, ...(url ? { start_url: url } : {}) };
 }
 
 /**
@@ -1114,7 +1197,17 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "focus_tab":
         await inChat((tx, user) => focusRunTab(tx, user, a.runId));
         return {};
+      case "say": {
+        // M12 J8 (D-cc5): an ask_choice option = the user's own message, through the normal order path (same checks).
+        const d = zOrder.safeParse({ text: a.text, ...(where.chatId ? { chatId: where.chatId } : {}), ...(where.sessionId ? { sessionId: where.sessionId } : {}) });
+        if (!d.success) return { error: "Invalid action." };
+        return orderFlow(d.data, false);
+      }
+
       case "run_retry": {
+        // M12 J7: [resume] on "Back to …?": the chat's parked run goes on in this chat (no run page).
+        const back = await inChat(async (tx, user, c) => ((await chatTaskStateOf(tx, c))?.parkedRunId === a.runId ? unparkRun(tx, user, c, a.runId) : null));
+        if (back) return paths({ start: back, status: "Going back to it." });
         const start = await inChat(async (tx, user, c): Promise<ExtStart> => {
           const { runId } = await retryRun(tx, user, { runId: a.runId, fromStep: a.fromStep });
           // Review fix 4: a message is a turn only of the chat task's run, so the new run of a retry becomes that run.

@@ -14,6 +14,8 @@ import type { RunStatus } from "@orchesh/shared";
 import { appDb, dbFor } from "./db";
 import { gateWords, memoryRefused, outcomeLine, rollSummary } from "./memory/memory";
 import { valueCheck } from "./memory/server";
+import { backToParked } from "./brain/park";
+import { tickRunPlan } from "./brain/plan-store";
 import { onRunStatus } from "./runs";
 
 /** Statuses that get an outcome line: the end, and a run that waits for the user. */
@@ -58,6 +60,8 @@ export async function taskEnded(runId: string, status: RunStatus = "done"): Prom
         if (t) await putTaskSummary(tx, t.chatId, rollSummary(t.summary, line));
       }
     }
+    if (status === "done") await tickRunPlan(tx, runId, { kind: "done" }); // M12 J2: a done run ticks its whole plan
+    if (ended) await backToParked(tx, r.userId, runId); // M12 J7: a side task ended: "Back to <goal>?" [resume]
     if (ended) await markTaskDone(tx, runId, r.ls.site ?? null);
   });
 }

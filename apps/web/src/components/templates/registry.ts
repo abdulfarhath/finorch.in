@@ -4,6 +4,7 @@ import { CATALOG, type CatalogEntry } from "./catalog";
 import { OldCard } from "./renderers/orchestrator";
 import { ErrorTemplate, FieldReview, MissingData, Result, RuleConfirm, RunProgress, YourTurn } from "./renderers/run";
 import { TextWithMemory } from "./renderers/memory";
+import { Plan } from "./renderers/plan";
 import type { Template } from "./shared-shim";
 import type { RendererProps } from "./ui";
 
@@ -46,4 +47,5 @@ export const REGISTRY: Record<Template, { latest: number; versions: Record<numbe
   compare: { latest: 1, versions: { 1: bind(1, C.compare.versions[1], OldCard) } },
   file_card: { latest: 1, versions: { 1: bind(1, C.file_card.versions[1], OldCard) } },
   text: { latest: 1, versions: { 1: bind(1, C.text.versions[1], TextWithMemory) } },
+  plan: { latest: 1, versions: { 1: bind(1, C.plan.versions[1], Plan) } },
 };

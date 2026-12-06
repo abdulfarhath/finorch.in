@@ -38,7 +38,7 @@ export function latestTurnsOnly<M extends { id: string; card: { t: string; data:
 }
 
 /** How a used card shows: "done" = a your_turn card the run has passed; "past" = an other-chat card that was used. */
-export type Quiet = "done" | "past" | "resumed" | "saved" | "closed";
+export type Quiet = "done" | "past" | "resumed" | "saved" | "closed" | "answered";
 
 type CardMsg = { id: string; role: "user" | "assistant"; card: { t: string; data: unknown } };
 
@@ -49,6 +49,11 @@ const ENDED = new Set(["done", "failed", "stopped"]);
 const topRunId = (m: CardMsg) => {
   const r = (m.card.data as { runId?: unknown } | null)?.runId;
   return typeof r === "string" ? r : undefined;
+};
+/** M12 J8: an ask_choice card (a text card whose buttons are all `say` options). */
+const isChoice = (m: CardMsg) => {
+  const b = m.card.t === "text" ? (m.card.data as { buttons?: { action?: { type?: unknown } }[] } | null)?.buttons : undefined;
+  return Array.isArray(b) && b.length > 0 && b.every((x) => x.action?.type === "say");
 };
 const otherRunId = (m: CardMsg) => {
   if (m.card.t !== "text") return undefined;
@@ -107,6 +112,11 @@ export function quietCards(list: readonly CardMsg[], runStatus: Readonly<Record<
       else if (st !== undefined && ENDED.has(st)) out.set(m.id, "closed");
       return;
     }
+    if (isChoice(m)) {
+      // M12 J8: once the user answered (tapped an option or typed), the options go: the question stays as one line.
+      if (list.slice(i + 1).some((n) => n.role === "user")) out.set(m.id, "answered");
+      return;
+    }
     const o = otherRunId(m);
     if (!o) return;
     const st = runStatus[o];
@@ -122,6 +132,10 @@ export function quietLine(m: CardMsg, q: Quiet): string {
   if (q === "resumed") return "Paused for a moment, then went on.";
   if (q === "saved") return "saved ✓";
   if (q === "closed") return "not needed any more";
+  if (q === "answered") {
+    const md = (m.card.data as { markdown?: unknown } | null)?.markdown;
+    return typeof md === "string" ? md.split("\n\n")[0]!.slice(0, 200) : "answered";
+  }
   const md = (m.card.data as { markdown?: unknown } | null)?.markdown;
   return typeof md === "string" && md.startsWith(OTHER_CHAT_BUSY) ? `Your other chat was busy: ${md.slice(OTHER_CHAT_BUSY.length)}` : "Your other chat was busy.";
 }

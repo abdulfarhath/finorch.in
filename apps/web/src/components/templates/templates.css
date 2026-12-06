@@ -131,3 +131,8 @@
 /* I7: words in chat buttons and asked-value labels show as written ("I pressed Send", "Message to send"); Hallmark
  * lower-cases every button and label, which turned "I" into "i" */
 .hm .tpl-btn, .hm .tpl-tiny, .hm .tpl-ask label { text-transform: none; }
+/* M12 J2: the live plan: plain checklist lines in the agent bubble, done lines grey. No box, no title. */
+.tpl-plan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); line-height: 20px; }
+.tpl-plan li { display: flex; gap: var(--space-2xs); color: var(--color-ink); }
+.tpl-plan li.is-done { color: var(--color-muted); }
+.tpl-plan__mark { flex: none; width: 1.1em; text-align: center; }

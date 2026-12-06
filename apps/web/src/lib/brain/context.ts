@@ -51,6 +51,10 @@ export type BrainFacts = {
   /** Value NAMES the user gave in this message (I4). */
   gave?: string[];
   event?: BrainEventKind;
+  /** M12 J9: the rolling summary of the chat's older turns (chat_task_state.brain_summary), scrubbed again here. */
+  summary?: string | null;
+  /** M12 J7: the goal of this chat's parked run (paused for a side task), or null. */
+  parked?: string | null;
 };
 
 /** Last chat turns the brain reads. */
@@ -203,6 +207,11 @@ export function cardLine(card: { t?: unknown; data?: unknown }, isValue?: IsValu
     case "rule_confirm": return "[site permission card]";
     case "error": return `[error card: ${blind(str("message"), isValue, 160)}]`;
     case "result": return `[result card: ${blind(str("summary"), isValue, 160)}]`;
+    case "plan": {
+      // M12 J2: the live plan, one line (items are the brain's own value-blind words; checked again).
+      const items = Array.isArray(d.items) ? (d.items as { text?: unknown; done?: unknown }[]) : [];
+      return `[plan: ${items.map((i) => `${i.done === true ? "done" : "to do"}: ${blind(String(i.text ?? ""), isValue, 80)}`).join("; ")}]`.slice(0, LINE_MAX);
+    }
     default: return `[${typeof card.t === "string" ? card.t : "a"} card]`;
   }
 }
@@ -250,6 +259,8 @@ export function stateText(f: BrainFacts, isValue?: IsValue): string {
     if (r.waitingFor) lines.push(waitLine(r.waitingFor, isValue));
     if (r.hints?.length) lines.push(`Guidance the hands keep: ${r.hints.map((h) => blind(h, isValue, 120)).join(" | ")}`);
   }
+  // M12 J7: a run paused for a side task; when the side task ends the app asks "Back to …?" with [resume].
+  if (f.parked) lines.push(`A task is parked (paused for a side task): ${blind(f.parked, isValue, 120)}. Only one task can be parked.`);
   if (f.gave?.length) lines.push(`The user just gave: ${f.gave.join(", ")} (saved; you never see the value).`);
   return lines.join("\n");
 }
@@ -300,7 +311,7 @@ const NOT_RESENT = [/^\(message not kept/i, /^\(order not kept/i, /^\(not kept\)
  * letters-and-digits token ("sunshine2", stored before this fix) is hidden; every line passes `blind` (scanPii +
  * hintHasSecret + stored values) again.
  */
-function turnLine(t: BrainTurn, isValue: IsValue | undefined): string {
+export function turnLine(t: BrainTurn, isValue: IsValue | undefined): string {
   if (t.role === "user") {
     if (NOT_RESENT.some((re) => re.test(t.text.trim()))) return "";
     const words = t.text.trim().split(/\s+/);
@@ -316,6 +327,8 @@ export function brainVars(f: BrainFacts, message: string, valueCheck?: IsValue):
   const chat = f.turns.slice(-BRAIN_TURNS).map((t) => turnLine(t, isValue)).filter(Boolean).join("\n");
   return {
     chat: chat || "(empty: this is the first message)",
+    // M12 J9: the older turns, folded by summary.ts; scrubbed like the history (each sentence passes `blind`).
+    summary: f.summary ? f.summary.split(/(?<=[.!?])\s+|\n+/).map((x) => blind(x, isValue, 600)).filter((x) => x && x !== HIDDEN_SECRET && x !== HIDDEN_VALUE).join(" ").slice(0, 700) || "(none)" : "(none)",
     state: stateText(f, isValue),
     page: pageData(f, isValue),
     rules: f.rules.map((r) => `- ${blind(r, isValue, 200)}`).join("\n") || "(none)",

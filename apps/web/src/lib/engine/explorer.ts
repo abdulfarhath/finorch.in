@@ -13,6 +13,7 @@
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
  */
 import { call } from "@orchesh/ai-proxy";
+import { sayRulesUsed } from "../brain/rule-use-post";
 import { and, eq, isNotNull, rules, rulesFor, sessionValues, users, workSessions, type MemoryRow, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import { diffSnapshots, EXPLORER_TABLE_CHARS, fnv64Hex, fnv64PrefixScan, textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
@@ -224,6 +225,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   // M5 D3: read per call, so a rule taught while the run works applies at its next step. Checked when saved (D6).
   // M10 I6: replay repair reads the site + subagent rules itself (loop.ts aiResolve, repair-notes skillContext).
   const taught = await rulesFor(tx, { site: input.site ?? null });
+  await sayRulesUsed(tx, input, taught); // M12 J9: "using your rule: …" once per rule per run (savepoint, never throws)
   const vars = explorerVars(input, { values, files, sites, rules: taught, table: table?.text });
   const out = await call(
     { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreAct },

@@ -3,7 +3,7 @@
  * `withRequestUser`), so RLS (owner_only) shows and accepts only the caller's rows. The caller PII-checks `goal`
  * (the user's own order words) before it gets here; nothing here holds a session value (R2).
  */
-import { eq, sql } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import type { TaskStateStatus } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
 import { chatTaskState } from "./schema.ts";
@@ -35,9 +35,23 @@ export async function markTaskDone(tx: Tx, runId: string, site?: string | null):
 export async function chatTaskStateOf(tx: Tx, chatId: string) {
   const [r] = await tx.select({
     runId: chatTaskState.runId, goal: chatTaskState.goal, site: chatTaskState.site, status: chatTaskState.status, updatedAt: chatTaskState.updatedAt,
-    summary: chatTaskState.summary,
+    summary: chatTaskState.summary, parkedRunId: chatTaskState.parkedRunId,
+    brainSummary: chatTaskState.brainSummary, brainSummaryTurns: chatTaskState.brainSummaryTurns,
   }).from(chatTaskState).where(eq(chatTaskState.chatId, chatId)).limit(1);
   return r ?? null;
+}
+
+/** M12 J7: the chat's parked run (paused for a side task), or null to clear it. Ids only. */
+export async function setParkedRun(tx: Tx, chatId: string, runId: string | null): Promise<void> {
+  await tx.update(chatTaskState).set({ parkedRunId: runId, updatedAt: sql`now()` }).where(eq(chatTaskState.chatId, chatId));
+}
+
+/**
+ * M12 J9: the brain's rolling summary of the chat's older turns (the caller scrubbed it: value-blind) and how many of
+ * the oldest messages it covers.
+ */
+export async function putBrainSummary(tx: Tx, chatId: string, summary: string, upto: number): Promise<void> {
+  await tx.update(chatTaskState).set({ brainSummary: summary.slice(0, 1200), brainSummaryTurns: upto }).where(eq(chatTaskState.chatId, chatId));
 }
 
 /** M5 D2: the rolling summary of the chat whose task ran `runId` (null: no row, or no summary yet). */
@@ -57,6 +71,8 @@ export async function putTaskSummary(tx: Tx, chatId: string, summary: string): P
  * outside a chat). Run cards go there, never to whichever chat is newest, so two chats never mix.
  */
 export async function chatOfRun(tx: Tx, runId: string): Promise<string | null> {
-  const [r] = await tx.select({ chatId: chatTaskState.chatId }).from(chatTaskState).where(eq(chatTaskState.runId, runId)).limit(1);
+  // M12 J7: a parked run still belongs to its chat (its task row now names the side task's run).
+  const [r] = await tx.select({ chatId: chatTaskState.chatId }).from(chatTaskState)
+    .where(or(eq(chatTaskState.runId, runId), eq(chatTaskState.parkedRunId, runId))).limit(1);
   return r?.chatId ?? null;
 }

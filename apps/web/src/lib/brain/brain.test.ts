@@ -59,6 +59,8 @@ const fakeHands = (log: Log): BrainHands => ({
   askValue: async (v) => { log.hands.push(`ask_value:${v.name}`); return { ok: true }; },
   control: async (a) => { log.hands.push(a); return { ok: true, buttons: a === "pause" ? [{ label: "stop", action: { type: "run_stop", runId: "0190a000-0000-7000-8000-000000000001" } }] : [] }; },
   remember: async (r) => { log.hands.push(`remember:${r}`); return { ok: true }; },
+  plan: async (i) => { log.hands.push(`plan:${i.join("|")}`); return { ok: true }; },
+  askChoice: async (c) => { log.hands.push(`choice:${c.question}`); return { ok: true }; },
 });
 
 function deps(run: BrainRun | null, out: BrainOut | Error, o: { first?: boolean; done?: boolean; answer?: boolean } = {}) {
@@ -222,13 +224,14 @@ test("pause: the tool runs first and its [stop] button goes on the one reply", a
   assert.deepEqual((log.replies[0]!.buttons as { label: string }[]).map((b) => b.label), ["stop"]);
 });
 
-test("code checks each tool: no steer without a run, no start while one is open, no PII, a bad value name refused", async () => {
+test("code checks each tool: no steer without a run, no second side task while one is parked, no PII, a bad value name refused", async () => {
   const log: Log = { users: [], replies: [], hands: [], saved: [], values: [], prompts: [] };
   const hands = fakeHands(log);
   const calls: BrainCall[] = [{ name: "steer", guidance: "click it" }, { name: "pause" }];
   let r = await runBrainTools(calls, hands, { runOpen: false });
   assert.deepEqual(r.map((x) => x.ok), [false, false]);
-  r = await runBrainTools([{ name: "start", goal: "do it" }], hands, { runOpen: true });
+  // M12 J7: a start while a run is open is a side task (m12.test.ts); with a run already parked it is refused.
+  r = await runBrainTools([{ name: "start", goal: "do it" }], hands, { runOpen: true, parked: true });
   assert.equal(r[0]!.ok, false);
   r = await runBrainTools([{ name: "steer", guidance: `type ${PAN}` }], hands, { runOpen: true });
   assert.equal(r[0]!.ok, false);
@@ -278,14 +281,16 @@ test("I8 event: one sentence from the brain, value-blind; an AI error gives null
   assert.equal(await brainSentence(facts(review, { event: "done" }), isValue, fakeThink(log, new AiError("api", "x"))), null);
 });
 
-test("text card `buttons`: code may store up to 3 template actions; an AI card with buttons fails its check", async () => {
+test("text card `buttons`: code may store up to 4 template actions (M12 J8); an AI card with buttons fails its check", async () => {
   const { parseTemplate } = await import("../../components/templates/parse");
   const run = "0190a000-0000-7000-8000-000000000001";
   const card = { t: "text", v: 1, data: { markdown: "Paused.", buttons: [{ label: "stop", action: { type: "run_stop", runId: run } }] } };
   assert.equal(parseTemplate(card).ok, true);
   assert.equal(parseTemplate(card, { from: "ai" }).ok, false);
   const four = { ...card, data: { ...card.data, buttons: Array.from({ length: 4 }, () => card.data.buttons[0]) } };
-  assert.equal(parseTemplate(four).ok, false);
+  assert.equal(parseTemplate(four).ok, true);
+  const five = { ...card, data: { ...card.data, buttons: Array.from({ length: 5 }, () => card.data.buttons[0]) } };
+  assert.equal(parseTemplate(five).ok, false);
   const bad = { ...card, data: { ...card.data, buttons: [{ label: "x", action: { type: "rm_rf" } }] } };
   assert.equal(parseTemplate(bad).ok, false);
 });

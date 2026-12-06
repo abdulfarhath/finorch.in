@@ -46,6 +46,7 @@ export const CATALOG = {
   compare: { latest: 1, versions: { 1: e(S.compare, BOTH) } },
   file_card: { latest: 1, versions: { 1: e(S.fileCard, BOTH) } },
   text: { latest: 1, versions: { 1: e(S.text, BOTH) } },
+  plan: { latest: 1, versions: { 1: e(S.plan, CODE) } },
 } as const satisfies Record<Template, { latest: number; versions: Record<number, CatalogEntry> }>;
 
 /** Look up one version as a plain entry (undefined if unknown). */
@@ -55,11 +56,11 @@ export function catalogEntry(t: Template, v: number): CatalogEntry | undefined {
 }
 
 /**
- * loop 9.6 (brief 2.5): the 8 cards the chat shows. Every other kind stays in the catalog only so old stored
+ * loop 9.6 (brief 2.5): the 8 cards the chat shows (+ M12 J2 `plan`). Every other kind stays in the catalog only so old stored
  * messages still parse; the registry renders them as plain text.
  */
 export const KEPT_CARDS = [
-  "text", "run_progress", "your_turn", "field_review", "rule_confirm", "missing_data", "error", "result",
+  "text", "run_progress", "your_turn", "field_review", "rule_confirm", "missing_data", "error", "result", "plan",
 ] as const satisfies readonly Template[];
 
 /** Kinds no producer sends any more (old rows render as text). */

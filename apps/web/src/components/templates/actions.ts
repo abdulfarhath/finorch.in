@@ -105,6 +105,9 @@ export const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("file_download"), fileId: Id }),
   // client only: hide the card (agent_create "cancel")
   z.strictObject({ type: z.literal("dismiss") }),
+  // M12 J8: an ask_choice option: its text goes as the user's message through the normal order path (same checks
+  // as a typed message: 1-400 chars, PII scan, the brain). Code builds it from the checked options.
+  z.strictObject({ type: z.literal("say"), text: z.string().trim().min(1).max(400) }),
 ] as const;
 
 export const zTemplateAction = z.discriminatedUnion("type", [...zChatAction.options, ...zTemplateOwnAction]);

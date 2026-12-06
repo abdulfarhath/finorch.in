@@ -9,6 +9,7 @@ import { NOT_KEPT } from "../chat-turn";
 import { pageHasSecret } from "../engine/hints";
 import { siteKey } from "../memory/memory";
 import { valueCheck } from "../memory/server";
+import { parkedRunOf } from "./park";
 import { BRAIN_TURNS, cardLine, type BrainFacts, type BrainRun, type BrainTurn, type IsValue } from "./context";
 
 export type LoadedFacts = {
@@ -73,7 +74,12 @@ export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFact
   const site = siteKey(task?.site);
   const rules = (await rulesFor(tx, { site })).map((m) => m.text).slice(0, 12);
   const goal = task?.goal && task.goal !== NOT_KEPT ? task.goal : null;
-  const facts: BrainFacts = { turns, goal, site: task?.site ?? null, run: run ? stripSession(run) : null, rules };
+  // M12 J7: the parked run's goal (paused for a side task); J9: the rolling summary of the older turns.
+  const parked = await parkedRunOf(tx, chatId);
+  const facts: BrainFacts = {
+    turns, goal, site: task?.site ?? null, run: run ? stripSession(run) : null, rules,
+    summary: task?.brainSummary ?? null, parked: parked ? parked.goal ?? "an earlier task" : null,
+  };
   return { facts, isValue, first: !task, runId: task?.runId ?? null, sessionId: run?.sessionId ?? null };
 }
 
