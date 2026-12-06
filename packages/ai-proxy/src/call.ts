@@ -125,6 +125,22 @@ const userClient = async (ctx: CallCtx) => {
   return client;
 };
 
+/**
+ * S1 (SPEC-5 §7, CORE2-0 bench): a model transport in place of the Anthropic client. Set only by the scenario bench
+ * (apps/web/src/bench); unset (null) in the app, so production calls go to the API exactly as before. With a transport
+ * the caps, the PII scan, the ai_usage row per request (R11) and the schema check with one retry stay real: only the
+ * HTTP request is replaced. The transport gets the purpose and the exact request params `call()` built.
+ */
+export type ModelTransport = (req: { purpose: AiPurpose; params: MessageCreateParamsNonStreaming }) => Promise<Message>;
+const tg = globalThis as unknown as { orcheshModelTransport?: ModelTransport | null };
+/** S1: set (bench) or clear (null) the model transport. */
+export function setModelTransport(fn: ModelTransport | null): void {
+  tg.orcheshModelTransport = fn;
+}
+const transport = () => tg.orcheshModelTransport ?? null;
+/** Stands in for the client while a transport is set (send() never calls it). */
+const TRANSPORT_CLIENT = {} as Anthropic;
+
 /** HTTP 400 that names the effort option (a model without it). */
 const rejectsEffort = (e: unknown) => {
   const c = e instanceof AiError && e.code === "api_rejected" ? e.cause : undefined;
@@ -177,7 +193,8 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
     const t0 = Date.now();
     let res: Message;
     try {
-      res = await client.messages.create(params);
+      const t = transport();
+      res = t ? await t({ purpose, params }) : await client.messages.create(params);
     } catch (e) {
       await logUsage(ctx, purpose, params.model, Date.now() - t0, null);
       const retry = e instanceof APIError && (e.status === 429 || (e.status ?? 0) >= 500);
@@ -232,7 +249,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     const hits = scanPii(strings(params));
     if (hits.length) throw new AiError("pii_blocked", `AI request blocked: looks like ${hits.join(", ")}`);
 
-    client ??= await userClient(ctx);
+    client ??= transport() ? TRANSPORT_CLIENT : await userClient(ctx);
     let res: Message;
     try {
       res = await send(client, params, ctx, req.purpose);

@@ -156,11 +156,24 @@ export function closeRun(runId: string, code: number): void {
   state.conns.get(runId)?.ws.close(code);
 }
 
+/** Handler calls still running (S4 `gatewayIdle`). */
+const pending = new Set<Promise<void>>();
+
 /** Runs a handler call without letting a throw or rejection reach the socket. Logs the run id only. */
 function call(runId: string, fn: () => void | Promise<void>): void {
-  Promise.resolve()
+  const p: Promise<void> = Promise.resolve()
     .then(fn)
-    .catch((e: unknown) => console.error(`ws: run handler failed for run ${runId}:`, e instanceof Error ? e.name : "error"));
+    .catch((e: unknown) => console.error(`ws: run handler failed for run ${runId}:`, e instanceof Error ? e.name : "error"))
+    .finally(() => pending.delete(p));
+  pending.add(p);
+}
+
+/**
+ * S4 (SPEC-5 §7, CORE2-0 bench): resolves when no handler call of this gateway is running (new calls that start
+ * meanwhile are waited for too). The bench uses it to know the server side is idle; the app does not call it.
+ */
+export async function gatewayIdle(): Promise<void> {
+  while (pending.size) await Promise.allSettled([...pending]);
 }
 
 /** A control the run's handler does not take: applied as a run status move (idempotent: same status = no-op). */
@@ -269,7 +282,13 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
   }).catch((): OutFrame => ({ t: "start", mode }));
 }
 
-function attach(ws: WebSocket, claims: RunClaims, mode: RunMode): void {
+/**
+ * S4 (SPEC-5 §7, CORE2-0 bench): attaches an already admitted socket. The upgrade path below calls it after the
+ * Origin, JWT, device and advisory-lock checks; the bench calls it with a fake socket (`ws`-like: on, send, close,
+ * readyState, OPEN, terminate) and the run's claims, so every frame still goes through `receive` (zod + seq) and
+ * `startFrame`.
+ */
+export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): void {
   const c: Conn = {
     ws, runId: claims.run_id, userId: claims.user_id, deviceId: claims.ext_session_id, training: mode === "training", inSeq: 0, outSeq: 0,
     queue: frameQueue((e: unknown) => console.error(`ws: frame failed for run ${claims.run_id}:`, e instanceof Error ? e.name : "error")),
@@ -322,7 +341,7 @@ async function upgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duple
   const result = await admit(token);
   wss.handleUpgrade(req, socket, head, (ws) => {
     if (typeof result === "number") ws.close(result);
-    else attach(ws, result.claims, result.mode);
+    else attachSocket(ws, result.claims, result.mode);
   });
 }
 
