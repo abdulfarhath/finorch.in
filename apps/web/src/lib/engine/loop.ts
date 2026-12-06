@@ -1052,6 +1052,8 @@ async function onContinue(st: RunState, auto?: boolean) {
   });
   if (!got) return;
   st.extGate = undefined;
+  // D-rev11: the ack of an auto continue (the extension keeps its gate until it), before the `do` that poll sends.
+  if (auto) sendToRun(st.runId, { t: "gate_closed" });
   const { run, stepId } = got;
   notify(st.runId, run.status);
   // The human may be on the next page already (the ARN page after the submit gate): ask with that page's set.

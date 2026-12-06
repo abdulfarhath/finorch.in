@@ -112,7 +112,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `do` | `act` (object, §5), `value_ttl_ms?` (≤ 30000), extras: `epoch?`, `value?`, `wait_ms?`, `static_set?`, `page_sig?`, `step_id?` | One act. Wait for its `result` (+ `snapshot`) before the next |
 | `gate` | `gate` (12 kinds), **EXT** `step_id?` | The server (explorer `GATE` op, or a recipe gate step) hands a gate to the user (§6) |
 | `focus_tab` | — | Bring the run tab to the front (e.g. with a `gate`) |
-| `gate_closed` | — | The gate was closed in the app (chat or run page "continue"): the panel drops its gate; the run goes on |
+| `gate_closed` | — | The gate was closed in the app (chat or run page "continue"): the panel drops its gate; the run goes on. **D-rev11**: also the ack of an `auto` continue (the extension then drops its gate and sends a fresh snapshot) |
 | **EXT** `stuck` | `intent` (1–120 chars, plain words), `step_id?`, `tries?` | 3 failed tries or explorer `STUCK`: the user does one step (§7) |
 | **EXT** `progress` | `saved` (int), `total?`, `tokens?`, `steps: [{ intent, state, method?, turns? }]` (≤ 12, newest last) | After every saved / done step and after each reconnect. `state`: `working` \| `saved` \| `done` \| `failed` \| `next_gate` \| `you`; `method`: `replay` \| `cache` \| `rule` \| `ai` \| `repair` \| `human`. Shown in the side panel only; intents must not hold values |
 
@@ -227,9 +227,19 @@ If that page still shows a gate (or a new one: OTP after login), it sends `gate`
 **Auto-continue (M10 I5, D-hands2).** While a LOGIN, OTP or CAPTCHA gate is open and not paused, the extension looks
 at the run tab every 0.75 s with a **local** snapshot (never sent). When the gate's field was seen, is gone now, the
 URL path or `page_sig` differs from the gate's page, the page has 2+ controls, and that page stays the same for 1.5 s,
-it does exactly what the button does and sends `continue` with `auto: true`. The server closes the gate, says
-"I see you're signed in. Going on." in the chat, and checks the next snapshot as above. SUBMIT, PAYMENT, DSC, EVC,
-AADHAAR and GSK are never ended by code (D-108): the user's own press is the signal. The button stays as a fallback.
+it sends `continue` with `auto: true`. The server closes the gate, says "I see you're signed in. Going on." in the
+chat and sends `gate_closed` (the ack); only then does the extension drop its gate and send the fresh snapshot,
+checked as above. An `auto` continue the server ignores gets no ack: both sides keep the gate and the button.
+SUBMIT, PAYMENT, DSC, EVC, AADHAAR and GSK are never ended by code (D-108): the user's own press is the signal. The
+button stays as a fallback.
+
+D-rev11 (R4): the page alone never ends a gate. The watch fires only after the user's own input in the run tab since
+the gate opened, reported by the content script as `user_input {what: press | secret | submit}` (isTrusted events
+only: a key or pointer press, typing into a password / OTP / captcha input that then holds text, a form submit; the
+kind only, no key, target or value), AND a `secret` or `submit` that came while the gate's field was still on the
+page (a failed try that re-renders the form drops it). A click on a "Login with OTP" tab or an SPA re-render does not
+fire. It fires once per watch. After continue, the gate's own page again (also as a fill-first login page after a
+failed sign-in) keeps the gate open and saves no step.
 
 ## 7. Human step (FX5.5, TRAINING_LOOP §5)
 
