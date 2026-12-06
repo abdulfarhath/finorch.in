@@ -524,7 +524,7 @@
       "items": [
         {
           "id": "I1",
-          "item": "The brain: lib/brain (brain.ts, tools.ts, context.ts) + fix-kit/prompts/system/brain.md, purpose chat, MODEL_SMALL; reply text + 0..2 tool calls; honest line on AI error",
+          "item": "The brain: lib/brain (brain.ts, tools.ts, context.ts) + prompts/system/brain.md, purpose chat, MODEL_SMALL; reply text + 0..2 tool calls; honest line on AI error",
           "passes": true
         },
         {

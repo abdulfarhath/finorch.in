@@ -1,22 +1,24 @@
-# FINORCH (was Orchesh) — v3 run guide
+# FINORCH
 
-FINORCH helps CA firm staff fill forms on portals, in their own browser. You give an order in plain words. The AI works in your browser tab. Code types the real values. You do every gate (login, captcha, OTP, Aadhaar, DSC, EVC, payment, final submit).
+FINORCH (old name: Orchesh) is AI agents that do tasks on websites for you, finance first (CA firm work on
+portals). You give an order in plain words. The AI works in your own browser tab through the FINORCH extension.
+Code types the real values; the AI only names them (`session.pan`). You do every gate: captcha, OTP, Aadhaar,
+DSC/EVC signing, payment. The first time, the AI learns the task and saves each working step. Next time, the saved
+subagent replays it with few or no AI tokens.
 
-**Honest status:** the v3 fix was built with `pnpm typecheck` and `pnpm build` only. No tests, no evals, no app run. Treat the first run on your laptop as the first real test (checklist below).
+New Claude session or new developer: read `CLAUDE.md` first. Today's state: `docs/STATUS.md`.
 
-## What it is
+## Words
 
 | Word | Meaning |
 |---|---|
-| Commander | The chat. You give an order ("order on myntra a pant"). It finds the right officer and soldier, or offers training. |
-| Officer | A group of soldiers for one area (for example one site or one kind of work). |
-| Soldier | One saved task: a list of checked steps for a site. A saved soldier replays at once (no autonomy levels). |
-| Session | One piece of work: its values (encrypted), files and runs. Deleted after `session_retention_days` (default 90). |
-| Training | The first time you give a task nobody knows. The AI does the steps in your tab and each working step is saved at once. |
-| Replay | The same order again. The saved steps run with no AI calls while the pages are unchanged. |
-| Gate | A step only you may do. The AI stops and shows "your turn". |
-
-The AI never sees a real value. It names `session.pan`; code types it.
+| FINORCH | The main agent. You chat with it and give orders. |
+| Agent | A group of subagents for one area (one site or one kind of work). |
+| Subagent | One saved task: checked steps for a site. It replays with few tokens. |
+| Helper | An internal AI role (explorer, resolver, router, recipe tidy). |
+| Learning run | The first time a task is done. The AI does the steps in your tab; each working step is saved. |
+| Run | A replay of a saved subagent. |
+| Your turn | A step only you may do (captcha, OTP, payment, signing). |
 
 ## Requirements
 
@@ -84,19 +86,20 @@ Use your own `APP_URL` (same as `.env`). The output is `apps/extension/dist`.
 | 4 | Open the app (signed in, or with the dev login bypass) in the same browser and reload the tab. The app pairs the extension by itself (a quiet line at the bottom of the page says "Extension connected"). Fallback: in the side panel choose Open pairing page and type the code. |
 | 5 | Nothing to allow per site in a developer build: a localhost `APP_URL` builds with site access `all` (D-96), so the browser grants https sites at install and the side panel only lists the sites from your site rules. A non-localhost build defaults to `ask` (click Allow per site in the side panel); set `ORCHESH_EXT_SITE_ACCESS=all` or `ask` to choose. |
 
-After every rebuild, reload the extension on its card, then reload the app tab: it pairs again by itself (also after a browser restart or the 30-minute idle logout). Orchesh still acts only on sites with a confirmed site rule, in the run's own tab. More (permissions, many PCs, revoke): `apps/extension/INSTALL.md`.
+After every rebuild, reload the extension on its card, then reload the app tab: it pairs again by itself (also after a browser restart or the 30-minute idle logout). FINORCH still acts only on sites with a confirmed site rule, in the run's own tab. More (permissions, many PCs, revoke): `apps/extension/INSTALL.md`.
 
-## First training test (normal site)
+## First test (simulator, no real site)
 
-1. In the command deck (chat) type an order for a site you allowed, for example `order on myntra a pant`.
-2. No soldier exists, so a teach card appears. Click **start training**. The start page comes from the card, from a URL in the order, or from a confirmed site the order names (`myntra` -> `https://www.myntra.com/`); the extension opens it in a new tab. (A new site first shows a rule card: confirm it once and training starts by itself, D-97.)
-3. The AI works in your tab. Each step that works shows "done, saved" on the run page (`/runs/<id>`) and in the side panel.
-4. When it needs a value it does not have (for example the search text "pant"), a card in the chat asks you; the value is saved to the session under the name the AI gave, and the run goes on by itself. The AI only ever sees the name.
-5. At a gate (login, OTP, captcha, payment, submit) the AI stops. You act, then Continue. If it is stuck 3 times, do one step yourself; it is saved and the AI goes on.
-6. At the end a save card shows the placement. Click **save and sign**. The soldier is listed under its officer.
-7. Give the same order again. It replays the saved steps.
+1. Start the simulator: `pnpm sim` (port 4000). Test values (user name, password, captcha) are `SIM` in
+   `apps/simulator/src/pages.ts`. They are synthetic.
+2. In the chat give an order with the URL, for example `open http://localhost:4000/lite/login and fill the form`.
+   A new site first shows an allowed-site card: confirm it once.
+3. FINORCH fills the user name and the saved password (or asks you once for it). You type the captcha and press Login.
+4. It fills steps 1 to 3 and asks "Click Submit?". Press Yes: it clicks Submit.
+5. At the end you see a summary and a result card with a name field. Press Save.
+6. Give the same order again. The saved subagent replays it with far fewer tokens.
 
-Other buttons on the teach card: **upload a guide** (text hints for the AI) and **i will show you** (a `demo` run: you do the task, the extension records it, the recording becomes a draft soldier with the same save card). A training run stops at 60 steps or at its token cap (`users.settings.runTokenCap`, default 120,000; no field in the app yet).
+The AI never sees a real value. Payment, OTP, captcha and signing are always yours.
 
 ## Government portals: `ORCHESH_GOV_AUTOMATION`
 
@@ -107,37 +110,30 @@ Other buttons on the teach card: **upload a guide** (text hints for the AI) and 
 
 Non-government sites work in training with either value.
 
-## Owner's test list (A1 to A8)
-
-Tick when you have seen it work.
-
-- [ ] A1. An order for an unknown task shows the teach card with **start training** first.
-- [ ] A2. After start, the AI opens the site in your tab and acts without you doing the steps.
-- [ ] A3. Each successful step shows in the run as "done, saved" at once.
-- [ ] A4. Login, OTP or submit stops the AI and shows "your turn".
-- [ ] A5. AI stuck 3 times, you do one step, it is saved, the AI goes on.
-- [ ] A6. At the end the save card shows the placement; save and sign lists the soldier under the officer.
-- [ ] A7. The same order again replays with 0 AI calls on unchanged pages.
-- [ ] A8. No real value appears in any AI request (canary check).
-
-## Where things live
+## Folders
 
 | Path | What it is |
 |---|---|
-| `apps/web` | Next.js app, API routes, WebSocket server (`server.ts`), run engine (`src/lib/engine`), jobs (`src/lib/jobs`) |
-| `apps/extension` | MV3 extension: side panel, value-blind snapshot, executor, gate detector. Guide: `INSTALL.md` |
-| `apps/simulator` | Synthetic test portal and eval runner (dev tools) |
-| `packages/shared` | Enums, zod schemas, message contracts, UI words |
-| `packages/db` | Drizzle schema, SQL migrations, RLS, sessions (`work-sessions.ts`), seed |
-| `packages/vault` | Key provider and blob store |
-| `packages/ai-proxy` | The only path to Claude: key, caps, scan, `ai_usage` rows |
-| `packages/resolver`, `packages/snapshot` | Step to element resolver; page snapshot |
-| `prompts/` | Runtime prompts and schemas |
-| `fix-kit/` | The v3 fix kit: decisions, plan, training loop, progress |
-| `AUDIT.md`, `docs/log/DECISIONS_LOG.md`, `docs/log/SHORTCUTS.md` | Audit, choices made during the fix, known shortcuts |
+| `apps/web` | Next.js app, API, WebSocket server (`server.ts`), run engine, chat brain |
+| `apps/extension` | MV3 extension: side panel, value-blind snapshot, executor, gates. Guide: `INSTALL.md` |
+| `apps/simulator` | Synthetic test portal (`/lite/*` and a REG-01-like flow), evals, e2e |
+| `packages/` | `shared`, `db`, `snapshot`, `resolver`, `ai-proxy`, `vault` |
+| `prompts/` | Runtime prompts and tool schemas |
 | `infra/`, `Dockerfile` | AWS CDK app (written, not deployed) |
+| `docs/` | `STATUS.md`, `product/` (plan), `design/` (logo, avatars), `log/` (decisions, shortcuts) |
+| `specs/`, `loop/` | Specs and the build loop (`loop/fix_plan.json` is the plan) |
+| `archive/` | Old kits, reports and designs. History only |
 
-Root scripts: `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm sim`, `pnpm evals`.
+## Test
+
+| Command | What it does |
+|---|---|
+| `pnpm typecheck` | TypeScript check of every package |
+| `pnpm test` | All unit tests (`*.test.ts`, about 620) |
+| `pnpm lint` | ESLint |
+| `pnpm build` | Build every package (the web build needs network for Google Fonts) |
+| `pnpm evals` | Eval runner (dry run without an API key) |
+| `./loop/gate.sh` | typecheck + lint + test + build, one build at a time |
 
 ## Troubleshooting
 
@@ -146,7 +142,7 @@ Root scripts: `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm db:
 | Extension says "no tab" | The site has no confirmed site rule or no tab of it is open. Confirm the rule, open the site in a tab, start again. Training and replays with a known start page open the tab themselves. |
 | Extension says "not granted" | Only in an `ask` build: click Allow for the site in the side panel (Allowed sites), then press start (or **try again** on the card) again. A developer build (`all`) never says this. |
 | Extension says "not paired" | Reload the app tab: it pairs by itself. If the line at the bottom of the page says "could not pair: …", it says why. Manual fallback: Settings, Extension devices, Pair a device. |
-| Line says "the app is set to a different extension id" | An Orchesh extension answers this app, but not the id in `.env`. Copy the id from `brave://extensions` into `EXTENSION_ORIGIN=chrome-extension://<ID>`, restart `pnpm dev`. |
+| Line says "the app is set to a different extension id" | A FINORCH extension answers this app, but not the id in `.env`. Copy the id from `brave://extensions` into `EXTENSION_ORIGIN=chrome-extension://<ID>`, restart `pnpm dev`. |
 | Line says "extension not found in this browser" | No extension built for this app address is loaded here. Build it with the same `APP_URL`, load `apps/extension/dist` unpacked, reload the tab. |
 | Line says "the extension is an older build" | Rebuild the extension and reload it at `brave://extensions`. |
 | The AI does nothing, or an error card | Read the server log of `pnpm dev`: one line per failed AI call (purpose, model, status, error type). Check the API key in Settings and `MODEL_SMALL` / `MODEL_LARGE`. |

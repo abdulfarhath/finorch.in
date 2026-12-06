@@ -1,16 +1,20 @@
 # How to build and test FINORCH (loop turns read this)
-<!-- Commands and conventions only. Progress goes in loop/PROGRESS.md. -->
+<!-- Commands and conventions only. Read CLAUDE.md for the product, rules and folder map. Progress goes in loop/PROGRESS.md. -->
 
-## This loop overrides CLAUDE.md §2 B1, B3, B8
-- The gate RUNS tests (B3 "no tests" was for the old fix kit). Tests are locked: add, never weaken or delete.
-- Track items in `loop/fix_plan.json`, not `fix-kit/FIX_PROGRESS.md`. Commit message: `M11.1: <what>`.
-- Still true: B2 (decision rows in `docs/log/DECISIONS_LOG.md` too), B4 shortcuts, B5, B7, B9; rules R2/R3/R4.
+## Loop rules
+- Read `CLAUDE.md` first: product rules R1-R12, D-cc1, D-cc2, working rules W1-W9. This file does not change them.
+- Tests are required and locked: add tests, never weaken, skip or delete one.
+- Track items in `loop/fix_plan.json` (the one plan). Commit message: `M11.1: <what>`.
+- Major choice: one row in `docs/log/DECISIONS_LOG.md` (and `loop/DECISIONS.md` for the loop). Shortcut: one row in
+  `docs/log/SHORTCUTS.md`.
+- Items marked `owner_only` (for example J1, a live test with paid model calls) are not for a loop turn.
 
 ## Run
 - Install: `pnpm install --offline --frozen-lockfile`
 - Postgres: `PG_PORT=5433 docker compose up -d --wait`, then `pnpm db:migrate`
 - Dev server: `pnpm dev` (port from `.env`, usually 3100). Never stop a server you did not start.
-- Simulator (test portal): `pnpm sim` (port 4000)
+- Simulator (test portal): `pnpm sim` (port 4000); short flow at `/lite/*`
+- Extension: `node apps/extension/build.mjs`
 
 ## Gate (must pass before every commit)
 - `./loop/gate.sh` = `pnpm typecheck && pnpm lint && pnpm test && pnpm build` (flock: one build at a time)

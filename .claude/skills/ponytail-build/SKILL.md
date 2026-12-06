@@ -1,6 +1,6 @@
 ---
 name: ponytail-build
-description: Build one PROGRESS.md item with the minimum code that works, without questions, tests or approvals. Use for every build item in this repo.
+description: Build one loop/fix_plan.json item with the minimum code that works, with its test, without questions or approvals. Use for every build item in this repo.
 ---
 
 # Ponytail build (lazy, not negligent)
@@ -9,7 +9,7 @@ description: Build one PROGRESS.md item with the minimum code that works, withou
 
 | Step | Question | If yes |
 |---|---|---|
-| 1 | Is this needed for the v1 item I am building? | If no: skip it |
+| 1 | Is this needed for the item I am building? | If no: skip it |
 | 2 | Is it already in the repo? | Reuse |
 | 3 | Standard library / platform feature? | Use it |
 | 4 | Installed dependency? | Use it |
@@ -20,23 +20,24 @@ description: Build one PROGRESS.md item with the minimum code that works, withou
 
 | Do | Detail |
 |---|---|
-| Read first | The docs section on the item and the code it touches |
+| Read first | `CLAUDE.md`, the item in `loop/fix_plan.json`, its spec in `specs/`, and the code it touches |
+| Test first | Write or extend the item's test (`*.test.ts` next to the code). See it fail, then make it pass |
 | Validate at trust boundaries | zod on API input, WebSocket and extension messages, AI output |
-| Keep R1–R16 | Even when it costs more lines |
+| Keep R1–R12, D-cc1, D-cc2 | Even when it costs more lines (`CLAUDE.md`, product rules) |
 | Handle data loss | Transactions; idempotent steps; resume |
 | Keep it accessible | Labels, focus order, keyboard, state = icon + word + colour |
 | Mark shortcuts | `// shortcut: <what> — upgrade: <how>` + one row in `docs/log/SHORTCUTS.md` |
-| Finish | `pnpm typecheck && pnpm build` pass → tick the item → commit |
+| Finish | `pnpm typecheck && pnpm test` pass, eslint on changed files → set `passes: true` on the item → one row in `loop/PROGRESS.md` → commit (`M11.1: <what>`) |
 
 ## Never
 
 | Do not | Reason |
 |---|---|
 | Ask a question or wait | Owner is absent (decide; log major choices with the `log-decision` skill) |
-| Write or run tests, evals, simulator, app | Owner tests after the build |
+| Weaken, skip or delete a test | Tests are locked; add, never remove |
 | Add abstractions, options or files "for later" | Not needed now |
-| Build v2 features | Out of scope |
-| Use real personal data, deploy, publish, push | Safety |
+| Build v2 features | Out of scope (`docs/product/PLAN.md` §7) |
+| Use real personal data, deploy, publish, push, paid model calls | Safety |
 
 ## End each item with a 3-line note in the commit body
 
