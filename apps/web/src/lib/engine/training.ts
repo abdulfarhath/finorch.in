@@ -64,7 +64,7 @@ import {
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
 import { autoGoOnWords, handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { waitingWhat } from "@/components/templates/waiting";
-import { setupLines, waitKind } from "./wait-kind";
+import { setupLines, setupStep, waitKind } from "./wait-kind";
 import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { failureClass, snapFailStep } from "./snap-fail";
@@ -342,7 +342,7 @@ async function advance(l: Live): Promise<void> {
     });
     if (res instanceof AiError) {
       if (res.code === "cap_run" || res.code === "cap_month") {
-        return pauseWith(l, res.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED");
+        return pauseWith(l, res.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED", { runCap: res.code === "cap_run" });
       }
       if (res.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then press done.", "KEY_FAILED");
       if (res.code === "pii_blocked") return humanStep(l, "the next step (the page looked like it held personal data, so the AI did not see it)");
@@ -1734,13 +1734,13 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
   return "go";
 }
 
-async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN") {
+async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN", o: { runCap?: boolean } = {}) {
   await db(l, async (t) => {
     if (waitKind(code) === "setup") {
       // CORE2-5 phase 2 (SPEC-5 A1): token cap / no key, a site rule, a page FINORCH could not open: the run waits
       // for the user (waiting_human, gate SETUP); continue on the card goes on. Never a plain "paused".
       await moveTo(l, t, S.running);
-      await openGate(t, l.runId, { kind: "SETUP" });
+      await openGate(t, l.runId, { kind: "SETUP", stepId: setupStep(code, o) }); // D-core2-5g: the cause marker
       // D-rev21: one card while the cause stays the same (pressing done again does not add a card).
       if (!(await sameTurnCard(t, l.runId, setupLines(message)))) await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, 0, "OTHER", setupLines(message)));
       return;

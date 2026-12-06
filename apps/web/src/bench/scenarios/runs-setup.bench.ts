@@ -9,6 +9,10 @@ import { q } from "../harness/checks";
 import { approveSend, lastRun } from "../harness/flows";
 import type { ExplorerScript } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
+import { withUser } from "@orchesh/db";
+import { saveLimit } from "@/app/(app)/settings/keys-actions";
+import { appDb } from "@/lib/db";
+import { resumeFixed } from "@/lib/engine/setup-fixed";
 
 const setLimit = (w: Parameters<typeof q>[0], n: number) =>
   q(w, `update users set settings = jsonb_set(settings, '{monthlyTokenLimit}', '${n}'::jsonb) where id = '${w.user.id}'`);
@@ -53,4 +57,52 @@ scenario("runs:site-rule-is-a-setup-wait", { world: { explorer: { wa: toYoutube 
   await w.human.action({ type: "continue", runId: run.id });
   assert.deepEqual(await gate(), { status: "waiting_human", kind: "SETUP" }, "done while the rule is still stop: still waiting");
   assert.equal((await cards()).length, 1, "no second card while the cause stays the same");
+});
+
+scenario("runs:raised-limit-goes-on-by-itself", {}, async (w) => {
+  // D-core2-5g: the run waits for the monthly token limit (gate SETUP, cause marked). Raising the limit in Settings
+  // lets it go on by itself, once, with one plain line in its chat. A fix of another cause (a key) leaves it waiting.
+  await w.human.say("message chinnu saying hi on whatsapp");
+  const run = (await lastRun(w))!;
+  await setLimit(w, 1);
+  await approveSend(w);
+  const gate = async () => (await q<{ status: string; kind: string | null; step_id: string | null }>(w,
+    `select r.status, g.kind, g.step_id from runs r left join gate_events g on g.run_id = r.id and g.closed_at is null where r.id = '${run.id}'`))[0]!;
+  assert.deepEqual(await gate(), { status: "waiting_human", kind: "SETUP", step_id: "~setup:limit" }, "the wait says its cause");
+  const goesOn = async () => (await w.human.cards()).filter((c) => c.t === "text" && /token limit is higher now/.test(String(c.data.markdown)));
+  // A key fix is not this cause: the run still waits.
+  await w.as(() => withUser(appDb(), w.user.id, (tx) => resumeFixed(tx, w.user.id, "key")));
+  await w.idle();
+  assert.deepEqual(await gate(), { status: "waiting_human", kind: "SETUP", step_id: "~setup:limit" }, "a key does not end a limit wait");
+  assert.equal((await goesOn()).length, 0);
+  // The user raises the limit in Settings (the real server action): no continue press.
+  const r = await w.as(() => saveLimit({ monthlyTokenLimit: 2_000_000, alertPct: 80 }));
+  assert.equal(r.ok, true, r.message);
+  await w.idle();
+  const now = await gate();
+  assert.notEqual(now.kind, "SETUP", `after the fix the run goes on by itself: ${JSON.stringify(now)}`);
+  assert.ok(["running", "ready_to_submit", "waiting_human", "done"].includes(now.status), now.status);
+  assert.equal((await goesOn()).length, 1, "one plain line says it goes on");
+  // Saving the same limit again changes nothing: no second line.
+  await w.as(() => saveLimit({ monthlyTokenLimit: 2_000_000, alertPct: 80 }));
+  await w.idle();
+  assert.equal((await goesOn()).length, 1, "once");
+});
+
+scenario("runs:two-limit-saves-at-once-go-on-once", {}, async (w) => {
+  // D-rev23: two Settings saves at the same time (two tabs, a double press) end the limit wait once: one "goes on"
+  // line, one audit row. The second save finds the gate closed (closeSetupGate under the run lock).
+  await w.human.say("message chinnu saying hi on whatsapp");
+  const run = (await lastRun(w))!;
+  await setLimit(w, 1);
+  await approveSend(w);
+  const [open] = await q<{ step_id: string | null }>(w, `select step_id from gate_events where run_id = '${run.id}' and closed_at is null`);
+  assert.equal(open?.step_id, "~setup:limit");
+  const both = await Promise.all([1, 2].map(() => w.as(() => saveLimit({ monthlyTokenLimit: 2_000_000, alertPct: 80 }))));
+  assert.ok(both.every((r) => r.ok));
+  await w.idle();
+  const lines = (await w.human.cards()).filter((c) => c.t === "text" && /token limit is higher now/.test(String(c.data.markdown)));
+  assert.equal(lines.length, 1, "one line");
+  const [a] = await q<{ n: number }>(w, `select count(*)::int as n from audit_log where target = '${run.id} · setup fixed: limit' and action = 'run.continue'`);
+  assert.equal(a!.n, 1, "one audit row");
 });

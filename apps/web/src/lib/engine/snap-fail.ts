@@ -45,3 +45,20 @@ export function snapFailStep(
   // Review 6 Dec: a new run is still `queued` while it waits for its first page: it must get the card too.
   return run && WORKING.has(run.status) && run.phase === "explore" ? { do: "pause", fails: 0 } : { do: "quiet", fails: 0 };
 }
+
+/** D-rev23: the replay's lost looks before it gives up (about 6.5 minutes of looking: 5+10+20+40+60*5 s). */
+export const LOST_LOOKS_MAX = 10;
+const LOST_FIRST_MS = 5_000;
+const LOST_MAX_MS = 60_000;
+
+/**
+ * D-core2-5h, D-rev23: the replay loop's look again after a lost look (`no_page` / `snapshot_failed`). A lost look
+ * does not prove the tab is gone (a slow page answers no_page): look again after 5 s, doubling, at most 60 s; after
+ * LOST_LOOKS_MAX in a row give up (the caller makes it a could-not-open SETUP wait). A good look resets the count
+ * (the caller keeps it). The tab hold comes only from the extension's `tab_gone`.
+ */
+export function lostLook(fails: number): { do: "retry"; fails: number; ms: number } | { do: "give_up"; fails: 0 } {
+  const n = fails + 1;
+  if (n >= LOST_LOOKS_MAX) return { do: "give_up", fails: 0 };
+  return { do: "retry", fails: n, ms: Math.min(LOST_MAX_MS, LOST_FIRST_MS * 2 ** (n - 1)) };
+}

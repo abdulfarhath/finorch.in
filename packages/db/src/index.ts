@@ -5,7 +5,7 @@ export { uuidv7 } from "./uuidv7.ts";
 export { audit } from "./audit.ts";
 export {
   PAUSE_REPAIR, RUN_TRANSITIONS, RunError, isTerminal, createRun, transition,
-  recordStep, confirmStep, resumePoint, openGate, closeGate, runDetail, type StepRecord,
+  recordStep, confirmStep, resumePoint, openGate, closeGate, closeSetupGate, runDetail, type StepRecord,
   newTrainingState, updateTraining, recordSavedStep, CHAT_SLOT_TAKEN, NO_CHAT_SLOT_TAKEN, SLOT_FREE_STATUSES, holdStatus,
 } from "./runs.ts";
 export {

@@ -3,7 +3,7 @@
 // run tab" while the page was fine. Only a real no-page reply counts now; a held tab or a gate is looked at again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { failureClass, NO_PAGE_PAUSE_AT, RELOOK_MS, snapFailStep } from "./snap-fail";
+import { failureClass, LOST_LOOKS_MAX, lostLook, NO_PAGE_PAUSE_AT, RELOOK_MS, snapFailStep } from "./snap-fail";
 
 const RUNNING = { status: "running", phase: "explore" } as const;
 
@@ -40,4 +40,26 @@ test("H2: a held tab of a run that ended (or is gone) is not looked at again", (
 test("review 6 Dec: a new run still queued gets the 'did not load' card after 4 failed looks", () => {
   assert.deepEqual(snapFailStep("no_page", 3, { status: "queued", phase: "explore" }), { do: "pause", fails: 0 });
   assert.deepEqual(snapFailStep("human_step", 0, { status: "waiting_human", phase: "stuck" }), { do: "quiet", fails: 0 }, "no polling while waiting");
+});
+
+// D-rev23 (review of D-core2-5h): lost looks (no_page / snapshot_failed) do not prove the tab is gone: a slow page
+// (a government portal, a PDF) answers no_page for a while. They look again with a growing wait (5 s, doubling, at
+// most 60 s), and after LOST_LOOKS_MAX the run waits for the user as "could not open" (A1 SETUP). The tab hold comes
+// only from the extension's `tab_gone` (a fact). Never a 5 s loop for ever.
+test("D-rev23: replay lost looks back off, then give up into the could-not-open wait", () => {
+  let fails = 0;
+  const waits: number[] = [];
+  for (;;) {
+    const s = lostLook(fails);
+    if (s.do === "give_up") break;
+    waits.push(s.ms);
+    fails = s.fails;
+    assert.ok(waits.length < 50, "bounded");
+  }
+  assert.equal(waits.length, LOST_LOOKS_MAX - 1);
+  assert.deepEqual(waits.slice(0, 4), [5_000, 10_000, 20_000, 40_000], "doubling from 5 s");
+  assert.ok(waits.every((w) => w <= 60_000), "at most 60 s between looks");
+  const total = waits.reduce((a, b) => a + b, 0);
+  assert.ok(total >= 120_000 && total <= 10 * 60_000, `a slow page gets minutes, not 15 s: ${total} ms`);
+  assert.deepEqual(lostLook(0), { do: "retry", fails: 1, ms: 5_000 }, "after a good look the count starts again");
 });

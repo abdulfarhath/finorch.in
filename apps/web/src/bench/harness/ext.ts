@@ -369,8 +369,9 @@ export class FakeExtension {
     const before = tab && this.lastLook?.tabId === tab.id && this.lastLook.epoch === raw.epoch ? this.lastLook : undefined;
     let failure: string | undefined;
     let acted: Element | undefined;
-    // D-rev20 (background.ts noTabFailure): a pinned run with no tab never opens or picks another one.
-    if (!tab && this.pinned && noTabFailure({ pinned: true, away: undefined, open: act.op === "OPEN" }) === "tab_gone") {
+    // D-rev20 (background.ts noTabFailure): a pinned run with no tab never opens or picks another one. D-rev23: a run
+    // that had a tab (the view remembers it) and finds no allowed tab at all answers `tab_gone` too.
+    if (!tab && noTabFailure({ pinned: this.pinned, away: undefined, open: act.op === "OPEN", hadTab: this.runTabs.has(runId) }) === "tab_gone") {
       return this.send({ t: "result", ok: false, failure: "tab_gone" });
     }
     if (act.op === "OPEN") {
@@ -429,7 +430,8 @@ export class FakeExtension {
   private async sendFresh(): Promise<void> {
     if (this.held()) return;
     const tab = await this.findRunTab();
-    if (!tab) return this.send({ t: "result", ok: false, failure: "no_page" });
+    // D-rev23 (background.ts sendFresh): no tab at all for a run that had one is `tab_gone`.
+    if (!tab) return this.send({ t: "result", ok: false, failure: this.runId && this.runTabs.has(this.runId) ? "tab_gone" : "no_page" });
     await tab.settle();
     this.afterSnapshot(tab, look(tab));
   }

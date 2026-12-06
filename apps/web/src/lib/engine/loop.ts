@@ -36,7 +36,9 @@ import {
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
   SKILL_MSG_TERMS, NEEDS_REPAIR_LINE,
 } from "@orchesh/shared";
-import { setupLines, waitKind } from "./wait-kind";
+import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
+import { lostLook } from "./snap-fail";
+import { later } from "../later";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "../gov";
@@ -120,6 +122,8 @@ interface RunState {
   epoch?: number;
   /** Continue was pressed after `snap` was taken: the human acted, so nothing is decided on it. */
   stale?: boolean;
+  /** D-core2-5h: lost looks in a row (no page); at NO_PAGE_PAUSE_AT the run waits for its tab (snap-fail.ts lostLook). */
+  lostLooks?: number;
   /** `gate` and `continue` frames are handled one at a time, in arrival order. */
   human?: Promise<void>;
   /** Replies expected, in send order (one act in flight; WAITs queue behind it). */
@@ -295,10 +299,22 @@ function enqueue(st: RunState, listen: boolean, done: Waiter["done"]): Waiter {
 function poll(st: RunState, waitMs: number, pageSig?: string) {
   if (st.queue.length > 0 || states.get(st.runId) !== st) return;
   const w = enqueue(st, false, (r) => {
-    if (r.ok) return kick(st);
+    if (r.ok) {
+      st.lostLooks = 0;
+      return kick(st);
+    }
     if (r.failure === "halt" || r.failure === "timeout") return; // no socket / resync: onOpen polls again
     // X13 `away`: the tab is on an outside page (sign-in, payment): nothing ran there; look again later.
-    if (LOST.has(r.failure ?? "") || r.failure === "away") setTimeout(() => poll(st, 0), NO_PAGE_RETRY_MS);
+    if (r.failure === "away") setTimeout(() => poll(st, 0), NO_PAGE_RETRY_MS);
+    else if (LOST.has(r.failure ?? "")) {
+      // D-core2-5h, D-rev23: no page is not proof the tab is gone (a slow page answers no_page; a closed tab is the
+      // extension's `tab_gone`, held by the gateway). Look again with a growing wait; after LOST_LOOKS_MAX the run
+      // waits for the user as "could not open" (A1 SETUP), never a 5 s loop for ever.
+      const next = lostLook(st.lostLooks ?? 0);
+      st.lostLooks = next.fails;
+      if (next.do === "retry") setTimeout(() => poll(st, 0), next.ms);
+      else later("replay: page lost", () => pauseRun(st, SKILL_MSG_TERMS.pageLost, undefined, "OPEN_FAILED"));
+    }
     // `gate`: the extension holds a gate and refused the WAIT at once, but sent a snapshot. Look at it after the
     // usual wait, not at once: with no gate open on the server (capped, or not written yet) that would spin.
     else if (r.failure === "gate") setTimeout(() => kick(st), WATCH_POLL_MS);
@@ -347,8 +363,8 @@ const stepWords = (st: RunState, stepId: string | null | undefined) => {
  * Values never appear in `reason`. CORE2-5 (A1): a changed page (PAGE_CHANGED) is not a pause: the run goes to
  * `needs_repair` ("needs repair: step n", RN-5) when its status allows it (from running), else it pauses as before.
  */
-async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>, code: "PAGE_CHANGED" | "LIMIT_REACHED" | "RULE_STOP" | "UNKNOWN" = "UNKNOWN") {
-  if (waitKind(code) === "setup") return setupWait(st, reason, extra, code);
+async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>, code: "PAGE_CHANGED" | "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN" = "UNKNOWN", o: { runCap?: boolean } = {}) {
+  if (waitKind(code) === "setup") return setupWait(st, reason, extra, code, o);
   const run = await tx(st, async (t) => {
     if (extra) await extra(t);
     const [cur] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)).for("update");
@@ -357,7 +373,7 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
     const r = await transition(t, st.runId, to);
     await audit(t, { userId: st.userId, actor: "system", action: repair ? "run.needs_repair" : "run.pause", target: st.runId, detail: reason });
     const at = stepWords(st, st.current?.id);
-    await writeReplayCard(t, st.userId, st.sessionId, errorCard(st.runId, code, repair ? `Needs repair at ${at}: ${reason}` : `Paused at ${at}: ${reason}`, true));
+    await writeReplayCard(t, st.userId, st.sessionId, errorCard(st.runId, code === "OPEN_FAILED" ? "UNKNOWN" : code, repair ? `Needs repair at ${at}: ${reason}` : `Paused at ${at}: ${reason}`, true));
     return r;
   });
   notify(st.runId, run.status);
@@ -368,10 +384,12 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
  * CORE2-5 phase 2 (SPEC-5 A1): token cap and site rule are not a pause: the run waits for the user (waiting_human,
  * gate SETUP) and its chat says what to fix; continue on the card goes on (the step is tried again).
  */
-async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promise<unknown>) | undefined, code: string) {
+async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promise<unknown>) | undefined, code: PauseCode, o: { runCap?: boolean }) {
   const status = await tx(st, async (t) => {
     if (extra) await extra(t);
-    await openGate(t, st.runId, { kind: G.SETUP, stepId: null }); // no step: continue does not mark a step done
+    // D-core2-5g: the marker says the cause (a fix in Settings ends only its own cause); no recipe step has it, so
+    // continue does not mark a step done.
+    await openGate(t, st.runId, { kind: G.SETUP, stepId: setupStep(code, o) });
     await audit(t, { userId: st.userId, actor: "system", action: "run.wait_setup", target: st.runId, detail: `${code}: ${reason}`.slice(0, 200) });
     // D-rev21: one card while the cause stays the same (pressing done again does not add a card).
     if (!(await sameTurnCard(t, st.runId, setupLines(reason)))) await writeReplayCard(t, st.userId, st.sessionId, {
@@ -737,7 +755,13 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   if (cap === "cap_run" || cap === "cap_month") {
     // Not a hand-off (method ai): after the user resumes, the step is resolved again.
     await pauseRun(st, cap === "cap_run" ? "AI token cap for this run reached" : "monthly AI token limit reached", (t) =>
-      rec(t, st, step.id, { ...base, method: zStepMethod.enum.repair, ok: false, failureClass: "ai_error" }), "LIMIT_REACHED");
+      rec(t, st, step.id, { ...base, method: zStepMethod.enum.repair, ok: false, failureClass: "ai_error" }), "LIMIT_REACHED", { runCap: cap === "cap_run" });
+    return true;
+  }
+  if (cap === "no_key") {
+    // D-rev23: no usable API key: the same SETUP wait as training (KEY_FAILED), so adding a key lets the run go on.
+    await pauseRun(st, "Add your Anthropic API key in Settings, then press done.", (t) =>
+      rec(t, st, step.id, { ...base, method: zStepMethod.enum.repair, ok: false, failureClass: "ai_error" }), "KEY_FAILED");
     return true;
   }
   const failure = exec ?? r.failure;
@@ -1238,7 +1262,8 @@ async function onContinue(st: RunState, auto?: boolean) {
   const { run, stepId } = got;
   notify(st.runId, run.status);
   // The human may be on the next page already (the ARN page after the submit gate): ask with that page's set.
-  const next = pageAfterGate(st, stepId ?? st.current?.id);
+  // D-core2-5g: a SETUP cause marker is no step (the current step is tried again), as a gate without a step id.
+  const next = pageAfterGate(st, (isSetupStep(stepId) ? null : stepId) ?? st.current?.id);
   if (next && !st.staticSets.has(next)) {
     const set = await staticSetIfGrown(next, 0);
     if (set) st.staticSets.set(next, set);
