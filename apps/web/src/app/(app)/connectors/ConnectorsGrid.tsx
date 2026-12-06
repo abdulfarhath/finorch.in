@@ -23,7 +23,8 @@ export type LinkState = { connected?: { label: string | null; status: string }; 
 /**
  * D-169: the ONE control of a card, as in Claude's connectors page. A linked account: [disconnect]. An app this
  * server is set up for (client id and secret in env): [connect]. TallyPrime: its local [connect] / [test again]
- * (C3a). Anything else: a muted "not set up".
+ * (C3a). Anything else: a muted "not set up". Every card button is secondary (outline), as in Claude: the page's one
+ * primary button is the MCP panel's [connect] (DR-PRIMARY).
  */
 export type CardControl = "disconnect" | "connect" | "local" | "not-set-up";
 export function cardControl(x: Connector, link: LinkState | undefined, local: boolean): CardControl {
@@ -88,7 +89,7 @@ export function ConnectorsGrid({ shown, pending, links = {}, onDisconnect, local
                         {T.disconnect}
                       </button>
                     ) : control === "connect" ? (
-                      <a className="btn btn--primary btn--sm conn-btn" href={link?.href ?? `/api/connect/${x.id}/start`} aria-label={T.connectLabel(x.name)}>{T.connect}</a>
+                      <a className="btn btn--secondary btn--sm conn-btn" href={link?.href ?? `/api/connect/${x.id}/start`} aria-label={T.connectLabel(x.name)}>{T.connect}</a>
                     ) : control === "local" && near ? (
                       <button
                         type="button"

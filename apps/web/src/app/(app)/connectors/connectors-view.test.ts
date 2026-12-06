@@ -45,7 +45,7 @@ test("D-169: every card has a letter, a name, one line and exactly one control; 
   }
   assert.doesNotMatch(html, /conn-chip|notify|coming soon|needs a partner|works in your tab/i);
   assert.match(all.gmail!, /class="small muted conn-off">not set up</);
-  assert.match(all.mcp!, /<a class="btn btn--primary btn--sm conn-btn" href="#conn-mcp" aria-label="connect Custom MCP server">connect<\/a>/);
+  assert.match(all.mcp!, /<a class="btn btn--secondary btn--sm conn-btn" href="#conn-mcp" aria-label="connect Custom MCP server">connect<\/a>/);
   assert.match(renderToStaticMarkup(createElement(ConnectorsGrid, { shown: [], pending: false })), /No connector matches/);
 });
 
@@ -68,7 +68,7 @@ test("D-169: the one control follows the state: connected, set up, not set up, l
   assert.match(all.gmail!, /connected as ca@firm\.example/);
   assert.match(all.gmail!, /aria-label="disconnect Gmail"/);
   assert.doesNotMatch(all.gmail!, /not set up|>connect</);
-  assert.match(all.slack!, /<a class="btn btn--primary btn--sm conn-btn" href="\/api\/connect\/slack\/start" aria-label="connect Slack">connect<\/a>/);
+  assert.match(all.slack!, /<a class="btn btn--secondary btn--sm conn-btn" href="\/api\/connect\/slack\/start" aria-label="connect Slack">connect<\/a>/);
   assert.match(all.outlook!, /the link ended: connect again/);
   assert.match(all.outlook!, /aria-label="disconnect Outlook"/);
   assert.match(all.notion!, /not set up/);
