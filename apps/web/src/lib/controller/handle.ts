@@ -175,6 +175,8 @@ export interface HandleDeps {
    * transaction (it looks at the page; the engine writes meanwhile). pass / unknown = today's path; fail = one reply,
    * the wait stays open. Absent = unknown.
    */
+  /** D-rev30: this process holds the run's live engine (training / replay): only then does the engine answer a done. */
+  engineLive?: (runId: string) => boolean;
   waitPost?: (runId: string) => Promise<{ state: "pass" | "fail" | "unknown"; reason?: string }>;
   /**
    * The brain (phase 2: brainChat with brain-context.ts intentTool(allowed)). It stores the user's message (I4: typed
@@ -496,7 +498,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       // The reply is written after the result: a code fact first, then the brain's words (only when it worked), then ours.
       // D-rev29: a done at an approve (Send / Submit) wait closes it and the engine answers (the run goes on, or asks
       // [Yes] again with "I do not see it sent yet"): one reply to one message, so none from here.
-      const engineAnswers = action.kind === "check_wait" && state.wait === "approve" && !out.say;
+      const engineAnswers = action.kind === "check_wait" && state.wait === "approve" && !out.say && !!state.runId && !!deps.engineLive?.(state.runId);
       const reply = engineAnswers ? "" : out.say ?? brainSaid ?? CONTROL_TERMS.done[action.kind];
       return { state, action, ok: out.ok, reply };
     });

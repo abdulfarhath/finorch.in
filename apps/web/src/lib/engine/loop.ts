@@ -57,7 +57,7 @@ import {
   errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, sameTurnCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
-import { approveCard, clickedWords, reaskWords } from "./hands-cards";
+import { approveCard, clickedWords, controlWords, reaskWords } from "./hands-cards";
 import { approveTargetOf } from "./step-saver";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
@@ -473,7 +473,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
 async function gatePost(st: RunState, step: RecipeStep, snap: Snapshot, at: ReadonlySet<string> | undefined): Promise<"pass" | "poll" | "fail"> {
   const post = gateStepPost(step);
   if (!st.v4 || !post) return "pass";
-  const moved = post.kind === "submit" && !!at && !at.has(step.page);
+  const moved = post.kind === "submit" && !!at && at.size > 0 && !at.has(step.page);
   const hashes = await tx(st, (t) => paramHashes(t, st.runId, st.v4!.params));
   const v = moved ? { pass: true } : checkPost(post, { snap, ...(st.host ? { host: st.host } : {}), hashes, pages: st.v4.pages });
   if (v.pass) { st.postPolls = 0; return "pass"; }
@@ -495,7 +495,7 @@ async function postHolds(st: RunState, step: RecipeStep, snap: Snapshot): Promis
 async function notDone(st: RunState, kind: HandoverKind, step: RecipeStep) {
   const k = gateStepPost(step)?.kind;
   // D-rev29: the one reply to the user's done (the controller says nothing at an approve wait); then [Yes] is asked again.
-  await tx(st, (t) => writeReplayCard(t, st.userId, st.sessionId, textCard(mayApprove(kind) ? CONTROL_TERMS.waitNotDone(kind, "approve") : k === "send"
+  await tx(st, (t) => writeReplayCard(t, st.userId, st.sessionId, textCard(mayApprove(kind) ? CONTROL_TERMS.waitNotDone(kind, "approve", approveTargetOf(step) ? controlWords(approveTargetOf(step)!) : undefined) : k === "send"
     ? "I do not see the message sent in the chat yet: the message box still holds text, or the message is not there."
     : k === "submit" ? "I do not see the result page yet." : "I still see that step on the page.")));
   return handToHuman(st, kind, step.id);
@@ -624,6 +624,9 @@ async function steps(st: RunState): Promise<void> {
       // F-09: the user checks the fields (field_review) once before final submit. Resume → the SUBMIT gate.
       if (gk === G.SUBMIT && (await reviewStop(st, step.id))) return;
       if (st.stale) return poll(st, 0); // Continue came in meanwhile: look at the page again first
+      // D-rev30: a Send / Submit gate the user closed with no [Yes] and no send the page shows (format 3, or no `post`):
+      // one reply (waitNotDone), then [Yes] is asked again. Never silent.
+      if (g0?.stepId === step.id && g0.closedAt && mayApprove(gk) && !wasApproved(st.runId, step.id)) return notDone(st, gk, step);
       return handToHuman(st, gk, step.id);
     }
 

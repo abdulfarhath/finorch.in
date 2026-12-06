@@ -30,7 +30,7 @@ import {
 import {
   isSecretName, labelOfName, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS
+  SKILL_MSG_TERMS, CONTROL_TERMS
 } from "@orchesh/shared";
 import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
@@ -72,7 +72,7 @@ import { keepRule } from "../memory/server";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
-import { approveCard, clickedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
+import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { progressFrame, type ProgressStep } from "./progress-frame";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
@@ -1401,6 +1401,9 @@ async function gateChecked(l: Live, snap: Snapshot) {
   // CORE2-4 (SPEC-5 §5.3, 6.1 WAIT_APPROVE): Send / Submit is done only when the page shows it (the message in the
   // chat and an empty box; a new page or a receipt). "I pressed Send" or a Yes click is not the proof.
   const post = g0.kind === "SUBMIT" ? sendPost(cur.tr, g0) : undefined;
+  // D-rev30: a SUBMIT with no postcondition (the message was typed by hand: no value of the run to look for) is never
+  // saved on words. Only the user's Yes (the extension clicked, `clicked`) or a new page is proof; else it is asked again.
+  if (g0.kind === "SUBMIT" && !post && !g0.clicked && snap.page_sig === g0.sig) return notSent(l, "unknown", g0);
   if (post) {
     const v = await db(l, async (t) => post.kind === "submit"
       ? (snap.page_sig !== g0.sig ? { pass: true as const } : checkPost(post, await postPage(l, t, snap)))
@@ -1408,7 +1411,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
     const n = l.polls ?? 0;
     if (!v.pass && n < POST_POLL_MS.length) { l.polls = n + 1; askSnapshot(l, POST_POLL_MS[n]); return; }
     l.polls = 0;
-    if (!v.pass) return notSent(l, post.kind);
+    if (!v.pass) return notSent(l, post.kind, g0);
   }
   const still = after.next;
   await db(l, async (t) => {
@@ -1486,7 +1489,13 @@ function sendPost(tr: TrainingLoopState, g: NonNullable<TrainingLoopState["gate"
  * CORE2-4 (6.1 WAIT_APPROVE, "I pressed Send"): the page does not show the Send / Submit done: no step is saved, no
  * tick, the run waits again at the same place (the user presses it in the site, then "I pressed Send" again).
  */
-async function notSent(l: Live, kind: string) {
+async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState["gate"]>) {
+  // D-rev30: an approve gate with a target is asked again ([Yes] works): one reply with the line that fits, then the card.
+  if (g0?.kind === "SUBMIT" && g0.target) {
+    const target = g0.target;
+    await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, textCard(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", controlWords(target))), l.runId));
+    return openTrainingGate(l, "SUBMIT", { announce: true, reviewed: true });
+  }
   await db(l, async (t) => {
     await updateTraining(t, l.runId, (tr) => { tr.phase = "review"; });
     await moveTo(l, t, S.ready_to_submit);

@@ -28,9 +28,9 @@ import { auditAs } from "@/lib/audit";
 import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
 import { focusRunTab, retryRun, useThisTabForRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
-import { missingDataSaved } from "@/lib/engine/loop";
+import { missingDataSaved, replayHeld } from "@/lib/engine/loop";
 import { hintHasSecret, steerWords } from "@/lib/engine/hints";
-import { abortCurrentStep, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, turnTraining, userSubmitted } from "@/lib/engine/training";
+import { abortCurrentStep, declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, steerRun, trainingHeld, turnTraining, userSubmitted } from "@/lib/engine/training";
 import { redoReplayStep } from "@/lib/engine/replay-redo";
 import { approveCheck } from "@/lib/engine/approve";
 import { checkWaitPostcondition } from "@/lib/engine/wait-post";
@@ -274,6 +274,7 @@ function liveDeps(out: ControlOut): HandleDeps {
       }
     },
     brainOn: brainOn(),
+    engineLive: (runId) => !!trainingHeld(runId) || !!replayHeld(runId), // D-rev30
     waitPost: checkWaitPostcondition, // CORE2-2f: before the locked transaction
     classify: (chatId, text, view) => withRequestUser(async (tx, user) => {
       let loaded: LoadedFacts | null = null;

@@ -46,7 +46,7 @@ function world(f: ControllerFacts, brain: (text: string) => Intent | null, o: { 
   const effects = fakeEffects(w.calls, o.over ?? {});
   w.deps = {
     facts: async () => f,
-    brainOn: o.brainOn ?? true,
+    engineLive: () => true, brainOn: o.brainOn ?? true,
     classify: async (_chat, text, view) => {
       w.offered.push(view.allowed);
       w.users.push(text);
@@ -675,7 +675,7 @@ test("CORE2-2f: [done] and typed done call waitPost before the lock; fail keeps 
   assert.equal(seenApprove, 0);
   assert.deepEqual(s.calls, [["checkPost", "run-1", "wait"]]);
   // checkPost models the engine's "not sent": one reply that fits the wait, nothing closes.
-  const f = world(ROWS["wait:approve"]!, () => ({ intent: "confirm_done" }), { over: { checkPost: { ok: false, say: CONTROL_TERMS.waitNotDone("SUBMIT", "approve") } } });
+  const f = world(ROWS["wait:approve"]!, () => ({ intent: "confirm_done" }), { over: { checkPost: { ok: false, say: CONTROL_TERMS.waitNotDone("SUBMIT", "approve", "Send") } } });
   const hf = await handleUserEvent("chat-1", say("its done"), f.deps);
   assert.equal(hf.ok, false);
   assert.match(hf.reply, /Press Yes and I click Send/);
@@ -701,4 +701,17 @@ test("D-rev24 (3): [run it] on \"I know this one\" is new_order for that skill; 
   const h = await handleUserEvent("chat-1", { via: "button", id: "c:m2:run_start", intent: { intent: "new_order", order: "message chinnu" }, skill: { subagentId: "s-1" } }, busy.deps);
   assert.deepEqual(busy.calls, [], "no second run while a task is open in this chat");
   assert.equal(h.ok, false);
+});
+
+test("D-rev30: waitNotDone names the real button; with no [Yes] button it says to send it in the tab", () => {
+  assert.match(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", "Submit"), /Press Yes and I click Submit/);
+  assert.doesNotMatch(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", "Submit"), /click Send/);
+  assert.match(CONTROL_TERMS.waitNotDone("SUBMIT", "approve"), /Send it in the tab, then say done/);
+});
+
+test("D-rev30: the controller answers itself when the engine is not live in this process (never silence)", async () => {
+  const w = world(ROWS["wait:approve"]!, () => ({ intent: "confirm_done" }));
+  w.deps.engineLive = () => false;
+  await handleUserEvent("chat-1", say("its done"), w.deps);
+  assert.equal(w.replies.length, 1, "one reply from the controller (the brain words or the done line), never silence");
 });

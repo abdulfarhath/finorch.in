@@ -422,6 +422,25 @@ scenario("replay:approve-done-with-nothing-sent-keeps-the-wait", { invariants: f
   assert.equal(w.sent().length, sent + 1, "[Yes] sends it once");
 });
 
+// D-rev30: a learning run at "Click Send?" whose message was typed by hand (no value of the run before Send: no send
+// postcondition). "its done" with NOTHING sent never closes the gate or saves the step: [Yes] is asked again, once.
+scenario("training:approve-hand-typed-nothing-sent-done-keeps-the-wait", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const run = (await enter(w, "WAIT_APPROVE"))!;
+  await q(w, `update runs set loop_state = replace(loop_state::text, '"value":"session.', '"value":"hand.')::jsonb where id = '${run.id}'`);
+  const sent = w.sent().length;
+  const from = (await w.human.cards()).length;
+  await w.human.say("its done");
+  assert.equal(w.sent().length, sent, "nothing is sent");
+  const now = (await w.allRuns()).find((r) => r.id === run.id)!;
+  assert.ok(!["done", "stopped", "failed"].includes(now.status), `the wait stays (${now.status})`);
+  const steps = ((now.loopState as { training?: { steps: { gate?: string; post?: unknown }[] } }).training?.steps ?? []);
+  assert.ok(!steps.some((x) => x.gate === "SUBMIT"), "no SUBMIT step is saved on words");
+  assert.match((await w.human.cards()).slice(from).map(textOf).join(" "), /not see it/i, "one reply says it is not done");
+  assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
+  await w.human.yes();
+  assert.equal(w.sent().length, sent + 1, "[Yes] sends it once");
+});
+
 // D-rev22 (5): a card press is one event (its card's message id + the action): a double click runs it once.
 scenario("press:double-click-continue-and-stop-run-once", { world: { values: LITE_VALUES }, invariants: { secrets: [SIM.password, SIM.captcha] } }, async (w) => {
   await w.human.say("register my business on the portal");
