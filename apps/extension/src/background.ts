@@ -1070,9 +1070,10 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
   else if (tabId === undefined && (pinnedNow(view, frame.run_id) || act.data.op !== "OPEN")) {
     // X13: the run tab is on an outside page: nothing runs and nothing is snapshotted there; the server waits.
     // D-rev20 (review 2): a pinned run with no tab never opens or picks another one: `tab_gone` (the server holds it).
-    const away = await awayHost(await rememberedTab());
+    const had = await rememberedTab();
+    const away = await awayHost(had);
     if (x) x.value = undefined;
-    const why = noTabFailure({ pinned: pinnedNow(view, frame.run_id), away, open: act.data.op === "OPEN" });
+    const why = noTabFailure({ pinned: pinnedNow(view, frame.run_id), away, open: act.data.op === "OPEN", hadTab: had !== undefined });
     if (why === "away") return void send({ t: "result", ok: false, failure: "away", ...(away ? { host: away } : {}) });
     if (why === "tab_gone") return void send({ t: "result", ok: false, failure: "tab_gone" });
     failure = "no_page";
@@ -1152,8 +1153,11 @@ async function sendFresh(runId: string): Promise<void> {
   const tabId = await findRunTab();
   const snap = tabId === undefined ? null : await snapshotTab(tabId, null);
   if (!snap || tabId === undefined) {
-    const away = await awayHost(tabId ?? (await rememberedTab()));
+    const had = tabId ?? (await rememberedTab());
+    const away = await awayHost(had);
     if (away !== undefined) return void send({ t: "result", ok: false, failure: "away", ...(away ? { host: away } : {}) });
+    // D-rev23: no tab at all for a run that had one is a fact (`tab_gone`: the server holds it), not a slow page.
+    if (tabId === undefined && had !== undefined) return void send({ t: "result", ok: false, failure: "tab_gone" });
     return void send({ t: "result", ok: false, failure: tabId === undefined ? "no_page" : "snapshot_failed" });
   }
   await afterSnapshot(runId, tabId, snap, null, false, null);

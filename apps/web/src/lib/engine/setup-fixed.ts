@@ -6,7 +6,7 @@
  * a run's own cap, a browser hold) still waits. Call `resumeFixed` inside the save's transaction and `announceResumed`
  * after it commits, so the run loops wake only on committed rows.
  */
-import { and, closeGate, eq, gateEvents, isNull, RunError, runs, type Tx } from "@orchesh/db";
+import { and, closeSetupGate, eq, gateEvents, isNull, runs, type Tx } from "@orchesh/db";
 import { SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { textCard } from "../orchestrator-chat";
@@ -24,10 +24,10 @@ export async function resumeFixed(tx: Tx, userId: string, fix: SetupFix): Promis
   const out: Resumed[] = [];
   for (const g of open) {
     if (!fixedBy(fix, g.kind, g.stepId)) continue;
-    // closeGate locks the run; a gate closed meanwhile leaves the run as it is. A RunError (a training human step) is
-    // thrown before any SQL, so the settings save in this transaction still commits.
-    const run = await closeGate(tx, g.runId).catch((e: unknown) => (e instanceof RunError ? null : Promise.reject(e)));
-    if (run?.status !== "running") continue;
+    // D-rev23: this list was read without a lock. closeSetupGate locks the run, then closes only the open SETUP gate
+    // of this exact cause (never a SUBMIT / LOGIN gate opened since, R4); null = a second save closed it already.
+    const run = await closeSetupGate(tx, g.runId, g.stepId!);
+    if (!run) continue;
     await appendRunCard(tx, userId, g.sessionId, textCard(SKILL_MSG_TERMS.setupFixed[fix]), g.runId);
     await auditAs(tx, { userId, actor: "system" }, "run.continue", g.runId, `setup fixed: ${fix}`);
     out.push({ id: run.id, status: run.status });

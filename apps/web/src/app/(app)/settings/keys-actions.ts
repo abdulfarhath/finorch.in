@@ -12,7 +12,8 @@ import { sealApiKey, testApiKey, testStoredKey } from "@orchesh/ai-proxy";
 import { SETTINGS_TERMS as T } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
 import { announceResumed, resumeFixed, type Resumed } from "@/lib/engine/setup-fixed";
-import { limitRaised } from "@/lib/engine/wait-kind";
+import { limitFixes } from "@/lib/engine/wait-kind";
+import { monthSummary } from "@/lib/usage";
 import { revalidate } from "@/lib/revalidate";
 import { withRequestUser } from "@/lib/session";
 import { fieldErrors } from "@/components/ui/field";
@@ -117,11 +118,13 @@ export async function saveLimit(input: unknown): Promise<KeyResult> {
     await tx.update(users).set({ settings: { ...row.settings, ...parsed.data } }).where(eq(users.id, user.id));
     const { monthlyTokenLimit, alertPct } = parsed.data;
     await auditAs(tx, who(user.id), "settings.limits", user.id, `limit ${monthlyTokenLimit} · warn ${alertPct}%`);
-    // D-core2-5g: a higher limit lets the runs that waited for it go on (once; still over it, they wait again).
-    if (limitRaised(row.settings.monthlyTokenLimit, monthlyTokenLimit)) resumed = await resumeFixed(tx, user.id, "limit");
+    // D-core2-5g / D-rev23: the runs that waited for the limit go on only when it is above this month's use.
+    const used = (await monthSummary(tx, user.id)).total;
+    const fixes = limitFixes(monthlyTokenLimit, used);
+    if (fixes) resumed = await resumeFixed(tx, user.id, "limit");
     revalidate("/settings", "layout");
     revalidate("/settings/usage");
-    return { ok: true, message: T.limitSaved };
+    return { ok: true, message: fixes ? T.limitSaved : T.limitBelowUsed(used) };
   });
   announceResumed(resumed);
   return res;

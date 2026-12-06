@@ -46,5 +46,5 @@ export type SetupFix = "key" | "limit";
 export const fixedBy = (fix: SetupFix, kind: string | null | undefined, stepId: string | null | undefined): boolean =>
   kind === "SETUP" && stepId === `~setup:${fix}`;
 
-/** True when the new monthly limit is higher than the old one (only then a limit wait goes on). */
-export const limitRaised = (before: number | undefined, after: number): boolean => after > (before ?? 0);
+/** D-rev23: true when the new monthly limit is above the tokens used this month (only then a limit wait goes on). */
+export const limitFixes = (limit: number, used: number): boolean => limit > used;

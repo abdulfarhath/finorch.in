@@ -1,7 +1,8 @@
 /**
  * CORE2-5 follow-up (D-core2-5h): a held run with NO tab open at all. The run's pinned tab and every other tab close;
  * the run waits ("the tab closed") and the bench still goes idle (the world settles, the scenario ends). Before the
- * fix the replay looked again every 5 s for ever on `no_page` (a short timer: the bench clock never settled).
+ * fix the replay looked again every 5 s for ever on `no_page` (a short timer: the bench clock never settled). D-rev23:
+ * the extension now answers `tab_gone` (a fact: the run had a tab, no allowed tab is open), so the gateway holds it at once.
  */
 import "../harness/env";
 import assert from "node:assert/strict";

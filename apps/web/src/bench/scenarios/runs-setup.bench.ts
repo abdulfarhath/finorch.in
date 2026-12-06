@@ -88,3 +88,21 @@ scenario("runs:raised-limit-goes-on-by-itself", {}, async (w) => {
   await w.idle();
   assert.equal((await goesOn()).length, 1, "once");
 });
+
+scenario("runs:two-limit-saves-at-once-go-on-once", {}, async (w) => {
+  // D-rev23: two Settings saves at the same time (two tabs, a double press) end the limit wait once: one "goes on"
+  // line, one audit row. The second save finds the gate closed (closeSetupGate under the run lock).
+  await w.human.say("message chinnu saying hi on whatsapp");
+  const run = (await lastRun(w))!;
+  await setLimit(w, 1);
+  await approveSend(w);
+  const [open] = await q<{ step_id: string | null }>(w, `select step_id from gate_events where run_id = '${run.id}' and closed_at is null`);
+  assert.equal(open?.step_id, "~setup:limit");
+  const both = await Promise.all([1, 2].map(() => w.as(() => saveLimit({ monthlyTokenLimit: 2_000_000, alertPct: 80 }))));
+  assert.ok(both.every((r) => r.ok));
+  await w.idle();
+  const lines = (await w.human.cards()).filter((c) => c.t === "text" && /token limit is higher now/.test(String(c.data.markdown)));
+  assert.equal(lines.length, 1, "one line");
+  const [a] = await q<{ n: number }>(w, `select count(*)::int as n from audit_log where target = '${run.id} · setup fixed: limit' and action = 'run.continue'`);
+  assert.equal(a!.n, 1, "one audit row");
+});

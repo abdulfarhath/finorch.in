@@ -245,6 +245,25 @@ export async function closeGate(tx: Tx, runId: string) {
   return run.status === S.waiting_human || run.status === S.needs_repair ? transition(tx, runId, S.running) : run;
 }
 
+/**
+ * D-rev23 (D-core2-5g): a Settings fix ends one SETUP wait. The run row is locked first; then only the open gate of
+ * kind SETUP whose step id is exactly this cause marker (`~setup:key` / `~setup:limit`) is closed. Any other open
+ * gate (a SUBMIT or LOGIN gate opened in between, a hold, another cause) stays open: R4, never closed without the
+ * user. null: nothing closed (the run moved on, or the gate was closed already, e.g. by a second save at once).
+ */
+export async function closeSetupGate(tx: Tx, runId: string, stepId: string) {
+  const run = await lockRun(tx, runId);
+  if (run.status !== S.waiting_human) return null;
+  const now = new Date();
+  const closed = await tx.update(gateEvents).set({ closedAt: now })
+    .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt), eq(gateEvents.kind, "SETUP"), eq(gateEvents.stepId, stepId)))
+    .returning({ openedAt: gateEvents.openedAt });
+  if (!closed.length) return null;
+  const secs = closed.reduce((n, g) => n + Math.max(0, Math.round((now.getTime() - g.openedAt.getTime()) / 1000)), 0);
+  if (secs > 0) await tx.update(runs).set({ activeHumanS: sql`${runs.activeHumanS} + ${secs}` }).where(eq(runs.id, runId));
+  return transition(tx, runId, S.running);
+}
+
 /** Run + steps + gates for the run page. */
 export async function runDetail(tx: Tx, runId: string) {
   const [run] = await tx.select().from(runs).where(eq(runs.id, runId));

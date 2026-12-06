@@ -2,7 +2,7 @@
 // could not open wait for the user (waiting_human + gate SETUP); page changed needs repair; the rest stay paused.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fixedBy, limitRaised, setupStep, setupLines, waitKind } from "./wait-kind.ts";
+import { fixedBy, limitFixes, setupStep, setupLines, waitKind } from "./wait-kind.ts";
 
 test("A1: token cap, no key, site rule and could not open are a SETUP wait (waiting_human), not paused", () => {
   for (const c of ["LIMIT_REACHED", "KEY_FAILED", "RULE_STOP", "OPEN_FAILED"] as const) assert.equal(waitKind(c), "setup", c);
@@ -49,9 +49,9 @@ test("D-core2-5g: a key fixes only a key wait; a raised limit fixes only a month
   }
 });
 
-test("D-core2-5g: the limit counts as raised only when the new one is higher", () => {
-  assert.equal(limitRaised(1, 2_000_000), true);
-  assert.equal(limitRaised(2_000_000, 2_000_000), false);
-  assert.equal(limitRaised(2_000_000, 100), false);
-  assert.equal(limitRaised(undefined, 100), true);
+test("D-rev23: a new limit lets a limit wait go on only when it is above the tokens used this month", () => {
+  assert.equal(limitFixes(2_000_000, 150_000), true);
+  assert.equal(limitFixes(150_000, 150_000), false, "equal to the use: the next AI call stops again");
+  assert.equal(limitFixes(100_000, 150_000), false, "raised but still below the use");
+  assert.equal(limitFixes(10_000, 0), true);
 });
