@@ -1,13 +1,16 @@
 /**
- * loop 9.8 (SPEC-2 §2, brief 2.7): Settings is one page. The old sub-routes only redirect into its sections;
- * the rules page keeps a clean `?domain=` (the chat's "check site" link) and drops anything else.
+ * D-168 / U10 (owner, 6 Dec night): settings in one place, a left list of sections (Profile, Memory, Sites, Usage,
+ * Files, Security, This browser), each a route under /settings. Old URLs land on the matching section: the pages
+ * /memory, /usage and /files, the anchors of loop 9.8's one long page, and /settings/devices/pair (simulator e2e).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import FilesRedirect from "../files/page";
+import MemoryRedirect from "../memory/page";
+import UsageRedirect from "../usage/page";
 import PairRedirect from "./devices/pair/page";
-import RulesRedirect from "./rules/page";
-import SecurityRedirect from "./security/page";
-import { SECTIONS } from "./sections";
+import ProfileRedirect from "./profile/page";
+import { OLD_ANCHORS, SECTIONS, sectionHref, sectionOfHash, sectionOfPath, settingsHref } from "./sections";
 
 async function target(run: () => unknown): Promise<string> {
   try {
@@ -20,32 +23,57 @@ async function target(run: () => unknown): Promise<string> {
   assert.fail("no redirect");
 }
 
-test("the settings page has the five sections in order", () => {
-  assert.deepEqual(SECTIONS, ["api-key", "sites", "browser", "theme", "sign-out"]);
+test("the settings sections, in list order", () => {
+  assert.deepEqual(SECTIONS, ["profile", "memory", "sites", "usage", "files", "security", "browser"]);
 });
 
-test("/settings/rules redirects to the sites section", async () => {
-  assert.equal(await target(() => RulesRedirect({ searchParams: Promise.resolve({}) })), "/settings#sites");
+test("each section is its own route; profile is /settings", () => {
+  assert.equal(sectionHref("profile"), "/settings");
+  assert.equal(sectionHref("memory"), "/settings/memory");
+  assert.equal(sectionHref("browser"), "/settings/browser");
 });
 
-test("/settings/rules?domain= keeps a clean host", async () => {
+test("settingsHref takes a section or an old anchor name, and keeps a clean domain", () => {
+  assert.equal(settingsHref("sites", "example.com"), "/settings/sites?domain=example.com");
+  assert.equal(settingsHref("api-key"), "/settings/usage");
+  assert.equal(settingsHref("sign-out"), "/settings/security");
+  assert.equal(settingsHref("theme"), "/settings");
+});
+
+test("an old /settings#anchor link maps to its section", () => {
+  for (const [anchor, section] of Object.entries(OLD_ANCHORS)) assert.equal(sectionOfHash(`#${anchor}`), section);
+  assert.equal(sectionOfHash("#nothing"), null);
+  assert.equal(sectionOfHash(""), null);
+  assert.equal(sectionOfHash("#constructor"), null, "only own keys");
+});
+
+test("the section shown at a path (for the list's aria-current)", () => {
+  assert.equal(sectionOfPath("/settings"), "profile");
+  assert.equal(sectionOfPath("/settings/memory"), "memory");
+  assert.equal(sectionOfPath("/settings/devices/pair"), "profile");
+});
+
+test("/memory redirects to the memory section", async () => {
+  assert.equal(await target(() => MemoryRedirect({ searchParams: Promise.resolve({}) })), "/settings/memory");
+});
+
+test("/usage redirects to the usage section, keeping ?by=", async () => {
+  assert.equal(await target(() => UsageRedirect({ searchParams: Promise.resolve({}) })), "/settings/usage");
+  assert.equal(await target(() => UsageRedirect({ searchParams: Promise.resolve({ by: "run" }) })), "/settings/usage?by=run");
+});
+
+test("/files redirects to the files section, keeping ?kind= and ?file= (chat file cards)", async () => {
   assert.equal(
-    await target(() => RulesRedirect({ searchParams: Promise.resolve({ domain: "Example.com" }) })),
-    "/settings?domain=example.com#sites",
+    await target(() => FilesRedirect({ searchParams: Promise.resolve({ kind: "upload", file: "f1", other: "x" }) })),
+    "/settings/files?kind=upload&file=f1",
   );
+  assert.equal(await target(() => FilesRedirect({ searchParams: Promise.resolve({ file: ["a", "b"] }) })), "/settings/files");
 });
 
-test("/settings/rules drops a domain that is not a host", async () => {
-  assert.equal(
-    await target(() => RulesRedirect({ searchParams: Promise.resolve({ domain: "https://x.com/a?b#c" }) })),
-    "/settings#sites",
-  );
+test("/settings/profile redirects to /settings", async () => {
+  assert.equal(await target(() => ProfileRedirect()), "/settings");
 });
 
-test("/settings/security redirects to the sign-out section", async () => {
-  assert.equal(await target(() => SecurityRedirect()), "/settings#sign-out");
-});
-
-test("/settings/devices/pair redirects to the browser section", async () => {
-  assert.equal(await target(() => PairRedirect()), "/settings#browser");
+test("/settings/devices/pair redirects to the this-browser section", async () => {
+  assert.equal(await target(() => PairRedirect()), "/settings/browser");
 });

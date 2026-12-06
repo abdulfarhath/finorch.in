@@ -72,7 +72,7 @@ export type RefKind = "outlook_mail" | "outlook_reply" | "onedrive_item";
 
 /** Reads a ref the brain named: its value must be our JSON with this kind tag and a Graph id. null otherwise. */
 export async function readRef(ctx: ToolCtx, ref: string, kind: RefKind): Promise<Record<string, unknown> & { id: string } | null> {
-  const raw = await ctx.valueOf?.(ref);
+  const raw = await ctx.getValue?.(ref);
   if (!raw) return null;
   try {
     const j = JSON.parse(raw) as Record<string, unknown>;

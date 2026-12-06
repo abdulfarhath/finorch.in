@@ -44,7 +44,7 @@ Never stop a server you did not start. Never print `.env`.
 ## The gate (before every commit)
 
 ```
-pnpm typecheck && pnpm test && npx eslint <changed files>
+pnpm typecheck && pnpm test && npx eslint <changed files>    # pnpm test also runs the scenario bench (pnpm bench, CORE2-0)
 ```
 
 Tests are REQUIRED. Write or extend a test for every change (`*.test.ts` next to the code, run by `tsx --test`).
@@ -100,7 +100,7 @@ rows (`DECISIONS_TAKEN.md`, v1) = `archive/history/` (same tag).
 
 | Need | File |
 |---|---|
-| Current spec (loop) | `specs/SPEC-3-finorch-m11.md` |
+| Current spec (loop) | `specs/SPEC-5-core-v2.md` (core v2, milestone CORE2; research `docs/product/RESEARCH-core-v2.md`) |
 | Part J spec | `specs/SPEC-4-agent-parity.md` |
 | Plan (one list) | `loop/fix_plan.json` (`MODE=status ./loop/loop.sh` prints it) |
 | Status | `docs/STATUS.md` |
@@ -130,7 +130,7 @@ rows (`DECISIONS_TAKEN.md`, v1) = `archive/history/` (same tag).
 |---|---|
 | FINORCH (the main agent you chat with) | `orchestrator` |
 | agent | `agent` |
-| subagent (a saved task) | `subagent` (tables and routes may say `skill`) |
+| skill (a saved task; D-167, "subagent" is banned on screen) | `subagent` (tables and routes may say `skill`) |
 | helper (internal AI roles) | explorer, resolver, router, recipe-tidy |
 
 All screen words live in `packages/shared/src/terms.ts`. Old words (commander, officer, soldier, "orchesh") are

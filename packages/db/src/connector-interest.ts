@@ -2,6 +2,8 @@
  * D-156 connectors: the user's "notify me" notes (one row per user and connector). The caller checks the id against
  * the catalog (packages/shared/src/connectors.ts); this store checks its shape again before it writes. RLS
  * (owner_only on user_id, migration 0016) keeps each user's rows to that user.
+ * D-169: the page no longer has "notify me"; the table and this store stay (no migration), not exported from the
+ * package index until a feature needs them again.
  */
 import { and, eq } from "drizzle-orm";
 import type { Tx } from "./client.ts";

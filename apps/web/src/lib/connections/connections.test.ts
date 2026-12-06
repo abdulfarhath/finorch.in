@@ -9,9 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
-import type { ConnectionInfo, ConnectionRow } from "@orchesh/db";
-import type { ConnectionStatus, TokenSet } from "@orchesh/shared";
-import type { ConnStore, LockedConn } from "./tokens";
+import { memStore } from "./testkit";
 
 process.env.KEY_PROVIDER = "local";
 process.env.LOCAL_MASTER_KEY = randomBytes(32).toString("base64");
@@ -90,41 +88,6 @@ const server = createServer(async (req, res) => {
   return json(404, {});
 });
 
-// ── in-memory connection store with the real vault sealing (the DB store is tested in packages/db) ──
-type Db = typeof import("@orchesh/db");
-function memStore(db: Pick<Db, "sealTokens">) {
-  const rows = new Map<string, ConnectionRow>();
-  let ids = 0;
-  let lock: Promise<unknown> = Promise.resolve();
-  const store: Omit<ConnStore, "locked"> & { rows: typeof rows } = {
-    rows,
-    get: async (p: string) => rows.get(p) ?? null,
-    list: async (): Promise<ConnectionInfo[]> => [...rows.values()].map(({ tokenCiphertext: _t, ...r }) => r),
-    saveTokens: async (p: string, t: TokenSet, m: { scopes: readonly string[]; accountLabel: string | null }) => {
-      const id = rows.get(p)?.id ?? `0190a000-0000-7000-8000-${String(++ids).padStart(12, "0")}`;
-      rows.set(p, { id, provider: p, status: "connected", scopes: [...m.scopes], accountLabel: m.accountLabel, config: null, lastUsedAt: null, tokenCiphertext: await db.sealTokens(id, t) });
-      return id;
-    },
-    replaceTokens: async (r: { id: string }, t: TokenSet) => {
-      const row = [...rows.values()].find((x) => x.id === r.id)!;
-      row.tokenCiphertext = await db.sealTokens(r.id, t);
-      row.status = "connected";
-    },
-    setStatus: async (p: string, s: ConnectionStatus) => { rows.get(p)!.status = s; },
-    remove: async (p: string) => rows.delete(p),
-    touch: async (p: string) => { const r = rows.get(p); if (r) r.lastUsedAt = new Date(); },
-  };
-  return {
-    ...store,
-    // Like SELECT … FOR UPDATE: one locked section at a time.
-    locked: <T>(_p: string, fn: (s: LockedConn) => Promise<T>): Promise<T> => {
-      const next = lock.then(() => fn(store));
-      lock = next.catch(() => undefined);
-      return next;
-    },
-  };
-}
-
 // Every text that leaves code in this test: prompt vars, cards, notes, logs.
 const out: string[] = [];
 const logs: string[] = [];
@@ -193,7 +156,7 @@ test("the demo connector: connect, read, brain sees names, send on Yes, refresh,
   assert.deepEqual(await finish({}), { ok: false, why: "exchange_failed" }, "a code works once");
 
   // 3. saved sealed.
-  const store = memStore(db);
+  const store = memStore();
   await store.saveTokens("demo", f.tokens, { scopes: f.scopes, accountLabel: f.accountLabel });
   const row = store.rows.get("demo")!;
   assert.ok(!row.tokenCiphertext.includes(fake.access) && !row.tokenCiphertext.includes(fake.refresh), "no token as plain text");
@@ -207,7 +170,7 @@ test("the demo connector: connect, read, brain sees names, send on Yes, refresh,
     available: async () => (await store.list()).filter((r) => r.status === "connected")
       .flatMap((r) => reg.toolsFor([r.provider]).map((tool) => ({ tool, provider: r.provider, app: "Demo", apiHosts: reg.providerById(r.provider)!.apiHosts ?? [] }))),
     putValue: async (name: string, label: string, value: string) => { vault.set(name, { label, value }); return name; },
-    valueOf: async (name: string) => vault.get(name)?.value ?? null,
+    getValue: async (name: string) => vault.get(name)?.value ?? null,
     // Labels and stamps of named values (the app keeps text_hash; here a sha256), never the value.
     stamps: async (names: readonly string[]) => new Map(names.flatMap((n) => {
       const v = vault.get(n);
@@ -314,11 +277,10 @@ test("summaries are checked again: a tool that puts a value or a token in its su
 });
 
 test("D-rev13: the approve card says what goes and to whom (the brain never sees it); a Yes runs in three steps", async () => {
-  const db = await import("@orchesh/db");
   const reg = await import("./index");
   const { useConnector, stampsChanged, approveSteps } = await import("./run-tool");
   const { cardLine } = await import("../brain/context");
-  const store = memStore(db);
+  const store = memStore();
   await store.saveTokens("demo", { access_token: "AT-x" }, { scopes: [], accountLabel: null });
   const vault = new Map([
     ["session.demo_invoices", { label: "Invoices from Demo", value: "[{\"no\":\"INV-9001\"}]" }],
@@ -330,7 +292,7 @@ test("D-rev13: the approve card says what goes and to whom (the brain never sees
     store, userId: USER, sessionId: "s1", chatId: CHAT, env,
     available: async () => reg.toolsFor(["demo"]).map((tool) => ({ tool, provider: "demo", app: "Demo", apiHosts: [] })),
     putValue: async (name: string) => name,
-    valueOf: async (name: string) => vault.get(name)?.value ?? null,
+    getValue: async (name: string) => vault.get(name)?.value ?? null,
     stamps: async (names: readonly string[]) => new Map(names.flatMap((n) => {
       const v = vault.get(n);
       return v ? [[n, { label: v.label, stamp: stampOf(v.value) }] as const] : [];
@@ -374,6 +336,38 @@ test("D-rev13: the approve card says what goes and to whom (the brain never sees
   assert.match(closedWords("changed"), /values changed.*Ask again/);
 });
 
+test("D-secret1: a tool call that names session.mail_1 (input or summary) is not refused; a real secret still is", async () => {
+  const reg = await import("./index");
+  const { useConnector, safeSummary } = await import("./run-tool");
+  const store = memStore();
+  await store.saveTokens("demo", { access_token: "AT-x" }, { scopes: [], accountLabel: null });
+  const vault = new Map([
+    ["session.mail_1", { label: "Mail 1", value: "ca@client.example" }],
+    ["session.demo_invoices_2", { label: "Invoices 2", value: "[{\"no\":\"INV-9002\"}]" }],
+  ]);
+  const deps = {
+    store, userId: USER, sessionId: "s1", chatId: CHAT, env,
+    available: async () => reg.toolsFor(["demo"]).map((tool) => ({ tool, provider: "demo", app: "Demo", apiHosts: [] })),
+    putValue: async (name: string) => name,
+    getValue: async (name: string) => vault.get(name)?.value ?? null,
+    stamps: async (names: readonly string[]) => new Map(names.flatMap((n) => {
+      const v = vault.get(n);
+      return v ? [[n, { label: v.label, stamp: createHash("sha256").update(v.value).digest("hex") }] as const] : [];
+    })),
+    createCall: async () => "0190a000-0000-7000-8000-0000000000e3",
+  };
+  const r = await useConnector(deps, { tool: "demo.send_note", input: { note: "session.demo_invoices_2", to: "session.mail_1" } });
+  assert.ok(r.ok, r.ok ? "" : r.note);
+  assert.match((r.card.data as { markdown: string }).markdown, /It sends: Invoices 2, Mail 1\./);
+  assert.equal(safeSummary("Sent to session.mail_1, session.mail_2 and session.mail_3.", [], 0), "Sent to session.mail_1, session.mail_2 and session.mail_3.");
+  // A real secret is still refused, in the input and in the summary (made-up values).
+  for (const note of ["password is Tiger@123", "pwd=Tiger@123", "otp is 482913", "key ghp_ABCDEFGHIJKLMNOPQRSTuvwx1234"]) {
+    const bad = await useConnector(deps, { tool: "demo.send_note", input: { note, to: "session.mail_1" } });
+    assert.equal(bad.ok, false, note);
+  }
+  assert.equal(safeSummary("Sent to session.mail_1 with password Tiger@123", [], 0), "Done.");
+});
+
 test("D-rev13: refresh under a lock (one refresh for two callers); only invalid_grant ends the link; a 401 gets one retry", async () => {
   const db = await import("@orchesh/db");
   const reg = await import("./index");
@@ -386,7 +380,7 @@ test("D-rev13: refresh under a lock (one refresh for two callers); only invalid_
   const back = new URL((await fetch(s.location, { redirect: "manual" })).headers.get("location")!);
   const f = await finishAuth(p, { userId: USER, appUrl: APP_URL, secret: SECRET, env, query: back.searchParams, cookie: s.cookie.value });
   assert.ok(f.ok);
-  const store = memStore(db);
+  const store = memStore();
   await store.saveTokens("demo", f.tokens, { scopes: f.scopes, accountLabel: f.accountLabel });
   const t0 = await db.openTokens(store.rows.get("demo")!);
   const late = t0.expires_at! - 30_000;
@@ -413,7 +407,6 @@ test("D-rev13: refresh under a lock (one refresh for two callers); only invalid_
     store, userId: USER, sessionId: "s1", chatId: CHAT, env,
     available: async () => reg.toolsFor(["demo"]).map((tool) => ({ tool, provider: "demo", app: "Demo", apiHosts: [] })),
     putValue: async (name: string) => name,
-    valueOf: async () => null, // (else TS takes Object.prototype.valueOf)
     createCall: async () => "0190a000-0000-7000-8000-0000000000e3",
   };
   fake.refreshStatus = 503;

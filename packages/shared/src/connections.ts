@@ -67,7 +67,7 @@ export interface ToolCtx {
    * Optional: the real value of a session value the brain named in the input (`session.client_email`), for code to
    * use (like typing it on a page). null when there is none. Never put it in the summary. Secrets are never given.
    */
-  valueOf?(name: string): Promise<string | null>;
+  getValue?(name: string): Promise<string | null>;
   /**
    * Optional (D-162): a session file the brain named in the input (`file.x`), for code to send to the app (an upload).
    * null when there is none. The content never goes in the summary (code checks it again) or to the AI.

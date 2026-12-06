@@ -182,8 +182,18 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
   const [value, setValue] = useState("");
   const inputId = useId();
   const words = handoffWords(data.kind, f?.site);
-  // A step handed over (stuck, outside page) keeps its own first line: it says which step it is.
-  const own = data.kind === "OTHER" ? data.instructions[0] : undefined;
+  // A step handed over (stuck, outside page) keeps its own words: they say which step it is. CORE2-5 (RN-5, A1): all
+  // of them ("needs repair: step n", a setup wait's whole reason), less the button line the card shows itself.
+  // D-rev21 (R2): value-blind lines only. A step card (stepNo > 0) shows its first line and the "needs repair: step n."
+  // words; never the resolver's detail (page text can hold a value). A step-0 card (setup wait, hold) is all code words.
+  const repair = data.instructions.map((l) => /^needs repair: step \d+\./i.exec(l)?.[0]).find(Boolean);
+  const own = data.kind !== "OTHER" ? undefined
+    : data.stepNo > 0 ? [data.instructions[0], repair].filter(Boolean).join(" ")
+    : data.instructions.filter((l) => l !== "Then press the button here.").join(" ");
+  // CORE2-5 RN-5: a gate card says what the run waits for ("Waiting for you: sign in to WhatsApp.").
+  const waiting = data.kind !== "OTHER" ? data.instructions.find((l) => /^waiting for you:/i.test(l)) : undefined;
+  // Step 0 is not a step: a setup wait or a browser/tab hold. It has no "do this step" line.
+  const stepLine = data.kind !== "OTHER" || data.stepNo > 0;
   const save = (e: FormEvent) => {
     e.preventDefault();
     onAction({ type: "gate_input_save", runId: data.runId, stepNo: data.stepNo, value });
@@ -196,13 +206,16 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
         actions={
           <>
             <Btn primary onClick={() => onAction({ type: "continue", runId: data.runId })}>{words.button}</Btn>
-            <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to tab</Btn>
+            {data.useTab
+              ? <Btn onClick={() => onAction({ type: "use_tab", runId: data.runId })}>use this tab</Btn>
+              : <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to tab</Btn>}
           </>
         }
       >
         <p className="tpl-wrap">
+          {waiting && <>{waiting} </>}
           {own && <>{own} </>}
-          {words.line}
+          {stepLine && words.line}
         </p>
         {data.needsInput && (
           <form className="tpl-inline" onSubmit={save}>
@@ -376,17 +389,31 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
 /** loop 9.6: the learning run's draft is saved from its result card: name field + [Save] (saves and signs, loop 4.2). */
 function SaveBox({ save, onAction }: { save: NonNullable<ResultData["save"]>; onAction: RendererProps<ResultData>["onAction"] }) {
   const [name, setName] = useState(save.name);
+  // D-rev20 (review 8): asked once: the agent to keep the skill under, or a new one named after it.
+  const [where, setWhere] = useState(save.agentId);
   const id = useId();
   const ok = name.trim().length >= 2;
   return (
     <div className="tpl-inline">
       <label htmlFor={id} className="tpl-sr-only">{TERMS.subagent} name</label>
       <input id={id} className="input" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-invalid={!ok} placeholder={`${TERMS.subagent} name`} />
+      {save.choices && (
+        <>
+          <label htmlFor={`${id}-agent`}>keep it under</label>
+          <select id={`${id}-agent`} className="input" value={where} onChange={(e) => setWhere(e.target.value)}>
+            {save.choices.map((c) => <option key={c.agentId} value={c.agentId}>{c.name}</option>)}
+            <option value="new">a new agent: {name.trim() || save.name}</option>
+          </select>
+        </>
+      )}
       <Btn
         primary
         disabled={!ok}
         onClick={() =>
-          onAction({ type: "subagent_save", draftSkillId: save.draftSkillId, name: name.trim(), place: { kind: "agent", agentId: save.agentId } })
+          onAction({
+            type: "subagent_save", draftSkillId: save.draftSkillId, name: name.trim(),
+            place: where === "new" ? { kind: "new", name: name.trim() } : { kind: "agent", agentId: where },
+          })
         }
       >
         {TERMS.saveSubagent}

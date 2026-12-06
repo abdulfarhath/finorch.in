@@ -6,11 +6,18 @@
  * A provider is "ready" (shows [connect]) when both env vars it names are set. The values are read here only to
  * check they exist; they are used by oauth.ts and tokens.ts and never logged.
  */
+import type { ConnectionInfo } from "@orchesh/db";
 import { PROVIDER_RE, TOOL_NAME_RE, type ConnectorTool, type OAuthProvider } from "@orchesh/shared";
+import type { AvailableTool } from "./run-tool";
 
-const g = globalThis as unknown as { finorchConnectors?: { providers: Map<string, OAuthProvider>; tools: Map<string, ConnectorTool[]> } };
+/** Tools that come from a connection row instead of the registry (C4: a custom MCP server's tools in its `config`). */
+export type ToolSource = (rows: readonly ConnectionInfo[]) => AvailableTool[];
+
+const g = globalThis as unknown as {
+  finorchConnectors?: { providers: Map<string, OAuthProvider>; tools: Map<string, ConnectorTool[]>; sources: Map<string, ToolSource> };
+};
 // One registry per server process (Next.js may load this module more than once).
-const reg = (g.finorchConnectors ??= { providers: new Map(), tools: new Map() });
+const reg = (g.finorchConnectors ??= { providers: new Map(), tools: new Map(), sources: new Map() });
 
 export function registerProvider(p: OAuthProvider): void {
   if (!PROVIDER_RE.test(p.id) || p.id.startsWith("mcp:")) throw new Error(`bad provider id ${p.id}`);
@@ -45,3 +52,7 @@ export function toolsFor(providerIds: readonly string[]): ConnectorTool[] {
 
 /** Every registered provider id (for the /connectors page). */
 export const registeredProviders = (): string[] => [...reg.providers.keys()];
+
+/** C4: adds a source of per-connection tools (one per key; a second call replaces it). */
+export const registerToolSource = (key: string, s: ToolSource): void => { reg.sources.set(key, s); };
+export const toolSources = (): ToolSource[] => [...reg.sources.values()];

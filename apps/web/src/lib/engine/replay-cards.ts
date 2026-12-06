@@ -14,11 +14,12 @@
  */
 import { runName } from "../list-format";
 import {
-  agents, aiUsage, and, asc, chatOfRun, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
+  agents, aiUsage, and, asc, chatOfRun, desc, eq, evidence, messages, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
 } from "@orchesh/db";
-import { ENUMS, type HandoverKind, type Recipe, type StepMethod } from "@orchesh/shared";
+import { ENUMS, type HandoverKind, type Recipe, type StepMethod, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
 import type * as T from "@/components/templates/schemas";
+import { waitingWhat } from "@/components/templates/waiting";
 import { KIND_LABEL } from "../evidence";
 import { doneSteps, replayEstimate } from "./end-summary";
 import { appendCard, chatOf } from "../orchestrator-chat";
@@ -75,6 +76,18 @@ export async function appendRunCard(tx: Tx, userId: string, sessionId: string, c
   await appendCard(tx, userId, "assistant", card, { by: "code", chatId });
 }
 
+/**
+ * D-rev21 (A1): true when the run's newest your_turn card already says these lines. A setup wait whose cause did not
+ * change (the user pressed done, the cap is still reached) keeps its one card: no second card.
+ */
+export async function sameTurnCard(tx: Tx, runId: string, lines: readonly string[]): Promise<boolean> {
+  const [m] = await tx.select({ card: messages.card }).from(messages)
+    .where(sql`${messages.card}->>'t' = 'your_turn' and ${messages.card}->'data'->>'runId' = ${runId}`)
+    .orderBy(desc(messages.createdAt)).limit(1);
+  const ins = (m?.card as { data?: { instructions?: unknown } } | undefined)?.data?.instructions;
+  return Array.isArray(ins) && JSON.stringify(ins) === JSON.stringify(lines);
+}
+
 /** Plain error card for a training / demo run: which step failed, in plain words (CARRY_OVER §3). */
 export const runErrorCard = (runId: string, message: string, code: T.ErrorData["code"] = "UNKNOWN", canRetry = false): TemplateCardValue =>
   errorCard(runId, code, message, canRetry);
@@ -96,8 +109,9 @@ const SAY: Partial<Record<HandoverKind, string>> = {
 /** your_turn for a gate, or for a step handed to you (`intent` = the step that could not be done; plain words). */
 export function yourTurnCard(runId: string, stepNo: number, kind: HandoverKind, intent?: string, why?: string): TemplateCardValue {
   const gate = CHECKPOINT[kind];
+  // CORE2-5 RN-5: a gate says what the run waits for ("waiting for you: sign in to …"), never only "paused".
   const lines = gate
-    ? [SAY[kind]!]
+    ? [`Waiting for you: ${waitingWhat({ gate, site: null })}.`, SAY[kind]!]
     : [clip(`I could not do step ${stepNo}${intent ? ` (${intent})` : ""}. Do this one step yourself on the portal tab.`, 120)];
   if (why) lines.push(clip(why, 120));
   lines.push("Then press the button here."); // M8 F6: the card's own button (handoffWords), never the side panel
@@ -244,7 +258,7 @@ export async function saveSubagentFacts(tx: Tx, runId: string, agentId: string, 
 export async function saveSubagentCard(
   tx: Tx, runId: string, d: { draftSkillId: string; name: string; summary: string; agentId: string },
 ): Promise<TemplateCardValue> {
-  const name = d.name.trim().length >= 2 ? clip(d.name.trim(), 40) : "New subagent";
+  const name = d.name.trim().length >= 2 ? clip(d.name.trim(), 40) : SKILL_MSG_TERMS.newName;
   const card = await resultCard(tx, runId, d.summary);
   return { ...card, data: { ...(card.data as object), save: { draftSkillId: d.draftSkillId, name, agentId: d.agentId } } };
 }

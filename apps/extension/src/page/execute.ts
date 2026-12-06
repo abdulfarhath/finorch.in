@@ -41,6 +41,9 @@ export const zExecFailure = z.enum([
   "not_typed",
   // M12 J6: the user steered or said stop (`abort_step`): the act stopped at its next wait. No snapshot follows.
   "aborted",
+  // D-rev20: a pinned run's tab is closed (or the tab id now shows another site): nothing ran, no other tab was used.
+  // The server holds the run ("the tab closed"). No snapshot follows.
+  "tab_gone",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 /** `way`: how a CLICK took effect (F2, for logs only; the worker does not forward it). */

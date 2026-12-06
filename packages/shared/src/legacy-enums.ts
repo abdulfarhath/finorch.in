@@ -23,7 +23,8 @@ export type FieldState = (typeof ENUMS.fieldState)[number];
  * `gateKind` dropped. The replay loop still hands those to the user; gate_events.kind still stores them.
  */
 // shortcut: BLOCKED / MISSING_DATA / PORTAL_DOWN hand-overs kept beside the 9 real gates — upgrade: FX5.5 / FX6.1 / FX7.1 turn them into the stuck step, missing_data card and a plain error, then drop this list
-const HANDOVER_KINDS = [...ENUMS.gateKind, "BLOCKED", "MISSING_DATA", "PORTAL_DOWN"] as const;
+// D-rev20 (CORE2-5 A1): SETUP = the run waits for its browser or its tab (socket lost, pinned tab gone); no SQL needed.
+const HANDOVER_KINDS = [...ENUMS.gateKind, "BLOCKED", "MISSING_DATA", "PORTAL_DOWN", "SETUP"] as const;
 export type HandoverKind = (typeof HANDOVER_KINDS)[number];
 export const zHandoverKind = z.enum(HANDOVER_KINDS);
 

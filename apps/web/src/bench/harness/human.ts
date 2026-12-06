@@ -1,0 +1,181 @@
+/**
+ * CORE2-0 bench: the scripted user. Everything goes through the REAL server actions of the chat page
+ * (app/(app)/chat/actions.ts: giveOrder, runAction, newChat) as the signed-in owner (S2), and every `start` the app
+ * would send to the extension goes to the fake extension. Page work the user does by hand (the captcha, pressing a
+ * site's own button) happens in the fake browser; the side panel's "i did it, continue" is `pressContinue()`.
+ * Each call waits for `world.idle()`, so a scenario reads a settled world.
+ */
+import { putSessionValue, withUser } from "@orchesh/db";
+import { giveOrder, newChat, runAction, type ChatResult } from "@/app/(app)/chat/actions";
+import { appDb } from "@/lib/db";
+import { userSession } from "@/lib/orchestrator-chat";
+import { tick } from "./browser";
+import type { World } from "./world";
+
+type Card = { t: string; data: Record<string, unknown> };
+type Button = { label: string; action: Record<string, unknown> };
+
+export class Human {
+  chatId: string | undefined;
+  /** Every reply the server actions gave, in order. */
+  readonly results: { what: string; r: ChatResult | { chatId?: string; error?: string } }[] = [];
+  /** Clock ticks of the user's own go-aheads for a Send / Submit: [Yes] on a card, or a press of the site's button. */
+  readonly goAheads: number[] = [];
+  /** D-rev21: the user's [use this tab] presses (run id, time): the user moves the run's pin (I4 allows that only). */
+  readonly rePins: { runId: string; at: number }[] = [];
+  /** Every text the user said in a chat (the invariants strip the user's own words from model requests, I9). */
+  readonly said: string[] = [];
+  /** Every extension start reply. */
+  readonly starts: { run_id: string; reply: unknown }[] = [];
+
+  constructor(private readonly w: World) {}
+
+  private async after(what: string, r: ChatResult): Promise<ChatResult> {
+    this.results.push({ what, r });
+    if (r.chatId) this.chatId = r.chatId;
+    if (r.start) {
+      const reply = await this.w.ext.start(r.start);
+      this.starts.push({ run_id: r.start.run_id, reply });
+    }
+    await this.w.idle();
+    return r;
+  }
+
+  /** Types a message in the order box of the open chat (or `chatId`) and presses Enter. */
+  async say(text: string, o: { chatId?: string } = {}): Promise<ChatResult> {
+    const chatId = o.chatId ?? this.chatId;
+    this.said.push(text);
+    const r = await this.w.as(() => giveOrder({ text, ...(chatId ? { chatId } : {}) }));
+    return this.after(`say ${text}`, r);
+  }
+
+  /** The new chat button. The new chat becomes the open one. */
+  async newChat(): Promise<string> {
+    const r = await this.w.as(() => newChat(this.chatId ? { chatId: this.chatId } : {}));
+    this.results.push({ what: "new chat", r });
+    if (!r.chatId) throw new Error(`bench: new chat failed: ${r.error ?? "no id"}`);
+    this.chatId = r.chatId;
+    await this.w.idle();
+    return r.chatId;
+  }
+
+  /** Opens another chat (the chat list). */
+  open(chatId: string): void {
+    this.chatId = chatId;
+  }
+
+  /** The cards of the open chat (or `chatId`), oldest first. */
+  async cards(chatId = this.chatId): Promise<Card[]> {
+    if (!chatId) return [];
+    return (await this.w.chatMessages(chatId)).map((m) => m.card);
+  }
+
+  /** The messages of the open chat (or `chatId`) with their role, oldest first. */
+  async messages(chatId = this.chatId): Promise<{ role: string; card: Card }[]> {
+    if (!chatId) return [];
+    return (await this.w.chatMessages(chatId)).map((m) => ({ role: m.role, card: m.card }));
+  }
+
+  /** The newest button with this label in the chat, or undefined. */
+  async button(label: string | RegExp, chatId = this.chatId): Promise<Button | undefined> {
+    const cards = await this.cards(chatId);
+    for (let i = cards.length - 1; i >= 0; i--) {
+      const bs = (cards[i]!.data.buttons ?? []) as Button[];
+      const b = bs.find((x) => (typeof label === "string" ? x.label === label : label.test(x.label)));
+      if (b) return b;
+    }
+    return undefined;
+  }
+
+  /** Presses a card button (the newest one with this label). */
+  async click(label: string | RegExp, o: { chatId?: string } = {}): Promise<ChatResult> {
+    const chatId = o.chatId ?? this.chatId;
+    const b = await this.button(label, chatId);
+    if (!b) throw new Error(`bench: no button "${String(label)}" in the chat`);
+    return this.action(b.action, chatId);
+  }
+
+  /** Any card action (what a card's button sends). */
+  async action(action: Record<string, unknown>, chatId = this.chatId): Promise<ChatResult> {
+    if (action.type === "use_tab") this.rePins.push({ runId: String(action.runId), at: tick() });
+    const r = await this.w.as(() => runAction(action, chatId ? { chatId } : {}));
+    return this.after(`action ${String(action.type)}`, r);
+  }
+
+  /** [Yes] on the newest "Click Send?" card. */
+  yes(o: { chatId?: string } = {}) {
+    this.goAheads.push(tick());
+    return this.click("Yes", o);
+  }
+
+  /** The newest missing_data card's values (save and continue). */
+  async answer(values: Record<string, string>, o: { chatId?: string; keep?: boolean } = {}): Promise<ChatResult> {
+    const chatId = o.chatId ?? this.chatId;
+    const card = [...(await this.cards(chatId))].reverse().find((c) => c.t === "missing_data");
+    if (!card) throw new Error("bench: no missing_data card to answer");
+    const runId = card.data.runId as string | undefined;
+    return this.action({
+      type: "missing_data_submit", ...(runId ? { runId } : {}), values: Object.entries(values).map(([key, value]) => ({ key, value })), fileKeys: [],
+      ...(o.keep !== undefined ? { keep: o.keep } : {}),
+    }, chatId);
+  }
+
+  /** [Save] on the newest result card (the name field as filled by the app, or `name`). */
+  async save(name?: string, o: { chatId?: string } = {}): Promise<ChatResult> {
+    const chatId = o.chatId ?? this.chatId;
+    const card = [...(await this.cards(chatId))].reverse().find((c) => c.data.save);
+    if (!card) throw new Error("bench: no result card with [Save]");
+    const s = card.data.save as { draftSkillId: string; name: string; agentId?: string };
+    const n = (name ?? s.name).slice(0, 40);
+    return this.action({ type: "subagent_save", draftSkillId: s.draftSkillId, name: n, place: s.agentId ? { kind: "agent", agentId: s.agentId } : { kind: "new", name: n } }, chatId);
+  }
+
+  /** "i did it, continue" in the side panel. */
+  async pressContinue(): Promise<void> {
+    await this.w.ext.pressContinue();
+    await this.w.idle();
+  }
+
+  /** The user types into a page field by hand (the captcha). */
+  async typeInPage(selector: string, text: string): Promise<void> {
+    const tab = this.w.ext.tab;
+    if (!tab) throw new Error("bench: the run has no tab");
+    const el = tab.document.querySelector<HTMLInputElement>(selector);
+    if (!el) throw new Error(`bench: no ${selector} on ${tab.url}`);
+    el.value = text;
+    el.dispatchEvent(new tab.window.Event("input", { bubbles: true }));
+    el.dispatchEvent(new tab.window.Event("change", { bubbles: true }));
+  }
+
+  /** The user ticks a page checkbox by hand (a declaration box). */
+  async tick(selector: string): Promise<void> {
+    const tab = this.w.ext.tab;
+    const el = tab?.document.querySelector<HTMLInputElement>(selector);
+    if (!tab || !el) throw new Error(`bench: no ${selector} in the run tab`);
+    el.checked = true;
+    el.dispatchEvent(new tab.window.Event("change", { bubbles: true }));
+    await tab.settle();
+  }
+
+  /** The user presses a site's own button by hand (the page's Sign in, Send). */
+  async pressInPage(selector: string): Promise<void> {
+    const tab = this.w.ext.tab;
+    if (!tab) throw new Error("bench: the run has no tab");
+    const el = tab.document.querySelector<HTMLElement>(selector);
+    if (!el) throw new Error(`bench: no ${selector} on ${tab.url}`);
+    this.goAheads.push(tick());
+    el.click();
+    await tab.settle();
+  }
+
+  /** Values in the user's work session (the vault path the app uses; canary-like test values only). */
+  async setValues(values: Record<string, { value: string; label: string }>): Promise<void> {
+    await withUser(appDb(), this.w.user.id, async (tx) => {
+      const s = await userSession(tx, this.w.user.id);
+      for (const [name, v] of Object.entries(values)) {
+        await putSessionValue(tx, { userId: this.w.user.id, sessionId: s.id, name, value: v.value, source: "you", label: v.label });
+      }
+    });
+    await this.w.idle();
+  }
+}

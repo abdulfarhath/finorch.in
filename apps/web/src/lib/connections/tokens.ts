@@ -13,7 +13,7 @@
  * call (a send after Yes runs outside any tx), an in-memory store in tests.
  */
 import {
-  deleteConnection, getConnection, listConnections, openTokens, replaceTokens, saveTokens, setStatus, touchConnection,
+  deleteConnection, getConnection, listConnections, openTokens, replaceTokens, saveTokens, setConnectionConfig, setStatus, touchConnection,
   type ConnectionInfo, type ConnectionRow, type Tx,
 } from "@orchesh/db";
 import { tokenSetOf, zTokenAnswer, type ConnectionStatus, type TokenSet } from "@orchesh/shared";
@@ -33,6 +33,8 @@ export interface ConnStore {
   setStatus(provider: string, status: ConnectionStatus): Promise<void>;
   remove(provider: string): Promise<boolean>;
   touch(provider: string): Promise<void>;
+  /** C4: the provider's settings (no secrets). */
+  setConfig(provider: string, config: Record<string, unknown>): Promise<void>;
   /** Runs `fn` with the link's row locked (its `get` reads FOR UPDATE); what `fn` writes is kept when it returns. */
   locked<T>(provider: string, fn: (s: LockedConn) => Promise<T>): Promise<T>;
 }
@@ -52,6 +54,7 @@ export const dbStore = (tx: Tx): ConnStore => ({
   setStatus: (p, s) => setStatus(tx, p, s),
   remove: (p) => deleteConnection(tx, p),
   touch: (p) => touchConnection(tx, p),
+  setConfig: (p, c) => setConnectionConfig(tx, p, c),
   locked: (_p, fn) => fn(lockedIn(tx)),
 });
 
@@ -67,6 +70,7 @@ export const runnerStore = (run: TxRunner): ConnStore => ({
   setStatus: (p, s) => run((tx) => setStatus(tx, p, s)),
   remove: (p) => run((tx) => deleteConnection(tx, p)),
   touch: (p) => run((tx) => touchConnection(tx, p)),
+  setConfig: (p, c) => run((tx) => setConnectionConfig(tx, p, c)),
   locked: (_p, fn) => run((tx) => fn(lockedIn(tx))),
 });
 
@@ -101,6 +105,11 @@ export async function accessTokenIn(store: ConnStore, provider: string, o: Opts 
   const env = o.env ?? process.env;
   const clientId = p ? env[p.clientIdEnv] : undefined;
   const clientSecret = p ? env[p.clientSecretEnv] : undefined;
+  if (!p && o.failed !== undefined) {
+    // A link with no refresh grant (C4: a custom MCP server's pasted token) whose token the app refused: it ended.
+    await store.setStatus(provider, "expired");
+    throw new ConnectionError("expired");
+  }
   if (!p || !clientId || !clientSecret) throw new ConnectionError("not_set_up");
   // The locked part returns its answer (never throws on purpose), so what it wrote (expired / new tokens) commits.
   const r = await store.locked(provider, async (s): Promise<{ token: string } | { why: Why }> => {

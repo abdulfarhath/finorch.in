@@ -107,7 +107,21 @@
  * Orchesh colours. The column is at least one screen tall so the input bar sits at the bottom. */
 .chat-col{display:flex;flex-direction:column;gap:var(--space-md);min-height:calc(100dvh - var(--space-xl) - var(--space-2xl))}
 /* M6 E5: thin header with the agent this chat builds (one line, cut with an ellipsis; 15px, 8px under it) */
-.chat-head{padding-bottom:var(--space-xs);border-bottom:var(--rule-hair) solid var(--color-rule)}
+.chat-head{display:flex;align-items:center;gap:var(--space-sm);padding-bottom:var(--space-xs);border-bottom:var(--rule-hair) solid var(--color-rule)}
+.chat-head-name{flex:1;min-width:0}
+/* D-165 / U4: icons only, top right of the chat (like Claude Code in VS Code); 28px targets, names as tooltips */
+.chat-head-icons{flex:none;display:flex;align-items:center;gap:var(--space-2xs)}
+.chat-head-icon{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--color-ink-2);cursor:pointer;transition:background-color var(--dur-micro) var(--ease-out),color var(--dur-micro) var(--ease-out)}
+.chat-head-icon svg{width:16px;height:16px}
+.chat-head-icon:hover{background:var(--color-paper-2);color:var(--color-ink)}
+.chat-head-icon:active,.chat-head-icon[aria-expanded="true"]{background:var(--color-paper-3);color:var(--color-ink)}
+.chat-head-icon:focus-visible{outline:2px solid var(--color-focus);outline-offset:-2px}
+.chat-head-icon:disabled{cursor:progress;opacity:.6}
+.chat-head-pop-wrap{position:relative}
+.chat-head-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:30;width:256px;max-height:60vh;overflow-y:auto;padding:var(--space-2xs);border:var(--rule-hair) solid var(--color-rule-2);border-radius:10px;background:var(--color-paper-2);box-shadow:0 1px 2px oklch(10% 0.03 290 / .12),0 8px 24px oklch(10% 0.03 290 / .16)}
+.chat-head-pop[hidden]{display:none}
+.chat-head-pop .chat-mini-row:hover{background:var(--color-paper-3)}
+@media (prefers-reduced-motion:reduce){.chat-head-icon{transition:none}}
 .chat-head-name{margin:0;font-size:var(--text-md);line-height:20px;font-weight:600;color:var(--color-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* M6 E5: the agents page's chat list: name (14px) over the last outcome line (13px); 4px inside a row, 8px between */
 .chat-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-xs)}
@@ -161,6 +175,14 @@
 .order-plus:hover,.order-plus[aria-expanded="true"]{background:var(--color-paper-3);color:var(--color-ink)}
 .order-send{background:var(--color-accent);color:var(--color-accent-ink)}
 .order-send:hover{background:color-mix(in oklab,var(--color-accent) 88%,var(--color-ink))}
+/* U11 (D-170): the mic, left of send. Quiet like [+]; while listening it holds a soft fill and a small red dot that pulses. */
+.order-mic{position:relative;background:transparent;color:var(--color-ink-2)}
+.order-mic:hover,.order-mic[aria-pressed="true"]{background:var(--color-paper-3);color:var(--color-ink)}
+.order-mic__dot{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--color-red);animation:order-mic-pulse 1.2s ease-in-out infinite}
+.order-mic__spin{animation:order-mic-spin .8s linear infinite}
+@keyframes order-mic-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+@keyframes order-mic-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.order-mic__dot,.order-mic__spin{animation:none}}
 .order-more{position:relative;flex:none}
 .order-menu{position:absolute;left:0;bottom:calc(100% + var(--space-xs));z-index:3;width:max-content;min-width:14rem;max-width:min(20rem,calc(100vw - var(--space-xl)));display:flex;flex-direction:column;gap:var(--space-xs);padding:var(--space-xs);border:var(--rule-hair) solid var(--color-rule-2);border-radius:12px;background:var(--color-paper-2);box-shadow:0 1px 2px oklch(10% 0.03 290 / .2),0 8px 24px oklch(10% 0.03 290 / .24)}
 .order-menu[hidden]{display:none}
@@ -215,12 +237,15 @@
 .conn-group { display: flex; flex-direction: column; gap: var(--space-sm); }
 .conn-group-name { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--color-ink-2); }
 .conn-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-sm); grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-.conn-card { display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--space-sm); row-gap: var(--space-xs); padding: var(--space-sm); align-items: start; }
+.conn-card { display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: 1fr auto; column-gap: var(--space-sm); row-gap: var(--space-xs); padding: var(--space-sm); align-items: start; }
 .conn-mark { width: 36px; height: 36px; border-radius: var(--radius-input); display: grid; place-items: center; font-size: var(--text-xs); font-weight: 600; background: var(--color-paper-3); color: var(--color-ink); }
 .conn-text { display: flex; flex-direction: column; gap: var(--space-3xs); min-width: 0; }
 .conn-name { font-weight: 600; font-size: var(--text-sm); }
-.conn-chip { align-self: flex-start; margin-top: var(--space-2xs); padding: 1px var(--space-xs); border-radius: var(--radius-pill); font-size: var(--text-xs); border: var(--rule-hair) solid var(--color-rule-2); color: var(--color-ink-2); }
-.conn-chip.is-connected { color: var(--color-live); border-color: var(--color-live); }
-.conn-chip.is-soon { color: var(--color-accent); border-color: var(--color-accent); }
-.conn-chip.is-account { color: var(--color-accent); border-color: var(--color-accent); }
-.conn-btn { grid-column: 2; justify-self: start; }
+.conn-btn, .conn-off { grid-column: 2; justify-self: start; }
+/* C4 custom MCP panel (D-169 tidy): inner padding, a narrow form, the button at its own width. */
+.conn-mcp { padding: var(--space-md); max-width: 40rem; }
+.conn-mcp .tpl-form { max-width: 28rem; gap: var(--space-2xs); }
+.conn-mcp .tpl-form .input + label, .conn-mcp .tpl-form .input + .btn { margin-top: var(--space-xs); }
+.conn-mcp .tpl-form .btn { align-self: flex-start; }
+.conn-mcp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-md); }
+.conn-mcp-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }

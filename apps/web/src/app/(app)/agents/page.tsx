@@ -1,113 +1,42 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { chatList } from "@orchesh/db";
-import { AGENTS_TERMS as T, TERMS } from "@orchesh/shared";
-import { Avatar, StatusChip, type HelperName } from "@/components/Avatar";
-import { ListEmpty } from "@/components/states";
-import { loadAgentsPage, type AgentActivity } from "@/lib/agents-page";
-import { fmtDay } from "@/lib/list-format";
+import { z } from "zod";
+import { AGENTS_TERMS as T, PAGES_TERMS } from "@orchesh/shared";
+import { AgentTree } from "@/components/agents/AgentTree";
+import "@/components/agents/agent-tree.css";
+import { buildAgentTree } from "@/lib/agent-tree";
+import { loadAgentsPage } from "@/lib/agents-page";
 import { withRequestUser } from "@/lib/session";
+import { ImportButton } from "./ImportButton";
 
 export const metadata: Metadata = { title: T.pageTitle };
 
-const HELPERS: readonly HelperName[] = ["explorer", "resolver", "recipe-tidy", "router"];
-
-function activityText(a: AgentActivity): string {
-  if (a.state === "working" && a.subagent) return T.working(a.subagent);
-  if (a.state === "waiting" && a.subagent) return T.waiting(a.subagent);
-  return a.at ? T.idleSince(fmtDay(a.at)) : T.idleNever;
-}
+const zOpen = z.uuid().optional().catch(undefined);
 
 /**
- * Agents page (loop 9.3, SPEC-2 §2, vcfo-export/Agents.dc.html): totals as chips, one card per agent (avatar,
- * subagent count, activity line with a status dot, chips), then the shared helpers. A card opens the agent's
- * subagent list (/agents/[id]). M6 E5: first the user's chats (one chat = one agent being built), newest first, each
- * with its name and the last run's outcome line; a row opens that chat on Home (`/?chat=<id>`).
+ * Agents page (U5/U6, D-166): one chart. FINORCH on top, the user's agents below (from the database, RLS), and the
+ * ready-made tasks (the old library) as grey "not learned yet" skills under their agent. An agent opens its skills;
+ * a skill opens its page, a grey one a new chat with the order filled in. `?open=<agent id>` opens one agent (the
+ * skill page's crumb links back here). The recorder import (was a Library row) is the one button in the head.
  */
-export default async function AgentsPage() {
-  const { agents, totals, chats } = await withRequestUser(async (tx) => ({ ...(await loadAgentsPage(tx)), chats: await chatList(tx) }));
+export default async function AgentsPage({ searchParams }: { searchParams: Promise<{ open?: string | string[] }> }) {
+  const openId = zOpen.parse((await searchParams).open);
+  const { agents } = await withRequestUser((tx) => loadAgentsPage(tx));
+  const tree = buildAgentTree({
+    agents: agents.map((a) => ({ id: a.id, name: a.name, slug: a.slug, palette: a.palette, state: a.activity.state })),
+    skills: agents.flatMap((a) => a.skillList.map((s) => ({ id: s.id, agentId: a.id, name: s.name }))),
+    catalog: PAGES_TERMS.library,
+  });
 
   return (
     <>
       <div className="section-head agents-head">
         <div>
           <h1>{T.pageTitle}</h1>
-          <p className="muted">{T.lede}</p>
+          <p className="muted small">{T.lede}</p>
         </div>
-        <div className="agents-chips">
-          <StatusChip state="working" count={totals.running} />
-          <StatusChip state="waiting" count={totals.waiting} />
-        </div>
+        <ImportButton />
       </div>
-
-      <p className="note agents-rule"><strong>{T.rule}</strong> {T.ruleDetail}</p>
-
-      {chats.length > 0 && (
-        <section className="panel" aria-labelledby="agents-chats">
-          <div className="section-head">
-            <h2 id="agents-chats">{T.chatsTitle}</h2>
-            <span className="small muted">{T.chatsNote}</span>
-          </div>
-          <ul className="chat-list">
-            {chats.map((c) => (
-              <li key={c.id}>
-                <Link className="chat-list-row" href={`/?chat=${c.id}`}>
-                  <span className="chat-list-name">{c.name}</span>
-                  <span className="chat-list-outcome">{c.outcome ?? T.noOutcome}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {agents.length === 0 ? (
-        <ListEmpty text={T.empty} action={{ label: TERMS.giveOrder, href: "/" }} />
-      ) : (
-        <ul className="agents-grid">
-          {agents.map((a) => (
-            <li key={a.id}>
-              <Link className="well agent-card" href={`/agents/${a.id}`} aria-label={T.openAria(a.name)}>
-                <div className="agent-card-top">
-                  <Avatar role="agent" palette={a.palette} working={a.running > 0} size={96} decorative />
-                  <div className="agent-card-name">
-                    <div className="agent-card-meta">
-                      <span className="readout agent-code">{a.code}</span>
-                      <span className="small muted">{T.subagentCount(a.subagents)}</span>
-                    </div>
-                    <h2>{a.name}</h2>
-                    <p className="small muted">{T.describe(a.subagentNames)}</p>
-                  </div>
-                </div>
-                <p className="agent-card-activity">
-                  <span className={`agent-dot is-${a.activity.state}`} aria-hidden="true" />
-                  <span>{activityText(a.activity)}</span>
-                </p>
-                <div className="agent-card-chips">
-                  {a.running > 0 ? <StatusChip state="working" count={a.running} /> : <StatusChip state="idle" />}
-                  {a.waiting > 0 ? <StatusChip state="waiting" count={a.waiting} /> : <span className="status-chip">{T.nothingWaiting}</span>}
-                  <span className="agent-open" aria-hidden="true">{T.open} →</span>
-                </div>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <section className="panel agents-helpers" aria-labelledby="agents-helpers">
-        <div className="section-head">
-          <h2 id="agents-helpers">{T.helpersTitle}</h2>
-          <span className="small muted">{T.helpersNote}</span>
-        </div>
-        <ul className="agents-helper-list">
-          {HELPERS.map((h) => (
-            <li key={h}>
-              <Avatar role="helper" glyph={h} size={32} decorative />
-              <span>{T.helpers[h]}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <AgentTree tree={tree} initialOpen={openId ? `a:${openId}` : undefined} />
     </>
   );
 }

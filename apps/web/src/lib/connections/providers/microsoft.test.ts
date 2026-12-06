@@ -90,7 +90,7 @@ before(async () => {
     }))),
     putValue: async (name, label, value) => { vault.set(name, { label, value }); return name; },
     putFile: async (name, fileName, mime, bytes) => { files.set(name, { fileName, mime, bytes }); },
-    valueOf: async (name) => vault.get(name)?.value ?? null,
+    getValue: async (name) => vault.get(name)?.value ?? null,
     fileOf: async (name) => files.get(name) ?? null,
     stamps: async (names) => new Map(names.flatMap((n) => {
       const v = vault.get(n);

@@ -31,7 +31,7 @@ test("no extension, checking, asking: the switch is disabled and the line says w
   assert.match(view("asking"), /disabled=""[\s\S]*small FINORCH window/);
 });
 
-test("the settings page puts the switch in the this-browser section", () => {
-  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+test("the this-browser settings section holds the switch", () => {
+  const page = readFileSync(new URL("./browser/page.tsx", import.meta.url), "utf8");
   assert.match(page, /<DownloadsToggle extensionId=\{extensionId\(\)\} \/>/);
 });

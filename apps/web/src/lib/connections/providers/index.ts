@@ -5,3 +5,5 @@
 import "./demo";
 import "./outlook";
 import "./onedrive";
+// C4 (D-conn4): custom MCP servers are not a registered provider: their tools come from each connection row.
+import "../mcp";

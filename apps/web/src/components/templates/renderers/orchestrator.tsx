@@ -1,7 +1,7 @@
 "use client";
 /** @jsxRuntime automatic */
 
-import { TERMS } from "../shared-shim";
+import { SKILL_MSG_TERMS, TERMS } from "../shared-shim";
 import type { RendererProps } from "../ui";
 
 /** Data of an old card: any stored shape; only these three fields are read. */
@@ -9,7 +9,7 @@ type OldData = { taskText?: string; title?: string; name?: string; [k: string]: 
 
 /** Words of an old card shown as text: its order, title or name (whatever the kind had), else a fixed line. */
 const oldCardText = (d: OldData): string =>
-  d.taskText ?? d.title ?? d.name ?? "An older answer. Open the subagent page for details.";
+  d.taskText ?? d.title ?? d.name ?? SKILL_MSG_TERMS.olderAnswer;
 
 /**
  * loop 9.4 / 9.6: kinds the chat no longer shows (agent choice, teach, save_subagent, table, chart, compare,

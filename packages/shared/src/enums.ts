@@ -9,7 +9,7 @@ export const ENUMS = {
   /** Who made a saved step. */
   stepBy: ["ai", "you", "gate"] as const,
   runMode: ["training", "replay", "demo", "prepare"] as const,
-  runStatus: ["queued", "running", "waiting_human", "paused", "ready_to_submit", "done", "failed", "stopped"] as const,
+  runStatus: ["queued", "running", "waiting_human", "paused", "ready_to_submit", "needs_repair", "done", "failed", "stopped"] as const,
   ruleVerdict: ["allow", "human", "stop"] as const,
   gateKind: ["LOGIN", "CAPTCHA", "OTP", "AADHAAR", "GSK", "DSC", "EVC", "PAYMENT", "SUBMIT"] as const,
   /** Explorer ops (training). */

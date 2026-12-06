@@ -89,7 +89,7 @@ const prepareReply: ConnectorTool<{ mail: string; text: string }> = {
   async run(ctx, { mail, text }) {
     const ref = await readRef(ctx, mail, "outlook_mail");
     if (!ref) return { stored: [], summary: "That is not an Outlook mail. Use a name from outlook.list_unread." };
-    const body = await ctx.valueOf?.(text);
+    const body = await ctx.getValue?.(text);
     if (!body?.trim()) return { stored: [], summary: "There is no reply text in that value." };
     const reply = await graphJson<Mail>(ctx, `/me/messages/${seg(ref.id)}/createReply`, {
       method: "POST", headers: { "content-type": "application/json" }, body: "{}",

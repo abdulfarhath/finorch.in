@@ -12,6 +12,7 @@ import {
 } from "@orchesh/db";
 import type { RunStatus } from "@orchesh/shared";
 import { appDb, dbFor } from "./db";
+import { later } from "./later";
 import { gateWords, memoryRefused, outcomeLine, rollSummary } from "./memory/memory";
 import { valueCheck } from "./memory/server";
 import { backToParked } from "./brain/park";
@@ -20,7 +21,7 @@ import { forgetSecrets } from "./sessions";
 import { secretsToForget } from "./engine/hands-rules";
 
 /** Statuses that get an outcome line: the end, and a run that waits for the user. */
-const OUTCOME_AT = new Set<string>(["done", "failed", "stopped", "waiting_human", "ready_to_submit"]);
+const OUTCOME_AT = new Set<string>(["done", "failed", "stopped", "waiting_human", "ready_to_submit", "needs_repair"]);
 
 /** Step intents of a run, in order: training = its saved steps; replay = the recipe intents of the steps that passed. */
 async function runIntents(tx: Tx, run: { id: string; skillId: string | null; ls: RunLoopState }): Promise<string[]> {
@@ -77,6 +78,6 @@ if (!hooked.orcheshTaskEndHooked) {
   hooked.orcheshTaskEndHooked = true;
   onRunStatus((runId, status) => {
     if (!isTerminal(status) && !OUTCOME_AT.has(status)) return;
-    void taskEnded(runId, status).catch((e: unknown) => console.error(`task state: end failed for run ${runId}:`, e instanceof Error ? e.name : "error"));
+    later("task end", () => taskEnded(runId, status).catch((e: unknown) => console.error(`task state: end failed for run ${runId}:`, e instanceof Error ? e.name : "error")));
   });
 }

@@ -5,15 +5,18 @@
  * (kickTraining re-reads a few times).
  */
 import {
-  and, createRun, eq, isTerminal, newTrainingState, putSessionValue, rules, isNotNull, RunError, runs, skills,
+  and, createRun, eq, gateEvents, isNull, isTerminal, unpinRun, newTrainingState, putSessionValue, rules, isNotNull, RunError, runs, skills,
   transition, updateTraining, type Tx,
 } from "@orchesh/db";
-import { zRunMode } from "@orchesh/shared";
+import { zRunMode, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { applyRunMode, modeForHosts } from "../gov";
 import { controlRun, runStatusChanged } from "../runs";
 import { sessionFileNames, sessionValueNames } from "../sessions";
-import { hasSocket, sendToRun } from "../ws/gateway";
+import { forgetPin, hasSocket, sendToRun } from "../ws/gateway";
+import { holdStep, isHoldGate } from "../ws/socket-gone";
+import type { ExtStart } from "../tell-extension";
+import { subagentStartUrl } from "../start-url";
 import { appendRunCard } from "./replay-cards";
 import { kickTraining, openHost } from "./training";
 
@@ -31,8 +34,10 @@ export class TrainingRefusedError extends RunError {
 export type EngineUser = { id: string };
 
 export type StartTrainingInput = {
-  /** Work session of the chat (every run belongs to one; one active run per session). */
+  /** Work session of the chat (every run belongs to one: its values). */
   sessionId: string;
+  /** CORE2-5: the chat the run belongs to (runs.chat_id); its slot holds one active run. None = a run outside a chat. */
+  chatId?: string;
   /** The user's order, as typed (TRAINING_LOOP §2). Free-text items ("a pant") stay here; never a saved value. */
   goal: string;
   /** Officer the new soldier will likely go under (placement hint only). */
@@ -68,7 +73,7 @@ export async function startTrainingRun(tx: Tx, user: EngineUser, input: StartTra
   if (!goal) throw new TrainingRefusedError("Say what the task is, then start training.");
   const host = await checkStart(tx, input.startUrl);
   const run = await createRun(tx, {
-    userId: user.id, sessionId: input.sessionId, mode: "training", goal,
+    userId: user.id, sessionId: input.sessionId, chatId: input.chatId, mode: "training", goal,
     loopState: {
       training: newTrainingState({
         startUrl: input.startUrl, guide: input.guideText?.slice(0, 4000), agentId: input.agentId, domains: host ? [host] : [],
@@ -89,7 +94,7 @@ export async function startDemoRun(tx: Tx, user: EngineUser, input: Omit<StartTr
   const goal = input.goal.replace(/\s+/g, " ").trim().slice(0, 500) || "Demonstration";
   const host = await checkStart(tx, input.startUrl, true);
   const run = await createRun(tx, {
-    userId: user.id, sessionId: input.sessionId, mode: "demo", goal,
+    userId: user.id, sessionId: input.sessionId, chatId: input.chatId, mode: "demo", goal,
     loopState: { training: newTrainingState({ startUrl: input.startUrl, agentId: input.agentId, domains: host ? [host] : [] }), ...(host ? { site: host } : {}) },
   });
   await auditAs(tx, { userId: user.id, actor: "user" }, "run.demo.start", run.id, host ?? "no start page");
@@ -135,7 +140,8 @@ export async function saveGateInput(tx: Tx, user: EngineUser, input: { runId: st
 // shortcut: `fromStep` is ignored (a retry starts from the beginning of the task) — upgrade: replay resumes at fromStep via confirmed_step_id
 export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string; fromStep?: number }): Promise<{ runId: string }> {
   const r = await runOf(tx, input.runId);
-  if (r.status === "paused") {
+  // CORE2-5: a run that needs repair (A1) resumes in place too: the loop looks at the page again (one more self-heal).
+  if (r.status === "paused" || r.status === "needs_repair") {
     const run = await controlRun(tx, { userId: user.id, actor: "user" }, input.runId, "resume");
     setTimeout(() => runStatusChanged(run.id, run.status), 300); // after commit: the loop looks at the page again
     return { runId: run.id };
@@ -145,7 +151,7 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
     const old = r.loopState.training;
     const host = await checkStart(tx, old?.startUrl, r.mode === "demo");
     const run = await createRun(tx, {
-      userId: user.id, sessionId: r.sessionId, mode: r.mode, goal: r.goal,
+      userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: r.mode, goal: r.goal,
       loopState: {
         training: newTrainingState({ startUrl: old?.startUrl, guide: old?.guide, agentId: old?.agentId, domains: host ? [host] : old?.domains ?? [] }),
         ...(host ? { site: host } : {}),
@@ -154,12 +160,39 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
     if (r.mode === "training") await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
     return { runId: run.id };
   }
-  if (!r.skillId) throw new TrainingRefusedError("This run has no subagent to retry.");
+  if (!r.skillId) throw new TrainingRefusedError(SKILL_MSG_TERMS.noRetry);
   const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId));
-  const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, mode: "prepare", subagentId: sk!.subagentId });
+  const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: "prepare", subagentId: sk!.subagentId });
   await applyRunMode(tx, { id: run.id, skillId: run.skillId });
   await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
   return { runId: run.id };
+}
+
+/**
+ * CORE2-5 phase 2 [use this tab]: a run held for its tab or its browser (a closed tab, a browser restart: tab ids are
+ * new) re-pins to the allowed tab in front. Clears the pin (runs.tab_id) and returns the extension `start` with
+ * `use_tab`; the first snapshot from that tab pins it and ends the hold (gateway.ts).
+ */
+export async function useThisTabForRun(tx: Tx, _user: EngineUser, runId: string): Promise<ExtStart> {
+  const r = await runOf(tx, runId); // RLS: only the user's own run
+  const [open] = await tx.select({ kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
+    .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+  // D-rev21: only a tab hold (the pinned tab closed); a run waiting for the browser goes on by its own start.
+  if (isTerminal(r.status) || !isHoldGate(open?.kind, open?.stepId) || !open?.stepId?.startsWith(holdStep("tab"))) {
+    throw new TrainingRefusedError("This task does not wait for a tab.");
+  }
+  await unpinRun(tx, runId);
+  forgetPin(runId);
+  // D-rev21 (review 5): a replay restarts from its recipe's start (RC-4: every replay begins at start.url): the steps
+  // done in the closed tab are gone with it. The start page loads in the chosen tab; the loop starts at step 1.
+  let startUrl: string | undefined;
+  if (r.mode !== "training" && r.skillId) {
+    await tx.update(runs).set({ confirmedStepId: null }).where(eq(runs.id, runId));
+    const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId)).limit(1);
+    startUrl = sk?.subagentId ? await subagentStartUrl(tx, sk.subagentId) : undefined;
+  }
+  // The run's site goes with it: the worker uses only a tab on that site (tab-pin.ts useThisTab).
+  return { run_id: runId, mode: r.mode, use_tab: true, ...(r.tabOrigin ? { tab_origin: r.tabOrigin } : {}), ...(startUrl ? { start_url: startUrl } : {}) };
 }
 
 /** `focus_tab`: bring the run's tab to the front (WS `focus_tab`). No socket: the extension is not connected. */

@@ -4,7 +4,7 @@
  * Events carry ids, names, step names and counts only; never a session value (R2, R3).
  */
 import { z } from "zod";
-import { liveLineText } from "@orchesh/shared";
+import { liveLineText, NEEDS_REPAIR_LINE } from "@orchesh/shared";
 import { waitingWhat } from "../components/templates/waiting";
 import type { RunView } from "./run-view";
 import type { RunStreamEvent } from "./run-stream";
@@ -41,6 +41,8 @@ export function liveLine(v: StreamView): string {
     const ask = v.yourTurn?.some((y) => y.runId === v.run.id && y.ask) ?? false;
     return `waiting for you: ${waitingWhat({ ask, gate: v.gate?.kind, site: v.site, review: v.run.status === "ready_to_submit" })}`;
   }
+  // CORE2-5 RN-5: a replay that could not do a step after its self-heal names the step, never only "paused".
+  if (v.run.status === "needs_repair") return NEEDS_REPAIR_LINE(v.stepsDone + 1);
   const step = v.steps.find((s) => s.state === "working" || s.state === "your_turn" || s.state === "next");
   return liveLineText({ done: v.stepsDone, expected: v.stepsExpected, step: step?.intent });
 }

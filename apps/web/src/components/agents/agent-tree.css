@@ -1,0 +1,75 @@
+/*
+ * U5 (D-166): the Agents chart. CSS boxes and 1px lines (no chart library). Wide screens: FINORCH on top, agents in a
+ * row joined by a bar, an open agent's skills hang below it. Phone (<= 40rem): the same list as an indented tree.
+ * Spacing from the 4/8/12/16 scale; one separator per box (a border); the open agent gets a fill.
+ */
+.atree { --atree-line: var(--color-rule-2); --atree-col: 216px; }
+.atree-scroll { overflow-x: auto; padding: 4px 4px var(--space-xs); } /* room for the 2px focus ring */
+.atree-inner { display: flex; flex-direction: column; align-items: center; width: max-content; min-width: 100%; }
+
+.atree-root { position: relative; display: flex; align-items: center; gap: var(--space-xs); padding: 4px 16px 4px 4px; border: var(--rule-hair) solid var(--atree-line); border-radius: var(--radius-pill); background: var(--color-paper-2); font-size: 0.875rem; font-weight: 600; letter-spacing: 0.02em; }
+.atree-root::after { content: ""; position: absolute; top: 100%; left: 50%; height: 16px; border-left: var(--rule-hair) solid var(--atree-line); }
+
+.atree .atree-agents { position: relative; display: flex; align-items: flex-start; margin-top: 16px; }
+.atree-agent, .atree-skill { position: relative; }
+.atree [role="treeitem"]:focus-visible { outline: none; }
+.atree [role="treeitem"]:focus-visible > .atree-node { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* a box */
+.atree-node { position: relative; display: flex; align-items: center; gap: var(--space-xs); padding: 8px 12px 8px 8px; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-2); cursor: pointer; user-select: none; transition: border-color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out); }
+.atree-node:hover { border-color: var(--atree-line); background: var(--color-paper-3); }
+.atree-node:active { background: var(--color-paper-3); }
+.atree-agent[aria-expanded="true"] > .atree-node { border-color: var(--atree-line); background: var(--color-paper-3); }
+.atree-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+/* long names wrap to two lines, then end in an ellipsis (the full name is the title) */
+.atree-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--color-ink); font-size: 0.875rem; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
+.atree-sub { color: var(--color-muted); font-size: 0.75rem; line-height: 16px; }
+.atree-state.is-working { color: var(--color-live); }
+.atree-state.is-waiting { color: var(--color-accent); }
+.atree-chev { flex-shrink: 0; color: var(--color-muted); transition: transform var(--dur-micro) var(--ease-out); }
+.atree-agent[aria-expanded="true"] > .atree-node .atree-chev { transform: rotate(180deg); }
+.atree-ghost { flex-shrink: 0; width: 28px; height: 28px; border: var(--rule-hair) dashed var(--atree-line); border-radius: 50%; }
+.atree-ghost.is-sm { width: 20px; height: 20px; }
+
+/* grey = a ready-made task (or agent) not learned yet: dashed, no fill, lighter name */
+.atree .is-grey > .atree-node { border-style: dashed; border-color: var(--atree-line); background: transparent; }
+.atree .is-grey > .atree-node:hover { background: var(--color-paper-2); }
+.atree .is-grey > .atree-node .atree-name { color: var(--color-ink-2); font-weight: 500; }
+
+/* skills: a branch under the agent, an elbow line to each box */
+.atree .atree-skills { margin-left: 22px; }
+.atree-skill { padding: 8px 0 0 16px; }
+.atree-skill::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; border-left: var(--rule-hair) solid var(--atree-line); }
+.atree-skill:last-child::before { bottom: auto; height: calc(50% + 4px); }
+.atree-skill > .atree-node { min-height: 32px; padding: 4px 12px 4px 4px; border-radius: 8px; }
+.atree-skill > .atree-node::before { content: ""; position: absolute; top: 50%; left: -17px; width: 16px; border-top: var(--rule-hair) solid var(--atree-line); }
+.atree-skill .atree-name { font-size: 0.8125rem; font-weight: 500; }
+
+.atree-status { min-height: 20px; margin-top: var(--space-xs); color: var(--color-ink-2); font-size: var(--text-sm); }
+.agents-import { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2xs); }
+
+@media (min-width: 40.0625rem) {
+  .atree-agent { width: var(--atree-col); padding: 16px 8px 0; }
+  /* the bar: each agent draws its half on each side, and a drop line from the bar to its box */
+  .atree-agent::before, .atree-agent::after { content: ""; position: absolute; top: 0; width: 50%; height: 16px; border-top: var(--rule-hair) solid var(--atree-line); }
+  .atree-agent::before { right: 50%; }
+  .atree-agent::after { left: 50%; border-left: var(--rule-hair) solid var(--atree-line); }
+  .atree-agent:first-child::before { border-top: 0; }
+  .atree-agent:last-child::after { border-top: 0; }
+}
+
+@media (max-width: 40rem) {
+  .atree-inner { align-items: stretch; width: auto; }
+  .atree-root { align-self: flex-start; }
+  .atree-root::after { left: 17px; }
+  .atree .atree-agents { flex-direction: column; align-items: stretch; margin-left: 18px; }
+  .atree-agent { padding: 8px 0 0 16px; }
+  .atree-agent::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; border-left: var(--rule-hair) solid var(--atree-line); }
+  .atree-agent:last-child::before { bottom: auto; height: 31px; }
+  .atree-agent > .atree-node::before { content: ""; position: absolute; top: 22px; left: -17px; width: 16px; border-top: var(--rule-hair) solid var(--atree-line); }
+  .agents-import { align-items: flex-start; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atree-node, .atree-chev { transition: none; }
+}
