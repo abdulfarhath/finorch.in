@@ -21,7 +21,7 @@
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
-  loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
+  loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
@@ -31,7 +31,9 @@ import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
+  SKILL_MSG_TERMS, NEEDS_REPAIR_LINE,
 } from "@orchesh/shared";
+import { setupLines, waitKind } from "./wait-kind";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "../gov";
@@ -45,7 +47,7 @@ import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import { notePage, staticSetIfGrown } from "./pages";
 import {
-  errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, writeReplayCard, yourTurnCard,
+  errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, sameTurnCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
 import { approveCard, clickedWords, reaskWords } from "./hands-cards";
@@ -320,18 +322,44 @@ const stepWords = (st: RunState, stepId: string | null | undefined) => {
 
 /**
  * Pauses the run with a reason in the audit log (shown on the run page) and an `error` card in the chat.
- * Values never appear in `reason`.
+ * Values never appear in `reason`. CORE2-5 (A1): a changed page (PAGE_CHANGED) is not a pause: the run goes to
+ * `needs_repair` ("needs repair: step n", RN-5) when its status allows it (from running), else it pauses as before.
  */
 async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise<unknown>, code: "PAGE_CHANGED" | "LIMIT_REACHED" | "RULE_STOP" | "UNKNOWN" = "UNKNOWN") {
+  if (waitKind(code) === "setup") return setupWait(st, reason, extra, code);
   const run = await tx(st, async (t) => {
     if (extra) await extra(t);
-    const r = await transition(t, st.runId, S.paused);
-    await audit(t, { userId: st.userId, actor: "system", action: "run.pause", target: st.runId, detail: reason });
-    await writeReplayCard(t, st.userId, st.sessionId, errorCard(st.runId, code, `Paused at ${stepWords(st, st.current?.id)}: ${reason}`, true));
+    const [cur] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)).for("update");
+    const to = cur ? holdStatus(cur.status, code === "PAGE_CHANGED") : S.paused;
+    const repair = to === S.needs_repair;
+    const r = await transition(t, st.runId, to);
+    await audit(t, { userId: st.userId, actor: "system", action: repair ? "run.needs_repair" : "run.pause", target: st.runId, detail: reason });
+    const at = stepWords(st, st.current?.id);
+    await writeReplayCard(t, st.userId, st.sessionId, errorCard(st.runId, code, repair ? `Needs repair at ${at}: ${reason}` : `Paused at ${at}: ${reason}`, true));
     return r;
   });
   notify(st.runId, run.status);
   brainEventLater(st.userId, st.runId, "failed", undefined, { pause: code }); // M10 I8: one sentence below the error card (D-rev10: not for LIMIT_REACHED)
+}
+
+/**
+ * CORE2-5 phase 2 (SPEC-5 A1): token cap and site rule are not a pause: the run waits for the user (waiting_human,
+ * gate SETUP) and its chat says what to fix; continue on the card goes on (the step is tried again).
+ */
+async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promise<unknown>) | undefined, code: string) {
+  const status = await tx(st, async (t) => {
+    if (extra) await extra(t);
+    await openGate(t, st.runId, { kind: G.SETUP, stepId: null }); // no step: continue does not mark a step done
+    await audit(t, { userId: st.userId, actor: "system", action: "run.wait_setup", target: st.runId, detail: `${code}: ${reason}`.slice(0, 200) });
+    // D-rev21: one card while the cause stays the same (pressing done again does not add a card).
+    if (!(await sameTurnCard(t, st.runId, setupLines(reason)))) await writeReplayCard(t, st.userId, st.sessionId, {
+      t: "your_turn", v: 1, data: { runId: st.runId, stepNo: 0, kind: "OTHER", instructions: setupLines(reason) },
+    });
+    const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
+    return r!.status;
+  });
+  notify(st.runId, status);
+  brainEventLater(st.userId, st.runId, "failed", undefined, { pause: code }); // M10 I8 (as pauseRun)
 }
 
 /**
@@ -357,7 +385,10 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     }
     const [prev] = await t.select({ kind: gateEvents.kind }).from(gateEvents)
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
-    const gate = await openGate(t, st.runId, { kind, stepId });
+    // CORE2-5 phase 2 (RN-5, A1): a saved replay step the run could not do is `needs_repair` ("needs repair: step n"),
+    // not "waiting for you". The gate row names the step; continue (done by hand) goes on.
+    const repair = st.mode === M.replay && kind === G.BLOCKED && !!stepId && !opts.ext;
+    const gate = await openGate(t, st.runId, { kind, stepId, ...(repair ? { hold: S.needs_repair } : {}) });
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
@@ -365,7 +396,9 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
     else if (prev?.kind !== kind) {
       const intent = st.recipe.steps.find((s) => s.id === stepId)?.intent;
-      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, stepNoOf(st, stepId), kind, intent, opts.why));
+      const n = stepNoOf(st, stepId);
+      const why = repair ? [`${NEEDS_REPAIR_LINE(n)}.`, opts.why].filter(Boolean).join(" ") : opts.why;
+      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, n, kind, intent, why));
     }
     const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
     return r!.status;
@@ -423,7 +456,7 @@ async function steps(st: RunState): Promise<void> {
     if (!snap || st.stale) return poll(st, 0);
     const v = await view(st);
     const { rp, i, step } = v;
-    if (isTerminal(rp.status) || rp.openGate || rp.status === S.paused || rp.status === S.ready_to_submit) return;
+    if (isTerminal(rp.status) || rp.openGate || rp.status === S.paused || rp.status === S.ready_to_submit || rp.status === S.needs_repair) return;
     if (rp.confirmedStepId && v.start === 0) return pauseRun(st, "confirmed step is not in this skill version");
     // The human did a branch gate (DSC or EVC) and the page moved on before Continue: the step was passed over as
     // "past" without a row. Its closed gate says the human did it, so it gets its row like any other gate step.
@@ -920,7 +953,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
       const r = await transition(t, runId, S.failed);
       await audit(t, { userId, actor: "system", action: "run.fail", target: runId, detail: "skill failed verification" });
       await writeReplayCard(t, userId, sessionId, errorCard(runId, "SIGNATURE_INVALID",
-        "This subagent's saved steps failed their check, so the run did not start. Save the subagent again.", false));
+        SKILL_MSG_TERMS.checkFailed, false));
       return { failed: r.status };
     }
   });
@@ -989,7 +1022,7 @@ async function newSite(st: RunState, host: string): Promise<boolean> {
   }
   addNote(st.repairs, n);
   if (st.mode !== M.replay) { await tx(st, (t) => saveState(t, st)); return false; }
-  await pauseRun(st, `the tab is on ${host}, a site this subagent does not use and that has no confirmed rule. Confirm the site rule, then resume`, (t) => saveState(t, st), "RULE_STOP");
+  await pauseRun(st, SKILL_MSG_TERMS.offSite(host), (t) => saveState(t, st), "RULE_STOP");
   void tx(st, (t) => autoCheckSite(t, { id: st.userId }, host)).catch((e: unknown) => logErr("site check", st.runId, e));
   return true;
 }

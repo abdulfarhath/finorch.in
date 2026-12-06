@@ -59,3 +59,20 @@ test("two close candidates: the best one wins, a tie is not a match", () => {
   const other = { ...wa, subagentId: "s-wa3", name: "Family photo", goal: "message the family group a photo on whatsapp" };
   assert.equal(knownMatch("message chinnu saying hi on whatsapp", [other, wa])?.subagentId, "s-wa");
 });
+
+// D-rev20: an order that names ANOTHER site (with or without a dot) never matches a skill of a different site.
+test("D-rev20: 'message chinnu on instagram' never matches the WhatsApp skill (site word without a dot)", () => {
+  assert.equal(intentScore("message chinnu saying hi on instagram", wa), 0);
+  assert.equal(knownMatch("message chinnu saying hi on instagram", [wa, yt]), null);
+  assert.equal(knownMatch("message chinnu saying hi on instagram.com", [wa]), null);
+  assert.equal(knownMatch("play kesariya song on youtube", [wa]), null);
+});
+
+test("D-rev20: the skill's own site word still matches; a site word of another candidate counts too", () => {
+  assert.equal(knownMatch("message chinnu saying hi on whatsapp", [wa])?.subagentId, "s-wa");
+  const mail: IntentCandidate = { subagentId: "s-mail", name: "Mail", goal: "send a mail to ravi", examples: [], keywords: [], sites: ["mail.google.com"] };
+  assert.equal(knownMatch("send a mail to chinnu on gmail", [mail])?.subagentId, "s-mail", "gmail is google's mail site");
+  const tally: IntentCandidate = { subagentId: "s-t", name: "Tally day book", goal: "export the day book", examples: [], keywords: [], sites: ["tallysite.example"] };
+  assert.equal(knownMatch("export the day book on tallysite", [tally])?.subagentId, "s-t");
+  assert.equal(knownMatch("message ravi saying hello on tallysite", [wa, tally]), null, "a site word of another candidate is a site too");
+});

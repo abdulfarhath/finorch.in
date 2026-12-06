@@ -1,0 +1,185 @@
+// whatsapp.test: a WhatsApp-Web-like page for the CORE2-0 scenario bench (apps/web/src/bench) and, later, the
+// simulator. Synthetic only: fake contact names, no real data, no network. One page ("/", a single-page app):
+//   - a search box ("Search") that filters the chat list after a 150 ms debounce (as WhatsApp does);
+//   - the chat list (role=grid "Chat list" > row[tabindex=-1][aria-selected] > gridcell): the click handler sits ONLY
+//     on the inner gridcell (the D-click2 quirk: a click dispatched on the row never reaches it);
+//   - the list ROTATES on every page load, and a new unread chat is on top (`newOnTop`), so a recorded position or
+//     "the first row" is wrong on the next load;
+//   - an open chat shows a header with the contact's name, a Lexical-like message box ("Type a message") and a Send
+//     button. The box renders from its own model: a direct DOM write (textContent / a text node) is reverted; only
+//     `beforeinput` insertText / insertFromPaste changes it (`ignoreInput`: it takes nothing, a broken editor);
+//   - Send (button or Enter in the box) appends an outgoing bubble with the text and empties the box (`deadSend`:
+//     the Send button does nothing, a page whose send failed).
+// Every typed text, open and send is reported to `window.__fixture.log(kind, data)` when the host page defines it
+// (the bench does; a real browser does not, then nothing is reported).
+
+export interface WaOptions {
+  contacts?: readonly string[];
+  /** A new unread chat ("New chat <n>") on top of the list on every load. Default true. */
+  newOnTop?: boolean;
+  /** The list order rotates by one on every load. Default true. */
+  rotate?: boolean;
+  /** The message box takes no input at all (rich editor that ignores every way). */
+  ignoreInput?: boolean;
+  /** A click on a chat row highlights it and shows "Loading chat" (the page changes), but the chat never opens. */
+  deadRows?: boolean;
+  /** The Send button does nothing. */
+  deadSend?: boolean;
+  /** Label of the search box (a site update renames it). Default "Search". */
+  searchLabel?: string;
+  /** The chat `contacts[0]` opened at page load ("chat already open"). */
+  openAtLoad?: string;
+}
+
+export interface WaState {
+  readonly opts: Required<Omit<WaOptions, "openAtLoad">> & { openAtLoad?: string };
+  /** Page loads so far (the rotation and the unread chat number). */
+  loads: number;
+}
+
+export const WA_CONTACTS = ["Amma", "chinnu", "Office group", "husn", "Ravi", "chinnuuu", "Test contact"] as const;
+
+export function waWorld(o: WaOptions = {}): WaState {
+  return {
+    opts: {
+      contacts: o.contacts ?? WA_CONTACTS, newOnTop: o.newOnTop ?? true, rotate: o.rotate ?? true, ignoreInput: o.ignoreInput ?? false,
+      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, searchLabel: o.searchLabel ?? "Search",
+      ...(o.openAtLoad ? { openAtLoad: o.openAtLoad } : {}),
+    },
+    loads: 0,
+  };
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** The list order of this load: rotated by the load count, the new unread chat first. */
+export function waListOrder(s: WaState): string[] {
+  const c = [...s.opts.contacts];
+  const k = s.opts.rotate && c.length ? s.loads % c.length : 0;
+  const list = [...c.slice(k), ...c.slice(0, k)];
+  return s.opts.newOnTop ? [`New chat ${s.loads + 1}`, ...list] : list;
+}
+
+/** The HTML of one load of "/". Increments the load count. */
+export function waPage(s: WaState): string {
+  const names = waListOrder(s);
+  s.loads += 1;
+  const rows = names.map((n, i) =>
+    `<div role="listitem" class="item"><div role="row" tabindex="-1" aria-selected="false" class="row">`
+    + `<div role="gridcell" aria-colindex="2" class="cell" style="cursor:pointer" data-i="${i}"><span class="avatar" aria-hidden="true"></span>`
+    + `<span class="name" title="${esc(n)}">${esc(n)}</span>${i === 0 && s.opts.newOnTop ? `<span class="unread" aria-label="1 unread message">1</span>` : ""}</div></div></div>`).join("");
+  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, openAtLoad: s.opts.openAtLoad ?? null });
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WhatsApp test</title><style>
+body{font:14px system-ui;margin:0;display:flex;height:100vh}
+#side{width:340px;border-right:1px solid #ccc;overflow:auto}
+.item{border-bottom:1px solid #eee}
+.cell{display:flex;gap:8px;align-items:center;padding:12px;cursor:pointer}
+.row[aria-selected=true]{background:#e8f0fe}
+.avatar{width:32px;height:32px;border-radius:50%;background:#bbb;flex:none}
+#main{flex:1;display:flex;flex-direction:column}
+#main header{padding:12px;border-bottom:1px solid #ccc;min-height:20px}
+#log{flex:1}
+footer{display:flex;gap:8px;padding:8px;border-top:1px solid #ccc}
+footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4px}
+</style></head><body>
+<nav id="side" aria-label="Chats"><div class="search"><input type="text" aria-label="${esc(s.opts.searchLabel)}" autocomplete="off"></div>
+<div role="grid" aria-label="Chat list">${rows}</div></nav>
+<main id="main"><div id="pane"><h2 id="intro">WhatsApp test</h2><p>Open a chat to send a message.</p></div></main>
+<script>
+(() => {
+  const cfg = ${cfg};
+  const log = (kind, data) => { try { window.__fixture && window.__fixture.log(kind, data); } catch (e) { /* the host's hook */ } };
+  let current = null;
+  let model = "";
+  let rendering = false;
+  let box = null;
+  const render = () => {
+    if (!box) return;
+    rendering = true;
+    box.textContent = "";
+    const p = document.createElement("p");
+    if (model) p.textContent = model; else p.appendChild(document.createElement("br"));
+    box.appendChild(p);
+    rendering = false;
+  };
+  const selectsAll = () => {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || !sel.rangeCount) return false;
+    const r = sel.getRangeAt(0);
+    return !r.collapsed && box.contains(r.commonAncestorContainer) && r.toString().length >= (box.textContent || "").length;
+  };
+  const send = () => {
+    const text = model.trim();
+    if (!text || !current) return;
+    const b = document.createElement("div");
+    b.className = "msg out";
+    b.setAttribute("data-out", "1");
+    b.textContent = text;
+    document.getElementById("log").appendChild(b);
+    log("sent", { contact: current, text });
+    model = "";
+    render();
+  };
+  const openChat = (name, row) => {
+    document.querySelectorAll(".row").forEach((r) => r.setAttribute("aria-selected", "false"));
+    if (row) row.setAttribute("aria-selected", "true");
+    current = name;
+    model = "";
+    const main = document.getElementById("main");
+    main.innerHTML = '<header><h2 id="title"></h2></header><div id="log" role="log" aria-label="Messages"></div>'
+      + '<footer><div contenteditable="true" role="textbox" aria-label="Type a message" data-lexical-editor="true"></div>'
+      + '<button type="button" aria-label="Send">Send</button></footer>';
+    document.getElementById("title").textContent = name;
+    box = main.querySelector("[contenteditable]");
+    render();
+    box.addEventListener("beforeinput", (e) => {
+      e.preventDefault();
+      if (cfg.ignoreInput) return;
+      if (e.inputType === "insertText" || e.inputType === "insertFromPaste") {
+        const data = e.data || "";
+        model = selectsAll() ? data : model + data;
+        render();
+        log("typed", { box: "message", contact: current, text: model });
+      } else if (e.inputType === "deleteContentBackward" || e.inputType === "deleteContent") {
+        model = selectsAll() ? "" : model.slice(0, -1);
+        render();
+      }
+    });
+    // Lexical-like: the DOM follows the model. A direct write is put back on the next microtask.
+    new MutationObserver(() => { if (!rendering && (box.textContent || "") !== model) render(); })
+      .observe(box, { childList: true, characterData: true, subtree: true });
+    box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+    main.querySelector("button").addEventListener("click", () => { if (!cfg.deadSend) send(); });
+    log("opened", { contact: name });
+  };
+  document.querySelectorAll(".cell").forEach((cell) => {
+    const name = cell.querySelector(".name").getAttribute("title");
+    cell.addEventListener("click", () => {
+      if (!cfg.deadRows) return openChat(name, cell.parentElement);
+      document.querySelectorAll(".row").forEach((r) => r.setAttribute("aria-selected", "false"));
+      cell.parentElement.setAttribute("aria-selected", "true");
+      document.getElementById("main").innerHTML = '<div id="pane"><h2>Loading chat</h2><p>Keep your phone connected.</p></div>';
+    });
+    cell.parentElement.addEventListener("keydown", (e) => { if (e.key === "Enter" && !cfg.deadRows) openChat(name, cell.parentElement); });
+  });
+  // Search: filter after a 150 ms debounce (rows that do not match are hidden).
+  const search = document.querySelector(".search input");
+  let t = null;
+  search.addEventListener("input", () => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      const q = search.value.trim().toLowerCase();
+      document.querySelectorAll(".item").forEach((item) => {
+        const n = item.querySelector(".name").getAttribute("title").toLowerCase();
+        item.hidden = q.length > 0 && !n.includes(q);
+      });
+      log("typed", { box: "search", text: search.value });
+    }, 150);
+  });
+  if (cfg.openAtLoad) {
+    const cell = [...document.querySelectorAll(".cell")].find((c) => c.querySelector(".name").getAttribute("title") === cfg.openAtLoad);
+    openChat(cfg.openAtLoad, cell ? cell.parentElement : null);
+  }
+})();
+</script></body></html>`;
+}

@@ -14,7 +14,7 @@ import { valueToType } from "../engine/swapin";
 import { auditAs } from "../audit";
 import { putSessionBytes, putSessionText } from "../sessions-api";
 import "./providers";
-import { providerById, toolsFor } from "./registry";
+import { providerById, toolSources, toolsFor } from "./registry";
 import { runApproved, stampsChanged, type AvailableTool, type ClosedWhy, type ConnectorDeps, type ConnectorOutcome } from "./run-tool";
 import { dbStore, runnerStore, type ConnStore, type TxRunner } from "./tokens";
 
@@ -23,12 +23,6 @@ const VALUE_MAX = 4096;
 /** The plain name of an app ("Demo", "Gmail"; an MCP server: its host). */
 export const appName = (provider: string): string =>
   provider.startsWith("mcp:") ? provider.slice(4) : providerById(provider)?.name ?? connectorById(provider)?.name ?? provider;
-
-/** Extra tool sources (C4 adds the custom MCP servers here). */
-type ToolSource = (tx: Tx, rows: Awaited<ReturnType<typeof listConnections>>) => Promise<AvailableTool[]>;
-const g = globalThis as unknown as { finorchToolSources?: ToolSource[] };
-const sources = (g.finorchToolSources ??= []);
-export const addToolSource = (s: ToolSource) => { if (!sources.includes(s)) sources.push(s); };
 
 /** The tools of the user's connected apps (registry tools + other sources). */
 export async function availableTools(tx: Tx): Promise<AvailableTool[]> {
@@ -39,7 +33,7 @@ export async function availableTools(tx: Tx): Promise<AvailableTool[]> {
     if (!p) continue;
     for (const tool of toolsFor([r.provider])) out.push({ tool, provider: r.provider, app: appName(r.provider), apiHosts: p.apiHosts ?? [] });
   }
-  for (const s of sources) out.push(...await s(tx, rows));
+  for (const s of toolSources()) out.push(...s(rows));
   return out;
 }
 
@@ -89,7 +83,7 @@ function depsWith(run: TxRunner, store: ConnStore, userId: string, o: { chatId: 
       const bytes = await blobStoreFromEnv().get(f.s3Key).catch(() => null);
       return bytes ? { fileName: f.fileName, mime: f.mime, bytes } : null;
     }),
-    valueOf: (name) => (isSecretName(name) ? Promise.resolve(null) : run((tx) => valueToType(tx, o.sessionId, name))), // never a secret (J4)
+    getValue: (name) => (isSecretName(name) ? Promise.resolve(null) : run((tx) => valueToType(tx, o.sessionId, name))), // never a secret (J4)
     stamps: (names) => run((tx) => valueStamps(tx, o.sessionId, names)),
     createCall: (tool, input, stamps) => run((tx) => createConnectorCall(tx, { chatId: o.chatId, sessionId: o.sessionId, runId: o.runId ?? null, tool, input, valueStamps: stamps })),
   };

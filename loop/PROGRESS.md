@@ -15,3 +15,4 @@ One line per finished turn: date, item, result, commit.
 | 2026-12-06 | 13.3 run page step thumbnails, click opens larger (M13 green) | gate green (typecheck, lint, build) | (this commit) |
 | 2026-12-06 | 14.1 export saved subagent as Chrome Recorder JSON (aria selectors, names only, gates as customStep) | gate green (typecheck, lint, build) | (this commit) |
 | 2026-12-06 | 14.2 import Recorder JSON on Library (zod, aria steps only, demo draft path to result card with [Save]) (M14 green) | gate green (typecheck, lint, build) | (this commit) |
+| 2026-12-06 | CORE2-0 scenario bench (47 scenarios: 8 green, 39 known red; PGlite, scripted model, fake extension on the real gateway) | gate green (typecheck, test + bench, lint) | (this commit) |

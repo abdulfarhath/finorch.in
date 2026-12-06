@@ -16,7 +16,7 @@ const isYours = (s: RecipeStep) => s.gate != null || s.by === "gate";
 
 /**
  * History of one subagent (loop 9.9, brief 2.8), reached from the "History" link on Home: its runs, files, usage and
- * saved steps. `/runs`, `/files` and `/usage` are linked from here only. Step intents and value names, never a value.
+ * saved steps. `/runs`, Settings › Files and Settings › Usage are linked from here only. Step intents and value names, never a value.
  */
 export default async function HistoryPage({ params }: { params: Promise<{ subagentId: string }> }) {
   const id = z.uuid().safeParse((await params).subagentId);
@@ -53,7 +53,7 @@ export default async function HistoryPage({ params }: { params: Promise<{ subage
         <section className="panel" aria-labelledby="history-files">
           <div className="section-head">
             <h2 id="history-files">{T.files}</h2>
-            <Link className="link readout" href="/files">{T.allFiles}</Link>
+            <Link className="link readout" href="/settings/files">{T.allFiles}</Link>
           </div>
           <p className="note">{T.filesNote}</p>
           {files.length === 0 ? <p className="muted small">{T.noFiles}</p> : (
@@ -77,7 +77,7 @@ export default async function HistoryPage({ params }: { params: Promise<{ subage
         <section className="panel" aria-labelledby="history-usage">
           <div className="section-head">
             <h2 id="history-usage">{T.usage}</h2>
-            <Link className="link readout" href="/usage">{T.allUsage}</Link>
+            <Link className="link readout" href="/settings/usage">{T.allUsage}</Link>
           </div>
           <p className="readout">{T.usageLine(fmtTok(usage.total), fmtTok(usage.input), fmtTok(usage.output))}</p>
         </section>

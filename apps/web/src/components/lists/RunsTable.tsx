@@ -17,6 +17,8 @@ function runStateWord(r: RunRow): string {
       return T.stateWith(T.state.waiting_human, r.gate ? r.gate.toLowerCase().replace(/_/g, " ") : null);
     case "failed":
       return T.stateWith(T.state.failed, T.stepNo(next));
+    case "needs_repair": // CORE2-5 RN-5: "needs repair, step n", never only "paused"
+      return T.stateWith(T.state.needs_repair, T.stepNo(next));
     default:
       return T.state[r.status];
   }

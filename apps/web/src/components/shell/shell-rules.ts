@@ -1,10 +1,8 @@
 /**
- * Pure rules of the app shell (M4 W3/W4/W6): when the right panel shows, how loud the extension status is, and the
- * token number format. No React, no browser: unit-tested in shell-rules.test.ts.
+ * Pure rules of the app shell (M4 W3/W6): how loud the extension status is, when focus left a menu, and the token
+ * number format. No React, no browser: unit-tested in shell-rules.test.ts. U9 (D-165): the right panel and its rules
+ * (showPanel, nowPlace, pageHasPanel) are gone.
  */
-
-/** Pages drawn without the right panel (".app.two" in the design: settings, states). */
-const NO_PANEL = ["/settings", "/states"] as const;
 
 /** 1240000 -> { value: "1.24", unit: "m" }. */
 export function tokens(n: number): { value: string; unit: "" | "k" | "m" } {
@@ -13,40 +11,25 @@ export function tokens(n: number): { value: string; unit: "" | "k" | "m" } {
   return { value: String(n), unit: "" };
 }
 
-/** Pages that may draw the right panel: not the pages in NO_PANEL, and not /runs/<id> (D-run1: one
- * column, one card; nothing repeats it at the side). */
-export const pageHasPanel = (path: string): boolean =>
-  !NO_PANEL.some((x) => path === x || path.startsWith(`${x}/`)) && !/^\/runs\/[^/]+$/.test(path);
-
-/**
- * W4: the right panel shows only when something needs the user (your-turn items, site rules to confirm) or a run is
- * live (a live run on the server, or the chat on this page has just started one). Never on the pages in NO_PANEL,
- * and never on /runs/<id> (D-run1: one column, no side column).
- * Review fix 7: the panel shows what ActivityPanel draws. While the chat on this page draws its live run
- * (`localLive`), the server's live rows are hidden, and on a narrow screen (`wide` false) the chat draws inline, so
- * then only your-turn items open the panel (no empty padded aside).
- */
-export function showPanel(p: { path: string; open: number; liveRuns: number; localLive: boolean; wide: boolean }): boolean {
-  return pageHasPanel(p.path) && (p.open > 0 || (p.localLive ? p.wide : p.liveRuns > 0));
-}
-
-/**
- * Review fix 11: where the chat's "now" content (NowPortal) draws. `wide` null = the width check has not run yet:
- * draw nothing, so it does not mount inline and then move into the panel (its role="status" was read out twice). On a
- * wide screen of a panel page it waits for the panel's slot too; else it draws inline.
- */
-export function nowPlace(p: { wide: boolean | null; panelPage: boolean; slot: boolean }): "wait" | "slot" | "inline" {
-  if (p.wide === null) return "wait";
-  if (!p.wide || !p.panelPage) return "inline";
-  return p.slot ? "slot" : "wait";
-}
-
 /**
  * Review fix 10: focus moved to something outside a menu (`next` = the focusout's relatedTarget). null (a click on
  * plain text in the menu, or focus left the page) is not "left": the outside-click handler covers a click elsewhere.
  */
 export const focusLeft = (box: { contains: (n: Node | null) => boolean }, next: EventTarget | null): boolean =>
   !!next && !box.contains(next as Node);
+
+/**
+ * D-rev18: a document-level Esc handler (the chat list, the header popover) acts only when no other control used the
+ * key (`defaultPrevented`) and focus is inside one of its boxes (the list or popover, and the button that opens it).
+ */
+export function escapeIsOurs(
+  e: { key: string; defaultPrevented: boolean },
+  active: Node | null,
+  boxes: readonly ({ contains: (n: Node | null) => boolean } | null | undefined)[],
+): boolean {
+  if (e.key !== "Escape" || e.defaultPrevented || !active) return false;
+  return boxes.some((b) => !!b && b.contains(active));
+}
 
 /**
  * W6: how loud the extension status is. "ok" = a small dot in the rail; "connecting" = a quiet dot too (it is not

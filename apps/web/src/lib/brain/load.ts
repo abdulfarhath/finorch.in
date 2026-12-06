@@ -80,8 +80,9 @@ export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFact
   const facts: BrainFacts = {
     turns, goal, site: task?.site ?? null, run: run ? stripSession(run) : null, rules,
     summary: task?.brainSummary ?? null, parked: parked ? parked.goal ?? "an earlier task" : null,
-    // C1 (D-conn1): tool names and descriptions of the connected apps only (never a value or a token).
-    connectors: await connectorToolList(tx),
+    // C1 (D-conn1): tool names and descriptions of the connected apps only (never a value or a token). In a
+    // savepoint: a failure here (e.g. migration 0017 not applied yet) leaves the chat working without connectors.
+    connectors: await tx.transaction((sp) => connectorToolList(sp)).catch(() => []),
   };
   return { facts, isValue, first: !task, runId: task?.runId ?? null, sessionId: run?.sessionId ?? null };
 }

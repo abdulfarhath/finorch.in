@@ -1,20 +1,35 @@
 import { listMemories } from "@orchesh/db";
+import { SHELL_TERMS } from "@orchesh/shared";
 import { ListEmpty } from "@/components/states";
 import { withRequestUser } from "@/lib/session";
 import { ForgetAll, ForgetOne } from "./MemoryControls";
 
-const WHERE = { me: "everywhere", site: "on", subagent: "for a subagent" } as const;
+
+const S = SHELL_TERMS.settings;
+const WHERE = S.memoryWhere;
 
 /**
- * M5 D6: Settings › What Orchesh remembers. The rules the user taught ("remember …", [keep this]), with a delete per
+ * M5 D6: Settings › What Orchesh remembers. D-168 / U10: the memory section of settings, with a search (`q`, a plain
+ * GET form: case-blind "contains" on the rule text). The rules the user taught ("remember …", [keep this]), with a delete per
  * row and "forget all". Texts were checked when saved (no PII, secret or session value); RLS shows only the caller's.
  */
-export async function MemorySection() {
-  const rows = await withRequestUser((tx) => listMemories(tx));
+export async function MemorySection({ q = "" }: { q?: string }) {
+  const all = await withRequestUser((tx) => listMemories(tx));
+  const needle = q.toLowerCase();
+  const rows = needle ? all.filter((r) => r.text.toLowerCase().includes(needle)) : all;
   return (
     <section className="panel" id="memory" aria-labelledby="memory-h">
       <div className="section-head"><h2 id="memory-h">What FINORCH remembers</h2></div>
-      {rows.length === 0 ? (
+      {all.length > 0 && (
+        <form role="search" method="get" action="/settings/memory" className="list-search">
+          <label className="sr-only" htmlFor="memory-q">{S.memorySearch}</label>
+          <input id="memory-q" name="q" type="search" className="input" defaultValue={q} maxLength={100} placeholder={S.memorySearch} />
+          <button type="submit" className="btn btn--secondary btn--sm">{S.memorySearchButton}</button>
+        </form>
+      )}
+      {all.length > 0 && rows.length === 0 ? (
+        <ListEmpty text={S.memoryNoMatch(q)} />
+      ) : rows.length === 0 ? (
         <ListEmpty text={'Nothing yet. Type "remember …", "always …" or "never …" in the chat to teach a rule.'} />
       ) : (
         <>

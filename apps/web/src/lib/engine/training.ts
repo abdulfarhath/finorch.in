@@ -30,15 +30,17 @@ import {
 import {
   isSecretName, labelOfName, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
+  SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
+import { later } from "../later";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { askForSiteRule, hostState } from "../site-check";
 import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
-import { appendRunCard, runErrorCard as errorCard } from "./replay-cards";
+import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
 import { fillFromOrder } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, tidy } from "./explorer";
@@ -61,6 +63,8 @@ import {
 } from "./hints";
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
 import { autoGoOnWords, handoffChatLine, handoffWords } from "@/components/templates/handoff";
+import { waitingWhat } from "@/components/templates/waiting";
+import { setupLines, waitKind } from "./wait-kind";
 import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { sessionValueCheck } from "../session-value-check";
@@ -332,7 +336,7 @@ async function advance(l: Live): Promise<void> {
       if (res.code === "cap_run" || res.code === "cap_month") {
         return pauseWith(l, res.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED");
       }
-      if (res.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then resume the training run.", "KEY_FAILED");
+      if (res.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then press done.", "KEY_FAILED");
       if (res.code === "pii_blocked") return humanStep(l, "the next step (the page looked like it held personal data, so the AI did not see it)");
       await failTry(l, `The AI answer could not be used (${res.code}).`);
       continue;
@@ -504,8 +508,8 @@ async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"agai
   const allowed = await db(l, (t) => allowedHosts(t));
   if (!allowed.includes(host)) {
     const state = await db(l, (t) => hostState(t, host));
-    if (state === "stop") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is stop, so FINORCH does not open it. Change it in Settings → Site rules, then resume.`, "RULE_STOP");
-    else if (state === "human") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is “you do it”, so FINORCH does not work there. Change it in Settings → Site rules to let training open it, then resume.`, "RULE_STOP");
+    if (state === "stop") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is stop, so FINORCH does not open it. Change it in Settings → Site rules, then press done.`, "RULE_STOP");
+    else if (state === "human") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is “you do it”, so FINORCH does not work there. Change it in Settings → Site rules to let training open it, then press done.`, "RULE_STOP");
     else await ruleFlow(l, host, act.url!, intent);
     return "done";
   }
@@ -533,7 +537,7 @@ async function noSite(l: Live, intent: string) {
   const host = openHost(url) ?? url.slice(0, 80);
   if (cur.tr.tries >= MAX_TRIES) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
-    return pauseWith(l, `FINORCH could not open ${host}. Open it in a tab yourself, then press resume: the run goes on from that page.`, "UNKNOWN");
+    return pauseWith(l, `FINORCH could not open ${host}. Open it in a tab yourself, then press done: the run goes on from that page.`, "OPEN_FAILED");
   }
   await openStep(l, { op: "OPEN", url, reason: `open ${host}`.slice(0, 120) }, intent === "the next step" ? `open ${host}` : intent);
 }
@@ -679,7 +683,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
       }
       if (next.do === "quiet") return;
       const host = (cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null) ?? "the site";
-      return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press resume.`, "UNKNOWN");
+      return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press done.`, "OPEN_FAILED");
     }
     return;
   }
@@ -706,7 +710,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   }
   if (failure === "open_not_granted") {
     await clearInFlight(l, undefined, false);
-    return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the FINORCH side panel, then resume.`, "RULE_STOP");
+    return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the FINORCH side panel, then press done.`, "RULE_STOP");
   }
   await clearInFlight(l, `"${inf.reason}" did not work: ${failure.replace(/_/g, " ")}.`, true);
   setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
@@ -976,6 +980,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
 
 /** The your_turn card of an open gate (one short line per kind, M8 F6: never "in the side panel"). */
 const gateTurnCard = (runId: string, stepNo: number, kind: string, site: string | null | undefined) => yourTurnCard(runId, stepNo, kind, [
+  // CORE2-5 RN-5: the chat says what the run waits for ("waiting for you: sign in to …"), never only "paused".
+  `Waiting for you: ${waitingWhat({ gate: checkpointOf(kind), site })}.`,
   `Your turn in the site tab: ${kind.toLowerCase().replace(/_/g, " ")}.`,
   "FINORCH does not see or type this step.",
   handoffChatLine(site, handoffWords(kind, site).button), // M8 F6: never "in the side panel"
@@ -1667,10 +1673,19 @@ async function backFromAway(l: Live, snap: Snapshot): Promise<"gate" | "go"> {
   return "go";
 }
 
-async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "UNKNOWN") {
+async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_FAILED" | "RULE_STOP" | "OPEN_FAILED" | "UNKNOWN") {
   await db(l, async (t) => {
+    if (waitKind(code) === "setup") {
+      // CORE2-5 phase 2 (SPEC-5 A1): token cap / no key, a site rule, a page FINORCH could not open: the run waits
+      // for the user (waiting_human, gate SETUP); continue on the card goes on. Never a plain "paused".
+      await moveTo(l, t, S.running);
+      await openGate(t, l.runId, { kind: "SETUP" });
+      // D-rev21: one card while the cause stays the same (pressing done again does not add a card).
+      if (!(await sameTurnCard(t, l.runId, setupLines(message)))) await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, 0, "OTHER", setupLines(message)));
+      return;
+    }
     await moveTo(l, t, S.paused);
-    await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, message, code, true));
+    await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, message, code === "OPEN_FAILED" ? "UNKNOWN" : code, true));
   });
   await notify(l);
   brainEventLater(l.userId, l.runId, "failed", undefined, { pause: code }); // M10 I8; D-rev10: none for a limit / key pause
@@ -1688,7 +1703,7 @@ async function finish(l: Live, note?: string) {
     await db(l, async (t) => {
       await moveTo(l, t, S.running);
       await transition(t, l.runId, S.failed);
-      await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, "Training ended before any step was saved, so there is no subagent to save.", "UNKNOWN", true));
+      await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, SKILL_MSG_TERMS.learnedNothing, "UNKNOWN", true));
     });
     brainEventLater(l.userId, l.runId, "failed"); // M10 I8
     return void runStatusChanged(l.runId, S.failed);
@@ -1741,7 +1756,7 @@ async function finish(l: Live, note?: string) {
     });
   } catch (e) {
     logErr("draft", l.runId, e);
-    await pauseWith(l, "The saved steps could not be turned into a subagent. Stop the run, or resume to try again.", "UNKNOWN");
+    await pauseWith(l, SKILL_MSG_TERMS.notTurned, "UNKNOWN");
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
     return;
   }
@@ -1958,7 +1973,7 @@ if (!hooked.orcheshTrainingHooked) {
       sendToRun(runId, { t: "abort_step" }); // M12 J6: "stop" also cuts the act that runs now (no-op when the socket is gone)
       clearTimeout(l.timer); clearTimeout(l.awayTimer); lives.delete(runId); return;
     }
-    if (status === S.running) void enqueue(l, "resume", () => onRunning(l));
+    if (status === S.running) later("training resume", () => enqueue(l, "resume", () => onRunning(l)));
   });
 }
 
@@ -1971,12 +1986,12 @@ export function kickTraining(runId: string, status: (typeof S)[keyof typeof S] =
   const tick = () => {
     const l = lives.get(runId);
     if (!l || n++ > 5) return;
-    void enqueue(l, "kick", async () => {
+    return enqueue(l, "kick", async () => {
       const cur = await current(l);
       if (!cur) return;
-      if (cur.status !== status) { setTimeout(tick, 1000); return; }
+      if (cur.status !== status) { later("training kick", tick, 1000); return; }
       await onRunning(l);
     });
   };
-  setTimeout(tick, 300);
+  later("training kick", tick, 300);
 }

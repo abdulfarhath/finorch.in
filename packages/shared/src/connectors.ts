@@ -1,29 +1,29 @@
 /**
- * Connectors (owner, 6 Dec 2026, D-156): the apps FINORCH can link to, shown on the /connectors page. Today the
- * extension (any website) and file uploads work; the rest is the plan, each with how it will connect and what it
- * waits for. Research and sources: docs/product/CONNECTORS.md. Screen words, plain English (ASD-STE100).
+ * Connectors (owner, 6 Dec 2026, D-156; D-169): the app accounts FINORCH can link to, as in Claude: an account you
+ * sign in to, and FINORCH reads its data through the app's own API. Websites are not connectors: FINORCH does them in
+ * your tab through the extension. Partner APIs (GST, income tax, Account Aggregator, DigiLocker) wait in
+ * docs/product/CONNECTORS.md "Later (partner APIs)". Screen words, plain English (ASD-STE100).
  *
- * state:
- *   connected  works now
- *   soon       we can build it (open API; Activepieces MIT code or our own)
- *   partner    needs a licence or a partner first (GSP, ERI, Account Aggregator, DigiLocker)
- *   browser    no API: FINORCH does it in your browser tab today
+ * state (what the code can do today; the page shows each card's control from the user's link, not from this):
+ *   connected  the code for it is built
+ *   soon       not built yet: the card says "not set up"
  *   local      an app on your own computer: press "connect", the extension asks for its permission and tests the link
  *              (C3a TallyPrime, D-157)
- *   oauth      built: you link it with your own account (C1 OAuth, D-161). The card shows [connect] when the server
- *              has the app's client id and secret (providerReady); until then "notify me".
  */
 import { z } from "zod";
 
+/** Group ids stay as they were (mail, files, finance) so the connector lanes merge simply; the names are new (D-169). */
 export const CONNECTOR_GROUPS = [
-  { id: "finance", name: "Finance and tax" },
-  { id: "mail", name: "Mail, chat and calendar" },
-  { id: "files", name: "Files and documents" },
-  { id: "work", name: "Work tools and CRM" },
-  { id: "any", name: "Any other app" },
+  { id: "mail", name: "Mail, calendar and contacts" },
+  { id: "files", name: "Files" },
+  { id: "finance", name: "Accounting" },
+  { id: "crm", name: "CRM" },
+  { id: "chat", name: "Team chat" },
+  { id: "notes", name: "Notes" },
+  { id: "any", name: "Custom" },
 ] as const;
 
-export const zConnectorState = z.enum(["connected", "soon", "partner", "browser", "local", "oauth"]);
+export const zConnectorState = z.enum(["connected", "soon", "local"]);
 export type ConnectorState = z.infer<typeof zConnectorState>;
 export type ConnectorGroup = (typeof CONNECTOR_GROUPS)[number]["id"];
 
@@ -33,7 +33,7 @@ export const zConnector = z.strictObject({
   id: zConnectorId,
   name: z.string().min(2).max(40),
   group: z.enum(CONNECTOR_GROUPS.map((g) => g.id) as [ConnectorGroup, ...ConnectorGroup[]]),
-  /** One short line: what it does for you, or how it will connect. */
+  /** One short line: what it does for you. */
   how: z.string().min(4).max(90),
   state: zConnectorState,
 });
@@ -42,70 +42,43 @@ export type Connector = z.infer<typeof zConnector>;
 const c = (id: string, name: string, group: ConnectorGroup, state: ConnectorState, how: string): Connector => ({ id, name, group, state, how });
 
 export const CONNECTORS: readonly Connector[] = [
-  // Finance and tax (India first)
-  c("gst", "GST portal", "finance", "browser", "Returns, GSTR-2B and ledgers in your tab. Direct link needs a GSP partner."),
-  c("e-invoice", "e-Invoice (IRP)", "finance", "partner", "Make the IRN and QR for an invoice. Needs a GSP partner."),
-  c("e-way-bill", "e-Way Bill", "finance", "partner", "Make and cancel e-way bills. Needs a GSP partner."),
-  c("income-tax", "Income tax e-filing", "finance", "partner", "ITR, 26AS and AIS through the ERI link. Needs ERI approval."),
-  c("traces", "TRACES", "finance", "browser", "TDS returns, Form 16 and 26AS in your tab."),
-  c("mca", "MCA21", "finance", "browser", "Company master data and filings in your tab."),
-  c("epfo", "EPFO and ESIC", "finance", "browser", "PF and ESI work in your tab."),
+  // Accounting
   c("tally", "TallyPrime", "finance", "local", "Read ledgers and vouchers from Tally on your computer. Read only."),
   c("zoho-books", "Zoho Books", "finance", "soon", "Invoices, bills and contacts from Zoho Books (India)."),
   c("quickbooks", "QuickBooks", "finance", "soon", "Invoices and reports from QuickBooks."),
   c("xero", "Xero", "finance", "soon", "Invoices and reports from Xero."),
-  c("busy-marg", "Busy and Marg", "finance", "browser", "No open link: FINORCH uses their screens or file exports."),
-  c("bank-statements", "Bank statements", "finance", "partner", "Statements from any bank with your consent. Needs an Account Aggregator partner."),
-  c("bank-api", "Bank corporate API", "finance", "partner", "ICICI, HDFC and Axis business APIs. Needs each bank's approval."),
-  c("razorpay", "Razorpay", "finance", "soon", "Payments and settlements, read only. FINORCH never pays."),
-  c("cashfree", "Cashfree", "finance", "soon", "Payments and settlements, read only. FINORCH never pays."),
-  c("digilocker", "DigiLocker", "finance", "partner", "PAN, certificates and documents with your consent. Needs a partner agreement."),
-  c("pan-gstin-check", "PAN and GSTIN check", "finance", "partner", "Check that a PAN or GSTIN is valid. Needs an API Setu partner."),
-  // Mail, chat and calendar
-  c("gmail", "Gmail", "mail", "oauth", "Read mail and prepare replies. You check every send."),
+  // Mail, calendar and contacts
+  c("gmail", "Gmail", "mail", "soon", "Read mail and prepare replies. You check every send."),
   c("outlook", "Outlook", "mail", "soon", "Mail and calendar through Microsoft 365."),
   c("google-calendar", "Google Calendar", "mail", "soon", "See and add due dates and meetings."),
-  c("whatsapp-business", "WhatsApp Business", "mail", "soon", "Send updates from a business number. Personal WhatsApp works in your tab."),
-  c("slack", "Slack", "mail", "soon", "Post updates to a channel."),
-  c("teams", "Microsoft Teams", "mail", "soon", "Post updates to a chat or channel."),
-  c("telegram", "Telegram", "mail", "soon", "Send updates through a bot."),
-  // Files and documents
-  c("uploads", "File uploads", "files", "connected", "Attach PDF, Excel and images in the chat."),
-  c("google-drive", "Google Drive", "files", "oauth", "Read and save files, Sheets and Docs."),
+  c("google-contacts", "Google Contacts", "mail", "soon", "Find people and their mail addresses."),
+  c("microsoft-contacts", "Microsoft Contacts", "mail", "soon", "Find people in Outlook and Microsoft 365."),
+  // Files
+  c("google-drive", "Google Drive", "files", "soon", "Read and save files, Sheets and Docs."),
   c("onedrive", "OneDrive and SharePoint", "files", "soon", "Read and save files and Excel 365."),
   c("dropbox", "Dropbox", "files", "soon", "Read and save files."),
-  c("box", "Box", "files", "soon", "Read and save files."),
-  c("local-folder", "Folder on your computer", "files", "soon", "Save downloads to one folder you pick."),
-  // Work tools and CRM
-  c("notion", "Notion", "work", "soon", "Read and add pages and tasks."),
-  c("airtable", "Airtable", "work", "soon", "Read and add records."),
-  c("trello", "Trello", "work", "soon", "Make and move cards."),
-  c("asana", "Asana", "work", "soon", "Make and update tasks."),
-  c("clickup", "ClickUp", "work", "soon", "Make and update tasks."),
-  c("jira", "Jira", "work", "soon", "Make and update issues."),
-  c("zoho-crm", "Zoho CRM", "work", "soon", "Read and update clients and deals."),
-  c("hubspot", "HubSpot", "work", "soon", "Read and update contacts and deals."),
-  c("salesforce", "Salesforce", "work", "soon", "Read and update accounts and cases."),
-  c("database", "Postgres and MySQL", "work", "soon", "Read your own database, read only."),
-  // Any other app
-  c("browser", "Browser extension", "any", "connected", "FINORCH works on any website in your own tab."),
-  c("mcp", "Custom MCP server", "any", "soon", "Paste the link of any MCP server to add its tools."),
-  c("webhook", "Webhook", "any", "soon", "Start a task from another app, or tell it when a task ends."),
+  // CRM
+  c("zoho-crm", "Zoho CRM", "crm", "soon", "Read and update clients and deals."),
+  c("hubspot", "HubSpot", "crm", "soon", "Read and update contacts and deals."),
+  c("salesforce", "Salesforce", "crm", "soon", "Read and update accounts and cases."),
+  // Team chat
+  c("slack", "Slack", "chat", "soon", "Post updates to a channel."),
+  c("teams", "Microsoft Teams", "chat", "soon", "Post updates to a chat or channel."),
+  // Notes
+  c("notion", "Notion", "notes", "soon", "Read and add pages and tasks."),
+  // Custom
+  c("mcp", "Custom MCP server", "any", "connected", "Paste the link of any MCP server to add its tools."),
 ];
 
 /** Words of the /connectors page and the menu row. */
 export const CONNECTOR_TERMS = {
   nav: "connectors",
   title: "connectors",
-  lead: "FINORCH works on any website through the extension. A connector is a direct link to an app, so a task needs fewer steps in your tab. FINORCH never sees your values in them.",
+  lead: "Link the apps you use with your own account. FINORCH reads their data through each app's own link, and never sees your values. Websites need no connector: FINORCH works on them in your tab.",
   search: "search connectors",
-  noMatch: "No connector matches. Use the browser extension: it works on any website.",
-  state: { connected: "connected", soon: "coming soon", partner: "needs a partner", browser: "works in your tab", local: "on your computer", oauth: "with your account" } satisfies Record<ConnectorState, string>,
-  notify: "notify me",
-  notifyLabel: (name: string) => `notify me when ${name} is ready`,
-  notified: "we tell you",
-  notifiedLabel: (name: string) => `stop the note for ${name}`,
-  notifyFailed: "That did not save. Try again.",
+  noMatch: "No connector matches.",
+  /** D-169: the only state word on a card: the app is not set up on this server yet (no client id), or not built. */
+  notSetUp: "not set up",
   // C1 (D-conn1): a connector you link with your own account.
   connect: "connect",
   connectLabel: (name: string) => `connect ${name}`,
@@ -141,6 +114,11 @@ export const CONNECTOR_TERMS = {
   mcpNoTools: "This server has no tools.",
   mcpBadUrl: "Use an https link to an MCP server.",
   mcpFailed: "The server did not answer as an MCP server.",
+  /** D-169: the Custom MCP card when servers are added, and its button. */
+  mcpCount: (n: number) => (n === 1 ? "1 server" : `${n} servers`),
+  mcpManage: "manage",
+  mcpManageLabel: "manage your MCP servers",
+  saveFailed: "That did not save. Try again.",
 } as const;
 
 export const connectorById = (id: string): Connector | undefined => CONNECTORS.find((x) => x.id === id);
@@ -182,16 +160,3 @@ export const TALLY_TERMS = {
   /** What the AI and the chat may learn about an export: the file name, the rows and the columns. Never a value. */
   saved: (name: string, rows: number, columns: readonly string[]) => `Saved ${name}: ${rows} rows. Columns: ${columns.join(", ")}.`,
 } as const;
-
-/**
- * Connectors that can take a "notify me" (not working yet). D-161: an "oauth" one too; the page shows [connect]
- * instead as soon as the server has its client id and secret.
- */
-export const canNotify = (x: Connector): boolean => x.state === "soon" || x.state === "partner" || x.state === "oauth";
-
-/** The catalog entry for an id from the browser, when it can take a "notify me"; else undefined (a trust boundary). */
-export function notifiable(id: unknown): Connector | undefined {
-  if (!zConnectorId.safeParse(id).success) return undefined;
-  const x = connectorById(id as string);
-  return x && canNotify(x) ? x : undefined;
-}

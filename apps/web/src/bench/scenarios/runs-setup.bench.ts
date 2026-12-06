@@ -1,0 +1,56 @@
+/**
+ * D-rev21 (SPEC-5 A1): a run that waits on something only the user can fix (here: the monthly AI token limit) waits as
+ * waiting_human with gate SETUP, never "paused". Its chat shows ONE card: pressing done while the cause stays adds no
+ * second card. Once the user raised the limit, done lets the run go on. Own file: a fresh world.
+ */
+import "../harness/env";
+import assert from "node:assert/strict";
+import { q } from "../harness/checks";
+import { approveSend, lastRun } from "../harness/flows";
+import type { ExplorerScript } from "../harness/explorer-policy";
+import { scenario } from "../harness/scenario";
+
+const setLimit = (w: Parameters<typeof q>[0], n: number) =>
+  q(w, `update users set settings = jsonb_set(settings, '{monthlyTokenLimit}', '${n}'::jsonb) where id = '${w.user.id}'`);
+
+scenario("runs:token-cap-is-a-setup-wait", {}, async (w) => {
+  // The learning run gets to the Send question; then the month's limit is reached, and the next AI step cannot run.
+  await w.human.say("message chinnu saying hi on whatsapp");
+  const run = (await lastRun(w))!;
+  await setLimit(w, 1);
+  await approveSend(w);
+  const gate = async () => (await q<{ status: string; kind: string | null }>(w,
+    `select r.status, g.kind from runs r left join gate_events g on g.run_id = r.id and g.closed_at is null where r.id = '${run.id}'`))[0]!;
+  const cards = async () => (await w.human.cards()).filter((c) => c.t === "your_turn" && c.data.runId === run.id && JSON.stringify(c.data).includes("Waiting for you: fix this"));
+  assert.deepEqual(await gate(), { status: "waiting_human", kind: "SETUP" }, "the token limit is a SETUP wait");
+  assert.equal((await cards()).length, 1, "one card says what to fix");
+  assert.match(JSON.stringify((await cards())[0]!.data), /monthly AI token limit/);
+  await w.human.action({ type: "continue", runId: run.id });
+  assert.deepEqual(await gate(), { status: "waiting_human", kind: "SETUP" }, "done while the limit is still reached: still waiting");
+  assert.equal((await cards()).length, 1, "no second card while the cause stays the same");
+  await setLimit(w, 2_000_000);
+  await w.human.action({ type: "continue", runId: run.id });
+  const now = await gate();
+  assert.notEqual(now.kind, "SETUP", `after the fix the run goes on: ${JSON.stringify(now)}`);
+  assert.ok(["running", "ready_to_submit", "waiting_human", "done"].includes(now.status), now.status);
+});
+
+// The learning run's explorer opens WhatsApp, then wants a second site whose rule is stop.
+const toYoutube: ExplorerScript = (v) => (v.noPage
+  ? { op: "OPEN", url: "https://whatsapp.test/", reason: "open whatsapp" }
+  : { op: "OPEN", url: "https://youtube.test/", reason: "open youtube" }) as ReturnType<ExplorerScript>;
+
+scenario("runs:site-rule-is-a-setup-wait", { world: { explorer: { wa: toYoutube } } }, async (w) => {
+  await q(w, `update rules set verdict = 'stop' where domain = 'youtube.test' and user_id = '${w.user.id}'`);
+  await w.human.say("message chinnu saying hi on whatsapp");
+  const run = (await lastRun(w))!;
+  const gate = async () => (await q<{ status: string; kind: string | null }>(w,
+    `select r.status, g.kind from runs r left join gate_events g on g.run_id = r.id and g.closed_at is null where r.id = '${run.id}'`))[0]!;
+  const cards = async () => (await w.human.cards()).filter((c) => c.t === "your_turn" && c.data.runId === run.id && JSON.stringify(c.data).includes("Waiting for you: fix this"));
+  assert.deepEqual(await gate(), { status: "waiting_human", kind: "SETUP" }, "a stop rule on the next site is a SETUP wait, not paused");
+  assert.equal((await cards()).length, 1);
+  assert.match(JSON.stringify((await cards())[0]!.data), /site rule for youtube\.test is stop/);
+  await w.human.action({ type: "continue", runId: run.id });
+  assert.deepEqual(await gate(), { status: "waiting_human", kind: "SETUP" }, "done while the rule is still stop: still waiting");
+  assert.equal((await cards()).length, 1, "no second card while the cause stays the same");
+});

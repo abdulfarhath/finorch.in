@@ -6,7 +6,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as terms from "./terms.ts";
 
-const BANNED = ["commander", "officer", "officers", "soldier", "soldiers", "skill", "skills", "session", "sessions",
+// D-167 (owner, 6 Dec): "skill" is the word on screen for a saved task; "subagent" (and "sub-agent") is now banned.
+const BANNED = ["commander", "officer", "officers", "soldier", "soldiers", "subagent", "subagents", "sub-agent", "sub-agents",
+  "session", "sessions",
   "gate", "gates", "sign", "signed", "draft", "drafts", "version", "versions", "mission", "missions",
   // the old product name (F-23: the product is FINORCH); checked in lower case, so every letter case fails
   "orchesh"];
@@ -44,10 +46,16 @@ test("the scan catches a banned word and lets sign out pass", () => {
   assert.deepEqual(bannedIn("v2, signed"), ["signed"]);
   assert.deepEqual(bannedIn("sign out"), []);
   assert.deepEqual(bannedIn("Sign with your DSC"), []);
+  assert.deepEqual(bannedIn("The Subagent runs"), ["subagent"]);
+  assert.deepEqual(bannedIn("2 sub-agents"), ["sub-agents"]);
+  assert.deepEqual(bannedIn("2 skills"), []);
 });
 
 test("new keys: nav subagents, saveSubagent, helper", () => {
-  assert.equal(terms.SHELL_TERMS.nav.subagents, "subagents");
+  // D-167: the code key stays `subagents`; the screen word is "skills".
+  assert.equal(terms.SHELL_TERMS.nav.subagents, "skills");
+  assert.equal(terms.TERMS.subagent, "skill");
+  assert.equal(terms.TERMS.subagents, "skills");
   assert.equal(terms.TERMS.saveSubagent, "save");
   assert.equal(terms.TERMS.helper, "helper");
   assert.equal(terms.TERMS.orchestrator, "FINORCH");

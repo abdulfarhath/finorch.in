@@ -24,11 +24,22 @@ export const KNOWN_MIN = 0.6;
 /** The order names the candidate's site ("… on whatsapp"). */
 const SITE_BONUS = 0.15;
 /** The best must beat the next by this much; else two saved ones fit and none is offered. */
-const MARGIN = 0.1;
+export const MARGIN = 0.1;
 
 /** Host words that do not name a site ("web" in web.whatsapp.com). */
 const HOST_NOISE = new Set(["www", "web", "m", "app", "mail", "accounts", "services", "com", "in", "org", "net", "co", "gov", "nic", "io"]);
 const HOST_RE = /\b(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:\/\S*)?/gi;
+
+/**
+ * D-rev20: site names an order may use WITHOUT a dot ("on instagram"). With the site words of every candidate they
+ * form the site vocabulary: an order that names a site the candidate does not use scores 0. Alias: the word the user
+ * says -> the host word of its site.
+ */
+const SITE_NAMES = [
+  "whatsapp", "instagram", "youtube", "gmail", "facebook", "twitter", "linkedin", "telegram", "amazon", "flipkart",
+  "myntra", "outlook", "google", "zoho", "tally", "swiggy", "zomato", "netflix", "spotify", "github",
+];
+const SITE_ALIAS: Record<string, string> = { gmail: "google", outlook: "live" };
 
 const siteWords = (sites: readonly string[]) =>
   new Set(sites.flatMap((h) => h.toLowerCase().split(".")).filter((w) => w.length > 1 && !HOST_NOISE.has(w)));
@@ -47,12 +58,15 @@ function dice(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
  * example (site words left out), plus SITE_BONUS when the order names its site. 0 when the order names a host the
  * subagent does not use.
  */
-export function intentScore(order: string, c: IntentCandidate): number {
+export function intentScore(order: string, c: IntentCandidate, vocab: ReadonlySet<string> = new Set(SITE_NAMES)): number {
   const hosts = [...order.matchAll(HOST_RE)].map((m) => m[1]!.toLowerCase());
   const sites = c.sites.map((s) => s.toLowerCase());
   if (hosts.length && !hosts.some((h) => sites.some((s) => sameHost(h, s)))) return 0;
   const words = siteWords(sites);
+  for (const [say, host] of Object.entries(SITE_ALIAS)) if (words.has(host)) words.add(say); // "gmail" names mail.google.com
   const all = tokens(order.replace(HOST_RE, " "));
+  // D-rev20: a site named without a dot ("on instagram") that this candidate does not use: not this skill.
+  if (all.some((t) => vocab.has(t) && !words.has(t))) return 0;
   const own = new Set(all.filter((t) => !words.has(t)));
   if (!own.size) return 0;
   let best = 0;
@@ -66,9 +80,15 @@ export function intentScore(order: string, c: IntentCandidate): number {
 
 /** The one saved subagent that clearly fits the order, or null (none fits, or two fit about as well). */
 export function knownMatch<C extends IntentCandidate>(order: string, cands: readonly C[]): (C & { score: number }) | null {
-  const scored = cands.map((c) => ({ ...c, score: intentScore(order, c) })).sort((x, y) => y.score - x.score);
+  const vocab = siteVocab(cands);
+  const scored = cands.map((c) => ({ ...c, score: intentScore(order, c, vocab) })).sort((x, y) => y.score - x.score);
   const [top, next] = scored;
   if (!top || top.score < KNOWN_MIN) return null;
   if (next && top.score - next.score < MARGIN) return null;
   return top;
+}
+
+/** D-rev20: the site words an order is checked against: the known site names plus every candidate's site words. */
+export function siteVocab(cands: readonly IntentCandidate[]): Set<string> {
+  return new Set([...SITE_NAMES, ...siteWords(cands.flatMap((c) => c.sites))]);
 }

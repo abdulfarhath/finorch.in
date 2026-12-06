@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import { and, eq, isTerminal, runs, withUser } from "@orchesh/db";
-import { zTrace } from "@orchesh/shared";
+import { zTrace, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "@/lib/audit";
 import { appDb } from "@/lib/db";
@@ -58,7 +58,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
   const sessionId = result;
   void demoToDraft(userId, runId, trace.data).catch(async (e: unknown) => {
     console.error(`demo: draft failed for run ${runId}:`, e instanceof Error ? e.name : "error");
-    await withUser(appDb(), userId, (tx) => appendRunCard(tx, userId, sessionId, errorCard(runId, "The recording could not be turned into a subagent. Record again.", "UNKNOWN", true))).catch(() => {});
+    await withUser(appDb(), userId, (tx) => appendRunCard(tx, userId, sessionId, errorCard(runId, SKILL_MSG_TERMS.recordingNotSaved, "UNKNOWN", true))).catch(() => {});
   });
   return jsonNoStore({ ok: true }, 202);
 }

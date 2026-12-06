@@ -4,7 +4,7 @@
 // Run with the simulator up: `pnpm sim`, then `pnpm --filter @orchesh/simulator run bench:reach`. Synthetic data only (B7).
 // shortcut: no layout, so hidden = `hidden` / `display:none` only (jsdom) — upgrade: run reach() in headless Chrome with the extension's isHidden
 import { mkdirSync, writeFileSync } from "node:fs";
-import { chatFixture, mailFixture } from "../fixtures.ts";
+import { chatFixture, mailFixture } from "../fixtures/index.ts";
 import { BASE, walkPages } from "../walk.ts";
 import { reach, reachReport } from "./reach.ts";
 

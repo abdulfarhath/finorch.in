@@ -12,12 +12,15 @@ import next from "next";
 import { WebSocketServer } from "ws";
 import { startGateway } from "./src/lib/ws/gateway.ts";
 import { devAuthBypass } from "./src/lib/dev-auth.ts";
+import { getBuild } from "./src/lib/build-info.ts";
 import "./src/lib/engine/loop.ts"; // B4.3: registers the run handler on the gateway at boot
 import "./src/lib/engine/training.ts"; // FX5.2: registers the training handler on the gateway at boot
 import "./src/lib/jobs/index.ts"; // B9.1: retention timer (advisory-locked)
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.PORT ?? 3000);
+// CORE2-6 (D-live1): the build id is fixed here, once, at start; /api/build and the app badge show it.
+const build = getBuild();
 // Throws (refuses to start) when ORCHESH_DEV_AUTH_BYPASS=1 is set in production.
 if (devAuthBypass()) console.warn("WARNING: ORCHESH_DEV_AUTH_BYPASS=1, login is OFF: every request is the demo user (dev only, A-86)");
 
@@ -34,4 +37,4 @@ server.on("upgrade", (req, socket, head) => {
   if ((req.url ?? "").split("?")[0] === "/ws") wsUpgrade(req, socket, head);
   else nextUpgrades.emit("upgrade", req, socket, head);
 });
-server.listen(port, () => console.log(`> FINORCH ready on http://localhost:${port} (${dev ? "dev" : "production"})`));
+server.listen(port, () => console.log(`> FINORCH ready on http://localhost:${port} (${dev ? "dev" : "production"}, build ${build.id})`));

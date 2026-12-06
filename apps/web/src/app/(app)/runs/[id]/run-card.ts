@@ -73,7 +73,7 @@ export function extWords(level: LiveExt): { words: string; tone: Tone } | null {
 }
 
 const STATUS_TONE: Record<RunView["run"]["status"], Tone> = {
-  queued: "live", running: "live", waiting_human: "wait", paused: "wait", ready_to_submit: "wait",
+  queued: "live", running: "live", waiting_human: "wait", paused: "wait", ready_to_submit: "wait", needs_repair: "wait",
   done: "live", failed: "err", stopped: "muted",
 };
 

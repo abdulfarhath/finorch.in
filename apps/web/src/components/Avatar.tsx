@@ -1,5 +1,5 @@
 /** @jsxRuntime automatic */
-import type { AgentPalette, AvatarRole, AvatarState } from "@orchesh/shared";
+import { SKILL_MSG_TERMS, type AgentPalette, type AvatarRole, type AvatarState } from "@orchesh/shared";
 
 /**
  * Avatar (SPEC-2 §3.1, avatar PLAN §1). Shape tells the level, colour tells the agent:
@@ -64,7 +64,7 @@ function altFor(p: AvatarProps): string {
     case "helper":
       return `${helperOf(p.glyph)} helper`;
     case "subagent":
-      return `${p.acronym ?? p.glyph ?? ""} subagent${p.agent ? `, ${agent}` : ""}`.trim();
+      return SKILL_MSG_TERMS.circleLabel(p.acronym ?? p.glyph ?? "", p.agent ? agent : undefined);
   }
 }
 
@@ -115,7 +115,7 @@ export function SubagentCircle({
     <span
       className={cls("av-circle", className)}
       role={decorative ? undefined : "img"}
-      aria-label={decorative ? undefined : (label ?? `${text} subagent`)}
+      aria-label={decorative ? undefined : (label ?? SKILL_MSG_TERMS.circleLabel(text))}
       aria-hidden={decorative ? true : undefined}
       style={{ width: size, height: size, background: `var(--agent-${palette})`, fontSize: Math.max(9, Math.round(size * (text.length > 3 ? 0.24 : 0.3))) }}
     >
