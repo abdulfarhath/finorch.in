@@ -37,3 +37,28 @@ export function needsStartAgain(status: string, socket: boolean): boolean {
 export function heldResult(r: { ok: boolean; failure?: string }): { ok: false; failure: "paused" } | null {
   return !r.ok && r.failure === "tab_gone" ? { ok: false, failure: "paused" } : null;
 }
+
+/**
+ * CORE2-5 phase 2: a browser or tab hold marks its SETUP gate with this step id (no recipe step has it). Only a marked
+ * gate ends when the run's socket is back; an A1 SETUP wait (token cap, site rule, could not open) has no step id and
+ * ends only by the user's continue.
+ */
+export const holdStep = (why: HoldWhy): string => `~hold:${why}`;
+/** The marker after its chat was told "the browser is free" (the browser queue tells one run at a time). */
+export const toldStep = (step: string): string => `${step}:told`;
+export const isHoldGate = (kind: string | null | undefined, stepId: string | null | undefined): boolean =>
+  kind === "SETUP" && !!stepId && stepId.startsWith("~hold:");
+
+/** The browser line for the next run in the queue. */
+export const BROWSER_FREE_LINE = "The browser is free now. Write here or press continue to go on with this task.";
+
+/**
+ * CORE2-5 phase 2 (A2, the browser queue): when the hands-run ends, the oldest run that waits for the browser is told
+ * (one at a time: none while a told run has not taken the browser yet). Rows: open SETUP gates of the user's runs.
+ */
+export function nextInQueue(rows: readonly { runId: string; stepId: string | null; openedAt: Date }[]): string | null {
+  const waiting = rows.filter((r) => r.stepId?.startsWith(holdStep("browser")));
+  if (waiting.some((r) => r.stepId === toldStep(holdStep("browser")))) return null;
+  const first = waiting.filter((r) => r.stepId === holdStep("browser")).sort((a, b) => a.openedAt.getTime() - b.openedAt.getTime())[0];
+  return first?.runId ?? null;
+}

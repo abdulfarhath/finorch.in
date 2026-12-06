@@ -44,7 +44,7 @@ import { type RunClaims, verifyRunJwt } from "./jwt";
 import { tabCheck } from "./tab-check";
 import { frameQueue, type FrameQueue } from "./frame-queue";
 import { BROWSER_GRACE_MS, heldResult } from "./socket-gone";
-import { holdRun, resumeFromHold } from "./browser-hold";
+import { holdRun, resumeFromHold, tellNextInQueue } from "./browser-hold";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
 
@@ -220,7 +220,7 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
     if (tabCheck(c.pin, tab) === "wrong_tab") {
       // D-rev20 (review 2): not dropped in silence: the run waits for the user ("the tab closed").
       console.warn(`ws: run ${c.runId}: snapshot from another tab dropped (wrong_tab)`);
-      return holdRun(c.userId, c.runId, "tab");
+      return void (await holdRun(c.userId, c.runId, "tab"));
     }
   }
   // D-rev20 (review 2): the pinned tab is gone. The run waits ("the tab closed"); its loop reads the act as held (it
@@ -304,7 +304,10 @@ export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): v
     // D-rev20 (review 1): another chat's run took the browser (or the socket dropped). After a grace time without a
     // new socket, the run waits for the user ("waiting for the browser") instead of being lost.
     setTimeout(() => {
-      if (!hasSocket(c.runId)) call(c.runId, () => holdRun(c.userId, c.runId, "browser"));
+      if (!hasSocket(c.runId)) call(c.runId, async () => {
+        // CORE2-5 phase 2 (the browser queue): an ended run frees the browser: the next waiting run is told.
+        if ((await holdRun(c.userId, c.runId, "browser")) === "ended") await tellNextInQueue(c.userId);
+      });
     }, BROWSER_GRACE_MS).unref?.();
   });
   // shortcut: no server ping; a dead TCP socket stays in the map until the extension reconnects and replaces it — upgrade: ws.ping() every 30 s and terminate on a missed pong.
