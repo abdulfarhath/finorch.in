@@ -11,7 +11,7 @@
  * | RC-6  | `toFormat4`: `target.name` (strict name) and Recorder-style `selectors` for a click on a param. |
  * | RC-10 | nothing here holds a value: hashes in, templates and names out. |
  */
-import { landmarksOf, pagePattern, templateOf, type TagOf } from "@orchesh/resolver";
+import { landmarksOf, pagePattern, templateOf, type Post, type TagOf } from "@orchesh/resolver";
 import {
   paramsIn, validatorOfName, type Landmark, type Recipe, type RecipePage, type RecipeParam, type RecipeStep, type StepKind, type Trace, type TraceEvent,
 } from "@orchesh/shared";
@@ -60,17 +60,36 @@ export function savedLabel(label: string | undefined, tagOf: TagOf): string | un
   return t.blocked ? undefined : t.text;
 }
 
+/** RC-10 on a step's postcondition (CORE2-4 `post`): every text in it becomes a template; a blocked text is dropped. */
+function normalisePost(post: NonNullable<RecipeStep["post"]>, tagOf: TagOf): NonNullable<RecipeStep["post"]> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(post as Record<string, unknown>)) {
+    if (k === "checks") continue; // the long form is rebuilt from the short one (`checksOf`)
+    if (typeof v === "string") {
+      if (k === "kind" || k === "page" || k === "url") { out[k] = v; continue; }
+      const t = savedLabel(v, tagOf);
+      if (t !== undefined) out[k] = t;
+    } else if (v && typeof v === "object" && !Array.isArray(v) && "role" in v) {
+      const c = v as { role: string; name?: string };
+      const name = c.name === undefined ? undefined : savedLabel(c.name, tagOf);
+      out[k] = { role: c.role, ...(name !== undefined ? { name } : {}) };
+    } else out[k] = v;
+  }
+  return out as NonNullable<RecipeStep["post"]>;
+}
+
 /** RC-3 / RC-10 on saved steps: labels and intents with values become templates; blocked texts are dropped. */
 export function normaliseSteps(steps: readonly RecipeStep[], tagOf: TagOf): RecipeStep[] {
   return steps.map((s) => {
     const it = templateOf(s.intent, tagOf);
     const intent = it.blocked ? `${(s.op ?? s.gate ?? "step").toLowerCase()} ${s.target?.role ?? ""}`.trim() : it.text;
-    if (!s.target) return { ...s, intent };
+    const post = s.post ? { post: normalisePost(s.post, tagOf) } : {};
+    if (!s.target) return { ...s, intent, ...post };
     const labels = s.target.label.map((l) => (MADE(s.target!.role, l) ? l : savedLabel(l, tagOf))).filter((l): l is string => !!l);
     const name = s.target.name === undefined ? undefined : savedLabel(s.target.name, tagOf);
     const target = { ...s.target, label: labels.length ? labels : [`${s.target.role} 1`], ...(name !== undefined ? { name } : {}) };
     if (s.target.name !== undefined && name === undefined) delete (target as { name?: string }).name;
-    return { ...s, intent, target };
+    return { ...s, intent, target, ...post };
   });
 }
 
@@ -82,7 +101,7 @@ export function startOf(startUrl: string | undefined, host: string | undefined):
   return { url, url_pattern: `${u.protocol}//${u.host.toLowerCase()}/*`, reset: "reload" };
 }
 
-const isSearchBox = (role: string, name: string | undefined) => (role === "textbox" || role === "combobox") && /\b(search|find)\b/i.test(name ?? "");
+export const isSearchBox = (role: string, name: string | undefined) => (role === "textbox" || role === "combobox") && /\b(search|find)\b/i.test(name ?? "");
 
 /** The step kind (SPEC-5 §5.3 table) from what the step does. */
 export function kindOf(s: RecipeStep): StepKind {
@@ -151,11 +170,14 @@ export function toFormat4(i: {
     }
     const nextId = next !== undefined ? idForSig(next) : undefined;
     const name = s.target?.name;
-    const post: NonNullable<RecipeStep["post"]> = { kind };
+    // CORE2-4 (PC-4): the postcondition the learning run checked (ready / box / item / composer, templates only) is
+    // kept; the kind and the page id are this recipe's. Its WebArena-style checks are `checksOf(post)` (D-core2-45).
+    const { checks: _c, page: _p, kind: _k, ...learnt } = (s0.post ?? {}) as Post;
+    const post: Post = { ...learnt, kind };
     if (kind === "search" && s.value) post.query = `{${s.value.replace(/^session\./, "")}}`;
     if (kind === "open_item" && name) post.header = name;
     if (nextId) post.page = nextId;
-    s.post = post;
+    s.post = post as NonNullable<RecipeStep["post"]>;
     if (!s.gate && s.op === "CLICK" && name && paramsIn(name).length) s.selectors = [[`aria/${name}`], [`text/${name}`]];
     return s;
   });
@@ -203,11 +225,16 @@ export function searchFirst(
 // shortcut: the value name of a searched row that is no value yet comes from the brain's plan words ("Search the contact" -> session.contact) — upgrade: one order-values call that names the value for the row text
 /** A value name for a row label the run has no value for yet: the noun of the plan's "Search the <noun>" item. */
 export function searchNameFrom(plan: readonly string[] | undefined): string {
+  return searchItemName(plan) ?? "session.search_text";
+}
+
+/** The value name of the plan's "Search the <noun>" item, or undefined when the plan has none (CORE2-4: no guess). */
+export function searchItemName(plan: readonly string[] | undefined): string | undefined {
   for (const item of plan ?? []) {
     const m = /^search(?: for)? (?:the |a |an )?([a-z][a-z ]{1,30})$/i.exec(item.trim());
     if (m) return `session.${m[1]!.trim().toLowerCase().replace(/\s+/g, "_")}`;
   }
-  return "session.search_text";
+  return undefined;
 }
 
 /** True when `label` is the text of value `name` of this run (by hash). */
