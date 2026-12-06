@@ -161,6 +161,14 @@
 .order-plus:hover,.order-plus[aria-expanded="true"]{background:var(--color-paper-3);color:var(--color-ink)}
 .order-send{background:var(--color-accent);color:var(--color-accent-ink)}
 .order-send:hover{background:color-mix(in oklab,var(--color-accent) 88%,var(--color-ink))}
+/* U11 (D-170): the mic, left of send. Quiet like [+]; while listening it holds a soft fill and a small red dot that pulses. */
+.order-mic{position:relative;background:transparent;color:var(--color-ink-2)}
+.order-mic:hover,.order-mic[aria-pressed="true"]{background:var(--color-paper-3);color:var(--color-ink)}
+.order-mic__dot{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--color-red);animation:order-mic-pulse 1.2s ease-in-out infinite}
+.order-mic__spin{animation:order-mic-spin .8s linear infinite}
+@keyframes order-mic-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+@keyframes order-mic-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.order-mic__dot,.order-mic__spin{animation:none}}
 .order-more{position:relative;flex:none}
 .order-menu{position:absolute;left:0;bottom:calc(100% + var(--space-xs));z-index:3;width:max-content;min-width:14rem;max-width:min(20rem,calc(100vw - var(--space-xl)));display:flex;flex-direction:column;gap:var(--space-xs);padding:var(--space-xs);border:var(--rule-hair) solid var(--color-rule-2);border-radius:12px;background:var(--color-paper-2);box-shadow:0 1px 2px oklch(10% 0.03 290 / .2),0 8px 24px oklch(10% 0.03 290 / .24)}
 .order-menu[hidden]{display:none}

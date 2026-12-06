@@ -5,6 +5,7 @@
  * chat column: [+] | text | send. [+] opens a small panel with "attach file" and the agent picker ("agent: auto").
  * The text box starts at one line and grows to four. The `/` shortcut in AppFrame focuses #order.
  * Keys (`boxKey`): Enter gives the order, Shift+Enter is a new line, Esc leaves the box; Esc in the panel closes it.
+ * U11 (D-170): a mic button left of send (only when the voice feature is on): talk, and the words appear in the box.
  */
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { Paperclip, Plus, SendHorizontal } from "lucide-react";
@@ -12,6 +13,11 @@ import { DECK_TERMS as T, TERMS, boxKey } from "@orchesh/shared";
 import { giveOrder, uploadSession, type ChatResult } from "@/app/(app)/chat/actions";
 import { fileNameOf, uploadToSession } from "./upload-client";
 import { UploadChips, useUploads } from "./UploadChips";
+import { MicButton } from "./MicButton";
+import { useVoice } from "./use-voice";
+
+/** The box's limit (the textarea's maxLength; voice words are cut to fit it). */
+const ORDER_MAX = 400;
 
 export type OrderAgent = { id: string; name: string };
 export type OrderBoxHandle = { fill: (text: string, agentId?: string) => void; focus: () => void };
@@ -31,10 +37,12 @@ type Props = {
   onPending?: (pending: boolean) => void;
   /** Owner 6 Dec: the order text the moment Enter is pressed (the chat shows it as a bubble at once); null = it failed. */
   onSent?: (text: string | null) => void;
+  /** U11: send the order as soon as the voice turn ends (default off: the user reads and edits first). */
+  voiceSendAtOnce?: boolean;
 };
 
 export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
-  { agents, sessionId, chatId, placeholder, uploadRoute, onDone, onPending, onSent },
+  { agents, sessionId, chatId, placeholder, uploadRoute, onDone, onPending, onSent, voiceSendAtOnce = false },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -50,6 +58,8 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
   const attachNote = useId();
   const agentSelectId = useId();
   const menuId = useId();
+  const form = useRef<HTMLFormElement>(null);
+  const voice = useVoice({ text, setText, box, max: ORDER_MAX, sendAtOnce: voiceSendAtOnce, onSend: () => form.current?.requestSubmit() });
 
   useImperativeHandle(ref, () => ({
     fill(t, a) {
@@ -108,6 +118,7 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
       return;
     }
     setStatus("");
+    voice.cancel(); // the order goes as it is in the box; listening stops
     // Owner 6 Dec: the box empties at once and the order shows as sent; it comes back only if the server refuses it.
     setText("");
     onSent?.(t);
@@ -126,7 +137,7 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
   const agentName = agents.find((a) => a.id === agentId)?.name;
 
   return (
-    <form className="order-bar" onSubmit={submit} aria-label={TERMS.giveOrder}>
+    <form ref={form} className="order-bar" onSubmit={submit} aria-label={TERMS.giveOrder}>
       <UploadChips uploads={uploads} />
       {agentName && <span className="order-agent">{T.agentPick(agentName)}</span>}
       <div className="order-bar__row">
@@ -209,12 +220,15 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
           name="order"
           className="order-input"
           rows={1}
-          maxLength={400}
+          maxLength={ORDER_MAX}
           autoComplete="off"
           placeholder={placeholder}
           value={text}
           aria-describedby={hint}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            voice.edited(e.target.value);
+            setText(e.target.value);
+          }}
           onKeyDown={(e) => {
             const act = boxKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing });
             if (act === "send") submit(e);
@@ -222,11 +236,12 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
           }}
         />
         <p id={hint} className="tpl-sr-only">{T.orderHint}</p>
+        <MicButton enabled={voice.enabled} state={voice.state} onPress={voice.press} />
         <button type="submit" className="order-round order-send" aria-label={TERMS.giveOrder} disabled={pending} aria-busy={pending}>
           <SendHorizontal aria-hidden="true" size={18} />
         </button>
       </div>
-      <p role="status" aria-live="polite" className="small muted order-status">{status}</p>
+      <p role="status" aria-live="polite" className="small muted order-status">{status || voice.line}</p>
     </form>
   );
 });
