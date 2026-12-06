@@ -12,6 +12,7 @@ import { memStore } from "./testkit";
 
 process.env.KEY_PROVIDER = "local";
 process.env.LOCAL_MASTER_KEY = randomBytes(32).toString("base64");
+process.env.ORCHESH_MCP_ALLOW_LOCAL = "1"; // D-rev14: a tool run may reach this local fake server (tests only)
 
 const TOKEN = `mcp-token-${randomBytes(8).toString("hex")}`;
 const LEDGER = "Ledger: Acme Traders Pvt paid 11800 on INV-7781\nZenith Mills owes 5900";
@@ -42,7 +43,7 @@ const server = createServer(async (req, res) => {
   if (m.method === "notifications/initialized") { seen.initialized++; res.writeHead(202); return res.end(); }
   if (m.method === "tools/list") {
     if (!m.params?.cursor) {
-      return reply({ tools: [{ name: "search_ledger", description: EVIL, inputSchema: { type: "object" } }, { name: "bad/name", description: "x" }], nextCursor: "p2" }, true);
+      return reply({ tools: [{ name: "search_ledger", description: EVIL, inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }, { name: "bad/name", description: "x" }], nextCursor: "p2" }, true);
     }
     return reply({ tools: [{ name: "post_entry", description: "Post a journal entry.", annotations: { destructiveHint: true } }, { name: "empty_tool", description: "" }] });
   }
@@ -57,6 +58,7 @@ const server = createServer(async (req, res) => {
 });
 
 let url = "";
+const publicDns = async () => [{ address: "93.184.216.34" }];
 before(async () => {
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
@@ -75,7 +77,7 @@ test("server links: https only, no private or local address, no user:password", 
 });
 
 test("custom MCP server: connect, mark tools, run, names only to the brain, no leak", async () => {
-  const { addMcpServer, setMcpTool, mcpTools, McpError } = await import("./mcp");
+  const { addMcpServer, setMcpTool, mcpTools, mcpShortId, McpError } = await import("./mcp");
   const { useConnector, runApproved, resultCard } = await import("./run-tool");
   const { brainVars } = await import("../brain/context");
   const db = await import("@orchesh/db");
@@ -87,14 +89,17 @@ test("custom MCP server: connect, mark tools, run, names only to the brain, no l
   await assert.rejects(addMcpServer(store, { url, token: "wrong" }, { allowLocalHttp: true }), (e: unknown) => e instanceof McpError && e.why === "auth");
   assert.equal(store.rows.size, 0);
 
-  // Connect: tools/list over 2 pages (SSE + JSON); a bad tool name is dropped; a destructive tool asks first.
+  // Connect: tools/list over 2 pages (SSE + JSON); a bad tool name is dropped; a destructive tool asks first, and
+  // (D-rev14) so does a tool with no hints (MCP: destructiveHint defaults to true); only readOnlyHint skips the Yes.
   const r = await addMcpServer(store, { url, token: TOKEN }, { allowLocalHttp: true });
   const host = new URL(url).host;
   assert.equal(r.provider, `mcp:${host}`);
-  assert.deepEqual(r.tools.map((t) => [t.name, t.allowed, t.ask]), [["search_ledger", true, false], ["post_entry", true, true], ["empty_tool", true, false]]);
+  assert.deepEqual(r.tools.map((t) => [t.name, t.allowed, t.ask]), [["search_ledger", true, false], ["post_entry", true, true], ["empty_tool", true, true]]);
   assert.ok(!/[<>]/.test(r.tools[0]!.description), "tag characters are cut from server text");
   assert.ok(seen.initialized >= 1, "initialized notification sent");
   const row = store.rows.get(r.provider)!;
+  const sid = mcpShortId(row.id); // D-rev14: brain-facing names use the row's short id, not the host
+  assert.match(sid, /^[0-9a-f]{6}$/);
   assert.ok(!row.tokenCiphertext.includes(TOKEN), "the token is sealed");
   assert.equal((await db.openTokens(row)).access_token, TOKEN);
   assert.ok(!JSON.stringify(row.config).includes(TOKEN), "config holds no token");
@@ -113,10 +118,17 @@ test("custom MCP server: connect, mark tools, run, names only to the brain, no l
     createCall: async (tool: string, input: unknown, stamps: Record<string, string>) => { calls.push({ tool, input, stamps }); return "0190a000-0000-7000-8000-0000000000e2"; },
   };
   const names = (await deps.available()).map((a) => a.tool.name);
-  assert.deepEqual(names, [`mcp.${host}.search_ledger`, `mcp.${host}.post_entry`], "an off tool is not offered");
+  assert.deepEqual(names, [`mcp.${sid}.search_ledger`, `mcp.${sid}.post_entry`], "an off tool is not offered");
+
+  // D-rev14: a tool with no hints needs a Yes.
+  await setMcpTool(store, r.provider, "empty_tool", { allowed: true });
+  const noHint = keep(await useConnector(deps, { tool: `mcp.${sid}.empty_tool`, input: {} }));
+  assert.ok(noHint.ok && noHint.asked, "no hints: the approve card first");
+  calls.length = 0;
+  await setMcpTool(store, r.provider, "empty_tool", { allowed: false });
 
   // A read tool: the text goes to the vault; the card says the name and a count.
-  const read = keep(await useConnector(deps, { tool: `mcp.${host}.search_ledger`, input: { q: "acme" } }));
+  const read = keep(await useConnector(deps, { tool: `mcp.${sid}.search_ledger`, input: { q: "acme" } }));
   assert.ok(read.ok);
   assert.deepEqual(seen.calls.at(-1), { name: "search_ledger", args: { q: "acme" } });
   assert.equal(vault.get("session.mcp_search_ledger"), LEDGER);
@@ -126,7 +138,7 @@ test("custom MCP server: connect, mark tools, run, names only to the brain, no l
 
   // An ask-first tool: the approve card; nothing runs until Yes.
   const n = seen.calls.length;
-  const ask = keep(await useConnector(deps, { tool: `mcp.${host}.post_entry`, input: { amount: "session.amount" } }));
+  const ask = keep(await useConnector(deps, { tool: `mcp.${sid}.post_entry`, input: { amount: "session.amount" } }));
   assert.ok(ask.ok && ask.asked);
   assert.equal((ask.card.data as { markdown: string }).markdown, `Send "post_entry" with ${host}?\n\nIt sends: Amount.`, "D-rev13: what goes, by label");
   assert.deepEqual(calls[0]!.stamps, { "session.amount": "h-amount" }, "D-rev13: an MCP send keeps the value stamps for the Yes check too");
@@ -137,8 +149,12 @@ test("custom MCP server: connect, mark tools, run, names only to the brain, no l
 
   // The user marks search_ledger "ask me first" too: it then needs a Yes.
   await setMcpTool(store, r.provider, "search_ledger", { ask: true });
-  const again = keep(await useConnector(deps, { tool: `mcp.${host}.search_ledger`, input: {} }));
+  const again = keep(await useConnector(deps, { tool: `mcp.${sid}.search_ledger`, input: {} }));
   assert.ok(again.ok && again.asked);
+  // D-rev14: a reconnect keeps the user's marks (search_ledger ask, empty_tool off) and the short id.
+  const r2 = await addMcpServer(store, { url, token: TOKEN }, { allowLocalHttp: true });
+  assert.deepEqual(r2.tools.map((t) => [t.name, t.allowed, t.ask]), [["search_ledger", true, true], ["post_entry", true, true], ["empty_tool", false, true]]);
+  assert.equal(mcpShortId(store.rows.get(r.provider)!.id), sid);
 
   // The brain: tool names and the server's descriptions as marked, cleaned data; names of stored values only.
   const tools = (await deps.available()).map((a) => ({ name: a.tool.name, kind: a.ask ? "send" : a.tool.kind, description: a.tool.description, app: a.app, untrusted: true }));
@@ -147,7 +163,7 @@ test("custom MCP server: connect, mark tools, run, names only to the brain, no l
     turns: [{ role: "assistant", text: (resultCard("tools.example.com", read.ok ? read.summary : "", read.ok ? read.stored : []).data as { markdown: string }).markdown }],
     goal: null, site: null, run: null, rules: [], connectors: tools,
   }, "what did the ledger say"));
-  assert.match(vars.connectors!, new RegExp(`mcp\\.${host.replace(/[.:]/g, "\\$&")}\\.search_ledger \\(send: the user says Yes first`));
+  assert.match(vars.connectors!, new RegExp(`mcp\\.${sid}\\.search_ledger \\(send: the user says Yes first`));
   assert.match(vars.connectors!, /\(from the server\) "/);
   assert.ok(!/<system>|<\/system>/.test(vars.connectors!), "no tag from the server reaches the prompt");
   assert.match(vars.chat!, /\[session\.mcp_search_ledger\]/);
@@ -156,7 +172,7 @@ test("custom MCP server: connect, mark tools, run, names only to the brain, no l
   const cfg = store.rows.get(r.provider)!.config!;
   await store.saveTokens(r.provider, { access_token: "revoked-token" }, { scopes: [], accountLabel: host, config: cfg });
   await setMcpTool(store, r.provider, "search_ledger", { ask: false });
-  const ended = keep(await useConnector(deps, { tool: `mcp.${host}.search_ledger`, input: {} }));
+  const ended = keep(await useConnector(deps, { tool: `mcp.${sid}.search_ledger`, input: {} }));
   assert.deepEqual(ended, { ok: false, note: `(${host}: the link ended: connect again)` });
   assert.equal(store.rows.get(r.provider)!.status, "expired");
   assert.deepEqual(await deps.available(), [], "an ended server offers no tools");
@@ -174,7 +190,87 @@ test("custom MCP server: connect, mark tools, run, names only to the brain, no l
 test("a server that is not MCP is refused", async () => {
   const { listMcpTools, McpError } = await import("./mcp");
   const notMcp: typeof fetch = async () => new Response("<html>hi</html>", { status: 200, headers: { "content-type": "text/html" } });
-  await assert.rejects(listMcpTools("https://x.example.com/mcp", "", notMcp), (e: unknown) => e instanceof McpError && e.why === "not_mcp");
+  const net = { lookup: publicDns }; // D-rev14: every request resolves the name first (a fake, no outside DNS)
+  await assert.rejects(listMcpTools("https://x.example.com/mcp", "", notMcp, net), (e: unknown) => e instanceof McpError && e.why === "not_mcp");
   const wrongId: typeof fetch = async () => Response.json({ jsonrpc: "2.0", id: 99, result: {} });
-  await assert.rejects(listMcpTools("https://x.example.com/mcp", "", wrongId), McpError);
+  await assert.rejects(listMcpTools("https://x.example.com/mcp", "", wrongId, net), McpError);
+});
+
+test("D-rev14: odd IP forms, private ranges and private DNS answers are refused before any request", async () => {
+  const { checkMcpUrl, checkResolved, listMcpTools, privateAddress, McpError } = await import("./mcp");
+  for (const bad of ["https://2130706433/mcp", "https://0x7f.0.0.1/mcp", "https://0177.0.0.1/mcp", "https://127.1/mcp", "https://8.8.8.8/mcp",
+    "https://[::ffff:127.0.0.1]/mcp", "https://[fe80::1]/mcp", "https://@tools.example.com/mcp", "https://x.in-addr.arpa/mcp"]) {
+    assert.throws(() => checkMcpUrl(bad), McpError, bad);
+  }
+  assert.equal(checkMcpUrl("https://TOOLS.Example.com./mcp").hostname, "tools.example.com", "lowercase, no trailing dot");
+  for (const a of ["0.1.2.3", "10.1.1.1", "100.64.0.1", "100.127.255.255", "127.0.0.1", "169.254.169.254", "172.16.0.1", "172.31.255.255",
+    "192.0.0.8", "192.168.0.1", "198.18.0.1", "198.19.255.255", "224.0.0.1", "239.1.1.1", "240.0.0.1", "255.255.255.255",
+    "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1", "::ffff:8.8.8.8", "::ffff:7f00:1", "64:ff9b::808:808", "not-an-ip"]) {
+    assert.equal(privateAddress(a), true, a);
+  }
+  for (const a of ["8.8.8.8", "100.128.0.1", "172.32.0.1", "192.0.1.1", "198.20.0.1", "93.184.216.34", "2606:4700::1111", "fec0::1"]) {
+    assert.equal(privateAddress(a), false, a);
+  }
+  // DNS: every address must be public; a name that does not resolve is "no answer".
+  await checkResolved("https://tools.example.com/mcp", { lookup: publicDns });
+  await assert.rejects(checkResolved("https://tools.example.com/mcp", { lookup: async () => [{ address: "93.184.216.34" }, { address: "10.0.0.7" }] }), (e: unknown) => e instanceof McpError && e.why === "bad_url");
+  await assert.rejects(checkResolved("https://tools.example.com/mcp", { lookup: async () => [{ address: "::ffff:169.254.169.254" }] }), (e: unknown) => e instanceof McpError && e.why === "bad_url");
+  await assert.rejects(checkResolved("https://tools.example.com/mcp", { lookup: async () => { throw new Error("ENOTFOUND"); } }), (e: unknown) => e instanceof McpError && e.why === "no_answer");
+  let fetched = 0;
+  const f: typeof fetch = async () => { fetched++; return new Response("{}"); };
+  await assert.rejects(listMcpTools("https://rebind.example.com/mcp", "", f, { lookup: async () => [{ address: "127.0.0.1" }] }), (e: unknown) => e instanceof McpError && e.why === "bad_url");
+  assert.equal(fetched, 0, "nothing is sent to a private address");
+});
+
+test("D-rev14: the answer is read as a stream and cut at 1 MB; a broken read is 'no answer'", async () => {
+  const { listMcpTools, McpError } = await import("./mcp");
+  const net = { lookup: publicDns };
+  let pulls = 0;
+  const huge: typeof fetch = async () => new Response(new ReadableStream<Uint8Array>({
+    pull(c) { pulls++; c.enqueue(new Uint8Array(64 * 1024).fill(32)); },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  await assert.rejects(listMcpTools("https://big.example.com/mcp", "", huge, net), (e: unknown) => e instanceof McpError && e.why === "too_big");
+  assert.ok(pulls <= 20, `stopped near 1 MB (pulls: ${pulls})`);
+  const broken: typeof fetch = async () => new Response(new ReadableStream<Uint8Array>({
+    start(c) { c.enqueue(new TextEncoder().encode("{\"jsonrpc\":")); c.error(new Error("ECONNRESET")); },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  await assert.rejects(listMcpTools("https://reset.example.com/mcp", "", broken, net), (e: unknown) => e instanceof McpError && e.why === "no_answer");
+});
+
+test("D-rev14: a reconnect keeps marks by name (new tools get defaults, dropped tools go); names are exact and never cut", async () => {
+  const { saveMcpServer, mcpTools, mcpShortId, mcpToolName } = await import("./mcp");
+  const { onlyTool } = await import("./run-tool");
+  const { connectorsText } = await import("../brain/context");
+  const store = memStore();
+  const probe = (tools: { name: string; ask: boolean }[]) => ({
+    provider: "mcp:a.example.com", url: "https://a.example.com/mcp", token: "", host: "a.example.com",
+    tools: tools.map((t) => ({ name: t.name, description: "", allowed: true, ask: t.ask })),
+  });
+  await saveMcpServer(store, probe([{ name: "old_one", ask: false }, { name: "keep_me", ask: true }]));
+  const cfg = store.rows.get("mcp:a.example.com")!.config as { tools: { name: string; allowed: boolean; ask: boolean }[] };
+  await store.setConfig("mcp:a.example.com", { ...cfg, tools: cfg.tools.map((t) => (t.name === "keep_me" ? { ...t, allowed: false, ask: false } : t)) });
+  const again = await saveMcpServer(store, probe([{ name: "keep_me", ask: true }, { name: "new_one", ask: true }]));
+  assert.deepEqual(again.tools.map((t) => [t.name, t.allowed, t.ask]), [["keep_me", false, false], ["new_one", true, true]]);
+
+  // Two servers with the same tool name get different names; the id is stable per row.
+  await saveMcpServer(store, { ...probe([{ name: "new_one", ask: false }]), provider: "mcp:b.example.com", url: "https://b.example.com/mcp", host: "b.example.com" });
+  const tools = mcpTools(await store.list());
+  const names = tools.map((t) => t.tool.name);
+  assert.equal(new Set(names).size, names.length, "no two tools share a name");
+  const ida = mcpShortId(store.rows.get("mcp:a.example.com")!.id);
+  assert.ok(names.includes(mcpToolName(ida, "new_one")));
+  assert.equal(mcpShortId(store.rows.get("mcp:a.example.com")!.id), ida);
+  // A name stored in an older form (a dot, too long) is not offered.
+  await store.setConfig("mcp:b.example.com", { url: "https://b.example.com/mcp", tools: [{ name: "a.b", description: "", allowed: true, ask: true }, { name: "x".repeat(65), description: "", allowed: true, ask: true }] });
+  assert.ok(!mcpTools(await store.list()).some((t) => t.provider === "mcp:b.example.com"));
+  // Exact match only: a duplicate name is never guessed between.
+  const one = tools[0]!;
+  assert.equal(onlyTool([one], one.tool.name), one);
+  assert.equal(onlyTool([one, one], one.tool.name), undefined);
+  assert.equal(onlyTool([one], one.tool.name.slice(0, -1)), undefined);
+  // The brain sees a name whole or not at all (no cut at 120).
+  const long = `demo.${"a".repeat(140)}`;
+  const text = connectorsText([{ name: long, kind: "read", description: "d", app: "Demo", untrusted: false }, { name: "bad name!", kind: "read", description: "x", app: "X", untrusted: false }]);
+  assert.ok(text.includes(`- ${long} (read, Demo)`), "a long name is shown whole");
+  assert.ok(!text.includes("badname"), "a name that is not clean is left out, not cleaned");
 });

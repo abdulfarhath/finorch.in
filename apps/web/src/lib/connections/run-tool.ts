@@ -69,9 +69,18 @@ const unsafe = (s: string) => scanPii([s]).length > 0 || hintHasSecret(s);
 const note = (s: string) => `(${s})`;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/**
+ * D-rev14: the ONE tool with exactly this name; none when no tool or more than one has it (two servers that map to
+ * the same name are never guessed between).
+ */
+export function onlyTool(list: readonly AvailableTool[], name: string): AvailableTool | undefined {
+  const hits = list.filter((a) => a.tool.name === name);
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 /** The brain's call: checks, then runs a read / prepare tool or posts the approve card of a send tool. */
 export async function useConnector(deps: ConnectorDeps, call: { tool: string; input: unknown }): Promise<ConnectorOutcome> {
-  const found = (await deps.available()).find((a) => a.tool.name === call.tool);
+  const found = onlyTool(await deps.available(), call.tool);
   if (!found) return { ok: false, note: note(T.notConnected) };
   const parsed = found.tool.input.safeParse(call.input ?? {});
   if (!parsed.success) return { ok: false, note: note("I could not use that app: the input was not right.") };
@@ -90,7 +99,7 @@ export async function useConnector(deps: ConnectorDeps, call: { tool: string; in
 
 /** A send call after the user's Yes (the caller took the one-time call id first). The input is checked again. */
 export async function runApproved(deps: ConnectorDeps, call: { tool: string; input: unknown }): Promise<ConnectorOutcome> {
-  const found = (await deps.available()).find((a) => a.tool.name === call.tool);
+  const found = onlyTool(await deps.available(), call.tool);
   if (!found) return { ok: false, note: note(T.notConnected) };
   const parsed = found.tool.input.safeParse(call.input ?? {});
   if (!parsed.success) return { ok: false, note: note(T.toolFailed) };

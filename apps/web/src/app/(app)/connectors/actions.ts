@@ -9,12 +9,12 @@ import { toggleConnectorInterest as toggle } from "@orchesh/db";
 import { CONNECTOR_TERMS as T, notifiable, zProviderId } from "@orchesh/shared";
 import { z } from "zod";
 import "@/lib/connections";
-import { addMcpServer, McpError, setMcpTool } from "@/lib/connections/mcp";
+import { MCP_TOOL_RE, mcpAllowLocal, McpError, probeMcpServer, saveMcpServer, setMcpTool } from "@/lib/connections/mcp";
 import { dbStore, disconnectIn } from "@/lib/connections/tokens";
 
 const zMcpForm = z.strictObject({ url: z.string().trim().min(8).max(2000), token: z.string().max(8192).optional() });
 const zMcpMark = z.strictObject({
-  provider: z.string().regex(/^mcp:[a-z0-9.-]{1,253}(?::\d{1,5})?$/), tool: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/),
+  provider: z.string().regex(/^mcp:[a-z0-9.-]{1,253}(?::\d{1,5})?$/), tool: z.string().regex(MCP_TOOL_RE),
   allowed: z.boolean(), ask: z.boolean(),
 });
 import { auditAs } from "@/lib/audit";
@@ -54,19 +54,19 @@ export async function disconnect(provider: unknown): Promise<DisconnectResult> {
 
 export type McpResult = { ok: true; provider: string } | { error: string };
 
-/** Local http MCP servers only in dev with ORCHESH_MCP_ALLOW_LOCAL=1 (a test server on the same machine). */
-const allowLocalHttp = () => process.env.NODE_ENV !== "production" && process.env.ORCHESH_MCP_ALLOW_LOCAL === "1";
-
 /**
  * C4 (D-conn4): add a custom MCP server: the link (https) and an optional access token from the form. Code lists its
  * tools (tools/list) and saves the link; the token is sealed like an OAuth token (RLS: the caller's row only).
+ * D-rev14: the server is asked OUTSIDE any DB transaction (up to 7 requests); then one short transaction saves the
+ * row (a reconnect keeps the user's marks) and the audit line.
  */
 export async function connectMcp(input: unknown): Promise<McpResult> {
   const p = zMcpForm.safeParse(input);
   if (!p.success) return { error: T.mcpBadUrl };
   try {
+    const probe = await probeMcpServer({ url: p.data.url, token: p.data.token }, { allowLocalHttp: mcpAllowLocal() });
     const r = await withRequestUser(async (tx, user) => {
-      const out = await addMcpServer(dbStore(tx), { url: p.data.url, token: p.data.token }, { allowLocalHttp: allowLocalHttp() });
+      const out = await saveMcpServer(dbStore(tx), probe);
       await auditAs(tx, { userId: user.id, actor: "user" }, "connector.connect", out.provider, `${out.tools.length} tools`);
       return out;
     });
