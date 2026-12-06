@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PAGES_TERMS } from "@orchesh/shared";
-import { buildAgentTree, catalogAgents, treeKey, visibleIds, type TreeAgent } from "./agent-tree";
+import { buildAgentTree, catalogAgents, treeChanged, treeKey, visibleIds, type TreeAgent } from "./agent-tree";
 
 const agents = [
   { id: "a1", name: "YouTube", slug: "youtube", palette: "gst" as const, state: "idle" as const },
@@ -92,4 +92,20 @@ test("keys: Enter and Space open/close an agent and activate a skill; * opens ev
   assert.deepEqual(treeKey(tree, { focus: "a:a1", open: closed }, "*"), { focus: "a:a1", open: new Set(["a:a1", "a:a2", "c:mca"]) });
   // an unknown key changes nothing and is not handled
   assert.equal(treeKey(tree, { focus: "a:a1", open: closed }, "x"), null);
+});
+
+// D-rev16: the tree moves DOM focus only after a key that really changed focus or the open agents. A key that changes
+// nothing must not leave the "moved by key" flag set (a later mouse toggle would then steal focus).
+test("keys: treeChanged is false for a key that changes nothing", () => {
+  const closed = new Set<string>();
+  const open = new Set(["a:a2"]);
+  const at = (focus: string, o: ReadonlySet<string>) => ({ focus, open: o });
+  const no = (focus: string, o: ReadonlySet<string>, key: string) => treeChanged(at(focus, o), treeKey(tree, at(focus, o), key)!);
+  assert.equal(no("a:a1", closed, "ArrowUp"), false, "Up on the first row");
+  assert.equal(no("c:mca", closed, "End"), false, "End on the last row");
+  assert.equal(no("s:s2", open, "ArrowRight"), false, "Right on a skill");
+  assert.equal(no("c:gst:0", open, "Enter"), false, "Enter on a grey skill only activates");
+  assert.equal(no("a:a1", new Set(["a:a1", "a:a2", "c:mca"]), "*"), false, "* with every agent open");
+  assert.equal(no("a:a1", closed, "ArrowDown"), true);
+  assert.equal(no("a:a1", closed, "Enter"), true);
 });

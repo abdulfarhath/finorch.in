@@ -12,7 +12,7 @@ import { useRouter } from "next/navigation";
 import { AGENTS_TERMS as T, TERMS } from "@orchesh/shared";
 import { newChat } from "@/app/(app)/chat/actions";
 import { Avatar, SubagentCircle } from "@/components/Avatar";
-import { treeKey, visibleIds, type TreeAgent, type TreeSkill } from "@/lib/agent-tree";
+import { treeChanged, treeKey, visibleIds, type TreeAgent, type TreeSkill } from "@/lib/agent-tree";
 
 function Chevron() {
   return (
@@ -66,9 +66,13 @@ export function AgentTree({ tree, initialOpen }: { tree: TreeAgent[]; initialOpe
     const r = treeKey(tree, { focus: id, open }, e.key);
     if (!r) return;
     e.preventDefault();
-    byKey.current = true;
-    setOpen(r.open);
-    setFocus(r.focus);
+    // D-rev16: only a real change re-renders, so only then may the effect move focus (else the flag would stay set
+    // and a later mouse toggle would move focus).
+    if (treeChanged({ focus, open }, r)) {
+      byKey.current = true;
+      setOpen(r.open);
+      setFocus(r.focus);
+    }
     if (r.activate) {
       const s = tree.flatMap((a) => a.skills).find((x) => x.id === r.activate);
       if (s) activate(s);

@@ -112,3 +112,10 @@ export function treeKey(tree: readonly TreeAgent[], st: TreeFocus, key: string):
     default: return null;
   }
 }
+
+/** D-rev16: did a key really change the focus or the open agents? (Only then may the tree move DOM focus.) */
+export function treeChanged(before: TreeFocus, after: TreeFocus): boolean {
+  if (before.focus !== after.focus || before.open.size !== after.open.size) return true;
+  for (const id of after.open) if (!before.open.has(id)) return true;
+  return false;
+}
