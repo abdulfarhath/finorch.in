@@ -14,7 +14,7 @@ import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
 import { appDb } from "./db";
 import type { TagOf } from "@orchesh/resolver";
-import { pageOfTrace, tagsOfProfile, toFormat4 } from "./engine/learn-v4";
+import { normaliseSteps, pageOfTrace, tagsOfProfile, toFormat4 } from "./engine/learn-v4";
 import { alignSteps, checkRecipe, dryRun, fieldmapVar, keywordTokens, recipeTexts, traceVar } from "./teach-check";
 
 class TeachError extends Error {}
@@ -124,13 +124,13 @@ export async function writeDraft(userId: string, sessionId: string): Promise<Tea
   }
 }
 
-/** A Teach recipe as format 4 (no run: its start is the recording's first site). Unchanged when it has no site. */
+/** A Teach recipe as format 4 (no run: its start is the recording's first site). With no site: its steps normalised only. */
 export function teachFormat4(recipe: Recipe, trace: Pick<Trace, "events">, tagOf: TagOf): Recipe {
   const host = recipe.domains[0];
   const nav = trace.events.find((e) => e.type === "NAVIGATE");
   const startUrl = nav?.type === "NAVIGATE" ? `https://${nav.host}/` : undefined;
   const v4 = toFormat4({ steps: recipe.steps, startUrl, host, pageOf: pageOfTrace(trace, host, tagOf), tagOf });
-  return v4 ? { ...recipe, ...v4 } : recipe;
+  return v4 ? { ...recipe, ...v4 } : { ...recipe, steps: normaliseSteps(recipe.steps, tagOf) };
 }
 
 // ── Placement (docs/05: agent with best keyword / domain overlap, or a new agent) ──

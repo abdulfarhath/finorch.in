@@ -246,18 +246,34 @@ export function pageOfTrace(trace: Pick<Trace, "events">, fallbackHost: string |
  */
 export function upgradeFormat3(recipe: Recipe, i: {
   startUrl?: string; host?: string; pageOf: Readonly<Record<string, PageSeen>>; acted: Readonly<Record<string, string>>; tagOf: TagOf;
+  /** step id -> the element acted on was a list row. */
+  rows?: Readonly<Record<string, boolean>>;
 }): Recipe | null {
   if (recipe.format === 4) return null;
+  let pinned = false;
   const steps = recipe.steps.map((s): RecipeStep => {
     const seen = i.acted[s.id];
     if (!s.target || s.gate || !seen) return s;
     const label = savedLabel(seen.replace(/\s+/g, " ").trim(), i.tagOf);
+    // Review fix (R2, RC-3): a list row whose text is no value of this order (a person's name the old skill found by
+    // position, maybe the wrong one) is never saved as the step's fixed name: no upgrade, the skill stays format 3.
+    if (i.rows?.[s.id] && (!label || !paramsIn(label).length)) pinned = true;
     if (!label || label.length > 200) return s;
     const rest = s.target.label.filter((l) => l !== label && l !== seen);
     const { name: _old, ...target } = s.target;
     return { ...s, target: { ...target, label: [label, ...rest].slice(0, 3), name: label } };
   });
+  if (pinned) return null;
   const v4 = toFormat4({ steps, startUrl: i.startUrl, host: i.host ?? recipe.domains[0], pageOf: i.pageOf, tagOf: i.tagOf });
   if (!v4) return null;
   return { ...recipe, ...v4 };
+}
+
+/**
+ * Review fix: the steps a draft saves. Format 4 when it has a start; else (no site: no start URL, no domain) the steps
+ * are still normalised, so a format 3 fallback save never holds a value label either (RC-3 / RC-10).
+ */
+export function draftSteps(i: Parameters<typeof toFormat4>[0]): { v4: ReturnType<typeof toFormat4>; steps: RecipeStep[] } {
+  const v4 = toFormat4(i);
+  return { v4, steps: v4?.steps ?? normaliseSteps(i.steps, i.tagOf) };
 }

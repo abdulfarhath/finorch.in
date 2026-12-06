@@ -56,14 +56,15 @@ export function relearnGuide(recipe: Pick<Recipe, "steps" | "start">, tagOf: Tag
 
 /**
  * `relearnGuide` of a skill's live version (the one that kept failing), or undefined when it has none or it does not
- * verify. `runId`: the new learning run, whose values (and the user's profile and earlier orders) are masked out.
+ * verify. `runId` (required, review fix: R2): the new learning run, whose values, the user's profile and earlier orders'
+ * values are masked out of the old intents before the guide reaches the explorer model.
  */
-export async function relearnGuideOf(tx: Tx, subagentId: string, runId?: string): Promise<string | undefined> {
+export async function relearnGuideOf(tx: Tx, subagentId: string, runId: string): Promise<string | undefined> {
   const [live] = await tx.select({ id: skills.id }).from(skills)
     .where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)))
     .orderBy(desc(skills.version)).limit(1);
   if (!live) return undefined;
   const recipe = await tx.transaction(async (sp) => (await loadVerifiedSkill(sp, live.id)).recipe).catch(() => undefined);
   if (!recipe) return undefined;
-  return relearnGuide(recipe, runId ? await tagsOfRun(tx, runId) : undefined);
+  return relearnGuide(recipe, await tagsOfRun(tx, runId));
 }

@@ -20,9 +20,11 @@ export interface Seen {
   pageOf: Record<string, PageSeen>;
   /** step id -> the label of the element the step acted on ("" = acted on, no usable label). */
   acted: Record<string, string>;
+  /** step id -> the acted element was a list row (its text must be a value of the order to become the step's name). */
+  rows: Record<string, boolean>;
 }
 
-export const newSeen = (): Seen => ({ pageOf: {}, acted: {} });
+export const newSeen = (): Seen => ({ pageOf: {}, acted: {}, rows: {} });
 
 /** Notes a step done by code on `snap` (its page, and the acted element's label when it has one). No value is kept. */
 export function noteSeen(seen: Seen, step: RecipeStep, snap: Snapshot, host: string | undefined, targetId: number | undefined): void {
@@ -33,6 +35,7 @@ export function noteSeen(seen: Seen, step: RecipeStep, snap: Snapshot, host: str
   const el = targetId === undefined ? undefined : snap.els.find((e) => e.id === targetId);
   // "" = code did the step on an element with no usable label (an icon, a secret field): done, no new name.
   seen.acted[step.id] = el?.label && !el.secret && el.role === step.target?.role ? el.label : "";
+  if (el?.row) seen.rows[step.id] = true;
 }
 
 /**
@@ -51,7 +54,7 @@ export async function upgradeSkill(t: Tx, r: {
 }): Promise<string | null> {
   if (r.before.recipe.format === 4 || !seenAll(r.before.recipe.steps, r.seen)) return null;
   const recipe = upgradeFormat3(r.before.recipe, {
-    startUrl: await subagentStartUrl(t, r.subagentId), host: r.host, pageOf: r.seen.pageOf, acted: r.seen.acted, tagOf: await tagsOfRun(t, r.runId),
+    startUrl: await subagentStartUrl(t, r.subagentId), host: r.host, pageOf: r.seen.pageOf, acted: r.seen.acted, rows: r.seen.rows, tagOf: await tagsOfRun(t, r.runId),
   });
   if (!recipe) return null;
   const next = await writeSkillVersion(t, {

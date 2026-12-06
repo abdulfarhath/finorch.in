@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { zRecipe, type Recipe, type RecipeStep, type Trace } from "@orchesh/shared";
 import { textHash, type SnapEl, type Snapshot } from "@orchesh/snapshot";
-import { pageOfTrace, searchFirst, toFormat4, upgradeFormat3 } from "./learn-v4";
+import { draftSteps, pageOfTrace, searchFirst, toFormat4, upgradeFormat3 } from "./learn-v4";
 import { HEAL_TURNS, v4Of } from "./replay-v4";
 import { v4HumanDone } from "./prepare-v4";
 import { relearnGuide } from "./relearn";
@@ -137,4 +137,23 @@ test("relearnGuide: the old recipe's steps and start, value-blind for an old for
   assert.match(other, /2\. click button/);
   const v4 = toFormat4({ steps: recorded, startUrl: "https://whatsapp.test/", host: "whatsapp.test", pageOf: {}, tagOf })!;
   assert.match(relearnGuide({ ...v4 }), /Start from https:\/\/whatsapp\.test\//);
+});
+
+// Review fixes (evaluator): the paths the builder's tests did not cover.
+test("format 3 -> 4: a list row acted on whose label is no value of this order is not pinned as a literal name (no upgrade)", () => {
+  const seen = newSeen();
+  noteSeen(seen, old.steps[0]!, listPage, "whatsapp.test", 0);
+  noteSeen(seen, old.steps[1]!, listPage, "whatsapp.test", 3); // the row clicked is "husn": not this order's contact
+  noteSeen(seen, old.steps[2]!, chatPage("husn"), "whatsapp.test", 2);
+  assert.equal(seenAll(old.steps, seen), true);
+  const r = upgradeFormat3(old, { startUrl: "https://whatsapp.test/", host: "whatsapp.test", pageOf: seen.pageOf, acted: seen.acted, rows: seen.rows, tagOf });
+  assert.equal(r, null, "a person's name from the list is never saved as the step's fixed target");
+});
+
+test("a save with no site (no start) still holds no value: steps are normalised even when format 4 cannot be built", () => {
+  const steps = draftSteps({ steps: recorded, pageOf: {}, tagOf });
+  assert.equal(steps.v4, null);
+  assert.ok(!JSON.stringify(steps.steps).includes("chinnu"), "no value label in a format 3 fallback save");
+  const recipe: Recipe = { name: "message", domains: [], steps: recorded, questions: [] };
+  assert.ok(!JSON.stringify(teachFormat4(recipe, { events: [] }, tagOf)).includes("chinnu"), "Teach with no site: no value either");
 });
