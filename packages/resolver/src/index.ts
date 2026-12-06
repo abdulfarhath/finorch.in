@@ -6,8 +6,10 @@ import {
   type Act, type HandoverKind, type RecipeStep, type StepMethod,
 } from "@orchesh/shared";
 import { scanGates, toTable, withoutSessionText, type PrefixTags, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import type { StrictMatch } from "./v4.ts";
 
 export { zAct, zRecipe, zRecipeStep, type Act, type Recipe, type RecipeStep } from "@orchesh/shared";
+export * from "./v4.ts";
 
 // ── Failure classes (docs/04 §4) ───────────────────────────────────────────
 
@@ -239,6 +241,8 @@ export interface AiTurnInput {
   table: string;
   /** Code-written reason the last try failed (labels only). */
   last_failure?: string;
+  /** The page as code sees it (server side only: a self-heal builds its own masked table from it, never sent as is). */
+  snapshot?: Snapshot;
 }
 
 export interface ResolveDeps {
@@ -256,6 +260,18 @@ export interface ResolveDeps {
   sessionTags(): Promise<{ names: ReadonlyMap<string, string>; prefix?: PrefixTags }>;
   /** P2 (D-144): page-text guard run before the masking (the injection scrub). Same ids; labels only. */
   scrub?(s: Snapshot): Snapshot;
+  /**
+   * Format 4 (CORE2-3, RC-6): the strict target match (role + filled name, selectors as fallbacks) in place of the
+   * label rules (exact / fuzzy / near / position). Two matches are a miss, never the first.
+   */
+  strict?(step: RecipeStep, s: Snapshot): StrictMatch;
+  /**
+   * Format 4 (RC-7): the cache tier's page id and key (hash of intent template, page id, param names). Unset with
+   * `strict`: no cache tier for this step (its target names a param: a fingerprint would hold the value).
+   */
+  cacheKey?: { page: string; key: string };
+  /** Format 4 (RC-5): the check after an act (page identity, field state) in place of the page-left rule + checkExpect. */
+  check?(step: RecipeStep, after: Snapshot, fp: Fingerprint | undefined): Check;
 }
 
 /** The value-blind table the AI repair sees: injection scrub, then session-value masking, then toTable (escaped). */
@@ -320,9 +336,11 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
   if (step.gate) return human("gate", `gate step ${step.gate}`, step.gate); // R1
   if (!step.op || !step.target) return human("no_match", "step has no op or target");
 
-  const key = cacheKey(step);
-  const page = snap.page_sig;
+  const key = deps.cacheKey?.key ?? cacheKey(step);
+  const page = deps.cacheKey?.page ?? snap.page_sig;
+  const useCache = !deps.strict || !!deps.cacheKey;
   const path = snap.url_path;
+  const after = (fp: Fingerprint | undefined): Check => (deps.check ? deps.check(step, snap, fp) : checkExpect(step, snap, fp));
   let acted = false;
 
   /** Acts on `act` (unless idempotent and already met), then checks expect on the next snapshot. */
@@ -340,14 +358,14 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
       return { ok: false, failure: "portal_down", detail: clip(`executor: ${e instanceof Error ? e.message : String(e)}`) };
     }
     acted = true;
-    if (snap.url_path !== path && step.expect?.next_page === undefined)
+    if (!deps.check && snap.url_path !== path && step.expect?.next_page === undefined)
       return { ok: false, failure: "page_left", detail: `left ${path} for ${snap.url_path}` };
-    const check = checkExpect(step, snap, fp);
+    const check = after(fp);
     return check.ok ? { ok: true, fp } : check;
   };
 
   const win = async (method: StepMethod, match: Match, act: Act, fp: Fingerprint | undefined): Promise<StepOk> => {
-    if (fp) await deps.cache.ok(page, key, fp); // success at T1/T2/T3 writes or bumps the cache entry
+    if (fp && useCache) await deps.cache.ok(page, key, fp); // success at T1/T2/T3 writes or bumps the cache entry
     return { ok: true, method, match, act, acted, aiTurns, snapshot: snap };
   };
   const stepAct = (el: SnapEl, match: Match): Act => ({
@@ -357,7 +375,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
   let last: string | undefined;
 
   // T1 cache
-  const cached = await deps.cache.lookup(page, key);
+  const cached = useCache ? await deps.cache.lookup(page, key) : undefined;
   if (cached) {
     const el = findByFingerprint(snap, cached);
     if (el) {
@@ -373,8 +391,8 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     }
   }
 
-  // T2 rules
-  const m = ruleMatch(step, snap);
+  // T2 rules (format 4: the strict match)
+  const m = deps.strict ? deps.strict(step, snap) : ruleMatch(step, snap);
   if (m.el) {
     const act = stepAct(m.el, m.match);
     const r = await attempt(act, m.el);
@@ -382,7 +400,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     if (STOP.has(r.failure)) return human(r.failure, r.detail, r.gate);
     last = r.detail;
   } else {
-    last = m.failure === "ambiguous" ? "two or more elements match the target labels" : "no element matches the target labels";
+    last = "detail" in m && typeof m.detail === "string" ? m.detail : m.failure === "ambiguous" ? "two or more elements match the target labels" : "no element matches the target labels";
   }
 
   // T3 AI, max 3 turns (R4)
@@ -391,7 +409,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     aiTurns++;
     let raw: unknown;
     try {
-      raw = await deps.aiResolve({ turn: aiTurns, step, page_sig: snap.page_sig, table: await aiTable(snap, deps), last_failure: last });
+      raw = await deps.aiResolve({ turn: aiTurns, step, page_sig: snap.page_sig, table: await aiTable(snap, deps), last_failure: last, snapshot: snap });
     } catch (e) {
       return human("ai_error", clip(e instanceof Error ? e.message : String(e)));
     }
@@ -403,9 +421,9 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     if (act.op === zActOp.enum.DONE) {
       // The model says the expect is already true. Code checks it on the current table.
       const vet = vetAct(act, step, snap, deps.binds);
-      const el = vet.ok ? vet.el ?? ruleMatch(step, snap).el : undefined;
+      const el = vet.ok ? vet.el ?? (deps.strict ? deps.strict(step, snap) : ruleMatch(step, snap)).el : undefined;
       const fp = el && fingerprint(snap, el);
-      const check = vet.ok ? checkExpect(step, snap, fp) : vet;
+      const check = vet.ok ? after(fp) : vet;
       if (check.ok) { acted = false; return win(zStepMethod.enum.ai, "ai", act, fp); }
       if (STOP.has(check.failure)) return human(check.failure, check.detail, check.gate);
       lastFailure = check.failure; last = `DONE rejected: ${check.detail}`;

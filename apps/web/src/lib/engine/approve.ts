@@ -32,6 +32,8 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string): Promi
   if (!r.skillId) return { ok: false, why: "unknown" };
   const step = (await loadVerifiedSkill(tx, r.skillId)).recipe.steps.find((s) => s.id === g.stepId);
   const target = approveTargetOf(step);
-  if (!step || !target || !/^[0-9a-f]{16}$/.test(step.page)) return { ok: false, why: "unknown" };
-  return { ok: true, frame: { t: "approve_click", page_sig: step.page, target } };
+  // CORE2-3 (RC-5): a format 4 step names a page id, not a signature: the page the gate opened on (loop_state) is it.
+  const sig = step && /^[0-9a-f]{16}$/.test(step.page) ? step.page : r.ls.approveSig;
+  if (!step || !target || !sig || !/^[0-9a-f]{16}$/.test(sig)) return { ok: false, why: "unknown" };
+  return { ok: true, frame: { t: "approve_click", page_sig: sig, target } };
 }

@@ -50,12 +50,48 @@ export const zOrchestratorCard = z.discriminatedUnion("card", [
 // recipe.schema.json
 const zStepGate = zGateKind;
 
+// ── Recipe v2 = file format 4 (SPEC-5 §5.2, CORE2-3). Every field is optional, so a format 3 recipe parses as before. ──
+/** `{name}` in an intent, a target name, a landmark or a post check: a param of the recipe, filled by code (RC-2). */
+export const PARAM_RE = /\{([a-z][a-z0-9_]{0,39})\}/g;
+/** Param names a template text uses, in order of first use. */
+export const paramsIn = (text: string | undefined): string[] => [...new Set([...(text ?? "").matchAll(PARAM_RE)].map((m) => m[1]!))];
+export const zRecipeParam = z.strictObject({
+  name: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+  type: z.enum(["text", "number", "date", "choice", "file", "secret"]),
+  required: z.boolean(),
+  default: z.string().max(200).optional(),
+  profile: z.string().regex(/^profile\.[a-z0-9_]+$/).optional(),
+});
+export type RecipeParam = z.infer<typeof zRecipeParam>;
+/** A page control that names the page (role + name), for page identity (RC-5). Literal text, never a value. */
+export const zLandmark = z.strictObject({ role: z.string().max(40), name: z.string().min(1).max(120) });
+export type Landmark = z.infer<typeof zLandmark>;
+/** `https://host/path` with `:id` / `*` segments (the snapshot's url_path pattern); a trailing `*` = any rest. */
+const zUrlPattern = z.string().regex(/^https?:\/\/[^\s?#]+$/).max(500);
+export const zRecipePage = z.strictObject({ url_pattern: zUrlPattern, landmarks: z.array(zLandmark).max(3) });
+export type RecipePage = z.infer<typeof zRecipePage>;
+export const zRecipeStart = z.strictObject({
+  url: z.string().url().max(500),
+  url_pattern: zUrlPattern,
+  reset: z.enum(["reload", "new_tab", "none"]),
+});
+export type RecipeStart = z.infer<typeof zRecipeStart>;
+/** Step kinds (SPEC-5 §5.3): what the step does, for the postcondition registry (CORE2-4). */
+export const zStepKind = z.enum(["open_url", "search", "open_item", "type", "select", "click", "send", "submit", "play", "gate"]);
+export type StepKind = z.infer<typeof zStepKind>;
+
 export const zRecipeStep = z
   .strictObject({
     id: z.string().regex(/^[a-zA-Z0-9_.-]+$/),
     intent: z.string().max(80),
     page: z.string(),
-    target: z.strictObject({ role: z.string(), label: z.array(z.string()).min(1).max(3) }).optional(),
+    target: z.strictObject({
+      role: z.string(),
+      label: z.array(z.string()).min(1).max(3),
+      // Format 4 (RC-6): the strict accessible name, a template ("{contact}"), and the landmark it must sit inside.
+      name: z.string().min(1).max(200).optional(),
+      within: zLandmark.optional(),
+    }).optional(),
     op: zActOp.exclude([zActOp.enum.DONE, zActOp.enum.BLOCKED]).optional(),
     file: z.string().regex(/^file\.[a-z0-9_]+$/).optional(),
     gate: zStepGate.nullable().optional(),
@@ -72,6 +108,11 @@ export const zRecipeStep = z
     value: z.string().regex(/^(session\.[a-z0-9_]+|UNBOUND)$/).optional(),
     by: zStepBy.optional(),
     option: z.string().optional(),
+    // Format 4: the step kind, Recorder-style selector fallbacks (each an alternative list, "aria/<name>" or
+    // "text/<text>", templates allowed) and the postcondition (CORE2-4 reads `post`; `page` = the page id after it).
+    kind: zStepKind.optional(),
+    selectors: z.array(z.array(z.string().min(1).max(200)).min(1).max(3)).max(4).optional(),
+    post: z.looseObject({ kind: z.string().max(40) }).optional(),
   })
   .superRefine((s, ctx) => {
     // oneOf: exactly one of (gate step) or (action step with op + target + expect)
@@ -84,13 +125,32 @@ export type RecipeStep = z.infer<typeof zRecipeStep>;
 
 export const zRecipe = z
   .strictObject({
+    /** 4 = recipe v2 (SPEC-5 §5.2). Absent = format 3 (still read and replayed as before). */
+    format: z.literal(4).optional(),
     name: z.string().max(80),
     domains: z.array(z.string()).min(1),
+    params: z.array(zRecipeParam).max(40).optional(),
+    start: zRecipeStart.optional(),
+    pages: z.record(z.string().regex(/^[a-zA-Z0-9_.-]{1,40}$/), zRecipePage).optional(),
     steps: z.array(zRecipeStep).min(1),
     branches: z.array(z.strictObject({ when: z.string(), steps: z.array(z.string()) })).optional(),
     questions: z.array(z.strictObject({ step_id: z.string(), question: z.string().max(200) })),
   })
   .superRefine((r, ctx) => {
+    // Format 4 (RC-1, RC-10): every {param} a step names is a declared param; a step's page is a declared page; the
+    // param names are unique. A format 3 recipe has none of these keys.
+    if (r.format === 4) {
+      const declared = new Set((r.params ?? []).map((p) => p.name));
+      if (declared.size !== (r.params ?? []).length) ctx.addIssue({ code: "custom", path: ["params"], message: "param names repeat" });
+      if (!r.start) ctx.addIssue({ code: "custom", path: ["start"], message: "format 4 needs start" });
+      r.steps.forEach((s, i) => {
+        const texts = [s.intent, s.target?.name, s.target?.within?.name, ...(s.target?.label ?? []), ...(s.selectors ?? []).flat(), JSON.stringify(s.post ?? {})];
+        for (const p of texts.flatMap(paramsIn)) {
+          if (!declared.has(p)) ctx.addIssue({ code: "custom", path: ["steps", i], message: `{${p}} is not a param` });
+        }
+        if (r.pages && !s.gate && !Object.hasOwn(r.pages, s.page)) ctx.addIssue({ code: "custom", path: ["steps", i, "page"], message: `${s.page} is not a page` });
+      });
+    }
     // Code-side checks beyond recipe.schema.json: `when` follows the grammar code evaluates (skill-files.ts),
     // and every branch step is a step of the recipe, in one branch only.
     const ids = new Set(r.steps.map((s) => s.id));

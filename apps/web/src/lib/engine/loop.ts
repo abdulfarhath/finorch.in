@@ -27,6 +27,7 @@ import {
 import {
   FAILURE_GATE, FAILURES, checkExpect, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
 } from "@orchesh/resolver";
+import { v4Deps, v4Of, v4Pages, healNote, type V4 } from "./replay-v4";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
@@ -55,7 +56,7 @@ import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./repl
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { injectionNote, withoutInjection } from "./page-guard";
-import { SwapInError, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo } from "./swapin";
+import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo } from "./swapin";
 import { brainEventLater } from "../brain/events";
 
 const S = zRunStatus.enum;
@@ -163,6 +164,14 @@ interface RunState {
   pastRepairs?: RepairNote[];
   /** P2 (D-144): injection-guard reasons from the last AI table built (written as one audit row by aiResolve). */
   hidden?: string[];
+  /** CORE2-3: a format 4 recipe (pages, start, params); undefined = format 3, replayed as before. */
+  v4?: V4;
+  /** Durable (CORE2-3, RC-4): the start page was reloaded before the first step. */
+  reset?: boolean;
+  /** Durable (CORE2-3, RC-9): the step this replay could not do after self-heal. */
+  needsRepair?: string;
+  /** Durable (CORE2-3, RC-5): the page signature a format 4 approve gate opened on. */
+  approveSig?: string;
 }
 
 // The socket-bound part of a run (reply queue, last snapshot, caches) lives in the process that holds the run's
@@ -183,6 +192,7 @@ const saveState = (t: Tx, st: RunState) => {
     site: st.host ?? st.recipe.domains[0],
     valuesUsed: valuesUsed(st.recipe, st.off),
     draftSkillId: st.drafted && st.drafted !== "none" ? st.drafted : undefined,
+    reset: st.reset, needsRepair: st.needsRepair, approveSig: st.approveSig,
   };
   return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
 };
@@ -364,6 +374,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
+    if (approve && st.v4 && st.snap) { st.approveSig = st.snap.page_sig; await saveState(t, st); }
     if (prev?.kind !== kind && approve) await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0]));
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
     else if (prev?.kind !== kind) {
@@ -451,19 +462,29 @@ async function steps(st: RunState): Promise<void> {
     // Mode: R12 (the government switch). No autonomy levels (F-09): a replay run acts on every non-gate step.
     st.mode = stricter(st.mode, rp.mode);
 
+    // CORE2-3 (RC-4): a format 4 replay begins at the recipe's start page, reloaded, whatever the tab showed.
+    if (st.v4 && !st.reset && !rp.confirmedStepId) return resetToStart(st);
+
+    // CORE2-3 (RC-5): format 4 pages are known by URL pattern + landmarks (a page can be two recipe pages at once);
+    // format 3 by the page signature.
+    const at = st.v4 ? v4Pages(st.v4, st.host, snap) : undefined;
+    const here = (s: RecipeStep) => (at ? at.has(s.page) : snap.page_sig === s.page);
+
     // The page is a later step's page: the human moved on (under a gate, or typing in Prepare + check). The steps
     // left behind were done by the human, gate steps too (only a human passes a gate, R1): no gate is asked on a
     // page that is gone, and no step is resolved on the wrong page (no AI turn, no auto-down). Branch steps get no row.
-    if (snap.page_sig !== step.page) {
-      const k = laterOn(st.recipe.steps, i, snap.page_sig);
+    if (!here(step)) {
+      const k = at ? st.recipe.steps.findIndex((s, j) => j > i && at.has(s.page)) : laterOn(st.recipe.steps, i, snap.page_sig);
       const left = k > i ? st.recipe.steps.slice(i, k).filter((s) => !st.off.has(s.id)) : [];
       if (left.length) { await confirmHuman(st, left, snap.page_sig); continue; }
     }
     /** On another page of the recipe that is not ahead of this step and not where it leads: the step's page is not up. */
     // An unknown signature on another URL path than the step's page is another page too (a changed portal page
     // further on): code must never resolve this step's target there (a "District" on another form).
-    const behind = snap.page_sig !== step.page && snap.page_sig !== step.expect?.next_page
-      && (st.pages.has(snap.page_sig) || (await offPath(st, step.page, snap)));
+    const behind = at && st.v4
+      ? !here(step) && !(typeof step.post?.page === "string" && at.has(step.post.page)) && (at.size > 0 || !st.v4.urlFits(step.page, st.host, snap))
+      : snap.page_sig !== step.page && snap.page_sig !== step.expect?.next_page
+        && (st.pages.has(snap.page_sig) || (await offPath(st, step.page, snap)));
 
     // Gate step (recipe gate or gates.json): the human does it (R1). Continue on a gate opened at this step confirms
     // it, whatever kind it was opened as (onGate).
@@ -559,6 +580,7 @@ async function offPath(st: RunState, page: string, snap: Snapshot): Promise<bool
 /** A page signature the recipe does not know, on the URL path of one it does: the portal changed a recipe page. */
 // shortcut: any unknown signature on a recipe page's URL path counts as changed, so a modal or one extra control on a known page also pauses (Resume once it is gone goes on) — upgrade: pause only when the step's target is missing from the page
 async function changedPage(st: RunState, snap: Snapshot): Promise<boolean> {
+  if (st.v4) return false; // CORE2-3 (RC-5): a format 4 page is its URL pattern + landmarks, not its label hash
   const sig = snap.page_sig;
   if (st.pages.has(sig) || st.recipe.steps.some((s) => s.expect?.next_page === sig)) return false;
   let hit = st.changed.get(sig);
@@ -583,6 +605,37 @@ function pageAfterGate(st: RunState, stepId: string | null | undefined): string 
   return list.slice(i + 1).find((s) => !st.off.has(s.id) && s.page !== step.page)?.page;
 }
 
+/**
+ * CORE2-3 (RC-4): the start of a format 4 replay: the recipe's start page is loaded in the run's tab (reset "reload"),
+ * once per run (durable), before the first step; the snapshot after it drives the loop. Prepare mode only looks.
+ */
+async function resetToStart(st: RunState): Promise<void> {
+  if (st.queue.length > 0) return; // a reply is due: it kicks the loop again, and the reset goes then
+  st.reset = true;
+  await tx(st, (t) => saveState(t, st));
+  const start = st.v4?.start;
+  if (!start || start.reset === "none" || st.mode !== M.replay) return poll(st, 0);
+  const w = enqueue(st, false, (r) => {
+    if (r.failure === "halt" || r.failure === "timeout") return;
+    kick(st);
+  });
+  // shortcut: reset "new_tab" reloads the run's own tab like "reload" (the extension has no "open a second tab" act for a run) — upgrade: a `new_tab` flag on the OPEN act in CONTRACT.md
+  if (!sendToRun(st.runId, { t: "do", act: { op: "OPEN", url: start.url, reason: "start from the start page" }, value_ttl_ms: VALUE_TTL_MS }, {})) settle(st, w, { ok: false, failure: "halt" });
+}
+
+/** CORE2-3 (RC-8): what the self-heal explorer of this step is given: the skill, the step's intent template, the steps done. */
+const healContext = (st: RunState, step: RecipeStep) => {
+  const i = st.recipe.steps.findIndex((s) => s.id === step.id);
+  return {
+    runId: st.runId, userId: st.userId, sessionId: st.sessionId, name: st.recipe.name, stepNo: i + 1,
+    done: st.recipe.steps.slice(0, Math.max(0, i)).filter((s) => !st.off.has(s.id)).map((s) => s.intent),
+    turns: (n: number) => { st.stepTurns += n; },
+    site: st.recipe.domains[0],
+    host: () => st.host,
+    aiError: (e: AiError) => { st.aiError = e; },
+  };
+};
+
 /** Resolves and runs one action step. Returns true when the loop must stop (gate, pause, lost act). */
 async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<boolean> {
   if (st.turnsOf !== step.id) { st.turnsOf = step.id; st.stepTurns = 0; } // same step again (pause, reconnect, restart): the count goes on (R4)
@@ -591,7 +644,7 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   // FX6.1: a value or file the step needs is not in the session: ask first (no act, no AI turn, no cache write).
   if (await askMissing(st, step, false)) return true;
   const t0 = Date.now();
-  const r = await resolve(step, snap, deps(st, step));
+  const r = await resolve(step, snap, st.v4 ? await v4Deps(st.v4, deps(st, step), healContext(st, step), step) : deps(st, step));
   const ms = Date.now() - t0;
   // In replay the AI tier is the repair (R6: cache -> label rules -> AI repair -> you).
   const method = r.method === zStepMethod.enum.ai ? zStepMethod.enum.repair : r.method;
@@ -604,7 +657,10 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
       if (st.inFlight === step.id) { st.inFlight = undefined; await saveState(t, st); }
     });
     // M5 D4: the AI repair found the target under a new label: saved in the draft new version at the end of the run.
-    if (method === zStepMethod.enum.repair) await noteChange(st, targetNote(step, snap, r.act.target_id, st.valueHashes));
+    // CORE2-3 (RC-8): a format 4 self-heal: the healed target (its label as a template) is the next skill version.
+    if (method === zStepMethod.enum.repair) {
+      await noteChange(st, st.v4 ? await tx(st, (t) => healNote(t, st.runId, step, snap, r.act.target_id)) : targetNote(step, snap, r.act.target_id, st.valueHashes));
+    }
     return false;
   }
   const exec = st.execFailure;
@@ -636,6 +692,8 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   // The resolver names the gate kind when it refused a gate control (A-67): show that, not BLOCKED.
   // P3c (D-145): a repairable failure gets its triage class after a slash (gateFor reads the part before it).
   const triage = exec === undefined && REPAIR.has(r.failure) ? triageFailure(step, snap, r.snapshot, r.failure, st.recipe) : undefined;
+  // CORE2-3 (RC-8, RC-9): the step could not be done after the self-heal: the run needs repair (counted for a re-learn).
+  if (exec === undefined && REPAIR.has(r.failure)) { st.needsRepair = step.id; await tx(st, (t) => saveState(t, st)); }
   await handToHuman(st, exec === undefined && r.failure === "gate" ? r.gate : gateFor(failure), step.id, {
     row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: triage ? `${failure}/${triage}` : failure },
     repair: exec === undefined && REPAIR.has(r.failure),
@@ -654,7 +712,10 @@ async function draftVersion(st: RunState) {
   const before: SkillContent = { recipe: st.recipe, fieldmap: st.fieldmap, gates: st.gates };
   try {
     await tx(st, async (t) => {
-      const id = await draftFromNotes(t, { userId: st.userId, runId: st.runId, sessionId: st.sessionId, skillId: st.skillId, before, notes: st.repairs });
+      // CORE2-3 (RC-8): a format 4 run that ended after self-heals only (new target labels) saves them as the next
+      // version, hashed and signed; any other change stays a draft the user saves and signs.
+      const healed = !!st.v4 && st.repairs.every((n) => n.kind === "target");
+      const id = await draftFromNotes(t, { userId: st.userId, runId: st.runId, sessionId: st.sessionId, skillId: st.skillId, before, notes: st.repairs, sign: healed });
       st.drafted = id ?? "none";
       await saveState(t, st);
     });
@@ -944,6 +1005,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
+    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig,
   };
 }
 
@@ -1040,7 +1102,8 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   const { release, set } = await notePage(st.sessionId ?? st.runId, snapshot, st.valueHashes);
   st.staticSets.set(snapshot.page_sig, set);
   const known = st.recipe.steps.some((s) => s.page === snapshot.page_sig || s.expect?.next_page === snapshot.page_sig);
-  if (known || st.watched.has(snapshot.page_sig)) return;
+  // CORE2-3 (RC-5): a format 4 recipe does not know its pages by signature: a new signature is no portal release.
+  if (st.v4 || known || st.watched.has(snapshot.page_sig)) return;
   // `release` is true only the first time anyone sees this signature. A run that meets a changed recipe page someone
   // else's run already saw must pause too, so the recipe itself is asked as well.
   if (!release && !(await changedPage(st, snapshot))) return;

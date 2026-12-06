@@ -22,12 +22,8 @@ const YT = "play husn song on youtube";
 // every flag. Still red, and why (checked on lane/core2-1):
 // - same chat (wa-then-yt, yt-then-wa) and side task: CORE2-5, the follow-up runs in the chat's old tab (each run's
 //   run_values already hold exactly its own order's values). The YouTube learning run may then still trip I9 (below).
-// - new chat (wa-then-yt, yt-then-wa): the scenario's checks pass; the global invariant I9 fails on the recipe_tidy
-//   request holding "husn song" (the clicked result label holds the value): CORE2-3 RC-3 / RC-10, as
-//   values:model-never-sees-values.
-// - [run] button and POST /api/runs: the run's values are the new order's (husn / hello, checked in run_values), but
-//   the replay resumes on the open chat (no search) or clicks the row by position ("button 1": the learned row label
-//   held the value and was dropped), so the message goes to chinnu: CORE2-3 (recipe start + {param} labels).
+// CORE2-3 landed (recipe format 4: {param} labels, start page, strict targets): the new-chat rows, the [run] button
+// and POST /api/runs are green (their flags are removed).
 
 scenario("values:wa-then-yt-same-chat", { knownRed: "CORE2-5" }, async (w) => {
   await waOrder(w, WA);
@@ -42,7 +38,7 @@ scenario("values:wa-then-yt-same-chat", { knownRed: "CORE2-5" }, async (w) => {
   assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
-scenario("values:wa-then-yt-new-chat", { knownRed: "CORE2-3" }, async (w) => {
+scenario("values:wa-then-yt-new-chat", {}, async (w) => {
   await waOrder(w, WA);
   await w.human.newChat();
   await ytOrder(w, YT);
@@ -62,7 +58,7 @@ scenario("values:yt-then-wa-same-chat", { knownRed: "CORE2-5" }, async (w) => {
   assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
 });
 
-scenario("values:yt-then-wa-new-chat", { knownRed: "CORE2-3" }, async (w) => {
+scenario("values:yt-then-wa-new-chat", {}, async (w) => {
   await ytOrder(w, YT);
   await w.human.newChat();
   await waOrder(w, WA);
@@ -75,7 +71,7 @@ scenario("values:yt-then-wa-new-chat", { knownRed: "CORE2-3" }, async (w) => {
 // changing list is recipes:replay-changed-list-no-pause (CORE2-3).
 const STABLE = { wa: { rotate: false, newOnTop: false } };
 
-scenario("values:run-button-other-contact", { knownRed: "CORE2-3", world: STABLE }, async (w) => {
+scenario("values:run-button-other-contact", { world: STABLE }, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const saved = (await lastCard(w, "result"))!.data.save as { draftSkillId: string };
   const subagentId = (await subagentOf(w, saved.draftSkillId)).id;
@@ -119,7 +115,7 @@ scenario("values:side-task-values-isolated", { knownRed: "CORE2-5" }, async (w) 
   assert.deepEqual(w.sent().map((s) => [s.contact, s.text]), [["chinnu", "hi"]], "the parked run sent hi to chinnu");
 });
 
-scenario("values:api-runs-start-same-path", { knownRed: "CORE2-3", world: STABLE }, async (w) => {
+scenario("values:api-runs-start-same-path", { world: STABLE }, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const saved = (await lastCard(w, "result"))!.data.save as { draftSkillId: string };
   const subagentId = (await subagentOf(w, saved.draftSkillId)).id;
@@ -156,6 +152,11 @@ scenario("values:profile-pan-kept", { world: { values: { "session.pan": { value:
 // learning run saves the clicked result's label "husn song (official video)" (it holds the value; only a label EQUAL
 // to a value is dropped today) in the recipe, and the tidy request sends it to the model. CORE2-3 RC-3 / RC-10
 // (labels become {param}; a recipe never holds a value) fixes it. Learnings: loop/LEARNINGS.md (CORE2-0).
+// CORE2-3 landed RC-3 / RC-10: I9 holds now (no recipe_tidy leak). Still red on the page-table check below: the FIRST
+// explorer look of the WhatsApp learning run comes before the order's values are extracted (they are read lazily, when
+// a step needs one), so "chinnu" is not masked yet, and the list shows the contact "husn" (not a value of any run then).
+// Open: values from the order before the first look (V-2 at start) and whether list rows (user content) are masked
+// for the explorer (R3): owner / CORE2-1 follow-up (loop/fix_plan.json CORE2-3 notes).
 scenario("values:model-never-sees-values", { knownRed: "CORE2-3" }, async (w) => {
   // Each order in its own chat (the same-chat leak is part of values:wa-then-yt-same-chat, CORE2-1).
   await waOrder(w, WA);

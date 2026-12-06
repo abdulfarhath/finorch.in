@@ -73,6 +73,7 @@ import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { progressFrame, type ProgressStep } from "./progress-frame";
+import { isValueOf, normaliseSteps, PAGES_MAX, pageSeen, savedLabel, searchFirst, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -262,6 +263,14 @@ async function advance(l: Live): Promise<void> {
     const snap = l.snap;
     if (!snap && !l.noPage) return askSnapshot(l);
 
+    // CORE2-3 (RC-4): every learning run starts from its start page in a fresh state ("the chat is already open" in the
+    // tab must not cut search and open out of the saved steps): the start page is reloaded once, before the first act.
+    if (snap && !tr.reset) {
+      const url = tr.acts === 0 && tr.startUrl && l.host && openHost(tr.startUrl) === l.host ? tr.startUrl : undefined;
+      await db(l, (t) => updateTraining(t, l.runId, (x) => { x.reset = true; }));
+      if (url) { await send(l, snap, { op: "OPEN", url, reason: "start from the start page" }, "start from the start page"); return; }
+    }
+
     if (tr.acts >= MAX_ACTS) return finish(l, `Training stopped at the ${MAX_ACTS} step limit before the goal was reached.`);
 
     // Gate detector on every fresh snapshot (R4). A captcha-only page with ordinary fields is filled first.
@@ -450,11 +459,40 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
     if (!files.some((f) => f.name === file)) { await askFor(l, [{ name: file, label: el?.label ?? labelOfName(file) }], intent); return "done"; }
   }
+  if (act.op === "CLICK" && el?.row) {
+    const typed = await searchBefore(l, snap, el);
+    if (typed) return typed;
+  }
   if (act.op !== "SCROLL" && act.op !== "WAIT") {
     const guard = await repeatGuard(l, snap, act, el, intent);
     if (guard !== "go") return guard;
   }
   return send(l, snap, { ...act, ...(file ? { file } : {}) }, intent);
+}
+
+/**
+ * CORE2-3 (SPEC-5 §7.2 whatsapp:search-before-open, RC-4): a click on a list row whose name is a value of this order
+ * ("chinnu") with no search for it yet: code types the value in the page's search box first, and the explorer then
+ * looks at the filtered list. The saved steps are search, open, … as the replay needs them (a row found by its
+ * position in an unfiltered list is the wrong chat on the next load). A row whose text is not yet a value of the run
+ * but is a quote of the order is first looked up in the order (the name the plan searches for).
+ */
+async function searchBefore(l: Live, snap: Snapshot, el: SnapEl): Promise<"done" | undefined> {
+  const cur = await current(l);
+  if (!cur || !el.label) return undefined;
+  let tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
+  let name = tagOf(textHash(el.label));
+  if (!name && l.goal.toLowerCase().includes(el.label.trim().toLowerCase())) {
+    const want = searchNameFrom(cur.ls.plan);
+    await fromOrder(l, [{ name: want, label: labelOfName(want) }]);
+    tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
+    if (isValueOf(el.label, want, tagOf)) name = want;
+  }
+  const first = searchFirst(snap, el, name, cur.tr.steps);
+  if (!first) return undefined;
+  const words = labelOfName(first.name).toLowerCase();
+  await send(l, snap, { op: "TYPE", target_id: first.boxId, value: first.name, reason: `search the ${words}` }, `search the ${words}`);
+  return "done";
 }
 
 /**
@@ -787,7 +825,11 @@ async function settleAct(l: Live, after: Snapshot) {
       // R2: a label that is the text of a session value (the chat row "chinnu" found by searching the typed name) is
       // never saved in the recipe; the step keeps its other labels (key / position).
       const echo = found?.label !== undefined && (await runValueHashes(t, l.runId)).has(textHash(found.label));
-      const el = found && echo ? { ...found, label: undefined } : found;
+      // CORE2-3 (RC-3): a label that is, or holds, a value of THIS run is saved as its template ("{contact}",
+      // "{search_query} (official video)"), so the replay finds the row of its own value; another value: dropped.
+      const tagOf = await tagsOfRun(t, l.runId);
+      const label = savedLabel(found?.label, tagOf);
+      const el = found && (echo || label !== found.label) ? { ...found, label } : found;
       const id = stepIdOf(tr.nextNo);
       const step = actionStep({
         id, intent: inf.reason, page: inf.beforeSig ?? before?.page_sig ?? after.page_sig, role: el?.role ?? "button",
@@ -1700,7 +1742,9 @@ async function finish(l: Live, note?: string) {
     return void runStatusChanged(l.runId, S.failed);
   }
   // A step the explorer repeated on the same page is saved once (the loop guard stops repeats; this covers old runs).
-  const all = collapseRepeats(tr.steps);
+  // CORE2-3 (RC-3, RC-10): labels and intents that hold a value become {param} first, so the tidy model never sees one.
+  const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
+  const all = normaliseSteps(collapseRepeats(tr.steps), tagOf);
   // Tidy (small model, forced tool). A failure keeps the untidied steps and says so on the card.
   const tidied = await db(l, async (t) => {
     try {
@@ -1733,6 +1777,8 @@ async function finish(l: Live, note?: string) {
   const checked = checkSavedSteps(steps);
   steps = checked.steps;
   notes.push(...checked.notes);
+  // CORE2-3: recipe v2 (file format 4): params, start, pages by URL pattern + landmarks, strict targets, kinds.
+  const v4 = toFormat4({ steps, startUrl: tr.startUrl, host: tr.domains[0], pageOf: tr.pageOf ?? {}, tagOf });
   if (!tr.domains.length) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
     return pauseWith(l, "FINORCH does not know which site this training ran on (no start page and no OPEN step). Stop it and train again with a start page.", "UNKNOWN");
@@ -1743,6 +1789,7 @@ async function finish(l: Live, note?: string) {
       await writeDraft(t, {
         userId: l.userId, runId: l.runId, sessionId: l.sessionId, goal: l.goal, steps, domains: tr.domains,
         agentId: tr.agentId, name: tidied?.name, keywords: tidied?.keywords, labels, note: notes.filter(Boolean).join(" "),
+        ...(v4 ? { v4 } : {}),
       });
     });
   } catch (e) {
@@ -1895,6 +1942,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   const cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;
   if (p.data.host) await siteOf(l, cur.ls, cur.tr, p.data.host);
+  if (p.data.host) await notePageSeen(l, p.data.host, p.data.snapshot);
   if (cur.tr.inFlight) {
     if (!l.result) return; // a snapshot without the act's result: wait for it (or the timeout)
     if (lookAgain(l, cur.tr.inFlight, p.data.snapshot)) return;
@@ -1909,6 +1957,18 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   const now = await current(l);
   if (now) sendProgress(l, now.tr);
   await advance(l);
+}
+
+/** CORE2-3 (RC-5): what this page signature looks like (URL pattern + landmark candidates), once per signature. */
+async function notePageSeen(l: Live, host: string, snap: Snapshot) {
+  await db(l, async (t) => {
+    const tagOf = await tagsOfRun(t, l.runId);
+    await updateTraining(t, l.runId, (x) => {
+      const seen = (x.pageOf ??= {});
+      if (seen[snap.page_sig] || Object.keys(seen).length >= PAGES_MAX) return;
+      seen[snap.page_sig] = pageSeen(host, snap, tagOf);
+    });
+  });
 }
 
 /**

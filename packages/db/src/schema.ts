@@ -64,6 +64,12 @@ export interface RunLoopState {
   repairs?: RepairNote[];
   /** Replay (FX6.1): id of the draft skill version made from `repairs` ("none" when no draft could be made). */
   drafted?: string;
+  /** CORE2-3 (RC-4): a format 4 replay reloaded its start page before its first step. */
+  reset?: boolean;
+  /** CORE2-3 (RC-8, RC-9): the step this replay could not do after self-heal (it went to repair); counts for a re-learn. */
+  needsRepair?: string;
+  /** CORE2-3 (RC-5): signature of the page a format 4 replay's approve gate opened on (the [Yes] click checks that page). */
+  approveSig?: string;
   // Keys the run page reads (apps/web/src/lib/run-view.ts checks them with zod on read; all optional).
   /** Draft skill the run's steps went into (training: runs.skill_id; replay: `drafted` when a repair draft exists). */
   draftSkillId?: string;
@@ -93,6 +99,13 @@ export interface RunLoopState {
 export interface TrainingLoopState {
   /** Saved steps (v3 recipe step format, TRAINING_LOOP §3), appended at once after each working act. */
   steps: RecipeStep[];
+  /**
+   * CORE2-3 (RC-5): what each page signature the run saw looked like (URL pattern + landmark candidates, labels only,
+   * re-checked against the run's values at the end); the saved recipe (format 4) names pages by these, not by signature.
+   */
+  pageOf?: Record<string, { url_pattern: string; landmarks: { role: string; name: string }[] }>;
+  /** CORE2-3 (RC-4): the start page was reloaded once before the first act (learning starts from `start`). */
+  reset?: boolean;
   /** Hosts the run opened (start URL, OPEN acts): the recipe's domains. */
   domains: string[];
   startUrl?: string;

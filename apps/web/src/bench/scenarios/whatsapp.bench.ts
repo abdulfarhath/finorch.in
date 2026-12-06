@@ -11,14 +11,14 @@ import { scenario } from "../harness/scenario";
 
 const WA = "message chinnu saying hi on whatsapp";
 
-scenario("whatsapp:search-before-open", { knownRed: "CORE2-3", invariants: { skip: ["I2"] }, world: { explorer: { wa: whatsappScript({ skipSearch: true }) } } }, async (w) => {
+scenario("whatsapp:search-before-open", { invariants: { skip: ["I2"] }, world: { explorer: { wa: whatsappScript({ skipSearch: true }) } } }, async (w) => {
   // A model that sees chinnu's row clicks it at once (the rule "search first" is only a prompt line today).
   await waOrder(w, WA);
   const runs = await w.allRuns();
   assert.deepEqual(i2(w, runs), [], "the act log shows the search for the contact before the row click");
 });
 
-scenario("whatsapp:list-order-changes-opens-right-row", { knownRed: "CORE2-3" }, async (w) => {
+scenario("whatsapp:list-order-changes-opens-right-row", {}, async (w) => {
   // Learned once; then the list changes: the order rotates on every load, a new unread chat is on top, and a new
   // chat "chinnu college" (it also matches the search) sits above chinnu's row. The same order again.
   await waOrder(w, WA, { save: "message a contact" });

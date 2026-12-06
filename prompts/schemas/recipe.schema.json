@@ -10,6 +10,10 @@
     "questions"
   ],
   "properties": {
+    "format": {
+      "const": 4,
+      "description": "CORE2-3: recipe v2 (SPEC-5 \u00a75.2). Absent = format 3."
+    },
     "name": {
       "type": "string",
       "maxLength": 80
@@ -69,6 +73,102 @@
           }
         }
       }
+    },
+    "params": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "type",
+          "required"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "number",
+              "date",
+              "choice",
+              "file",
+              "secret"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "default": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "profile": {
+            "type": "string",
+            "pattern": "^profile\\.[a-z0-9_]+$"
+          }
+        }
+      }
+    },
+    "start": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "url_pattern",
+        "reset"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 500
+        },
+        "url_pattern": {
+          "type": "string",
+          "pattern": "^https?://[^\\s?#]+$",
+          "maxLength": 500
+        },
+        "reset": {
+          "enum": [
+            "reload",
+            "new_tab",
+            "none"
+          ]
+        }
+      }
+    },
+    "pages": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-zA-Z0-9_.-]{1,40}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url_pattern",
+          "landmarks"
+        ],
+        "properties": {
+          "url_pattern": {
+            "type": "string",
+            "pattern": "^https?://[^\\s?#]+$",
+            "maxLength": 500
+          },
+          "landmarks": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/definitions/landmark"
+            }
+          }
+        }
+      }
     }
   },
   "definitions": {
@@ -110,6 +210,14 @@
               },
               "minItems": 1,
               "maxItems": 3
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "within": {
+              "$ref": "#/definitions/landmark"
             }
           }
         },
@@ -179,6 +287,46 @@
         },
         "option": {
           "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "open_url",
+            "search",
+            "open_item",
+            "type",
+            "select",
+            "click",
+            "send",
+            "submit",
+            "play",
+            "gate"
+          ]
+        },
+        "selectors": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        },
+        "post": {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
         }
       },
       "oneOf": [
@@ -210,6 +358,25 @@
           ]
         }
       ]
+    },
+    "landmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "name"
+      ],
+      "properties": {
+        "role": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      }
     }
   }
 }
