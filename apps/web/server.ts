@@ -34,4 +34,4 @@ server.on("upgrade", (req, socket, head) => {
   if ((req.url ?? "").split("?")[0] === "/ws") wsUpgrade(req, socket, head);
   else nextUpgrades.emit("upgrade", req, socket, head);
 });
-server.listen(port, () => console.log(`> Orchesh ready on http://localhost:${port} (${dev ? "dev" : "production"})`));
+server.listen(port, () => console.log(`> FINORCH ready on http://localhost:${port} (${dev ? "dev" : "production"})`));

@@ -10,7 +10,7 @@ const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono"
 const instrumentSerif = Instrument_Serif({ subsets: ["latin"], weight: "400", variable: "--font-instrument-serif" });
 
 export const metadata: Metadata = {
-  title: { default: "Orchesh", template: "%s · Orchesh" },
+  title: { default: "FINORCH", template: "%s · FINORCH" },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

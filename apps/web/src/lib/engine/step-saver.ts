@@ -14,7 +14,7 @@
  */
 import type { Check, Fieldmap, Gates, GateKind, RecipeStep } from "@orchesh/shared";
 import { ENUMS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName } from "@orchesh/shared";
-import { diffSnapshots, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, gateOfControl, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 
 export const stepIdOf = (n: number) => `s${String(n).padStart(2, "0")}`;
 
@@ -111,6 +111,7 @@ export function clickEffect(before: Snapshot | undefined, after: Snapshot, check
  * `effect` (CLICK, training): a click with no visible effect, or one looked at too early, is not proof that it worked.
  */
 export function expectPasses(op: string, ok: boolean, check: Check | undefined, failure?: string, effect?: ClickEffect): { pass: boolean; why?: string } {
+  if (!ok && failure === "not_typed") return { pass: false, why: "the text did not show in the box (tried typing, pasting and an input event)" };
   if (!ok && failure === "no_effect") return { pass: false, why: "the page did not change after the click (tried a pointer click, a click on the element and the Enter key)" };
   if (!ok) return { pass: false, why: failure ? failure.replace(/_/g, " ") : "the action failed" };
   if (!check) return { pass: true };
@@ -218,3 +219,54 @@ export function nameFrom(prefix: "session" | "file", words: string): string {
   const name = `${prefix}.${k || "value"}`;
   return (prefix === "session" ? isSessionValueName(name) : isSessionFileName(name)) ? name : `${prefix}.value`;
 }
+
+const ROLES = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link", "heading", "error", "text"]);
+/** A target label the step saver made itself (`#<key>`, "button 3"): no words to read a gate from. */
+const madeLabel = (role: string, l: string) => l.startsWith("#") || new RegExp(`^${role} \\d+$`).test(l.trim());
+
+/**
+ * P3d (D-145): code check of the saved steps after tidy, before the draft is written (no AI). Per action step:
+ *   - it targets a gate control (gateOfControl on its role + labels: a password box, OTP, pay, final submit, a
+ *     declaration): it becomes a gate step of that kind, so replay hands it to the user (R4) — never an act;
+ *   - it has no `expect` (or an empty one): TYPE / SELECT get "filled, no field error", UPLOAD "no field error"; a
+ *     CLICK is only noted (a default could fail a click that leaves the page);
+ *   - it repeats the step just before it (same op, page, target, value name; no next_page on the first): the AI's
+ *     repeat is dropped, the user's is only noted (a second "Next" on a list that keeps its signature is real).
+ * Returns the steps and plain notes for the result card (counts only).
+ */
+export function checkSavedSteps(steps: readonly RecipeStep[]): { steps: RecipeStep[]; notes: string[] } {
+  const out: RecipeStep[] = [];
+  let gated = 0, filled = 0, noExpect = 0, dropped = 0, repeats = 0;
+  for (const s0 of steps) {
+    let s = s0;
+    // A step the user did with no recorded target (human-done.ts, role "human") is not an action step.
+    const action = !s.gate && !!s.op && !!s.target && ROLES.has(s.target.role);
+    if (action) {
+      const role = s.target!.role as Role;
+      const hit = s.target!.label.filter((l) => !madeLabel(role, l)).map((l) => gateOfControl(role, l)).find(Boolean);
+      if (hit) { gated++; out.push(gateStep(s.id, hit.kind, s.page)); continue; }
+    }
+    if (action && (!s.expect || Object.keys(s.expect).length === 0)) {
+      if (s.op === "TYPE" || s.op === "SELECT") { s = { ...s, expect: { state: "filled", no_field_error: true } }; filled++; }
+      else if (s.op === "UPLOAD") { s = { ...s, expect: { no_field_error: true } }; filled++; }
+      else noExpect++;
+    }
+    const prev = out[out.length - 1];
+    if (prev && action && !prev.expect?.next_page && sameTarget(prev, s)) {
+      if (s.by === "ai") { dropped++; continue; }
+      repeats++;
+    }
+    out.push(s);
+  }
+  const notes: string[] = [];
+  if (gated) notes.push(`${gated} step(s) on a login, code, payment or submit control became your turn.`);
+  if (filled) notes.push(`${filled} step(s) got a check that the field is filled.`);
+  if (noExpect) notes.push(`${noExpect} click step(s) have no check of their result.`);
+  if (dropped) notes.push(`${dropped} repeated step(s) were left out.`);
+  if (repeats) notes.push(`${repeats} step(s) you did look like the step before them.`);
+  return { steps: out, notes };
+}
+
+const sameTarget = (a: RecipeStep, b: RecipeStep) =>
+  !a.gate && !b.gate && a.op === b.op && a.page === b.page && a.value === b.value && a.option === b.option && a.file === b.file
+  && a.target?.role === b.target?.role && JSON.stringify(a.target?.label ?? []) === JSON.stringify(b.target?.label ?? []);

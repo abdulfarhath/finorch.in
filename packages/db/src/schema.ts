@@ -75,6 +75,14 @@ export interface RunLoopState {
   receiptRef?: string;
   /** Value names (`session.x`) the run types; field review lists these. Missing = every session value. */
   valuesUsed?: string[];
+  /**
+   * Owner 6 Dec 2026: the plan the chat showed ("Open WhatsApp", "Search chinnu", …, "You press Send"), max 8 items,
+   * drawn as a live checklist on the run card. `planDone`: the highest item whose action worked; `planAt`: the item of
+   * the act in flight. Words only, never a value.
+   */
+  plan?: string[];
+  planDone?: number;
+  planAt?: number;
   /** Per step (run_steps.step_id): the explorer's intent text, the tokens it used and who did it. */
   stepInfo?: Record<string, { intent?: string; tokens?: number; by?: "ai" | "you" | "gate" }>;
   /** The training loop's own durable state (engine/training.ts). */
@@ -104,6 +112,8 @@ export interface TrainingLoopState {
   inFlight?: {
     id: string; op: string; reason: string; targetId?: number; value?: string; option?: string; file?: string; url?: string;
     beforeSig?: string; epoch?: number;
+    /** The plan item (1-based) the explorer said this act belongs to. */
+    planStep?: number;
   };
   /**
    * Loop guard: the last acts that ran (newest last, max 4), as value-blind keys (op, target role + label, value

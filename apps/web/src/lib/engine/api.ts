@@ -50,7 +50,7 @@ async function checkStart(tx: Tx, startUrl: string | undefined, demo = false): P
   if (!host) throw new TrainingRefusedError("The start page must be an https address.");
   // R11: no AI typing on a government portal while the switch is off; a demo (the user types) may record there.
   if (!demo && modeForHosts([host], zRunMode.enum.training) !== zRunMode.enum.training) {
-    throw new TrainingRefusedError(`${host} is a government portal and automation is off, so Orchesh cannot train on it. Use prepare mode: Orchesh shows the values with copy buttons and you type them.`);
+    throw new TrainingRefusedError(`${host} is a government portal and automation is off, so FINORCH cannot train on it. Use prepare mode: FINORCH shows the values with copy buttons and you type them.`);
   }
   const [rule] = await tx.select({ id: rules.id }).from(rules)
     .where(and(eq(rules.domain, host), eq(rules.verdict, "allow"), isNotNull(rules.approvedAt), eq(rules.reviewNeeded, false))).limit(1);
@@ -166,7 +166,7 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
 export async function focusRunTab(tx: Tx, _user: EngineUser, runId: string): Promise<void> {
   await runOf(tx, runId); // RLS: only the user's own run
   if (!hasSocket(runId) || !sendToRun(runId, { t: "focus_tab" })) {
-    throw new TrainingRefusedError("The extension is not connected to this run. Open the Orchesh side panel.");
+    throw new TrainingRefusedError("The extension is not connected to this run. Open the FINORCH side panel.");
   }
 }
 

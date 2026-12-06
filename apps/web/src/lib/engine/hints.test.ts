@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { bindHash, type TrainingLoopState } from "@orchesh/db";
 import {
   addHint, cleanHint, GUIDANCE_HEADING, guideWithHints, HINT_CHARS, hintHasSecret, hintHasValue, hintMayResume, hintOkOnSecretPage, isUserGate, keepHint,
-  MAX_HINTS, pageHasSecret, ruleAskDue, steerState, steerWay, steerWords, takeHint,
+  MAX_HINTS, pageHasSecret, reopenHint, ruleAskDue, steerState, steerWay, steerWords, takeHint,
 } from "./hints";
 
 test("cleanHint: one line, trimmed, control characters out", () => {
@@ -123,6 +123,24 @@ test("hintHasSecret R1: a password, PIN or OTP typed as a hint is refused", () =
   ]) assert.equal(hintHasSecret(h), false, h);
 });
 
+// Every key and token below is made up (random-looking filler), not a real credential.
+test("hintHasSecret G4: OTPs, verification codes, API keys, bearer tokens and long random tokens are refused", () => {
+  for (const h of [
+    "otp is 123456", "OTP: 4821", "the otp 98765432", "verification code 556677", "sms code: 1234", "code is 8642",
+    "code=13579", "one time password 246810", "password is hunter", "pwd: abc", "pwd:Tiger@123",
+    "use key sk-ant-api03-AbCdEfGh12345678", "key sk-proj-ABCDEFGHijklmnop1234", "token ghp_ABCDEFGHIJKLMNOPQRSTuvwx1234",
+    "send header Bearer eyJhbGciOi.eyJzdWIiOjEy.c2lnbmF0dXJl", "Authorization: bearer abcd1234efgh",
+    "paste 0123456789abcdef0123456789abcdef in the box", "secret aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF",
+  ]) assert.equal(hintHasSecret(h), true, h);
+  for (const h of [
+    "click the verification code box", "enter the code from the sms", "use HSN code 8471", "the code is sent, wait",
+    "use bearer authentication on that page", "ask for the otp then click next",
+    "open https://services.example.invalid/returns/gstr1/2024/upload/summary",
+    "go step-1-click-the-login-button-then-next-please", "row 3f2b8c1e-9a4d-4e7b-8c21-5d6e7f809a1b",
+    "the task-runner is slow today",
+  ]) assert.equal(hintHasSecret(h), false, h);
+});
+
 test("pageHasSecret R1: a page with a password or secret field takes no hint; unknown page: no block", () => {
   assert.equal(pageHasSecret({ els: [{ secret: true }, {}] }), true);
   assert.equal(pageHasSecret({ els: [{}, { secret: false }] }), false);
@@ -159,7 +177,7 @@ test("takeHint R7: the hint resumes the stuck step and keeps a pending manual st
 // M10 I3: guidance is taken in every live state. Stuck (no R4 gate): it resumes the step. Running, waiting at a gate,
 // a field review, a value ask, a site rule, an outside page, or paused: it is kept for the rest of the run. Ended,
 // finishing and replay runs: not live.
-test("I3 steerWay: resume on a stuck step, keep in every other live state, no when not live", () => {
+test("I3 steerWay: resume on a stuck step, reopen at the field review, keep in every other live state, no when not live", () => {
   const at = (phase: string | undefined, status = "running", openGate: string | null = null, mode = "training") => steerWay({ mode, status, phase, openGate });
   assert.equal(at("stuck", "waiting_human"), "resume");
   assert.equal(at("stuck", "waiting_human", "BLOCKED"), "resume");
@@ -167,7 +185,7 @@ test("I3 steerWay: resume on a stuck step, keep in every other live state, no wh
   for (const phase of ["explore", "ask", "rule", "away"]) assert.equal(at(phase), "keep", phase);
   assert.equal(at("explore", "queued"), "keep");
   assert.equal(at("gate", "waiting_human", "LOGIN"), "keep", "at a login gate: kept for after it");
-  assert.equal(at("review", "ready_to_submit"), "keep", "field review: kept");
+  assert.equal(at("review", "ready_to_submit"), "reopen", "field review before the final submit: the words send the run back to work (owner 6 Dec)");
   assert.equal(at("ask", "waiting_human"), "keep", "waiting for a value: kept");
   assert.equal(at("explore", "paused"), "keep", "paused: kept, used on resume");
   assert.equal(at("stuck", "paused"), "keep", "paused: never resumed by words");
@@ -250,4 +268,15 @@ test("F5 takeHint keeps the hint as a rule question for later; ruleAskDue gives 
   tr.phase = "stuck";
   takeHint(tr, "second");
   assert.equal(tr.ruleAsk, "second");
+});
+
+test("reopenHint: at the field review the words become guidance, the run explores again and may retype (owner 6 Dec)", () => {
+  const tr = { phase: "review", steps: [], domains: [], acts: 2, nextNo: 3, tries: 1, gate: { kind: "SUBMIT", sig: "x", stepId: "s03" },
+    recent: [{ key: "TYPE|textbox|box|session.message_text" }] } as unknown as Parameters<typeof reopenHint>[0];
+  assert.equal(reopenHint(tr, "type it again"), true);
+  assert.equal(tr.phase, "explore");
+  assert.equal(tr.gate, undefined);
+  assert.deepEqual(tr.recent, [], "the loop guard forgets the TYPE so it may run again");
+  assert.equal(tr.hints?.at(-1), "type it again");
+  assert.equal(reopenHint(tr, "again"), false, "only from the field review");
 });

@@ -1,6 +1,6 @@
-import { AUTH_TERMS, SHELL_TERMS } from "@orchesh/shared";
+import { AUTH_TERMS, TAGLINE } from "@orchesh/shared";
 import { Avatar, type AvatarWho } from "@/components/Avatar";
-import { BrandMark } from "@/components/shell/icons";
+import { BrandWordmark } from "@/components/shell/icons";
 import "@/components/shell/shell.css";
 
 const SCENE: AvatarWho[] = ["gst", "shopping", "reports", "hr"];
@@ -12,8 +12,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <div className="hm auth auth-shell">
         <main id="main" tabIndex={-1} className="auth-form">
           <div className="brand">
-            <BrandMark />
-            {SHELL_TERMS.brand}
+            <BrandWordmark height={36} tagline={TAGLINE} />
           </div>
           {children}
         </main>

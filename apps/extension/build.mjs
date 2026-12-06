@@ -53,5 +53,5 @@ writeFileSync(join(out, "manifest.json"), JSON.stringify(m, null, 2));
 process.stdout.write(`extension built for ${app.origin}, site access: ${siteAccess}\n`);
 // Hallmark look (F-07): stylesheets and soldier avatars copied from fix-kit/design into static/ (extension pages
 // cannot load from the app origin; the CSP stays 'self' only).
-for (const file of ["sidepanel.html", "sidepanel.css", "hallmark.css", "screens.css", "avatars"])
+for (const file of ["sidepanel.html", "sidepanel.css", "hallmark.css", "screens.css", "avatars", "brand"])
   cpSync(join(root, "static", file), join(out, file), { recursive: true });

@@ -14,7 +14,7 @@ import { hintHasSecret } from "../engine/hints";
 import {
   asksForSecret, brainVars, looksLikeSecretReply, runIsOpen, SECRET_IN_CHAT, SECRET_NOT_KEPT, secretWaitOpen, typedValues, type BrainFacts, type IsValue,
 } from "./context";
-import { brainTool, runBrainTools, zBrainOut, type BrainButton, type BrainHands, type BrainOut, type ToolResult } from "./tools";
+import { brainTool, runBrainTools, safeSteps, stepsMarkdown, zBrainOut, type BrainButton, type BrainHands, type BrainOut, type ToolResult } from "./tools";
 
 /** One model turn: the prompt's vars in, the checked `brain_reply` out (+ tokens for the card's `tok`). */
 export type Think = (vars: Record<string, string>) => Promise<{ out: BrainOut; tok: number }>;
@@ -78,6 +78,9 @@ const outAsksForSecret = (out: BrainOut) =>
 const withNotes = (reply: string, results: readonly ToolResult[]) =>
   [reply, ...results.filter((r) => !r.ok && r.note).map((r) => r.note!)].join(" ").slice(0, 1200);
 
+/** The model's plan as a numbered list under its reply (code-drawn, checked like the reply). */
+const planOf = (out: BrainOut) => stepsMarkdown(out.steps, asksForSecret);
+
 /**
  * One user chat message. Code-first (exact): done words, an open ask's answer, a rule command. Then: values typed in
  * plain chat are saved and masked (I4), a secret is not kept, the message is stored, the brain answers ONCE and its
@@ -114,7 +117,7 @@ export async function brainChat<R>(raw: string, deps: ChatDeps<R>): Promise<Brai
   const vars = brainVars({ ...facts, gave }, message, isValue);
   const runOpen = runIsOpen(facts.run);
   // The first message of a chat is its order: `start` gets the user's own (masked) words, as today's first order did.
-  const hands: BrainHands = first && !secret ? { ...deps.hands, start: () => deps.hands.start(message) } : deps.hands;
+  const hands: BrainHands = first && !secret ? { ...deps.hands, start: (_goal, plan) => deps.hands.start(message, plan) } : deps.hands;
 
   let thought: { out: BrainOut; tok: number } | null = null;
   try {
@@ -140,14 +143,20 @@ export async function brainChat<R>(raw: string, deps: ChatDeps<R>): Promise<Brai
 
   const { out, tok } = thought;
   if (out.tools.some((t) => CARD_TOOLS.has(t.name))) {
-    await deps.appendReply(out.reply, { tok, by: "ai" });
-    const tools = await runBrainTools(out.tools, hands, { runOpen });
+    // Owner 6 Dec 2026: a plan that starts a task is shown ON the run card as a live checklist (ticked as it goes),
+    // so the reply above it is the short line only; other cards keep the plan as a numbered list in the reply.
+    const starts = out.tools.some((t) => t.name === "start");
+    const plan = starts ? safeSteps(out.steps, asksForSecret) : [];
+    await deps.appendReply(plan.length ? out.reply : out.reply + planOf(out), { tok, by: "ai" });
+    const tools = await runBrainTools(out.tools, hands, { runOpen, ...(plan.length ? { plan } : {}) });
     const notes = withNotes("", tools).trim();
     if (notes) await deps.appendReply(notes, { tok: 0, by: "code" });
     return { via: "brain", reply: out.reply, tools, vars, gave, failed: false };
   }
   const tools = await runBrainTools(out.tools, hands, { runOpen });
-  const reply = withNotes(out.reply, tools);
+  // A tool's code line replaces the model's words when the run cannot do now what they promise (the plan goes too).
+  const said = tools.find((t) => t.say)?.say;
+  const reply = said ? withNotes(said, tools) : withNotes(out.reply, tools) + planOf(out);
   const buttons = tools.flatMap((t) => t.buttons ?? []).slice(0, 3);
   await deps.appendReply(reply, { tok, by: "ai", ...(buttons.length ? { buttons } : {}) });
   return { via: "brain", reply, tools, vars, gave, failed: false };
@@ -163,7 +172,7 @@ export async function brainSentence(facts: BrainFacts, isValue: IsValue | undefi
   try {
     const { out, tok } = await think(vars);
     if (asksForSecret(out.reply)) return null; // D-rev10: dropped, the card alone says what to do
-    return { text: out.reply.slice(0, 400), tok, vars };
+    return { text: out.reply.slice(0, 400) + planOf(out), tok, vars };
   } catch (e) {
     if (e instanceof AiError) return null;
     throw e;

@@ -6,9 +6,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { SHELL_TERMS as T } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ExtDot, type ExtLink } from "./ExtensionLink";
-import { BrandMark, ICONS } from "./icons";
+import { BrandMark, BrandWordmark, ICONS } from "./icons";
 import { focusLeft } from "./shell-rules";
-import { NAV } from "./nav";
+import { NAV, USER_LINKS } from "./nav";
 import { SignOutButton } from "./SignOutButton";
 import { newChat } from "@/app/(app)/chat/actions";
 
@@ -26,21 +26,40 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   return (
     <aside className="side snav" aria-label={T.sideLabel}>
       <Link href="/" className="snav-brand" aria-label={T.brandHome}>
-        <BrandMark />
-        <span className="snav-brand-name" aria-hidden="true">{T.brand}</span>
+        {/* final logo (F-23): the wordmark in the open menu, the O alone in the narrow top bar */}
+        <span className="snav-brand-word" aria-hidden="true"><BrandWordmark height={22} tagline={T.tagline} /></span>
+        <span className="snav-brand-o" aria-hidden="true"><BrandMark /></span>
       </Link>
       <nav aria-label={T.navLabel}>
         <ul className="snav-list">
           <li><NewChatButton /></li>
-          {NAV.map((n) => (
-            <li key={n.href}>
-              <Link className="snav-row" href={n.href} aria-current={current(n.href) ? "page" : undefined}>
-                {ICONS[n.icon]}
-                <span className="nav-name">{n.label}</span>
-              </Link>
-            </li>
-          ))}
+          {NAV.map((n) => {
+            // menu plan: "your turn" shows how many runs wait on the user (shell data, polled every 5 s by AppFrame)
+            const count = n.href === "/your-turn" ? data.yourTurn.length + data.pendingRules.length : 0;
+            return (
+              <li key={n.href}>
+                <Link className="snav-row" href={n.href} aria-current={current(n.href) ? "page" : undefined}>
+                  {ICONS[n.icon]}
+                  <span className="nav-name">{n.label}</span>
+                  {count > 0 && <span className="snav-count"><span aria-hidden="true">{count}</span><span className="sr-only">{T.waitingCount(count)}</span></span>}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
+        {data.chats.length > 0 && (
+          <div className="snav-chats">
+            <p className="snav-chats-head" id="snav-chats-head">{T.chatsHead}</p>
+            <ul className="snav-chat-list" aria-labelledby="snav-chats-head">
+              {data.chats.map((c) => (
+                <li key={c.id}>
+                  <Link className="snav-chat" href={`/?chat=${c.id}`} title={c.name}>{c.name}</Link>
+                </li>
+              ))}
+              <li><Link className="snav-chat snav-chat-all" href="/agents">{T.allChats}</Link></li>
+            </ul>
+          </div>
+        )}
       </nav>
       <div className="snav-end">
         <ExtDot ext={ext} />
@@ -131,6 +150,11 @@ function UserMenu({ data }: { data: ShellData }) {
       <div id={id} ref={box} className="snav-menu" hidden={!open}>
         <p className="snav-menu-name">{data.user.name}</p>
         <p className={`small ${warn ? "snav-warn" : "muted"}`}>{limit}</p>
+        <ul className="snav-menu-links">
+          {USER_LINKS.map((l) => (
+            <li key={l.href}><Link className="snav-menu-link" href={l.href} onClick={() => setOpen(false)}>{l.label}</Link></li>
+          ))}
+        </ul>
         <SignOutButton />
       </div>
     </div>

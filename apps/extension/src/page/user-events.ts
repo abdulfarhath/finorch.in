@@ -88,13 +88,27 @@ export const editableCaret = (hasText: boolean): "select_all" | "empty_line" => 
  * Ways to put a value into a rich text box, in order. Never `textContent =`: that replaces the editor's own nodes, so
  * the editor's model does not have the text and its next render loses it or breaks.
  *   exec_command  `document.execCommand("insertText")`: the browser's own editing, so the editor gets a real
- *                 beforeinput / textInput / input. `took` = the command ran.
- *   before_input  a cancelable beforeinput with the text. `took` = the page cancelled it (its editor inserted the text).
- *   insert_node   a text node at the caret, then an input event (plain contenteditable with no editor). The last way.
+ *                 beforeinput / textInput / input.
+ *   paste         a `paste` event with the text in `clipboardData`: Lexical, Slate, ProseMirror, Draft and Quill read it.
+ *   before_input  a cancelable beforeinput with the text (editors that insert on beforeinput).
+ *   insert_node   a text node at the caret, then an input event. ONLY a plain contenteditable with no editor: an editor
+ *                 (WhatsApp's Lexical) never draws a node it did not make, so the box looks filled but sends nothing.
+ * Owner 6 Dec 2026 ("it never typed"): `took` is no longer "the command ran" but "the text is in the box now" (read
+ * back by the content script after the editor's update). No way took: the TYPE fails `not_typed`.
  */
-export type EditableWay = "exec_command" | "before_input" | "insert_node";
-export function nextEditableWay(tried: EditableWay | undefined, took: boolean): EditableWay | undefined {
+export type EditableWay = "exec_command" | "paste" | "before_input" | "insert_node";
+export function nextEditableWay(tried: EditableWay | undefined, took: boolean, editor = true): EditableWay | undefined {
+  if (took) return undefined;
   if (tried === undefined) return "exec_command";
-  if (took || tried === "insert_node") return undefined;
-  return tried === "exec_command" ? "before_input" : "insert_node";
+  if (tried === "exec_command") return "paste";
+  if (tried === "paste") return "before_input";
+  if (tried === "before_input" && !editor) return "insert_node";
+  return undefined;
 }
+
+/** The typed text is in the box (whitespace folded; the box may hold more, e.g. a signature). Content script only. */
+export const textHas = (shown: string, value: string): boolean => {
+  const fold = (x: string) => x.replace(/\s+/g, " ").trim();
+  const v = fold(value);
+  return v.length > 0 && fold(shown).includes(v);
+};

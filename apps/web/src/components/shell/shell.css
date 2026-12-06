@@ -22,8 +22,9 @@
    M4 W3 56px icon rail): an open nav of 184px, one 36px row per item (icon + 14px name). Right panel 280px (W4). */
 .app.shell { --side: 184px; --aside: 280px; max-width: none; } /* full-bleed: the nav sits on the window edge, like a messaging app */
 .shell .side.snav { overflow: visible; z-index: 10; /* sticky = own stacking context: keep its menu above main */ gap: var(--space-md); padding: var(--space-sm) var(--space-xs); }
-.snav-brand { display: flex; align-items: center; gap: var(--space-xs); height: 36px; padding-inline: var(--space-xs); border-radius: 8px; color: var(--color-ink); text-decoration: none; }
-.snav-brand-name { font-size: var(--text-md); font-weight: 600; line-height: 1; }
+.snav-brand { display: flex; align-items: center; gap: var(--space-xs); min-height: 36px; padding-block: var(--space-2xs); padding-inline: var(--space-xs); border-radius: 8px; color: var(--color-ink); text-decoration: none; }
+.snav-brand-word { display: inline-flex; }
+.snav-brand-o { display: none; }
 .snav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }
 .snav-row { position: relative; display: flex; align-items: center; gap: var(--space-xs); width: 100%; height: 36px; padding: 0 var(--space-xs); border: 0; border-radius: 8px; background: transparent; color: var(--color-ink-2); font: inherit; font-size: 0.875rem; line-height: 1.2; text-align: left; text-decoration: none; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out); }
 .snav-row svg { flex: none; }
@@ -58,7 +59,8 @@
   .app.shell { align-content: start; min-height: 100dvh; }
   .shell .side.snav { flex-direction: row; align-items: center; gap: var(--space-2xs); height: 56px; padding: var(--space-2xs) var(--space-xs); }
   .snav-brand { flex: none; padding-inline: var(--space-2xs); }
-  .snav-brand-name { display: none; }
+  .snav-brand-word { display: none; }
+  .snav-brand-o { display: inline-flex; }
   .shell .snav nav { flex: 1; min-width: 0; }
   .snav-list { flex-direction: row; gap: 0; }
   .snav-list > li { flex: 1; min-width: 0; }
@@ -95,3 +97,17 @@
 
 /* TASTE 6 Dec ("every page looks like the chat"): app headings use the body font, no serif display. */
 .app.shell main h1, .app.shell main h2, .app.shell main h3 { font-family: var(--font-body); font-weight: 600; letter-spacing: normal; line-height: 1.3; }
+
+/* menu plan (owner, 6 Dec): your-turn count, chats list, user-menu links. Small and thin, like WhatsApp (TASTE.md). */
+.snav-count { margin-left: auto; min-width: 18px; height: 18px; padding-inline: 5px; border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-accent-ink); font-size: 0.6875rem; font-weight: 600; line-height: 18px; text-align: center; }
+.snav-chats { margin-top: var(--space-md); padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule); }
+.snav-chats-head { margin: 0 0 var(--space-2xs); padding-inline: var(--space-xs); font-size: var(--text-xs); color: var(--color-muted); }
+.snav-chat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.snav-chat { display: block; padding: 5px var(--space-xs); border-radius: 6px; font-size: 0.8125rem; color: var(--color-ink-2); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.snav-chat:hover { background: var(--color-paper-3); color: var(--color-ink); }
+.snav-chat:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.snav-chat-all { color: var(--color-muted); }
+.snav-menu-links { list-style: none; margin: var(--space-2xs) 0; padding: var(--space-2xs) 0; border-block: var(--rule-hair) solid var(--color-rule); }
+.snav-menu-link { display: block; padding: 4px 0; font-size: 0.8125rem; color: var(--color-ink); text-decoration: none; }
+.snav-menu-link:hover { text-decoration: underline; }
+@media (max-width: 60rem) { .snav-chats, .snav-count { display: none; } }

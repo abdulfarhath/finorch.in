@@ -19,6 +19,7 @@ export const zExploreAct = z
     ask: z.strictObject({ name: z.string().regex(/^(session|file)\.[a-z0-9_]+$/), label: z.string().max(80) }).optional(),
     gate: z.enum(ENUMS.gateKind).optional(),
     reason: z.string().max(120),
+    plan_step: z.int().min(1).max(8).optional(),
   })
   .superRefine((a, ctx) => {
     const need = (ok: boolean, path: string, message: string) => ok || ctx.addIssue({ code: "custom", path: [path], message });

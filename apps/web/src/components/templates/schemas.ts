@@ -126,6 +126,8 @@ export const runProgress = withFacts(
     elapsedSec: z.number().int().min(0),
     /** M5 C6: the intent of the step the run works on now (running only); the card shows it as "searching …". */
     now: Short.nullable().optional(),
+    /** Owner 6 Dec 2026: the chat's plan as a live checklist. `you`: the user's step and the run waits for it. */
+    plan: z.array(z.strictObject({ text: Short, state: z.enum(["todo", "now", "done", "you"]) })).max(8).optional(),
   }),
 );
 

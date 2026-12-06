@@ -5,7 +5,7 @@ import {
   zAct, zActOp, zFieldState, zHandoverKind, zStepMethod,
   type Act, type HandoverKind, type RecipeStep, type StepMethod,
 } from "@orchesh/shared";
-import { scanGates, toTable, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { scanGates, toTable, withoutSessionText, type PrefixTags, type Role, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 
 export { zAct, zRecipe, zRecipeStep, type Act, type Recipe, type RecipeStep } from "@orchesh/shared";
 
@@ -46,12 +46,22 @@ export const FAILURE_GATE: Record<Failure, HandoverKind> = {
 /** These go straight to the human: another tier must not act again on this page. */
 const STOP = new Set<Failure>(["field_error", "page_left", "gate", "blocked", "ai_error", "portal_down"]);
 
-// ── Fingerprints (cache value: role, label, near text; never values) ───────
+// ── Fingerprints (cache value: role, label, near text, stable key, row title, position; never values) ───
 
+/**
+ * P3b (D-145): every field past `role` is optional, so cache rows written before `key` / `row` / `nth` read back as
+ * they were. Match order is Playwright's selector preference: stable key > exact label > near text > position.
+ */
 export interface Fingerprint {
   role: Role;
   label?: string;
   near?: string;
+  /** The control's stable site-written id (`SnapEl.key`: data-testid / id / name), set only on an unlabeled control. */
+  key?: string;
+  /** Title of the list / grid row this element is (`SnapEl.row`: a chat row): a row beats a plain control of the same label. */
+  row?: string;
+  /** 1-based place among the page's elements of this role (secret ones counted): last tie-break only. */
+  nth?: number;
 }
 
 const CONTROLS = new Set<Role>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab"]);
@@ -81,19 +91,39 @@ function nearText(s: Snapshot, i: number): string | undefined {
 }
 
 const indexOf = (s: Snapshot, el: SnapEl) => s.els.findIndex((e) => e.id === el.id);
+/** 1-based place of `el` among the elements of its role (the step saver's "link 2" counting). */
+const nthOf = (s: Snapshot, el: SnapEl) => s.els.filter((e) => e.role === el.role).findIndex((e) => e.id === el.id) + 1;
 
 export function fingerprint(s: Snapshot, el: SnapEl): Fingerprint {
   const fp: Fingerprint = { role: el.role };
   if (el.label) fp.label = el.label;
   const near = nearText(s, indexOf(s, el));
   if (near) fp.near = near;
+  if (el.key) fp.key = el.key;
+  if (el.row && el.label) fp.row = el.label;
+  const nth = nthOf(s, el);
+  if (nth > 0) fp.nth = nth;
   return fp;
 }
 
 /** The one element that carries this fingerprint, or undefined (missing or not unique). */
 export function findByFingerprint(s: Snapshot, fp: Fingerprint): SnapEl | undefined {
-  let hits = s.els.filter((e) => !e.secret && e.role === fp.role && norm(e.label) === norm(fp.label));
+  const cands = s.els.filter((e) => !e.secret && e.role === fp.role);
+  // 1. stable key: one hit wins (an unlabeled control moved by new buttons before it).
+  if (fp.key) {
+    const k = cands.filter((e) => e.key === fp.key);
+    if (k.length === 1) return k[0];
+  }
+  // 2. exact label; of equal labels, the list row when the fingerprint names one.
+  let hits = cands.filter((e) => norm(e.label) === norm(fp.label));
+  if (hits.length > 1 && fp.row !== undefined) {
+    const rows = hits.filter((e) => e.row);
+    if (rows.length) hits = rows;
+  }
+  // 3. near text.
   if (hits.length > 1) hits = hits.filter((e) => norm(nearText(s, indexOf(s, e))) === norm(fp.near));
+  // 4. position, only to split what is still tied (not when a saved key went missing: the page changed there).
+  if (hits.length > 1 && fp.nth !== undefined && !fp.key) hits = hits.filter((e) => nthOf(s, e) === fp.nth);
   return hits.length === 1 ? hits[0] : undefined;
 }
 
@@ -205,7 +235,7 @@ export interface AiTurnInput {
   /** intent, target hints, op, bind/file names, expect. Never a value. */
   step: RecipeStep;
   page_sig: string;
-  /** Value-blind table from toTable() (docs/03). */
+  /** Value-blind table from aiTable(): scrubbed, session values masked, toTable() (docs/03). */
   table: string;
   /** Code-written reason the last try failed (labels only). */
   last_failure?: string;
@@ -219,6 +249,19 @@ export interface ResolveDeps {
   aiResolve(input: AiTurnInput): Promise<Act>;
   /** Bind names in the skill fieldmap (L5). */
   binds: ReadonlySet<string>;
+  /**
+   * R2 backstop (D-143): this session's value tags (textHash -> name, and the H1 prefix hashes), read per AI turn so a
+   * value saved mid-run counts. The AI table goes through withoutSessionText, the same as the explorer's.
+   */
+  sessionTags(): Promise<{ names: ReadonlyMap<string, string>; prefix?: PrefixTags }>;
+  /** P2 (D-144): page-text guard run before the masking (the injection scrub). Same ids; labels only. */
+  scrub?(s: Snapshot): Snapshot;
+}
+
+/** The value-blind table the AI repair sees: injection scrub, then session-value masking, then toTable (escaped). */
+export async function aiTable(snap: Snapshot, deps: Pick<ResolveDeps, "sessionTags" | "scrub">): Promise<string> {
+  const tags = await deps.sessionTags();
+  return toTable(withoutSessionText(deps.scrub ? deps.scrub(snap) : snap, tags.names, tags.prefix));
 }
 
 interface Base { aiTurns: number; snapshot: Snapshot }
@@ -348,7 +391,7 @@ export async function resolve(step: RecipeStep, snap: Snapshot, deps: ResolveDep
     aiTurns++;
     let raw: unknown;
     try {
-      raw = await deps.aiResolve({ turn: aiTurns, step, page_sig: snap.page_sig, table: toTable(snap), last_failure: last });
+      raw = await deps.aiResolve({ turn: aiTurns, step, page_sig: snap.page_sig, table: await aiTable(snap, deps), last_failure: last });
     } catch (e) {
       return human("ai_error", clip(e instanceof Error ? e.message : String(e)));
     }

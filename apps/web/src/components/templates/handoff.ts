@@ -115,3 +115,20 @@ export function workingLine(intent: string): string {
   const line = NOT_VERB.has(w) || !/^[a-z]+$/.test(w) ? `working on ${text}` : [ing(w), ...rest].join(" ");
   return line.length + 1 > WORKING_MAX ? `${line.slice(0, WORKING_MAX - 1).trimEnd()}…` : `${line}…`;
 }
+
+/**
+ * Owner 6 Dec 2026 ("like Claude, it should say it is working, some show-off words"): while a run works, the card's
+ * working line shows the step it is on, then these words in turn (code-made, no AI tokens). Plain and short.
+ */
+export const WORKING_WORDS = [
+  "Orchestrating…", "Reading the page…", "Clicking with care…", "Checking twice…", "Finding the right button…",
+  "Doing the boring part for you…", "Keeping your data private…", "Moving fast, carefully…", "Automating the web…",
+  "Almost there…",
+] as const;
+
+/** The working line at tick `n` (every 2.5 s): the current step on even ticks, a working word on odd ticks. */
+export function workingWord(now: string | null | undefined, n: number): string {
+  const word = WORKING_WORDS[Math.floor(n / 2) % WORKING_WORDS.length]!;
+  if (!now) return n === 0 ? "starting…" : word;
+  return n % 2 === 0 ? workingLine(now) : word;
+}

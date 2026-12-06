@@ -201,6 +201,7 @@ async function run(client: CanaryClient): Promise<Result> {
       cache: store, binds: new Set(Object.keys(fieldmap)),
       execute: (act) => execute(s, client, act),
       aiResolve: async () => { throw new Error("no AI in this check"); },
+      sessionTags: async () => ({ names: new Map() }), // no AI turn here, so no table to mask
     });
     if (!out.ok) {
       r.fail = `${step.id}: ${out.failure} (${out.method}) ${out.detail.replace(/"[^"]*"/g, '"…"').slice(0, 100)}`;

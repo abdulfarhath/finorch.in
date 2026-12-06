@@ -1,6 +1,6 @@
-# Orchesh (v3 run guide)
+# FINORCH (was Orchesh) — v3 run guide
 
-Orchesh helps CA firm staff fill forms on portals, in their own browser. You give an order in plain words. The AI works in your browser tab. Code types the real values. You do every gate (login, captcha, OTP, Aadhaar, DSC, EVC, payment, final submit).
+FINORCH helps CA firm staff fill forms on portals, in their own browser. You give an order in plain words. The AI works in your browser tab. Code types the real values. You do every gate (login, captcha, OTP, Aadhaar, DSC, EVC, payment, final submit).
 
 **Honest status:** the v3 fix was built with `pnpm typecheck` and `pnpm build` only. No tests, no evals, no app run. Treat the first run on your laptop as the first real test (checklist below).
 

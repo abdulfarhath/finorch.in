@@ -2,22 +2,69 @@
  * Outgoing request scan (T1, R10). Every string in the request is checked for Indian PII shapes and
  * every canary value. Any hit blocks the call (fail closed). Only pattern names are reported, never the text.
  */
-import { CANARY_VALUES } from "@orchesh/shared";
+import { CANARY_VALUES, gstinCheckChar, panEntityValid, verhoeffValid } from "@orchesh/shared";
 
 /**
  * GSTIN, PAN and IFSC use explicit lookaround boundaries, not `\b` (Flowprint India pack): `_` is a word
- * character, so `\b` misses an id inside a file name such as `AST_ABCDE1234F_Notice.pdf`. IFSC is upper
+ * character, so `\b` misses an id inside a file name such as `AST_ABCPE1234F_Notice.pdf`. IFSC is upper
  * case only (as printed); with `i` it would match ordinary words such as `page0header`.
+ *
+ * G4 (D-146): a shape alone no longer blocks PAN, GSTIN and Aadhaar; its check must pass too, to cut false
+ * blocks (codes, file names, reference numbers). A shape whose check fails still blocks when a context word is
+ * within CONTEXT_REACH characters of it (fail closed: an id with a typo next to "PAN" is still an id).
+ *   - gstin: mod-36 check character, or a GST context word. Check fails: the PAN inside it is tested as a PAN.
+ *   - pan: 4th character is an entity type (P C H F A T B L J G), or a PAN context word.
+ *   - aadhaar: Verhoeff check digit, or an Aadhaar context word. Check fails: a plain 12-digit run is left to the
+ *     account shape (it still blocks); a run in groups (`2345 6789 0123`, the printed form, also a card number's
+ *     first 12 digits) is reported as `account`, so it still blocks.
+ * Mobile, email, account and canary checks are unchanged.
+ *
+ * Context word lists: patterns adapted from presidio (MIT), the IN_PAN and IN_AADHAAR recognizers
+ * (microsoft/presidio, presidio-analyzer predefined_recognizers); the GSTIN list is ours. See THIRD_PARTY_NOTICES.md.
  */
-const PII: readonly [string, RegExp][] = [
-  ["gstin", /(?<![A-Za-z0-9])\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z](?![A-Za-z0-9])/i],
-  ["pan", /(?<![A-Za-z0-9])[A-Z]{5}\d{4}[A-Z](?![A-Za-z0-9])/i],
+const CONTEXT_REACH = 30;
+const AADHAAR_CONTEXT = /(?<![a-z])(?:aadhaa?r|adhaar|uidai|uid)(?![a-z])/i;
+const GSTIN_CONTEXT = /(?<![a-z])(?:gstin|gst\s*(?:no|num|number|id|reg(?:istration)?)|goods and services tax)(?![a-z])/i;
+const PAN_CONTEXT = /(?<![a-z])(?:pan|permanent account number)(?![a-z])/i;
+
+/** Text within CONTEXT_REACH characters of a match (both sides, the match included). */
+const near = (text: string, index: number, length: number) =>
+  text.slice(Math.max(0, index - CONTEXT_REACH), index + length + CONTEXT_REACH);
+
+/**
+ * One shape: its kind, its regex and, for checked ids, `judge` -> the kind to report (it may differ, see above)
+ * or null when the match is not an id. `around` is the text near the match.
+ */
+type Shape = readonly [kind: string, re: RegExp, judge?: (match: string, around: string) => string | null];
+
+const judgePan = (m: string, around: string) => (panEntityValid(m) || PAN_CONTEXT.test(around) ? "pan" : null);
+
+const PII: readonly Shape[] = [
+  ["gstin", /(?<![A-Za-z0-9])\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z](?![A-Za-z0-9])/i, (m, around) => {
+    const g = m.toUpperCase();
+    if (gstinCheckChar(g.slice(0, 14)) === g[14] || GSTIN_CONTEXT.test(around)) return "gstin";
+    return judgePan(g.slice(2, 12), around);
+  }],
+  ["pan", /(?<![A-Za-z0-9])[A-Z]{5}\d{4}[A-Z](?![A-Za-z0-9])/i, judgePan],
   ["ifsc", /(?<![A-Za-z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Za-z0-9])/],
-  ["aadhaar", /(?<!\d)[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(?!\d)/],
+  ["aadhaar", /(?<!\d)[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(?!\d)/, (m, around) => {
+    if (verhoeffValid(m.replace(/\D/g, "")) || AADHAAR_CONTEXT.test(around)) return "aadhaar";
+    return /\D/.test(m) ? "account" : null; // a plain run: the account shape below catches it
+  }],
   ["mobile", /(?<![\d+])(?:\+?91[ -]?)?[6-9]\d{9}(?!\d)/],
   ["email", /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i],
   ["account", /(?<!\d)\d{9,18}(?!\d)/],
 ];
+
+/** Every accepted match of one shape in `text`: the kind to report, where it is and how long. */
+function* matchesOf([kind, re, judge]: Shape, text: string): Generator<{ kind: string; index: number; length: number }> {
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  for (const m of text.matchAll(g)) {
+    const index = m.index ?? 0;
+    const k = judge ? judge(m[0], near(text, index, m[0].length)) : kind;
+    if (k) yield { kind: k, index, length: m[0].length };
+  }
+}
 
 /**
  * Machine ids that are not PII: UUIDs (row ids) and 16-hex page signatures that hold at least one letter.
@@ -40,8 +87,9 @@ export function* strings(v: unknown): Generator<string> {
 export const scanPii = (texts: Iterable<string>): string[] => {
   const hits = new Set<string>();
   for (const t of texts) {
-    const shapes = t.replace(MACHINE_IDS, " ");
-    for (const [kind, re] of PII) if (re.test(shapes)) hits.add(kind);
+    // cut out with spaces of the same length, so context words keep their distance (CONTEXT_REACH)
+    const shapes = t.replace(MACHINE_IDS, (m) => " ".repeat(m.length));
+    for (const shape of PII) for (const m of matchesOf(shape, shapes)) hits.add(m.kind);
     const low = t.toLowerCase();
     if (CANARIES.some((c) => low.includes(c))) hits.add("canary");
   }
@@ -56,12 +104,10 @@ export const scanPii = (texts: Iterable<string>): string[] => {
 export function findPii(text: string): { kind: string; match: string; index: number }[] {
   const shapes = text.replace(MACHINE_IDS, (m) => " ".repeat(m.length));
   const out: { kind: string; match: string; index: number }[] = [];
-  for (const [kind, re] of PII) {
-    const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
-    for (const m of shapes.matchAll(g)) {
-      const index = m.index ?? 0;
-      if (out.some((o) => index < o.index + o.match.length && o.index < index + m[0].length)) continue; // first shape wins
-      out.push({ kind, match: text.slice(index, index + m[0].length), index });
+  for (const shape of PII) {
+    for (const { kind, index, length } of matchesOf(shape, shapes)) {
+      if (out.some((o) => index < o.index + o.match.length && o.index < index + length)) continue; // first shape wins
+      out.push({ kind, match: text.slice(index, index + length), index });
     }
   }
   return out.sort((a, b) => a.index - b.index);

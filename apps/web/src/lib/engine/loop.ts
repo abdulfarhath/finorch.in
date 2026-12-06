@@ -18,9 +18,9 @@
  * No autonomy levels (F-09): every non-gate step is acted on; before final submit the run stops at field_review.
  * Cards go through ONE adapter (replay-cards.ts) in the template format {t, v, data}.
  */
-import { AiError, call } from "@orchesh/ai-proxy";
+import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import {
-  and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules,
+  and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
   loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
@@ -49,7 +49,9 @@ import {
   type MissingItem, type ReviewField,
 } from "./replay-cards";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
-import { skillContext } from "./repair-notes";
+import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
+import { sessionValueTags } from "./explorer";
+import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, buildDo, sessionValueHashes, inactiveSteps, waitDo } from "./swapin";
 import { brainEventLater } from "../brain/events";
 
@@ -152,6 +154,10 @@ interface RunState {
   host?: string;
   /** Hosts outside the recipe's domains already checked this run (each is asked once). */
   sitesSeen: Set<string>;
+  /** P3a (D-145): `target` repair notes of past done runs of this subagent (few-shots), read once per run. */
+  pastRepairs?: RepairNote[];
+  /** P2 (D-144): injection-guard reasons from the last AI table built (written as one audit row by aiResolve). */
+  hidden?: string[];
 }
 
 // The socket-bound part of a run (reply queue, last snapshot, caches) lives in the process that holds the run's
@@ -193,7 +199,9 @@ const gateOf = (st: RunState, s: RecipeStep): HandoverKind | undefined => s.gate
 const isFailure = (f: string): f is Failure => (FAILURES as readonly string[]).includes(f);
 
 /** Gate the human sees when a step is handed over for `failure`. */
-function gateFor(failure: string | null | undefined): HandoverKind {
+function gateFor(stored: string | null | undefined): HandoverKind {
+  // P3c (D-145): failure_class may carry the triage class after a slash ("no_match/label_renamed").
+  const failure = stored?.split("/")[0];
   if (!failure) return G.BLOCKED;
   if (LOST.has(failure)) return G.PORTAL_DOWN;
   if (failure === "missing_data" || failure === "file_unavailable") return G.MISSING_DATA;
@@ -617,8 +625,10 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   if (exec === undefined && r.failure === "gate") await noteChange(st, gateNote(step, snap.page_sig, r.gate));
   else if (exec === undefined && (r.failure === "field_error" || r.failure === "expect_failed")) await noteChange(st, fieldNote(step, r.snapshot, st.recipe));
   // The resolver names the gate kind when it refused a gate control (A-67): show that, not BLOCKED.
+  // P3c (D-145): a repairable failure gets its triage class after a slash (gateFor reads the part before it).
+  const triage = exec === undefined && REPAIR.has(r.failure) ? triageFailure(step, snap, r.snapshot, r.failure, st.recipe) : undefined;
   await handToHuman(st, exec === undefined && r.failure === "gate" ? r.gate : gateFor(failure), step.id, {
-    row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: failure },
+    row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: triage ? `${failure}/${triage}` : failure },
     repair: exec === undefined && REPAIR.has(r.failure),
     why: r.detail,
   });
@@ -766,14 +776,27 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
   return {
     cache,
     binds: new Set(Object.keys(st.fieldmap)),
+    // D-143: the AI repair table masks this session's values like the explorer's (R2 backstop); read per AI turn.
+    sessionTags: async () => {
+      if (!st.sessionId) return { names: new Map() };
+      const tags = await tx(st, (t) => sessionValueTags(t, st.sessionId!));
+      return { names: tags.exact, prefix: tags.prefix };
+    },
+    // D-144: page text aimed at the agent is hidden before the masking; the reasons become one audit row below.
+    scrub: (snap: Snapshot) => {
+      const g = withoutInjection(snap);
+      st.hidden = g.reasons.length ? g.reasons : undefined;
+      return g.snap;
+    },
     execute: (act: Act) => execute(st, step, act),
     aiResolve: async (input: AiTurnInput) => {
       // M10 I6: the user's approved rules for the site and this subagent, read per call (a rule kept during the run applies).
       const taught = await tx(st, (t) => rulesFor(t, { site: st.recipe.domains[0] ?? null, subagentId: st.subagentId }));
+      st.pastRepairs ??= await tx(st, (t) => pastRepairs(t, st.subagentId));
       const vars = {
         skill_context: skillContext(st.recipe, taught),
-        // shortcut: no few-shots from past resolutions of this page — upgrade: up to 3 resolver_cache rows for page_sig (docs/06 §5)
-        fewshots: "None.",
+        // P3a (D-145): up to 3 past successful repairs of this subagent, labels only (value-blind, injection-checked).
+        fewshots: fewshotsFrom(st.pastRepairs, st.recipe, input.step.id, (l) => !flagInjection(l).flagged),
         step: JSON.stringify({
           id: input.step.id, intent: input.step.intent, target: input.step.target, op: input.step.op,
           bind: input.step.value, file: input.step.file, expect: input.step.expect, turn: input.turn, last_failure: input.last_failure ?? null,
@@ -782,6 +805,10 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
       };
       // ai_usage rows are written in this tx; an AiError is caught inside so they commit (R14, A-20).
       const out = await tx(st, async (t) => {
+        if (st.hidden) {
+          await audit(t, { userId: st.userId, actor: "system", action: "run.page_text_hidden", target: st.runId, detail: `${input.step.id} · ${injectionNote(st.hidden)}` });
+          st.hidden = undefined;
+        }
         try {
           const o = await call({ purpose: "repair", prompt: "resolver", vars, schema: zAct }, { tx: t, userId: st.userId, runId: st.runId, stepTurns: st.stepTurns });
           st.stepTurns += o.turns;
@@ -796,6 +823,15 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
       return out.output;
     },
   };
+}
+
+/** Few-shot source: newest `target` repair notes of done runs of this subagent's skills (RLS: this user's runs). */
+// shortcut: notes from the last 20 done runs only, read once per run — upgrade: a per-subagent few-shot table kept by draftFromNotes
+async function pastRepairs(t: Tx, subagentId: string): Promise<RepairNote[]> {
+  const rows = await t.select({ ls: runs.loopState }).from(runs).innerJoin(skills, eq(runs.skillId, skills.id))
+    .where(and(eq(skills.subagentId, subagentId), eq(runs.status, S.done), sql`${runs.loopState} ? 'repairs'`))
+    .orderBy(desc(runs.createdAt)).limit(20);
+  return rows.flatMap((r) => [...(r.ls.repairs ?? [])].reverse().filter((n) => n.kind === "target"));
 }
 
 /** Sends one act (swap-in, B4.4) and waits for its result + snapshot. Throws on any failure (never retried, A-24). */

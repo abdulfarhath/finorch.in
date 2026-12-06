@@ -17,8 +17,11 @@ import { cardRunIds } from "./chat/groups";
  * list and the other-chat card's [go to it]; RLS: only the caller's own, else the newest). The whole chat is shown
  * (its first order on), under a thin header with the agent's name. Nothing is written on GET.
  */
-export default async function HomePage({ searchParams }: { searchParams: Promise<{ chat?: string | string[] }> }) {
-  const asked = z.uuid().safeParse((await searchParams).chat).data;
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ chat?: string | string[]; fill?: string | string[] }> }) {
+  const sp = await searchParams;
+  const asked = z.uuid().safeParse(sp.chat).data;
+  // library "use" (menu plan): a fixed order template to put in the order box; never sent by itself
+  const fill = z.string().max(300).safeParse(sp.fill).data;
   const data = await withRequestUser(async (tx) => {
     const head = (asked ? await chatHead(tx, asked) : null) ?? await newestHead(tx);
     const chatId = head?.id ?? null;
@@ -50,6 +53,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       saved={data.saved}
       chatId={data.chatId}
       title={data.title}
+      fill={fill}
     />
   );
 }
