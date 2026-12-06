@@ -5,10 +5,14 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import { checkWaitPostcondition } from "@/lib/engine/wait-post";
+import { POST as createRunRoute } from "@/app/api/runs/route";
+import { q } from "../harness/checks";
+import { loadVerifiedSkill } from "@orchesh/db";
 import { lastRun, pressSendAndConfirm, runSkill, savedSubagent, waOrder } from "../harness/flows";
 import { whatsappScript } from "../harness/explorer-policy";
 import { i3, stepHolds } from "../harness/invariants";
 import { scenario } from "../harness/scenario";
+import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
 const VALUES = { contact: "chinnu", message: "hi" };
@@ -95,4 +99,41 @@ scenario("postcond:replay-send-not-done-when-bubble-missing", { invariants: fals
   assert.notEqual(end.status, "done", "the replay does not end as done with nothing sent");
   const ls = end.loopState as { plan?: string[]; planDone?: number };
   if (ls.plan?.length) assert.ok((ls.planDone ?? 0) < ls.plan.length, `the checklist does not tick Send (planDone ${ls.planDone})`);
+});
+
+/** A Prepare + check run watches the page every few seconds (never idle): let it look for a while. */
+async function watching(w: World, ms = 8_000): Promise<void> {
+  try { await w.idle(ms); } catch (e) { if (!/not idle/.test(String(e))) throw e; }
+}
+
+scenario("postcond:prepare-wrong-chat-not-ticked", { invariants: false, timeout: 120_000, world: { wa: { newOnTop: false, rotate: false } } }, async (w) => {
+  // Review (CORE2-4): Prepare + check, the user searches the contact, then opens ANOTHER chat of the results by hand
+  // ("chinnuuu"). The chat page shows, but "open the chat" is not done: its postcondition (the header is the contact)
+  // does not hold. The search step the user did is done (its row of the value shows).
+  await waOrder(w, WA, { save: "message a contact" });
+  const sub = await savedSubagent(w);
+  const res = await w.as(() => createRunRoute(new Request("http://app.bench.test/api/runs", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ subagentId: sub.id, values: { "session.contact": "chinnu", "session.message": "hello" } }),
+  })));
+  assert.equal(res.status, 201, `POST /api/runs: ${res.status}`);
+  const { run } = (await res.json()) as { run: { id: string } };
+  await q(w, `update runs set mode = 'prepare' where id = '${run.id}'`);
+  // Prepare does not reload the start page: the tab is loaded fresh by hand (the learning run left chinnu's chat open).
+  await w.browser.load(w.ext.tab!, "https://whatsapp.test/", "GET", new URLSearchParams());
+  await w.ext.start({ run_id: run.id, mode: "prepare" });
+  await watching(w);
+  await w.human.typeInPage('input[aria-label="Search"]', "chinnu");
+  await watching(w);
+  await w.human.pressInPage('.cell [title="chinnuuu"]');
+  await watching(w);
+  assert.deepEqual(w.opened().slice(-1), ["chinnuuu"], "the user opened another chat");
+  const [r] = await q<{ c: string | null; skill: string }>(w, `select confirmed_step_id as c, skill_id as skill from runs where id = '${run.id}'`);
+  const steps = (await w.db.owner.transaction((t) => loadVerifiedSkill(t as never, r!.skill))).recipe.steps as { id: string; post?: { kind?: string } }[];
+  const open = steps.findIndex((s) => s.post?.kind === "open_item");
+  assert.ok(open >= 0, `the saved recipe has an open_item step: ${JSON.stringify(steps.map((s) => s.post?.kind))}`);
+  const at = r!.c ? steps.findIndex((s) => s.id === r!.c) : -1;
+  await w.human.action({ type: "run_stop", runId: run.id }); // the watch would go on forever
+  assert.equal(at, open - 1, `the search the user did is confirmed (confirmed ${at})`);
+  assert.ok(at < open, `"open the chat" is not confirmed while another chat is open (confirmed ${at}, open_item ${open}) ${JSON.stringify(steps.map((s) => ({ id: s.id, page: (s as { page?: string }).page, post: s.post })))} rows ${JSON.stringify(await q(w, `select step_id, method, ok, page_sig from run_steps where run_id = '${run.id}'`))}`);
 });

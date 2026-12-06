@@ -68,7 +68,7 @@ import type { TemplateCardValue } from "@/components/templates/parse";
 import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { brainEventLater } from "../brain/events";
-import { planDoneAfter } from "../brain/plan";
+import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
@@ -917,7 +917,7 @@ async function settleAct(l: Live, after: Snapshot) {
       if (!verdict.pass) return;
       // CORE2-4 (PC-1): the checklist ticks the item this checked act's words match (and every item before it), never
       // the item the model claimed (`plan_step` only marks what is worked on).
-      if (ls.plan) ls.planDone = tickPlan(ls.plan, ls.planDone ?? 0, inf.reason, post?.kind);
+      if (ls.plan) ls.planDone = planDoneAfterAct(ls.plan, ls.planDone ?? 0, { op: inf.op, intent: inf.reason, ...(post ? { kind: post.kind } : {}) });
       if (inf.op === "OPEN") {
         const host = openHost(inf.url ?? "");
         if (host && !tr.domains.includes(host)) tr.domains.push(host);
@@ -951,14 +951,6 @@ async function settleAct(l: Live, after: Snapshot) {
     });
     if (ask) await askKeepRule(t, l, ask);
   });
-}
-
-const KIND_WORD: Record<string, string> = { open_url: "open", search: "search", open_item: "open", type: "type", select: "choose", send: "send", submit: "submit", play: "play" };
-
-/** CORE2-4 (PC-1): the checklist after a step whose postcondition passed: by its words, else by its kind's word. */
-function tickPlan(plan: readonly string[], done: number, intent: string, kind: string | undefined): number {
-  const n = planDoneAfter(plan, done, intent, { aiStep: true });
-  return n === done && kind && KIND_WORD[kind] ? planDoneAfter(plan, done, KIND_WORD[kind]!, { aiStep: true }) : n;
 }
 
 /**

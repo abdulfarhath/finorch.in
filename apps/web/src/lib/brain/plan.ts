@@ -47,3 +47,17 @@ export function planDoneAfter(plan: readonly string[], planDone: number, intent:
   if (o.aiStep) return done;
   return done < plan.length && usersItem(plan[done]) ? done + 1 : done;
 }
+
+const KIND_WORD: Record<string, string> = { open_url: "open", search: "search", open_item: "open", type: "type", select: "choose", send: "send", submit: "submit", play: "play" };
+
+/**
+ * CORE2-4 (PC-1): the checklist after a learning act whose checks passed: by its words, else by its postcondition
+ * kind's word; never the user's next item. Review fix: a CLICK with no postcondition (no row of a value, no value
+ * label) proves only that the page reacted, not what the model's words say ("open the chat" on a "New chat" button),
+ * so it ticks nothing by itself; a later checked step ticks the items before it.
+ */
+export function planDoneAfterAct(plan: readonly string[], done: number, act: { op: string; intent: string; kind?: string }): number {
+  if (act.op === "CLICK" && !act.kind) return Math.max(0, Math.min(done, plan.length));
+  const n = planDoneAfter(plan, done, act.intent, { aiStep: true });
+  return n === done && act.kind && KIND_WORD[act.kind] ? planDoneAfter(plan, done, KIND_WORD[act.kind]!, { aiStep: true }) : n;
+}
