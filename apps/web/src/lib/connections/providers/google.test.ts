@@ -158,6 +158,7 @@ test("D-161: gmail, google-drive, google-calendar and google-contacts use one Go
   ]);
   assert.deepEqual(toolsFor(["google-drive"]).map((t) => [t.name, t.kind]), [
     ["google-drive.list", "read"], ["google-drive.download", "read"], ["google-drive.upload", "prepare"],
+    ["google-drive.upload_to_folder", "send"],
     ["google-drive.sheets.read_range", "read"], ["google-drive.sheets.append_rows", "send"],
   ]);
 });
@@ -286,11 +287,12 @@ test("D-161: gmail.send_reply posts the approve card first (subject and address 
   assert.ok(r.ok && r.asked);
   assert.equal(s.g.calls.length, before, "nothing goes to Gmail before the Yes");
   const md = (r.card.data as { markdown: string }).markdown;
-  assert.equal(md, "Send the prepared reply with Gmail?\n\nIt sends: prepared reply to mail 1, mail 1 subject, mail 1 reply address.\n\nTo: billing@acme.example");
-  assert.deepEqual(Object.keys(s.madeCalls[0]!.stamps).sort(), ["session.mail_1_reply", "session.mail_1_reply_to", "session.mail_1_subject"]);
-  assert.deepEqual(s.madeCalls[0]!.input, { reply: "session.mail_1_reply", subject: "session.mail_1_subject", to: "session.mail_1_reply_to" });
+  assert.equal(md, "Send the prepared reply with Gmail?\n\nIt sends: prepared reply to mail 1, subject of the reply to mail 1, mail 1 reply address.\n\nTo: billing@acme.example");
+  assert.deepEqual(Object.keys(s.madeCalls[0]!.stamps).sort(), ["session.mail_1_reply", "session.mail_1_reply_subject", "session.mail_1_reply_to"]);
+  assert.equal(s.values.get("session.mail_1_reply_subject")?.value, "Re: Invoice INV-7781 overdue", "the reply's own subject, not the list's");
+  assert.deepEqual(s.madeCalls[0]!.input, { reply: "session.mail_1_reply", subject: "session.mail_1_reply_subject", to: "session.mail_1_reply_to" });
   // The brain cannot swap in another mail's subject or address.
-  await s.use("gmail.send_reply", { reply: "mail_1_reply", subject: "session.mail_2_subject", to: "session.mail_2_from" });
+  await s.use("gmail.send_reply", { reply: "mail_1_reply", subject: "session.mail_2_reply_subject", to: "session.mail_2_from" });
   assert.deepEqual(s.madeCalls[1]!.input, s.madeCalls[0]!.input);
 
   const done = await s.approve(0);
@@ -363,25 +365,69 @@ test("D-161: google-drive.download saves the file; Docs come as PDF, Sheets as X
   s.blind();
 });
 
-test("D-161: google-drive.upload sends a chat file to the user's own Drive (multipart), optional folder; saves the new id", async () => {
+test("D-161: google-drive.upload saves a chat file at the top of the user's own Drive (multipart, no folder); saves the new id", async () => {
   const s = setup("google-drive");
   await s.use("google-drive.list", {});
   s.files.set("file.gst_summary", { fileName: "GST summary.pdf", mime: "application/pdf", bytes: PDF });
-  const r = await s.use("google-drive.upload", { file: "file.gst_summary", folder: "session.drive_4" });
-  assert.ok(r.ok);
+  const r = await s.use("google-drive.upload", { file: "file.gst_summary" });
+  assert.ok(r.ok && !r.asked, "a private upload needs no Yes");
   assert.equal(r.summary, "Saved file.gst_summary in Google Drive as a new file. Its Drive id is session.drive_gst_summary.");
   const up = s.g.calls.at(-1)!;
   assert.equal(up.url.host + up.url.pathname, "www.googleapis.com/upload/drive/v3/files");
   assert.equal(up.url.searchParams.get("uploadType"), "multipart");
   assert.match(up.headers.get("content-type")!, /^multipart\/related; boundary=finorch-[0-9a-f]{24}$/);
-  assert.ok(up.body.includes("{\"name\":\"GST summary.pdf\",\"parents\":[\"fileDDDD04\"]}"));
+  assert.ok(up.body.includes("{\"name\":\"GST summary.pdf\"}"), "no parents");
   assert.ok(up.body.includes(PDF.toString("latin1")), "the bytes go as they are");
   assert.equal(s.values.get("session.drive_gst_summary")?.value, "newFile0001");
   assert.equal(summaryOf(await s.use("google-drive.upload", { file: "file.nothing" })), "There is no file file.nothing in this chat.");
   assert.equal((await s.use("google-drive.upload", { file: "../etc/passwd" })).ok, false);
+  s.blind();
+});
+
+test("review: google-drive.upload takes no folder (a folder may be shared); upload_to_folder asks Yes first, then writes into it", async () => {
+  const s = setup("google-drive");
+  await s.use("google-drive.list", {});
+  s.files.set("file.gst_summary", { fileName: "GST summary.pdf", mime: "application/pdf", bytes: PDF });
+  const posts = () => s.g.calls.filter((c) => c.method === "POST").length;
+  assert.equal((await s.use("google-drive.upload", { file: "file.gst_summary", folder: "session.drive_4" })).ok, false, "no folder on the private tool");
+  assert.equal(posts(), 0);
+  const r = await s.use("google-drive.upload_to_folder", { file: "file.gst_summary", folder: "session.drive_4" });
+  assert.ok(r.ok && r.asked, "the approve card, not an upload");
+  assert.equal(posts(), 0, "nothing is written before the Yes");
+  assert.match((r.card.data as { markdown: string }).markdown, /^Send the file into the folder with Google Drive\?/);
+  const done = await s.approve();
+  assert.ok(done.ok);
+  const up = s.g.calls.at(-1)!;
+  assert.ok(up.body.includes("{\"name\":\"GST summary.pdf\",\"parents\":[\"fileDDDD04\"]}"));
+  assert.equal(s.values.get("session.drive_gst_summary")?.value, "newFile0001");
   // A folder Drive refuses (drive.file reaches only files FINORCH made or opened): a plain line, nothing saved.
   s.files.set("file.refused", { fileName: "refused.pdf", mime: "application/pdf", bytes: PDF });
-  assert.match(summaryOf(await s.use("google-drive.upload", { file: "refused", folder: "drive_4" })), /^Drive did not let FINORCH save into that folder/);
+  await s.use("google-drive.upload_to_folder", { file: "refused", folder: "drive_4" });
+  assert.match(summaryOf(await s.approve()), /^Drive did not let FINORCH save into that folder/);
+  s.blind();
+});
+
+test("review: every Google tool that writes outside the user's private space is a send tool", () => {
+  const kinds = Object.fromEntries(["gmail", "google-drive", "google-calendar", "google-contacts"].flatMap((p) => toolsFor([p]).map((t) => [t.name, t.kind])));
+  for (const n of ["gmail.send_reply", "google-drive.upload_to_folder", "google-drive.sheets.append_rows"]) assert.equal(kinds[n], "send", n);
+  for (const n of ["gmail.prepare_reply", "google-drive.upload", "google-calendar.add_event"]) assert.equal(kinds[n], "prepare", n);
+  for (const [n, k] of Object.entries(kinds)) if (/send|append|to_folder|share/.test(n)) assert.equal(k, "send", n);
+});
+
+test("review: gmail.list_unread clears mail numbers past a shorter list, and an empty list clears all", async () => {
+  const s = setup("gmail");
+  await s.use("gmail.list_unread", {});
+  s.values.set("session.reply_text", { label: "reply text", value: "Paid." });
+  await s.use("gmail.prepare_reply", { mail: "mail_2", text: "session.reply_text" });
+  assert.equal(s.values.get("session.mail_2_id")?.value, "m2bbbbbb");
+  await s.use("gmail.list_unread", { max: 1 });
+  for (const f of ["id", "from", "subject", "date", "reply", "reply_to", "reply_subject"]) {
+    const v = s.values.get(`session.mail_2_${f}`)?.value;
+    assert.ok(v === undefined || v === "(none)", `mail_2_${f} cleared, was ${v}`);
+  }
+  assert.equal(s.values.get("session.mail_1_id")?.value, "m1aaaaaa");
+  const r = await s.use("gmail.read", { mail: "session.mail_2" });
+  assert.match(summaryOf(r), /There is no mail 2/, "a cleared number has no id");
   s.blind();
 });
 

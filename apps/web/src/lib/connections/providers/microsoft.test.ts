@@ -142,7 +142,7 @@ test("D-162: Outlook and OneDrive: one Entra app, tenant common, PKCE, the right
     ["outlook.send_mail", "send"],
   ]);
   assert.deepEqual(reg.toolsFor(["onedrive"]).map((t) => [t.name, t.kind]), [
-    ["onedrive.list", "read"], ["onedrive.download", "read"], ["onedrive.upload", "prepare"], ["onedrive.excel_read_range", "read"],
+    ["onedrive.list", "read"], ["onedrive.download", "read"], ["onedrive.upload", "prepare"], ["onedrive.upload_shared", "send"], ["onedrive.excel_read_range", "read"],
     ["onedrive.search_all", "read"], ["onedrive.shared_with_me", "read"], ["onedrive.open_link", "read"],
   ]);
 });
@@ -320,12 +320,12 @@ test("D-162: OneDrive: list, search, folder, download (no token to the file host
 
   // Upload: a session file to the user's own OneDrive (prepare: no approve card).
   files.set("file.report", { fileName: "report?.pdf", mime: "application/pdf", bytes: Buffer.from("%PDF-1.7 r") });
-  const up = await use("onedrive.upload", { file: "file.report", folder: "session.onedrive_2" });
+  const up = await use("onedrive.upload", { file: "file.report" });
   assert.ok(up.ok);
   assert.equal(up.summary, "Uploaded 1 file to OneDrive.");
   const put = calls.at(-1)!;
   assert.equal(put.method, "PUT");
-  assert.equal(decodeURIComponent(put.url.pathname), "/v1.0/me/drive/items/01DIRBBBBB:/report_.pdf:/content");
+  assert.equal(decodeURIComponent(put.url.pathname), "/v1.0/me/drive/root:/report_.pdf:/content");
   assert.equal(put.url.searchParams.get("@microsoft.graph.conflictBehavior"), "rename", "a file of the same name is kept");
   assert.equal(put.headers.get("content-type"), "application/pdf");
   assert.equal(String(put.body), "%PDF-1.7 r");
@@ -338,6 +338,7 @@ test("D-162: OneDrive: list, search, folder, download (no token to the file host
   assert.match((await use("onedrive.upload", { file: "file.none" }) as { summary: string }).summary, /no such file/);
   assert.equal(calls.length, n, "nothing uploaded");
   assert.equal((await use("onedrive.upload", { file: "session.x" })).ok, false, "a file name, not a value name");
+  assert.equal((await use("onedrive.upload", { file: "file.report", folder: "session.onedrive_2" })).ok, false, "a folder needs onedrive.upload_shared (a Yes)");
 
   // Excel range -> CSV session file.
   const xl = await use("onedrive.excel_read_range", { workbook: "session.onedrive_1", sheet: "GST Data", range: "a1:c3" });

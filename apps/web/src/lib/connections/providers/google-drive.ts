@@ -6,10 +6,10 @@
  * Value-blind (R2/R3): the brain names files by number (`session.drive_3`, its label is the file name); code keeps
  * the Drive id in the vault and the content as a session file (`file.drive_3`). A sheet range comes back as a CSV
  * session file, never as text for the AI. Adding rows to a sheet is kind "send" (others may see the sheet): the
- * approve card first (D-cc2). An upload goes to the user's own Drive only: kind "prepare".
+ * approve card first (D-cc2). An upload to the top of the user's own Drive is kind "prepare"; into a folder (it may be shared) it is kind "send".
  */
 import { randomBytes } from "node:crypto";
-import { type ConnectorTool } from "@orchesh/shared";
+import { type ConnectorTool, type ToolCtx, type ToolResult } from "@orchesh/shared";
 import { z } from "zod";
 import { FILE_MAX_BYTES, UploadError } from "../../session-upload";
 import { TooLargeError, readCappedBytes } from "../capped";
@@ -163,36 +163,50 @@ const download: ConnectorTool<{ file: string }> = {
   },
 };
 
-const upload: ConnectorTool<{ file: string; folder?: string }> = {
+/** Saves a chat file as a new Drive file (own root, or inside `folder` when given); the summary is a plain line. */
+async function uploadTo(ctx: ToolCtx, input: { file: string; folder?: string }): Promise<ToolResult> {
+  const fileName = input.file.startsWith("file.") ? input.file : `file.${input.file}`;
+  const f = await ctx.fileOf?.(fileName);
+  if (!f) return { stored: [], summary: `There is no file ${fileName} in this chat.` };
+  const folder = input.folder ? await idOf(ctx.getValue?.bind(ctx), `session.${slugOf(input.folder)}`) : null;
+  if (input.folder && !folder) return { stored: [], summary: `There is no Drive folder ${input.folder}. List the files first.` };
+  const boundary = `finorch-${randomBytes(12).toString("hex")}`;
+  const meta = JSON.stringify({ name: f.fileName, ...(folder ? { parents: [folder] } : {}) });
+  const body = Buffer.concat([
+    Buffer.from(`--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\ncontent-type: ${f.mime}\r\n\r\n`, "utf8"),
+    Buffer.from(f.bytes),
+    Buffer.from(`\r\n--${boundary}--\r\n`, "utf8"),
+  ]);
+  const r = await ctx.authFetch(`${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id&supportsAllDrives=true`, {
+    method: "POST", headers: { "content-type": `multipart/related; boundary=${boundary}` }, body,
+  });
+  if (folder && (r.status === 403 || r.status === 404)) {
+    return { stored: [], summary: "Drive did not let FINORCH save into that folder. Save it without a folder, or use a folder FINORCH made." };
+  }
+  const made = await okJson<{ id?: string }>(r, "drive upload");
+  if (!made.id || !GOOGLE_ID_RE.test(made.id)) throw new Error("drive upload: no id");
+  const slug = `drive_${fileName.slice(5)}`.slice(0, 60).replace(/_+$/, "");
+  await ctx.putValue(slug, f.fileName, made.id);
+  return { stored: [], summary: `Saved ${fileName} in Google Drive as a new file. Its Drive id is session.${slug}.` };
+}
+
+// D-rev-conn-fix: a file in the user's own top folder is private (prepare, no Yes); a folder may be shared with
+// other people, so saving into one is a send (the approve card first, D-cc2).
+const upload: ConnectorTool<{ file: string }> = {
   name: "google-drive.upload",
-  description: "Save a file of this chat (file: file.x) as a new file in the user's own Google Drive; folder: optional session.drive_<n> of a folder. Saves its Drive id as session.drive_<x>.",
+  description: "Save a file of this chat (file: file.x) as a new file in the top level of the user's own Google Drive (private; for a folder use google-drive.upload_to_folder). Saves its Drive id as session.drive_<x>.",
   kind: "prepare",
-  input: z.strictObject({ file: zFileName, folder: zDriveRef.optional() }),
-  async run(ctx, input) {
-    const fileName = input.file.startsWith("file.") ? input.file : `file.${input.file}`;
-    const f = await ctx.fileOf?.(fileName);
-    if (!f) return { stored: [], summary: `There is no file ${fileName} in this chat.` };
-    const folder = input.folder ? await idOf(ctx.getValue?.bind(ctx), `session.${slugOf(input.folder)}`) : null;
-    if (input.folder && !folder) return { stored: [], summary: `There is no Drive folder ${input.folder}. List the files first.` };
-    const boundary = `finorch-${randomBytes(12).toString("hex")}`;
-    const meta = JSON.stringify({ name: f.fileName, ...(folder ? { parents: [folder] } : {}) });
-    const body = Buffer.concat([
-      Buffer.from(`--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\ncontent-type: ${f.mime}\r\n\r\n`, "utf8"),
-      Buffer.from(f.bytes),
-      Buffer.from(`\r\n--${boundary}--\r\n`, "utf8"),
-    ]);
-    const r = await ctx.authFetch(`${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id&supportsAllDrives=true`, {
-      method: "POST", headers: { "content-type": `multipart/related; boundary=${boundary}` }, body,
-    });
-    if (folder && (r.status === 403 || r.status === 404)) {
-      return { stored: [], summary: "Drive did not let FINORCH save into that folder. Save it without a folder, or use a folder FINORCH made." };
-    }
-    const made = await okJson<{ id?: string }>(r, "drive upload");
-    if (!made.id || !GOOGLE_ID_RE.test(made.id)) throw new Error("drive upload: no id");
-    const slug = `drive_${fileName.slice(5)}`.slice(0, 60).replace(/_+$/, "");
-    await ctx.putValue(slug, f.fileName, made.id);
-    return { stored: [], summary: `Saved ${fileName} in Google Drive as a new file. Its Drive id is session.${slug}.` };
-  },
+  input: z.strictObject({ file: zFileName }),
+  run: (ctx, input) => uploadTo(ctx, input),
+};
+
+const uploadToFolder: ConnectorTool<{ file: string; folder: string }> = {
+  name: "google-drive.upload_to_folder",
+  description: "Save a file of this chat (file: file.x) as a new file in a Drive folder (folder: session.drive_<n> of a folder). People the folder is shared with can see it, so the user says yes first. Saves its Drive id as session.drive_<x>.",
+  kind: "send",
+  sendWhat: "the file into the folder",
+  input: z.strictObject({ file: zFileName, folder: zDriveRef }),
+  run: (ctx, input) => uploadTo(ctx, input),
 };
 
 const readRange: ConnectorTool<{ sheet: string; tab?: string; range: string }> = {
@@ -251,5 +265,5 @@ const appendRows: ConnectorTool<{ sheet: string; tab?: string; range: string; ro
   },
 };
 
-export const DRIVE_TOOLS = [list, download, upload, readRange, appendRows] as unknown as ConnectorTool[];
+export const DRIVE_TOOLS = [list, download, upload, uploadToFolder, readRange, appendRows] as unknown as ConnectorTool[];
 registerTools("google-drive", DRIVE_TOOLS);
