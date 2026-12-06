@@ -66,6 +66,6 @@ id) and the old body becomes the bound `Effects` member.
 |---|---|
 | "type it again" in replay | `abortCurrentStep` is training-only (training.ts 1149) and steerRun returns `no` for replay: `redoStep` needs a replay redo (loop.ts) |
 | `checkPost` | until CORE2-4: "wait" = closeGate (today's continue), "step" = humanDone; then the postcondition registry |
-| event id store | `LockedChat.claim`: the message id for words, card message id + action for buttons, run id + seq for frames; needs a place (with CORE2-5's migrations or a column on `messages`) |
+| event id store | `LockedChat.claim` = `claimVia(claimEvent, tx, chatId)`: lane core2-5 migration 0020 `controller_events` + packages/db `claimEvent(tx, chatId, eventId): Promise<boolean>` (ON CONFLICT DO NOTHING). Ids: the message id for words, card message id + action for buttons, run id + seq for frames |
 | facts loader | `ControllerFacts` from load.ts brainRun + chat_task_state + CORE2-5 fields (`needs_repair`, `chats.subagent_id`, pause reason A1) + `secretField` (liveSnap) |
 | stale reaper (A3) | `lib/jobs/stale-runs.ts` LIVE 19 must skip waiting_human, paused, needs_repair (CORE2-5 owns the file) |

@@ -105,11 +105,24 @@ export interface Effects {
 export type LockedChat = {
   /** The facts read again under the lock. */
   facts: ControllerFacts;
-  /** Marks the event id as done in this transaction. false: it ran before (the act is not done again). */
+  /**
+   * Marks the event id as done in this transaction. false: it ran before (the act is not done again). Phase 2 binds it
+   * with `claimVia(claimEvent, tx, chatId)`.
+   */
   claim(eventId: string): Promise<boolean>;
   /** The effects, bound to this transaction. */
   effects: Effects;
 };
+
+/**
+ * The event-id store (lane core2-5: migration 0020 `controller_events`, packages/db `claimEvent`): INSERT … ON
+ * CONFLICT DO NOTHING, true only when the row is new. Generic over the transaction type, so this file needs no DB import.
+ */
+export type ClaimEvent<Tx> = (tx: Tx, chatId: string, eventId: string) => Promise<boolean>;
+
+/** `LockedChat.claim` from the db helper, in the caller's transaction (phase 2: `claimVia(claimEvent, tx, chatId)`). */
+export const claimVia = <Tx>(claimEvent: ClaimEvent<Tx>, tx: Tx, chatId: string) => (eventId: string): Promise<boolean> =>
+  claimEvent(tx, chatId, eventId);
 
 export interface HandleDeps {
   /** The brain's view (no lock): the state the allowed list is built from. */

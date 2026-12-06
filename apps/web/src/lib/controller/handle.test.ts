@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONTROL_TERMS } from "@orchesh/shared";
 import { SECRET_IN_CHAT, SECRET_NOT_KEPT } from "../brain/context";
-import { handleUserEvent, panelIntent, secretGuard, slashIntent, type Effects, type HandleDeps, type ReplyButton, type UserEvent } from "./handle";
+import { claimVia, handleUserEvent, panelIntent, secretGuard, slashIntent, type ClaimEvent, type Effects, type HandleDeps, type ReplyButton, type UserEvent } from "./handle";
 import { INTENT_NAMES, type Intent, type IntentName } from "./intent";
 import { deriveState, STATE_KEYS, stateKey, type ControllerFacts, type StateKey } from "./state";
 import { allowedIntents } from "./table";
@@ -489,4 +489,35 @@ test("other actions: start question, page-load step, review name, a choice", asy
   const value = world(ROWS["wait:answer"], () => ({ intent: "answer", option: 2 }));
   await handleUserEvent("chat-1", say("the second one please"), value.deps);
   assert.deepEqual(value.calls, [["answer", "chat-1", "run-1", "the second one please", 2]]);
+});
+
+// ── the event-id store (lane core2-5: migration 0020 `controller_events` + `claimEvent(tx, chatId, eventId)`) ──
+
+test("claimVia binds claimEvent(tx, chatId, eventId) to LockedChat.claim: a new row once, then false", async () => {
+  type FakeTx = { name: string };
+  const rows = new Set<string>();
+  const seen: [string, string, string][] = [];
+  // INSERT … ON CONFLICT DO NOTHING: true only when the row is new (per chat + event id).
+  const claimEvent: ClaimEvent<FakeTx> = async (tx, chatId, eventId) => {
+    seen.push([tx.name, chatId, eventId]);
+    const k = `${chatId}\u0000${eventId}`;
+    if (rows.has(k)) return false;
+    rows.add(k);
+    return true;
+  };
+  const tx = { name: "tx-1" };
+  const claim = claimVia(claimEvent, tx, "chat-1");
+  assert.equal(await claim("card-9:run_pause"), true);
+  assert.equal(await claim("card-9:run_pause"), false, "a double click");
+  assert.equal(await claimVia(claimEvent, tx, "chat-2")("card-9:run_pause"), true, "the key is per chat");
+  assert.deepEqual(seen[0], ["tx-1", "chat-1", "card-9:run_pause"], "the caller's transaction and chat go through");
+
+  // Through handleUserEvent: the same button twice runs once.
+  const w = world(ROWS.running, ownerBrain);
+  const base = w.deps.transaction;
+  w.deps.transaction = (chatId, fn) => base(chatId, (t) => fn({ ...t, claim: claimVia(claimEvent, { name: "tx-h" }, chatId) }));
+  await handleUserEvent("chat-3", press({ intent: "pause" }, "card-1:run_pause"), w.deps);
+  const again = await handleUserEvent("chat-3", press({ intent: "pause" }, "card-1:run_pause"), w.deps);
+  assert.deepEqual(w.calls, [["controlRun", "run-1", "pause"]]);
+  assert.equal(again.ok, false);
 });
