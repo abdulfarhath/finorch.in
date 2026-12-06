@@ -10,7 +10,7 @@
  * - `newChat`: the rail's "new chat" button (M6 E1): a new order is a new chat.
  * - `runAction`: the one server side of every template button (zod union = v2.1 zChatAction ∪ zTemplateAction).
  */
-import { revalidatePath } from "next/cache";
+import { revalidate } from "@/lib/revalidate";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
@@ -93,7 +93,7 @@ type Where = { sessionId?: string; chatId?: string };
 const who = (user: { id: string }) => ({ userId: user.id, actor: "user" });
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const paths = (r: ChatResult) => {
-  revalidatePath("/");
+  revalidate("/");
   return r;
 };
 
@@ -646,8 +646,8 @@ export async function newChat(input?: unknown): Promise<{ chatId?: string; error
     }
     return newOrderChat(tx, { userId: user.id });
   });
-  revalidatePath("/");
-  revalidatePath("/agents");
+  revalidate("/");
+  revalidate("/agents");
   return { chatId };
 }
 
@@ -1119,8 +1119,8 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
             if (run) await nameChatOfRun(tx, run.id, input.data.name);
             return r;
           });
-          revalidatePath("/agents");
-          revalidatePath("/runs");
+          revalidate("/agents");
+          revalidate("/runs");
           return paths(saveCardResult(saved, input.data.name));
         } catch (e) {
           if (e instanceof SaveRefused) return { error: e.message };
@@ -1185,7 +1185,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           return !!m;
         });
         if (!done) return { error: "That rule is not kept any more." };
-        revalidatePath("/settings");
+        revalidate("/settings");
         return { status: a.type === "memory_forget" ? "Forgotten." : "Kept. I will follow it next time." };
       }
 

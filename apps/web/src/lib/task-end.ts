@@ -12,6 +12,7 @@ import {
 } from "@orchesh/db";
 import type { RunStatus } from "@orchesh/shared";
 import { appDb, dbFor } from "./db";
+import { later } from "./later";
 import { gateWords, memoryRefused, outcomeLine, rollSummary } from "./memory/memory";
 import { valueCheck } from "./memory/server";
 import { backToParked } from "./brain/park";
@@ -77,6 +78,6 @@ if (!hooked.orcheshTaskEndHooked) {
   hooked.orcheshTaskEndHooked = true;
   onRunStatus((runId, status) => {
     if (!isTerminal(status) && !OUTCOME_AT.has(status)) return;
-    void taskEnded(runId, status).catch((e: unknown) => console.error(`task state: end failed for run ${runId}:`, e instanceof Error ? e.name : "error"));
+    later("task end", () => taskEnded(runId, status).catch((e: unknown) => console.error(`task state: end failed for run ${runId}:`, e instanceof Error ? e.name : "error")));
   });
 }
