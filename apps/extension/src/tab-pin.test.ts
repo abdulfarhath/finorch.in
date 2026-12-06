@@ -2,7 +2,7 @@
 // last". Pure decisions of the worker (background.ts), tested without chrome.*.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pinnedTab, startTab, type TabSeen } from "./tab-pin.ts";
+import { noTabFailure, pinnedTab, sameSite, startKind, startTab, type TabSeen } from "./tab-pin.ts";
 
 const allowed = (u?: string) => !!u && /^https:\/\/(web\.whatsapp\.com|www\.youtube\.com)\//.test(u);
 const wa1: TabSeen = { id: 11, url: "https://web.whatsapp.com/", lastAccessed: 100 };
@@ -34,4 +34,40 @@ test("a hint that is gone is only a hint: the run starts the old way (start page
   assert.deepEqual(startTab({ hint: 99, tabs: [wa1, wa2, yt], allowed, hasStartUrl: true }), { open: true });
   assert.deepEqual(startTab({ hint: 99, tabs: [wa1, wa2, yt, away], allowed, hasStartUrl: false }), { tab: 12 });
   assert.deepEqual(startTab({ tabs: [away], allowed, hasStartUrl: false }), { none: true });
+});
+
+// ── D-rev20 review fixes ────────────────────────────────────────────────────────────────────────────────────────────
+
+test("review 3: Chrome reuses tab ids after a restart: the pin needs the same site too (runs.tab_origin)", () => {
+  assert.equal(pinnedTab(11, wa1, allowed, "web.whatsapp.com"), 11);
+  assert.equal(pinnedTab(13, yt, allowed, "web.whatsapp.com"), undefined, "tab 13 is now YouTube: not the pinned WhatsApp tab");
+  assert.deepEqual(startTab({ pin: 13, origin: "web.whatsapp.com", tabs: [wa1, yt], allowed, hasStartUrl: true }), { gone: true });
+  assert.deepEqual(startTab({ pin: 11, origin: "whatsapp.com", tabs: [wa1], allowed, hasStartUrl: true }), { tab: 11 }, "same site");
+  assert.equal(pinnedTab(11, wa1, allowed), 11, "an old pin without an origin still works");
+});
+
+test("review 3: same site = same host, or one is a sub-host of the other, or the same base domain", () => {
+  assert.equal(sameSite("web.whatsapp.com", "web.whatsapp.com"), true);
+  assert.equal(sameSite("web.whatsapp.com", "whatsapp.com"), true);
+  assert.equal(sameSite("mail.google.com", "accounts.google.com"), true);
+  assert.equal(sameSite("services.gst.gov.in", "www.gst.gov.in"), true);
+  assert.equal(sameSite("www.youtube.com", "web.whatsapp.com"), false);
+  assert.equal(sameSite("evilwhatsapp.com", "whatsapp.com"), false);
+  assert.equal(sameSite("www.incometax.gov.in", "www.gst.gov.in"), false);
+});
+
+test("review 2: a pinned run with no tab never opens or picks another one: OPEN and every act answer `tab_gone`", () => {
+  assert.equal(noTabFailure({ pinned: true, away: undefined, open: true }), "tab_gone");
+  assert.equal(noTabFailure({ pinned: true, away: "accounts.google.com", open: true }), "tab_gone", "OPEN on a sign-in page: no new tab");
+  assert.equal(noTabFailure({ pinned: true, away: undefined, open: false }), "tab_gone");
+  assert.equal(noTabFailure({ pinned: true, away: "accounts.google.com", open: false }), "away", "a sign-in in the pinned tab: the run waits there");
+  assert.equal(noTabFailure({ pinned: false, away: "accounts.google.com", open: false }), "away");
+  assert.equal(noTabFailure({ pinned: false, away: undefined, open: false }), "no_page");
+  assert.equal(noTabFailure({ pinned: false, away: undefined, open: true }), null, "not pinned: OPEN may open the page");
+});
+
+test("review 1 (busy rule): a new run's start always takes the browser; the same run's start only reconnects", () => {
+  assert.equal(startKind(undefined, "run-a"), "new");
+  assert.equal(startKind("run-a", "run-a"), "same");
+  assert.equal(startKind("run-a", "run-b"), "take_over", "B takes over; the server holds A (waiting for the browser)");
 });

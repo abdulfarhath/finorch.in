@@ -558,6 +558,7 @@ export const RUN_TERMS = {
     LOGIN: "log in", CAPTCHA: "solve the captcha", OTP: "enter the otp", AADHAAR: "do the aadhaar check",
     GSK: "visit the service centre", DSC: "sign with your dsc", EVC: "enter the evc", PAYMENT: "review and pay",
     SUBMIT: "submit", BLOCKED: "do one step", MISSING_DATA: "add a missing value", PORTAL_DOWN: "wait for the site",
+    SETUP: "bring the browser back",
   },
   gateDo: {
     LOGIN: "Log in on the site in your tab.",
@@ -572,6 +573,7 @@ export const RUN_TERMS = {
     BLOCKED: "The AI could not do this step. Do this one step yourself in your tab; it is saved.",
     MISSING_DATA: "A value is missing. Add it, then continue.",
     PORTAL_DOWN: "The site is not answering. Continue when it is back.",
+    SETUP: "This task is waiting for the browser or its tab. Write in its chat or press continue to go on.",
   },
   waitingLead: "The run waits for one step from you in your tab.",
   gateOff: "The AI is off for this step. Nothing is captured while it is your turn: no page snapshot, no screenshot.",

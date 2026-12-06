@@ -376,17 +376,31 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
 /** loop 9.6: the learning run's draft is saved from its result card: name field + [Save] (saves and signs, loop 4.2). */
 function SaveBox({ save, onAction }: { save: NonNullable<ResultData["save"]>; onAction: RendererProps<ResultData>["onAction"] }) {
   const [name, setName] = useState(save.name);
+  // D-rev20 (review 8): asked once: the agent to keep the skill under, or a new one named after it.
+  const [where, setWhere] = useState(save.agentId);
   const id = useId();
   const ok = name.trim().length >= 2;
   return (
     <div className="tpl-inline">
       <label htmlFor={id} className="tpl-sr-only">{TERMS.subagent} name</label>
       <input id={id} className="input" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-invalid={!ok} placeholder={`${TERMS.subagent} name`} />
+      {save.choices && (
+        <>
+          <label htmlFor={`${id}-agent`}>keep it under</label>
+          <select id={`${id}-agent`} className="input" value={where} onChange={(e) => setWhere(e.target.value)}>
+            {save.choices.map((c) => <option key={c.agentId} value={c.agentId}>{c.name}</option>)}
+            <option value="new">a new agent: {name.trim() || save.name}</option>
+          </select>
+        </>
+      )}
       <Btn
         primary
         disabled={!ok}
         onClick={() =>
-          onAction({ type: "subagent_save", draftSkillId: save.draftSkillId, name: name.trim(), place: { kind: "agent", agentId: save.agentId } })
+          onAction({
+            type: "subagent_save", draftSkillId: save.draftSkillId, name: name.trim(),
+            place: where === "new" ? { kind: "new", name: name.trim() } : { kind: "agent", agentId: where },
+          })
         }
       >
         {TERMS.saveSubagent}

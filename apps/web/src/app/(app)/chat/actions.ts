@@ -15,7 +15,7 @@ import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
   and, approveMemory, chatHead, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
-  saveRunFeedback, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
+  saveRunFeedback, activeRunForChat, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
   DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RunStatus,
@@ -34,7 +34,8 @@ import { approveCheck } from "@/lib/engine/approve";
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
 import { declinedWords } from "@/lib/engine/hands-cards";
-import { sendToRun } from "@/lib/ws/gateway";
+import { hasSocket, sendToRun } from "@/lib/ws/gateway";
+import { needsStartAgain } from "@/lib/ws/socket-gone";
 import { isDoneWords } from "@/lib/done-words";
 import { handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { chatTurn, keptGoal, siteStartUrl } from "@/lib/chat-turn";
@@ -140,7 +141,14 @@ async function orderFlow(d: z.infer<typeof zOrder>, again: boolean): Promise<Cha
   }
   for (const r of ended) runStatusChanged(r.id, r.status); // after commit: a never-started run placeOrder failed
   if (out.resumed) runStatusChanged(out.resumed.id, out.resumed.status); // after commit: the training loop tries again
-  if (out.site) return paths({ chatId: out.chatId, ...out.site, ...(out.dispatch ? { dispatch: out.dispatch } : {}) });
+  // D-rev20 (review 1): this chat's run lost the browser (another chat's run took it): any input here sends its
+  // `start` again with its pin, so it takes the browser back and goes on.
+  const back = out.start || out.site?.start ? undefined : await withRequestUser(async (tx) => {
+    const run = await activeRunForChat(tx, out.chatId);
+    return run ? startAgain(tx, run.id) : undefined;
+  }).catch(() => undefined);
+  if (back) out = { ...out, start: back };
+  if (out.site) return paths({ chatId: out.chatId, ...out.site, ...(out.dispatch ? { dispatch: out.dispatch } : {}), ...(back ? { start: back } : {}) });
   const a = out.answer;
   if (a) {
     // After commit, like the card's "save and continue": close a replay MISSING_DATA hold; a training ASK goes on.
@@ -148,7 +156,7 @@ async function orderFlow(d: z.infer<typeof zOrder>, again: boolean): Promise<Cha
       await missingDataSaved(a.userId, a.runId);
       await withRequestUser((tx, user) => valuesProvided(tx, user, { runId: a.runId, names: a.saved }));
     }
-    return paths({ chatId: out.chatId, status: a.status });
+    return paths({ chatId: out.chatId, status: a.status, ...(back ? { start: back } : {}) });
   }
   return paths({
     chatId: out.chatId, ...(out.checking.length ? { checking: out.checking } : {}), ...(out.dispatch ? { dispatch: out.dispatch } : {}),
@@ -206,7 +214,7 @@ async function placeOrder(raw: string, agentId: string | undefined, where: Where
     const turn = chatTurn({ text: raw, hosts: extractHosts(raw), task, chatRun });
     if (turn.kind === "turn") return takeTurn(tx, user, chatId, turn.runId, raw);
     const text = raw.trim();
-    // CORE2-5 (R-5, RN-4): an open run in ANOTHER chat never blocks this order (one active run per chat, 0021).
+    // CORE2-5 (R-5, RN-4): an open run in ANOTHER chat never blocks this order (one active run per chat, 0020).
     if (turn.kind === "next") return nextRun(tx, user, chatId, { text, agentId, site: turn.site, newSite: turn.newSite, prevGoal: turn.prevGoal, echo: !again });
     return firstOrder(tx, user, chatId, { text, agentId, sessionId: where.sessionId, echo: !again });
   });
@@ -402,6 +410,12 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
   // CORE2-5 RN-1: known skill first (this chat's own skill, else a known skill of the user), then the router; a
   // learning start goes under the chat's agent (RN-2).
   const routed = await routeChatOrder(tx, chatId, text);
+  // D-rev20: a skill found by intent only (not this chat's own) is offered, never replayed unasked ("I know this one").
+  if ("skillId" in routed && routed.via === "known") {
+    const learn = { taskText: text, ...(agentId ?? routed.chatAgentId ? { agentId: agentId ?? routed.chatAgentId! } : {}) };
+    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: routed.skillId, agentId: routed.agentId, name: routed.name ?? "a saved skill", score: 0 }, learn), { chatId });
+    return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: routed.skillId }) };
+  }
   const reply = "skillId" in routed
     ? { run: { subagentId: routed.skillId, agentId: routed.agentId }, by: "router" as const, tok: 0 }
     : await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? routed.agentId ?? undefined });
@@ -513,7 +527,14 @@ async function nextRun(
   }
   // CORE2-5 RN-3: the next order of this chat routes "known skill first": the chat's own skill (same intent, new
   // values) replays; never a new learning run for a task the chat already saved.
-  const routed = await routeChatOrder(tx, chatId, n.text);
+  // D-rev20: a site the chat did not work on (turn.newSite) skips the chat's own skill.
+  const routed = await routeChatOrder(tx, chatId, n.text, { newSite: n.newSite });
+  if ("skillId" in routed && routed.via === "known") {
+    // D-rev20: a skill found by intent only is offered ("I know this one"), never replayed unasked.
+    const learn = { taskText: n.text, ...(n.agentId ?? routed.chatAgentId ? { agentId: n.agentId ?? routed.chatAgentId! } : {}) };
+    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: routed.skillId, agentId: routed.agentId, name: routed.name ?? "a saved skill", score: 0 }, learn), { chatId });
+    return { chatId, checking: [] as string[] };
+  }
   if ("skillId" in routed) {
     if (!(await sitesAllowed(tx, await savedSkillHosts(tx, routed.skillId)))) {
       await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
@@ -676,7 +697,7 @@ async function rememberTask(tx: Tx, user: { id: string }, chatId: string, runId:
 async function unparkRun(tx: Tx, user: { id: string }, chatId: string, runId: string): Promise<ExtStart> {
   const task = await chatTaskStateOf(tx, chatId);
   if (task?.parkedRunId !== runId) throw new RunError("not_found", "That task is not waiting here any more.");
-  const [p] = await tx.select({ status: runs.status, goal: runs.goal, mode: runs.mode, ls: runs.loopState, subagentId: skills.subagentId, tabId: runs.tabId }).from(runs)
+  const [p] = await tx.select({ status: runs.status, goal: runs.goal, mode: runs.mode, ls: runs.loopState, subagentId: skills.subagentId, tabId: runs.tabId, tabOrigin: runs.tabOrigin }).from(runs)
     .leftJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, runId)).limit(1);
   if (!p || isTerminal(p.status)) {
     await setParkedRun(tx, chatId, null);
@@ -691,7 +712,17 @@ async function unparkRun(tx: Tx, user: { id: string }, chatId: string, runId: st
   if (p.status === zRunStatus.enum.paused) await retryRun(tx, user, { runId });
   const url = trainingStartUrl(p.ls) ?? (p.subagentId ? await subagentStartUrl(tx, p.subagentId) : undefined);
   // CORE2-5 A2 / A4: a reconnect on demand of the parked run: its pinned tab, never another one.
-  return { run_id: runId, mode: p.mode, ...(url ? { start_url: url } : {}), ...(p.tabId !== null ? { tab_id: p.tabId } : {}) };
+  return { run_id: runId, mode: p.mode, ...(url ? { start_url: url } : {}), ...(p.tabId !== null ? { tab_id: p.tabId, ...(p.tabOrigin ? { tab_origin: p.tabOrigin } : {}) } : {}) };
+}
+
+/**
+ * D-rev20 (review 1): the `start` that reconnects an open run with no socket (another chat's run took the browser):
+ * its pinned tab and the pin's site, never another tab. undefined: the run has its socket, or does not wait for one.
+ */
+async function startAgain(tx: Tx, runId: string): Promise<ExtStart | undefined> {
+  const [r] = await tx.select({ status: runs.status, mode: runs.mode, tabId: runs.tabId, tabOrigin: runs.tabOrigin }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (!r || !needsStartAgain(r.status, hasSocket(runId))) return undefined;
+  return { run_id: runId, mode: r.mode, ...(r.tabId !== null ? { tab_id: r.tabId, ...(r.tabOrigin ? { tab_origin: r.tabOrigin } : {}) } : {}) };
 }
 
 /**
@@ -1154,7 +1185,9 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // M8 F3: on a stuck training step "done" always works (humanDone); `done_anyway` = "Continue anyway?" yes.
         const run = await inChat((tx, user) => continueRun(tx, user, a.runId, a.type === "done_anyway", a.type === "done_anyway" ? a.stepId : undefined));
         runStatusChanged(run.id, run.status);
-        return paths({ status: GOING_ON });
+        // D-rev20 (review 1): the run lost the browser: its start goes again (with its pin), so it takes it back.
+        const back = await inChat((tx) => startAgain(tx, run.id)).catch(() => undefined);
+        return paths({ status: GOING_ON, ...(back ? { start: back } : {}) });
       }
 
       case "open_chat": return { redirect: `/?chat=${a.chatId}` };

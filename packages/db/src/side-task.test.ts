@@ -44,7 +44,7 @@ test("schema mirrors 0014: the columns, the FK and the index predicate", () => {
   assert.equal(cols.brainSummaryTurns.notNull, true);
   const fk = getTableConfig(schema.chatTaskState).foreignKeys.find((f) => f.reference().columns[0]?.name === "parked_run_id");
   assert.equal(fk?.onDelete, "set null");
-  // CORE2-5 (0021) replaced 0014's per-session index with the per-chat one; it keeps 0014's rule: a paused run does not
+  // CORE2-5 (0020) replaced 0014's per-session index with the per-chat one; it keeps 0014's rule: a paused run does not
   // hold the slot, so a parked run and its side task share the chat.
   const idx = getTableConfig(schema.runs).indexes.find((i) => i.config.name === "runs_one_active_per_chat");
   assert.ok(idx?.config.unique);

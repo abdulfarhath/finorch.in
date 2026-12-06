@@ -1,6 +1,11 @@
--- CORE2-5 (SPEC-5 §5.4, R-5 / R-6, amendments A1-A4). No new table: every column below sits on a table that already
--- has FORCE ROW LEVEL SECURITY and the owner_only policy (user_id = app.user_id, 0001 orchesh_secure_tables), so the
--- new columns are covered by it. Gate kind SETUP (A1) needs no SQL: gate_events.kind is text.
+-- CORE2-5 (SPEC-5 §5.4, R-5 / R-6, amendments A1-A4; review D-rev20). The new columns sit on tables that already have
+-- FORCE ROW LEVEL SECURITY and the owner_only policy (user_id = app.user_id, 0001 orchesh_secure_tables), so they are
+-- covered by it; the one new table (controller_events, 6.) gets the same through orchesh_secure_tables() at the end.
+-- Gate kind SETUP (A1) needs no SQL: gate_events.kind is text.
+-- Rollback (by hand, no down migration): first move every needs_repair run to paused (or failed); only then restore the
+-- 0004 trigger, else those rows can never move again. The enum value needs_repair STAYS (Postgres cannot drop an enum
+-- value). Then drop controller_events, the new columns and runs_one_active_per_chat, and restore
+-- runs_one_active_per_session (0014 SQL).
 
 -- 1. Run state machine: needs_repair moves. Same table as RUN_TRANSITIONS in packages/db/src/runs.ts; change both.
 CREATE OR REPLACE FUNCTION orchesh_run_status_check() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -40,8 +45,11 @@ CREATE INDEX IF NOT EXISTS "runs_chat_id_idx" ON "runs" USING btree ("chat_id");
 UPDATE "runs" r SET "chat_id" = t."chat_id" FROM "chat_task_state" t WHERE t."run_id" = r."id" AND r."chat_id" IS NULL;--> statement-breakpoint
 UPDATE "runs" r SET "chat_id" = t."chat_id" FROM "chat_task_state" t
   WHERE t."parked_run_id" = r."id" AND r."chat_id" IS NULL AND r."status" IN ('paused', 'done', 'failed', 'stopped');--> statement-breakpoint
--- 3. runs.tab_id (A4): the browser tab the run acts in, written once by the gateway from the first snapshot.
+-- 3. runs.tab_id (A4): the browser tab the run acts in, written once by the gateway from the first snapshot, and
+-- runs.tab_origin: that snapshot's site (host). Chrome reuses tab ids after a browser restart, so a pin is used only
+-- when the tab with that id is still on that site.
 ALTER TABLE "runs" ADD COLUMN IF NOT EXISTS "tab_id" integer;--> statement-breakpoint
+ALTER TABLE "runs" ADD COLUMN IF NOT EXISTS "tab_origin" text;--> statement-breakpoint
 -- 4. The run slot (R-5, RN-4): one active run per CHAT, not per work session. A run that waits (paused) does not hold
 -- it; a run with no chat holds none. Replaces runs_one_active_per_session (0014).
 DROP INDEX IF EXISTS "runs_one_active_per_session";--> statement-breakpoint
@@ -59,4 +67,17 @@ CREATE INDEX IF NOT EXISTS "chats_subagent_id_idx" ON "chats" USING btree ("suba
 -- Backfill: the skill of the chat's task run (a replay of a saved skill), and that skill's agent.
 UPDATE "chats" c SET "subagent_id" = s."subagent_id", "agent_id" = sa."agent_id"
   FROM "chat_task_state" t JOIN "runs" r ON r."id" = t."run_id" JOIN "skills" s ON s."id" = r."skill_id" JOIN "subagents" sa ON sa."id" = s."subagent_id"
-  WHERE t."chat_id" = c."id" AND c."subagent_id" IS NULL;
+  WHERE t."chat_id" = c."id" AND c."subagent_id" IS NULL;--> statement-breakpoint
+-- 6. controller_events (CORE2-2 controller, idempotency): one row per user event id, so one user event (a button press
+-- sent twice, a retried request) runs once. user_id defaults to the request's user (app_user_id(), 0001); owner_only
+-- RLS. created_at is indexed for a later clean-up of rows older than 7 days. No value, no text of the user.
+CREATE TABLE IF NOT EXISTS "controller_events" (
+  "event_id" text NOT NULL,
+  "user_id" uuid DEFAULT app_user_id() NOT NULL REFERENCES "users"("id"),
+  "chat_id" uuid NOT NULL REFERENCES "chats"("id") ON DELETE CASCADE,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "controller_events_event_id_len" CHECK (char_length("event_id") BETWEEN 1 AND 200),
+  PRIMARY KEY ("user_id", "event_id")
+);--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "controller_events_created_at_idx" ON "controller_events" USING btree ("created_at");--> statement-breakpoint
+SELECT orchesh_secure_tables();

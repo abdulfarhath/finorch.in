@@ -51,6 +51,8 @@ export const zAppMessage = z.discriminatedUnion("t", [
     dispatch: zDispatchInput.optional(),
     /** CORE2-5 A4: the run's pinned tab (a reconnect on demand of an open run): that tab only, else `tab_gone`. */
     tab_id: z.int().min(0).optional(),
+    /** D-rev20: the pin's host (runs.tab_origin): the pinned tab must still be on that site (tab ids are reused). */
+    tab_origin: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).optional(),
     /** CORE2-5 A4: the chat's kept tab for its next run (chat_task_state.tab_id): preferred over "the tab used last". */
     tab_hint: z.int().min(0).optional(),
   }),

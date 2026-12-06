@@ -13,7 +13,7 @@ import { drizzle } from "drizzle-orm/pg-proxy";
 import { ENUMS } from "@orchesh/shared";
 import * as schema from "./schema.ts";
 import { createRun, holdStatus, RUN_TRANSITIONS, RunError } from "./runs.ts";
-import { activeRunForChat, chatAgentSkill, setChatAgentSkill, setRunTab } from "./chat-runs.ts";
+import { activeRunForChat, chatAgentSkill, claimEvent, setChatAgentSkill, setRunTab } from "./chat-runs.ts";
 import { chatOfRun } from "./task-state.ts";
 import type { Tx } from "./client.ts";
 
@@ -31,27 +31,23 @@ type Journal = { entries: { idx: number; tag: string; when: number }[] };
 
 // ── migrations ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-test("0020: needs_repair is added alone (a new enum value cannot be used in the transaction that adds it)", () => {
-  const sql = mig("0020_needs_repair.sql");
+test("0019: needs_repair is added alone (a new enum value cannot be used in the transaction that adds it)", () => {
+  const sql = mig("0019_needs_repair.sql");
   assert.match(sql, /ALTER TYPE "public"\."run_status" ADD VALUE IF NOT EXISTS 'needs_repair';/);
   const statements = sql.split("\n").filter((l) => l.trim() && !l.trim().startsWith("--"));
   assert.equal(statements.length, 1, "one statement only");
   assert.ok((ENUMS.runStatus as readonly string[]).includes("needs_repair"), "enums.ts has the value (pg enum + zod come from it)");
 });
 
-test("journal: 0020 and 0021 come after 0018 (and 0019 once it is merged), in order, with a free `when` slot for 0019", () => {
+test("journal: 0019 and 0020 follow 0018 at idx 19 / 20; every later migration has a larger `when` (drizzle skips a smaller one)", () => {
   const j = JSON.parse(mig("meta/_journal.json")) as Journal;
   const at = (tag: string) => j.entries.find((e) => e.tag === tag);
-  const m18 = at("0018_connector_call_checks"), m20 = at("0020_needs_repair"), m21 = at("0021_runs_per_chat");
-  assert.ok(m18 && m20 && m21);
-  // `idx` is the entry's position (drizzle does not read it; the repo's journal tests want 0..n with no gap). The file
-  // number may skip 0019 (another lane's): drizzle reads `<tag>.sql` per entry and orders by `when`.
-  const m19 = j.entries.find((e) => e.tag.startsWith("0019_"));
-  assert.equal(m20.idx, (m19 ?? m18).idx + 1);
-  assert.equal(m21.idx, m20.idx + 1);
-  assert.ok(m20.when > (m19 ?? m18).when && m21.when > m20.when, "applied after 0018 / 0019");
-  if (!m19) assert.ok(m20.when - m18.when >= 2, "0019 (another lane) can take a `when` between 0018 and 0020");
-  // drizzle reads every journal entry's `<tag>.sql`: each one must exist, so a gap in the numbers is harmless.
+  const m18 = at("0018_connector_call_checks"), m19 = at("0019_needs_repair"), m20 = at("0020_runs_per_chat");
+  assert.ok(m18 && m19 && m20);
+  assert.equal(m19.idx, 19);
+  assert.equal(m20.idx, 20);
+  // drizzle applies an entry only when its `when` is larger than the last applied one: `when` must grow with idx.
+  for (let i = 1; i < j.entries.length; i++) assert.ok(j.entries[i]!.when > j.entries[i - 1]!.when, j.entries[i]!.tag);
   for (const e of j.entries) assert.ok(mig(`${e.tag}.sql`).length > 0, e.tag);
 });
 
@@ -61,8 +57,8 @@ function triggerPairs(sql: string): Set<string> {
   return new Set([...body.matchAll(/\('([a-z_]+)', '([a-z_]+)'\)/g)].map((m) => `${m[1]}>${m[2]}`));
 }
 
-test("0021: the SQL status trigger holds exactly RUN_TRANSITIONS (change both together), with the needs_repair moves", () => {
-  const sql = mig("0021_runs_per_chat.sql");
+test("0020: the SQL status trigger holds exactly RUN_TRANSITIONS (change both together), with the needs_repair moves", () => {
+  const sql = mig("0020_runs_per_chat.sql");
   assert.match(sql, /CREATE OR REPLACE FUNCTION orchesh_run_status_check\(\)/);
   const want = new Set(Object.entries(RUN_TRANSITIONS).flatMap(([from, tos]) => tos.map((to) => `${from}>${to}`)));
   assert.deepEqual([...triggerPairs(sql)].sort(), [...want].sort());
@@ -71,8 +67,8 @@ test("0021: the SQL status trigger holds exactly RUN_TRANSITIONS (change both to
   assert.equal(RUN_TRANSITIONS.needs_repair.includes("done"), false, "a run that needs repair is never done without a step");
 });
 
-test("0021: runs.chat_id (FK set null, backfilled), runs.tab_id, the per-chat slot index replaces the per-session one", () => {
-  const sql = mig("0021_runs_per_chat.sql");
+test("0020: runs.chat_id (FK set null, backfilled), runs.tab_id, the per-chat slot index replaces the per-session one", () => {
+  const sql = mig("0020_runs_per_chat.sql");
   assert.match(sql, /ALTER TABLE "runs" ADD COLUMN IF NOT EXISTS "chat_id" uuid;/);
   assert.match(sql, /FOREIGN KEY \("chat_id"\) REFERENCES "chats"\("id"\) ON DELETE SET NULL/);
   assert.match(sql, /UPDATE "runs" r SET "chat_id" = t\."chat_id" FROM "chat_task_state" t WHERE t\."run_id" = r\."id"/);
@@ -80,14 +76,57 @@ test("0021: runs.chat_id (FK set null, backfilled), runs.tab_id, the per-chat sl
   assert.match(sql, /ALTER TABLE "runs" ADD COLUMN IF NOT EXISTS "tab_id" integer;/);
   assert.match(sql, /DROP INDEX IF EXISTS "runs_one_active_per_session";/);
   assert.match(sql, /CREATE UNIQUE INDEX IF NOT EXISTS "runs_one_active_per_chat" ON "runs" USING btree \("chat_id"\)\s+WHERE "runs"\."chat_id" IS NOT NULL AND "runs"\."status" NOT IN \('done', 'failed', 'stopped', 'paused'\)/);
-  // The backfill and the index must not use the new enum value (same transaction as 0020).
+  // The backfill and the index must not use the new enum value (same transaction as 0019).
   const outsideFn = sql.slice(sql.indexOf("$fn$;") + 5);
   assert.doesNotMatch(outsideFn, /needs_repair/);
   assert.doesNotMatch(sql, /DISABLE ROW LEVEL SECURITY|DROP POLICY|NO FORCE/, "RLS stays: owner_only covers new columns");
 });
 
-test("0021: chats.agent_id and chats.subagent_id (FK set null), backfilled from the chat's run skill", () => {
-  const sql = mig("0021_runs_per_chat.sql");
+test("0020: runs.tab_origin keeps the pinned tab's site (Chrome reuses tab ids after a restart)", () => {
+  const sql = mig("0020_runs_per_chat.sql");
+  assert.match(sql, /ALTER TABLE "runs" ADD COLUMN IF NOT EXISTS "tab_origin" text;/);
+  assert.equal(getTableColumns(schema.runs).tabOrigin.notNull, false);
+});
+
+test("0020: controller_events (idempotency keys of the controller): PK (user_id, event_id), chat cascade, created_at index, RLS", () => {
+  const sql = mig("0020_runs_per_chat.sql");
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS "controller_events" \(/);
+  assert.match(sql, /"user_id" uuid DEFAULT app_user_id\(\) NOT NULL REFERENCES "users"\("id"\)/);
+  assert.match(sql, /"chat_id" uuid NOT NULL REFERENCES "chats"\("id"\) ON DELETE CASCADE/);
+  assert.match(sql, /PRIMARY KEY \("user_id", "event_id"\)/);
+  assert.match(sql, /CREATE INDEX IF NOT EXISTS "controller_events_created_at_idx" ON "controller_events" USING btree \("created_at"\)/);
+  assert.ok(sql.trimEnd().endsWith("SELECT orchesh_secure_tables();"), "RLS owner_only on user_id for the new table");
+  const cfg = getTableConfig(schema.controllerEvents);
+  assert.deepEqual(cfg.primaryKeys[0]?.columns.map((c) => c.name), ["user_id", "event_id"]);
+  assert.equal(cfg.foreignKeys.find((f) => f.reference().columns[0]?.name === "chat_id")?.onDelete, "cascade");
+  assert.ok(cfg.indexes.some((i) => i.config.name === "controller_events_created_at_idx"));
+});
+
+test("claimEvent: INSERT … ON CONFLICT DO NOTHING; true only for a new event id", async () => {
+  const claimed = new Set<string>();
+  const f = fakeDb([], [], (q, p) => {
+    if (q.includes(`from "chats"`)) return p.includes(CHAT_B) ? [] : [[CHAT_A]]; // RLS: chat B is not the caller's
+    if (!q.startsWith(`insert into "controller_events"`)) return undefined;
+    const id = p.find((x) => typeof x === "string" && x.startsWith("ev-")) as string;
+    if (claimed.has(id)) return [];
+    claimed.add(id);
+    return [[id]];
+  });
+  assert.equal(await claimEvent(f.tx, CHAT_A, "ev-1"), true);
+  assert.equal(await claimEvent(f.tx, CHAT_A, "ev-1"), false, "the same event runs once");
+  assert.equal(await claimEvent(f.tx, CHAT_A, "ev-2"), true);
+  const q = f.seen.find((x) => x.sql.startsWith(`insert into "controller_events"`))!;
+  assert.match(q.sql, /on conflict do nothing/);
+  assert.deepEqual(q.params, ["ev-1", CHAT_A], "user_id is never sent: the column default (app_user_id(), RLS) fills it");
+  assert.match(q.sql, /values \(\$1, (default|app_user_id\(\)), \$2, default\)/);
+  await assert.rejects(claimEvent(f.tx, CHAT_A, ""), /event id/);
+  // A foreign key check does not go through RLS (real Postgres, review 9): the chat is checked under RLS first.
+  await assert.rejects(claimEvent(f.tx, CHAT_B, "ev-3"), (e) => e instanceof RunError && e.code === "not_found");
+  assert.equal(f.seen.some((x) => x.sql.startsWith(`insert into "controller_events"`) && x.params.includes("ev-3")), false);
+});
+
+test("0020: chats.agent_id and chats.subagent_id (FK set null), backfilled from the chat's run skill", () => {
+  const sql = mig("0020_runs_per_chat.sql");
   assert.match(sql, /ALTER TABLE "chats" ADD COLUMN IF NOT EXISTS "agent_id" uuid;/);
   assert.match(sql, /ALTER TABLE "chats" ADD COLUMN IF NOT EXISTS "subagent_id" uuid;/);
   assert.match(sql, /FOREIGN KEY \("agent_id"\) REFERENCES "agents"\("id"\) ON DELETE SET NULL/);
@@ -95,7 +134,7 @@ test("0021: chats.agent_id and chats.subagent_id (FK set null), backfilled from 
   assert.match(sql, /UPDATE "chats" c SET "subagent_id" = s\."subagent_id", "agent_id" = sa\."agent_id"/);
 });
 
-test("schema mirrors 0021: columns, FKs, the per-chat slot index; no per-session slot index any more", () => {
+test("schema mirrors 0020: columns, FKs, the per-chat slot index; no per-session slot index any more", () => {
   const r = getTableColumns(schema.runs);
   assert.equal(r.chatId.notNull, false);
   assert.equal(r.tabId.notNull, false);
@@ -129,6 +168,7 @@ function fakeDb(rows: Row[], steps: string[] = [], extra: (q: string, params: un
     if (x) return { rows: x };
     if (/^(begin|commit|rollback)/.test(q)) return { rows: [] };
     if (q.includes(`from "chats"`)) return { rows: [[params[0]]] };
+    if (q.includes(`from "users"`)) return { rows: [[USER]] };
     if (q.includes(`from "work_sessions"`)) return { rows: [[SESSION]] };
     if (q.includes(`insert into "audit_log"`)) return { rows: [] };
     if (q.includes(`from "run_steps"`)) return { rows: steps.includes(params[0] as string) ? [["s"]] : [] };
@@ -147,7 +187,7 @@ function fakeDb(rows: Row[], steps: string[] = [], extra: (q: string, params: un
     }
     if (q.includes(`from "runs"`)) {
       if (q.includes("for update")) return { rows: [asArray(runsById.get(params[0] as string)!)] };
-      const chat = params.find((p) => p === CHAT_A || p === CHAT_B);
+      const chat = q.includes(`"chat_id" is null`) ? null : params.find((p) => p === CHAT_A || p === CHAT_B);
       const open = [...runsById.values()].filter((r) => r.chat_id === chat && ACTIVE(r.status));
       return { rows: open.slice(0, 1).map((r) => [r.id, r.status, r.started_at ?? null]) };
     }
@@ -195,10 +235,20 @@ test("a paused run of the same chat (user pause or parked side task) does not ho
   assert.equal(f.runsById.get(OLD)!.status, "paused");
 });
 
-test("a run with no chat (POST /api/runs, recorder import) checks no slot and is never refused for another open run", async () => {
-  const f = fakeDb([{ id: OLD, user_id: USER, session_id: SESSION, chat_id: null, status: "running", started_at: new Date().toISOString(), mode: "replay", loop_state: {} }]);
+test("a run with no chat (POST /api/runs) is never refused for a chat's open run", async () => {
+  const f = fakeDb([{ id: OLD, user_id: USER, session_id: SESSION, chat_id: CHAT_A, status: "running", started_at: new Date().toISOString(), mode: "replay", loop_state: {} }]);
   assert.equal((await startIn(f.tx, null)).id, NEW);
-  assert.equal(f.seen.some((s) => s.sql.startsWith(`select "id", "status", "started_at" from "runs"`)), false);
+});
+
+test("D-rev20: one active NO-CHAT run per user (RLS: the caller's runs); a never-started one is ended", async () => {
+  const busy = fakeDb([{ id: OLD, user_id: USER, session_id: SESSION, chat_id: null, status: "running", started_at: new Date().toISOString(), mode: "replay", loop_state: {} }]);
+  await assert.rejects(startIn(busy.tx, null), (e) => e instanceof RunError && e.code === "conflict");
+  const check = busy.seen.find((s) => s.sql.startsWith(`select "id", "status", "started_at" from "runs"`))!;
+  assert.match(check.sql, /"runs"\."chat_id" is null/);
+  assert.ok(busy.seen.some((s) => s.sql.includes(`from "users"`) && s.sql.includes("for update")), "the user row is locked");
+  const stale = fakeDb([{ id: OLD, user_id: USER, session_id: SESSION, chat_id: null, status: "queued", mode: "replay", loop_state: {} }]);
+  assert.equal((await startIn(stale.tx, null)).id, NEW);
+  assert.equal(stale.runsById.get(OLD)!.status, "failed");
 });
 
 test("a chat id that is not the caller's (RLS: no row) is not found", async () => {
@@ -251,16 +301,17 @@ test("setRunTab (A4): written once, from the first snapshot; the chat keeps it f
     if (q.startsWith(`update "runs"`) && q.includes(`"tab_id" is null`)) {
       if (tab !== null) return [];
       tab = p.find((x) => typeof x === "number") as number;
-      return [[tab, CHAT_A]];
+      return [[tab, "web.whatsapp.com", CHAT_A]];
     }
-    if (q.startsWith(`select "tab_id" from "runs"`)) return [[tab]];
+    if (q.startsWith(`select "tab_id", "tab_origin" from "runs"`)) return [[tab, "web.whatsapp.com"]];
     if (q.startsWith(`update "chat_task_state"`)) return [];
     return undefined;
   });
-  assert.deepEqual(await setRunTab(f.tx, OLD, 41), { tabId: 41, pinnedNow: true });
+  assert.deepEqual(await setRunTab(f.tx, OLD, 41, "web.whatsapp.com"), { tabId: 41, origin: "web.whatsapp.com", pinnedNow: true });
+  assert.ok(f.seen.some((s) => s.sql.startsWith(`update "runs"`) && s.sql.includes(`"tab_origin" = $`) && s.params.includes("web.whatsapp.com")));
   assert.ok(f.seen.some((s) => s.sql.startsWith(`update "chat_task_state"`) && s.sql.includes(`"tab_id" = $`) && s.params.includes(41) && s.params.includes(CHAT_A)));
   const n = f.seen.length;
-  assert.deepEqual(await setRunTab(f.tx, OLD, 99), { tabId: 41, pinnedNow: false }, "a second tab never moves the pin");
+  assert.deepEqual(await setRunTab(f.tx, OLD, 99, "www.youtube.com"), { tabId: 41, origin: "web.whatsapp.com", pinnedNow: false }, "a second tab never moves the pin");
   assert.equal(f.seen.slice(n).some((s) => s.sql.startsWith(`update "chat_task_state"`)), false);
 });
 

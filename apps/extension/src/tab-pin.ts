@@ -8,21 +8,73 @@
 /** What the worker knows of an open tab. `url`: the pending URL while it loads, else its URL. */
 export type TabSeen = { id: number; url: string | undefined; lastAccessed: number };
 
-/** The pinned tab when it is still open on an allowed site, else undefined. */
-export function pinnedTab(pin: number, tab: { id?: number; url?: string } | null, allowed: (url?: string) => boolean): number | undefined {
-  return tab && tab.id === pin && allowed(tab.url) ? pin : undefined;
+/** Second-level labels under a country code ("gov.in", "co.uk"): the base domain then has three labels. */
+const SECOND_LEVEL = new Set(["co", "gov", "nic", "org", "net", "ac", "edu", "com", "res", "firm", "gen", "ind"]);
+
+/** The base domain of a host: "web.whatsapp.com" -> "whatsapp.com", "services.gst.gov.in" -> "gst.gov.in". */
+function baseDomain(host: string): string {
+  const p = host.toLowerCase().split(".");
+  const n = p.length >= 3 && p[p.length - 1]!.length === 2 && SECOND_LEVEL.has(p[p.length - 2]!) ? 3 : 2;
+  return p.slice(-n).join(".");
 }
 
 /**
- * The tab an app `start` uses. `pin`: the run's own tab (a reconnect on demand of an open run): that tab or `gone`.
+ * D-rev20 (review 3): two hosts are the same site: equal, one a sub-host of the other, or the same base domain. Used
+ * for the pin's origin: Chrome reuses tab ids after a restart, so a tab with the pinned id on another site is not it.
+ */
+export function sameSite(a: string, b: string): boolean {
+  const x = a.toLowerCase(), y = b.toLowerCase();
+  return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`) || baseDomain(x) === baseDomain(y);
+}
+
+const hostOf = (url?: string) => (url && URL.canParse(url) ? new URL(url).hostname : undefined);
+
+/**
+ * The pinned tab when it is still open on an allowed site, else undefined. `origin` (runs.tab_origin, D-rev20): the
+ * host the run was pinned on; the tab must still be on that site (a reused tab id after a restart is another tab).
+ */
+export function pinnedTab(
+  pin: number, tab: { id?: number; url?: string } | null, allowed: (url?: string) => boolean, origin?: string,
+): number | undefined {
+  if (!tab || tab.id !== pin || !allowed(tab.url)) return undefined;
+  if (origin) {
+    const host = hostOf(tab.url);
+    if (!host || !sameSite(host, origin)) return undefined;
+  }
+  return pin;
+}
+
+/**
+ * D-rev20 (review 2): the failure for an act of a run that has no usable tab now. A pinned run never opens or picks
+ * another tab: `tab_gone` (the server holds the run: "the tab closed"), except a sign-in page in its own tab for a
+ * plain act (`away`: the run waits there, X13). null: not pinned and an OPEN, which may open the page.
+ */
+export function noTabFailure(o: { pinned: boolean; away: string | undefined; open: boolean }): "tab_gone" | "away" | "no_page" | null {
+  if (o.pinned) return o.open || o.away === undefined ? "tab_gone" : "away";
+  if (o.open) return null;
+  return o.away !== undefined ? "away" : "no_page";
+}
+
+/**
+ * D-rev20 (review 1), the busy rule: a start for another run always takes the browser (`take_over`); the extension
+ * never refuses it. The server holds the old run ("waiting for the browser") when its socket closes, and its chat
+ * sends its start again later. A start for the active run only reconnects (`same`).
+ */
+export function startKind(active: string | undefined, incoming: string): "new" | "same" | "take_over" {
+  return active === undefined ? "new" : active === incoming ? "same" : "take_over";
+}
+
+/**
+ * The tab an app `start` uses. `pin`: the run's own tab (a reconnect on demand of an open run): that tab or `gone`
+ * (`origin`: the pin's site, D-rev20).
  * `hint`: the chat's kept tab: used when open on an allowed site (`navigate` = go to the start page in it). Else the
  * old way: `open` the start page, or the allowed tab used last, or `none`.
  */
 export function startTab(o: {
-  pin?: number; hint?: number; tabs: readonly TabSeen[]; allowed: (url?: string) => boolean; hasStartUrl: boolean;
+  pin?: number; origin?: string; hint?: number; tabs: readonly TabSeen[]; allowed: (url?: string) => boolean; hasStartUrl: boolean;
 }): { tab: number; navigate?: true } | { gone: true } | { open: true } | { none: true } {
   if (o.pin !== undefined) {
-    const t = pinnedTab(o.pin, o.tabs.find((x) => x.id === o.pin) ?? null, o.allowed);
+    const t = pinnedTab(o.pin, o.tabs.find((x) => x.id === o.pin) ?? null, o.allowed, o.origin);
     return t === undefined ? { gone: true } : { tab: t };
   }
   if (o.hint !== undefined && pinnedTab(o.hint, o.tabs.find((x) => x.id === o.hint) ?? null, o.allowed) !== undefined)

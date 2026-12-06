@@ -6,8 +6,8 @@
  *
  * The candidate list comes from the jobs pool (BYPASSRLS, ids + owners only); each stop runs under RLS as the run's
  * owner. Logs counts only.
- * CORE2-5 A3: only queued, running and ready_to_submit runs are reaped (REAP_STATUSES); a run that waits for a person
- * (waiting_human, paused, needs_repair) waits as long as it takes.
+ * CORE2-5 A3 (+ D-rev20): only queued and running runs are reaped (REAP_STATUSES); a run that waits for a person
+ * (waiting_human, paused, needs_repair, ready_to_submit) waits as long as it takes.
  */
 import { and, inArray, lt, runs, type Db, withUser } from "@orchesh/db";
 import { appDb } from "../db";

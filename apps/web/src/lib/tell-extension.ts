@@ -26,6 +26,8 @@ export type ExtStart = {
   who?: "gst" | "shopping" | "reports" | "hr" | "sand" | "cyan";
   /** CORE2-5 A4: the run's pinned tab (runs.tab_id): a reconnect on demand acts there only. */
   tab_id?: number;
+  /** D-rev20: the pin's host (runs.tab_origin): the pinned tab must still be on that site (tab ids are reused). */
+  tab_origin?: string;
   /** CORE2-5 A4: the chat's kept tab (chat_task_state.tab_id) for its next run: preferred, not binding. */
   tab_hint?: number;
 };
@@ -164,6 +166,7 @@ export async function startInExtension(
     ...(s.title ? { title: s.title.slice(0, 80) } : {}),
     ...(s.who ? { who: s.who } : {}),
     ...(s.tab_id !== undefined ? { tab_id: s.tab_id } : {}),
+    ...(s.tab_id !== undefined && s.tab_origin ? { tab_origin: s.tab_origin } : {}),
     ...(s.tab_hint !== undefined ? { tab_hint: s.tab_hint } : {}),
     ...(pick ? { dispatch: pick } : {}),
   };

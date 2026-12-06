@@ -5,8 +5,8 @@
 import { and, eq, isNull, notInArray } from "drizzle-orm";
 import type { RunMode, RunStatus } from "@orchesh/shared";
 import type { Tx } from "./client.ts";
-import { SLOT_FREE_STATUSES } from "./runs.ts";
-import { agents, chats, chatTaskState, runs, subagents } from "./schema.ts";
+import { RunError, SLOT_FREE_STATUSES } from "./runs.ts";
+import { agents, chats, chatTaskState, controllerEvents, runs, subagents } from "./schema.ts";
 
 export type ChatActiveRun = { id: string; status: RunStatus; mode: RunMode; startedAt: Date | null };
 
@@ -51,15 +51,31 @@ export async function setChatAgentSkill(tx: Tx, chatId: string, s: { agentId?: s
  * later tab never moves the pin. A new pin is also kept as the chat's tab (chat_task_state.tab_id) for its next run.
  * Returns the run's pinned tab and whether this call pinned it.
  */
-export async function setRunTab(tx: Tx, runId: string, tabId: number): Promise<{ tabId: number | null; pinnedNow: boolean }> {
-  const [set] = await tx.update(runs).set({ tabId }).where(and(eq(runs.id, runId), isNull(runs.tabId)))
-    .returning({ tabId: runs.tabId, chatId: runs.chatId });
+export async function setRunTab(
+  tx: Tx, runId: string, tabId: number, origin: string | null,
+): Promise<{ tabId: number | null; origin: string | null; pinnedNow: boolean }> {
+  const [set] = await tx.update(runs).set({ tabId, tabOrigin: origin }).where(and(eq(runs.id, runId), isNull(runs.tabId)))
+    .returning({ tabId: runs.tabId, origin: runs.tabOrigin, chatId: runs.chatId });
   if (set) {
     if (set.chatId) await tx.update(chatTaskState).set({ tabId }).where(eq(chatTaskState.chatId, set.chatId));
-    return { tabId: set.tabId, pinnedNow: true };
+    return { tabId: set.tabId, origin: set.origin, pinnedNow: true };
   }
-  const [r] = await tx.select({ tabId: runs.tabId }).from(runs).where(eq(runs.id, runId)).limit(1);
-  return { tabId: r?.tabId ?? null, pinnedNow: false };
+  const [r] = await tx.select({ tabId: runs.tabId, origin: runs.tabOrigin }).from(runs).where(eq(runs.id, runId)).limit(1);
+  return { tabId: r?.tabId ?? null, origin: r?.origin ?? null, pinnedNow: false };
+}
+
+/**
+ * D-rev20 (CORE2-2 idempotency): claims a user event id for this chat. INSERT … ON CONFLICT DO NOTHING on
+ * (user_id, event_id): true only when the row is new, so one user event runs once. user_id = app_user_id() (RLS).
+ * RunError not_found when the chat is not the caller's.
+ */
+export async function claimEvent(tx: Tx, chatId: string, eventId: string): Promise<boolean> {
+  if (!eventId || eventId.length > 200) throw new RangeError("The event id must be 1 to 200 characters.");
+  // The FK check on chat_id does not go through RLS: the chat must be the caller's (RLS select) before the insert.
+  const [chat] = await tx.select({ id: chats.id }).from(chats).where(eq(chats.id, chatId)).limit(1);
+  if (!chat) throw new RunError("not_found", "Chat not found.");
+  const rows = await tx.insert(controllerEvents).values({ eventId, chatId }).onConflictDoNothing().returning({ eventId: controllerEvents.eventId });
+  return rows.length > 0;
 }
 
 /** The tab a new run of this chat should use: the chat's kept tab (chat_task_state.tab_id), or null. */

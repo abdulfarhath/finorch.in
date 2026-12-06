@@ -15,7 +15,7 @@ const MAX_SAVED = 200;
 /** Candidates that share a word with the order whose sites are read (a signed skill is verified for each). */
 const MAX_NEAR = 5;
 
-type KnownSubagent = { subagentId: string; agentId: string; name: string; score: number };
+export type KnownSubagent = { subagentId: string; agentId: string; name: string; score: number };
 
 /**
  * The user's saved (approved, signed) skills that may fit `order`: those sharing a word with it (top MAX_NEAR), plus
@@ -61,9 +61,14 @@ export async function knownSubagent(tx: Tx, order: string): Promise<KnownSubagen
  * CORE2-5 RN-1 / RN-3: routes an order of `chatId` "known skill first" (lib/route-order.ts): the chat's own skill,
  * else a known skill, else learn (under the chat's agent). Reads the chat (RLS: the caller's own) and the saved skills.
  */
-export async function routeChatOrder(tx: Tx, chatId: string, order: string): Promise<RouteResult> {
+export async function routeChatOrder(
+  tx: Tx, chatId: string, order: string, o: { newSite?: boolean } = {},
+): Promise<RouteResult & { name?: string; chatAgentId: string | null }> {
   const chat = await chatAgentSkill(tx, chatId);
-  return routeOrder(order, chat, await routeCandidates(tx, order, chat?.subagentId));
+  const cands = await routeCandidates(tx, order, chat?.subagentId);
+  const r = routeOrder(order, chat, cands, o);
+  const name = "skillId" in r ? cands.find((c) => c.subagentId === r.skillId)?.name : undefined;
+  return { ...r, ...(name ? { name } : {}), chatAgentId: chat?.agentId ?? null };
 }
 
 /** "I know this one: <name>." with [run it] (run_start) and [learn again] (teach_start, the learning the router chose). */

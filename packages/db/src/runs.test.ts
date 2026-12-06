@@ -1,6 +1,6 @@
 /**
  * loop 4.1: a new start ends an open run of the same chat that the extension never picked up (CORE2-5: the run slot is
- * the chat's, 0021; it was the work session's before).
+ * the chat's, 0020; it was the work session's before).
  * No database: a pg-proxy drizzle client answers each query from a tiny in-memory table of runs.
  */
 import assert from "node:assert/strict";

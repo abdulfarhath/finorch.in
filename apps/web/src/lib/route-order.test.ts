@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { placeSkill, routeOrder, type RouteSkill } from "./route-order";
+import { draftPlacement, placeSkill, routeOrder, type RouteSkill } from "./route-order";
 
 const wa: RouteSkill = {
   subagentId: "s-wa", agentId: "a-msg", name: "WhatsApp message", goal: "message ravi saying hello on whatsapp",
@@ -64,4 +64,34 @@ test("RN-2: no chat agent = the one agent that already has skills on the site", 
 test("RN-2: no chat agent and no single site agent = ask once (with the site agents as choices)", () => {
   assert.deepEqual(placeSkill({ chatAgentId: null, siteAgentIds: [] }), { ask: [] });
   assert.deepEqual(placeSkill({ chatAgentId: null, siteAgentIds: ["a-1", "a-2", "a-1"] }), { ask: ["a-1", "a-2"] });
+});
+
+test("D-rev20: the chat's WhatsApp skill never replays an order for instagram", () => {
+  const r = routeOrder("message chinnu saying hi on instagram", { agentId: "a-msg", subagentId: "s-wa" }, all);
+  assert.deepEqual(r, { learn: true, agentId: "a-msg" });
+});
+
+test("D-rev20: a new site in the chat (turn.newSite) skips the chat's skill", () => {
+  const r = routeOrder("message chinnu saying hi on whatsapp", { agentId: "a-msg", subagentId: "s-wa" }, all, { newSite: true });
+  assert.ok("skillId" in r && r.via === "known", "it may still be a known skill (then the card asks)");
+});
+
+test("D-rev20 MARGIN: another skill that fits clearly better than the chat's own is not hidden by it", () => {
+  const vague: RouteSkill = { ...wa, subagentId: "s-vague", name: "WhatsApp", goal: "message someone on whatsapp about the weekly report and the invoice" };
+  const r = routeOrder("message ravi saying hello on whatsapp", { agentId: "a-x", subagentId: "s-vague" }, [vague, wa]);
+  assert.ok("skillId" in r && r.skillId === "s-wa" && r.via === "known");
+});
+
+test("D-rev20 (review 8): no chat agent and 2+ site agents: the draft waits under one of them and the user is asked once", () => {
+  assert.deepEqual(draftPlacement({ chatAgentId: null, siteAgentIds: ["a-1", "a-2"], userAgentIds: ["a-1", "a-2", "a-3"] }), { agentId: "a-1", ask: ["a-1", "a-2"] });
+});
+
+test("D-rev20 (review 8): no chat agent and no site agent: asked among the user's agents; never a new agent each time", () => {
+  assert.deepEqual(draftPlacement({ chatAgentId: null, siteAgentIds: [], userAgentIds: ["a-9", "a-3"] }), { agentId: "a-9", ask: ["a-9", "a-3"] });
+  assert.deepEqual(draftPlacement({ chatAgentId: null, siteAgentIds: [], userAgentIds: [] }), { create: true }, "the first agent only");
+});
+
+test("D-rev20 (review 8): a chat agent or one site agent places it at once (no question)", () => {
+  assert.deepEqual(draftPlacement({ chatAgentId: "a-msg", siteAgentIds: ["a-1", "a-2"], userAgentIds: ["a-msg"] }), { agentId: "a-msg", ask: null });
+  assert.deepEqual(draftPlacement({ chatAgentId: null, siteAgentIds: ["a-1", "a-1"], userAgentIds: ["a-1", "a-2"] }), { agentId: "a-1", ask: null });
 });

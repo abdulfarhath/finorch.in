@@ -8,12 +8,12 @@ import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-
 import { zRunStatus, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import { audit } from "./audit.ts";
 import type { Tx } from "./client.ts";
-import { chats, gateEvents, runSteps, runs, skills, subagents, type RunLoopState, type TrainingLoopState } from "./schema.ts";
+import { chats, gateEvents, runSteps, runs, skills, subagents, users, type RunLoopState, type TrainingLoopState } from "./schema.ts";
 
 const S = zRunStatus.enum;
 
 /**
- * Legal run status moves. Same pairs as orchesh_run_status_check() (0004, replaced by 0021 for needs_repair).
+ * Legal run status moves. Same pairs as orchesh_run_status_check() (0004, replaced by 0020 for needs_repair).
  * CORE2-5 (SPEC-5 §5.4, A1): `needs_repair` = a replay could not do a step after its self-heal (the page changed). It is
  * neither "waiting for you" (waiting_human) nor a user pause / parked side task (paused).
  */
@@ -77,8 +77,8 @@ async function latestSignedSkill(tx: Tx, subagentId: string) {
  * signed skill version. `training`: no skill yet (FX5.4 saves the steps); pass the order as `goal`.
  * Every run belongs to a work session (its values). CORE2-5 (R-5, RN-4): the run slot is the CHAT's, not the
  * session's or the user's: `chatId` writes runs.chat_id, and only an active run of the SAME chat refuses the start
- * (unique index `runs_one_active_per_chat`, 0021). A paused run (user pause, parked side task) does not hold the slot.
- * No `chatId` (POST /api/runs, recorder import): the run has no chat and checks no slot.
+ * (unique index `runs_one_active_per_chat`, 0020). A paused run (user pause, parked side task) does not hold the slot.
+ * No `chatId` (POST /api/runs): the run has no chat; one active no-chat run per user (D-rev20).
  */
 export async function createRun(
   tx: Tx,
@@ -102,6 +102,17 @@ export async function createRun(
       await transition(tx, active.id, S.failed);
       await audit(tx, { userId: r.userId, actor: "system", action: "run.fail", target: active.id, detail: "the extension never took the run; a new start came" });
     } else if (active) throw new RunError("conflict", CHAT_SLOT_TAKEN);
+  } else {
+    // D-rev20: a run with no chat (POST /api/runs) is limited to one active no-chat run per user (RLS: the caller's
+    // runs). Lock the user's row so two such starts cannot both pass.
+    const [u] = await tx.select({ id: users.id }).from(users).where(eq(users.id, r.userId)).for("update");
+    if (!u) throw new RunError("not_found", "User not found.");
+    const [active] = await tx.select({ id: runs.id, status: runs.status, startedAt: runs.startedAt }).from(runs)
+      .where(and(isNull(runs.chatId), notInArray(runs.status, [...SLOT_FREE_STATUSES]))).limit(1);
+    if (active && await neverStarted(tx, active)) {
+      await transition(tx, active.id, S.failed);
+      await audit(tx, { userId: r.userId, actor: "system", action: "run.fail", target: active.id, detail: "the extension never took the run; a new start came" });
+    } else if (active) throw new RunError("conflict", NO_CHAT_SLOT_TAKEN);
   }
   const [run] = await tx.insert(runs).values({
     userId: r.userId, sessionId: r.sessionId, chatId, skillId: skill?.id ?? null, mode: r.mode, goal: r.goal ?? null,
@@ -110,8 +121,11 @@ export async function createRun(
   return run!;
 }
 
-/** Statuses that do not hold a chat's run slot (same list as the `runs_one_active_per_chat` predicate, 0021). */
+/** Statuses that do not hold a chat's run slot (same list as the `runs_one_active_per_chat` predicate, 0020). */
 export const SLOT_FREE_STATUSES: readonly RunStatus[] = [S.done, S.failed, S.stopped, S.paused];
+
+/** D-rev20: the refusal when another run started outside a chat is still open. */
+export const NO_CHAT_SLOT_TAKEN = "Another run started outside a chat is still open. Finish it or stop it first.";
 
 /** The refusal when this chat's own task is still open (another chat never blocks: RN-4). */
 export const CHAT_SLOT_TAKEN = "This chat's task is still open. Finish it, pause it or stop it, then give the order again.";

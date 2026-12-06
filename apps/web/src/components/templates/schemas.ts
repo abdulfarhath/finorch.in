@@ -229,7 +229,11 @@ export const result = withFacts(
     summary: z.string().max(200),
     refLabel: z.string().max(40).optional(),
     /** loop 9.6: a learning run's draft; the card shows the name field and [Save] (takes over from save_subagent). */
-    save: z.strictObject({ draftSkillId: Id, name: z.string().min(2).max(40), agentId: Id }).optional(),
+    save: z.strictObject({
+      draftSkillId: Id, name: z.string().min(2).max(40), agentId: Id,
+      /** D-rev20 (review 8): no chat agent and not one site agent: the user picks the agent once ([Save] places it). */
+      choices: z.array(z.strictObject({ agentId: Id, name: z.string().min(1).max(60) })).min(1).max(6).optional(),
+    }).optional(),
   }),
   z.strictObject({
     runLabel: Short,

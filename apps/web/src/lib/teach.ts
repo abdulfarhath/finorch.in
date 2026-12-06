@@ -7,14 +7,14 @@ import { randomBytes } from "node:crypto";
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
   type TeachDraft, type TeachPlacement, type TeachStatus, type Tx,
-  and, eq, inArray, loadVerifiedSkill, sessionBindHashes, sessionNames, skills, subagents, teachSessions, withUser,
+  agents, and, desc, eq, inArray, loadVerifiedSkill, sessionBindHashes, sessionNames, skills, subagents, teachSessions, withUser,
 } from "@orchesh/db";
 import { type Binds, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
 import { appDb } from "./db";
 import { alignSteps, checkRecipe, dryRun, fieldmapVar, traceVar } from "./teach-check";
-import { placeSkill } from "./route-order";
+import { draftPlacement, placeSkill } from "./route-order";
 
 class TeachError extends Error {}
 
@@ -140,6 +140,22 @@ export async function suggestPlacement(tx: Tx, recipe: Recipe, chatAgentId: stri
   if (!("agentId" in p)) return { agentId: null, score: 0, keywords: [], domains: [] };
   const dom = [...new Set(onSite.filter((s) => s.agentId === p.agentId).flatMap((s) => domains.get(s.id) ?? []))].filter((d) => recipe.domains.includes(d));
   return { agentId: p.agentId, score: 1, keywords: [], domains: dom };
+}
+
+/**
+ * D-rev20 (review 8): where a learning run's draft waits, and the agents to ask about once (lib/route-order.ts
+ * draftPlacement): the chat's agent, else the one agent of the site, else the first candidate + `ask`. `create`: the
+ * user has no agent yet. Names are for the result card's choice (ids and names only).
+ */
+export async function draftPlace(tx: Tx, recipe: Recipe, chatAgentId: string | null) {
+  const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId }).from(subagents);
+  const domains = await liveDomains(tx, subs.map((s) => s.id));
+  const onSite = subs.filter((s) => (domains.get(s.id) ?? []).some((d) => recipe.domains.includes(d)));
+  const all = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(desc(agents.createdAt));
+  const p = draftPlacement({ chatAgentId, siteAgentIds: onSite.map((s) => s.agentId), userAgentIds: all.map((a) => a.id) });
+  if ("create" in p) return p;
+  const names = new Map(all.map((a) => [a.id, a.name]));
+  return { agentId: p.agentId, ask: p.ask ? p.ask.map((id) => ({ agentId: id, name: (names.get(id) ?? "agent").slice(0, 60) })) : null };
 }
 
 /** Extension id from EXTENSION_ORIGIN (`chrome-extension://<id>`), or null when unset / not an extension origin. */

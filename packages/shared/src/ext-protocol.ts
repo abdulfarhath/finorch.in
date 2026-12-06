@@ -93,6 +93,8 @@ export const zServerFrame = z.discriminatedUnion("t", [
     title: z.string().trim().max(80).optional(),
     /** CORE2-5 A4: the run's pinned tab (runs.tab_id). The run acts only there; never another tab. */
     tab_id: z.int().min(0).optional(),
+    /** D-rev20: the host the run was pinned on (runs.tab_origin). Chrome reuses tab ids after a restart: same site only. */
+    tab_origin: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).optional(),
   }),
   z.object({ t: z.literal("do"), run_id: z.string(), seq: zSeq, act: obj, value_ttl_ms: z.int().min(0).max(30000).optional() }),
   z.object({ t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind, step_id: zStepId.optional() }),

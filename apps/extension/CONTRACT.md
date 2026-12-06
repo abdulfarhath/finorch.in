@@ -61,7 +61,7 @@ WebSocket (`control`, §4). Keep the route if the app uses it.
 
 | Message | Reply |
 |---|---|
-| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: agent palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId }, tab_id?: int ≥ 0, tab_hint?: int ≥ 0 }` (dispatch = the router's pick, ids and names only, loop 7.3; **CORE2-5** `tab_id` = the run's pin, `tab_hint` = the chat's kept tab, below) | `{ ok: true }` or `{ ok: false, error, detail? }` |
+| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: agent palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId }, tab_id?: int ≥ 0, tab_hint?: int ≥ 0, tab_origin?: host }` (dispatch = the router's pick, ids and names only, loop 7.3; **CORE2-5** `tab_id` = the run's pin, `tab_hint` = the chat's kept tab, below) | `{ ok: true }` or `{ ok: false, error, detail? }` |
 | `{ t: "run", run_id }` (v2.1) | as above; mode then comes from the sheet route (unknown mode → only `WAIT` runs) |
 | `{ t: "teach", session_id }` / `{ t: "teach_stop", session_id }` (v2.1) | as above |
 | **D-96** `{ t: "status" }` | `{ paired: boolean, version: string, device?: string }` (device = its label; never the token). Idle-expired counts as not paired (and logs out) |
@@ -95,6 +95,18 @@ again with its `tab_id`. The server pins a run to the tab of its first `snapshot
 sends the pin in every WS `start`; a pinned run acts only in that tab and never falls back to "the allowed tab used
 last" (closed or away = no tab). The pin is also kept for the chat's next run (`chat_task_state.tab_id`), which the
 app sends as `tab_hint`.
+
+**D-rev20 busy rule, lost browser, pin origin.** A `start` of another run ALWAYS takes the browser (`tab-pin.ts`
+`startKind`); the extension never refuses it as busy. The old run's socket closes; when it stays closed for 8 s the
+server moves a running / waiting run to `waiting_human` with gate `SETUP` and its chat shows "waiting for the
+browser". Input in that chat (or its continue) sends its `start` again with `tab_id` + `tab_origin`; the reconnect
+closes the `SETUP` gate and the run goes on. `tab_origin` = the host of the snapshot that set the pin
+(`runs.tab_origin`): Chrome reuses tab ids after a restart, so the pinned tab must still be on the same site (same
+host, a sub-host, or the same base domain), else `tab_gone`. A pinned run with no usable tab answers every act,
+OPEN included (also an OPEN while its tab is on a sign-in page), with `result {ok:false, failure: "tab_gone"}` and
+never opens or picks another tab; a WS `start` of a pinned run whose tab is gone sends the same result. The server
+then holds the run ("the tab closed"; a snapshot from another tab is held the same way) and hands the act to the
+loop as held (`paused`: it did not run). Not built yet: a [use this tab] button that re-pins the run.
 
 | `error` | Plain meaning |
 |---|---|
@@ -130,7 +142,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 
 | `t` | Fields | When |
 |---|---|---|
-| `start` | `mode`, `start_url?`, **EXT** `who?`, `title?`, **CORE2-5** `tab_id?` (the run's pinned tab: the worker acts only there) | First frame after every (re)connect. Sets the mode. `start_url` is opened only when the run has no tab yet (then a fresh `snapshot` follows). A refused `start_url` answers `result {ok:false, failure: open_*}` |
+| `start` | `mode`, `start_url?`, **EXT** `who?`, `title?`, **CORE2-5** `tab_id?` (the run's pinned tab: the worker acts only there), **D-rev20** `tab_origin?` (its site) | First frame after every (re)connect. Sets the mode. `start_url` is opened only when the run has no tab yet (then a fresh `snapshot` follows). A refused `start_url` answers `result {ok:false, failure: open_*}` |
 | `do` | `act` (object, §5), `value_ttl_ms?` (≤ 30000), extras: `epoch?`, `value?`, `wait_ms?`, `static_set?`, `page_sig?`, `step_id?` | One act. Wait for its `result` (+ `snapshot`) before the next |
 | `gate` | `gate` (12 kinds), **EXT** `step_id?` | The server (explorer `GATE` op, or a recipe gate step) hands a gate to the user (§6) |
 | `focus_tab` | — | Bring the run tab to the front (e.g. with a `gate`) |
@@ -146,7 +158,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `t` | Fields | When |
 |---|---|---|
 | `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`; an element inside an open dialog has `layer: true`, **X14**), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame), **CORE2-5** `tab_id?` (the tab it was taken in: the first one pins the run, `runs.tab_id`; a snapshot from another tab is dropped) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
-| `result` | `ok`, `failure?` (§5.3), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
+| `result` | `ok`, `failure?` (§5.3; **D-rev20** `tab_gone`: a pinned run's tab is gone, nothing ran, no snapshot), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
 | `gate` | `gate` | The extension's gate detector fired, or an act hit a gate control, or the user's manual step hit one; also re-sent after every reconnect while a gate is open |
 | `continue` | **EXT M10** `auto?: true` | User pressed **i did it, continue**; with `auto: true`: the extension saw a LOGIN / OTP / CAPTCHA gate finished and went on by itself (§6). Never `auto` on SUBMIT / PAYMENT; the server ignores an `auto` continue on any other gate kind |
 | `manual_step` | `step` (§7) | User pressed **i did it, continue** after doing the stuck step |

@@ -5,7 +5,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
+  type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
@@ -447,13 +447,15 @@ export const runs = pgTable("runs", {
   loopState: jsonb("loop_state").$type<RunLoopState>().notNull().default({}), // engine/loop.ts, written with each pause
   /** M5 D5: one line of what the run did, from step intents (never a value), <= 200 chars; written at its end. */
   outcome: text("outcome"),
-  /** CORE2-5 (0021): the chat the run belongs to (cards and the run slot go by it); null = started outside a chat. */
+  /** CORE2-5 (0020): the chat the run belongs to (cards and the run slot go by it); null = started outside a chat. */
   chatId: uuid("chat_id").references((): AnyPgColumn => chats.id, { onDelete: "set null" }),
-  /** CORE2-5 A4 (0021): the browser tab the run acts in, written once by the gateway from the first snapshot (setRunTab). */
+  /** CORE2-5 A4 (0020): the browser tab the run acts in, written once by the gateway from the first snapshot (setRunTab). */
   tabId: integer("tab_id"),
+  /** D-rev20 (0020): the pinned tab's site (host of its first snapshot): Chrome reuses tab ids after a restart. */
+  tabOrigin: text("tab_origin"),
 }, (t) => [
   index("runs_chat_id_idx").on(t.chatId),
-  // CORE2-5 (R-5, RN-4; 0021 replaces 0014's runs_one_active_per_session): one active run per CHAT. A paused run (user
+  // CORE2-5 (R-5, RN-4; 0020 replaces 0014's runs_one_active_per_session): one active run per CHAT. A paused run (user
   // pause, parked side task) does not hold the slot; a run with no chat holds none. createRun checks the same rule.
   uniqueIndex("runs_one_active_per_chat").on(t.chatId).where(sql`${t.chatId} is not null and ${t.status} not in ('done', 'failed', 'stopped', 'paused')`),
 ]);
@@ -527,10 +529,25 @@ export const aiUsage = pgTable("ai_usage", {
 export const chats = pgTable("chats", {
   ...owned(),
   title: text("title"),
-  /** CORE2-5 R-6 (0021): the chat's agent (a new skill is placed under it) and its skill (code: subagent, G8). */
+  /** CORE2-5 R-6 (0020): the chat's agent (a new skill is placed under it) and its skill (code: subagent, G8). */
   agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
   subagentId: uuid("subagent_id").references(() => subagents.id, { onDelete: "set null" }),
 }, (t) => [index("chats_subagent_id_idx").on(t.subagentId)]);
+
+/**
+ * D-rev20 (0020): idempotency keys of the controller (CORE2-2): one user event runs once (claimEvent). `user_id`
+ * defaults to the request's user (app_user_id()); owner_only RLS. Rows older than 7 days may be cleaned up.
+ */
+export const controllerEvents = pgTable("controller_events", {
+  eventId: text("event_id").notNull(),
+  userId: uuid("user_id").notNull().default(sql`app_user_id()`).references(() => users.id),
+  chatId: uuid("chat_id").notNull().references(() => chats.id, { onDelete: "cascade" }),
+  createdAt: ts("created_at").notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.userId, t.eventId] }),
+  index("controller_events_created_at_idx").on(t.createdAt),
+  check("controller_events_event_id_len", sql`char_length(${t.eventId}) between 1 and 200`),
+]);
 
 export const messages = pgTable("messages", {
   ...owned(),
