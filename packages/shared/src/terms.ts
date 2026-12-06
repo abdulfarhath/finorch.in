@@ -930,6 +930,18 @@ export const PAGES_TERMS = {
   useLabel: (name: string) => `Use ${name}`,
   makeOwn: "make your own",
   makeOwnNote: "Type any order in a new chat. FINORCH learns the steps and saves them.",
+  /** M14.2: import a Chrome DevTools Recorder file (only steps with an aria name are kept). */
+  importTitle: "import a recording",
+  importNote: "A Chrome Recorder file (.json). FINORCH keeps the named steps; you check and save them.",
+  importPick: "choose file",
+  importLabel: "Choose a Chrome Recorder file to import",
+  importBad: "This file is not a Chrome Recorder recording.",
+  importTooBig: "This file is too big: 1 MB at most.",
+  importNoSteps: "No step in this file has an aria name, so there is nothing to keep.",
+  importNoSite: "This file opens no https page, so FINORCH does not know the site.",
+  importFailed: "The steps in this file could not be saved. Try another file.",
+  importCardNote: (left: number) =>
+    `Imported from a Chrome Recorder file.${left ? ` ${left} step(s) with no aria name were left out.` : ""}`,
   /** Starter agents. The order text is a template: words in [brackets] are for the user to replace. */
   library: [
     { code: "GST", name: "GST registration", note: "New GST number on the GST portal, up to the ARN.", order: "Register [client name] for GST on the GST portal" },

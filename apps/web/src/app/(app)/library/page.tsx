@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { PAGES_TERMS as T } from "@orchesh/shared";
 import { SubagentCircle } from "@/components/Avatar";
+import { ImportRow } from "./ImportRow";
 import { UseButton } from "./UseButton";
 
 export const metadata: Metadata = { title: T.libraryTitle };
@@ -8,6 +9,7 @@ export const metadata: Metadata = { title: T.libraryTitle };
 /**
  * Library (menu plan, owner 6 Dec 2026): ready agents. "use" opens a new chat with the order text filled in; the user
  * changes the [bracketed] words and sends it. Nothing runs until the user sends (the normal order flow and its checks).
+ * M14.2: the last row imports a Chrome Recorder file; it ends on the result card with [Save] in a new chat.
  */
 export default function LibraryPage() {
   return (
@@ -33,6 +35,7 @@ export default function LibraryPage() {
           </div>
           <UseButton order="" label={T.makeOwn} />
         </li>
+        <ImportRow />
       </ul>
     </>
   );

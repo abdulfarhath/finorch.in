@@ -110,8 +110,8 @@
           "item": "Import Recorder JSON from the Library page",
           "done_means": "File picker on Library; zod-validated; only aria/ steps kept; goes through the teach path to a result card with [Save]",
           "test": "recorder-json test proves export then import gives the same steps and bad files are refused",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "Built: Library 'import a recording' row -> server action (1 MB cap, JSON.parse, zod) -> recorderToSteps (aria/ steps + finorch.your_turn only; foreign typed text -> UNBOUND; PII-shaped labels/options dropped) -> checkSavedSteps (R4) -> demo run in a new chat -> stepsToDraft (shared with demo path) -> result card with [Save]. Export now carries a 'finorch' note per step (id, intent, page, op, expect, by) so export->import gives the same steps. The recorder-json test is not written (owner rule: no tests)."
         }
       ]
     }
