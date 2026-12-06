@@ -38,5 +38,7 @@ export const zTidy = z.strictObject({
   steps: z.array(z.strictObject({ id: z.string().max(64), intent: z.string().max(60), idempotent: z.boolean() })).max(200),
   merge: z.array(z.string().max(64)).max(200),
   keywords: z.array(z.string().max(40)).min(3).max(8),
+  /** Shortcut 288: the value names that are facts about the user (not inputs of this task); decides the params' `fact` flag. */
+  facts: z.array(z.string().regex(/^session\.[a-z0-9_]+$/)).max(40).default([]),
 });
 export type Tidy = z.infer<typeof zTidy>;

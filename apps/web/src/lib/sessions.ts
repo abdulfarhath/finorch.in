@@ -11,9 +11,10 @@ import {
   addAskedRunValue, and, asc, chatValues, chats, clearRunValues, eq, getWorkSession, inArray, isBuiltInValue, profileValues, putChatValue,
   putProfileValue, putRunValue, runValueRows, runValues, runs, sessionFiles, sessionNameOf, type RunValueRow, type SessionValueSource, type Tx,
 } from "@orchesh/db";
-import { FIELD_VALIDATORS, TASK_WORDS, isProfileFactName, isSessionFileName, isSessionValueName, isSecretName, validatorOfName } from "@orchesh/shared";
+import { type FactFlags, FIELD_VALIDATORS, TASK_WORDS, isProfileFact, isSessionFileName, isSessionValueName, isSecretName, validatorOfName } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
 import { auditAs } from "./audit";
+import { declaredFactFlags } from "./value-facts";
 import type { Found } from "./value-extract";
 
 type User = { id: string };
@@ -130,12 +131,12 @@ export async function filledValueNames(tx: Tx, userId: string, runId: string | n
 
 /**
  * CORE2-1b (D-core2-1b2): where a value given with NO run open goes. A profile fact (PAN, GSTIN, name, address:
- * isProfileFactName) goes to the user's profile; any other name is a task input and waits in the chat for its next
+ * isProfileFact: the flag a saved skill declares, else the word list) goes to the user's profile; any other name is a task input and waits in the chat for its next
  * run (chat_values). With no chat it is refused: a task input always belongs to an order.
  */
 export type NoRunScope = { kind: "profile" } | { kind: "chat"; chatId: string } | { kind: "refused" };
-export const noRunScope = (name: string, chatId: string | null | undefined): NoRunScope =>
-  isProfileFactName(name) ? { kind: "profile" } : chatId ? { kind: "chat", chatId } : { kind: "refused" };
+export const noRunScope = (name: string, chatId: string | null | undefined, declared?: FactFlags): NoRunScope =>
+  isProfileFact(name, declared) ? { kind: "profile" } : chatId ? { kind: "chat", chatId } : { kind: "refused" };
 
 /** A chat of the caller (RLS: own chats only), or a plain-words error. */
 async function ownChat(tx: Tx, chatId: string): Promise<void> {
@@ -190,6 +191,8 @@ export async function saveExtractedValues(
     for (const r of await tx.select({ name: profileValues.name, h: profileValues.textHash }).from(profileValues).where(eq(profileValues.userId, user.id))) byName.set(sessionNameOf(r.name), r.h);
   }
   const saved: string[] = [];
+  // Shortcut 288: only a file outside any order decides profile or not, and only then are the skills' flags read.
+  const declared = !s.runId && !s.chatId ? await declaredFactFlags(tx, user.id) : undefined;
   for (const f of s.found) {
     const h = textHash(f.value);
     const family = [...byName.entries()].filter(([n]) => n === f.base || n.startsWith(`${f.base}_`) && /^\d+$/.test(n.slice(f.base.length + 1)));
@@ -201,7 +204,7 @@ export async function saveExtractedValues(
     if (!name || !isSessionValueName(name) || isBuiltInValue(name)) continue;
     if (s.runId) await putRunValue(tx, { userId: user.id, runId: s.runId, name, value: f.value, source: "upload", label });
     else if (s.chatId) await putChatValue(tx, { userId: user.id, chatId: s.chatId, sessionId: s.sessionId, name, value: f.value, source: "upload", label });
-    else if (isProfileFactName(name)) await putProfileValue(tx, { userId: user.id, name, value: f.value, source: "upload", label });
+    else if (isProfileFact(name, declared)) await putProfileValue(tx, { userId: user.id, name, value: f.value, source: "upload", label });
     else continue;
     byName.set(name, h);
     saved.push(name);
@@ -290,6 +293,7 @@ export async function saveMissingData(
   if (s.runId) await runOfSession(tx, s.runId, s.sessionId);
   else if (s.chatId) await ownChat(tx, s.chatId);
   const where: string[] = [];
+  let declared: FactFlags | undefined; // read once, only when a value is given with no run open
   const filled: string[] = [];
   const errors: MissingDataResult["errors"] = [];
   for (const { key, value } of s.values) {
@@ -303,7 +307,8 @@ export async function saveMissingData(
       await putRunValue(tx, { userId: user.id, runId: s.runId, name: key, value: c.value, source: src.source === "ai_ask" ? "ai_ask" : "you", ...(src.label ? { label: src.label } : {}) });
       if (s.keep) await putProfileValue(tx, { userId: user.id, name: key, value: c.value, source: "you" });
     } else {
-      const scope = noRunScope(key, s.chatId);
+      declared ??= await declaredFactFlags(tx, user.id);
+      const scope = noRunScope(key, s.chatId, declared);
       if (scope.kind === "refused" || (scope.kind === "chat" && isSecretName(key))) {
         errors.push({ key, error: "Give this with an order: it belongs to a task." });
         continue;

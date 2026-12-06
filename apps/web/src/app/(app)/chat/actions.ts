@@ -1306,16 +1306,27 @@ export async function endUnstartedRun(input: unknown): Promise<ChatResult> {
  * session, the session named by the client, or the user's default session (loop 11.2). The client then posts the file
  * to POST /api/sessions/:id/files.
  */
-export async function uploadSession(input: unknown): Promise<{ sessionId?: string; error?: string }> {
-  const p = z.strictObject({ sessionId: zId.optional(), runId: zId.optional() }).safeParse(input ?? {});
+export async function uploadSession(input: unknown): Promise<{ sessionId?: string; chatId?: string; error?: string }> {
+  const p = z.strictObject({ sessionId: zId.optional(), runId: zId.optional(), chatId: zId.optional() }).safeParse(input ?? {});
   if (!p.success) return { error: "Invalid upload." };
   return withRequestUser(async (tx, user) => {
     if (p.data.runId) {
       const [run] = await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, p.data.runId)).limit(1);
       if (run) return { sessionId: run.sessionId };
     }
-    if (p.data.sessionId) return { sessionId: p.data.sessionId };
-    return { sessionId: (await userSession(tx, user.id)).id };
+    // Shortcut 287: the chat the file is for is made (or found) BEFORE the upload, so a file attached before a brand-new
+    // chat has an id still belongs to an order: it is the chat `giveOrder` will use (the same `chatFor`: the named chat,
+    // else the session's chat, else the newest chat).
+    let chatId: string;
+    try {
+      chatId = await chatFor(tx, user, { ...(p.data.chatId ? { chatId: p.data.chatId } : {}), ...(p.data.sessionId ? { sessionId: p.data.sessionId } : {}) });
+    } catch (e) {
+      if (e instanceof ChatNotFound) return { error: e.message };
+      if (e instanceof SessionError) return { error: "This session was not found." }; // a session that is not the caller's
+      throw e;
+    }
+    if (p.data.sessionId) return { sessionId: p.data.sessionId, chatId };
+    return { sessionId: (await userSession(tx, user.id)).id, chatId };
   });
 }
 

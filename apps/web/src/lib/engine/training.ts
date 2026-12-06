@@ -75,7 +75,7 @@ import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { progressFrame, type ProgressStep } from "./progress-frame";
-import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
+import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
 import { asPost, checkPost, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
 import { paramHashes } from "./replay-v4";
 
@@ -2020,7 +2020,9 @@ async function finish(l: Live, note?: string) {
   steps = checked.steps;
   notes.push(...checked.notes);
   // CORE2-3: recipe v2 (file format 4): params, start, pages by URL pattern + landmarks, strict targets, kinds.
-  const v4 = toFormat4({ steps, startUrl: tr.startUrl, host: tr.domains[0], pageOf: tr.pageOf ?? {}, tagOf });
+  const made4 = toFormat4({ steps, startUrl: tr.startUrl, host: tr.domains[0], pageOf: tr.pageOf ?? {}, tagOf });
+  // Shortcut 288: the tidy call says which values are facts about the user; the params carry that as `fact`.
+  const v4 = made4 && { ...made4, params: markFacts(made4.params ?? [], steps, tidied?.facts) };
   if (!tr.domains.length) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
     return pauseWith(l, "FINORCH does not know which site this training ran on (no start page and no OPEN step). Stop it and train again with a start page.", "UNKNOWN");

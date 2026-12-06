@@ -144,6 +144,7 @@ export const tidyPolicy: Policy = (req) => {
     steps: steps.map((s) => ({ id: s.id, intent: s.intent.slice(0, 60), idempotent: false })),
     merge: [],
     keywords: ["bench", "task", "saved"],
+    facts: [],
   };
 };
 

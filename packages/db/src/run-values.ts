@@ -16,9 +16,9 @@ import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { FIELD_VALIDATORS, isSecretName, isSessionValueName, labelOfName, validatorOfName } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
 import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
-import { vaultSetCiphertext, type Tx } from "./client.ts";
+import { vaultSetCiphertext, type Db, type Tx } from "./client.ts";
 import {
-  chatValues, piiVault, profileValues, runValues, runs, sessionValues, workSessions, type ChatValueSource, type ProfileValueSource,
+  SESSION_RETENTION_DAYS, chatValues, piiVault, profileValues, runValues, runs, sessionValues, workSessions, type ChatValueSource, type ProfileValueSource,
   type RunValueSource,
 } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
@@ -495,4 +495,30 @@ export async function takeChatValues(tx: Tx, t: { chatId: string; runId: string 
     await tx.delete(piiVault).where(eq(piiVault.token, r.token));
   }
   return out;
+}
+
+/** Shortcut 287: a value waits in a chat at most this long, whatever the user's retention is. */
+export const CHAT_VALUE_MAX_DAYS = 30;
+
+/**
+ * Shortcut 287: expires the values waiting in chats (chat_values). A task input given with no run open must not wait
+ * for ever: a row goes after CHAT_VALUE_MAX_DAYS, or after the user's `sessionRetentionDays` when that is shorter
+ * (the chat's retention), counted from its last change, or when its work session is past `delete_after`. The vault row
+ * goes with it, in the same transaction. Runs on the jobs pool (BYPASSRLS, A-16: the retention job). Returns how many
+ * rows were deleted. Names and counts only.
+ */
+export async function expireChatValues(db: Db): Promise<number> {
+  return db.transaction(async (tx) => {
+    const due = await tx.execute<{ token: string }>(sql`
+      delete from chat_values cv using work_sessions ws, users u
+      where ws.id = cv.session_id and u.id = cv.user_id
+        and (cv.updated_at < now() - make_interval(days => least(${CHAT_VALUE_MAX_DAYS},
+               case when (u.settings->>'sessionRetentionDays') ~ '^[0-9]+$' and (u.settings->>'sessionRetentionDays')::int > 0
+                    then (u.settings->>'sessionRetentionDays')::int else ${SESSION_RETENTION_DAYS} end))
+             or ws.delete_after < now())
+      returning cv.vault_token as token`);
+    const tokens = due.rows.map((r) => r.token);
+    if (tokens.length) await tx.delete(piiVault).where(inArray(piiVault.token, tokens));
+    return tokens.length;
+  });
 }
