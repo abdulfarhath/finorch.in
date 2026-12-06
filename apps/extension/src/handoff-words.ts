@@ -77,6 +77,17 @@ export function handoffWords(kind: string, site: string | null | undefined): Han
 }
 
 /**
+ * D-core2-2d (D-cc2): the side panel at an approve gate (the chat shows "Click Send?" [Yes] [No]): the same question,
+ * and the main button is [Yes] (FINORCH clicks only after it; "No" and other words are the chat's).
+ */
+export function approveWords(site: string | null | undefined): HandoffWords {
+  const s = siteName(site);
+  return isSendSite((site ?? "").toLowerCase())
+    ? { button: "Yes, click Send", line: `Click Send in ${s}? Press Yes and FINORCH clicks it. To change something, answer in the chat.` }
+    : { button: "Yes, click Submit", line: `Click Submit in ${s}? Press Yes and FINORCH clicks it. To change something, answer in the chat.` };
+}
+
+/**
  * M8 F6: chat words for a hand-off. They never send the user to the extension side panel: the step is done in the
  * site's tab and the button is the one on the card in this chat ("Do it in the WhatsApp tab, then press “done” here.").
  */

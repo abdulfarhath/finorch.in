@@ -89,6 +89,8 @@ export class FakeExtension {
   private pinOrigin: string | undefined;
   private lastLook: Look | undefined;
   gate: HandoverKind | null = null;
+  /** D-core2-2d: the server's approve gate id (`gate` frame with `approve`): the panel's main button is [Yes]. */
+  approveGate: string | null = null;
   phase: Phase = "running";
   private queue: Promise<void> = Promise.resolve();
   pending = 0;
@@ -276,10 +278,12 @@ export class FakeExtension {
       case "gate":
         this.phase = this.phase === "stuck" ? "running" : this.phase;
         this.gate = f.gate;
+        if (f.approve && f.gate_id) this.approveGate = f.gate_id;
         return;
       case "gate_closed": {
         if (this.phase === "stuck") this.phase = "running";
         this.gate = null;
+        this.approveGate = null;
         return;
       }
       case "stuck":
@@ -432,15 +436,18 @@ export class FakeExtension {
 
   private async continueGate(): Promise<void> {
     this.gate = null;
+    this.approveGate = null;
     this.send({ t: "continue" });
     await this.sendFresh();
   }
 
   // ── the user in the side panel ──────────────────────────────────────────────────────────────────────────
 
-  /** "i did it, continue" (a gate or a stuck step). */
+  /** The panel's main button: "i did it, continue" (a gate or a stuck step), or [Yes] at an approve gate (D-core2-2d). */
   pressContinue(): Promise<void> {
     return this.queued(async () => {
+      // As the real panel: at an approve gate it sends `approve` with the gate id and keeps its gate (the click needs it).
+      if (this.gate === "SUBMIT" && this.approveGate) return this.send({ t: "approve", gate_id: this.approveGate });
       if (this.phase === "stuck") {
         this.phase = "running";
         this.send({ t: "continue" });

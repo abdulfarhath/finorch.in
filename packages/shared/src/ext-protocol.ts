@@ -97,7 +97,15 @@ export const zServerFrame = z.discriminatedUnion("t", [
     tab_origin: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).optional(),
   }),
   z.object({ t: z.literal("do"), run_id: z.string(), seq: zSeq, act: obj, value_ttl_ms: z.int().min(0).max(30000).optional() }),
-  z.object({ t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind, step_id: zStepId.optional() }),
+  z.object({
+    t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind, step_id: zStepId.optional(),
+    /**
+     * D-core2-2d (D-cc2): the server's gate id when the chat shows "Click <label> on <site>?" [Yes] [No] for this
+     * SUBMIT gate (`approve`). The side panel's main button is then the same [Yes]: it sends `approve` with this id.
+     */
+    gate_id: z.string().min(1).max(64).optional(),
+    approve: z.literal(true).optional(),
+  }),
   z.object({ t: z.literal("focus_tab"), run_id: z.string(), seq: zSeq }),
   /** EXTENSION: the gate was closed in the app (chat or run page "continue"): drop the panel's gate, the run goes on. */
   z.object({ t: z.literal("gate_closed"), run_id: z.string(), seq: zSeq }),
@@ -231,6 +239,12 @@ export const zClientFrame = z.discriminatedUnion("t", [
      */
     auto: z.literal(true).optional(),
   }),
+  /**
+   * D-core2-2d (D-cc2): the user pressed Yes in the side panel at an approve gate (`gate` frame with `approve`). The
+   * server takes it as the chat's [Yes] for `gate_id` (the controller's `approve`): it sends `approve_click`, never
+   * for another gate. The extension keeps its SUBMIT gate open (approve_click needs it).
+   */
+  z.object({ t: z.literal("approve"), run_id: z.string(), seq: zSeq, gate_id: z.string().min(1).max(64) }),
   z.object({ t: z.literal("manual_step"), run_id: z.string(), seq: zSeq, step: zManualStep }),
   /**
    * M12 J3: the answer to `approve_click`. ok: the element was clicked (a `continue` follows, as after the user's

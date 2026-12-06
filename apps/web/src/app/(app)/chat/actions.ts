@@ -19,7 +19,7 @@ import {
   saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type HandoverKind, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -57,7 +57,7 @@ import { runIsOpen } from "@/lib/brain/context";
 import { loadBrainFacts, type LoadedFacts } from "@/lib/brain/load";
 import { choiceCard, type BrainButton, type BrainCall, type BrainHands } from "@/lib/brain/tools";
 import { controllerText } from "@/lib/controller/brain-context";
-import { claimVia, handleUserEvent, type EffectOut, type Effects, type Handled, type HandleDeps, type ReplyButton, type RuleAnswer, type UserEvent } from "@/lib/controller/handle";
+import { claimVia, handleUserEvent, type EffectOut, type Effects, type Handled, type HandleDeps, type PanelFrame, type ReplyButton, type RuleAnswer, type UserEvent } from "@/lib/controller/handle";
 import { bare, type Intent } from "@/lib/controller/intent";
 import { loadControllerFacts } from "@/lib/controller/load";
 import { loadReview, ReviewError } from "@/lib/review";
@@ -164,6 +164,12 @@ type ControlOut = {
   start?: ExtStart; site?: ChatResult; dispatch?: DispatchInput; answer?: { runId: string; saved: string[] }; plan?: string[]; tok: number;
   /** D-rev22 (5): the user message id of a words event (= its event id). */
   msgId?: string;
+  /**
+   * D-core2-2d: a side panel event. Its continue / control effect is the run loop's own frame handler (training.ts
+   * onContinue / onControl, loop.ts onContinue): the effect marks `toLoop` and the gateway hands the frame on after
+   * the commit, so the panel keeps its loop behaviour while the controller decides whether it is allowed.
+   */
+  panel?: { toLoop: boolean };
 };
 
 /** M10 / CORE2-2: honest lines when an effect could not do what the intent asked (never a canned refusal). */
@@ -180,12 +186,15 @@ const VALUE_STILL_ASKED = (label: string) => `I still need the ${label}. Type it
 const REDO_WORDS = "Do the last step again: clear the field first, type the text once, then check it.";
 
 /** One user act through the controller: words, a card button or a side panel frame (`ev` gets the chat id). */
-async function controlChat(where: Where, ev: (chatId: string) => UserEvent, o: { agentId?: string; msgId?: string } = {}): Promise<ChatResult> {
+async function controlChat(
+  where: Where, ev: (chatId: string) => UserEvent,
+  o: { agentId?: string; msgId?: string; panel?: { toLoop: boolean }; handled?: (h: Handled) => void } = {},
+): Promise<ChatResult> {
   let out: ControlOut;
   try {
     out = await withRequestUser(async (tx, user) => ({
       userId: user.id, chatId: await chatFor(tx, user, where), ...(o.agentId ? { agentId: o.agentId } : {}), ...(where.sessionId ? { sessionId: where.sessionId } : {}),
-      runId: null, checking: [], ended: [], after: [], tok: 0, ...(o.msgId ? { msgId: o.msgId } : {}),
+      runId: null, checking: [], ended: [], after: [], tok: 0, ...(o.msgId ? { msgId: o.msgId } : {}), ...(o.panel ? { panel: o.panel } : {}),
     }));
   } catch (e) {
     return refuse(e, where.chatId);
@@ -194,6 +203,7 @@ async function controlChat(where: Where, ev: (chatId: string) => UserEvent, o: {
   let h: Handled;
   try {
     h = await handleUserEvent(chatId, ev(chatId), liveDeps(out));
+    o.handled?.(h);
   } catch (e) {
     if (e instanceof SessionActionError) return { error: e.message };
     return refuse(e, chatId);
@@ -369,6 +379,10 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
     }
     return ok(ruleSavedWords(ms.length > 0, verdict));
   };
+  const toLoop = (): EffectOut => {
+    out.panel!.toLoop = true;
+    return ok();
+  };
   const merge = (o: OrderOut) => {
     if (o.start) out.start = o.start;
     if (o.site) out.site = o.site;
@@ -445,10 +459,17 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       return ok();
     },
     controlRun: async (runId, action) => {
+      if (out.panel) return toLoop();
       const r = await savepoint((sp) => controlRun(sp, who(user), runId, action));
       if (r instanceof RunError) return fail(r.message);
       moved(r);
       return ok();
+    },
+    takeOver: async (runId) => {
+      if (out.panel) return toLoop();
+      const r = await savepoint((sp) => takeOverRun(sp, user, runId));
+      if (r instanceof RunError) return fail(r.message);
+      return ok("The run is yours now.");
     },
     dropStart: async (c) => {
       siteAsks.delete(askKey(user.id, c));
@@ -456,6 +477,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       return ok();
     },
     humanDone: async (runId, force) => {
+      if (out.panel && !force) return toLoop(); // training.ts onContinue: humanDone on the stuck step
       const r = await humanDone(tx, runId, force ? { force: true, stepId: force } : {});
       if (!r) return null;
       moved(r);
@@ -463,6 +485,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       return ok();
     },
     pageLoadAgain: async (runId) => {
+      if (out.panel) return toLoop();
       const r = await pageLoadAgain(tx, runId);
       if (!r) return fail();
       moved(r);
@@ -608,6 +631,7 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       if ((await statusOf(runId))?.status === zRunStatus.enum.ready_to_submit) return fail(REVIEW_NOT_SEEN);
       const w = await waitingAsk(tx, chatId);
       if (w?.runId === runId) return fail(VALUE_STILL_ASKED(w.label));
+      if (out.panel) return toLoop(); // the loop's onContinue closes the gate (or does the stuck step) after commit
       if (!g) {
         const r = await humanDone(tx, runId, {});
         if (r) {
@@ -1286,14 +1310,14 @@ export async function uploadSession(input: unknown): Promise<{ sessionId?: strin
  * CORE2-2 (A10): a card button of `runId` through the controller, in the run's own chat. The button names its run;
  * when that is not the chat's run now (`other`, else an old card) the controller does not act on another run.
  */
-async function runButton(runId: string, where: Where, intent: Intent, o: { id?: string; other?: () => Promise<ChatResult>; force?: string } = {}): Promise<ChatResult> {
+async function runButton(runId: string, where: Where, intent: Intent, o: { id?: string; other?: () => Promise<ChatResult>; force?: string; takeOver?: true } = {}): Promise<ChatResult> {
   const at = await withRequestUser(async (tx) => {
     const chatId = await chatOfRun(tx, runId);
     return chatId ? { chatId, run: (await chatTaskStateOf(tx, chatId))?.runId ?? null } : null;
   });
   if (!at) return { error: "This task is not in a chat any more." };
   if (at.run !== runId) return o.other ? o.other() : { error: CONTROL_TERMS.oldQuestion };
-  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent, ...(o.force ? { force: o.force } : {}) }));
+  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent, ...(o.force ? { force: o.force } : {}), ...(o.takeOver ? { takeOver: true as const } : {}) }));
 }
 
 /**
@@ -1301,7 +1325,7 @@ async function runButton(runId: string, where: Where, intent: Intent, o: { id?: 
  * The run must be its chat's current run; otherwise `notCurrent` and the run page keeps its own path (an old run, or a
  * run with no chat). The intent decides nothing alone: the controller checks it against the chat's state.
  */
-const zRunControl = z.strictObject({ runId: zId, intent: z.enum(["pause", "resume", "stop", "confirm_done", "approve"]) });
+const zRunControl = z.strictObject({ runId: zId, intent: z.enum(["pause", "resume", "stop", "confirm_done", "approve", "take_over"]) });
 export async function runControlEvent(input: unknown): Promise<ChatResult & { notCurrent?: true }> {
   const p = zRunControl.safeParse(input);
   if (!p.success) return { error: "Invalid action." };
@@ -1315,9 +1339,59 @@ export async function runControlEvent(input: unknown): Promise<ChatResult & { no
   // The run page's confirm is the field review only; never a click on Send from here (D-cc2: the chat's [Yes]).
   if (intent === "approve" && mine !== zRunStatus.enum.ready_to_submit) return { notCurrent: true };
   // approve here = the field-review confirm (wait:review): no gate id, so the oldCard check cannot hold an open gate.
-  return runButton(runId, {}, { intent } as Intent, {
+  // D-core2-2d (A1): take over = `pause` with the reason take_over.
+  return runButton(runId, {}, (intent === "take_over" ? { intent: "pause" } : { intent }) as Intent, {
     other: async () => ({ notCurrent: true }) as ChatResult,
+    ...(intent === "take_over" ? { takeOver: true as const } : {}),
   });
+}
+
+const zPanelEvent = z.strictObject({
+  runId: zId,
+  /** The frame's run id + seq (gateway): a resent frame is one event. */
+  id: z.string().min(1).max(120),
+  act: z.discriminatedUnion("t", [
+    z.strictObject({ t: z.literal("continue") }),
+    z.strictObject({ t: z.literal("control"), action: z.enum(["pause", "resume", "stop", "take_over"]) }),
+    z.strictObject({ t: z.literal("approve"), gate_id: z.string().min(1).max(64) }),
+  ]),
+});
+
+/**
+ * D-core2-2d: a side panel press (the run socket's continue / control / approve frame) as a controller event of the
+ * run's chat. The user is the request user: the device's user inside lib/controller/panel.ts (`asDeviceUser`), so RLS
+ * sees only that user's runs; a client calling this acts as itself. `toLoop`: hand the frame to the run's loop (the
+ * controller allowed it and the loop's handler is the effect; or the run is not its chat's current run, or the state
+ * does not take it: the loop's own guards, as before). A panel [Yes] is never handed on: approve_click or nothing.
+ */
+export async function panelControlEvent(input: unknown): Promise<{ toLoop: boolean; error?: string }> {
+  const p = zPanelEvent.safeParse(input);
+  if (!p.success) return { toLoop: false, error: "Invalid action." };
+  const { runId, id, act } = p.data;
+  const at = await withRequestUser(async (tx) => {
+    const chatId = await chatOfRun(tx, runId);
+    return chatId ? { chatId, run: (await chatTaskStateOf(tx, chatId))?.runId ?? null } : null;
+  });
+  if (!at || at.run !== runId) return { toLoop: act.t !== "approve" };
+  const frame: PanelFrame = act.t === "approve" ? { t: "approve", gateId: act.gate_id } : act.t === "continue" ? { t: "continue" } : { t: "control", action: act.action };
+  const panel = { toLoop: false };
+  let h: Handled | undefined;
+  const r = await controlChat({ chatId: at.chatId }, () => ({ via: "panel", id, frame }), { panel, handled: (x) => { h = x; } });
+  if (panel.toLoop) return { toLoop: true };
+  // Not taken by this state (or no intent): the loop's own guards decide, as before the controller. A [Yes] is not.
+  if (act.t !== "approve" && (!h?.action || h.action.kind === "not_allowed")) return { toLoop: true };
+  // Refused (a SUBMIT wait with no send seen, a value still asked): the panel dropped its gate when it sent the
+  // frame, so the open gate is announced again (an approve gate with its id: the panel's [Yes] again).
+  if (act.t === "continue") {
+    const g = await withRequestUser(async (tx) => {
+      const [open] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents)
+        .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+      // An approve gate only when the code knows the control to click (the chat's "Click <label>?" card).
+      return open ? { ...open, approve: (await approveCheck(tx, runId, open.id)).ok } : undefined;
+    });
+    if (g) sendToRun(runId, { t: "gate", gate: g.kind as HandoverKind, ...(g.approve ? { gate_id: g.id, approve: true as const } : {}) });
+  }
+  return { toLoop: false, ...(r.error ? { error: r.error } : {}) };
 }
 
 export async function runAction(input: unknown, place?: unknown): Promise<ChatResult> {
@@ -1460,8 +1534,15 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       }
 
       case "take_over":
-        await inChat((tx, user) => takeOverRun(tx, user, a.runId));
-        return paths({ status: "The run is yours now." });
+        // D-core2-2d (A1): take over = the controller's `pause` with the reason take_over (takeOverRun is its effect).
+        // A run that is not its chat's run now keeps the old path (it pauses only that run).
+        return runButton(a.runId, where, { intent: "pause" }, {
+          takeOver: true,
+          other: async () => {
+            await inChat((tx, user) => takeOverRun(tx, user, a.runId));
+            return paths({ status: "The run is yours now." });
+          },
+        });
       case "gate_input_save":
         await inChat((tx, user) => saveGateInput(tx, user, { runId: a.runId, stepNo: a.stepNo, value: a.value }));
         return paths({ status: "Saved." });

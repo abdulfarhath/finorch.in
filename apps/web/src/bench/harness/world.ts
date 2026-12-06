@@ -15,6 +15,7 @@ import { gatewayIdle, startGateway } from "@/lib/ws/gateway";
 import { laterIdle } from "@/lib/later";
 import "@/lib/engine/loop";
 import "@/lib/engine/training";
+import "@/lib/controller/panel"; // D-core2-2d: the side panel presses go through the controller (as server.ts)
 import { benchDb, type BenchDb } from "./db";
 import { brainPolicy, orderSitePolicy, orderValuesPolicy, resolverPolicy, routePolicy, routeSkillPolicy, summaryPolicy, tidyPolicy, type BrainWords } from "./brain-policy";
 import { liteScript, siteScript, whatsappScript, youtubeScript, type ExplorerScript } from "./explorer-policy";

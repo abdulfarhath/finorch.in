@@ -370,6 +370,7 @@ async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promis
  * gate state and refuses every act until Continue (R1), the run just gets no new row.
  */
 async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean; why?: string } = {}) {
+  let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   const status = await tx(st, async (t) => {
     if (opts.row && stepId) {
       await rec(t, st, stepId, opts.row);
@@ -393,7 +394,10 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
-    if (prev?.kind !== kind && approve) await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0]));
+    if (prev?.kind !== kind && approve) {
+      await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0]));
+      approveGate = gate.id;
+    }
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
     else if (prev?.kind !== kind) {
       const intent = st.recipe.steps.find((s) => s.id === stepId)?.intent;
@@ -407,7 +411,10 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   if (!status) return;
   notify(st.runId, status);
   brainEventLater(st.userId, st.runId, "gate", `${kind}|${stepId ?? ""}`); // M10 I8
-  if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
+  // D-core2-2d: an approve gate is announced with its id (also when the extension found the gate itself), so the
+  // side panel's main button is the chat's [Yes] for that gate.
+  if (approveGate) sendToRun(st.runId, { t: "gate", gate: kind, gate_id: approveGate, approve: true });
+  else if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
 }
 
 async function confirmHuman(st: RunState, list: RecipeStep[], pageSig: string | undefined) {
@@ -1160,6 +1167,7 @@ async function onApproved(st: RunState, ok: boolean) {
     if (ok) return writeReplayCard(t, st.userId, st.sessionId, textCard(clickedWords(target)));
     await writeReplayCard(t, st.userId, st.sessionId, textCard(reaskWords(target)));
     await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, g.id, target, st.host ?? st.recipe.domains[0]));
+    sendToRun(st.runId, { t: "gate", gate: g.kind as HandoverKind, gate_id: g.id, approve: true }); // D-core2-2d: asked again
   }).catch((e: unknown) => logErr("approved", st.runId, e));
 }
 

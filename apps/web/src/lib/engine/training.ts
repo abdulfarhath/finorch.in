@@ -903,6 +903,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   const host = pageHost(l.host);
   let review = false;
   let secret: string | null = null; // M12 J4: in memory only until the one secret_fill frame leaves
+  let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
     const held = kind === "SUBMIT" && o.target?.label !== undefined ? await sessionValueHashes(t, l.sessionId) : new Set<string>();
@@ -940,6 +941,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     // in the site and say so (the continue / done words): the gate stays an ordinary SUBMIT gate on the server.
     if (mayApprove(kind) && g?.target) {
       await appendRunCard(t, l.userId, l.sessionId, approveCard(l.runId, gate.id, g.target, site), l.runId);
+      approveGate = gate.id;
       return;
     }
     if (pw && host && g && !g.filled) {
@@ -968,9 +970,9 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   await notify(l);
   brainEventLater(l.userId, l.runId, "gate", kind); // M10 I8
   if (!review && o.announce) {
-    sendToRun(l.runId, { t: "gate", gate: kind });
+    sendToRun(l.runId, approveGate ? { t: "gate", gate: kind, gate_id: approveGate, approve: true } : { t: "gate", gate: kind });
     sendToRun(l.runId, { t: "focus_tab" });
-  }
+  } else if (approveGate) sendToRun(l.runId, { t: "gate", gate: kind, gate_id: approveGate, approve: true }); // D-core2-2d
   if (secret !== null && snap && host) {
     const value = secret;
     secret = null;

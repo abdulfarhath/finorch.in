@@ -80,7 +80,7 @@ scenario("words:review-after-end-no-run-not-found", { invariants: false }, async
 // `continue` ("I did it"); since D-rev22 a closed wait is never the send, so the run asks again (nothing sent, not
 // done) instead of ending done. It needs the panel to send the approve and the
 // panel frames to reach the controller with the socket's user (the extension and gateway are the CORE2-5 lane's now).
-scenario("words:buttons-and-side-panel-same-path", { knownRed: "CORE2-2", invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+scenario("words:buttons-and-side-panel-same-path", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   // The same "Click Send?" answered three ways: the chat's [Yes], the word "yes", the side panel's button.
   const outcome: Record<string, { sent: number; status: string }> = {};
   // Each way in its own chat; the run of the way before is ended first.

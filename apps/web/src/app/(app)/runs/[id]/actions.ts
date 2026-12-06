@@ -43,7 +43,7 @@ export async function runPageAction(input: unknown): Promise<RunActionResult> {
       }
     }
     // CORE2-2 phase 2: a run that is its chat's current run goes through the one controller (same path as the chat).
-    const asIntent = { pause: "pause", resume: "resume", stop: "stop", continue: "confirm_done", confirm: "approve" } as const;
+    const asIntent = { pause: "pause", resume: "resume", stop: "stop", continue: "confirm_done", confirm: "approve", take_over: "take_over" } as const;
     if (action in asIntent) {
       const c = await runControlEvent({ runId, intent: asIntent[action as keyof typeof asIntent] });
       if (!c.notCurrent) {

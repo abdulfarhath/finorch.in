@@ -17,11 +17,12 @@ import { CONTROL_TERMS, type ControlAction } from "@orchesh/shared";
 import { looksLikeSecretReply, SECRET_NOT_KEPT } from "../brain/context";
 import { hintHasSecret } from "../engine/hints";
 import { bare, zIntent, type Intent, type IntentName } from "./intent";
+import { checkWait, waitFacts, type CheckWait } from "./check-wait";
 import { deriveState, stateKey, type ControllerFacts, type ControllerState } from "./state";
 import { allowedIntents, decide, type Action, type ActionKind } from "./table";
 
 /** The side panel frames that carry a user act (packages/shared ext-protocol.ts zClientFrame). */
-export type PanelFrame = { t: "continue"; auto?: true } | { t: "control"; action: ControlAction };
+export type PanelFrame = { t: "continue"; auto?: true } | { t: "control"; action: ControlAction } | { t: "approve"; gateId: string };
 
 /**
  * One user act. `id`: its idempotency key (the stored message id; the card's message id + its action for a button;
@@ -50,6 +51,8 @@ export type ButtonExtra = {
   force?: string;
   /** The site rule card's choice. */
   rule?: RuleAnswer;
+  /** D-core2-2d (A1): "take over" = `pause` with the reason take_over (the AI is off, the user works by hand). */
+  takeOver?: true;
 };
 
 /** A button under the controller's own reply (phase 2 maps it to a card action that sends this intent back). */
@@ -73,6 +76,8 @@ export interface Effects {
   unparkRun(chatId: string, runId: string): Promise<EffectOut>;
   /** lib/runs.ts controlRun:19. */
   controlRun(runId: string, action: "pause" | "resume" | "stop"): Promise<EffectOut>;
+  /** D-core2-2d: engine/api.ts takeOverRun (pause, held = take_over for a learning run). */
+  takeOver(runId: string): Promise<EffectOut>;
   /** A start with no run yet (site question, held start) is dropped: the part of chat/actions.ts newChat:639 that drops them. */
   dropStart(chatId: string): Promise<EffectOut>;
   /**
@@ -159,6 +164,8 @@ export interface HandleDeps {
   transaction<T>(chatId: string, fn: (t: LockedChat) => Promise<T>): Promise<T>;
   /** ORCHESH_BRAIN (brain.ts brainOn). Off: buttons and "/" commands only. */
   brainOn: boolean;
+  /** check-wait.ts `checkWait` (default). CORE2-4 extends that function; a test may pass its own. */
+  checkWait?: CheckWait;
   /**
    * The brain (phase 2: brainChat with brain-context.ts intentTool(allowed)). It stores the user's message (I4: typed
    * values saved and masked) and returns its pick: an intent from `allowed` and its words. null: no answer.
@@ -230,10 +237,15 @@ export function secretGuard(s: ControllerState, text: string): boolean {
 const DONE_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.done, intent: bare("confirm_done") });
 const STOP_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.stop, intent: bare("stop") });
 
-/** A panel frame as an intent. take_over and skip keep their own path in phase 1 (null here). */
+/**
+ * A panel frame as an intent. D-core2-2d: the panel's [Yes] at an approve gate is `approve` with its gate id (the
+ * chat's [Yes], D-cc2); take_over is `pause` (A1, its reason rides in the frame); skip stays a data frame (null).
+ */
 export function panelIntent(f: PanelFrame): Intent | null {
   if (f.t === "continue") return bare("confirm_done");
+  if (f.t === "approve") return { intent: "approve", gateId: f.gateId };
   if (f.action === "pause" || f.action === "resume" || f.action === "stop") return bare(f.action);
+  if (f.action === "take_over") return bare("pause");
   return null;
 }
 
@@ -306,7 +318,7 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
 }
 
 /** Runs one decided action through the effects. Pure dispatch: the table decided; this only composes calls. */
-async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, chatId: string, text: string, fx: Effects, extra: ButtonExtra & { pressed?: boolean } = {}): Promise<EffectOut> {
+async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, chatId: string, text: string, fx: Effects, extra: ButtonExtra & { pressed?: boolean } = {}, check: CheckWait = checkWait): Promise<EffectOut> {
   const id = s.runId;
   const no: EffectOut = { ok: false };
   const order = intent.intent === "new_order" || intent.intent === "side_task" ? intent.order : text;
@@ -327,6 +339,10 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       // CORE2-4 hook (D-rev19b c): [done], the panel's continue and a typed "its done" all land here, so the
       // postcondition registry gates them alike when it replaces checkPost.
       if (!id) return no;
+      // D-core2-2d (step 4): check-wait.ts `checkWait` first: ok | not_yet(reason). not_yet = one reply, nothing closes.
+      const f = waitFacts(s);
+      const c = f ? check(f) : { ok: true as const };
+      if (!c.ok) return { ok: false, say: c.notYet };
       if (s.wait === "stuck" && s.stuckLoad) return fx.pageLoadAgain(id); // "I opened it" on the page-load step
       if (s.wait === "stuck") return (await (extra.force ? fx.humanDone(id, extra.force) : fx.humanDone(id))) ?? fx.checkPost(id, "wait");
       // D-152: the field review card's own button "I pressed Send" (a press, not words) is the user's claim.
@@ -350,7 +366,7 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
     case "stop":
       if (!id) return s.name === "starting" ? fx.dropStart(chatId) : no;
       return fx.controlRun(id, "stop");
-    case "pause": return id ? fx.controlRun(id, "pause") : no;
+    case "pause": return id ? (extra.takeOver ? fx.takeOver(id) : fx.controlRun(id, "pause")) : no;
     case "resume":
     case "resume_check":
     case "resume_retry": {
@@ -435,8 +451,10 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       if (action.kind === "not_allowed") return { state, action, ok: false, reply: notNow(action.allowed) };
       if (!(await t.claim(event.id))) return { state, action, ok: false, reply: "" };
       const said = event.via === "words" ? event.text : event.via === "button" ? event.text ?? "" : "";
-      const extra = event.via === "button" ? { ...(event.force ? { force: event.force } : {}), ...(event.rule ? { rule: event.rule } : {}), pressed: true } : {};
-      const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra);
+      const extra = event.via === "button"
+        ? { ...(event.force ? { force: event.force } : {}), ...(event.rule ? { rule: event.rule } : {}), ...(event.takeOver ? { takeOver: true as const } : {}), pressed: true }
+        : {};
+      const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra, deps.checkWait);
       // D-rev22 (5): the event is claimed only when its effect worked: a failed effect rolls back (the claim too), so
       // the same press or message may be tried again; the reply says what went wrong in plain words.
       if (!out.ok) throw new Rollback(out);

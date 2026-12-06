@@ -15,6 +15,10 @@ import { approveSend, lastCard, lastRun, runSkill, savedSubagent } from "../harn
 import { scenario } from "../harness/scenario";
 import { runPageAction } from "@/app/(app)/runs/[id]/actions";
 import { POST as apiPause } from "@/app/api/runs/[id]/pause/route";
+import { POST as devicePause } from "@/app/api/extension/runs/[runId]/pause/route";
+import { POST as deviceStop } from "@/app/api/extension/runs/[runId]/stop/route";
+import { sha256Hex } from "@/lib/device";
+import { extensionSessions, sql, uuidv7 } from "@orchesh/db";
 import { enter, newCards, textOf, WA } from "../harness/states";
 import { whatsappScript, type ExplorerScript } from "../harness/explorer-policy";
 import type { World } from "../harness/world";
@@ -179,6 +183,60 @@ scenario("run-page:pause-resume-stop-through-the-controller", { invariants: fals
   const old = await asUser(() => runPageAction({ runId: run.id, action: "continue" }));
   assert.match(old.error ?? "", /not the open task of its chat/);
   assert.deepEqual(await q(w, `select id, closed_at from gate_events where run_id = '${run.id}' order by id`), gatesBefore);
+});
+
+// D-core2-2d: the side panel's controls, the device routes and take over are controller events of the run's chat, as
+// the device's user (RLS): each is claimed once in controller_events and does what the chat's words do.
+scenario("panel:controls-device-routes-and-take-over-through-the-controller", { invariants: false, timeout: 120_000 }, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  const claimed = async () => Number((await q<{ n: string }>(w, `select count(*) as n from controller_events`))[0]!.n);
+  const status = async () => (await w.allRuns()).find((r) => r.id === run.id)!.status;
+  // The side panel's pause and resume (control frames on the run socket; no signed-in request).
+  let before = await claimed();
+  await w.ext.control("pause");
+  await w.idle();
+  assert.equal(await status(), "paused", "the panel's pause pauses the run");
+  assert.equal(await claimed(), before + 1, "the panel's pause is one controller event");
+  before = await claimed();
+  await w.ext.control("resume");
+  await w.idle();
+  assert.notEqual(await status(), "paused");
+  assert.equal(await claimed(), before + 1, "the panel's resume is one controller event");
+  // The extension's HTTP routes, with the device's token (no session cookie): the device's user is the run owner.
+  const token = `bench-device-token-${run.id}`;
+  const device = (userId: string, t: string) => w.db.owner.insert(extensionSessions).values({ id: uuidv7(), userId, deviceLabel: "bench", extVersion: "99.0.0", tokenHash: sha256Hex(t) });
+  await device(w.user.id, token);
+  const req = () => new Request(`http://bench.test/api/extension/runs/${run.id}/x`, {
+    method: "POST", headers: { origin: process.env.EXTENSION_ORIGIN!, authorization: `Bearer ${token}` },
+  });
+  const ctx = { params: Promise.resolve({ runId: run.id }) };
+  before = await claimed();
+  const paused = await devicePause(req(), ctx);
+  assert.deepEqual(await paused.json(), { status: "paused" });
+  assert.equal(await claimed(), before + 1, "the device pause is one controller event");
+  before = await claimed();
+  await w.ext.control("resume");
+  await w.idle();
+  assert.notEqual(await status(), "paused");
+  assert.equal(await claimed(), before + 1);
+  // Take over from the chat card: the controller's pause with the reason take_over.
+  before = await claimed();
+  const took = await w.human.action({ type: "take_over", runId: run.id });
+  assert.equal(took.error, undefined);
+  assert.equal(await status(), "paused", "take over pauses the run");
+  assert.equal(await claimed(), before + 1, "take over is one controller event");
+  const stopped = await deviceStop(req(), ctx);
+  assert.deepEqual(await stopped.json(), { status: "stopped" });
+  assert.equal(await status(), "stopped");
+  // Another user's token never reaches this run (RLS: the run is not found for that user).
+  const other = `bench-other-token-${run.id}`;
+  const otherUser = uuidv7();
+  await w.db.owner.execute(sql`insert into users (id, email, name, email_verified, settings) values (${otherUser}, ${`other-${otherUser}@bench.test`}, 'Other', true,
+    ${JSON.stringify({ monthlyTokenLimit: 5_000_000, alertPct: 80, sessionRetentionDays: 90 })}::jsonb)`);
+  await device(otherUser, other);
+  const foreign = await devicePause(new Request("http://bench.test/x", { method: "POST", headers: { origin: process.env.EXTENSION_ORIGIN!, authorization: `Bearer ${other}` } }), ctx);
+  assert.equal(foreign.status, 404, "another user's device cannot touch the run");
 });
 
 // D-core2-2a (aligned): a side task parks the run in the SAME chat; the "Back to …?" [resume] is the controller's

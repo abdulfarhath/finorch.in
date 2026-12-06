@@ -15,7 +15,7 @@ type Over = Partial<Record<keyof Effects, unknown>>;
 
 const EFFECT_NAMES: (keyof Effects)[] = [
   "start", "newChat", "parkRun", "unparkRun", "controlRun", "dropStart", "humanDone", "pageLoadAgain", "steerRun",
-  "abortCurrentStep", "approveClick", "confirmReview", "declineSubmit", "answer", "fillLogin", "runAgain", "sendStart", "repost", "keepRule", "saveSkill",
+  "takeOver", "abortCurrentStep", "approveClick", "confirmReview", "declineSubmit", "answer", "fillLogin", "runAgain", "sendStart", "repost", "keepRule", "saveSkill",
   "summary", "checkPost", "redoStep", "heal", "repairNote", "endRecording", "recordAgain", "stepByYou", "showCopyCard",
 ];
 
@@ -443,14 +443,16 @@ test("resume: a parked side task is unparked (J7); a user pause resumes in place
   assert.deepEqual(busy.calls, [["newChat", "check my email"]], "one parked run per chat: a second side task goes to a new chat");
 });
 
-test("panel frames: take_over and skip keep their own path; a bad button runs nothing", async () => {
-  for (const action of ["take_over", "skip"] as const) {
-    assert.equal(panelIntent({ t: "control", action }), null);
-    const p = world(ROWS.running, ownerBrain);
-    const r = await handleUserEvent("chat-1", { via: "panel", id: `f-${action}`, frame: { t: "control", action } }, p.deps);
-    assert.deepEqual(p.calls, []);
-    assert.equal(r.reply, "");
-  }
+test("panel frames: skip keeps its own path, take_over is pause (D-core2-2d, A1); a bad button runs nothing", async () => {
+  assert.equal(panelIntent({ t: "control", action: "skip" }), null);
+  const p = world(ROWS.running, ownerBrain);
+  const r = await handleUserEvent("chat-1", { via: "panel", id: "f-skip", frame: { t: "control", action: "skip" } }, p.deps);
+  assert.deepEqual(p.calls, []);
+  assert.equal(r.reply, "");
+  assert.deepEqual(panelIntent({ t: "control", action: "take_over" }), { intent: "pause" });
+  const t = world(ROWS.running, ownerBrain);
+  await handleUserEvent("chat-1", { via: "panel", id: "f-take", frame: { t: "control", action: "take_over" } }, t.deps);
+  assert.deepEqual(t.calls, [["controlRun", "run-1", "pause"]], "the panel's take_over is a pause of the run (the loop adds its reason)");
   const bad = world(ROWS.running, ownerBrain);
   const b = await handleUserEvent("chat-1", press({ intent: "click_anything" }), bad.deps);
   assert.equal(b.ok, false);
@@ -604,4 +606,43 @@ test("D-rev22 (4): card buttons through the controller: done_anyway, the rule ca
   const words = world(ROWS["wait:review"]!, () => ({ intent: "confirm_done" }));
   await handleUserEvent("chat-1", say("I pressed Send"), words.deps);
   assert.deepEqual(words.calls, [["checkPost", "run-1", "wait"]], "typed words are never the press");
+});
+
+test("D-core2-2d: the side panel's [Yes] is the chat's [Yes] for that gate id only (D-cc2)", async () => {
+  const button = world(ROWS["wait:approve"], ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-submit" }), button.deps);
+  const panel = world(ROWS["wait:approve"], ownerBrain);
+  const h = await handleUserEvent("chat-1", { via: "panel", id: "panel:run-1:7", frame: { t: "approve", gateId: "g-submit" } }, panel.deps);
+  assert.deepEqual(panel.calls, button.calls, "the same click as the chat's [Yes]");
+  assert.equal(h.ok, true);
+  const old = world(ROWS["wait:approve"], ownerBrain);
+  const o = await handleUserEvent("chat-1", { via: "panel", id: "panel:run-1:8", frame: { t: "approve", gateId: "g-old" } }, old.deps);
+  assert.deepEqual(old.calls, [], "another gate's [Yes] clicks nothing");
+  assert.equal(o.reply, CONTROL_TERMS.oldQuestion);
+  const twice = world(ROWS["wait:approve"], ownerBrain);
+  for (let i = 0; i < 2; i++) await handleUserEvent("chat-1", { via: "panel", id: "panel:run-1:9", frame: { t: "approve", gateId: "g-submit" } }, twice.deps);
+  assert.equal(twice.calls.length, 1, "a resent frame (same run id + seq) clicks once");
+  const idle = world(ROWS.running, ownerBrain);
+  await handleUserEvent("chat-1", { via: "panel", id: "panel:run-1:10", frame: { t: "approve", gateId: "g-submit" } }, idle.deps);
+  assert.deepEqual(idle.calls, [], "no approve wait: nothing is clicked");
+});
+
+test("D-core2-2d: take over (a card or the run page) is pause with its reason: the takeOver effect", async () => {
+  const w = world(ROWS.running, ownerBrain);
+  await handleUserEvent("chat-1", { via: "button", id: "c:m1:take_over", intent: { intent: "pause" }, takeOver: true }, w.deps);
+  assert.deepEqual(w.calls, [["takeOver", "run-1"]]);
+});
+
+test("D-core2-2d (step 4): check_wait asks checkWait first; not_yet = one reply, nothing closes", async () => {
+  const ok = world(ROWS["wait:login"]!, ownerBrain);
+  await handleUserEvent("chat-1", press({ intent: "confirm_done" }), ok.deps);
+  assert.deepEqual(ok.calls, [["checkPost", "run-1", "wait"]], "today: ok (the current [done])");
+  const seen: unknown[] = [];
+  const later = world(ROWS["wait:login"]!, ownerBrain);
+  later.deps.checkWait = (f) => (seen.push(f), { ok: false, notYet: "The page still shows the login." });
+  const h = await handleUserEvent("chat-1", press({ intent: "confirm_done" }), later.deps);
+  assert.deepEqual(later.calls, [], "not_yet: no effect runs");
+  assert.equal(h.reply, "The page still shows the login.");
+  assert.equal(later.claimed.size, 0, "not claimed: the user may press again after the step");
+  assert.equal((seen[0] as { run: { id: string } }).run.id, "run-1");
 });
