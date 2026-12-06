@@ -6,7 +6,7 @@
  * Only a non-terminal run of this device's account. `no-store`. One audit row with the run id and a count.
  */
 import { z } from "zod";
-import { and, eq, isTerminal, runs, sessionBindHashes, withUser } from "@orchesh/db";
+import { and, eq, isTerminal, runBindHashes, runs, withUser } from "@orchesh/db";
 import { auditAs } from "@/lib/audit";
 import { appDb } from "@/lib/db";
 import { jsonNoStore, requireDevice } from "@/lib/device";
@@ -26,8 +26,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ runId: s
       const [r] = await tx.select({ status: runs.status, sessionId: runs.sessionId }).from(runs)
         .where(and(eq(runs.id, id.data), eq(runs.userId, userId)));
       if (!r || isTerminal(r.status)) return null;
-      const got = await sessionBindHashes(tx, r.sessionId);
-      // shortcut: the salt is the work session's salt, not a fresh one per run (a fresh salt would need every value decrypted) — upgrade: per-run salt with hashes taken in the extension from a server-sent HMAC key
+      const got = await runBindHashes(tx, id.data); // CORE2-1: this run's values (then the profile's), never another run's
+      // shortcut: the salt is the user's value salt (profile work session), not a fresh one per run (a fresh salt would need every value decrypted) — upgrade: per-run salt with hashes taken in the extension from a server-sent HMAC key
       if (!got || !SALT.test(got.salt)) return { salt: "0".repeat(32), binds: [] };
       const binds = got.binds.filter((b) => HASH.test(b.hash)).slice(0, 1000);
       await auditAs(tx, { userId, actor: "extension" }, "run.binds", id.data, `${binds.length} binds`);

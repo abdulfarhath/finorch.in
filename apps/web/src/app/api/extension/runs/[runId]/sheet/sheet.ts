@@ -1,12 +1,12 @@
 /**
  * Prepare + check field sheet (B4.6, docs/01 §5, CONTRACT.md). Rows come from the verified skill's fieldmap and the
- * session's session_values.valid. Rows never carry a value (R2); values leave one at a time through sheet/copy.
+ * run's values (CORE2-1: its own, then the profile's) `valid`. Rows never carry a value (R2); values leave one at a time through sheet/copy.
  */
 import { eq, loadVerifiedSkill, runs, type Tx } from "@orchesh/db";
 import { zRunMode, type RunMode, type RunStatus } from "@orchesh/shared";
 import { z } from "zod";
 import { inactiveSteps } from "@/lib/engine/swapin";
-import { sessionValueMeta } from "@/lib/session-values";
+import { runFieldMeta } from "@/lib/session-values";
 
 export const zRunId = z.uuid();
 
@@ -25,11 +25,11 @@ export async function loadRunSheet(tx: Tx, userId: string, runId: string): Promi
 
   const { recipe, fieldmap } = await loadVerifiedSkill(tx, run.skillId);
   // Only fields this run types: a bind used only by steps of a branch that is off (`when`) gets no row.
-  const off = await inactiveSteps(tx, sessionId, recipe);
+  const off = await inactiveSteps(tx, runId, recipe); // CORE2-1: the run's own values decide its branches
   const used = new Set(recipe.steps.filter((s) => s.value && !off.has(s.id)).map((s) => s.value!));
   const stepped = new Set(recipe.steps.map((s) => s.value));
   const binds = Object.keys(fieldmap).filter((b) => used.has(b) || !stepped.has(b)).slice(0, 500); // the extension's sheet schema caps rows at 500
-  const meta = await sessionValueMeta(tx, sessionId);
+  const meta = await runFieldMeta(tx, runId);
   const valid = new Set(binds.filter((b) => meta.get(b)?.valid));
   // Section = the recipe page where the field is first typed, shown as "Page 1", "Page 2", ... in recipe order
   // (the fieldmap has no section and a recipe page has no name, only a signature hash, which is not for people).

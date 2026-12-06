@@ -11,14 +11,14 @@ import { scenario } from "../harness/scenario";
 
 const WA = "message chinnu saying hi on whatsapp";
 
-scenario("whatsapp:search-before-open", { knownRed: "CORE2-3", invariants: { skip: ["I2"] }, world: { explorer: { wa: whatsappScript({ skipSearch: true }) } } }, async (w) => {
+scenario("whatsapp:search-before-open", { invariants: { skip: ["I2"] }, world: { explorer: { wa: whatsappScript({ skipSearch: true }) } } }, async (w) => {
   // A model that sees chinnu's row clicks it at once (the rule "search first" is only a prompt line today).
   await waOrder(w, WA);
   const runs = await w.allRuns();
   assert.deepEqual(i2(w, runs), [], "the act log shows the search for the contact before the row click");
 });
 
-scenario("whatsapp:list-order-changes-opens-right-row", { knownRed: "CORE2-3" }, async (w) => {
+scenario("whatsapp:list-order-changes-opens-right-row", {}, async (w) => {
   // Learned once; then the list changes: the order rotates on every load, a new unread chat is on top, and a new
   // chat "chinnu college" (it also matches the search) sits above chinnu's row. The same order again.
   await waOrder(w, WA, { save: "message a contact" });
@@ -26,6 +26,12 @@ scenario("whatsapp:list-order-changes-opens-right-row", { knownRed: "CORE2-3" },
   await w.human.newChat();
   const before = w.opened().length;
   await w.human.say(WA);
+  // D-rev20 / D-rev21 (CORE2-5): a new chat owns no skill, so a known order is offered ("I know this one") and runs
+  // on [run it], as the user presses it. The checks below are the same: the replay opens chinnu's row and ends done.
+  const card = [...(await w.human.cards())].reverse().find((c) => c.data.known);
+  const known = card?.data.known as { subagentId: string; taskText: string } | undefined;
+  assert.ok(known, "the known skill is offered in the new chat");
+  await w.human.action({ type: "run_start", subagentId: known.subagentId, taskText: known.taskText });
   await approveSend(w);
   assert.deepEqual(w.opened().slice(before), ["chinnu"], "the second run opened chinnu's chat");
   assert.equal((await lastRun(w))?.status, "done");

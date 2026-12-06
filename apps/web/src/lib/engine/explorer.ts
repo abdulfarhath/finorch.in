@@ -14,11 +14,11 @@
  */
 import { call, explorerTable, injectionNote } from "@orchesh/ai-proxy";
 import { sayRulesUsed } from "../brain/rule-use-post";
-import { and, audit, eq, isNotNull, rules, rulesFor, sessionValues, users, workSessions, type MemoryRow, type Tx } from "@orchesh/db";
+import { and, audit, eq, isNotNull, rules, rulesFor, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
 import { isSecretName, zAiPurpose } from "@orchesh/shared";
 import { diffSnapshots, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
 import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
-import { ASKED_HASH, sessionFileNames, sessionValueNames } from "../sessions";
+import { runValueNames, sessionFileNames } from "../sessions";
 import { guideWithRules } from "../memory/memory";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
@@ -94,18 +94,12 @@ export function valueNamesBlock(values: { name: string; label: string; filled: b
 export { startsWithTags, withoutSessionText, type PrefixTags } from "@orchesh/snapshot";
 
 /**
- * textHash -> value name (exact tags) and bindHash -> value name with the session's salt (H1 starts-with tags) of
- * every filled value of the session. Hashes taken at write time only, no decrypt.
+ * CORE2-1: textHash -> tag (exact) and bindHash -> tag with the user's value salt (H1 starts-with tags) of every value
+ * the RUN can use (its own and the profile's, by name) and of every other value the user holds (masked as "a value of
+ * an earlier order"). Hashes taken at write time only, no decrypt.
  */
-export async function sessionValueTags(tx: Tx, sessionId: string): Promise<{ exact: Map<string, string>; prefix: PrefixTags }> {
-  const rows = await tx.select({ name: sessionValues.name, h: sessionValues.textHash, b: sessionValues.bindHash })
-    .from(sessionValues).where(eq(sessionValues.sessionId, sessionId));
-  const filled = rows.filter((r) => r.h !== ASKED_HASH);
-  const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, sessionId)).limit(1);
-  return {
-    exact: new Map(filled.map((r) => [r.h, r.name])),
-    prefix: { salt: s?.salt ?? "", hashes: s ? new Map(filled.map((r) => [r.b, r.name])) : new Map() },
-  };
+export async function sessionValueTags(tx: Tx, runId: string): Promise<{ exact: Map<string, string>; prefix: PrefixTags }> {
+  return runValueTags(tx, runId);
 }
 
 /**
@@ -133,13 +127,13 @@ export function explorerVars(
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: ExploreAct; turns: number }> {
   // M12 J4 (D-cc1): a secret (password) is not even named to the AI: code fills it at the login gate.
-  const values = (await sessionValueNames(tx, input.sessionId)).filter((v) => !isSecretName(v.name));
+  const values = (await runValueNames(tx, input.runId)).filter((v) => !isSecretName(v.name));
   const files = await sessionFileNames(tx, input.sessionId);
   const sites = await allowedHosts(tx);
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;
   // P2 (D-144): page text aimed at the agent is hidden first, then session values are masked (R2), then the budget table
   // (@orchesh/ai-proxy explorerTable, shared with the simulator's explorer evals; SPEC-3 M11.3).
-  const table = input.snap ? explorerTable(input.snap, await sessionValueTags(tx, input.sessionId), delta) : undefined;
+  const table = input.snap ? explorerTable(input.snap, await sessionValueTags(tx, input.runId), delta) : undefined;
   if (table?.reasons.length) {
     // The run's note: one audit row per call that hid something (counts and code words only, never page text).
     await audit(tx, { userId: input.userId, actor: "system", action: "run.page_text_hidden", target: input.runId, detail: injectionNote(table.reasons) });

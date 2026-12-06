@@ -20,7 +20,8 @@ import { createDb, withUser, type Tx } from "./client.ts";
 import { accounts, agents, rules, subagents, users } from "./schema.ts";
 import { approveAndSign, writeSkillVersion } from "./skills.ts";
 import { uuidv7 } from "./uuidv7.ts";
-import { createWorkSession, putSessionValue } from "./work-sessions.ts";
+import { createWorkSession } from "./work-sessions.ts";
+import { putProfileValue } from "./run-values.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is not set (see .env.example)");
@@ -86,7 +87,7 @@ const DEMO_VALUES = Object.entries(CANARY_CLIENTS[0]!)
 async function resetDemoData(tx: Tx, userId: string) {
   const del = (t: string) => tx.execute(sql`delete from ${sql.identifier(t)} where user_id = ${userId}`);
   await tx.execute(sql`update ai_usage set run_id = null, session_id = null where user_id = ${userId}`);
-  for (const t of ["evidence", "gate_events", "run_steps", "runs", "session_values", "session_files", "pii_vault", "teach_sessions",
+  for (const t of ["evidence", "gate_events", "run_steps", "run_values", "profile_values", "runs", "session_values", "session_files", "pii_vault", "teach_sessions",
     "work_sessions", "messages", "chats", "resolver_cache", "skill_files", "skills", "subagents", "agents", "rules"]) await del(t);
 }
 
@@ -132,9 +133,10 @@ await withUser(db, userId, async (tx) => {
     detail: `v${skill.version} · ${skill.contentHash.slice(0, 12)} · dev seed signed for the demo user`,
   });
 
-  // One demo work session with canary values (encrypted; only readValueForTyping decrypts them).
+  // One demo work session; the canary values are the demo user's PROFILE values (CORE2-1: a run reads its own values,
+  // then the profile's; encrypted, only the typing-time read decrypts them).
   const session = await createWorkSession(tx, { userId, title: "Demo session: GST registration" });
-  for (const v of DEMO_VALUES) await putSessionValue(tx, { userId, sessionId: session.id, name: v.name, value: v.value, source: "you" });
+  for (const v of DEMO_VALUES) await putProfileValue(tx, { userId, name: v.name, value: v.value, source: "you" });
   await audit(tx, { userId, actor: "system", action: "session.seed", target: session.id, detail: `${DEMO_VALUES.length} canary values` });
 });
 console.log(`seed: demo user ${existing ? "reset" : "created"}; 4 officers, 8 soldiers; rules gst.gov.in = human, myntra = allow`);

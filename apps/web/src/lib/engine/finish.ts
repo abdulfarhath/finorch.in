@@ -43,6 +43,8 @@ interface DraftInput {
   labels: Map<string, string>;
   /** Shown on the card (tidy failed, step limit ...). */
   note?: string;
+  /** CORE2-3: recipe v2 (file format 4) fields; the steps here replace `steps` (page ids, strict names, kinds). */
+  v4?: Pick<Recipe, "format" | "params" | "start" | "pages" | "steps">;
 }
 
 /**
@@ -51,8 +53,11 @@ interface DraftInput {
  */
 export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const name = (d.name?.trim() || nameOf(d.goal)).slice(0, 40);
-  const recipe: Recipe = { name, domains: d.domains, steps: d.steps, questions: [] };
-  const { fieldmap, gates } = skillFilesOf(d.steps, d.labels);
+  const steps = d.v4?.steps ?? d.steps;
+  const recipe: Recipe = d.v4
+    ? { format: 4, name, domains: d.domains, params: d.v4.params, start: d.v4.start, pages: d.v4.pages, steps, questions: [] }
+    : { name, domains: d.domains, steps, questions: [] };
+  const { fieldmap, gates } = skillFilesOf(steps, d.labels);
 
   // CORE2-5 RN-2: the chat's agent (chats.agent_id of the run's chat; else the order's hint), else the agent of the
   // site. D-rev20 (review 8): else the draft waits under a candidate and the result card asks once (no new officer per
@@ -86,13 +91,13 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
 
   const [run] = await tx.select({ status: runs.status, loopState: runs.loopState }).from(runs).where(eq(runs.id, d.runId)).for("update");
   if (run && run.status !== "running" && run.status !== "ready_to_submit") await transition(tx, d.runId, "running");
-  const ls = { ...(run?.loopState ?? {}), draftSkillId: skill.id, stepsExpected: d.steps.length };
+  const ls = { ...(run?.loopState ?? {}), draftSkillId: skill.id, stepsExpected: steps.length };
   if (ls.training) ls.training = { ...ls.training, phase: "done" };
   await tx.update(runs).set({ skillId: skill.id, loopState: ls }).where(eq(runs.id, d.runId));
   await transition(tx, d.runId, "done");
 
-  const yours = d.steps.filter((s) => s.gate || s.by === "you").length;
-  const description = [`${d.steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
+  const yours = steps.filter((s) => s.gate || s.by === "you").length;
+  const description = [`${steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
   // loop 9.6: the learning run's result card carries the name field and [Save] (no save_subagent card).
   const card = await resultCard(tx, d.runId, description);
   const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : SKILL_MSG_TERMS.nameWithWord(name), agentId, ...(ask ? { choices: ask } : {}) };

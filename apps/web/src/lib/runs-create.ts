@@ -4,4 +4,10 @@
  */
 import { z } from "zod";
 
-export const zCreateRun = z.strictObject({ subagentId: z.uuid(), sessionId: z.uuid().optional(), chatId: z.uuid().optional() });
+// CORE2-1 (V-1, V-2): `values` (`session.<snake>` -> text) are THIS run's own values (scopeRunValues). Never logged.
+export const zCreateRun = z.strictObject({
+  subagentId: z.uuid(),
+  sessionId: z.uuid().optional(),
+  chatId: z.uuid().optional(),
+  values: z.record(z.string().max(64), z.string().max(4096)).optional(),
+});

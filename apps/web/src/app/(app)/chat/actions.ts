@@ -62,7 +62,8 @@ import { saveCardResult, saveDraft, SaveRefused, zSave } from "@/lib/save-subage
 import { withRequestUser } from "@/lib/session";
 import { chatContext, REFUSED_WORDS, rememberedWords, siteKey, teachingFrom } from "@/lib/memory/memory";
 import { keepRule, userTextsOf, valueCheck } from "@/lib/memory/server";
-import { SessionActionError, addAskedValue, forgetOrderValues, sessionValueNames } from "@/lib/sessions";
+import { SessionActionError, addAskedValue, filledValueNames } from "@/lib/sessions";
+import { scopeRunValues } from "@/lib/start-values";
 import { runTokenCap } from "@/lib/engine/explorer";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
@@ -295,9 +296,9 @@ async function brainOrder(
       return { ok: true };
     },
     askValue: async (v) => {
-      const sessionId = await sessionOf();
-      await addAskedValue(tx, user, { sessionId, name: v.name, label: v.label.slice(0, 120) });
       const runId = openRun();
+      // CORE2-1: an ask of the open run is that run's value; with no run open the answer goes to the profile (saveMissingData).
+      if (runId) await addAskedValue(tx, user, { runId, name: v.name, label: v.label.slice(0, 120) });
       const label = `${v.label}${v.why ? `: ${v.why}` : ""}`.slice(0, 120);
       await appendCard(tx, user.id, "assistant", { t: "missing_data", v: 1, data: { ...(runId ? { runId } : {}), items: [{ key: v.name, label, type: "text" }] } }, { chatId });
       return { ok: true };
@@ -370,7 +371,7 @@ async function brainOrder(
     // D-rev10: + the value names the session already holds (a typed value never replaces one without claim words).
     facts: async () => {
       const f = await facts();
-      const filled = new Set((await sessionValueNames(tx, await sessionOf())).filter((v) => v.filled).map((v) => v.name));
+      const filled = new Set((await filledValueNames(tx, user.id, openRun())));
       return { ...f, filled };
     },
     // I4: a value typed in plain chat: the same vault path and checks as the missing_data card ("save and continue").
@@ -736,16 +737,16 @@ async function startAgain(tx: Tx, runId: string): Promise<ExtStart | undefined> 
  * text that started it (stored as runs.goal): the soldier's values are first taken from it (a new order wins over a
  * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
  */
-async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string): Promise<ExtStart> {
+async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string): Promise<ExtStart> {
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
   if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
   const session = await sessionHere(tx, user, chatId);
   // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
   const created = await createRun(tx, { userId: user.id, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId, goal });
-  // After createRun (it refuses while another run is open, and that run may still need its order's values):
-  // a value an earlier order gave (or free text typed on its ASK, L2) is not this order's. It is refilled from this order below, or asked.
-  await forgetOrderValues(tx, session.id);
+  // CORE2-1 (V-1, V-2): the run's values are its own: filled from this order below, else recipe default / profile / asked.
+  // V-4: "run again" (`keepRunId`) copies the source run's values (source `copied`), as retry does.
+  await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: keepRunId ?? null });
   const mode = await applyRunMode(tx, created);
   await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });
@@ -1009,9 +1010,9 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   await rememberTask(tx, user, chatId, runId, t.taskText, local && startUrl ? new URL(startUrl).origin : host);
   // CORE2-5 R-6: the chat's first learning run sets the chat's agent when the order named one.
   if (t.agentId && !(await chatAgentSkill(tx, chatId))?.agentId) await setChatAgentSkill(tx, chatId, { agentId: t.agentId });
-  // After the run exists (a start refused while another run is open changes nothing): a value an earlier order gave
-  // (or free text typed on its ASK, L2) is not this order's. Training reads it from this order or asks; it never types the old one ("husn song" bug).
-  await forgetOrderValues(tx, session.id);
+  // CORE2-1 (V-1, V-2): the run's values are its own. Training reads them from this order or asks; another order's
+  // value is never typed ("husn song" bug): it belongs to that order's run.
+  await scopeRunValues(tx, { sessionId: session.id, runId, keepRunId: null });
   if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
   await auditAs(tx, who(user), "run.create", runId, `session ${session.id} · ${demo ? "demo" : "training"}${t.guide ? " · guide" : ""}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId } }, { chatId });
@@ -1183,7 +1184,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           const [r] = await tx.select({ subagentId: skills.subagentId }).from(runs)
             .innerJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, a.runId)).limit(1);
           if (!r) throw new RunError("not_found", SKILL_MSG_TERMS.noSavedToRunAgain);
-          return startSubagentRun(tx, user, c, r.subagentId);
+          return startSubagentRun(tx, user, c, r.subagentId, undefined, a.runId); // CORE2-1 V-4: the source run's values
         });
         return paths({ start });
       }
@@ -1357,7 +1358,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           // (refused ones are not saved); kept only when "save for next time" is ticked, else cleared at the run end.
           const refusedSecrets = await secretsGiven(tx, runId, a.values.map((v) => v.key), a.keep === true);
           const values = a.values.filter((v) => !refusedSecrets.includes(v.key));
-          const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values, fileKeys: a.fileKeys });
+          const saved = await submitMissingData(tx, user, { sessionId: sid, runId, values, fileKeys: a.fileKeys, keep: a.keep === true });
           for (const k of refusedSecrets) saved.errors.push({ key: k, error: "a password is saved only while its run waits at the login" });
           return { saved, runId, userId: user.id };
         });

@@ -84,6 +84,8 @@ export function applyNotes(before: SkillContent, notes: RepairNote[]): SkillCont
   };
   const insert = (beforeId: string, s: RecipeStep) => {
     const i = recipe.steps.findIndex((x) => x.id === beforeId);
+    // CORE2-3: a format 4 recipe names pages by id (RC-5): a note's page signature becomes the page of its step.
+    if (recipe.pages && !Object.hasOwn(recipe.pages, s.page)) s.page = recipe.steps[i]?.page ?? s.page;
     recipe.steps.splice(i < 0 ? recipe.steps.length : i, 0, s);
   };
   for (const n of notes) {
@@ -93,14 +95,25 @@ export function applyNotes(before: SkillContent, notes: RepairNote[]): SkillCont
     }
     if (n.kind === "target") {
       const s = recipe.steps.find((x) => x.id === n.before);
-      if (s?.target) s.target = { role: n.role, label: [n.label, ...s.target.label.filter((l) => norm(l) !== norm(n.label))].slice(0, 3) };
+      if (s?.target) {
+        const old = s.target;
+        s.target = { role: n.role, label: [n.label, ...old.label.filter((l) => norm(l) !== norm(n.label))].slice(0, 3) };
+        // CORE2-3 (RC-8): a format 4 step's strict name is the healed label; the page's landmark of the old name too.
+        if (old.name !== undefined) s.target.name = n.label;
+        if (old.within) s.target.within = old.within;
+        const page = recipe.pages?.[s.page];
+        if (page && old.name !== undefined) {
+          page.landmarks = page.landmarks.map((l) => (l.role === old.role && norm(l.name) === norm(old.name) ? { role: n.role, name: n.label } : l));
+        }
+      }
       continue;
     }
     if (n.kind === "gate") {
       const id = freshId(n.before);
       const gate = n.gate as (typeof ENUMS.gateKind)[number];
-      insert(n.before, { id, intent: `${gate.toLowerCase()} (you)`, page: n.page, gate, by: "gate" });
-      gates.push({ kind: gate, where: { step_id: id, page: n.page } });
+      const step: RecipeStep = { id, intent: `${gate.toLowerCase()} (you)`, page: n.page, gate, by: "gate" };
+      insert(n.before, step);
+      gates.push({ kind: gate, where: { step_id: id, page: step.page } });
       continue;
     }
     const id = freshId(n.before);

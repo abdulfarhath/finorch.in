@@ -11,6 +11,7 @@ import { PAGES_TERMS as T, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
 import { startDemoRun, TrainingRefusedError } from "@/lib/engine/api";
 import { stepsToDraft } from "@/lib/engine/demo";
+import { scopeRunValues } from "@/lib/start-values";
 import { checkSavedSteps } from "@/lib/engine/step-saver";
 import { userSession } from "@/lib/orchestrator-chat";
 import { RECORDER_MAX_BYTES, recorderToSteps } from "@/lib/recorder-json";
@@ -45,6 +46,8 @@ export async function importRecorder(text: unknown): Promise<{ ok?: true; error?
         if (!(e instanceof TrainingRefusedError)) throw e;
         ({ runId } = await startDemoRun(tx, user, input));
       }
+      // CORE2-1 (V-1): the same value step as every start. No typed text of the file becomes a value (R2, R3).
+      await scopeRunValues(tx, { sessionId: session.id, runId, keepRunId: null });
       await auditAs(tx, { userId: user.id, actor: "user" }, "subagent.import", runId, `${steps.length} steps, ${got.skipped} left out`);
       const note = [T.importCardNote(got.skipped), ...notes].join(" ");
       await stepsToDraft(tx, user.id, runId, { steps, domains: got.domains, name: got.name, note, keepBy: true });

@@ -756,6 +756,9 @@ export const SKILL_MSG_TERMS = {
   learnedNothing: `Training ended before any step was saved, so there is no ${TERMS.subagent} to save.`,
   notTurned: `The saved steps could not be turned into a ${TERMS.subagent}. Stop the run, or resume to try again.`,
   hasSaved: `This run has a saved ${TERMS.subagent}: use its field review.`,
+  /** CORE2-3 (RC-8): a replay found a changed control again and saved it as the next version. */
+  healed: (steps: number) =>
+    `The page had changed, so I found ${steps === 1 ? "one step" : `${steps} steps`} again and updated this ${TERMS.subagent}: the next run uses it.`,
 } as const;
 
 /** Menu plan (owner, 6 Dec 2026): the help page and the recorder import (U3: no your-turn page; D-166: no library page). */
