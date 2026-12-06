@@ -6,25 +6,63 @@
  * PRIVACY: the value is never logged, never stored, never returned in an error. Callers send the frame once with
  * sendToRun and then drop `extra.value`.
  */
-import { eq, pageSignatures, readValueForTyping, sessionValueHashes, type Tx } from "@orchesh/db";
+import {
+  eq, pageSignatures, readProfileValueForTyping, readRunValueForTyping, readValueForTyping as readSessionValue, runValueHashes, workSessions, type Tx,
+} from "@orchesh/db";
 import { FIELD_VALIDATORS, evalWhen, isSecretName, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import type { OutFrame } from "../ws/gateway";
 
 export const VALUE_TTL_MS = 30_000;
 
 /**
- * Training (explorer acts name a value directly, no fieldmap yet): the value to type for `name`, or null when there is
- * none (an asked-but-empty value is "" / invalid: missing too). PRIVACY: the caller puts it in one `do` frame and
- * drops it; never logged or stored.
+ * Where a value is read from. CORE2-1: a run reads ITS values (run value, recipe default, profile value: V-3); only a
+ * connector call made in plain chat (no run) reads the chat's work session.
  */
-export async function valueToType(tx: Tx, sessionId: string, name: string): Promise<string | null> {
+export type ValueScope = { runId: string; defaults?: ReadonlyMap<string, string> } | { sessionId: string };
+
+/**
+ * THE decrypt-at-typing-time read for the engine (FX1.3): the run's resolved value (or, with no run, the chat
+ * session's). null when there is none.
+ */
+export async function readValueForTyping(tx: Tx, scope: ValueScope | null, name: string): Promise<{ value: string; valid: boolean } | null> {
+  if (!scope) return null;
+  if ("runId" in scope) return readRunValueForTyping(tx, scope.runId, name, scope.defaults ? { defaults: scope.defaults } : {});
+  // No run (a connector send in plain chat): the chat session's value, else the user's profile value of that name.
+  const v = await readSessionValue(tx, scope.sessionId, name);
+  if (v && v.value !== "") return v;
+  const [s] = await tx.select({ userId: workSessions.userId }).from(workSessions).where(eq(workSessions.id, scope.sessionId)).limit(1);
+  return s ? readProfileValueForTyping(tx, s.userId, name) : null;
+}
+
+/**
+ * Training (explorer acts name a value directly, no fieldmap yet): the value to type for `name`, or null when there is
+ * none (an asked-but-empty value is missing too). PRIVACY: the caller puts it in one `do` frame and drops it; never
+ * logged or stored.
+ */
+export async function valueToType(tx: Tx, scope: ValueScope, name: string): Promise<string | null> {
   // M12 J4: a secret is read here ONLY by training's login fill (secretNameFor names it; the explorer never can).
-  const v = await readValueForTyping(tx, sessionId, name).catch(() => null);
+  const v = await readValueForTyping(tx, scope, name).catch(() => null);
   if (!v || !v.valid || v.value === "" || v.value.length > 4096) return null;
   return v.value;
 }
 const VALUE_MAX = 4096;
 const STEP_ID = /^[a-zA-Z0-9_.-]{1,64}$/;
+
+/**
+ * CORE2-1 (V-3, step 2): the recipe's param defaults by value name. Recipe v2 (file format 4, CORE2-3) lists
+ * `params: [{ name, default }]`; a format 3 recipe has none, so the map is empty and resolution goes run -> profile.
+ */
+export function recipeDefaults(recipe: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  const params = (recipe as { params?: unknown } | null)?.params;
+  if (!Array.isArray(params)) return out;
+  for (const p of params as { name?: unknown; default?: unknown }[]) {
+    if (typeof p?.name !== "string" || typeof p.default !== "string" || !p.default.trim()) continue;
+    const name = p.name.startsWith("session.") ? p.name : `session.${p.name}`;
+    if (/^session\.[a-z][a-z0-9_]{0,59}$/.test(name)) out.set(name, p.default.trim().slice(0, VALUE_MAX));
+  }
+  return out;
+}
 
 /** `bad_bind`: the act names a bind the step or fieldmap does not allow. `missing_data`: no valid value on file. */
 export class SwapInError extends Error {
@@ -44,7 +82,9 @@ export type DoExtra = {
 };
 
 interface DoContext {
-  sessionId: string | null;
+  /** CORE2-1: the run whose values are typed (V-3 resolution; `defaults` = the recipe's param defaults). */
+  runId: string | null;
+  defaults?: ReadonlyMap<string, string>;
   step?: RecipeStep;
   /** Epoch of the snapshot `act.target_id` was resolved on. */
   epoch?: number;
@@ -52,32 +92,33 @@ interface DoContext {
   pageSig?: string;
 }
 
-/** THE decrypt-at-typing-time function lives in @orchesh/db (work-sessions.ts); nothing else decrypts (FX1.3). */
-export { readValueForTyping, sessionValueHashes };
-const readValue = readValueForTyping;
+/** THE decrypt-at-typing-time functions live in @orchesh/db (run-values.ts, work-sessions.ts); nothing else decrypts (FX1.3). */
+export { runValueHashes };
+const readValue = (tx: Tx, runId: string | null, name: string, defaults?: ReadonlyMap<string, string>) =>
+  readValueForTyping(tx, runId ? { runId, ...(defaults ? { defaults } : {}) } : null, name);
 
 /**
- * Step ids of this recipe that do not apply to this session: the steps of every branch whose `when` is false on the
- * session's values (docs/04 §6). Code reads the few values the conditions name, here on the server; they never
+ * Step ids of this recipe that do not apply to this run: the steps of every branch whose `when` is false on the
+ * run's values (docs/04 §6). Code reads the few values the conditions name, here on the server; they never
  * leave it (R2, R3). Fail closed (evalWhen): a missing or invalid value switches the branch off, so the human sees
  * the field instead of code guessing.
  */
-export async function inactiveSteps(tx: Tx, sessionId: string | null, recipe: Pick<Recipe, "branches">): Promise<Set<string>> {
+export async function inactiveSteps(tx: Tx, runId: string | null, recipe: Pick<Recipe, "branches">): Promise<Set<string>> {
   const values = new Map<string, string>();
   for (const bind of whenBinds(recipe)) {
-    const v = await readValue(tx, sessionId, bind).catch(() => null);
+    const v = await readValue(tx, runId, bind).catch(() => null);
     if (v?.valid) values.set(bind, v.value);
   }
   return new Set((recipe.branches ?? []).filter((b) => !evalWhen(b.when, (bind) => values.get(bind))).flatMap((b) => b.steps));
 }
 
 /** The value for a TYPE/SELECT act, after every check. Throws SwapInError. */
-async function swapIn(tx: Tx, sessionId: string | null, step: RecipeStep | undefined, act: Act, fieldmap: Fieldmap): Promise<string> {
+async function swapIn(tx: Tx, run: DoContext, step: RecipeStep | undefined, act: Act, fieldmap: Fieldmap): Promise<string> {
   const bind = act.bind;
   // L5 + R2: the act's bind must be this step's bind and in the signed fieldmap.
   if (!bind || !step || bind !== step.value || !Object.hasOwn(fieldmap, bind)) throw new SwapInError("bad_bind");
   if (isSecretName(bind)) throw new SwapInError("bad_bind"); // M12 J4: a secret goes only into the secret_fill frame
-  const field = await readValue(tx, sessionId, bind).catch(() => null);
+  const field = await readValue(tx, run.runId, bind, run.defaults).catch(() => null);
   if (!field || !field.valid || field.value.length === 0 || field.value.length > VALUE_MAX) throw new SwapInError("missing_data");
   const validator = fieldmap[bind]!.validator;
   if (validator && !FIELD_VALIDATORS[validator].safeParse(field.value).success) throw new SwapInError("missing_data");
@@ -99,7 +140,7 @@ export async function buildDo(tx: Tx, run: DoContext, act: Act, fieldmap: Fieldm
   // v3 saved step (FX6.1): a SELECT of a static option label (`option`, page text recorded in training, never a
   // session value) has no value name: nothing is decrypted, the label goes in `act.option`.
   const option = act.op === zActOp.enum.SELECT && act.bind === undefined && run.step?.value === undefined ? run.step?.option : undefined;
-  if (act.op === zActOp.enum.TYPE || (act.op === zActOp.enum.SELECT && option === undefined)) extra.value = await swapIn(tx, run.sessionId, run.step, act, fieldmap);
+  if (act.op === zActOp.enum.TYPE || (act.op === zActOp.enum.SELECT && option === undefined)) extra.value = await swapIn(tx, run, run.step, act, fieldmap);
   if (act.op === zActOp.enum.UPLOAD && (!run.step || act.file !== run.step.file)) throw new SwapInError("bad_bind");
   if (act.target_id !== undefined && run.epoch !== undefined) extra.epoch = run.epoch;
   let set: string[] | undefined;

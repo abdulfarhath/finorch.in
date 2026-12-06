@@ -21,7 +21,7 @@
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
-  loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
+  loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, runValueMeta, sessionNames,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
@@ -55,7 +55,7 @@ import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./repl
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { injectionNote, withoutInjection } from "./page-guard";
-import { SwapInError, buildDo, sessionValueHashes, inactiveSteps, waitDo } from "./swapin";
+import { SwapInError, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo } from "./swapin";
 import { brainEventLater } from "../brain/events";
 
 const S = zRunStatus.enum;
@@ -90,8 +90,10 @@ interface Waiter {
 interface RunState {
   runId: string;
   userId: string;
-  /** The run's work session: values are read from it at typing time (FX1.3). */
+  /** The run's work session (files, cards). CORE2-1: values are the RUN's (run_values -> recipe default -> profile). */
   sessionId: string | null;
+  /** CORE2-1 (V-3): the recipe's param defaults by value name (none in a format 3 recipe). */
+  defaults: ReadonlyMap<string, string>;
   skillId: string;
   /** M10 I6: the saved subagent this skill belongs to: its approved rules reach the AI repair. */
   subagentId: string;
@@ -670,7 +672,7 @@ async function draftVersion(st: RunState) {
  * an invalid value for. Names and validity only: nothing is decrypted here (FX1.3).
  */
 async function missingFrom(t: Tx, st: RunState, from: RecipeStep): Promise<MissingItem[]> {
-  const meta = await sessionValueMeta(t, st.sessionId);
+  const meta = await runValueMeta(t, st.runId);
   const { files } = await sessionNames(t, st.sessionId);
   const out: MissingItem[] = [];
   const seen = new Set<string>();
@@ -681,7 +683,8 @@ async function missingFrom(t: Tx, st: RunState, from: RecipeStep): Promise<Missi
     if (!name || seen.has(name)) continue;
     seen.add(name);
     const file = name.startsWith("file.");
-    const lacks = file ? !files.includes(name) : !meta.get(name)?.valid;
+    // CORE2-1 (V-3): the run's value, the recipe default or the profile value; none of them: asked.
+    const lacks = file ? !files.includes(name) : !(meta.get(name)?.valid && meta.get(name)?.filled) && !st.defaults.has(name);
     if (lacks) out.push(missingItem(st, s, name));
   }
   return out;
@@ -785,8 +788,7 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
     binds: new Set(Object.keys(st.fieldmap)),
     // D-143: the AI repair table masks this session's values like the explorer's (R2 backstop); read per AI turn.
     sessionTags: async () => {
-      if (!st.sessionId) return { names: new Map() };
-      const tags = await tx(st, (t) => sessionValueTags(t, st.sessionId!));
+      const tags = await tx(st, (t) => sessionValueTags(t, st.runId));
       return { names: tags.exact, prefix: tags.prefix };
     },
     // D-144: page text aimed at the agent is hidden before the masking; the reasons become one audit row below.
@@ -855,7 +857,7 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
       assertActAllowed({ mode: st.mode }, act); // R11 on every act
       const pageSig = act.op === zActOp.enum.CLICK && step.expect?.next_page ? step.expect.next_page : st.snap?.page_sig;
       st.setSig = pageSig;
-      const out = await buildDo(t, { sessionId: st.sessionId, step, epoch: st.epoch, pageSig }, act, st.fieldmap);
+      const out = await buildDo(t, { runId: st.runId, defaults: st.defaults, step, epoch: st.epoch, pageSig }, act, st.fieldmap);
       // Durable before the frame leaves: if the app dies before the step row is written, the act is treated as lost.
       st.inFlight = step.id;
       await saveState(t, st);
@@ -905,8 +907,8 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     const sessionId = run.sessionId;
     try {
       const skill = await t.transaction((sp) => loadVerifiedSkill(sp, skillId)); // savepoint: a failure keeps the tx usable
-      const valueHashes = old?.valueHashes ?? (await sessionValueHashes(t, sessionId));
-      const off = await inactiveSteps(t, sessionId, skill.recipe);
+      const valueHashes = old?.valueHashes ?? (await runValueHashes(t, runId));
+      const off = await inactiveSteps(t, runId, skill.recipe);
       const total = stepsTotal(skill.recipe, off);
       // The run_progress card is written once per run (FX6.1), with the loop state that says so.
       const announce = !run.loopState.announced;
@@ -930,7 +932,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
   const { rp, skillId, sessionId, skill, valueHashes, off, ls } = res;
   return {
     runId, userId, sessionId, skillId, subagentId: skill.skill.subagentId,
-    recipe: skill.recipe, fieldmap: skill.fieldmap, gates: skill.gates,
+    recipe: skill.recipe, fieldmap: skill.fieldmap, gates: skill.gates, defaults: recipeDefaults(skill.recipe),
     gateAt: new Map(skill.gates.map((x) => [x.where.step_id, x.kind])),
     branchOf: new Map((skill.recipe.branches ?? []).flatMap((b, n) => b.steps.map((id) => [id, n] as const))),
     off,

@@ -1,0 +1,396 @@
+/**
+ * CORE2-1 (SPEC-5 §5.1, D-core2-10): order-scoped values. A run's task inputs (`session.contact` = "chinnu") live in
+ * `run_values` with that run only; the user's long-lived values (`profile.pan`) live in `profile_values`. No run reads
+ * another run's values (V-2) except a retry, which copies them (V-4); nothing writes a run value into the profile (V-5).
+ *
+ * Resolution when a step needs `session.x` (V-3): the run's own value, then the recipe's default for the name, then the
+ * profile value `profile.x`, else nothing (the caller asks the user). `session.run_id` and `session.today` are reserved
+ * built-ins (V-6): code gives them, nobody stores them.
+ *
+ * PRIVACY (R2, R3): a value is plaintext only on its way in (`putRunValue`, `putProfileValue`: encrypted at once, two
+ * hashes taken), in `readRunValueForTyping` (THE decrypt for the one act that types it now) and inside
+ * `copyRunValues` (decrypted and sealed again under a new vault token for the retried run; it never leaves the
+ * function). Every other reader gets names, labels, sources, checks and hashes. Nothing here logs a value.
+ */
+import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { FIELD_VALIDATORS, isSecretName, isSessionValueName, labelOfName, validatorOfName } from "@orchesh/shared";
+import { textHash } from "@orchesh/snapshot";
+import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
+import { vaultSetCiphertext, type Tx } from "./client.ts";
+import {
+  piiVault, profileValues, runValues, runs, sessionValues, workSessions, type ProfileValueSource, type RunValueSource,
+} from "./schema.ts";
+import { uuidv7 } from "./uuidv7.ts";
+import { SessionError, bindHash } from "./work-sessions.ts";
+
+const VALUE_MAX = 4096;
+const LABEL_MAX = 120;
+/** Title of the user's one profile work session (holds the profile values' vault rows; never expires). */
+export const PROFILE_SESSION_TITLE = "profile";
+
+// ── Names ──────────────────────────────────────────────────────────────────
+
+export const PROFILE_VALUE_RE = /^profile\.[a-z][a-z0-9_]{0,59}$/;
+export const isProfileValueName = (n: string) => PROFILE_VALUE_RE.test(n);
+/** V-6: reserved names code gives (the run's id, today's date in India); never stored, never asked. */
+export const BUILT_IN_VALUES = ["session.run_id", "session.today"] as const;
+export const isBuiltInValue = (n: string) => (BUILT_IN_VALUES as readonly string[]).includes(n);
+/** `session.pan` -> `profile.pan` (and `profile.pan` stays). */
+export const profileNameOf = (n: string) => n.replace(/^session\./, "profile.");
+/** `profile.pan` -> `session.pan`: the name a step or the AI uses. */
+export const sessionNameOf = (n: string) => n.replace(/^profile\./, "session.");
+
+const todayInIndia = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const BUILT_IN_LABEL: Record<(typeof BUILT_IN_VALUES)[number], string> = { "session.run_id": "Run id", "session.today": "Today's date" };
+const builtInValue = (name: string, runId: string) => (name === "session.run_id" ? runId : todayInIndia());
+
+function checked(name: string, raw: string): { value: string; valid: boolean } {
+  const value = raw.trim();
+  if (!value || value.length > VALUE_MAX) throw new SessionError("bad_value", "The value is empty or too long.");
+  const v = validatorOfName(sessionNameOf(name));
+  return { value, valid: v ? FIELD_VALIDATORS[v].safeParse(value).success : true };
+}
+
+// ── The profile work session (vault rows of profile values; the user's value salt) ──
+
+/**
+ * The user's one profile work session, made on first use. Title `profile`, `delete_after` infinity (the retention
+ * sweep never takes it; `defaultWorkSession` skips it). Its `bind_salt` is the user's VALUE SALT: the bind hashes of
+ * run values and profile values both use it, so one `{salt, binds}` list serves a run (CONTRACT.md "Bind hash").
+ */
+export async function profileSession(tx: Tx, userId: string): Promise<{ id: string; bindSalt: string }> {
+  const [row] = await tx.select({ id: workSessions.id, bindSalt: workSessions.bindSalt }).from(workSessions)
+    .where(and(eq(workSessions.userId, userId), eq(workSessions.title, PROFILE_SESSION_TITLE)))
+    .orderBy(asc(workSessions.createdAt)).limit(1);
+  if (row) return row;
+  const [made] = await tx.insert(workSessions).values({ userId, title: PROFILE_SESSION_TITLE, deleteAfter: new Date("9999-12-31T00:00:00Z") })
+    .returning({ id: workSessions.id, bindSalt: workSessions.bindSalt });
+  return made!;
+}
+
+async function runOf(tx: Tx, runId: string): Promise<{ userId: string; sessionId: string }> {
+  const [r] = await tx.select({ userId: runs.userId, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).limit(1);
+  if (!r) throw new SessionError("not_found", "Run not found.");
+  return r;
+}
+
+async function openVault(tx: Tx, token: string): Promise<string | null> {
+  const [v] = await tx.select({ ciphertext: piiVault.ciphertext, dataKeyId: piiVault.dataKeyId }).from(piiVault).where(eq(piiVault.token, token)).limit(1);
+  if (!v) return null;
+  return decryptField(keyProviderFromEnv(), { ciphertext: v.ciphertext, dataKeyId: v.dataKeyId }, token);
+}
+
+// ── Run values ─────────────────────────────────────────────────────────────
+
+/**
+ * Stores one value of ONE run: encrypted under a new vault token (aad = token) in the run's work session, hashed for
+ * the page-text guard and the bind match, checked by the validator its name implies. Replaces the run's value of the
+ * same name (an asked one is filled). Never touches another run or the profile (V-2, V-5).
+ */
+export async function putRunValue(
+  tx: Tx,
+  v: { userId: string; runId: string; name: string; value: string; source: RunValueSource; label?: string },
+): Promise<{ name: string; valid: boolean }> {
+  if (!isSessionValueName(v.name) || isBuiltInValue(v.name)) throw new SessionError("bad_name", "A value name must be session.<snake_case>.");
+  const { value, valid } = checked(v.name, v.value);
+  const run = await runOf(tx, v.runId);
+  const salt = (await profileSession(tx, v.userId)).bindSalt;
+  const hashes = { textHash: textHash(value), bindHash: bindHash(salt, value) };
+  const kp = keyProviderFromEnv();
+  const where = and(eq(runValues.runId, v.runId), eq(runValues.name, v.name));
+  const [old] = await tx.select({ token: runValues.vaultToken }).from(runValues).where(where).limit(1);
+  const label = v.label?.trim() ? v.label.trim().slice(0, LABEL_MAX) : undefined;
+  if (old?.token) {
+    const sealed = await encrypt(kp, value, old.token);
+    await vaultSetCiphertext(tx, old.token, sealed.ciphertext, sealed.dataKeyId);
+    await tx.update(runValues).set({ source: v.source, valid, ...hashes, ...(label ? { label } : {}) }).where(where);
+    return { name: v.name, valid };
+  }
+  const token = uuidv7();
+  const sealed = await encrypt(kp, value, token);
+  await tx.insert(piiVault).values({ userId: v.userId, sessionId: run.sessionId, token, piiType: v.name, ...sealed });
+  if (old) await tx.update(runValues).set({ vaultToken: token, source: v.source, valid, ...hashes, ...(label ? { label } : {}) }).where(where);
+  else {
+    await tx.insert(runValues).values({
+      userId: v.userId, runId: v.runId, name: v.name, label: label ?? labelOfName(v.name), vaultToken: token, source: v.source, valid, ...hashes,
+    });
+  }
+  return { name: v.name, valid };
+}
+
+/**
+ * An empty value the run asked for (ASK op, a password at a login): the name and label only, no vault row. Does
+ * nothing when the run has the name already, or when it is a built-in (code gives those).
+ */
+export async function addAskedRunValue(tx: Tx, a: { userId: string; runId: string; name: string; label?: string }): Promise<{ name: string; created: boolean }> {
+  if (!isSessionValueName(a.name)) throw new SessionError("bad_name", "A value name must be session.<snake_case>.");
+  if (isBuiltInValue(a.name)) return { name: a.name, created: false };
+  await runOf(tx, a.runId);
+  const [old] = await tx.select({ id: runValues.id }).from(runValues).where(and(eq(runValues.runId, a.runId), eq(runValues.name, a.name))).limit(1);
+  if (old) return { name: a.name, created: false };
+  await tx.insert(runValues).values({
+    userId: a.userId, runId: a.runId, name: a.name, label: (a.label?.trim() || labelOfName(a.name)).slice(0, LABEL_MAX), source: "ai_ask", valid: false,
+  });
+  return { name: a.name, created: true };
+}
+
+/**
+ * Empties the named values of a run (M12 J4: a password given only for this run, at the run's end): the vault row is
+ * deleted, the name and label stay as an asked value. Returns the names that held a value.
+ */
+export async function clearRunValues(tx: Tx, runId: string, names: string[]): Promise<string[]> {
+  if (!names.length) return [];
+  const rows = await tx.select({ name: runValues.name, token: runValues.vaultToken }).from(runValues)
+    .where(and(eq(runValues.runId, runId), inArray(runValues.name, names), isNotNull(runValues.vaultToken)));
+  for (const r of rows) {
+    await tx.update(runValues).set({ vaultToken: null, textHash: null, bindHash: null, valid: false })
+      .where(and(eq(runValues.runId, runId), eq(runValues.name, r.name)));
+    await tx.delete(piiVault).where(eq(piiVault.token, r.token!));
+  }
+  return rows.map((r) => r.name);
+}
+
+/**
+ * V-4: retry / "run again" types the SOURCE run's values: each given value of `fromRunId` is sealed again for
+ * `toRunId` (source `copied`). Asked-but-empty names are copied empty. A password is never copied (J4: asked again, or
+ * the profile's saved one). Returns the names copied.
+ */
+export async function copyRunValues(tx: Tx, c: { userId: string; fromRunId: string; toRunId: string }): Promise<string[]> {
+  if (c.fromRunId === c.toRunId) return [];
+  const rows = await tx.select({ name: runValues.name, label: runValues.label, token: runValues.vaultToken }).from(runValues)
+    .where(eq(runValues.runId, c.fromRunId)).orderBy(asc(runValues.name));
+  const out: string[] = [];
+  for (const r of rows) {
+    if (isSecretName(r.name)) continue;
+    if (!r.token) {
+      await addAskedRunValue(tx, { userId: c.userId, runId: c.toRunId, name: r.name, label: r.label });
+      continue;
+    }
+    let value: string | null = await openVault(tx, r.token);
+    if (value === null || value === "") continue;
+    await putRunValue(tx, { userId: c.userId, runId: c.toRunId, name: r.name, value, source: "copied", label: r.label });
+    value = null;
+    out.push(r.name);
+  }
+  return out;
+}
+
+export type ValueScope = "run" | "profile" | "built_in";
+
+/** One value name a run can use, with where it resolves. Never a value. */
+export interface RunValueRow {
+  name: string;
+  label: string;
+  source: RunValueSource | ProfileValueSource | "built_in";
+  scope: ValueScope;
+  filled: boolean;
+  valid: boolean;
+  updatedAt: Date;
+}
+
+/**
+ * The value names a run can use, resolved as V-3 (defaults come from the recipe; the caller passes them where it has
+ * one): the run's own rows, then each profile value as `session.<snake>` when the run has no given value of that
+ * name, then the built-ins. Secrets are included (callers drop them where the AI could see them). Never a value.
+ */
+export async function runValueRows(tx: Tx, runId: string, o: { userId?: string; builtIns?: boolean } = {}): Promise<RunValueRow[]> {
+  const userId = o.userId ?? (await runOf(tx, runId)).userId;
+  const own = await tx.select({
+    name: runValues.name, label: runValues.label, source: runValues.source, valid: runValues.valid, token: runValues.vaultToken, updatedAt: runValues.updatedAt,
+  }).from(runValues).where(eq(runValues.runId, runId)).orderBy(asc(runValues.name));
+  const out = new Map<string, RunValueRow>();
+  for (const r of own) out.set(r.name, { name: r.name, label: r.label, source: r.source, scope: "run", filled: !!r.token, valid: r.valid, updatedAt: r.updatedAt });
+  for (const p of await profileValueRows(tx, userId)) {
+    const name = sessionNameOf(p.name);
+    const mine = out.get(name);
+    if (mine?.filled) continue; // V-3: the run's own value wins
+    out.set(name, { name, label: mine?.label ?? p.label, source: p.source, scope: "profile", filled: true, valid: p.valid, updatedAt: p.updatedAt });
+  }
+  if (o.builtIns !== false) {
+    for (const b of BUILT_IN_VALUES) out.set(b, { name: b, label: BUILT_IN_LABEL[b], source: "built_in", scope: "built_in", filled: true, valid: true, updatedAt: new Date() });
+  }
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Names, labels, sources and checks of the values a run can use (the run's rows + profile fallbacks), by name. */
+export async function runValueMeta(tx: Tx, runId: string | null): Promise<Map<string, RunValueRow>> {
+  if (!runId) return new Map();
+  return new Map((await runValueRows(tx, runId, { builtIns: false })).map((r) => [r.name, r]));
+}
+
+/**
+ * THE decrypt-at-typing-time function for a run (FX1.3, V-3): the value `name` resolves to for this run, for the one
+ * act (or clipboard copy, or login fill) that types it now. Order: the run's own value, the recipe default
+ * (`defaults`), the profile value, else null (the caller asks). The caller sends it once and drops it.
+ */
+export async function readRunValueForTyping(
+  tx: Tx, runId: string | null, name: string, o: { defaults?: ReadonlyMap<string, string> } = {},
+): Promise<{ value: string; valid: boolean; scope: ValueScope | "default" } | null> {
+  if (!runId || !isSessionValueName(name)) return null;
+  if (isBuiltInValue(name)) return { value: builtInValue(name, runId), valid: true, scope: "built_in" };
+  const [r] = await tx.select({ valid: runValues.valid, token: runValues.vaultToken }).from(runValues)
+    .where(and(eq(runValues.runId, runId), eq(runValues.name, name))).limit(1);
+  if (r?.token) {
+    const value = await openVault(tx, r.token);
+    if (value !== null && value !== "") return { value, valid: r.valid, scope: "run" };
+  }
+  const d = o.defaults?.get(name);
+  if (d !== undefined && d.trim()) {
+    const v = validatorOfName(name);
+    return { value: d.trim(), valid: v ? FIELD_VALIDATORS[v].safeParse(d.trim()).success : true, scope: "default" };
+  }
+  const { userId } = await runOf(tx, runId);
+  const [p] = await tx.select({ valid: profileValues.valid, token: profileValues.vaultToken }).from(profileValues)
+    .where(and(eq(profileValues.userId, userId), eq(profileValues.name, profileNameOf(name)))).limit(1);
+  if (!p) return null;
+  const value = await openVault(tx, p.token);
+  return value === null || value === "" ? null : { value, valid: p.valid, scope: "profile" };
+}
+
+/**
+ * The profile value for `session.x` (or `profile.x`), decrypted for the one act that types it now (a connector send
+ * made in plain chat, with no run). null when the user has none.
+ */
+export async function readProfileValueForTyping(tx: Tx, userId: string, name: string): Promise<{ value: string; valid: boolean } | null> {
+  const [p] = await tx.select({ valid: profileValues.valid, token: profileValues.vaultToken }).from(profileValues)
+    .where(and(eq(profileValues.userId, userId), eq(profileValues.name, profileNameOf(name)))).limit(1);
+  if (!p) return null;
+  const value = await openVault(tx, p.token);
+  return value === null || value === "" ? null : { value, valid: p.valid };
+}
+
+/** textHash of every value the run can use (its own, the profile's, the built-ins): an echo never enters a static text set. */
+export async function runValueHashes(tx: Tx, runId: string | null): Promise<Set<string>> {
+  if (!runId) return new Set();
+  const { userId } = await runOf(tx, runId);
+  const own = await tx.select({ h: runValues.textHash }).from(runValues).where(and(eq(runValues.runId, runId), isNotNull(runValues.textHash)));
+  const prof = await tx.select({ h: profileValues.textHash }).from(profileValues).where(eq(profileValues.userId, userId));
+  return new Set([...own.map((r) => r.h!), ...prof.map((r) => r.h), ...BUILT_IN_VALUES.map((b) => textHash(builtInValue(b, runId)))]);
+}
+
+/**
+ * `{salt, binds}` for the extension's local bind match while a run records (CONTRACT.md "Bind hash"): the user's value
+ * salt and one hash per given value the run can use (own first, then the profile's under their `session.` name).
+ * Hashes only. No password hash leaves (M12 J4).
+ */
+export async function runBindHashes(tx: Tx, runId: string | null): Promise<{ salt: string; binds: { bind: string; hash: string }[] } | null> {
+  if (!runId) return null;
+  const { userId } = await runOf(tx, runId);
+  const salt = (await profileSession(tx, userId)).bindSalt;
+  const own = await tx.select({ bind: runValues.name, hash: runValues.bindHash }).from(runValues)
+    .where(and(eq(runValues.runId, runId), isNotNull(runValues.bindHash)));
+  const have = new Set(own.map((r) => r.bind));
+  const prof = (await tx.select({ name: profileValues.name, hash: profileValues.bindHash }).from(profileValues).where(eq(profileValues.userId, userId)))
+    .map((p) => ({ bind: sessionNameOf(p.name), hash: p.hash })).filter((p) => !have.has(p.bind));
+  return { salt, binds: [...own.map((r) => ({ bind: r.bind, hash: r.hash! })), ...prof].filter((b) => !isSecretName(b.bind)) };
+}
+
+/** Bind-hash test "is this text a value the run can use?" (case and spaces do not count). Hashes only. */
+export async function runValueCheck(tx: Tx, runId: string): Promise<(words: string) => boolean> {
+  const got = await runBindHashes(tx, runId).catch(() => null);
+  if (!got) return () => true; // fail closed (R2)
+  const held = new Set(got.binds.map((b) => b.hash));
+  // Passwords are left out of the binds above; they are never context words either way.
+  return (words) => held.has(bindHash(got.salt, words));
+}
+
+/** The tag a value of ANOTHER run (or an old session value) gets in a model's page table: masked, but not a name to type. */
+export const EARLIER_VALUE_TAG = "a value of an earlier order";
+
+/**
+ * R2 backstop masks (D-143) for a run: textHash -> tag (exact) and bindHash -> tag with the user's value salt
+ * (starts-with). This run's own values and the profile's carry their `session.` name; every other value the user's
+ * runs or old sessions hold is masked too, as EARLIER_VALUE_TAG (it is not this run's to type, but the AI must never
+ * see it). Hashes taken at write time only, no decrypt.
+ */
+export async function runValueTags(tx: Tx, runId: string): Promise<{ exact: Map<string, string>; prefix: { salt: string; hashes: Map<string, string> } }> {
+  const { userId } = await runOf(tx, runId);
+  const salt = (await profileSession(tx, userId)).bindSalt;
+  const exact = new Map<string, string>();
+  const hashes = new Map<string, string>();
+  const put = (h: string | null, b: string | null, tag: string) => {
+    if (h && !exact.has(h)) exact.set(h, tag);
+    if (b && !hashes.has(b)) hashes.set(b, tag);
+  };
+  const own = await tx.select({ name: runValues.name, h: runValues.textHash, b: runValues.bindHash }).from(runValues)
+    .where(and(eq(runValues.runId, runId), isNotNull(runValues.textHash)));
+  for (const r of own) put(r.h, r.b, r.name);
+  for (const p of await tx.select({ name: profileValues.name, h: profileValues.textHash, b: profileValues.bindHash }).from(profileValues).where(eq(profileValues.userId, userId))) {
+    put(p.h, p.b, sessionNameOf(p.name));
+  }
+  const others = await tx.select({ h: runValues.textHash, b: runValues.bindHash }).from(runValues)
+    .where(and(eq(runValues.userId, userId), ne(runValues.runId, runId), isNotNull(runValues.textHash)));
+  for (const r of others) put(r.h, r.b, EARLIER_VALUE_TAG);
+  const old = await tx.select({ h: sessionValues.textHash }).from(sessionValues).where(and(eq(sessionValues.userId, userId), ne(sessionValues.textHash, "asked")));
+  for (const r of old) put(r.h, null, EARLIER_VALUE_TAG); // other salt: exact match only
+  return { exact, prefix: { salt, hashes } };
+}
+
+/**
+ * "Is this text a value the user holds anywhere?" (any run, the profile, any old session): bind hashes with each
+ * salt, case and spaces do not count. For words that go to a model as context (brain, memory, follow-up guide).
+ * `userId` narrows to one user; without it the caller's RLS view decides (withUser: the user's own rows).
+ */
+export async function anyValueCheck(tx: Tx, userId?: string): Promise<(words: string) => boolean> {
+  const bySalt = new Map<string, Set<string>>();
+  const add = (salt: string, h: string | null) => { if (h) (bySalt.get(salt) ?? bySalt.set(salt, new Set()).get(salt)!).add(h); };
+  const profileOf = (uid: typeof runValues.userId | typeof profileValues.userId) =>
+    and(eq(workSessions.userId, uid), eq(workSessions.title, PROFILE_SESSION_TITLE));
+  const run = await tx.select({ salt: workSessions.bindSalt, h: runValues.bindHash }).from(runValues)
+    .innerJoin(workSessions, profileOf(runValues.userId)).where(userId ? eq(runValues.userId, userId) : undefined);
+  for (const r of run) add(r.salt, r.h);
+  const prof = await tx.select({ salt: workSessions.bindSalt, h: profileValues.bindHash }).from(profileValues)
+    .innerJoin(workSessions, profileOf(profileValues.userId)).where(userId ? eq(profileValues.userId, userId) : undefined);
+  for (const r of prof) add(r.salt, r.h);
+  const old = await tx.select({ salt: workSessions.bindSalt, h: sessionValues.bindHash }).from(sessionValues)
+    .innerJoin(workSessions, eq(workSessions.id, sessionValues.sessionId)).where(userId ? eq(sessionValues.userId, userId) : undefined);
+  for (const r of old) add(r.salt, r.h);
+  return (w) => [...bySalt].some(([s, hs]) => hs.has(bindHash(s, w)));
+}
+
+// ── Profile values ─────────────────────────────────────────────────────────
+
+/**
+ * Stores one profile value (V-5: only the user writes one: settings, a profile card, "save for next time", a file or
+ * an app the user links). `name` may be `profile.x` or `session.x`. Replaces the value of the same name in place.
+ */
+export async function putProfileValue(
+  tx: Tx,
+  v: { userId: string; name: string; value: string; source: ProfileValueSource; label?: string },
+): Promise<{ name: string; valid: boolean }> {
+  const name = profileNameOf(v.name);
+  if (!isProfileValueName(name) || isBuiltInValue(sessionNameOf(name))) throw new SessionError("bad_name", "A profile value name must be profile.<snake_case>.");
+  const { value, valid } = checked(name, v.value);
+  const ps = await profileSession(tx, v.userId);
+  const hashes = { textHash: textHash(value), bindHash: bindHash(ps.bindSalt, value) };
+  const kp = keyProviderFromEnv();
+  const label = v.label?.trim() ? v.label.trim().slice(0, LABEL_MAX) : undefined;
+  const where = and(eq(profileValues.userId, v.userId), eq(profileValues.name, name));
+  const [old] = await tx.select({ token: profileValues.vaultToken }).from(profileValues).where(where).limit(1);
+  if (old) {
+    const sealed = await encrypt(kp, value, old.token);
+    await vaultSetCiphertext(tx, old.token, sealed.ciphertext, sealed.dataKeyId);
+    await tx.update(profileValues).set({ source: v.source, valid, ...hashes, ...(label ? { label } : {}) }).where(where);
+  } else {
+    const token = uuidv7();
+    const sealed = await encrypt(kp, value, token);
+    await tx.insert(piiVault).values({ userId: v.userId, sessionId: ps.id, token, piiType: name, ...sealed });
+    await tx.insert(profileValues).values({ userId: v.userId, name, label: label ?? labelOfName(sessionNameOf(name)), vaultToken: token, source: v.source, valid, ...hashes });
+  }
+  return { name, valid };
+}
+
+/** The user's profile values: names, labels, sources and checks. Never a value. */
+export async function profileValueRows(tx: Tx, userId: string): Promise<{ name: string; label: string; source: ProfileValueSource; valid: boolean; updatedAt: Date }[]> {
+  return tx.select({ name: profileValues.name, label: profileValues.label, source: profileValues.source, valid: profileValues.valid, updatedAt: profileValues.updatedAt })
+    .from(profileValues).where(eq(profileValues.userId, userId)).orderBy(asc(profileValues.name));
+}
+
+/** Removes one profile value and its vault row (the user's "forget" in settings). False when there was none. */
+export async function forgetProfileValue(tx: Tx, userId: string, name: string): Promise<boolean> {
+  const where = and(eq(profileValues.userId, userId), eq(profileValues.name, profileNameOf(name)));
+  const [r] = await tx.delete(profileValues).where(where).returning({ token: profileValues.vaultToken });
+  if (!r) return false;
+  await tx.delete(piiVault).where(eq(piiVault.token, r.token));
+  return true;
+}

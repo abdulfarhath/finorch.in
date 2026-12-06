@@ -14,7 +14,7 @@
  */
 import { runName } from "../list-format";
 import {
-  agents, aiUsage, and, asc, chatOfRun, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
+  agents, aiUsage, and, asc, chatOfRun, eq, evidence, runSteps, runValueMeta, runs, skills, sql, subagents, type RunValueRow, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type HandoverKind, type Recipe, type StepMethod, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
@@ -123,13 +123,30 @@ export type ReviewField = { key: string; label: string };
 
 const SOURCE_NOTE: Record<(typeof ENUMS.sessionValueSource)[number], string> = { upload: "session file", you: "you", ai_ask: "you (asked in chat)", connector: "a connected app" };
 
-export async function fieldReviewFacts(tx: Tx, runId: string, sessionId: string | null, fields: ReviewField[]): Promise<Facts<T.FieldReviewData>> {
-  const meta = await sessionValueMeta(tx, sessionId);
+/**
+ * CORE2-1: the card's source enum (session_values') for a run value's source / scope, and its note. A value of the
+ * order shows "your order", a copied one "the run you retried", a profile one "your profile".
+ */
+function sourceOf(v: RunValueRow): { source: (typeof ENUMS.sessionValueSource)[number]; note: string } {
+  if (v.scope === "profile") return { source: v.source === "upload" ? "upload" : v.source === "connector" ? "connector" : "you", note: "your profile" };
+  switch (v.source) {
+    case "order": return { source: "ai_ask", note: "your order" };
+    case "copied": return { source: "you", note: "the run you retried" };
+    case "default": return { source: "you", note: "the skill's default" };
+    case "upload": case "connector": case "you": case "ai_ask": return { source: v.source, note: SOURCE_NOTE[v.source] };
+    default: return { source: "you", note: "FINORCH" };
+  }
+}
+
+export async function fieldReviewFacts(tx: Tx, runId: string, _sessionId: string | null, fields: ReviewField[]): Promise<Facts<T.FieldReviewData>> {
+  const meta = await runValueMeta(tx, runId);
   const values: Facts<T.FieldReviewData>["values"] = {};
   for (const f of fields) {
     const v = meta.get(f.key);
-    values[f.key] = v
-      ? { valueMasked: MASK, source: v.source, sourceNote: SOURCE_NOTE[v.source], check: { ok: v.valid, word: v.valid ? "ok" : "check failed" } }
+    const ok = !!v?.filled && v.valid;
+    const src = v?.filled ? sourceOf(v) : null;
+    values[f.key] = v && src
+      ? { valueMasked: MASK, source: src.source, sourceNote: src.note, check: { ok, word: ok ? "ok" : "check failed" } }
       : { valueMasked: null, source: "you", sourceNote: "not given", check: { ok: false, word: "missing" } };
   }
   return { runLabel: await runLabel(tx, runId), values };

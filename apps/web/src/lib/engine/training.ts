@@ -22,10 +22,10 @@
  */
 import { AiError } from "@orchesh/ai-proxy";
 import {
-  and, bindHash, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, sessionValues, transition,
-  updateTraining, withUser, workSessions,
+  and, anyValueCheck, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition,
+  updateTraining, withUser,
   type RunLoopState, type TrainingLoopState, type Tx,
-  sessionValueHashes,
+  runValueHashes,
 } from "@orchesh/db";
 import {
   isSecretName, labelOfName, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
@@ -48,7 +48,7 @@ import { filesNote } from "../evidence-download";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
-import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
+import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   approveTargetFor, manualLabels, nameFrom, stepIdOf,
@@ -65,7 +65,6 @@ import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } fro
 import { autoGoOnWords, handoffChatLine, handoffWords } from "@/components/templates/handoff";
 import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
-import { sessionValueCheck } from "../session-value-check";
 import { failureClass, snapFailStep } from "./snap-fail";
 import { keepRule } from "../memory/server";
 import { brainEventLater } from "../brain/events";
@@ -435,9 +434,15 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   if (act.op === "TYPE" || (act.op === "SELECT" && act.value)) {
     const name = nameFrom("session", act.value!);
     if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: never typed by the AI
-    const known = (await db(l, (t) => sessionValueNames(t, l.sessionId))).find((v) => v.name === name);
-    // A value the session does not have is an ASK, never a block (CARRY_OVER §3).
-    if (!known?.filled && (await askFor(l, [{ name, label: known?.label ?? el?.label ?? labelOfName(name) }], intent))) return "done";
+    const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
+    const label = known?.label ?? el?.label ?? labelOfName(name);
+    const usable = !!known?.filled && known.valid;
+    // CORE2-1 (V-3): the run's own value first. A name the run does not hold yet is looked for in THIS run's order
+    // before a profile value is used; a value the run lacks altogether is an ASK, never a block (CARRY_OVER §3).
+    if (known?.scope !== "run" && known?.scope !== "built_in") {
+      const left = await fromOrder(l, [{ name, label }], intent);
+      if (left.length && !usable && (await askFor(l, left, intent))) return "done";
+    } else if (!usable && (await askFor(l, [{ name, label }], intent))) return "done";
     act = { ...act, value: name };
   }
   if (act.op === "UPLOAD") {
@@ -562,12 +567,12 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     if (!run || open || !(run.status === S.running || run.status === S.queued)) return false;
     if (run.status === S.queued) await transition(t, l.runId, S.running);
     if (a.op === "TYPE" || (a.op === "SELECT" && a.value)) {
-      const v = await valueToType(t, l.sessionId, a.value!);
+      const v = await valueToType(t, { runId: l.runId }, a.value!);
       if (v === null) return "missing" as const;
       extra.value = v; // PRIVACY: in memory until the frame leaves, then dropped
     }
     // M12 J10: the "what I see" line (page heading, the control's label); OPEN leaves the page, so nothing of it.
-    const held = snap && a.op !== "OPEN" ? await sessionValueHashes(t, l.sessionId) : undefined;
+    const held = snap && a.op !== "OPEN" ? await runValueHashes(t, l.runId) : undefined;
     const seen = held ? seenOf(snap, a.target_id, (s) => held.has(textHash(s))) : {};
     return updateTraining(t, l.runId, (tr, ls) => {
       const id = `a${tr.acts + 1}`;
@@ -781,7 +786,7 @@ async function settleAct(l: Live, after: Snapshot) {
       const found = before?.els.find((e) => e.id === inf.targetId);
       // R2: a label that is the text of a session value (the chat row "chinnu" found by searching the typed name) is
       // never saved in the recipe; the step keeps its other labels (key / position).
-      const echo = found?.label !== undefined && (await sessionValueHashes(t, l.sessionId)).has(textHash(found.label));
+      const echo = found?.label !== undefined && (await runValueHashes(t, l.runId)).has(textHash(found.label));
       const el = found && echo ? { ...found, label: undefined } : found;
       const id = stepIdOf(tr.nextNo);
       const step = actionStep({
@@ -859,7 +864,7 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
   const items = await fromOrder(l, all, intent);
   if (!items.length) return false;
   await db(l, async (t) => {
-    for (const it of items) if (it.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: it.name, label: it.label });
+    for (const it of items) if (it.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { runId: l.runId, name: it.name, label: it.label });
     await updateTraining(t, l.runId, (tr, ls) => {
       tr.phase = "ask";
       tr.ask = items.map((i) => i.name);
@@ -903,7 +908,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   let secret: string | null = null; // M12 J4: in memory only until the one secret_fill frame leaves
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
-    const held = kind === "SUBMIT" && o.target?.label !== undefined ? await sessionValueHashes(t, l.sessionId) : new Set<string>();
+    const held = kind === "SUBMIT" && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
     await updateTraining(t, l.runId, (tr, ls) => {
       tr.stuck = undefined;
       tr.manual = undefined;
@@ -924,7 +929,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     if (review) {
       await moveTo(l, t, S.ready_to_submit);
       const names = (cur.valuesUsed ?? []).slice(0, 60);
-      const labels = new Map((await sessionValueNames(t, l.sessionId)).map((v) => [v.name, v.label]));
+      const labels = new Map((await runValueNames(t, l.runId)).map((v) => [v.name, v.label]));
       await appendRunCard(t, l.userId, l.sessionId, {
         t: "field_review", v: 1,
         data: { runId: l.runId, section: "Before you submit", fields: names.map((n) => ({ key: n, label: (labels.get(n) ?? labelOfName(n)).slice(0, 120) })) },
@@ -942,7 +947,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     }
     if (pw && host && g && !g.filled) {
       const name = secretNameFor(host);
-      secret = await valueToType(t, l.sessionId, name);
+      secret = await valueToType(t, { runId: l.runId }, name);
       const captcha = !!scan?.gates.some((x) => x.kind === "CAPTCHA");
       if (secret !== null) {
         await updateTraining(t, l.runId, (tr) => { if (tr.gate) { tr.gate.filled = "sent"; if (captcha) tr.gate.captcha = true; } });
@@ -1039,7 +1044,7 @@ async function fillOpenLogin(l: Live) {
   const scan = scanGates(snap);
   const host = pageHost(l.host); // D-rev12: the login page's own host names the password
   if (!host || !passwordBox(snap, scan)) return;
-  let secret = await db(l, (t) => valueToType(t, l.sessionId, secretNameFor(host)));
+  let secret = await db(l, (t) => valueToType(t, { runId: l.runId }, secretNameFor(host)));
   if (secret === null) return;
   const captcha = scan.gates.some((x) => x.kind === "CAPTCHA");
   await db(l, (t) => updateTraining(t, l.runId, (tr) => { if (tr.gate) { tr.gate.filled = "sent"; if (captcha) tr.gate.captcha = true; } }));
@@ -1271,7 +1276,7 @@ async function onManualStep(l: Live, step: ManualStep) {
   const el = on?.els.find((e) => e.id === step.target_id) ?? { id: step.target_id, role: "button" as const };
   // R4: a label that is the text of a session value (the chat row "chinnu" the user clicked) is never saved, as in
   // settleAct; the intent then names the role only (manualIntent).
-  const held = await db(l, (t) => sessionValueHashes(t, l.sessionId));
+  const held = await db(l, (t) => runValueHashes(t, l.runId));
   const { labels, echo } = manualLabels(on, el, step.target.label, (s) => held.has(textHash(s)));
   let value: string | undefined;
   let file: string | undefined;
@@ -1291,7 +1296,7 @@ async function onManualStep(l: Live, step: ManualStep) {
     if (!files.some((f) => f.name === file)) ask.push({ name: file, label: labels[0] ?? "File" });
   }
   await db(l, async (t) => {
-    for (const a of ask) if (a.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: a.name, label: a.label });
+    for (const a of ask) if (a.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { runId: l.runId, name: a.name, label: a.label });
     await updateTraining(t, l.runId, (tr) => {
       tr.manual = {
         op: step.op, role: step.target.role || el.role, label: labels, pageSig: step.page_sig, ...(echo ? { echo: true as const } : {}),
@@ -1414,7 +1419,7 @@ async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolea
     return false;
   }
   await db(l, async (t) => {
-    const isValue = await sessionValueCheck(t, l.sessionId);
+    const isValue = await anyValueCheck(t, l.userId); // CORE2-1: any value the user holds (this run's, other runs', the profile's)
     await updateTraining(t, l.runId, async (tr, ls) => {
       const s = tr.stuck;
       if (!s) return;
@@ -1460,7 +1465,7 @@ type SteerResult =
 export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}): Promise<SteerResult> {
   const hint = cleanHint(words);
   if (!hint || hintHasSecret(hint)) return { took: "no", why: "refused" };
-  const [r] = await tx.select({ mode: runs.mode, status: runs.status, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
+  const [r] = await tx.select({ userId: runs.userId, mode: runs.mode, status: runs.status, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
   const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
   if (!r || isTerminal(r.status)) return { took: "no", why: "not_live" };
@@ -1468,10 +1473,9 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   const way = steerWay({ mode: r.mode, status: r.status, phase: r.ls.training?.phase, openGate });
   if (way === "no" || (o.resumeOnly && way !== "resume" && way !== "reopen")) return { took: "no", why: "not_live" };
   if (pageHasSecret(lives.get(runId)?.snap) && !hintOkOnSecretPage(hint)) return { took: "no", why: "refused" };
-  const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, r.sessionId));
-  const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
-    .where(eq(sessionValues.sessionId, r.sessionId))).map((v) => v.h));
-  if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return { took: "no", why: "refused" };
+  // CORE2-1: a value of this run, another run, the profile or an old session (bind hash, hashes only).
+  const isValue = await anyValueCheck(tx, r.userId);
+  if (hintHasValue(hint, isValue, r.goal)) return { took: "no", why: "refused" };
   // Re-checked under the run lock: the phase may have moved since the read above (takeHint: only on a stuck step;
   // a pending user-recorded step is kept, R7).
   const done = await updateTraining(tx, runId, (tr, ls): SteerWay => {
@@ -1735,7 +1739,7 @@ async function finish(l: Live, note?: string) {
   }
   try {
     await db(l, async (t) => {
-      const labels = new Map((await sessionValueNames(t, l.sessionId)).map((v) => [v.name, v.label]));
+      const labels = new Map((await runValueNames(t, l.runId)).map((v) => [v.name, v.label]));
       await writeDraft(t, {
         userId: l.userId, runId: l.runId, sessionId: l.sessionId, goal: l.goal, steps, domains: tr.domains,
         agentId: tr.agentId, name: tidied?.name, keywords: tidied?.keywords, labels, note: notes.filter(Boolean).join(" "),
@@ -1860,7 +1864,7 @@ async function onOpen(runId: string) {
 
 /** The waiting ASK's names, looked for in the order; all found -> the run goes on as if the card was answered. */
 async function askFromOrderAgain(l: Live, names: string[]) {
-  const labels = new Map((await db(l, (t) => sessionValueNames(t, l.sessionId))).map((v) => [v.name, v.label]));
+  const labels = new Map((await db(l, (t) => runValueNames(t, l.runId))).map((v) => [v.name, v.label]));
   const left = await fromOrder(l, names.map((n) => ({ name: n, label: labels.get(n) ?? labelOfName(n) })));
   if (left.length) return;
   await db(l, async (t) => {

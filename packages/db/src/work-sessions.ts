@@ -6,7 +6,7 @@
  * prepare-mode clipboard copy) that types it now. Every other reader gets names, labels, sources, checks and hashes.
  * Nothing here logs a value or puts one in an error.
  */
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { FIELD_VALIDATORS, isSecretName, isSessionFileName, isSessionValueName, labelOfName, validatorOfName, type ENUMS } from "@orchesh/shared";
 
 export type SessionValueSource = (typeof ENUMS.sessionValueSource)[number];
@@ -55,7 +55,8 @@ export async function createWorkSession(tx: Tx, s: { userId: string; title: stri
  * from before keeps the values of their last session; one removed by retention is made again on the next use.
  */
 export async function defaultWorkSession(tx: Tx, s: { userId: string; chatId?: string | null }) {
-  const [row] = await tx.select().from(workSessions).where(eq(workSessions.userId, s.userId))
+  // CORE2-1: the profile work session (profile values' vault rows) is never the default one.
+  const [row] = await tx.select().from(workSessions).where(and(eq(workSessions.userId, s.userId), ne(workSessions.title, "profile")))
     .orderBy(desc(workSessions.createdAt)).limit(1);
   return row ?? createWorkSession(tx, { userId: s.userId, title: "default", chatId: s.chatId ?? null });
 }

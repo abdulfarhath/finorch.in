@@ -352,6 +352,45 @@ export const sessionValues = pgTable("session_values", {
   bindHash: text("bind_hash").notNull(), // teach bind hash with work_sessions.bind_salt
 }, (t) => [unique().on(t.sessionId, t.name)]);
 
+/** CORE2-1 (SPEC-5 §5.1): where a run value came from. */
+export const RUN_VALUE_SOURCES = ["order", "you", "ai_ask", "connector", "upload", "default", "copied"] as const;
+export type RunValueSource = (typeof RUN_VALUE_SOURCES)[number];
+/** CORE2-1: where a profile value came from (only the user writes one: settings, a profile card, a file, an app). */
+export const PROFILE_VALUE_SOURCES = ["you", "upload", "connector"] as const;
+export type ProfileValueSource = (typeof PROFILE_VALUE_SOURCES)[number];
+
+/**
+ * CORE2-1 (SPEC-5 §5.1, migration 0021): the task inputs of ONE run (`session.contact` = "chinnu"). They live only
+ * with their run; no other run reads them (V-2), except a retry, which copies them (V-4). The real value is only in
+ * pii_vault (vault_token, the run's work session). An asked value with no answer yet has no vault token and no hashes.
+ */
+export const runValues = pgTable("run_values", {
+  ...owned(),
+  runId: uuid("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  name: text("name").notNull(), // session.<snake>, checked in SQL too
+  label: text("label").notNull(),
+  vaultToken: uuid("vault_token").references(() => piiVault.token),
+  source: text("source").$type<RunValueSource>().notNull(),
+  valid: boolean("valid").notNull().default(false),
+  textHash: text("text_hash"), // null = asked, not given yet
+  bindHash: text("bind_hash"), // with the user's value salt (profile work session's bind_salt)
+}, (t) => [unique().on(t.runId, t.name)]);
+
+/**
+ * CORE2-1: long-lived values of the user (`profile.pan`), separate from any run (V-3: read when a run has no value
+ * of the same snake name; V-5: no run writes one). Vault rows live in the user's one profile work session.
+ */
+export const profileValues = pgTable("profile_values", {
+  ...owned(),
+  name: text("name").notNull(), // profile.<snake>, checked in SQL too
+  label: text("label").notNull(),
+  vaultToken: uuid("vault_token").notNull().references(() => piiVault.token),
+  source: text("source").$type<ProfileValueSource>().notNull(),
+  valid: boolean("valid").notNull().default(false),
+  textHash: text("text_hash").notNull(),
+  bindHash: text("bind_hash").notNull(),
+}, (t) => [unique().on(t.userId, t.name)]);
+
 /** Files the AI may name for UPLOAD (`file.pan_card`). Blob key `u/<user>/s/<session>/<id>`. */
 export const sessionFiles = pgTable("session_files", {
   ...owned(),
