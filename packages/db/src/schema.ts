@@ -142,6 +142,11 @@ export interface TrainingLoopState {
   /** ASK: value / file names the run waits for. */
   ask?: string[];
   /**
+   * D-158: lines about files the site downloaded in this run (kept as evidence or skipped), newest last, max 3. Names
+   * with digit parts masked and the type only, never the content (R2/R3); the explorer sees them as a note.
+   */
+  files?: string[];
+  /**
    * Human step open (stuck frame sent). M8 F3: `before` = the page when it opened (hashes and counts only, no label);
    * `done` = the user pressed done with no recorded step: "check" compares the next snapshot with `before`, "force"
    * (the user said continue anyway) saves it as is; `noChange` = the "Continue anyway?" question is open.

@@ -851,3 +851,39 @@ export const PAGES_TERMS = {
   helpExtension: "The FINORCH extension must be on in this browser. It connects by itself while this app is open.",
   helpValues: "The AI never sees your values. It only names them; code types them into the page.",
 } as const;
+
+/**
+ * D-158 (P5b): keep files the site downloads during a run as evidence. Settings toggle (Settings › this browser),
+ * the extension's small grant window, and the evidence page rows.
+ */
+export const DOWNLOADS_TERMS = {
+  toggle: "Keep files the site downloads as evidence",
+  help: "During a run, a file the site downloads (PDF, image, CSV, Excel or ZIP, up to 10 MB) is saved with that step. The AI sees only its name.",
+  on: "on",
+  off: "off",
+  checking: "Checking the extension…",
+  asking: "Answer the browser's question in the small FINORCH window.",
+  turnedOn: "On. Files the site downloads during a run are kept.",
+  turnedOff: "Off. Downloaded files are not kept.",
+  refused: "The browser did not allow it. Nothing changed.",
+  noExtension: "Open this page in the browser that has the FINORCH extension to change this.",
+  failed: "Could not reach the extension. Try again.",
+  grant: {
+    title: "Keep downloaded files",
+    text: "FINORCH asks the browser to let it see the files a site downloads while a run is on. The browser asks you next.",
+    allow: "allow",
+    notNow: "not now",
+    done: "Done. You can close this window.",
+  },
+  evidence: {
+    file: "File",
+    noFile: "File not kept",
+    open: "open",
+    openLabel: (name: string, time: string) => `open ${name} from ${time} (opens in a new tab)`,
+    reasons: {
+      file_type: "The site downloaded a file of a type that is not kept",
+      file_size: "The downloaded file was bigger than 10 MB",
+      file_unread: "The downloaded file could not be read again from the site",
+    },
+  },
+} as const;

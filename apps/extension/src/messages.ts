@@ -1,6 +1,6 @@
 // zod schemas for every message that crosses a boundary into the extension (docs/11 T3).
 // Server frames use zServerFrame / zClientFrame from @orchesh/shared (ext-protocol.ts); these are the extension's own messages and HTTP bodies.
-import { zBinds, zDispatchInput, zEvidenceKind, zFieldState, zAgentPalette, zRunMode } from "@orchesh/shared";
+import { zAppDownloadsMessage, zBinds, zDispatchInput, zDownloadSkip, zEvidenceKind, zFieldState, zAgentPalette, zRunMode } from "@orchesh/shared";
 import { z } from "zod";
 
 /** One-time pairing code: 8 letters or digits, typed by the user (normalised to upper case, no spaces or dashes). */
@@ -61,6 +61,8 @@ export const zAppMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("pair"), code: z.string().regex(PAIR_CODE) }),
   /** D-96: is this browser paired? Reply `StatusReply`. */
   z.strictObject({ t: z.literal("status") }),
+  /** D-158: keep files the site downloads (`downloads {on}`) and its state (`downloads_status`). Reply `DownloadsReply`. */
+  ...zAppDownloadsMessage.options,
 ]);
 /** Reply to the app's `status`: no token, only whether a device is held and its label. */
 export type StatusReply = { paired: boolean; version: string; device?: string };
@@ -108,7 +110,8 @@ export const zRunToken = z.object({ jwt: z.string().max(4096).regex(/^[\w-]+\.[\
  */
 export const zEvidenceMissing = z.strictObject({
   kind: zEvidenceKind,
-  reason: z.enum(["no_grant", "not_visible", "mask_failed", "capture_failed", "upload_failed"]),
+  /** D-158: kind `download` also uses `file_type`, `file_size`, `file_unread` (a downloaded file that was not kept). */
+  reason: z.union([z.enum(["no_grant", "not_visible", "mask_failed", "capture_failed", "upload_failed"]), zDownloadSkip]),
   step_id: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/).optional(),
 });
 export type EvidenceMissing = z.infer<typeof zEvidenceMissing>;

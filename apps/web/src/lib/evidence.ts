@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { and, asc, auditLog, eq, evidence, isNotNull, runSteps, sql, type Tx } from "@orchesh/db";
-import { zEvidenceKind } from "@orchesh/shared";
+import { DOWNLOADS_TERMS, zDownloadSkip, zEvidenceKind } from "@orchesh/shared";
 
 /** CONTRACT.md: body ≤ 16 MB. */
 export const EVIDENCE_MAX_BYTES = 16 * 1024 * 1024;
@@ -51,13 +51,14 @@ export const KIND_LABEL: Record<string, string> = { screenshot: "Screenshot", re
 
 /** A run's evidence, oldest first (RLS: the caller's own rows). */
 export const listEvidence = (tx: Tx, runId: string) =>
-  tx.select({ id: evidence.id, kind: evidence.kind, stepId: evidence.stepId, sha256: evidence.sha256, createdAt: evidence.createdAt })
+  tx.select({ id: evidence.id, kind: evidence.kind, stepId: evidence.stepId, sha256: evidence.sha256, s3Key: evidence.s3Key, createdAt: evidence.createdAt })
     .from(evidence)
     .where(eq(evidence.runId, runId))
     .orderBy(asc(evidence.createdAt));
 
 /** Why an evidence moment has no screenshot (mirrors zEvidenceMissing in apps/extension/src/messages.ts). */
-export const zMissingReason = z.enum(["no_grant", "not_visible", "mask_failed", "capture_failed", "upload_failed"]);
+/** D-158: kind `download` adds `file_type`, `file_size`, `file_unread` (a downloaded file that was not kept). */
+export const zMissingReason = z.enum(["no_grant", "not_visible", "mask_failed", "capture_failed", "upload_failed", ...zDownloadSkip.options]);
 type MissingReason = z.infer<typeof zMissingReason>;
 export const MISSING_ACTION = "run.evidence.missing";
 
@@ -68,6 +69,7 @@ export const MISSING_REASON_TEXT: Record<MissingReason, string> = {
   mask_failed: "The values could not be covered, so no screenshot was taken",
   capture_failed: "The browser did not give a screenshot",
   upload_failed: "The screenshot could not be saved",
+  ...DOWNLOADS_TERMS.evidence.reasons,
 };
 
 /**

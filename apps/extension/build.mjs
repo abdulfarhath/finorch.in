@@ -28,7 +28,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
 
 await build({
-  entryPoints: ["background", "content", "hook", "sidepanel"].map((name) => join(root, "src", `${name}.ts`)),
+  entryPoints: ["background", "content", "hook", "sidepanel", "grant"].map((name) => join(root, "src", `${name}.ts`)),
   outdir: out,
   bundle: true,
   minify: true,
@@ -53,5 +53,5 @@ writeFileSync(join(out, "manifest.json"), JSON.stringify(m, null, 2));
 process.stdout.write(`extension built for ${app.origin}, site access: ${siteAccess}\n`);
 // Hallmark look (F-07): stylesheets and soldier avatars copied from the kit design (now pre-cleanup-2026-12-06:archive/fix-kit-v3/design/css and docs/design/avatars) into static/ (extension pages
 // cannot load from the app origin; the CSP stays 'self' only).
-for (const file of ["sidepanel.html", "sidepanel.css", "hallmark.css", "screens.css", "avatars", "brand"])
+for (const file of ["sidepanel.html", "grant.html", "sidepanel.css", "hallmark.css", "screens.css", "avatars", "brand"])
   cpSync(join(root, "static", file), join(out, file), { recursive: true });
