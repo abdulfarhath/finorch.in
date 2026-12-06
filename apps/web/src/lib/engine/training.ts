@@ -59,6 +59,7 @@ import {
 } from "./hints";
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
 import { autoGoOnWords, handoffChatLine, handoffWords } from "@/components/templates/handoff";
+import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { sessionValueCheck } from "../session-value-check";
 import { failureClass, snapFailStep } from "./snap-fail";
@@ -940,7 +941,10 @@ async function onContinue(l: Live, auto?: boolean) {
       await closeGate(t, l.runId);
       await appendRunCard(t, l.userId, l.sessionId, textCard(autoGoOnWords(kind)), l.runId);
     });
-    return; // the extension sends a fresh snapshot next: gateChecked() checks the page and saves the gate step
+    // D-rev11: the ack. The extension keeps its gate (and the button) until this frame; an ignored auto continue
+    // gets no frame, so both sides keep the gate. Then it sends a fresh snapshot: gateChecked() checks the page.
+    sendToRun(l.runId, { t: "gate_closed" });
+    return;
   }
   if (cur?.tr.phase === "stuck" && !cur.tr.stuck?.load) {
     // M8 F3: "i did it, continue" in the side panel with no recorded step: the same server path as "done" in the chat.
@@ -958,10 +962,11 @@ async function gateChecked(l: Live, snap: Snapshot) {
   const cur = await current(l);
   if (!cur?.tr.gate || cur.openGate) return;
   const g0 = cur.tr.gate;
-  const scan = scanGates(snap);
-  const still = scan.gates.length && !scan.fillFirst ? scan.gates[0]!.kind : undefined;
-  if (still) logGate(l.runId, snap, scan.gates[0]!);
-  if (still && snap.page_sig === g0.sig) return openTrainingGate(l, still, { announce: false });
+  // D-rev11: the gate's own page again (also as fill-first after a failed sign-in) = not done: no step is saved.
+  const after = afterGate(g0, snap);
+  if (after.shown) logGate(l.runId, snap, after.shown);
+  if (after.t === "reopen") return openTrainingGate(l, after.kind, { announce: after.announce });
+  const still = after.next;
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       if (isStepGate(g0.kind)) await saveStep(t, l, tr, ls, gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), "gate");

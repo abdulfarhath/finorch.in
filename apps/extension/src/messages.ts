@@ -22,6 +22,12 @@ export const zPanelMessage = z.discriminatedUnion("t", [
 ]);
 export type PanelMessage = z.infer<typeof zPanelMessage>;
 
+/**
+ * Content script -> service worker (D-rev11): the user's own input in a tab (isTrusted key / pointer press, typing into
+ * a secret field, form submit) for auto-continue at a LOGIN / OTP / CAPTCHA gate. The kind only: no key, target or value.
+ */
+export const zUserInputMessage = z.strictObject({ t: z.literal("user_input"), what: z.enum(["press", "secret", "submit"]) });
+
 /** Pairing errors, plus `not_seen` = "i did it, continue" before the recorder saw an action (FX5.5). */
 export const zPairError = z.enum(["bad_code", "not_allowed", "too_old", "rate_limited", "network", "not_seen"]);
 export type PairError = z.infer<typeof zPairError>;

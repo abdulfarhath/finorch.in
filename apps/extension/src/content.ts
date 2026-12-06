@@ -6,6 +6,7 @@ import { onMaskMessage } from "./page/mask.ts";
 import { noteRoute, onRecorderMessage } from "./page/recorder.ts";
 import { noteChange, whenQuiet } from "./page/settle.ts";
 import { onSnapshotMessage } from "./page/snapshot.ts";
+import { watchUserInput } from "./page/user-input.ts";
 
 declare global {
   interface Window {
@@ -20,6 +21,7 @@ if (!window.__orchesh) {
   chrome.runtime.onMessage.addListener(onExecuteMessage);
   chrome.runtime.onMessage.addListener(onMaskMessage); // B5.6 evidence mask
   chrome.runtime.onMessage.addListener(onRecorderMessage); // B5.8 Teach recorder
+  watchUserInput(); // D-rev11: the user's own input arms auto-continue at a LOGIN / OTP / CAPTCHA gate
   // Route change of a single-page app: the next snapshot waits for the new page, and a recording notes the move
   // once the page is quiet. The message is from hook.js (MAIN world) and carries no data; the page can fake it,
   // which costs one more look and nothing else.

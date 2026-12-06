@@ -49,3 +49,31 @@ test("captcha-only page with ordinary fields stays fill-first (unchanged)", () =
   const scan = scanGates(page([{ role: "textbox", label: "PAN", state: "empty" }, { role: "textbox", label: "Enter captcha", state: "empty" }]));
   assert.equal(scan.fillFirst, true);
 });
+
+// ── D-rev11: only a user-name box keeps a login page fill-first ───────────────────────────────────────────────
+
+test("D-rev11 an empty header search box does not hold the LOGIN gate shut", () => {
+  const search: Omit<SnapEl, "id"> = { role: "textbox", label: "Search", state: "empty" };
+  const s = page([search, { role: "link", label: "Home" }, { role: "heading", label: "Sign in to your account" }, user("filled"), pass, login]);
+  const scan = scanGates(s);
+  assert.deepEqual(scan.gates.map((g) => g.kind), ["LOGIN"]);
+  assert.equal(scan.fillFirst, false, "the gate opens");
+});
+
+test("D-rev11 user-name boxes: email / mobile / login labels, a key when there is no label, the box right before the password", () => {
+  for (const label of ["Email address", "Mobile number", "Login", "Email or phone"]) {
+    const scan = scanGates(page([{ role: "textbox", label, state: "empty" }, pass, login]));
+    assert.equal(scan.fillFirst, true, label);
+    assert.equal(scan.controls.has(0), false, `${label}: code may type it`);
+  }
+  const keyed = scanGates(page([{ role: "heading", label: "Welcome" }, { role: "textbox", key: "txtLoginId", state: "empty" }, { role: "link", label: "Forgot?" }, { role: "text", label: "Your secret" }, { role: "checkbox", label: "Remember me" }, pass, login]));
+  assert.equal(keyed.fillFirst, true, "keyed box");
+  const nextTo = scanGates(page([{ role: "textbox", label: "Customer reference", state: "empty" }, { role: "text", label: "Password" }, pass, login]));
+  assert.equal(nextTo.fillFirst, true, "the box right before the password");
+  assert.equal(nextTo.controls.has(0), false);
+});
+
+test("D-rev11 an ordinary box far from the password (other fields between) is not a user name", () => {
+  const s = page([{ role: "textbox", label: "Customer reference", state: "empty" }, { role: "button", label: "Go" }, pass, login]);
+  assert.equal(scanGates(s).fillFirst, false);
+});
