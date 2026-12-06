@@ -6,7 +6,7 @@
  * loop marked a step it could not do after self-heal (`loop_state.needsRepair`, kept when the user then stops it).
  * Names, statuses and intents only; never a value.
  */
-import { and, desc, eq, inArray, runs, skills, type Tx } from "@orchesh/db";
+import { and, desc, eq, isNotNull, runs, skills, type Tx } from "@orchesh/db";
 import type { Recipe } from "@orchesh/shared";
 
 /** Replays in a row that end in repair before the next order learns again. */
@@ -22,12 +22,19 @@ export const endedInRepair = (r: ReplayRow) =>
 export const relearnFrom = (newestFirst: readonly ReplayRow[]) =>
   newestFirst.length >= RELEARN_AFTER && newestFirst.slice(0, RELEARN_AFTER).every(endedInRepair);
 
-/** Is the skill (subagent) due for a re-learn? Reads its newest replay runs (RLS: the caller's own). */
+/**
+ * Is the skill (subagent) due for a re-learn? Reads the newest replay runs of its LIVE version (the newest approved,
+ * signed one: the version a replay runs). Replays of older versions do not count: a version signed after two failed
+ * replays (a repair the user saved, a self-heal) gets its own two tries before routing skips the skill again.
+ * RLS: the caller's own rows.
+ */
 export async function relearnDue(tx: Tx, subagentId: string): Promise<boolean> {
-  const ids = (await tx.select({ id: skills.id }).from(skills).where(eq(skills.subagentId, subagentId))).map((s) => s.id);
-  if (!ids.length) return false;
+  const [live] = await tx.select({ id: skills.id }).from(skills)
+    .where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)))
+    .orderBy(desc(skills.version)).limit(1);
+  if (!live) return false;
   const rows = await tx.select({ status: runs.status, loopState: runs.loopState }).from(runs)
-    .where(and(eq(runs.mode, "replay"), inArray(runs.skillId, ids))).orderBy(desc(runs.createdAt)).limit(RELEARN_AFTER);
+    .where(and(eq(runs.mode, "replay"), eq(runs.skillId, live.id))).orderBy(desc(runs.createdAt)).limit(RELEARN_AFTER);
   return relearnFrom(rows as ReplayRow[]);
 }
 
