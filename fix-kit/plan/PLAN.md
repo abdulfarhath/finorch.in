@@ -141,7 +141,7 @@ All UI words live in `packages/shared/src/terms.ts`.
 | R1 | One role; each user sees only own data (RLS on `user_id`). |
 | R2 | The AI never sees, types or stores a real value. It names a value (`session.pan`); code types it. |
 | R3 | The AI sees labels, roles, states and static page text only. |
-| R4 | Gates are always the user's. The AI cannot submit, pay, sign or enter OTP/captcha. |
+| R4 | Gates are always the user's. The AI cannot pay, sign or enter OTP/captcha. Owner 6 Dec (M12): **login**: code fills the user name and the saved password from the vault (the AI never sees either; R2/R3 stay), the user types the captcha and presses Login (D-cc1). **Final buttons**: Next / Continue / Save = the agent clicks; Submit / Send / File (SUBMIT) = the agent asks in chat "Click <label> on <site>?" [Yes] [No, do this instead] and clicks only on Yes (D-cc2, replaces D-108). Payment, OTP, captcha, DSC / EVC signing never become approvable. |
 | R5 | New site action → AI proposes a rule → user confirms once → saved. Unsure = human. |
 | R6 | Step order at run time: replay (cache) → label rules → AI → you. |
 | R7 | Code owns the loop. One AI action per turn. Max 3 tries per step, then you. |

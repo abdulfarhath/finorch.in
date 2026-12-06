@@ -133,3 +133,10 @@ export function mayRetry(c: RetryInfo): boolean {
   if (tag === "BUTTON" && c.type === "submit" && c.inForm) return false;
   return true;
 }
+
+/**
+ * M12 J3 (D-cc2): may an approved click go to a control whose own label is of gate kind `kind`? Only SUBMIT (Submit,
+ * Send, File) or no gate word at all (the declaration page's "Save" is SUBMIT by the page, not by its label). PAYMENT,
+ * OTP, CAPTCHA, LOGIN and every signing kind never: those stay the user's (R4) even after a Yes.
+ */
+export const mayApprovedClick = (kind: string | undefined): boolean => kind === undefined || kind === "SUBMIT";

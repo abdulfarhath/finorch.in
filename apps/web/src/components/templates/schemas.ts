@@ -288,6 +288,8 @@ export const error = withFacts(
 // ---- 3.12 missing_data ----
 export const MissingType = z.enum([
   "text", "pan", "gstin", "ifsc", "tan", "cin", "din", "pincode", "email", "phone", "date", "file", "choice",
+  // M12 J4: a secret (password): masked input, never shown back, "save for next time" (default: only this run)
+  "password",
 ]);
 export const missingData = withFacts(
   z.strictObject({

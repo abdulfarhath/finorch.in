@@ -166,7 +166,25 @@ export interface TrainingLoopState {
     echo?: true;
   };
   /** Gate open: kind, page it opened on, the saved step id it becomes. */
-  gate?: { kind: string; sig: string; stepId: string };
+  gate?: {
+    kind: string; sig: string; stepId: string;
+    /** M12 J3 (D-cc2): SUBMIT: the control to click on Yes (role + label or key; interface text, never a value). */
+    target?: { role: string; label?: string; key?: string };
+    /** M12 J3: the extension clicked it after the user's Yes: the gate step is saved as an approve step. */
+    clicked?: true;
+    /** M12 J4 (D-cc1): the saved password was sent to this page's password box (once per gate: never twice). */
+    filled?: "sent" | "ok" | "failed";
+    /** M12 J4: the login page also shows a captcha (the card says "type the captcha"). */
+    captcha?: true;
+  };
+  /** M12 J3: "No, do this instead" on this page: its SUBMIT gate is not opened again until the AI asks to click it. */
+  declinedSig?: string;
+  /** M12 J3: the fields were checked (field_review) once in this run: a re-asked SUBMIT gate does not review again. */
+  reviewed?: true;
+  /** M12 J4: secret names already asked for in this run (asked once only). */
+  secretAsked?: string[];
+  /** M12 J4: secrets given "only for this run": cleared from the session when the run ends (task-end.ts). */
+  dropSecrets?: string[];
   /** pause / take_over from the side panel. */
   held?: "pause" | "take_over";
   /** phase "rule": the host that needs a confirmed site rule before OPEN. */

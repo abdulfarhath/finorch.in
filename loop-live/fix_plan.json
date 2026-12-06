@@ -453,12 +453,14 @@
         {
           "id": "J3",
           "what": "Ask, then click: SUBMIT/SEND gate becomes approve gate [Yes] [No, do this instead]; Yes = extension clicks the saved element; PAYMENT/OTP/CAPTCHA/DSC/EVC stay user's (D-cc2)",
-          "passes": false
+          "passes": true,
+          "notes": "D-cc2: approve gate (approve_click/reject_click, approve.ts, hands.ts, approveStep); replay asks again"
         },
         {
           "id": "J4",
           "what": "Login fill: code types user name + vault password (secret kind, AI-blind) before LOGIN gate; user types captcha, presses Login (D-cc1)",
-          "passes": false
+          "passes": true,
+          "notes": "D-cc1: secret kind (isSecretName/secretNameFor), secret_fill frame, password missing_data with keep; not done: replay login fill"
         },
         {
           "id": "J5",
@@ -468,7 +470,8 @@
         {
           "id": "J6",
           "what": "Interrupt now: abort_step frame cuts the current step; guidance used on the next step",
-          "passes": false
+          "passes": true,
+          "notes": "D-cc7: abort_step frame, abortCurrentStep(tx, runId), aborted result"
         },
         {
           "id": "J7",

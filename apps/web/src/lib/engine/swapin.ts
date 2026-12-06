@@ -7,7 +7,7 @@
  * sendToRun and then drop `extra.value`.
  */
 import { eq, pageSignatures, readValueForTyping, sessionValueHashes, type Tx } from "@orchesh/db";
-import { FIELD_VALIDATORS, evalWhen, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
+import { FIELD_VALIDATORS, evalWhen, isSecretName, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import type { OutFrame } from "../ws/gateway";
 
 export const VALUE_TTL_MS = 30_000;
@@ -18,6 +18,7 @@ export const VALUE_TTL_MS = 30_000;
  * drops it; never logged or stored.
  */
 export async function valueToType(tx: Tx, sessionId: string, name: string): Promise<string | null> {
+  // M12 J4: a secret is read here ONLY by training's login fill (secretNameFor names it; the explorer never can).
   const v = await readValueForTyping(tx, sessionId, name).catch(() => null);
   if (!v || !v.valid || v.value === "" || v.value.length > 4096) return null;
   return v.value;
@@ -75,6 +76,7 @@ async function swapIn(tx: Tx, sessionId: string | null, step: RecipeStep | undef
   const bind = act.bind;
   // L5 + R2: the act's bind must be this step's bind and in the signed fieldmap.
   if (!bind || !step || bind !== step.value || !Object.hasOwn(fieldmap, bind)) throw new SwapInError("bad_bind");
+  if (isSecretName(bind)) throw new SwapInError("bad_bind"); // M12 J4: a secret goes only into the secret_fill frame
   const field = await readValue(tx, sessionId, bind).catch(() => null);
   if (!field || !field.valid || field.value.length === 0 || field.value.length > VALUE_MAX) throw new SwapInError("missing_data");
   const validator = fieldmap[bind]!.validator;

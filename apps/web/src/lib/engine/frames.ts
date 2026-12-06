@@ -67,13 +67,15 @@ export const zExecFailure = z.enum([
   "no_effect",
   // Owner 6 Dec 2026: the typed text is not in the box when the content script reads it back.
   "not_typed",
+  // M12 J6: the user steered or said stop (abort_step): the act stopped; no snapshot follows.
+  "aborted",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 
 /** v3: failures after which the extension sends NO snapshot (CONTRACT.md §5.3, §8 b). */
 export const NO_SNAPSHOT: ReadonlySet<string> = new Set<ExecFailure>([
   "no_page", "snapshot_failed", "gate", "open_bad_url", "open_not_allowed", "open_not_granted", "human_step", "paused", "taken_over",
-  "away",
+  "away", "aborted",
 ]);
 /** v3: the extension holds the run (pause, take over, human step): the act did not run. The loop stops quietly. */
 export const HELD: ReadonlySet<string> = new Set<ExecFailure>(["human_step", "paused", "taken_over"]);

@@ -99,6 +99,8 @@ export const zTemplateOwnAction = [
     runId: Id.optional(),
     values: z.array(z.strictObject({ key: z.string().max(120), value: z.string().max(500) })).max(10),
     fileKeys: z.array(z.string().max(120)).max(10),
+    // M12 J4 (D-cc1): a password (secret) value: true = "save for next time"; absent / false = only this run.
+    keep: z.boolean().optional(),
   }),
   // file_card
   z.strictObject({ type: z.literal("file_open"), fileId: Id }),
@@ -108,6 +110,11 @@ export const zTemplateOwnAction = [
   // M12 J8: an ask_choice option: its text goes as the user's message through the normal order path (same checks
   // as a typed message: 1-400 chars, PII scan, the brain). Code builds it from the checked options.
   z.strictObject({ type: z.literal("say"), text: z.string().trim().min(1).max(400) }),
+  // ── M12 hands lane (J3, D-cc2): the approve gate "Click <label> on <site>?" (code-built buttons only) ──
+  // Yes: the server checks the gate is still open and SUBMIT, then the extension clicks the recorded element.
+  z.strictObject({ type: z.literal("approve_click"), ...runId, gateId: Id }),
+  // No, do this instead: the card shows a small text box; `words` (optional) go to steer; the gate closes unclicked.
+  z.strictObject({ type: z.literal("reject_click"), ...runId, gateId: Id, words: z.string().trim().max(400).optional() }),
 ] as const;
 
 export const zTemplateAction = z.discriminatedUnion("type", [...zChatAction.options, ...zTemplateOwnAction]);

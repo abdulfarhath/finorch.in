@@ -4,7 +4,7 @@
  * the typing-time function (the user types it by pasting). One audit row per copy with the bind name only; the value is never logged.
  */
 import { isTerminal, withUser } from "@orchesh/db";
-import { zBindName, zRunMode } from "@orchesh/shared";
+import { isSecretName, zBindName, zRunMode } from "@orchesh/shared";
 import { z } from "zod";
 import { auditAs } from "@/lib/audit";
 import { appDb } from "@/lib/db";
@@ -33,6 +33,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
         throw new Refused("not_prepare_check");
       }
       if (!sheet.fields.some((f) => f.bind === bind && f.valid)) throw new Refused("not_a_valid_row");
+      if (isSecretName(bind)) throw new Refused("not_a_valid_row"); // M12 J4: a password is never copied to a page
       const r = await readValueForTyping(tx, sheet.sessionId, bind);
       const v = r?.value ?? null;
       if (v === null || v.length > 4096) throw new Refused("no_value");

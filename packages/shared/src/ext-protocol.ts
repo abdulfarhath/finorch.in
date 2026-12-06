@@ -74,6 +74,12 @@ export const zProgressStep = z.strictObject({
   turns: z.int().min(0).max(10).optional(),
 });
 
+/** M12 J3: the element an approved click goes to: role + label (static interface text) or the site-written key. */
+export const zApproveTarget = z
+  .strictObject({ role: z.string().min(1).max(40), label: z.string().min(1).max(200).optional(), key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional() })
+  .refine((t) => t.label !== undefined || t.key !== undefined, "label or key");
+export type ApproveTarget = z.infer<typeof zApproveTarget>;
+
 export const zServerFrame = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("start"),
@@ -102,6 +108,25 @@ export const zServerFrame = z.discriminatedUnion("t", [
     /** B1: the page did not load (nothing to record): "i did it, continue" just makes the AI look again. */
     load: z.boolean().optional(),
   }),
+  /**
+   * M12 J3 (D-cc2): the user said Yes to "Click <label> on <site>?" in the app (server action, signed in, RLS). The
+   * extension clicks exactly the recorded element: a fresh LOCAL look must show the same page (`page_sig`) and ONE
+   * element with this role + label (or key) that is a SUBMIT control. Else nothing is clicked (`approved` ok:false).
+   */
+  z.object({
+    t: z.literal("approve_click"),
+    run_id: z.string(),
+    seq: zSeq,
+    page_sig: zHash,
+    target: zApproveTarget,
+  }),
+  /**
+   * M12 J4 (D-cc1): fill the login form's ONE password field with the saved secret. The value is the top-level
+   * `value` extra (as in `do`), read from the raw frame and dropped after typing; never in this schema, never logged.
+   */
+  z.object({ t: z.literal("secret_fill"), run_id: z.string(), seq: zSeq, page_sig: zHash, value_ttl_ms: z.int().min(0).max(30000).optional() }),
+  /** M12 J6: the user steered or said stop while a step runs: cancel the act in flight now (`result` failure `aborted`). */
+  z.object({ t: z.literal("abort_step"), run_id: z.string(), seq: zSeq }),
   /** EXTENSION: side panel counters and the last few steps. Sent after each saved/done step and on reconnect. */
   z.object({
     t: z.literal("progress"),
@@ -194,6 +219,13 @@ export const zClientFrame = z.discriminatedUnion("t", [
     auto: z.literal(true).optional(),
   }),
   z.object({ t: z.literal("manual_step"), run_id: z.string(), seq: zSeq, step: zManualStep }),
+  /**
+   * M12 J3: the answer to `approve_click`. ok: the element was clicked (a `continue` follows, as after the user's
+   * button). Not ok: nothing was clicked (`page_changed`, `not_found`, `no_gate`, `refused`, ...): the server asks again.
+   */
+  z.object({ t: z.literal("approved"), run_id: z.string(), seq: zSeq, ok: z.boolean(), failure: z.string().regex(/^[a-z_]{1,40}$/).optional() }),
+  /** M12 J4: the answer to `secret_fill`: the password field was filled (ok) or not (no value, no single field). */
+  z.object({ t: z.literal("secret_filled"), run_id: z.string(), seq: zSeq, ok: z.boolean() }),
   z.object({ t: z.literal("control"), run_id: z.string(), seq: zSeq, action: zControlAction }),
 ]);
 export type ClientFrame = z.infer<typeof zClientFrame>;
@@ -204,6 +236,12 @@ export type ClientFrame = z.infer<typeof zClientFrame>;
  */
 export const AUTO_CONTINUE_GATES: readonly string[] = ["LOGIN", "OTP", "CAPTCHA"];
 export const mayAutoContinue = (kind: string | null | undefined): boolean => !!kind && AUTO_CONTINUE_GATES.includes(kind);
+/**
+ * M12 J3 (D-cc2): gate kinds that become an approve gate ("Click Submit on <site>?" [Yes] [No, do this instead]; on
+ * Yes the extension clicks). SUBMIT only: PAYMENT, OTP, CAPTCHA, DSC, EVC, AADHAAR, GSK and LOGIN stay the user's (R4).
+ */
+export const APPROVE_GATES: readonly string[] = ["SUBMIT"];
+export const mayApprove = (kind: string | null | undefined): boolean => !!kind && APPROVE_GATES.includes(kind);
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** A client frame before the socket adds `run_id` and `seq`. */
 export type OutFrame = DistributiveOmit<ClientFrame, "run_id" | "seq">;

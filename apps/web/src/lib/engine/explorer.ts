@@ -15,7 +15,7 @@
 import { call } from "@orchesh/ai-proxy";
 import { sayRulesUsed } from "../brain/rule-use-post";
 import { and, audit, eq, isNotNull, rules, rulesFor, sessionValues, users, workSessions, type MemoryRow, type Tx } from "@orchesh/db";
-import { zAiPurpose } from "@orchesh/shared";
+import { isSecretName, zAiPurpose } from "@orchesh/shared";
 import { diffSnapshots, EXPLORER_TABLE_CHARS, toBudgetTable, withoutSessionText, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
 import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { ASKED_HASH, sessionFileNames, sessionValueNames } from "../sessions";
@@ -133,7 +133,8 @@ export function explorerVars(
 
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: ExploreAct; turns: number }> {
-  const values = await sessionValueNames(tx, input.sessionId);
+  // M12 J4 (D-cc1): a secret (password) is not even named to the AI: code fills it at the login gate.
+  const values = (await sessionValueNames(tx, input.sessionId)).filter((v) => !isSecretName(v.name));
   const files = await sessionFileNames(tx, input.sessionId);
   const sites = await allowedHosts(tx);
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;

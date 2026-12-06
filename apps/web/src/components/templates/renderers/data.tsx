@@ -1,7 +1,8 @@
 "use client";
 /** @jsxRuntime automatic */
 
-import { Fragment, type CSSProperties } from "react";
+import { Fragment, useId, useState, type CSSProperties, type FormEvent } from "react";
+import type { TemplateAction } from "../actions";
 import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
@@ -25,6 +26,18 @@ function Line({ parts }: { parts: Inline[] }) {
 // Basic markdown (paragraphs, headings, bullets, numbered lists, small tables, bold, code; links as plain text): ../markdown.ts.
 export function Text({ data, onAction }: RendererProps<TextData>) {
   const other = data.otherChat;
+  // M12 J3: "No, do this instead" (reject_click) opens a small text box; its words go with the action (steer).
+  const [instead, setInstead] = useState<Extract<TemplateAction, { type: "reject_click" }> | null>(null);
+  const [words, setWords] = useState("");
+  const insteadId = useId();
+  const sendInstead = (e: FormEvent) => {
+    e.preventDefault();
+    if (!instead) return;
+    const w = words.trim();
+    onAction({ ...instead, ...(w ? { words: w.slice(0, 400) } : {}) });
+    setInstead(null);
+    setWords("");
+  };
   return (
     <article className="well card" aria-label={`${TERMS.orchestrator} answer`}>
       {parseMarkdown(data.markdown).map((b, i) => {
@@ -100,9 +113,27 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
       {data.buttons && (
         <div className="btns">
           {data.buttons.map((b, i) => (
-            <Btn key={i} primary={i === 0 && b.action.type !== "say"} onClick={() => onAction(b.action)}>{b.label}</Btn>
+            <Btn key={i} primary={i === 0 && b.action.type !== "say"} onClick={() => (b.action.type === "reject_click" ? setInstead(b.action) : onAction(b.action))}>{b.label}</Btn>
           ))}
         </div>
+      )}
+      {instead && (
+        <form className="tpl-form" onSubmit={sendInstead}>
+          <label htmlFor={insteadId} className="tpl-sr-only">What should I do instead?</label>
+          <div className="tpl-inline">
+            <input
+              id={insteadId}
+              className="input"
+              type="text"
+              autoComplete="off"
+              maxLength={400}
+              placeholder="What should I do instead?"
+              value={words}
+              onChange={(e) => setWords(e.target.value)}
+            />
+            <Btn primary type="submit">send</Btn>
+          </div>
+        </form>
       )}
     </article>
   );
