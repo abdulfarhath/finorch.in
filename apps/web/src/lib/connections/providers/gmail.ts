@@ -10,7 +10,7 @@
 import { type ConnectorTool } from "@orchesh/shared";
 import { z } from "zod";
 import { registerProvider, registerTools } from "../registry";
-import { GOOGLE_ID_RE, googleProvider, idOf, isValueName, okJson, plural } from "./google";
+import { GOOGLE_ID_RE, googleProvider, idOf, isValueName, okJson, plural, putOrClear } from "./google";
 
 export const GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const GMAIL_SCOPES = [
@@ -107,9 +107,13 @@ const listUnread: ConnectorTool<{ max?: number }> = {
       const m = await okJson<Message>(await ctx.authFetch(`${GMAIL_API}/messages/${id}?${meta}`), "gmail message");
       n++;
       await ctx.putValue(`mail_${n}_id`, `mail ${n} id`, id);
-      await ctx.putValue(`mail_${n}_from`, `mail ${n} sender`, oneLine(header(m, "From")));
-      await ctx.putValue(`mail_${n}_subject`, `mail ${n} subject`, oneLine(header(m, "Subject")));
-      await ctx.putValue(`mail_${n}_date`, `mail ${n} date`, oneLine(header(m, "Date")));
+      await putOrClear(ctx, `mail_${n}_from`, `mail ${n} sender`, oneLine(header(m, "From")));
+      await putOrClear(ctx, `mail_${n}_subject`, `mail ${n} subject`, oneLine(header(m, "Subject")));
+      await putOrClear(ctx, `mail_${n}_date`, `mail ${n} date`, oneLine(header(m, "Date")));
+      // D-161 review: the text and a reply prepared for the mail that had this number before are not this mail's.
+      await putOrClear(ctx, `mail_${n}_text`, `mail ${n} text`, "");
+      await putOrClear(ctx, `mail_${n}_reply`, `prepared reply to mail ${n}`, "");
+      await putOrClear(ctx, `mail_${n}_reply_to`, `mail ${n} reply address`, "");
     }
     const names = n === 1 ? "session.mail_1" : `session.mail_1 to session.mail_${n}`;
     return { stored: [], summary: `${plural(n, "unread mail")} saved as ${names} (sender, subject, date and id of each).` };

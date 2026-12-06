@@ -9,10 +9,10 @@
  * People API "searchContacts": send a warmup request with an empty query first, so Google's cache is fresh (People
  * API docs, people.searchContacts). pageSize is at most 30.
  */
-import { type ConnectorTool } from "@orchesh/shared";
+import { type ConnectorTool, type ToolCtx } from "@orchesh/shared";
 import { z } from "zod";
 import { registerProvider, registerTools } from "../registry";
-import { googleProvider, isValueName, okJson, plural } from "./google";
+import { googleProvider, isValueName, okJson, plural, putOrClear } from "./google";
 
 export const PEOPLE_API = "https://people.googleapis.com/v1";
 export const CONTACTS_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/contacts.readonly"] as const;
@@ -33,15 +33,21 @@ type Person = {
 const primary = <T extends { metadata?: { primary?: boolean } }>(xs: T[] | undefined): T | undefined =>
   xs?.find((x) => x.metadata?.primary) ?? xs?.[0];
 
-/** Saves one person as contact_<n>_name / _email / _phone (only the fields it has). Returns how many fields. */
-async function savePerson(put: (name: string, label: string, value: string) => Promise<void>, n: number, p: Person): Promise<number> {
+/**
+ * Saves one person as contact_<n>_name / _email / _phone (the fields it has; a field it lacks clears the value an
+ * earlier search left under the same number). Returns how many fields it has.
+ */
+async function savePerson(ctx: Pick<ToolCtx, "putValue" | "getValue">, n: number, p: Person): Promise<number> {
   const fields: [string, string, string][] = [
     ["name", `contact ${n} name`, oneLine(primary(p.names)?.displayName ?? "")],
     ["email", `contact ${n} mail address`, oneLine(primary(p.emailAddresses)?.value ?? "")],
     ["phone", `contact ${n} phone`, oneLine(primary(p.phoneNumbers)?.canonicalForm ?? primary(p.phoneNumbers)?.value ?? "")],
   ];
   let k = 0;
-  for (const [f, label, v] of fields) if (v) { await put(`contact_${n}_${f}`, label, v.slice(0, 300)); k++; }
+  for (const [f, label, v] of fields) {
+    await putOrClear(ctx, `contact_${n}_${f}`, label, v.slice(0, 300));
+    if (v) k++;
+  }
   return k;
 }
 
@@ -68,7 +74,7 @@ const search: ConnectorTool<{ name: string; max?: number }> = {
     const people = (r.results ?? []).map((x) => x.person).filter((p): p is Person => !!p && hasAny(p)).slice(0, max);
     if (!people.length) return { stored: [], summary: "No contact matches." };
     let n = 0;
-    for (const p of people) await savePerson(ctx.putValue.bind(ctx), ++n, p);
+    for (const p of people) await savePerson(ctx, ++n, p);
     const names = n === 1 ? "session.contact_1" : `session.contact_1 to session.contact_${n}`;
     return { stored: [], summary: `${plural(n, "contact")} found, saved as ${names} (name, mail address and phone of each, when the contact has it).` };
   },
@@ -86,7 +92,7 @@ const list: ConnectorTool<{ max?: number }> = {
     const people = (r.connections ?? []).filter(hasAny).slice(0, max);
     if (!people.length) return { stored: [], summary: "There are no contacts." };
     let n = 0;
-    for (const p of people) await savePerson(ctx.putValue.bind(ctx), ++n, p);
+    for (const p of people) await savePerson(ctx, ++n, p);
     const names = n === 1 ? "session.contact_1" : `session.contact_1 to session.contact_${n}`;
     return { stored: [], summary: `${plural(n, "contact")} saved as ${names} (name, mail address and phone of each, when the contact has it).` };
   },

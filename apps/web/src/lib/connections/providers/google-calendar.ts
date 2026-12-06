@@ -11,7 +11,7 @@
 import { type ConnectorTool } from "@orchesh/shared";
 import { z } from "zod";
 import { registerProvider, registerTools } from "../registry";
-import { GOOGLE_ID_RE, googleProvider, isValueName, okJson, plural } from "./google";
+import { GOOGLE_ID_RE, googleProvider, isValueName, okJson, plural, putOrClear } from "./google";
 
 // shortcut: the "primary" calendar only — upgrade: a calendar input from a calendarList tool (SHORTCUTS 295)
 export const CALENDAR_API = "https://www.googleapis.com/calendar/v3/calendars/primary";
@@ -84,8 +84,8 @@ const listEvents: ConnectorTool<{ days?: number; max?: number }> = {
       n++;
       await ctx.putValue(`event_${n}_id`, `event ${n} id`, e.id!);
       await ctx.putValue(`event_${n}_title`, `event ${n} title`, oneLine(e.summary ?? "") || "(no title)");
-      await ctx.putValue(`event_${n}_start`, `event ${n} start`, whenText(e.start));
-      await ctx.putValue(`event_${n}_end`, `event ${n} end`, whenText(e.end));
+      await putOrClear(ctx, `event_${n}_start`, `event ${n} start`, whenText(e.start));
+      await putOrClear(ctx, `event_${n}_end`, `event ${n} end`, whenText(e.end));
     }
     const names = n === 1 ? "session.event_1" : `session.event_1 to session.event_${n}`;
     return { stored: [], summary: `${plural(n, "event")} in the next ${plural(days, "day")} saved as ${names} (title, start, end and id of each).` };

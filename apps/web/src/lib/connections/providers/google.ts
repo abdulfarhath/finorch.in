@@ -7,7 +7,7 @@
  * PRIVACY (R2/R3): helpers here never put a value in a summary; tools store values with ctx.putValue / ctx.putFile
  * and return names and counts only.
  */
-import { SESSION_VALUE_RE, isSecretName, type OAuthProvider } from "@orchesh/shared";
+import { SESSION_VALUE_RE, isSecretName, type OAuthProvider, type ToolCtx } from "@orchesh/shared";
 import { readCappedText } from "../capped";
 
 export const GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -91,3 +91,17 @@ export async function idOf(getValue: ((name: string) => Promise<string | null>) 
 
 /** "1 mail" / "3 mails". */
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What a numbered field holds when the new item has none (a list or search again reuses the numbers). */
+export const NONE = "(none)";
+
+/**
+ * D-161 review: saves `value` as `name`; when it is empty and `name` already holds a value from an earlier list or
+ * search, that value is replaced by NONE, so the new item number n never keeps the old item n's field (Sita must not
+ * get Ravi's mail address). An empty field that never had a value stays unsaved.
+ */
+export async function putOrClear(ctx: Pick<ToolCtx, "putValue" | "getValue">, name: string, label: string, value: string): Promise<void> {
+  if (value) return ctx.putValue(name, label, value);
+  const old = await ctx.getValue?.(`session.${name}`);
+  if (old && old !== NONE) await ctx.putValue(name, label, NONE);
+}
