@@ -7,7 +7,11 @@
 .tpl-state { display: inline-flex; align-items: center; gap: var(--space-2xs); white-space: nowrap; }
 .tpl-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
 .tpl-pick { cursor: pointer; }
-.tpl-ol { list-style: decimal; padding-left: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-2xs); }
+/* Owner 2026-12-06: a numbered list (the brain's plan `steps`) is drawn as a small step table: number cell + step. */
+.tpl-ol { list-style: none; padding: 0; margin: 0; counter-reset: tpl-step calc(var(--tpl-start, 1) - 1); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-input); overflow: hidden; max-width: 36rem; }
+.tpl-ol > li { counter-increment: tpl-step; display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); column-gap: var(--space-sm); align-items: center; padding: var(--space-2xs) var(--space-sm) var(--space-2xs) 0; }
+.tpl-ol > li + li { border-top: var(--rule-hair) solid var(--color-rule); }
+.tpl-ol > li::before { content: counter(tpl-step); align-self: stretch; display: grid; place-items: center; margin-block: calc(-1 * var(--space-2xs)); color: var(--color-muted); font-variant-numeric: tabular-nums; border-right: var(--rule-hair) solid var(--color-rule); }
 .tpl-list { list-style: disc; padding-left: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-2xs); }
 .tpl-form { display: flex; flex-direction: column; gap: var(--space-sm); }
 .tpl-nowrap { flex-wrap: nowrap; justify-content: flex-end; }

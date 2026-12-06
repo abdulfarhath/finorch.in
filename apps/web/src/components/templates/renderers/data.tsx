@@ -1,7 +1,7 @@
 "use client";
 /** @jsxRuntime automatic */
 
-import { Fragment } from "react";
+import { Fragment, type CSSProperties } from "react";
 import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
@@ -35,8 +35,8 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
             return <ul key={i} className="tpl-list">{b.items.map((it, j) => <li key={j}><Line parts={it} /></li>)}</ul>;
           case "ol":
             return (
-              <ol key={i} className="tpl-ol" start={b.start === 1 ? undefined : b.start}>
-                {b.items.map((it, j) => <li key={j}><Line parts={it} /></li>)}
+              <ol key={i} className="tpl-ol" start={b.start === 1 ? undefined : b.start} style={b.start === 1 ? undefined : ({ "--tpl-start": b.start } as CSSProperties)}>
+                {b.items.map((it, j) => <li key={j}><span><Line parts={it} /></span></li>)}
               </ol>
             );
           default:

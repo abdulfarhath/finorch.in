@@ -219,6 +219,7 @@ type OrderOut = {
 
 /** M10: honest notes when a hand could not do what the brain asked (added to its reply). */
 const STEER_NOT_TAKEN = "(The run could not take that right now.)";
+const STEER_WAITS_FOR_YOU = "The task waits for you now: do your step in the card above (or under \"your turn\"). Then I go on.";
 const CONTROL_FAILED = "(The run could not do that now.)";
 const RULE_REFUSED = "(I did not keep that rule: it looked like personal data or a secret.)";
 
@@ -263,7 +264,12 @@ async function brainOrder(
       if (!runId) return { ok: false, note: STEER_NOT_TAKEN };
       const t = await turnTraining(tx, runId, guidance);
       if (t?.resumed) ended.push({ id: t.resumed.id, status: t.resumed.status });
-      return t ? { ok: true } : { ok: false, note: STEER_NOT_TAKEN };
+      if (!t) return { ok: false, note: STEER_NOT_TAKEN };
+      // Owner 2026-12-06: the run waits for the user (or is paused), so the hands do nothing now. Code says so; the
+      // model's "I search now" would be untrue.
+      if (t.noted && t.state === "waiting") return { ok: true, say: `${steerWords("waiting")} ${STEER_WAITS_FOR_YOU}` };
+      if (t.noted && t.state === "paused") return { ok: true, say: steerWords("paused") };
+      return { ok: true };
     },
     askValue: async (v) => {
       const sessionId = await sessionOf();
