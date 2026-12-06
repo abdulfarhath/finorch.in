@@ -30,6 +30,7 @@ const _ = null;
  * The table (replay and training; demo / prepare change four columns on active rows, MODE_CELLS). Columns in the
  * order of INTENT_NAMES. Notes per row:
  * - idle: retry_step = run the chat's skill again (V-4); only when the chat owns a skill (CORE2-5), see `cellOf`.
+ *   idle / done / failed: no side_task (A7: nothing to park and come back to; the order is a new_order).
  * - starting: a new order or a side task goes to a new chat (an unstarted run is not parked, §6.3 STARTING).
  * - running: A7: new_order = a new chat, side_task = park this run at the step boundary and do it here.
  * - wait:login / wait:code / wait:manual: words never end the user's step (R4): steer keeps the hint, the wait stays.
@@ -42,7 +43,7 @@ const _ = null;
  * - failed (ENDED: failed or stopped): retry_step = retry with the run's own values (V-4).
  */
 export const TABLE = {
-  "idle":         { answer: _, steer: _, confirm_done: _, retry_step: "run_again", approve: _, decline: _, new_order: "start", side_task: "start", stop: _, pause: _, resume: _, rule: "keep_rule", save: _, question: "say" },
+  "idle":         { answer: _, steer: _, confirm_done: _, retry_step: "run_again", approve: _, decline: _, new_order: "start", side_task: _, stop: _, pause: _, resume: _, rule: "keep_rule", save: _, question: "say" },
   "starting":     { answer: "answer", steer: "keep_hint", confirm_done: _, retry_step: "start_again", approve: _, decline: _, new_order: "new_chat", side_task: "new_chat", stop: "stop", pause: _, resume: _, rule: "keep_rule", save: _, question: "say" },
   "running":      { answer: _, steer: "steer", confirm_done: "check_step", retry_step: "redo_step", approve: _, decline: _, new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
   "wait:answer":  { answer: "answer", steer: "keep_hint", confirm_done: "check_wait", retry_step: "reask", approve: _, decline: _, new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
@@ -54,8 +55,8 @@ export const TABLE = {
   "wait:review":  { answer: _, steer: "keep_hint", confirm_done: "check_wait", retry_step: "redo_step", approve: _, decline: _, new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
   "needs_repair": { answer: _, steer: "hint_retry", confirm_done: "repair_note", retry_step: "heal", approve: _, decline: _, new_order: "new_chat", side_task: "park_and_start", stop: "stop", pause: "pause", resume: _, rule: "keep_rule", save: _, question: "say" },
   "parked":       { answer: _, steer: "keep_hint", confirm_done: "resume_check", retry_step: "resume_retry", approve: _, decline: _, new_order: "park_and_start", side_task: "park_and_start", stop: "stop", pause: _, resume: "resume", rule: "keep_rule", save: _, question: "say" },
-  "done":         { answer: "save_skill", steer: _, confirm_done: "summary", retry_step: "run_again", approve: _, decline: _, new_order: "start", side_task: "start", stop: _, pause: _, resume: _, rule: "keep_rule", save: "save_skill", question: "say" },
-  "failed":       { answer: _, steer: _, confirm_done: "summary", retry_step: "run_again", approve: _, decline: _, new_order: "start", side_task: "start", stop: _, pause: _, resume: _, rule: "keep_rule", save: _, question: "say" },
+  "done":         { answer: "save_skill", steer: _, confirm_done: "summary", retry_step: "run_again", approve: _, decline: _, new_order: "start", side_task: _, stop: _, pause: _, resume: _, rule: "keep_rule", save: "save_skill", question: "say" },
+  "failed":       { answer: _, steer: _, confirm_done: "summary", retry_step: "run_again", approve: _, decline: _, new_order: "start", side_task: _, stop: _, pause: _, resume: _, rule: "keep_rule", save: _, question: "say" },
 } as const satisfies Record<StateKey, TableRow>;
 
 /** SPEC-5 §6.4: on MODE_KEYS rows, demo (the user shows, FINORCH records) and prepare (copy buttons) change 4 columns. */

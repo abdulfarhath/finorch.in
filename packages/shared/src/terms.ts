@@ -917,7 +917,7 @@ export const CONTROL_TERMS = {
    * D-rev19: 1-2 unknown words while a login / code / payment step waits: maybe the secret itself, so not kept, not
    * passed on, and nothing closes. The buttons under it: [done] and [stop] (`buttons`).
    */
-  typeOnPage: "I did not keep that, in case it is a password or code. Do your step in the site tab, then press done.",
+  typeOnPage: "I did not keep that, in case it is a password or code. Type it in the site tab, then say done or press done.",
   /** D-rev19: a [Yes] / [No] of an older card (another question, another tab). */
   oldQuestion: "This question is old. Use the newest card.",
   /** D-rev19: the task changed while I read your message (checked again under the lock): nothing was done. */

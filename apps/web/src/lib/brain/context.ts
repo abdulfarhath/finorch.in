@@ -182,7 +182,12 @@ const KNOWN_SHORT: ReadonlySet<string> = new Set([
   "skip", "skip it", "start", "restart", "start again", "status", "hmm", "sorry", "sure", "fine", "great", "cool",
   "nice", "good", "not yet", "later", "go", "proceed", "login", "log in", "logged in", "signed in", "captcha", "otp",
   "password", "stuck", "its stuck", "it's stuck", "hurry", "faster", "slow", "why slow",
+  // D-rev19b: one-word "I did it" replies: they go to the brain (confirm_done), never taken as the secret.
+  "done", "paid", "sorted", "sent", "submitted", "finished", "completed", "did", "entered", "typed", "verified",
 ]);
+
+/** D-rev19b: a known short word or command ("paid", "stop"), never a password (the R2 guard lets it reach the brain). */
+export const isKnownShort = (raw: string) => KNOWN_SHORT.has(normaliseDone(raw));
 
 /**
  * D-rev10 (review bug 1): while a login / OTP / captcha waits, a message of 1 or 2 words that is not a done word or a

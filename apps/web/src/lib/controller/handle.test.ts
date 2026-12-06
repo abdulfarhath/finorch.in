@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONTROL_TERMS } from "@orchesh/shared";
-import { SECRET_IN_CHAT, SECRET_NOT_KEPT } from "../brain/context";
+import { SECRET_NOT_KEPT } from "../brain/context";
 import { claimVia, handleUserEvent, panelIntent, secretGuard, slashIntent, type ClaimEvent, type Effects, type HandleDeps, type ReplyButton, type UserEvent } from "./handle";
 import { INTENT_NAMES, type Intent, type IntentName } from "./intent";
 import { deriveState, STATE_KEYS, stateKey, type ControllerFacts, type StateKey } from "./state";
@@ -112,7 +112,7 @@ const SAMPLE: Record<IntentName, Intent> = {
  * words only; else the effect names in order. Written from SPEC-5 §6.3 + D-rev19 as behaviour.
  */
 const RUNS: Record<StateKey, string> = {
-  idle: "x x x runAgain x x start start x x x keepRule x .",
+  idle: "x x x runAgain x x start x x x x keepRule x .",
   starting: "answer steerRun x sendStart x x newChat newChat controlRun x x keepRule x .",
   running: "x steerRun checkPost abortCurrentStep+redoStep x x newChat parkRun+start controlRun controlRun x keepRule x .",
   "wait:answer": "answer steerRun checkPost repost x x newChat parkRun+start controlRun controlRun x keepRule x .",
@@ -124,8 +124,8 @@ const RUNS: Record<StateKey, string> = {
   "wait:review": "x steerRun userSubmitted abortCurrentStep+redoStep x x newChat parkRun+start controlRun controlRun x keepRule x .",
   needs_repair: "x heal repairNote heal x x newChat parkRun+start controlRun controlRun x keepRule x .",
   parked: "x steerRun controlRun+checkPost controlRun+redoStep x x parkRun+start parkRun+start controlRun x controlRun keepRule x .",
-  done: "saveSkill x summary runAgain x x start start x x x keepRule saveSkill .",
-  failed: "x x summary runAgain x x start start x x x keepRule x .",
+  done: "saveSkill x summary runAgain x x start x x x x keepRule saveSkill .",
+  failed: "x x summary runAgain x x start x x x x keepRule x .",
 };
 
 /** Words that pass every guard (no digit, no "?", 3+ words) so the fake brain decides. */
@@ -227,68 +227,63 @@ const SECRET_WAITS: Record<string, ControllerFacts> = Object.fromEntries(
 );
 SECRET_WAITS.secretField = R({ status: "running", secretField: true });
 
-test("a code-like token is never kept, never sent to the model, and closes nothing", async () => {
+test("D-rev19b (a): a code-like token is never kept, never sent to the model, and closes nothing", async () => {
   for (const [at, f] of Object.entries(SECRET_WAITS)) {
-    for (const text of ["482913", "my otp is 482913", "x7Kp2", "is it 4829?"]) {
+    for (const text of ["482913", "my otp is 482913", "x7Kp2", "is it 4829?", "sunshine", "pwd: hunter!x", "Tr0ub4dor&3"]) {
       const w = world(f, ownerBrain);
       const h = await handleUserEvent("chat-1", say(text), w.deps);
       assert.deepEqual(w.offered, [], `${at} "${text}": no model call`);
       assert.deepEqual(w.users, [SECRET_NOT_KEPT], "not stored");
-      assert.deepEqual(w.calls, [], "nothing runs");
+      assert.deepEqual(w.calls, [], "nothing runs, no gate closes");
       assert.equal(w.txs, 0);
-      assert.deepEqual(w.replies, [SECRET_IN_CHAT]);
-      assert.deepEqual(w.buttons[0]!.map((b) => b.intent.intent), ["confirm_done"], "the card's [done] button");
+      assert.deepEqual(w.replies, [CONTROL_TERMS.typeOnPage], "type it on the page, then say done or press [done]");
+      assert.deepEqual(w.buttons[0]!.map((b) => b.intent.intent), ["confirm_done"], "the [done] button");
       assert.equal(h.ok, false);
     }
   }
 });
 
-test("1-2 unknown words (\"ok sorted\", \"not received\", \"stop please\", \"no wait\" …) close nothing: a fixed reply with [done] [stop]", async () => {
+/** The fake model for D-rev19b (b): the owner's done words, a stop, a question, other talk. */
+const gateBrain = (text: string): Intent => (/done|sorted|logged in|paid/i.test(text) ? { intent: "confirm_done" } : /stop/i.test(text) ? { intent: "stop" } : { intent: "question" });
+
+test("D-rev19b (b): \"its done\", \"ok sorted\", \"logged in\", \"paid\" go to the brain and close the wait exactly as [done]", async () => {
   for (const [at, f] of Object.entries(SECRET_WAITS)) {
-    for (const text of ["ok sorted", "its done", "not received", "resend otp", "cancel it", "stop please", "no wait", "sunshine"]) {
-      const w = world(f, ownerBrain);
+    if (at === "secretField") continue; // a password page with no wait: no gate to close
+    const button = world(f, gateBrain);
+    await handleUserEvent("chat-1", press({ intent: "confirm_done" }), button.deps);
+    for (const text of ["its done", "ok sorted", "logged in", "paid", "done"]) {
+      const w = world(f, gateBrain);
       await handleUserEvent("chat-1", say(text), w.deps);
-      assert.deepEqual(w.offered, [], `${at} "${text}": no model call`);
-      assert.deepEqual(w.users, [SECRET_NOT_KEPT]);
-      assert.deepEqual(w.calls, [], `${at} "${text}": nothing runs, no gate closes`);
-      assert.deepEqual(w.replies, [CONTROL_TERMS.typeOnPage]);
-      assert.deepEqual(w.buttons[0]!.map((b) => b.intent.intent), ["confirm_done", "stop"]);
+      assert.equal(w.offered.length, 1, `${at} "${text}": the brain picks the intent`);
+      assert.deepEqual(w.users, [text], "stored as typed (no secret)");
+      assert.deepEqual(w.calls, button.calls, `${at} "${text}" = [done]`);
+      assert.equal(w.replies.length, 1);
     }
   }
 });
 
-test("a stop word still stops (never by closing the gate)", async () => {
-  for (const text of ["stop", "cancel"]) {
-    const w = world(SECRET_WAITS.OTP!, () => ({ intent: "stop" }));
-    await handleUserEvent("chat-1", say(text), w.deps);
-    assert.deepEqual(w.calls, [["controlRun", "run-1", "stop"]], text);
-  }
-  // the [stop] button of the fixed reply
-  const b = world(SECRET_WAITS.OTP!, ownerBrain);
-  await handleUserEvent("chat-1", press({ intent: "stop" }), b.deps);
-  assert.deepEqual(b.calls, [["controlRun", "run-1", "stop"]]);
-});
-
-test("short questions reach the brain at a secret wait", async () => {
+test("D-rev19b (b): stop stops; a question or other talk gets one reply and the wait stays open", async () => {
   for (const [at, f] of Object.entries(SECRET_WAITS)) {
-    for (const text of ["which number?", "why otp?", "number?", "otp where?", "where is it"]) {
-      const w = world(f, () => ({ intent: "question" }));
+    const stop = world(f, gateBrain);
+    await handleUserEvent("chat-1", say("stop please"), stop.deps);
+    assert.deepEqual(stop.calls, [["controlRun", "run-1", "stop"]], `${at}: stop`);
+    for (const text of ["which number?", "why otp?", "number?", "not received", "resend otp", "no wait", "I did not get the code yet"]) {
+      const w = world(f, gateBrain);
       await handleUserEvent("chat-1", say(text), w.deps);
-      assert.equal(w.offered.length, 1, `${at} "${text}"`);
-      assert.deepEqual(w.calls, []);
+      assert.equal(w.offered.length, 1, `${at} "${text}": the brain answers`);
+      assert.deepEqual(w.calls, [], `${at} "${text}": nothing closes`);
+      assert.deepEqual(w.replies, ["brain: question"]);
     }
   }
 });
 
-test("secretGuard: code, question, words, or nothing; only at a secret wait", () => {
+test("secretGuard: only at a secret wait; digits, secret shapes and one unknown word; never a sentence or a known short word", () => {
   const otp = deriveState(SECRET_WAITS.OTP!);
-  assert.equal(secretGuard(otp, "482913"), "code");
-  assert.equal(secretGuard(otp, "which number?"), "question");
-  assert.equal(secretGuard(otp, "not received"), "words");
-  assert.equal(secretGuard(otp, "stop"), null, "a known command word goes on");
-  assert.equal(secretGuard(otp, "I did not get the code yet"), null, "a sentence goes to the brain (blinded there)");
-  assert.equal(secretGuard(deriveState(ROWS.running), "482913"), null, "no secret wait");
-  assert.equal(secretGuard(deriveState(ROWS["wait:approve"]), "not received"), null, "SUBMIT is no secret wait");
+  for (const t of ["482913", "x7Kp2", "sunshine", "pwd: hunter!x"]) assert.equal(secretGuard(otp, t), true, t);
+  for (const t of ["which number?", "not received", "stop", "paid", "done", "its done", "ok sorted", "logged in", "I did not get the code yet"]) assert.equal(secretGuard(otp, t), false, t);
+  assert.equal(secretGuard(deriveState(SECRET_WAITS.secretField!), "sunshine"), true, "a password page");
+  assert.equal(secretGuard(deriveState(ROWS.running), "482913"), false, "no secret wait");
+  assert.equal(secretGuard(deriveState(ROWS["wait:approve"]), "sunshine"), false, "SUBMIT is no secret wait");
 });
 
 // ── D-rev19 item 2: [Yes] carries its gate id ──
@@ -371,8 +366,9 @@ test("demo: auto-continue at a LOGIN wait checks the page (no end of recording)"
 test("prepare: a secret typed at a captcha wait marks no step done", async () => {
   const w = world(R({ status: "waiting_human", mode: "prepare", openGate: { id: "g", kind: "CAPTCHA" } }), () => ({ intent: "confirm_done" }));
   await handleUserEvent("chat-1", say("x7Kp2"), w.deps);
+  assert.deepEqual(w.calls, [], "the secret runs nothing");
   await handleUserEvent("chat-1", say("done it"), w.deps);
-  assert.deepEqual(w.calls, []);
+  assert.deepEqual(w.calls, [["checkPost", "run-1", "wait"]], "D-rev19b: a typed done = [done] (a check, never step_by_you)");
   const button = world(R({ status: "waiting_human", mode: "prepare", openGate: { id: "g", kind: "CAPTCHA" } }), ownerBrain);
   await handleUserEvent("chat-1", press({ intent: "confirm_done" }), button.deps);
   assert.deepEqual(button.calls, [["checkPost", "run-1", "wait"]], "the [done] button checks, never step_by_you");

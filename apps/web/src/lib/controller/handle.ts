@@ -14,7 +14,8 @@
  * list). No word list decides an action here.
  */
 import { CONTROL_TERMS, type ControlAction } from "@orchesh/shared";
-import { looksLikeSecretReply, SECRET_IN_CHAT, SECRET_NOT_KEPT } from "../brain/context";
+import { isKnownShort, SECRET_NOT_KEPT } from "../brain/context";
+import { hintHasSecret } from "../engine/hints";
 import { bare, zIntent, type Intent, type IntentName } from "./intent";
 import { deriveState, stateKey, type ControllerFacts, type ControllerState } from "./state";
 import { allowedIntents, decide, type Action, type ActionKind } from "./table";
@@ -155,25 +156,24 @@ export type Handled = {
 /** Gates whose answer is a password, a code or a PIN (D-rev10, R2; as lib/brain/context.ts secretWaitOpen). */
 const SECRET_GATES: ReadonlySet<string> = new Set(["LOGIN", "OTP", "CAPTCHA", "AADHAAR", "EVC", "DSC", "PAYMENT"]);
 
-/** A token with a digit: maybe an OTP, a PIN, a password. */
-const CODE_TOKEN = /\p{N}/u;
-/** A question: a "?" or a question word first. Questions go to the brain (blinded there), even short ones. */
-const QUESTION = /\?|^\s*(?:which|why|what|where|when|who|whose|how)\b/i;
+/** A digit anywhere: maybe an OTP, a PIN, a password. */
+const DIGIT = /\p{N}/u;
 
 /**
- * D-rev19 (R2): at a login / OTP / captcha / payment / signing wait, or on a page with a password field: `code` = a
- * token with a digit (never kept, never sent); `question` = goes to the brain; `words` = 1-2 non-command words (maybe
- * the secret: never kept, never sent, nothing closes). null: no guard (a known command word, a sentence, no secret wait).
+ * D-rev19b (R2, agreed with the other chat): the code-only secret guard at a login / OTP / captcha / payment / signing
+ * wait, or on a page with a password field (the secretField fact). true = maybe the secret itself: a digit, a secret
+ * shape (hintHasSecret: mixed or random tokens, "pwd: …"), or ONE word that is not a known short word (KNOWN_SHORT,
+ * "sunshine"). Never stored, never sent to the model, closes nothing. Everything else ("its done", "ok sorted",
+ * "logged in", "which number?") goes to the brain for its intent, with no word list.
  */
-export function secretGuard(s: ControllerState, text: string): "code" | "question" | "words" | null {
-  if (!s.secretField && !(s.gateKind && SECRET_GATES.has(s.gateKind))) return null;
-  if (CODE_TOKEN.test(text)) return "code";
-  if (QUESTION.test(text)) return "question";
-  return looksLikeSecretReply(text) ? "words" : null;
+export function secretGuard(s: ControllerState, text: string): boolean {
+  if (!s.secretField && !(s.gateKind && SECRET_GATES.has(s.gateKind))) return false;
+  if (DIGIT.test(text) || hintHasSecret(text)) return true;
+  const one = text.trim().split(/\s+/).filter(Boolean).length === 1;
+  return one && !text.includes("?") && !isKnownShort(text);
 }
 
 const DONE_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.done, intent: bare("confirm_done") });
-const STOP_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.stop, intent: bare("stop") });
 
 /** A panel frame as an intent. take_over and skip keep their own path in phase 1 (null here). */
 export function panelIntent(f: PanelFrame): Intent | null {
@@ -226,14 +226,11 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
     return intent ? { intent } : { reply: "" };
   }
   const text = ev.text;
-  // D-rev19 (R2): maybe the secret itself. Not stored, not sent to the model, and nothing closes: the user's step is
-  // checked only by the [done] button (a real page check comes with CORE2-4).
-  const guard = secretGuard(s, text);
-  if (guard === "code" || guard === "words") {
+  // D-rev19b (R2): maybe the secret itself. Not stored, not sent to the model, and nothing closes: the user types it
+  // on the page, then says done or presses [done] (both are confirm_done: the same check, see runAction check_wait).
+  if (secretGuard(s, text)) {
     await deps.appendUser(chatId, SECRET_NOT_KEPT);
-    return guard === "code"
-      ? { reply: SECRET_IN_CHAT, buttons: [DONE_BUTTON()] }
-      : { reply: CONTROL_TERMS.typeOnPage, buttons: [DONE_BUTTON(), STOP_BUTTON()] };
+    return { reply: CONTROL_TERMS.typeOnPage, buttons: [DONE_BUTTON()] };
   }
   if (/^\s*\//.test(text)) {
     await deps.appendUser(chatId, text);
@@ -272,6 +269,8 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
     }
     case "check_step": return id ? fx.checkPost(id, "step") : no;
     case "check_wait": {
+      // CORE2-4 hook (D-rev19b c): [done], the panel's continue and a typed "its done" all land here, so the
+      // postcondition registry gates them alike when it replaces checkPost.
       if (!id) return no;
       if (s.wait === "stuck" && s.stuckLoad) return fx.pageLoadAgain(id); // "I opened it" on the page-load step
       if (s.wait === "stuck") return (await fx.humanDone(id)) ?? fx.checkPost(id, "wait");
