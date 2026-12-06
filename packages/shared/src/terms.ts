@@ -43,79 +43,47 @@ export const TAGLINE = "THE WEB, AUTOMATED...";
 
 export const SHELL_TERMS = {
   brand: "FINORCH",
-  tagline: TAGLINE,
   navLabel: "main",
   sideLabel: "navigation",
-  asideLabel: "activity",
-  skipToContent: "skip to content",
-  /** M6 E1: the side nav button that opens a new, empty chat (one chat = one agent). */
+  /** M6 E1 / U4: the chat header icon that opens a new, empty chat (one chat = one agent). */
   newChat: "new chat",
+  /** U4: the chat header icon that lists the previous chats. */
+  previousChats: "previous chats",
   /** M9 H8: the side nav's extension row (a dot + this word). */
   extension: "extension",
   nav: {
-    home: TERMS.home, agents: TERMS.agents, runs: TERMS.runs, subagents: TERMS.subagents, files: "files", usage: "usage", settings: "settings",
-    // menu plan (owner, 6 Dec): your turn, library and activity rows; help, memory in the user menu
-    yourTurn: "your turn", library: "library", activity: "activity", help: "help", memory: "memory",
+    home: TERMS.home, agents: TERMS.agents, runs: TERMS.runs, subagents: TERMS.subagents, settings: "settings",
+    // menu plan (owner, 6 Dec): library and activity rows; U2: chats row; U10: settings and help icons at the bottom
+    library: "library", activity: "activity", help: "help", chats: "chats",
   },
-  /** Menu: the newest chats under the rows (one chat = one agent), and the link to all of them. */
+  /** U2: the chat list beside the menu (and the header popover), and the link to all of them. */
   chatsHead: "chats",
   allChats: "all chats",
-  /** Screen-reader text of the your-turn count in the menu. */
-  waitingCount: (n: number) => `${n} waiting on you`,
-  agentsGroup: TERMS.agents,
-  live: (n: number) => `${n} live`,
+  noChats: "No chat yet. Type an order to start one.",
   open: (n: number) => `${n} open`,
-  yourTurn: TERMS.gate,
-  onMission: TERMS.onMission,
   tokensThisMonth: "tokens this month",
   /** "m tok", "k tok", "tok". */
   tokUnit: (unit: "" | "k" | "m") => (unit ? `${unit} tok` : "tok"),
   keyLimit: (pct: number) => `${pct}% of key limit`,
   signOut: "sign out",
-  openRun: "open",
-  review: "review",
-  allow: "allow",
-  deny: "deny",
-  ruleAsk: (domain: string, action: string) =>
-    action === "*" ? `Allow the AI on ${domain}?` : `Allow ${action.replace(/_/g, " ")} on ${domain}?`,
-  ruleNote: (proposed: string) => `The AI proposes ${proposed}. You confirm once.`,
-  noneYourTurn: "Nothing needs you now.",
-  noneOnMission: "No run is running.",
-  /** Right panel, top section: what the agent is doing now (M2 U1). */
-  now: "now",
-  /** Rail logo link and the initials button (M4 W3). */
+  /** Rail logo link (M4 W3). */
   brandHome: "FINORCH, home",
-  accountMenu: (name: string) => `account menu, ${name}`,
-  /** A run that waits for a value answered in the chat. */
-  askTitle: (n: string) => `Answer a question for run ${n}`,
-  answer: "answer",
-  /** M5 C4: a your-turn row links to the card in the chat (its one named button is there). */
-  goToCard: "go to it",
-  /** Polite live region when the panel counts change. */
-  announce: (turn: number, live: number) => `${turn} ${TERMS.gate}, ${live} ${TERMS.onMission}.`,
-  ruleUnreadable: "This rule could not be read.",
-  /** "step 7 of 10, replay, 0 tok". */
-  stepReadout: (done: number, total: number | undefined, method: string | undefined, tokens: string) =>
-    [total ? `step ${done} of ${total}` : `step ${done}`, method, `${tokens} tok`].filter(Boolean).join(", "),
-  runReadout: (n: string, subagent: string) => `run ${n}, ${subagent.toLowerCase()}`,
-  stepMethod: { replay: "saved step", cache: "saved step", rule: "rule", ai: "ai", repair: "repair", human: "you" },
-  /** Row title per your-turn step (sentence case). */
-  gateTitle: {
-    LOGIN: "Log in on the site",
-    CAPTCHA: "Solve the captcha",
-    OTP: "Enter the OTP",
-    AADHAAR: "Do the Aadhaar check",
-    GSK: "Visit the GST service centre",
-    DSC: "Sign with your DSC",
-    EVC: "Enter the EVC",
-    PAYMENT: "Review and pay",
-    SUBMIT: "Check fields, then submit",
-  },
-  /** Row title when a run waits without a real your-turn step (stuck, paused, field review). */
-  waitTitle: {
-    waiting_human: "The subagent needs one step from you",
-    paused: "Paused, continue when ready",
-    ready_to_submit: "Check fields, then submit",
+  /** U10: the user's avatar + name at the bottom of the menu (opens the profile section of settings). */
+  profileLink: (name: string) => `profile, ${name}`,
+  /**
+   * D-168 / U10 (owner, 6 Dec night): settings in one place, a left list of sections like Claude and ChatGPT settings.
+   * Kept here (not in SETTINGS_TERMS) while lane ui-agents edits other parts of this file.
+   */
+  settings: {
+    sections: {
+      profile: "profile", memory: "memory", sites: "sites", usage: "usage", files: "files", security: "security", browser: "this browser",
+    },
+    listLabel: "settings sections",
+    name: "name",
+    email: "email",
+    memorySearch: "search memory",
+    memorySearchButton: "search",
+    memoryNoMatch: (q: string) => `No rule has “${q}” in it.`,
   },
 } as const;
 
@@ -809,12 +777,8 @@ export const FEEDBACK_TERMS = {
   thanks: "Thanks. Noted for this run.",
 } as const;
 
-/** Menu plan (owner, 6 Dec 2026): the your turn, library and help pages. Plain words, one word per thing. */
+/** Menu plan (owner, 6 Dec 2026): the library and help pages (U3: the your-turn page is gone). Plain words. */
 export const PAGES_TERMS = {
-  yourTurnTitle: "your turn",
-  yourTurnNote: "Everything waiting on you. Open one to do your step: FINORCH goes on after it.",
-  yourTurnNone: "Nothing is waiting on you.",
-  rulesHead: "sites to answer",
   libraryTitle: "library",
   libraryNote: "Ready agents. Pick one: a new chat opens with the order filled in. Change it, then send.",
   use: "use",

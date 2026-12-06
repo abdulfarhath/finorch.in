@@ -1,26 +1,54 @@
 /**
- * loop 9.1 (SPEC-2 §2) had Home, Agents, Settings. Menu plan (owner, 6 Dec 2026, D-142): home, your turn, agents,
- * library, activity; settings, files, usage, memory and help sit in the user menu.
+ * loop 9.1 (SPEC-2 §2) had Home, Agents, Settings. Menu plan (owner, 6 Dec 2026, D-142) added your turn, library and
+ * activity. Phase 3 (owner, 6 Dec night, D-165): home is the chat (no "new chat" row: the chat header has the icon),
+ * a "chats" row opens the chat list beside an icon rail, "your turn" is gone. D-168: settings in one place: the user's
+ * avatar + name, a settings icon and a help icon at the bottom; no memory, usage or files rows.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NAV, USER_LINKS } from "./nav";
+import { ALL_CHATS_HREF, BOTTOM_LINKS, NAV, PROFILE_HREF, chatHref } from "./nav";
 
-// D-156 (owner, 6 Dec): connectors after library.
-test("nav list has exactly the 6 hrefs of the menu plan", () => {
-  assert.deepEqual(NAV.map((n) => n.href), ["/", "/your-turn", "/agents", "/library", "/connectors", "/runs"]);
+test("D-165: the menu rows are home, chats, agents, (library), connectors, activity", () => {
+  // The library row is removed by lane ui-agents (U6); this lane leaves it alone.
+  const ids = NAV.map((n) => n.id).filter((id) => id !== "library");
+  assert.deepEqual(ids, ["home", "chats", "agents", "connectors", "runs"]);
+  assert.equal(NAV.find((n) => n.id === "home")?.href, "/");
+  assert.equal(NAV.find((n) => n.id === "runs")?.href, "/runs");
 });
 
-test("the user menu links settings, files, usage, memory and help", () => {
-  assert.deepEqual(USER_LINKS.map((l) => l.href), ["/files", "/usage", "/settings#memory", "/settings", "/help"]);
+test("D-165: chats is a button (it opens the chat list), not a page link", () => {
+  const chats = NAV.find((n) => n.id === "chats");
+  assert.ok(chats);
+  assert.equal(chats.href, null);
+});
+
+test("D-165: no your-turn row, no new-chat row", () => {
+  const hrefs: string[] = NAV.flatMap((n) => (n.href ? [n.href] : []));
+  assert.ok(!hrefs.includes("/your-turn"));
+  assert.ok(!NAV.some((n) => /your|new/i.test(n.label)));
+});
+
+test("D-168: the bottom of the menu links settings and help only (no memory, usage or files)", () => {
+  assert.deepEqual(BOTTOM_LINKS.map((l) => l.href), ["/settings", "/help"]);
+  const all: string[] = [...NAV.flatMap((n) => (n.href ? [n.href] : [])), ...BOTTOM_LINKS.map((l) => l.href)];
+  for (const gone of ["/memory", "/usage", "/files", "/settings#memory"]) assert.ok(!all.includes(gone), gone);
+  assert.equal(PROFILE_HREF, "/settings");
+});
+
+test("chat links open the chat on home; 'all chats' has one target", () => {
+  assert.equal(chatHref("0f3a"), "/?chat=0f3a");
+  assert.match(ALL_CHATS_HREF, /^\//);
 });
 
 test("every nav item has a label", () => {
   for (const n of NAV) assert.ok(n.label.length > 0);
+  for (const l of BOTTOM_LINKS) assert.ok(l.label.length > 0);
 });
 
 // M9 H8 (owner, 6 Dec: "the side navbar should be open. Not only icons, I need the names as well."): the 56px icon
 // rail (M4 W3) is superseded by an open nav of about 184px with 36px rows and 14px names; on a phone a tab bar <= 56px.
+// D-165 (owner, 6 Dec night): only while the chat list is open does the menu shrink to icons; hovering it shows the
+// open menu with names again.
 import { readFileSync } from "node:fs";
 
 const css = readFileSync(new URL("./shell.css", import.meta.url), "utf8");
@@ -34,10 +62,14 @@ test("H8: the side nav is open (184px), not a 56px icon rail", () => {
 
 test("H8: each row is icon + visible name, 36px tall, 14px text", () => {
   assert.match(css, /\.snav-row \{[^}]*height: 36px;[^}]*font-size: 0\.875rem;/);
-  // every row carries its name as visible text (new chat button and the 3 menu links)
-  assert.equal((nav.match(/<span className="nav-name">/g) ?? []).length, 2);
-  assert.match(nav, /\{ICONS\[n\.icon\]\}\s*<span className="nav-name">\{n\.label\}<\/span>/);
-  assert.match(nav, /\{ICONS\.newChat\}\s*<span className="nav-name">\{T\.newChat\}<\/span>/);
+  // every menu row (link or the chats button) carries its name as visible text
+  assert.equal((nav.match(/\{ICONS\[n\.icon\]\}\s*<span className="nav-name">\{n\.label\}<\/span>/g) ?? []).length, 2);
+  assert.doesNotMatch(nav, /NewChatButton|T\.newChat/, "U1: no new chat row in the menu");
+});
+
+test("D-165: the chats row is a button with aria-expanded and aria-controls", () => {
+  assert.match(nav, /aria-expanded=\{rail\.panel\}/);
+  assert.match(nav, /aria-controls=\{CHATS_PANEL_ID\}/);
 });
 
 test("H8: on a phone the top bar is a tab bar no taller than 56px, names 11px under the icons", () => {

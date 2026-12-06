@@ -1,21 +1,21 @@
 /**
- * Every read the app shell (side nav + right panel, FX3.3) and the welcome page (FX8.6) make.
+ * Every read the app shell (side nav, FX3.3; U9: no right panel) and the welcome page (FX8.6) make.
  * One module so the data model change (FX1.1 / FX1.2: sessions, run modes) touches one file.
- * Tables used: agents, subagents, skills, runs, run_steps, gate_events, ai_usage, users, rules, api_keys,
+ * Tables used: agents, subagents, skills, runs, gate_events, ai_usage, users, chats,
  * extension_sessions. Never clients, tasks, consents, deadlines, the queue or autonomy.
  * Every function takes the tx from `withRequestUser`, so all reads are under RLS (own rows only).
  */
 import {
-  aiUsage, and, agents, asc, chatList, eq, gateEvents, inArray, isNull, runSteps, runs, rules, skills, sql,
+  aiUsage, and, agents, asc, chatList, eq, gateEvents, inArray, isNull, runs, skills, sql,
   subagents, users, workSessions, type Tx,
 } from "@orchesh/db";
-import { ENUMS, type GateKind, type RunMode, type RunStatus, type StepMethod, TERMS } from "@orchesh/shared";
+import { ENUMS, type GateKind, type RunMode, type RunStatus, TERMS } from "@orchesh/shared";
 import { AVATAR_WHO, avatarWhoFor, type AvatarState, type AvatarWho } from "../components/Avatar";
 import { runName } from "./list-format";
 import { withRequestUser } from "./session";
 
-/** Menu plan: how many chats the menu lists before "all chats". */
-const MENU_CHATS = 5;
+/** D-165: how many recent chats the chat list (beside the menu, and the chat header popover) shows before "all chats". */
+const MENU_CHATS = 12;
 
 const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit"];
 const LIVE: RunStatus[] = ["queued", "running"];
@@ -56,36 +56,13 @@ export type YourTurnItem = {
   sessionId: string;
 };
 
-export type PendingRule = { id: string; domain: string; action: string; proposed: string };
 
-export type OnMissionItem = {
-  runId: string;
-  runName: string;
-  subagentName: string;
-  who: AvatarWho;
-  status: RunStatus;
-  /** Steps done (run_steps with ok = true). */
-  stepsDone: number;
-  /** Saved steps of the run's skill that apply (runs.loop_state.stepsTotal, written by the replay loop); undefined
-   * for a run without a skill (training) or before the loop has loaded the skill. */
-  stepsTotal?: number;
-  /** Method of the last step (replay, ai, you …). */
-  method?: StepMethod;
-  tokens: number;
-  /** runs.mode: training / replay / demo / prepare. */
-  mode: RunMode;
-  /** Title of the run's work session. */
-  sessionTitle: string;
-};
 
 type KeyLimit = { used: number; limit: number; pct: number };
 
 export type ShellData = {
   user: { name: string; initials: string };
   agents: ShellAgent[];
-  yourTurn: YourTurnItem[];
-  pendingRules: PendingRule[];
-  onMission: OnMissionItem[];
   tokensThisMonth: number;
   keyLimit: KeyLimit;
   /** Menu plan: the newest chats, shown in the menu (one chat = one agent). */
@@ -153,37 +130,6 @@ export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<You
   }));
 }
 
-/** Site rules the AI proposed and the user has not confirmed yet (R9 / F-15). */
-async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
-  const rows = await tx.select({ id: rules.id, domain: rules.domain, action: rules.action, verdict: rules.verdict })
-    .from(rules)
-    .where(and(isNull(rules.approvedAt), eq(rules.reviewNeeded, false)))
-    .orderBy(asc(rules.createdAt));
-  return rows.map((r) => ({ id: r.id, domain: r.domain, action: r.action, proposed: r.verdict }));
-}
-
-/** Live runs (queued, running) with steps done, last method and tokens. */
-async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<OnMissionItem[]> {
-  const who = whoMap(agentList);
-  const rows = await tx.select({
-    runId: runs.id, status: runs.status, tokens: runs.tokensTotal, goal: runs.goal, subagentName: subagents.name, agentId: subagents.agentId,
-    mode: runs.mode, sessionTitle: workSessions.title, skillId: runs.skillId, loopState: runs.loopState,
-    stepsDone: sql<number>`(select count(*)::int from ${runSteps} where ${runSteps.runId} = ${runs.id} and ${runSteps.ok} = true)`,
-    method: sql<StepMethod | null>`(select ${runSteps.method} from ${runSteps} where ${runSteps.runId} = ${runs.id} order by ${runSteps.updatedAt} desc limit 1)`,
-  })
-    .from(runs)
-    .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
-    .leftJoin(skills, eq(skills.id, runs.skillId))
-    .leftJoin(subagents, eq(subagents.id, skills.subagentId))
-    .where(inArray(runs.status, LIVE))
-    .orderBy(asc(runs.createdAt));
-  return rows.map((r) => ({
-    runId: r.runId, runName: runName({ goal: r.goal, subagent: r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
-    stepsDone: r.stepsDone, stepsTotal: r.skillId ? r.loopState.stepsTotal : undefined, method: r.method ?? undefined, tokens: r.tokens,
-    mode: r.mode, sessionTitle: r.sessionTitle,
-  }));
-}
-
 /** Tokens the user spent this month (input + output + cache, as the ai-proxy cap counts them). */
 export async function loadTokensThisMonth(tx: Tx): Promise<number> {
   const [s] = await tx.select({
@@ -204,15 +150,11 @@ async function loadKeyLimit(tx: Tx, userId: string, used: number): Promise<KeyLi
 export async function loadShell(): Promise<ShellData> {
   return withRequestUser(async (tx, user) => {
     const agentList = await loadAgents(tx);
-    const [yourTurn, pendingRules, onMission, tokensThisMonth] = [
-      await loadYourTurn(tx, agentList),
-      await loadPendingRules(tx),
-      await loadOnMission(tx, agentList),
-      await loadTokensThisMonth(tx),
-    ];
+    // U3 / U9 (D-165): no your-turn count and no right panel any more: what needs the user is a card in the chat.
+    const tokensThisMonth = await loadTokensThisMonth(tx);
     return {
       user: { name: user.name, initials: initialsOf(user.name || user.email) },
-      agents: agentList, yourTurn, pendingRules, onMission, tokensThisMonth,
+      agents: agentList, tokensThisMonth,
       keyLimit: await loadKeyLimit(tx, user.id, tokensThisMonth),
       chats: (await chatList(tx, MENU_CHATS)).map((c) => ({ id: c.id, name: c.name })),
     };

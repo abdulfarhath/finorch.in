@@ -1,0 +1,47 @@
+/** @jsxRuntime automatic */
+import Link from "next/link";
+import { SHELL_TERMS as T } from "@orchesh/shared";
+import { ALL_CHATS_HREF, CHATS_PANEL_ID, chatHref } from "./nav";
+
+export type ChatRow = { id: string; name: string };
+
+/**
+ * D-165 / U2 + U4: the recent chats as plain links (one line each, the chat open now marked), then "all chats". Used
+ * by the chat list beside the menu and by the "previous chats" popover in the chat header. Hook-free, so it renders in
+ * a unit test.
+ */
+export function ChatList({ chats, current, onPick }: { chats: readonly ChatRow[]; current?: string; onPick?: (href: string) => void }) {
+  return (
+    <>
+      {chats.length === 0 && <p className="chat-mini-empty small muted">{T.noChats}</p>}
+      <ul className="chat-mini">
+        {chats.map((c) => {
+          const href = chatHref(c.id);
+          return (
+            <li key={c.id}>
+              <Link className="chat-mini-row" href={href} title={c.name} aria-current={c.id === current ? "page" : undefined} onClick={() => onPick?.(href)}>
+                {c.name}
+              </Link>
+            </li>
+          );
+        })}
+        <li>
+          <Link className="chat-mini-row chat-mini-all" href={ALL_CHATS_HREF} onClick={() => onPick?.(ALL_CHATS_HREF)}>{T.allChats}</Link>
+        </li>
+      </ul>
+    </>
+  );
+}
+
+/**
+ * D-165 / U2: the chat list that opens beside the menu when "chats" is picked (the menu shrinks to an icon rail). On a
+ * phone it is a full-width list under the top bar (shell.css). The chats button names it with aria-controls.
+ */
+export function ChatsPanel({ chats, current, onPick }: { chats: readonly ChatRow[]; current?: string; onPick?: (href: string) => void }) {
+  return (
+    <section id={CHATS_PANEL_ID} className="chats-panel" aria-labelledby="chats-panel-h">
+      <h2 id="chats-panel-h" className="chats-panel-head">{T.chatsHead}</h2>
+      <ChatList chats={chats} current={current} onPick={onPick} />
+    </section>
+  );
+}

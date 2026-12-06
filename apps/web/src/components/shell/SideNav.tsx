@@ -1,162 +1,145 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useTransition } from "react";
+import { Suspense, useEffect, useReducer, useRef } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { SHELL_TERMS as T } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
+import { ChatsPanel, type ChatRow } from "./ChatsPanel";
 import { ExtDot, type ExtLink } from "./ExtensionLink";
 import { BrandMark, BrandWordmark, ICONS } from "./icons";
+import { BOTTOM_LINKS, CHATS_PANEL_ID, NAV, PROFILE_HREF } from "./nav";
+import { RAIL_CLOSED, railMode, railReduce } from "./rail";
 import { focusLeft } from "./shell-rules";
-import { NAV, USER_LINKS } from "./nav";
-import { SignOutButton } from "./SignOutButton";
-import { newChat } from "@/app/(app)/chat/actions";
+
+/** Hover opens the menu over the chat list only with a real pointer on a wide screen (not on a phone's tap). */
+const HOVER = "(hover: hover) and (min-width: 60.0625rem)";
 
 /**
- * M9 H8 (owner, 6 Dec: "the side navbar should be open. Not only icons, I need the names as well."; replaces the M4 W3
- * 56px icon rail): an open nav, about 184px. Logo + name, then one 36px row per item, icon + name: new chat (M6 E1),
- * home, agents, settings (SPEC-2 §2); the page open now is highlighted. At the bottom the extension (a dot + the word)
- * and the user's initials + name, which open a small menu (name, key limit, sign out). Under 60rem it is a top bar
- * of icons with a small name under each, like a tab bar.
+ * M9 H8 (owner, 6 Dec: "the side navbar should be open. Not only icons, I need the names as well."): an open nav,
+ * about 184px. Logo, then one 36px row per item, icon + name; the page open now is highlighted.
+ * D-165 (owner, 6 Dec night): home is the chat; "chats" shrinks the menu to an icon rail and opens the chat list beside
+ * it; hovering or focusing the rail shows the open menu over the list (rail.ts). Esc closes the overlay, then the list.
+ * D-168: at the bottom the extension (a dot + the word), the user's avatar + name (profile), a settings icon and a help
+ * icon. Under 60rem the menu is a top bar of icons with a small name under each; the chat list is then full width.
  */
 export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   const pathname = usePathname();
-  const current = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
+  const [rail, send] = useReducer(railReduce, RAIL_CLOSED);
+  const mode = railMode(rail);
+  const chatsBtn = useRef<HTMLButtonElement>(null);
+  const current = (href: string) => (href === "/" ? pathname === "/" && !rail.panel : pathname === href || pathname.startsWith(`${href}/`));
+  const hover = (type: "enter" | "leave") => {
+    if (window.matchMedia(HOVER).matches) send({ type });
+  };
+
+  useEffect(() => {
+    if (!rail.panel) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (!rail.peek) chatsBtn.current?.focus(); // the list closes: focus goes back to the button that opened it
+      send({ type: "escape" });
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [rail.panel, rail.peek]);
 
   return (
-    <aside className="side snav" aria-label={T.sideLabel}>
-      <Link href="/" className="snav-brand" aria-label={T.brandHome}>
-        {/* final logo (F-23): the wordmark in the open menu, the O alone in the narrow top bar */}
-        <span className="snav-brand-word" aria-hidden="true"><BrandWordmark height={22} tagline={T.tagline} /></span>
-        <span className="snav-brand-o" aria-hidden="true"><BrandMark /></span>
-      </Link>
-      <nav aria-label={T.navLabel}>
-        <ul className="snav-list">
-          <li><NewChatButton /></li>
-          {NAV.map((n) => {
-            // menu plan: "your turn" shows how many runs wait on the user (shell data, polled every 5 s by AppFrame)
-            const count = n.href === "/your-turn" ? data.yourTurn.length + data.pendingRules.length : 0;
-            return (
-              <li key={n.href}>
-                <Link className="snav-row" href={n.href} aria-current={current(n.href) ? "page" : undefined}>
-                  {ICONS[n.icon]}
-                  <span className="nav-name">{n.label}</span>
-                  {count > 0 && <span className="snav-count"><span aria-hidden="true">{count}</span><span className="sr-only">{T.waitingCount(count)}</span></span>}
-                </Link>
+    <aside className={`side snav is-${mode}`} aria-label={T.sideLabel}>
+      <div
+        className="snav-main"
+        onMouseEnter={() => hover("enter")}
+        onMouseLeave={() => hover("leave")}
+        // keyboard: focus on the rail shows the open menu too; focus leaving it hides the overlay
+        onFocus={() => send({ type: "enter" })}
+        onBlur={(e) => { if (focusLeft(e.currentTarget, e.relatedTarget)) send({ type: "leave" }); }}
+      >
+        <Link href="/" className="snav-brand" aria-label={T.brandHome} onClick={() => send({ type: "pick", href: "/" })}>
+          {/* final logo (F-23): the wordmark in the open menu, the O alone in the rail and the narrow top bar */}
+          <span className="snav-brand-word" aria-hidden="true"><BrandWordmark height={22} /></span>
+          <span className="snav-brand-o" aria-hidden="true"><BrandMark /></span>
+        </Link>
+        <nav aria-label={T.navLabel}>
+          <ul className="snav-list">
+            {NAV.map((n) => (
+              <li key={n.id}>
+                {n.href === null ? (
+                  <button
+                    ref={chatsBtn}
+                    type="button"
+                    className="snav-row"
+                    aria-expanded={rail.panel}
+                    aria-controls={CHATS_PANEL_ID}
+                    onClick={() => send({ type: "toggle" })}
+                  >
+                    {ICONS[n.icon]}
+                    <span className="nav-name">{n.label}</span>
+                  </button>
+                ) : (
+                  <Link className="snav-row" href={n.href} aria-current={current(n.href) ? "page" : undefined} onClick={() => send({ type: "pick", href: n.href })}>
+                    {ICONS[n.icon]}
+                    <span className="nav-name">{n.label}</span>
+                  </Link>
+                )}
               </li>
-            );
-          })}
-        </ul>
-        {data.chats.length > 0 && (
-          <div className="snav-chats">
-            <p className="snav-chats-head" id="snav-chats-head">{T.chatsHead}</p>
-            <ul className="snav-chat-list" aria-labelledby="snav-chats-head">
-              {data.chats.map((c) => (
-                <li key={c.id}>
-                  <Link className="snav-chat" href={`/?chat=${c.id}`} title={c.name}>{c.name}</Link>
-                </li>
-              ))}
-              <li><Link className="snav-chat snav-chat-all" href="/agents">{T.allChats}</Link></li>
-            </ul>
-          </div>
-        )}
-      </nav>
-      <div className="snav-end">
-        <ExtDot ext={ext} />
-        <UserMenu data={data} />
+            ))}
+          </ul>
+        </nav>
+        <div className="snav-end">
+          <ExtDot ext={ext} />
+          <UserBlock data={data} onPick={(href) => send({ type: "pick", href })} current={current} />
+        </div>
       </div>
+      {rail.panel && (
+        <Suspense fallback={<ChatsPanel chats={data.chats} onPick={(href) => send({ type: "pick", href })} />}>
+          <LiveChatsPanel chats={data.chats} onPick={(href) => send({ type: "pick", href })} />
+        </Suspense>
+      )}
     </aside>
   );
 }
 
-/**
- * M6 E1: opens a new, empty chat (server action `newChat`), then Home shows it with the cursor in the order box. The
- * chat open now (`?chat=`) is passed so its open site question is dropped; a run of it goes on there.
- */
-function NewChatButton() {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  return (
-    <button
-      type="button"
-      className="snav-row"
-      disabled={pending}
-      aria-busy={pending}
-      onClick={() => start(async () => {
-        const open = new URLSearchParams(window.location.search).get("chat");
-        const r = await newChat(open ? { chatId: open } : {});
-        if (r.error) return;
-        router.push("/");
-        router.refresh();
-        requestAnimationFrame(() => document.getElementById("order")?.focus());
-      })}
-    >
-      {ICONS.newChat}
-      <span className="nav-name">{T.newChat}</span>
-    </button>
-  );
+/** The chat list with the chat open now marked: `?chat=` on home, else the newest chat (home shows it). */
+function LiveChatsPanel({ chats, onPick }: { chats: readonly ChatRow[]; onPick: (href: string) => void }) {
+  const pathname = usePathname();
+  const asked = useSearchParams().get("chat");
+  const current = pathname === "/" ? (asked ?? chats[0]?.id) : undefined;
+  return <ChatsPanel chats={chats} current={current} onPick={onPick} />;
 }
 
 /**
- * Initials button + a small menu (disclosure: Tab goes on into it). Escape, a click outside or focus leaving it closes
- * it; Escape puts focus back on the button.
+ * D-168 (owner, 6 Dec night; like Claude and ChatGPT): the user's avatar + name opens the profile section of settings;
+ * beside it a settings icon and a help icon (names as tooltips and aria-labels). The key-limit warning stays a ring on
+ * the avatar.
  */
-function UserMenu({ data }: { data: ShellData }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const btn = useRef<HTMLButtonElement>(null);
-  const box = useRef<HTMLDivElement>(null);
+function UserBlock({ data, onPick, current }: { data: ShellData; onPick: (href: string) => void; current: (href: string) => boolean }) {
   const warn = data.keyLimit.pct >= 80;
   const limit = T.keyLimit(data.keyLimit.pct);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      btn.current?.focus();
-    };
-    const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!box.current?.contains(t) && !btn.current?.contains(t)) setOpen(false);
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onDown);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onDown);
-    };
-  }, [open]);
-
   return (
-    <div
-      className="snav-user"
-      // Review fix 10: Tab out of the menu (focus leaves the button and the menu) closes it.
-      onBlur={(e) => { if (open && focusLeft(e.currentTarget, e.relatedTarget)) setOpen(false); }}
-    >
-      <button
-        ref={btn}
-        type="button"
+    <div className="snav-user">
+      <Link
         className={`snav-row snav-me${warn ? " is-warn" : ""}`}
-        aria-label={`${T.accountMenu(data.user.name)}, ${limit}`}
-        title={data.user.name}
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
+        href={PROFILE_HREF}
+        aria-label={`${T.profileLink(data.user.name)}${warn ? `, ${limit}` : ""}`}
+        title={warn ? `${data.user.name}, ${limit}` : data.user.name}
+        onClick={() => onPick(PROFILE_HREF)}
       >
         <span className="snav-initials" aria-hidden="true">{data.user.initials}</span>
         <span className="nav-name snav-me-name" aria-hidden="true">{data.user.name}</span>
-      </button>
-      <div id={id} ref={box} className="snav-menu" hidden={!open}>
-        <p className="snav-menu-name">{data.user.name}</p>
-        <p className={`small ${warn ? "snav-warn" : "muted"}`}>{limit}</p>
-        <ul className="snav-menu-links">
-          {USER_LINKS.map((l) => (
-            <li key={l.href}><Link className="snav-menu-link" href={l.href} onClick={() => setOpen(false)}>{l.label}</Link></li>
-          ))}
-        </ul>
-        <SignOutButton />
-      </div>
+      </Link>
+      {BOTTOM_LINKS.map((l) => (
+        <Link
+          key={l.id}
+          className="snav-icon"
+          href={l.href}
+          aria-label={l.label}
+          title={l.label}
+          aria-current={current(l.href) ? "page" : undefined}
+          onClick={() => onPick(l.href)}
+        >
+          {ICONS[l.icon]}
+        </Link>
+      ))}
     </div>
   );
 }

@@ -6,17 +6,13 @@
  * extension with the v3 `start` message (lib/tell-extension.ts).
  */
 import { useEffect, useRef, useState, useTransition } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DECK_TERMS as T, SETTINGS_TERMS, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
-import { Avatar, SubagentCircle } from "@/components/Avatar";
-import { DispatchNow } from "@/components/DispatchDiagram";
-import { NowPortal } from "@/components/shell/now-slot";
+import { Avatar } from "@/components/Avatar";
+import { ChatHeaderIcons } from "@/components/shell/ChatHeaderIcons";
 import { OrderBox, type OrderBoxHandle, type OrderAgent } from "@/components/deck/OrderBox";
 import type { Suggestion } from "@/lib/home-suggestions";
-import type { SavedSubagentRow } from "@/lib/saved-subagents";
 import { settingsHref } from "../settings/sections";
-import { RunSubagentButton } from "../skills/[subagentId]/RunSubagentButton";
 import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
 import { PrimaryOk } from "@/components/templates/ui";
@@ -58,7 +54,7 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, runStatus = {}, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], saved = [], chatId, title, fill,
+  thread, runStatus = {}, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], chatId, title, fill,
 }: {
   thread: ThreadMessage[];
   /** M9 H4: status of the runs named by your-turn and other-chat cards (page.tsx); a used card goes quiet. */
@@ -70,8 +66,6 @@ export function Chat({
   waiting: ChatWaiting;
   /** Home empty state cards (loop 8.4); shown only while the thread is empty. */
   suggestions?: Suggestion[];
-  /** Saved subagents (loop 9.2); above the input bar since M4 W5. */
-  saved?: SavedSubagentRow[];
   /** M6 E4: the chat shown (`/?chat=<id>`); none = the newest chat. Every order and button goes to this chat. */
   chatId?: string;
   /** M6 E5: the chat's agent name (saved subagent name, else its first order, else "New chat"). */
@@ -268,6 +262,8 @@ export function Chat({
       {/* M6 E5: a thin header with the agent this chat builds; the page's h1 for screen readers too. */}
       <header className="chat-head">
         <h1 className="chat-head-name" title={title}>{title ?? T.chatTitle}</h1>
+        {/* D-165 / U4: new chat + previous chats, icons only, top right (like Claude Code in VS Code). */}
+        <ChatHeaderIcons chatId={chatId} />
       </header>
       {visible.length === 0 && !outgoing && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
       {/* M4 W1 (owner, 6 Dec 2026: "like WhatsApp"): your messages right in a tinted bubble, the agent's left in a neutral
@@ -335,13 +331,8 @@ export function Chat({
         )}
       </div>
 
-      {/* M2 U1/U2: the pick of this order and its newest live line, in the right panel's "now" slot (inline here on a narrow screen). */}
-      {(dispatch || lines.length > 0) && (
-        <NowPortal>
-          <DispatchNow key={dispatch?.key} dispatch={dispatch?.input ?? null} line={lines.at(-1) ?? null} />
-        </NowPortal>
-      )}
-      <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
+      {/* U9 (D-165): no right panel; the newest live line of this chat's run shows here, above the order box. */}
+      {live && <ChatLiveLine line={lines.at(-1) ?? null} />}
       <UploadChips uploads={uploads} />
       <OrderBox
         ref={orderRef}
@@ -389,31 +380,21 @@ function MsgTime({ at, extra }: { at: string; extra?: string }) {
   );
 }
 
-/** Up to 3 letters for a subagent circle: first letters of the words of its name. */
-const acronymOf = (name: string) => name.trim().split(/\s+/).map((w) => w[0] ?? "").join("").slice(0, 3).toUpperCase() || "?";
 
-/** Saved list (loop 9.2, SPEC-2 §2): circle in the agent's colour, name, agent name, [Run], "History". */
-function SavedList({ saved, extensionId, onStarted }: { saved: SavedSubagentRow[]; extensionId: string | null; onStarted: () => void }) {
-  if (!saved.length) return null;
+/** Run statuses whose live line shows the waiting (amber) dot; the words of the line say the rest. */
+const WAITING_LINE = new Set(["waiting_human", "paused", "ready_to_submit", "queued"]);
+
+/**
+ * U9 (D-165, was the right panel's "now" slot): one live line, the newest, of this chat's run. A long step name is cut
+ * with "…" on screen; the full text stays in the DOM. Names and step names only (R2, R3).
+ */
+function ChatLiveLine({ line }: { line: LiveLine | null }) {
+  if (!line) return null;
   return (
-    <section className="home-saved" aria-labelledby="home-saved-title">
-      <h2 id="home-saved-title" className="home-saved-title">{T.savedTitle}</h2>
-      <ul className="home-saved-list">
-        {saved.map((s) => (
-          <li key={s.subagentId} className="home-saved-row">
-            <SubagentCircle palette={s.palette} acronym={acronymOf(s.name)} size={32} decorative />
-            <span className="home-saved-text">
-              <span className="home-saved-name">{s.name}</span>
-              <span className="readout">{T.savedAgent(s.agentName)}</span>
-            </span>
-            <span className="home-saved-actions">
-              <RunSubagentButton subagentId={s.subagentId} extensionId={extensionId} label={`${TERMS.run} ${s.name}`} onStarted={onStarted} />
-              <Link className="btn btn--secondary btn--sm" href={`/skills/${s.subagentId}/history`} aria-label={T.savedHistoryLabel(s.name)}>{T.savedHistory}</Link>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <p className="chat-live" aria-live="polite">
+      <span className={`agent-dot ${WAITING_LINE.has(line.status) ? "is-waiting" : "is-working"}`} aria-hidden="true" />
+      <span className="one-line" title={line.line}>{line.line}</span>
+    </p>
   );
 }
 

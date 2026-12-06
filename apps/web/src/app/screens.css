@@ -107,7 +107,21 @@
  * Orchesh colours. The column is at least one screen tall so the input bar sits at the bottom. */
 .chat-col{display:flex;flex-direction:column;gap:var(--space-md);min-height:calc(100dvh - var(--space-xl) - var(--space-2xl))}
 /* M6 E5: thin header with the agent this chat builds (one line, cut with an ellipsis; 15px, 8px under it) */
-.chat-head{padding-bottom:var(--space-xs);border-bottom:var(--rule-hair) solid var(--color-rule)}
+.chat-head{display:flex;align-items:center;gap:var(--space-sm);padding-bottom:var(--space-xs);border-bottom:var(--rule-hair) solid var(--color-rule)}
+.chat-head-name{flex:1;min-width:0}
+/* D-165 / U4: icons only, top right of the chat (like Claude Code in VS Code); 28px targets, names as tooltips */
+.chat-head-icons{flex:none;display:flex;align-items:center;gap:var(--space-2xs)}
+.chat-head-icon{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--color-ink-2);cursor:pointer;transition:background-color var(--dur-micro) var(--ease-out),color var(--dur-micro) var(--ease-out)}
+.chat-head-icon svg{width:16px;height:16px}
+.chat-head-icon:hover{background:var(--color-paper-2);color:var(--color-ink)}
+.chat-head-icon:active,.chat-head-icon[aria-expanded="true"]{background:var(--color-paper-3);color:var(--color-ink)}
+.chat-head-icon:focus-visible{outline:2px solid var(--color-focus);outline-offset:-2px}
+.chat-head-icon:disabled{cursor:progress;opacity:.6}
+.chat-head-pop-wrap{position:relative}
+.chat-head-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:30;width:256px;max-height:60vh;overflow-y:auto;padding:var(--space-2xs);border:var(--rule-hair) solid var(--color-rule-2);border-radius:10px;background:var(--color-paper-2);box-shadow:0 1px 2px oklch(10% 0.03 290 / .12),0 8px 24px oklch(10% 0.03 290 / .16)}
+.chat-head-pop[hidden]{display:none}
+.chat-head-pop .chat-mini-row:hover{background:var(--color-paper-3)}
+@media (prefers-reduced-motion:reduce){.chat-head-icon{transition:none}}
 .chat-head-name{margin:0;font-size:var(--text-md);line-height:20px;font-weight:600;color:var(--color-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* M6 E5: the agents page's chat list: name (14px) over the last outcome line (13px); 4px inside a row, 8px between */
 .chat-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-xs)}

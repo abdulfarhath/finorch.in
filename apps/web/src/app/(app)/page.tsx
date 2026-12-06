@@ -12,8 +12,8 @@ import { Chat } from "./chat/Chat";
 import { cardRunIds } from "./chat/groups";
 
 /**
- * Home is the chat (loop 4.3, SPEC-2 brief §6 stage 1): the order box and the thread of one chat (`/chat` redirects
- * here). M6 (D-chat1): one chat = one agent. Home shows the newest chat, or the chat named by `?chat=<id>` (the agents
+ * Home is the chat (loop 4.3, SPEC-2 brief §6 stage 1): the order box and the thread of one chat (the old `/chat`
+ * page is gone, U9). M6 (D-chat1): one chat = one agent. Home shows the newest chat, or the chat named by `?chat=<id>` (the agents
  * list and the other-chat card's [go to it]; RLS: only the caller's own, else the newest). The whole chat is shown
  * (its first order on), under a thin header with the agent's name. Nothing is written on GET.
  */
@@ -35,11 +35,12 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     const agentList = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.createdAt));
     const w = chatId ? await waitingAsk(tx, chatId) : null;
     const waiting = w ? { runId: w.runId, runName: w.runName, count: w.items.length, label: w.label } : null;
-    // Saved list under the order box (loop 9.2); the empty state's cards (loop 8.4) only when the chat has no message yet.
+    // The empty state's cards (loop 8.4) only when the chat has no message yet; saved subagents come first in them.
+    // U9 (D-165): the saved-subagents strip under the chat is gone (the agents page lists them).
     const saved = await loadSavedSubagents(tx);
     const suggestions: Suggestion[] = thread.length ? [] : pickSuggestions(saved, DECK_TERMS.exampleOrders);
     // `chatId` goes to the page only when it is not the newest chat (the default of every action).
-    return { thread, runStatus, agents: agentList, waiting, suggestions, saved, chatId: asked && head?.id === asked ? asked : undefined, title: head?.name ?? NEW_CHAT_NAME };
+    return { thread, runStatus, agents: agentList, waiting, suggestions, chatId: asked && head?.id === asked ? asked : undefined, title: head?.name ?? NEW_CHAT_NAME };
   });
   return (
     <Chat
@@ -50,7 +51,6 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       uploadRoute={SESSION_UPLOAD_ROUTE}
       waiting={data.waiting}
       suggestions={data.suggestions}
-      saved={data.saved}
       chatId={data.chatId}
       title={data.title}
       fill={fill}
