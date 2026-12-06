@@ -59,3 +59,14 @@ test("zAadhaar: 12 digits, first 2-9, Verhoeff check digit last", () => {
   assert.equal(ok(zAadhaar, `${good.slice(0, 4)} ${good.slice(4, 8)} ${good.slice(8)}`), false, "spaces");
   assert.equal(ok(zAadhaar, good.slice(0, 11)), false, "11 digits");
 });
+
+test("M11.1: every synthetic Aadhaar (canary, promoters, signatory, simulator clients 6-20) passes zAadhaar", async () => {
+  const { CANARY, CANARY_CLIENTS, CANARY_SIM_CLIENTS } = await import("./canary.ts");
+  const all = [
+    ...Object.entries(CANARY).filter(([k]) => k.startsWith("CANARY_AADHAAR_")).map(([, v]) => v),
+    ...[...CANARY_CLIENTS, ...CANARY_SIM_CLIENTS].flatMap((c) =>
+      Object.entries(c).filter(([k]) => /(^|\.)aadhaar$/.test(k)).map(([, v]) => v as string)),
+  ];
+  assert.ok(all.length >= 20 + 5, `found ${all.length}`);
+  for (const v of all) assert.ok(ok(zAadhaar, v), v);
+});

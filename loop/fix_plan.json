@@ -17,8 +17,8 @@
           "item": "Synthetic Aadhaar numbers get valid Verhoeff check digits",
           "done_means": "Every synthetic Aadhaar in canary.ts and the simulator client data passes zAadhaar; the canary comment is true",
           "test": "packages/shared/src/validators.test.ts proves every canary/simulator Aadhaar passes zAadhaar",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "New check digits via verhoeffCheckDigit (canary 1-5 literals, promoter and sim-client values computed). scan.test 'canary hits when shape fails' kept: its literal was the old bad Aadhaar, now a canary plus a 13th digit."
         },
         {
           "id": "11.2",

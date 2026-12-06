@@ -5,6 +5,7 @@
  */
 import { EXTRA_FIELD_KEYS, GENDERS, PROMOTER_SLOTS, type ExtraFieldKey } from "./client-fields.ts";
 import { gstinCheckChar } from "./validators.ts";
+import { verhoeffCheckDigit } from "./verhoeff.ts";
 
 export const CANARY = {
   CANARY_NAME_1: "CANARY ONE TRADERS",
@@ -22,11 +23,11 @@ export const CANARY = {
   CANARY_GSTIN_3: "33ZZXFQ0003Z1ZA",
   CANARY_GSTIN_4: "07ZZXPQ0004Z1ZJ",
   CANARY_GSTIN_5: "36ZZXCQ0005Z1Z8",
-  CANARY_AADHAAR_1: "999900000019",
-  CANARY_AADHAAR_2: "999900000027",
-  CANARY_AADHAAR_3: "999900000038",
+  CANARY_AADHAAR_1: "999900000016",
+  CANARY_AADHAAR_2: "999900000028",
+  CANARY_AADHAAR_3: "999900000037",
   CANARY_AADHAAR_4: "999900000044",
-  CANARY_AADHAAR_5: "999900000056",
+  CANARY_AADHAAR_5: "999900000059",
   CANARY_MOBILE_1: "9999900001",
   CANARY_MOBILE_2: "9999900002",
   CANARY_MOBILE_3: "9999900003",
@@ -98,6 +99,9 @@ const BANK_PROOF = ["Cancelled Cheque", "Bank Statement", "Bank Passbook (first 
 const HSN = ["8471", "6109", "3004", "9403", "8517"];
 const SLOT_LETTER = ["A", "B", "C"];
 
+/** An 11-digit synthetic Aadhaar base plus its Verhoeff check digit (zAadhaar accepts it). */
+const withCheck = (base11: string) => base11 + verhoeffCheckDigit(base11);
+
 /** Adds the extra profile keys of client `i` (1..20) to its business keys. */
 function withPeople(i: number, c: CanaryClient): CanaryClient {
   const count = PEOPLE[c.constitution] ?? 1;
@@ -130,7 +134,7 @@ function withPeople(i: number, c: CanaryClient): CanaryClient {
       designation: k === 1 && c.constitution === "Partnership" ? "Managing Partner" : DESIGNATION[c.constitution] ?? "Proprietor",
       ...(COMPANY.has(c.constitution) ? { din: `99${n3}${k}00` } : {}),
       pan: own ? c.pan : `ZZXP${L}${String(i).padStart(4, "0")}Z`,
-      aadhaar: own ? c.aadhaar : `99991${n3}${k}000`,
+      aadhaar: own ? c.aadhaar : withCheck(`99991${n3}${k}00`),
       mobile: own ? c.mobile : `99998${n3}${k}0`,
       email: own ? c.email : `canary${i}.p${k}@example.invalid`,
       "address.line1": `${i}${L} Canary Residency`,
@@ -203,8 +207,7 @@ const SIM_ROWS = [
 
 /**
  * Canary clients 6–20, same value pattern as 1–5: ZZX PAN, 9999 Aadhaar / mobile / account ranges,
- * example.invalid email. GSTIN check character is valid (zGstin accepts it); the Aadhaar last digit
- * (`i % 10`) fails Verhoeff for every one of them.
+ * example.invalid email. GSTIN check character and Aadhaar Verhoeff digit are valid (zGstin and zAadhaar accept them).
  */
 export const CANARY_SIM_CLIENTS: CanaryClient[] = SIM_ROWS.map(([word, constitution, suffix, entity, city, state, code, pin], k) => {
   const i = k + 6;
@@ -219,7 +222,7 @@ export const CANARY_SIM_CLIENTS: CanaryClient[] = SIM_ROWS.map(([word, constitut
     constitution,
     pan,
     gstin: first14 + gstinCheckChar(first14),
-    aadhaar: `9999000${n}${i % 10}`,
+    aadhaar: withCheck(`9999000${n}`),
     mobile: `999990${n}`,
     email: `canary${i}@example.invalid`,
     "address.line1": `${i} Canary Lane`,

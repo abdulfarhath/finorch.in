@@ -3,7 +3,7 @@
 // Every value below is a made-up shape, not a real person's id. Check characters are computed here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gstinCheckChar, verhoeffCheckDigit } from "@orchesh/shared";
+import { CANARY, gstinCheckChar, verhoeffCheckDigit } from "@orchesh/shared";
 import { findPii, maskPii, scanPii } from "./scan.ts";
 
 /** Synthetic PAN with a valid entity character (4th = P) and one with an invalid one (4th = D). */
@@ -124,7 +124,10 @@ test("mobile, email and account checks are unchanged", () => {
 });
 
 test("a canary value hits canary even when its shape check fails", () => {
-  assert.ok(scanPii(["value 999900000019"]).includes("canary"));
+  // M11.1: canary Aadhaars now pass Verhoeff, so the shape check is made to fail by a 13th digit around the canary.
+  const hits = scanPii([`value ${CANARY.CANARY_AADHAAR_1}7`]);
+  assert.ok(hits.includes("canary"));
+  assert.ok(!hits.includes("aadhaar"), "the aadhaar shape check failed");
 });
 
 // ── findPii / maskPii use the same judges ──
