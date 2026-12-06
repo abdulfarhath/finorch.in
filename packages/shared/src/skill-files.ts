@@ -38,7 +38,6 @@ export const zSkillGate = z.strictObject({
   where: z.strictObject({ step_id: z.string().regex(/^[a-zA-Z0-9_.-]+$/), page: z.string() }),
 });
 export const zGates = z.array(zSkillGate);
-export type SkillGate = z.infer<typeof zSkillGate>;
 export type Gates = z.infer<typeof zGates>;
 
 // ── recipe.branches[].when (docs/04 §6: steps that apply to some clients only) ──

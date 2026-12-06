@@ -6,13 +6,13 @@
  * Every function takes the tx from `withRequestUser`, so all reads are under RLS (own rows only).
  */
 import {
-  aiUsage, and, agents, apiKeys, asc, chatList, eq, extensionSessions, gateEvents, inArray, isNull, runSteps, runs, rules, skills, sql,
+  aiUsage, and, agents, asc, chatList, eq, gateEvents, inArray, isNull, runSteps, runs, rules, skills, sql,
   subagents, users, workSessions, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type GateKind, type RunMode, type RunStatus, type StepMethod, TERMS } from "@orchesh/shared";
 import { AVATAR_WHO, avatarWhoFor, type AvatarState, type AvatarWho } from "../components/Avatar";
 import { runName } from "./list-format";
-import { requireUser, withRequestUser } from "./session";
+import { withRequestUser } from "./session";
 
 /** Menu plan: how many chats the menu lists before "all chats". */
 const MENU_CHATS = 5;
@@ -91,8 +91,6 @@ export type ShellData = {
   /** Menu plan: the newest chats, shown in the menu (one chat = one agent). */
   chats: { id: string; name: string }[];
 };
-
-export type WelcomeStep = { key: "mfa" | "key" | "extension"; done: boolean };
 
 const isGate = (k: string | null): k is GateKind => !!k && (ENUMS.gateKind as readonly string[]).includes(k);
 const whoOf = (slug: string, index: number): AvatarWho =>
@@ -217,26 +215,6 @@ export async function loadShell(): Promise<ShellData> {
       agents: agentList, yourTurn, pendingRules, onMission, tokensThisMonth,
       keyLimit: await loadKeyLimit(tx, user.id, tokensThisMonth),
       chats: (await chatList(tx, MENU_CHATS)).map((c) => ({ id: c.id, name: c.name })),
-    };
-  });
-}
-
-/** Welcome page: the three first-time steps (MFA, API key, extension paired). */
-export async function loadWelcome(): Promise<{ name: string; steps: WelcomeStep[]; agents: ShellAgent[] }> {
-  const user = await requireUser();
-  return withRequestUser(async (tx) => {
-    const [u] = await tx.select({ mfa: users.mfaEnabled }).from(users).where(eq(users.id, user.id)).limit(1);
-    const [key] = await tx.select({ id: apiKeys.id }).from(apiKeys).where(eq(apiKeys.status, "active")).limit(1);
-    const [ext] = await tx.select({ id: extensionSessions.id }).from(extensionSessions)
-      .where(eq(extensionSessions.status, "active")).limit(1);
-    return {
-      name: user.name,
-      steps: [
-        { key: "mfa", done: !!u?.mfa },
-        { key: "key", done: !!key },
-        { key: "extension", done: !!ext },
-      ],
-      agents: await loadAgents(tx),
     };
   });
 }

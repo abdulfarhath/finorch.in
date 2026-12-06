@@ -7,7 +7,6 @@ import { FIELD_VALIDATORS, type FieldValidator } from "./skill-files.ts";
 
 export const SESSION_VALUE_RE = /^session\.[a-z][a-z0-9_]{0,59}$/;
 export const SESSION_FILE_RE = /^file\.[a-z][a-z0-9_]{0,59}$/;
-export const zSessionValueName = z.string().regex(SESSION_VALUE_RE, "value name must be session.<snake_case>");
 export const zSessionFileName = z.string().regex(SESSION_FILE_RE, "file name must be file.<snake_case>");
 
 export const isSessionValueName = (n: string) => SESSION_VALUE_RE.test(n);

@@ -70,7 +70,7 @@ data-loss handling, accessibility.
 | 94 | B7.7 | apps/web/src/lib/legality.ts | Fetch address checked by DNS before the fetch, not pinned (DNS rebinding window) | undici Agent whose `connect.lookup` re-checks the address | medium |
 | 95 | B7.7 | apps/web/src/lib/legality.ts | No `rules.terms_url` column; `terms_hash` stores `"<sha256> <url>"` | Add `rules.terms_url` in a migration | medium |
 | 96 | B7.7 | apps/web/src/lib/legality.ts | Only the terms page is fetched (no robots.txt or API policy) | Also fetch `/robots.txt` into `{{terms}}` | low |
-| 101 | B7.3 | apps/web/src/lib/run-words.ts | `GATE_WORD` copies the words of YourTurnCard's GATE map | Export one gate word map and reuse it | low |
+| 101 | B7.3 | apps/web/src/lib/run-words.ts | `GATE_WORD` copies the words of YourTurnCard's GATE map | Export one gate word map and reuse it | closed: `GATE_WORD` had no user and was removed (D-cleanup1) |
 | 102 | B6.3 | apps/web/src/lib/skill-change.ts | `diffText` is a text copy of SkillDiff's row logic | Export `skillDiffRows(before, after)` from SkillDiff.tsx and use it for both | low |
 | 103 | B8.3 | apps/simulator/src/sigs.ts | Signature check runs the snapshot code on jsdom with no computed-style hidden check (the extension passes one); the simulator CSS hides nothing | Run the extension's isHidden in a real browser (e2e) | low |
 | 104 | B3.3 | apps/web/src/lib/device.ts | Extension version check: WebSocket upgrade and logout are not version-aware; on a 426 the side panel shows no "update" state after pairing | Check in isDeviceActive; let logout through; session flag in the extension on 426 | low |

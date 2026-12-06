@@ -1,7 +1,7 @@
 /** @jsxRuntime automatic */
 import { createContext, useContext, useId, type ReactNode } from "react";
 import {
-  CircleCheck, CircleDashed, CircleDot, CirclePause, CircleX, Hand, Loader, OctagonX, ShieldCheck, type LucideIcon,
+  CircleCheck, CircleDashed, CirclePause, CircleX, Hand, Loader, OctagonX, ShieldCheck, type LucideIcon,
 } from "lucide-react";
 import type { OnTemplateAction } from "./actions";
 import type { AvatarState, RuleVerdict, RunStatus, StepMethod } from "./shared-shim";
@@ -10,16 +10,6 @@ import { TERMS } from "./shared-shim";
 export type RendererProps<D> = { data: D; onAction: OnTemplateAction };
 
 type Tone = "live" | "wait" | "err" | "";
-
-/** State = icon + word + colour, never colour only. */
-export function StateWord({ icon: Icon, word, tone }: { icon: LucideIcon; word: string; tone: Tone }) {
-  return (
-    <span className={`readout tpl-state ${tone}`}>
-      <Icon aria-hidden="true" size={14} />
-      {word}
-    </span>
-  );
-}
 
 export const RUN_STATE: Record<RunStatus, { icon: LucideIcon; word: string; tone: Tone; avatar: AvatarState }> = {
   queued: { icon: CircleDashed, word: "queued", tone: "", avatar: "idle" },
@@ -31,14 +21,6 @@ export const RUN_STATE: Record<RunStatus, { icon: LucideIcon; word: string; tone
   failed: { icon: CircleX, word: TERMS.stateLabel.blocked, tone: "err", avatar: "blocked" },
   stopped: { icon: OctagonX, word: "stopped", tone: "err", avatar: "blocked" },
 };
-
-export const STEP_STATE = {
-  todo: { icon: CircleDashed, word: "to do", tone: "" },
-  running: { icon: CircleDot, word: TERMS.stateLabel.working, tone: "live" },
-  waiting: { icon: Hand, word: TERMS.stateLabel.waiting, tone: "wait" },
-  done: { icon: CircleCheck, word: TERMS.stateLabel.done, tone: "live" },
-  failed: { icon: CircleX, word: TERMS.stateLabel.blocked, tone: "err" },
-} as const satisfies Record<string, { icon: LucideIcon; word: string; tone: Tone }>;
 
 export const VERDICT: Record<RuleVerdict, { icon: LucideIcon; word: string; tone: Tone }> = {
   allow: { icon: ShieldCheck, word: "allow", tone: "live" },
@@ -144,18 +126,8 @@ export function Btn({
 
 // ---- formatting (deterministic: fixed locale and time zone, so server and client render the same) ----
 const DATE = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
-const DATE_TIME = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata",
-});
 
 export const fmtDate = (iso: string) => DATE.format(new Date(iso)).toLowerCase();
-export const fmtDateTime = (iso: string) => DATE_TIME.format(new Date(iso)).toLowerCase();
-
-export function fmtTokens(n: number): string {
-  if (n < 1000) return `${n} tok`;
-  if (n < 1_000_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k tok`;
-  return `${(n / 1_000_000).toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}m tok`;
-}
 
 export function fmtDuration(sec: number): string {
   if (sec < 60) return `${sec} s`;
@@ -168,9 +140,6 @@ export function fmtBytes(b: number): string {
   if (b < 1024 * 1024) return `${Math.round(b / 1024)} kb`;
   return `${(b / (1024 * 1024)).toFixed(1)} mb`;
 }
-
-/** "0–2k tok" */
-export const fmtTokenRange = (min: number, max: number) => `${fmtTokens(min).replace(/ tok$/, "")}–${fmtTokens(max)}`;
 
 export const pct = (score: number) => `${Math.round(score * 100)} %`;
 

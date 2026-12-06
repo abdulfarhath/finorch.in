@@ -78,12 +78,6 @@ export async function agentPalettes(tx: Tx): Promise<{ id: string; name: string;
   return list.map((a, i) => ({ id: a.id, name: clip(a.name, 40), palette: paletteAt(list, i) }));
 }
 
-/** The palette the next new officer takes (`nextPalette` in save_subagent). */
-export async function nextAgentPalette(tx: Tx): Promise<{ palette: Palette; slugTaken: (slug: string) => boolean }> {
-  const list = await agentList(tx);
-  return { palette: paletteAt([], list.length), slugTaken: (slug) => list.some((a) => a.slug === slug) };
-}
-
 /** Soldier facts: latest version (signed one first), last run, average tokens of finished runs. */
 async function subagentFacts(tx: Tx, id: string) {
   if (!isUuid(id)) return null;

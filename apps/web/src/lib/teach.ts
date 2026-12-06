@@ -146,9 +146,6 @@ export async function suggestPlacement(tx: Tx, recipe: Recipe): Promise<TeachPla
   return best;
 }
 
-/** Sub-agent keywords for a taught skill: tokens of the recipe name (orchestrator routing, B7). */
-export const subagentKeywords = (recipe: Recipe) => [...keywordTokens([recipe.name])].slice(0, 10);
-
 /** Extension id from EXTENSION_ORIGIN (`chrome-extension://<id>`), or null when unset / not an extension origin. */
 export function extensionId(): string | null {
   const m = /^(?:chrome-)?extension:\/\/([a-p]{32})\/?$/.exec(process.env.EXTENSION_ORIGIN ?? "");

@@ -14,7 +14,6 @@ export type SessionsUser = { id: string };
  * (`POST /api/sessions/:id/files`, multipart `name` = `file.x` + `file`). `:id` is replaced with the session id.
  */
 export const SESSION_UPLOAD_ROUTE = "/api/sessions/:id/files";
-export const sessionUploadUrl = (sessionId: string) => SESSION_UPLOAD_ROUTE.replace(":id", encodeURIComponent(sessionId));
 
 /**
  * `missing_data` card → session: typed values checked and saved (source "you", or "ai_ask" for an AI ask); file keys must already be attached

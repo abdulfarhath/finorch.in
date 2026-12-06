@@ -1,17 +1,17 @@
 /**
- * Work sessions for the UI and the engine (FX4.5, F-05, DATA_MODEL §2): create, list, read, rename, delete;
- * files of a session; value names; values found in files; values the user gives on a `missing_data` card.
+ * Work sessions for the UI and the engine (FX4.5, F-05, DATA_MODEL §2): files of a session; value names; values
+ * found in files; values the user gives on a `missing_data` card.
  * Server only. Every function takes the caller's RLS transaction (`withRequestUser`), so it sees only own rows.
  *
  * PRIVACY (R2, R3): nothing here decrypts or returns a value. Values go in through `putSessionValue` (encrypted);
  * the one decrypt stays `readValueForTyping`. Audit rows carry ids, value names and counts only.
  */
 import {
-  deleteSessionCascade, and, asc, desc, eq, inArray, piiVault, putSessionValue, runs, sessionFiles, sessionValues, skills, sql, subagents,
-  workSessions, createWorkSession, getWorkSession, touchWorkSession, uuidv7, bindHash, vaultSetCiphertext, type SessionValueSource, type Tx,
+  and, asc, eq, inArray, piiVault, putSessionValue, runs, sessionFiles, sessionValues,
+  getWorkSession, touchWorkSession, uuidv7, bindHash, vaultSetCiphertext, type SessionValueSource, type Tx,
 } from "@orchesh/db";
 import {
-  FIELD_VALIDATORS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName, type RunMode, type RunStatus,
+  FIELD_VALIDATORS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName,
   isSecretName,
 } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
@@ -120,43 +120,6 @@ async function clearValues(tx: Tx, sessionId: string, names: string[], what: str
   return names;
 }
 
-/** Default title: "session, 23 nov 10:42" (India time). Structure only, no values. */
-export function newSessionTitle(now = new Date()): string {
-  const f = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-  const p = Object.fromEntries(f.formatToParts(now).map((x) => [x.type, x.value]));
-  return `session, ${p.day} ${(p.month ?? "").toLowerCase()} ${p.hour}:${p.minute}`;
-}
-
-// ── Sessions ────────────────────────────────────────────────────────────────
-
-/** New work session of the caller; title optional (default from date and time). */
-export async function createSession(tx: Tx, user: User, s: { title?: string | null; chatId?: string | null } = {}) {
-  const title = s.title?.trim() || newSessionTitle();
-  const row = await createWorkSession(tx, { userId: user.id, title, chatId: s.chatId ?? null });
-  await auditAs(tx, who(user), "session.create", row.id);
-  return row;
-}
-
-export interface SessionRow { id: string; title: string; files: number; values: number; runs: number; lastUsed: Date; createdAt: Date }
-
-/** The caller's sessions, last used first, with counts. */
-export async function listSessions(tx: Tx, limit = 200): Promise<SessionRow[]> {
-  const rows = await tx.select({
-    id: workSessions.id, title: workSessions.title, createdAt: workSessions.createdAt, updatedAt: workSessions.updatedAt,
-    // One-table select: drizzle prints its columns unqualified, so each subquery uses an alias and names the outer table.
-    files: sql<number>`(select count(*)::int from ${sessionFiles} f where f.session_id = ${workSessions}.id)`,
-    values: sql<number>`(select count(*)::int from ${sessionValues} v where v.session_id = ${workSessions}.id and v.text_hash <> ${ASKED_HASH})`,
-    runs: sql<number>`(select count(*)::int from ${runs} r where r.session_id = ${workSessions}.id)`,
-    lastUsed: sql<Date>`extract(epoch from greatest(${workSessions}.updated_at,
-      coalesce((select max(v.updated_at) from ${sessionValues} v where v.session_id = ${workSessions}.id), ${workSessions}.created_at),
-      coalesce((select max(f.updated_at) from ${sessionFiles} f where f.session_id = ${workSessions}.id), ${workSessions}.created_at),
-      coalesce((select max(r.updated_at) from ${runs} r where r.session_id = ${workSessions}.id), ${workSessions}.created_at))) * 1000`
-      .mapWith((v) => new Date(Number(v))),
-  }).from(workSessions).orderBy(desc(workSessions.updatedAt)).limit(limit);
-  return rows.map((r) => ({ id: r.id, title: r.title, files: r.files, values: r.values, runs: r.runs, lastUsed: r.lastUsed, createdAt: r.createdAt }))
-    .sort((a, b) => b.lastUsed.getTime() - a.lastUsed.getTime());
-}
-
 export interface SessionValueRow {
   name: string;
   label: string;
@@ -200,80 +163,6 @@ export async function sessionFileNames(tx: Tx, sessionId: string): Promise<{ nam
   const rows = await tx.select({ name: sessionFiles.name, fileName: sessionFiles.fileName }).from(sessionFiles)
     .where(eq(sessionFiles.sessionId, sessionId)).orderBy(asc(sessionFiles.name));
   return rows.map((r) => ({ name: r.name, label: r.fileName.slice(0, 80) }));
-}
-
-export interface SessionFileRow { id: string; name: string; fileName: string; size: number; mime: string; createdAt: Date; updatedAt: Date }
-
-/** Files of a session (metadata only; the bytes stay in the BlobStore). For the session page and the /files page. */
-export async function filesOfSession(tx: Tx, sessionId: string): Promise<SessionFileRow[]> {
-  return tx.select({
-    id: sessionFiles.id, name: sessionFiles.name, fileName: sessionFiles.fileName, size: sessionFiles.size, mime: sessionFiles.mime,
-    createdAt: sessionFiles.createdAt, updatedAt: sessionFiles.updatedAt,
-  }).from(sessionFiles).where(eq(sessionFiles.sessionId, sessionId)).orderBy(asc(sessionFiles.createdAt));
-}
-
-export interface SessionRunRow { id: string; status: RunStatus; mode: RunMode; subagent: string | null; goal: string | null; createdAt: Date }
-
-/** Runs of a session, newest first. */
-export async function runsOfSession(tx: Tx, sessionId: string): Promise<SessionRunRow[]> {
-  return tx.select({
-    id: runs.id, status: runs.status, mode: runs.mode, subagent: subagents.name, goal: runs.goal, createdAt: runs.createdAt,
-  }).from(runs)
-    .leftJoin(skills, eq(skills.id, runs.skillId))
-    .leftJoin(subagents, eq(subagents.id, skills.subagentId))
-    .where(eq(runs.sessionId, sessionId)).orderBy(desc(runs.createdAt));
-}
-
-/** Everything the session page shows. Throws SessionError not_found (RLS: another user's session is not found). */
-export async function readSession(tx: Tx, sessionId: string) {
-  const session = await getWorkSession(tx, sessionId);
-  const [values, files, runList] = [await sessionValueRows(tx, sessionId), await filesOfSession(tx, sessionId), await runsOfSession(tx, sessionId)];
-  return { session, values, files, runs: runList };
-}
-
-export async function renameSession(tx: Tx, user: User, s: { sessionId: string; title: string }) {
-  const title = s.title.trim().slice(0, 200);
-  if (!title) throw new SessionActionError("Give the session a name.");
-  await getWorkSession(tx, s.sessionId);
-  await tx.update(workSessions).set({ title }).where(eq(workSessions.id, s.sessionId));
-  await touchWorkSession(tx, s.sessionId);
-  await auditAs(tx, who(user), "session.rename", s.sessionId);
-}
-
-/** Deletes value rows and their vault rows (children first: session_values points at pii_vault). */
-async function deleteValues(tx: Tx, sessionId: string, names?: string[]) {
-  if (names && names.length === 0) return 0;
-  const where = names ? and(eq(sessionValues.sessionId, sessionId), inArray(sessionValues.name, names)) : eq(sessionValues.sessionId, sessionId);
-  const gone = await tx.delete(sessionValues).where(where).returning({ token: sessionValues.vaultToken });
-  const tokens = gone.map((g) => g.token);
-  if (names) { if (tokens.length) await tx.delete(piiVault).where(inArray(piiVault.token, tokens)); }
-  else await tx.delete(piiVault).where(eq(piiVault.sessionId, sessionId)); // also any vault row left without a value row
-  return gone.length;
-}
-
-/**
- * Deletes the session with everything under it (FX9.1: `deleteSessionCascade`, the function the retention job uses too).
- * A live run blocks it (SessionError live_run). Returns the blob keys to delete AFTER the commit
- * (a failed blob delete is swept by the retention job).
- */
-export async function deleteSession(tx: Tx, user: User, sessionId: string): Promise<{ keys: string[] }> {
-  const { keys } = await deleteSessionCascade(tx, user, sessionId);
-  return { keys };
-}
-
-// ── Files ───────────────────────────────────────────────────────────────────
-
-/** Removes one file and the values that were read from it. Returns the blob key to delete after the commit. */
-export async function removeSessionFile(tx: Tx, user: User, s: { sessionId: string; fileId: string }): Promise<{ key: string }> {
-  await getWorkSession(tx, s.sessionId);
-  const [f] = await tx.delete(sessionFiles)
-    .where(and(eq(sessionFiles.id, s.fileId), eq(sessionFiles.sessionId, s.sessionId))).returning({ key: sessionFiles.s3Key, name: sessionFiles.name });
-  if (!f) throw new SessionActionError("File not found.");
-  const read = (await sessionValueRows(tx, s.sessionId)).filter((v) => v.source === "upload" && v.fromFile === f.name).map((v) => v.name);
-  const n = await deleteValues(tx, s.sessionId, read);
-  await touchWorkSession(tx, s.sessionId);
-  await auditAs(tx, who(user), "session.file.remove", s.sessionId, `${f.name} · ${n} values`);
-  return { key: f.key };
 }
 
 /**

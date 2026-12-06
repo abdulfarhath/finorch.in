@@ -20,7 +20,6 @@ export const zChatAction = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("confirm_rule"), ruleId: zUuid, verdict: z.enum(ENUMS.ruleVerdict) }),
   z.strictObject({ type: z.literal("check_site"), domain: z.string().regex(HOST_RE) }), // opens the Settings form
 ]);
-export type ChatAction = z.infer<typeof zChatAction>;
 
 /**
  * What a template button asks the page to do (T6: buttons send actions, never AI text).

@@ -1,20 +1,12 @@
 /**
- * Skill change flow (B6.3, docs/04 §5, docs/09 U4): edited files → zod + cross-file checks → diff against the
- * live version → change-summary call on the value-free diff → the user's "Approve and sign" → new version.
+ * Skill change helpers (B6.3, docs/04 §5, docs/09 U4): edited files → zod + cross-file checks → diff against the
+ * live version, for the change-summary call on the value-free diff (replay repair uses them).
+ * The page flow (proposeChange / approveChange) had no caller and was removed (D-cleanup1); it is in git history.
  *
- * The resolver cache (T1) is never read or written here, and a cache update never comes through here:
- * cache entries are not skill versions (R8). Only a user approval in the UI creates a version.
+ * The resolver cache (T1) is never read or written here: cache entries are not skill versions (R8).
  */
-import { createHash } from "node:crypto";
-import { AiError, call } from "@orchesh/ai-proxy";
-import {
-  type SkillContent, type Tx, SkillIntegrityError, approveAndSign, canonicalJson, contentHash, eq, loadVerifiedSkill,
-  subagents, withUser, writeSkillVersion,
-} from "@orchesh/db";
-import { type ChangeSummary, zActOp, zAiPurpose, zChangeSummary, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
-import { auditAs } from "./audit";
-import { appDb } from "./db";
-import { liveSkillRow } from "./skill-pages";
+import { type SkillContent, canonicalJson } from "@orchesh/db";
+import { zActOp, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
 import { knownBind } from "./teach-check";
 
 export const FILE_KEYS = ["recipe", "fieldmap", "gates"] as const;
@@ -23,12 +15,9 @@ export type RawFiles = Record<FileKey, string>;
 export type FileErrors = Partial<Record<FileKey, string>>;
 
 const SCHEMA = { recipe: zRecipe, fieldmap: zFieldmap, gates: zGates } as const;
-const PATH: Record<FileKey, string> = { recipe: "recipe.json", fieldmap: "fieldmap.json", gates: "gates.json" };
 
 // shortcut: same regex as SUBMIT_WORDS in lib/teach-check.ts (not exported there) — upgrade: export it from teach-check.ts and import it here
 const SUBMIT_WORDS = /\b(submit|final submit|pay|payment|make payment|proceed to pay|e-?sign|file return)\b/i;
-
-export class ChangeError extends Error {}
 
 /** Pretty JSON for the editor textareas. */
 export const pretty = (c: SkillContent): RawFiles => ({
@@ -83,16 +72,6 @@ export function parseCandidate(raw: RawFiles): { content: SkillContent } | { err
   return { content: out as SkillContent };
 }
 
-const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
-
-/** Same hash writeSkillVersion stores: sha256 over sorted `path:sha256(canonical bytes)` lines (A-37). */
-export const candidateHash = (c: SkillContent) =>
-  contentHash(FILE_KEYS.map((k) => ({ path: PATH[k], sha256: sha256(canonicalJson(c[k])) })));
-
-/** Canonical file text: what the approve form posts back, so the user signs exactly what the diff showed. */
-const canonicalFiles = (c: SkillContent): RawFiles =>
-  ({ recipe: canonicalJson(c.recipe), fieldmap: canonicalJson(c.fieldmap), gates: canonicalJson(c.gates) });
-
 export const newDomains = (before: SkillContent, after: SkillContent) =>
   after.recipe.domains.filter((d) => !before.recipe.domains.includes(d));
 
@@ -136,97 +115,4 @@ export function diffText(before: SkillContent, after: SkillContent): string {
   if (canonicalJson(before.recipe.branches ?? []) !== canonicalJson(after.recipe.branches ?? [])) lines.push("changed branches");
   if (before.recipe.name !== after.recipe.name) lines.push(`renamed skill "${before.recipe.name}" -> "${after.recipe.name}"`);
   return lines.join("\n") || "no structural change";
-}
-
-const AI_MESSAGE: Record<AiError["code"], string> = {
-  no_key: "No AI summary: add your Anthropic API key in Settings.",
-  cap_month: "No AI summary: your monthly AI token limit is reached.",
-  cap_run: "No AI summary: the token cap was reached.",
-  cap_turns: "No AI summary: the AI turn cap was reached.",
-  pii_blocked: "No AI summary: the diff looked like it held personal data, so it was not sent.",
-  invalid_output: "No AI summary: the AI returned an invalid summary twice.",
-  api: "No AI summary: the AI request failed.",
-  api_rejected: "No AI summary: the AI service rejected the request.",
-};
-
-export interface Preview {
-  subagentId: string;
-  baseSkillId: string;
-  baseVersion: number;
-  before: SkillContent;
-  after: SkillContent;
-  hash: string;
-  files: RawFiles;
-  noChange: boolean;
-  newDomains: string[];
-  summary: ChangeSummary | null;
-  summaryError?: string;
-}
-
-/** The live version with its verified files, or a ChangeError the page shows. */
-async function liveBase(tx: Tx, subagentId: string) {
-  const row = await liveSkillRow(tx, subagentId);
-  if (!row) throw new ChangeError("This sub-agent has no live version. Teach it first.");
-  const v = await loadVerifiedSkill(tx, row.id).catch(() => null);
-  if (!v) throw new ChangeError("The live version failed its integrity check. It cannot be changed until it is fixed.");
-  return { skill: v.skill, files: { recipe: v.recipe, fieldmap: v.fieldmap, gates: v.gates } satisfies SkillContent };
-}
-
-/**
- * Diff + AI summary for the edited files. No version is written. Same content hash as live → "No change",
- * no AI call. AiError is caught inside the tx so its ai_usage rows commit (R14); the diff still shows.
- */
-export async function proposeChange(userId: string, subagentId: string, after: SkillContent): Promise<Preview> {
-  return withUser(appDb(), userId, async (tx) => {
-    const live = await liveBase(tx, subagentId);
-    const hash = candidateHash(after);
-    const base = {
-      subagentId, baseSkillId: live.skill.id, baseVersion: live.skill.version, before: live.files, after, hash,
-      files: canonicalFiles(after), newDomains: newDomains(live.files, after),
-    };
-    if (hash === live.skill.contentHash) return { ...base, noChange: true, summary: null };
-    try {
-      const { output } = await call(
-        { purpose: zAiPurpose.enum.summary, prompt: "change-summary", vars: { diff: diffText(live.files, after) }, schema: zChangeSummary },
-        { tx, userId },
-      );
-      return { ...base, noChange: false, summary: output };
-    } catch (e) {
-      if (!(e instanceof AiError)) throw e;
-      return { ...base, noChange: false, summary: null, summaryError: AI_MESSAGE[e.code] };
-    }
-  });
-}
-
-/**
- * The user's "Approve and sign" (R8). Locks the sub-agent, checks the live version is still the diff's base and the
- * files hash to what the diff showed, then writeSkillVersion + approveAndSign (the old live version is retired, A-37).
- */
-export async function approveChange(
-  userId: string,
-  input: { subagentId: string; baseSkillId: string; hash: string; files: RawFiles },
-): Promise<{ version: number }> {
-  const parsed = parseCandidate(input.files);
-  if ("errors" in parsed) throw new ChangeError("The files failed their checks. Preview the change again.");
-  if (candidateHash(parsed.content) !== input.hash) throw new ChangeError("The files differ from the diff you saw. Preview the change again.");
-  try {
-    return await withUser(appDb(), userId, async (tx) => {
-      const [sub] = await tx.select({ id: subagents.id }).from(subagents).where(eq(subagents.id, input.subagentId)).for("update");
-      if (!sub) throw new ChangeError("Sub-agent not found.");
-      const live = await liveSkillRow(tx, sub.id);
-      if (!live || live.id !== input.baseSkillId) throw new ChangeError("The live version changed. Preview the change again.");
-      if (live.contentHash === input.hash) throw new ChangeError("No change: the files match the live version.");
-      const draft = await writeSkillVersion(tx, {
-        userId, subagentId: sub.id,
-        files: { "recipe.json": parsed.content.recipe, "fieldmap.json": parsed.content.fieldmap, "gates.json": parsed.content.gates },
-      });
-      const skill = await approveAndSign(tx, { skillId: draft.id, userId });
-      await auditAs(tx, { userId, actor: "user" }, "skill.change.approve", skill.id,
-        `v${live.version} to v${skill.version} · ${skill.contentHash.slice(0, 12)}`);
-      return { version: skill.version };
-    });
-  } catch (e) {
-    if (e instanceof SkillIntegrityError) throw new ChangeError(`The skill files failed their checks: ${e.message}`);
-    throw e;
-  }
 }

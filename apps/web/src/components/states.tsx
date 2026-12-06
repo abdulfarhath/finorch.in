@@ -72,31 +72,3 @@ export function ListError({
     </div>
   );
 }
-
-/** The browser is offline: data on screen may be old. */
-export function ListOffline({ text = T.offline, action, onRetry, who = "gst" }: {
-  text?: string; action?: StateAction; onRetry?: () => void; who?: AvatarWho;
-}) {
-  return (
-    <div className="well" role="status">
-      <div className="empty">
-        <Avatar role="subagent" palette={who} size={64} decorative />
-        <p className="muted">{text}</p>
-        <ActionButton action={action} onClick={onRetry} fallback={T.retry} />
-      </div>
-    </div>
-  );
-}
-
-/** No Anthropic key yet: orders need it, saved soldiers still replay. */
-export function ListNoKey({ href = "/settings", text = T.noKey }: { href?: string; text?: string }) {
-  return (
-    <div className="well">
-      <div className="empty">
-        <Avatar role="orchestrator" size={64} decorative />
-        <p className="muted">{text}</p>
-        <ActionButton action={{ label: T.addKey, href }} />
-      </div>
-    </div>
-  );
-}
