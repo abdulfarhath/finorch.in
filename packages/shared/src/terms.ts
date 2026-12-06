@@ -829,6 +829,25 @@ export const DOWNLOADS_TERMS = {
   },
 } as const;
 
+/** U11 (D-170): talk instead of typing. The mic button in the order box and its one status line. */
+export const VOICE_TERMS = {
+  /** The mic button's one name in every state (the state is aria-pressed / aria-busy). */
+  label: "voice input",
+  talk: "Talk instead of typing",
+  loading: (pct: number | null) => `Getting the voice model ready…${pct === null ? "" : ` ${Math.round(pct)}%`}`,
+  firstTime: "First time only: the voice model downloads once and stays in this browser.",
+  listening: "Listening… Press the mic again to stop.",
+  finishing: "Writing your last words…",
+  heardNothing: "I heard nothing. Press the mic and talk.",
+  errors: {
+    blocked: "The browser blocked the mic. Allow the mic for this site (the icon in the address bar), then try again.",
+    nomic: "No mic found. Connect a mic and try again.",
+    unsupported: "This browser cannot record here. Type the order instead.",
+    model: "The voice model did not load. Check the internet and try again.",
+    failed: "The mic stopped. Try again.",
+  },
+} as const;
+
 /** CORE2-6 (D-live1): which build runs. App BuildBadge and the extension side panel footer. */
 export const BUILD_TERMS = {
   build: "build",
