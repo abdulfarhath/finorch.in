@@ -1,12 +1,12 @@
 # CLAUDE.md — FINORCH (was Orchesh) FIX kit (read first)
 
-Product name on screen: **FINORCH** (F-23). Final logo: `fix-kit/design/logo/final/` — never redesign it. Read `TASTE.md` before any UI work.
+Product name on screen: **FINORCH** (F-23). Final logo: `docs/design/logo/final/` — never redesign it. Read `TASTE.md` before any UI work.
 
 You are fixing an existing Orchesh repo that was built from an older plan (v2.1) that went
 wrong. Your job: change the repo to match **this kit**. Start with `fix-kit/FIX.md` (the loop).
 
 **Paths:** the kit sits in the repo at `fix-kit/`. Every kit path below is relative to `fix-kit/`
-(for example `plan/PLAN.md` = `fix-kit/plan/PLAN.md`). Files you write (`AUDIT.md`,
+(for example `plan/PLAN.md` = `docs/product/PLAN.md`). Files you write (`AUDIT.md`,
 `FIX_DECISIONS_TAKEN.md`, `SHORTCUTS.md`, `FIX_REPORT.md`, `.fix-done`) go at the repo root.
 You tick boxes in `fix-kit/FIX_PROGRESS.md`. The old build's `BUILD.md`, `PROGRESS.md`, `build.sh`
 and old `CLAUDE.md` were moved to `fix-kit/reference/old-build/`: history only.

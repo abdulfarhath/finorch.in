@@ -10,7 +10,7 @@ Read before any design, UI, copy or product decision. The owner's own words come
   round colour badge, helper = square slate badge, subagent = flat circle with white letters. Don't: tab or
   shield heads, caps, uniforms, angry brows. (Replaces the 2026-12-02 rule "no visors, small smile".)
 - **Logo = the final image, never redesigned (owner, 2026-12-06, F-23).** Master:
-  `fix-kit/design/logo/final/finorch-logo.png` (white slanted capitals FINORCH, the O is the visor head).
+  `docs/design/logo/final/finorch-logo.png` (white slanted capitals FINORCH, the O is the visor head).
   Owner: "Don't redesign it or don't come up with any changes. I want this exact logo to be used everywhere."
   Do: use the master and the files `derive.py` cuts from it; icons have no background (like the ChatGPT tab
   icon). Don't: redraw, restyle, add a tile behind the icon. Name on screen is always FINORCH.

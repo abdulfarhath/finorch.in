@@ -3,7 +3,7 @@ import { ENUMS } from "./shared-shim";
 import { zTemplateAction } from "./actions";
 
 /**
- * The 17 answer templates (fix-kit/plan/TEMPLATES.md §3), v1.
+ * The 17 answer templates (docs/product/TEMPLATES.md §3), v1.
  *
  * Each template has two data schemas:
  *  - `ai`   = exactly the plan's schema (strict). This is what a producer (AI tool call or code) may send.

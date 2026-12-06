@@ -45,7 +45,7 @@ are NOT added.
 
 ### 3.1 Avatars (avatar PLAN §1, §3, §4 with head b)
 
-- `fix-kit/design/avatars/mascot.py` replaces `avatar.py`; outputs `orchestrator.svg`, `agent-<palette>.svg`
+- `docs/design/avatars/mascot.py` replaces `avatar.py`; outputs `orchestrator.svg`, `agent-<palette>.svg`
   x6, `helper-<name>.svg` x4 (explorer, resolver, recipe-tidy, router), `index.json`, `avatar-sheet.png`
   (sheet optional if no image library is installed: then an `avatar-sheet.html`; shortcut row).
 - Old `avatar.py` and the 61 old SVGs move to `fix-kit/reference/old-avatars/` (move, never delete).

@@ -3,10 +3,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
-// Avatar assets written by fix-kit/design/avatars/mascot.py (SPEC-2 §3.1).
+// Avatar assets written by docs/design/avatars/mascot.py (SPEC-2 §3.1).
 const root = resolve(import.meta.dirname, "../../../..");
 const index = JSON.parse(
-  readFileSync(resolve(root, "fix-kit/design/avatars/svg/index.json"), "utf8"),
+  readFileSync(resolve(root, "docs/design/avatars/svg/index.json"), "utf8"),
 ) as { file: string; role: string }[];
 
 test("index.json lists 11 avatars: Orchesh, 6 agents, 4 helpers", () => {
@@ -65,7 +65,7 @@ function visorBox(svg: string): Box {
 
 test("badge never covers an eye and the eyes sit inside the visor on the head", () => {
   for (const { file, role } of index) {
-    const svg = readFileSync(resolve(root, "fix-kit/design/avatars/svg", file), "utf8");
+    const svg = readFileSync(resolve(root, "docs/design/avatars/svg", file), "utf8");
     const head = headBox(svg);
     const visor = visorBox(svg);
     const eyes = eyeBoxes(svg);

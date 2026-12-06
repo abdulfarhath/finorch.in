@@ -14,8 +14,8 @@ owner validated as the planned look. Replaces the tab head of option b (F-21).
 State is not drawn: it lives in a status chip. Only the eyes blink while working; the
 `.eyes` group is the hook for that CSS. A subagent is a React circle, not a file.
 
-Usage:  python3 fix-kit/design/avatars/mascot.py
-        writes to fix-kit/design/avatars/svg/ and copies to the web app and the extension.
+Usage:  python3 docs/design/avatars/mascot.py
+        writes to docs/design/avatars/svg/ and copies to the web app and the extension.
 """
 import json
 import shutil

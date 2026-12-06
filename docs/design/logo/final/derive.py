@@ -12,7 +12,7 @@ own pixels.
   finorch-apple-icon-180.png  the O on the master's black (iOS home screen)
   logo-sheet.html             every file on dark and light
 
-Usage:  python3 -I fix-kit/design/logo/final/derive.py   (needs Pillow and numpy)
+Usage:  python3 -I docs/design/logo/final/derive.py   (needs Pillow and numpy)
 """
 import shutil
 from pathlib import Path

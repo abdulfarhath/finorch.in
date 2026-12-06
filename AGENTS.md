@@ -23,5 +23,5 @@
 - Tests sit next to code as `*.test.ts`, run by `tsx --test`.
 - All screen words live in `packages/shared/src/terms.ts`; banned words are tested (incl. "orchesh").
 - Migrations: repo skill `add-migration-rls`. Cards: repo skill `add-card`.
-- Design: `TASTE.md`, final logo `fix-kit/design/logo/final/` (never redraw).
+- Design: `TASTE.md`, final logo `docs/design/logo/final/` (never redraw).
 - Third-party code: header note + row in `THIRD_PARTY_NOTICES.md`; AGPL/GPL = ideas only.

@@ -9,7 +9,7 @@ The loop reads this file and never edits it.
 |---|---|
 | R2 + R3 | The AI never sees or types a real value. It names `session.x`; code types it. |
 | R4 | Login, captcha, OTP, Aadhaar, DSC, EVC, payment and final submit are always the user's. |
-| Logo | `fix-kit/design/logo/final/finorch-logo.png` is final. Never redraw it. Name on screen: FINORCH. |
+| Logo | `docs/design/logo/final/finorch-logo.png` is final. Never redraw it. Name on screen: FINORCH. |
 | Taste | `TASTE.md`: small, neat, like WhatsApp; plain words; one main button. |
 | Licence | MIT/Apache code may be copied with a header note and a row in `THIRD_PARTY_NOTICES.md`. AGPL/GPL repos (Skyvern, workflow-use, maxun, BrowserOS): ideas only. No licence: do not open. |
 | Deps | A new npm dependency needs an exact pin and must run with no network call. Prefer none. |

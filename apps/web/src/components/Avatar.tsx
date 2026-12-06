@@ -5,7 +5,7 @@ import type { AgentPalette, AvatarRole, AvatarState } from "@orchesh/shared";
  * Avatar (SPEC-2 §3.1, avatar PLAN §1). Shape tells the level, colour tells the agent:
  * orchestrator = round visor mascot, no badge; agent = mascot + round badge in the agent's colour;
  * helper = mascot + slate square badge; subagent = flat circle in the agent's colour (a component, no file).
- * The mascots are the prebuilt SVGs in /public/avatars (fix-kit/design/avatars/mascot.py).
+ * The mascots are the prebuilt SVGs in /public/avatars (docs/design/avatars/mascot.py).
  * State lives in a StatusChip, not in the avatar. The eyes blink only while working; `mood` adds an idle
  * look or a thinking pulse. All motion is off under reduced motion; a subagent circle never moves.
  */

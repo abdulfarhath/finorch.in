@@ -6,12 +6,12 @@ Updated: 2026-12-01 (UI refresh loop, item 12.1). Sections from "What round 3 ad
 ## Done: names, avatars and a smaller app (loop, 30 Nov – 1 Dec 2026)
 
 Branch `loop/ui-refresh` (local only). Plan: `loop/fix_plan.md`, spec `loop/SPEC-2-ui.md`, decision F-21
-(`fix-kit/DECISIONS.md`) and rows D-123 to D-139 in `FIX_DECISIONS_TAKEN.md`. Progress: `loop/PROGRESS.md`.
+(`docs/product/DECISIONS.md`) and rows D-123 to D-139 in `FIX_DECISIONS_TAKEN.md`. Progress: `loop/PROGRESS.md`.
 
 | Area | Now |
 |---|---|
 | Words on screen | Orchesh / agent / subagent / helper; your turn, learning, run, save, allowed site. Banned words checked by tests on `terms.ts` and the side panel |
-| Avatars | Tab-head mascot (`fix-kit/design/avatars/mascot.py`), 11 SVGs; subagent circle is a React component; state is a chip |
+| Avatars | Tab-head mascot (`docs/design/avatars/mascot.py`), 11 SVGs; subagent circle is a React component; state is a chip |
 | Theme | Light, dark, system; every colour a token with both values (AA tested) |
 | Menu | Home, Agents, Settings. Home is the chat with the saved subagents; Settings is one page |
 | Order flow | Dispatch animation and one live line (NDJSON stream); no teach card: a new order starts learning after the allowed-site check; the result card saves in one click |

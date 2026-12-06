@@ -17,7 +17,7 @@ Where it is used: web favicon (`apps/web/src/app/icon.png`, `apple-icon.png`), t
 extension toolbar icon (`manifest.json`) and side panel header. UI copies live in
 `apps/web/public/brand/` and `apps/extension/static/brand/`.
 
-Rebuild after any change to the master: `python3 -I fix-kit/design/logo/final/derive.py`.
+Rebuild after any change to the master: `python3 -I docs/design/logo/final/derive.py`.
 Earlier drafts: `fix-kit/reference/old-logo/`.
 
 Tagline lockup (F-24): `finorch-lockup-on-dark.png` and `finorch-lockup-on-light.png` = the wordmark as it is +

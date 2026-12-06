@@ -14,14 +14,14 @@ ring colour per state) is gone. The old generator and its 61 SVGs are in `refere
 | `lumen-design-system/` | The later Lumen design system (tokens, README, components) | Owner's design system artifact |
 
 Current layout references: `docs/avatar-refactor/vcfo-export/Agents.dc.html` (agents page; its visor head is
-NOT used), `docs/avatar-refactor/design-canvas/Dispatch.dc.html` (dispatch animation), and `plan/UI.md`.
+NOT used), `docs/avatar-refactor/design-canvas/Dispatch.dc.html` (dispatch animation), and `docs/product/UI.md`.
 
 ## Conflicts
 
 | Topic | Use | Lumen design system |
 |---|---|---|
 | Avatars | Yes: Orchesh mascot, agents, helpers; subagent circles | "No mascots or avatars" → **ignore** |
-| Words | Orchesh / agent / subagent / helper (`plan/UI.md` §5) | — |
+| Words | Orchesh / agent / subagent / helper (`docs/product/UI.md` §5) | — |
 | Buttons | Pill radius | 10 px radius → use **pill** |
 | Colours | Tokens only, light and dark, WCAG AA in both | Same palette → fine |
 | Status in words, one primary button per view, hairlines | Yes | Yes |

@@ -8,3 +8,5 @@ next-env.d.ts
 infra/cdk.out/
 .claude/worktrees/
 loop/logs/
+__pycache__/
+*.pyc

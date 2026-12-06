@@ -18,7 +18,7 @@ export const ICONS = {
   settings: <svg {...P}><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>,
 } as const;
 
-/** The FINORCH logo O (final logo, F-23), cut from fix-kit/design/logo/final/finorch-logo.png. */
+/** The FINORCH logo O (final logo, F-23), cut from docs/design/logo/final/finorch-logo.png. */
 export function BrandMark({ size = 24 }: { size?: number }) {
   // plain <img>: a small static PNG, no optimisation needed
   return <img className="brand-mark" src="/brand/finorch-icon-48.png" width={size} height={size} alt="" aria-hidden="true" />;
