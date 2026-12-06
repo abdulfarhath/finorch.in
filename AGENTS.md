@@ -4,7 +4,7 @@
 ## This loop overrides CLAUDE.md §2 B1, B3, B8
 - The gate RUNS tests (B3 "no tests" was for the old fix kit). Tests are locked: add, never weaken or delete.
 - Track items in `loop/fix_plan.json`, not `fix-kit/FIX_PROGRESS.md`. Commit message: `M11.1: <what>`.
-- Still true: B2 (decision rows in `FIX_DECISIONS_TAKEN.md` too), B4 shortcuts, B5, B7, B9; rules R2/R3/R4.
+- Still true: B2 (decision rows in `docs/log/DECISIONS_LOG.md` too), B4 shortcuts, B5, B7, B9; rules R2/R3/R4.
 
 ## Run
 - Install: `pnpm install --offline --frozen-lockfile`

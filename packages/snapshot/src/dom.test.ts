@@ -1,4 +1,4 @@
-// Tests for the DOM adapter's label fallbacks (FIX_DECISIONS_TAKEN D-109), on fake DomLike nodes: no browser needed.
+// Tests for the DOM adapter's label fallbacks (DECISIONS_LOG D-109), on fake DomLike nodes: no browser needed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { snapshot, textHash, toBudgetTable, toTable } from "./core.ts";

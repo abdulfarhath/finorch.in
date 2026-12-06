@@ -1,5 +1,5 @@
 /**
- * M5 memory, DB side for the web app (FIX_DECISIONS_TAKEN D-mem1). Every function runs in the caller's
+ * M5 memory, DB side for the web app (DECISIONS_LOG D-mem1). Every function runs in the caller's
  * `withRequestUser` / `withUser` tx (RLS: the caller's own rows). Session values are checked by bind hash only (never
  * decrypted, never selected); rule texts are never logged and the audit rows hold ids and the scope only (D6).
  */

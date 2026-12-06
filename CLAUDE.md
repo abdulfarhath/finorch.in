@@ -7,7 +7,7 @@ wrong. Your job: change the repo to match **this kit**. Start with `fix-kit/FIX.
 
 **Paths:** the kit sits in the repo at `fix-kit/`. Every kit path below is relative to `fix-kit/`
 (for example `plan/PLAN.md` = `docs/product/PLAN.md`). Files you write (`AUDIT.md`,
-`FIX_DECISIONS_TAKEN.md`, `SHORTCUTS.md`, `FIX_REPORT.md`, `.fix-done`) go at the repo root.
+`docs/log/DECISIONS_LOG.md`, `docs/log/SHORTCUTS.md`, `FIX_REPORT.md`, `.fix-done`) go at the repo root.
 You tick boxes in `fix-kit/FIX_PROGRESS.md`. The old build's `BUILD.md`, `PROGRESS.md`, `build.sh`
 and old `CLAUDE.md` were moved to `fix-kit/reference/old-build/`: history only.
 
@@ -33,9 +33,9 @@ Priority if files disagree: `DECISIONS.md` > `packages/shared/src/enums.ts` (for
 | # | Rule |
 |---|---|
 | B1 | No questions, no approvals. The owner is not present. Decide and go on. |
-| B2 | Major choices (architecture, data model, dependency, privacy, a user-visible feature, or an item only partly done): one row in `FIX_DECISIONS_TAKEN.md` (decision, why, other options, how to undo). |
+| B2 | Major choices (architecture, data model, dependency, privacy, a user-visible feature, or an item only partly done): one row in `docs/log/DECISIONS_LOG.md` (decision, why, other options, how to undo). |
 | B3 | No tests. Do not write or run tests, evals, the simulator or the app. "Done" = `pnpm typecheck && pnpm build` pass. |
-| B4 | Ponytail style: the minimum code that works. Mark each shortcut `// shortcut: <what> — upgrade: <how>` and add a row to `SHORTCUTS.md`. |
+| B4 | Ponytail style: the minimum code that works. Mark each shortcut `// shortcut: <what> — upgrade: <how>` and add a row to `docs/log/SHORTCUTS.md`. |
 | B5 | Never cut: input validation at trust boundaries, privacy rules (R2, R3), gates (R4), RLS, data-loss handling, accessibility. |
 | B6 | Do not rebuild what works and is in the plan (DECISIONS F-20). Change code only where a FX item says so. |
 | B7 | No real personal data. No deploy, push, publish, emails, calls to government portals, paid calls. |
@@ -69,4 +69,4 @@ longer on screen (DECISIONS F-21). UI words: FINORCH / agent / subagent / helper
 ## 5. End
 
 When every box in `FIX_PROGRESS.md` is ticked: write `FIX_REPORT.md`, finish
-`FIX_DECISIONS_TAKEN.md` and `SHORTCUTS.md`, create `.fix-done`, commit, stop.
+`docs/log/DECISIONS_LOG.md` and `docs/log/SHORTCUTS.md`, create `.fix-done`, commit, stop.

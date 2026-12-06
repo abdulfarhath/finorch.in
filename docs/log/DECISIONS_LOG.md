@@ -1,4 +1,4 @@
-# FIX_DECISIONS_TAKEN.md — major decisions the fix builder took alone
+# DECISIONS_LOG.md (was FIX_DECISIONS_TAKEN.md) — major decisions taken without the owner
 
 Owner reads this after the fix. Major only: architecture, data model, dependency, privacy,
 a user-visible feature, or an item only partly done.

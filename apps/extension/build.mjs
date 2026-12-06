@@ -18,7 +18,7 @@ if (app.protocol !== "https:" && app.hostname !== "localhost") {
   throw new Error(`APP_URL must be https outside localhost, got ${app.origin}`);
 }
 const wsOrigin = app.origin.replace(/^http/, "ws");
-// Site access (FIX_DECISIONS_TAKEN D-96): `all` = the browser grants https sites at install (no per-site Allow click
+// Site access (DECISIONS_LOG D-96): `all` = the browser grants https sites at install (no per-site Allow click
 // in the side panel); `ask` = optional host permissions + an Allow click per site. Either way the extension's code
 // acts only on hosts on the server allow-list. Default: `all` for a localhost (developer) build, `ask` otherwise.
 const siteAccess = process.env.ORCHESH_EXT_SITE_ACCESS?.trim() || (app.hostname === "localhost" ? "all" : "ask");

@@ -155,7 +155,7 @@ const FIELD_SEL =
 
 /**
  * A text field with no label of its own and no text before it: the label-like element of the form-field container
- * around it (FIX_DECISIONS_TAKEN D-114). The search starts at the parent (an input with class "form-control" matches
+ * around it (DECISIONS_LOG D-114). The search starts at the parent (an input with class "form-control" matches
  * the container list by itself) and the container must hold exactly one field: in a group of fields the first label
  * would name them all.
  */
@@ -173,7 +173,7 @@ const KEY_ATTRS = ["data-testid", "id", "name"] as const;
 /** A key is a short plain token (the trust-boundary schemas check the same shape). */
 const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** First stable one of `data-testid`, `id`, `name`; undefined when none is (FIX_DECISIONS_TAKEN D-150). */
+/** First stable one of `data-testid`, `id`, `name`; undefined when none is (DECISIONS_LOG D-150). */
 function stableKey(el: DomLike): string | undefined {
   for (const a of KEY_ATTRS) {
     const v = el.getAttribute?.(a)?.trim();

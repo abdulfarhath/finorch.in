@@ -134,7 +134,7 @@ Tick when you have seen it work.
 | `packages/resolver`, `packages/snapshot` | Step to element resolver; page snapshot |
 | `prompts/` | Runtime prompts and schemas |
 | `fix-kit/` | The v3 fix kit: decisions, plan, training loop, progress |
-| `AUDIT.md`, `FIX_DECISIONS_TAKEN.md`, `SHORTCUTS.md` | Audit, choices made during the fix, known shortcuts |
+| `AUDIT.md`, `docs/log/DECISIONS_LOG.md`, `docs/log/SHORTCUTS.md` | Audit, choices made during the fix, known shortcuts |
 | `infra/`, `Dockerfile` | AWS CDK app (written, not deployed) |
 
 Root scripts: `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm sim`, `pnpm evals`.

@@ -25,7 +25,7 @@ description: Build one PROGRESS.md item with the minimum code that works, withou
 | Keep R1–R16 | Even when it costs more lines |
 | Handle data loss | Transactions; idempotent steps; resume |
 | Keep it accessible | Labels, focus order, keyboard, state = icon + word + colour |
-| Mark shortcuts | `// shortcut: <what> — upgrade: <how>` + one row in `SHORTCUTS.md` |
+| Mark shortcuts | `// shortcut: <what> — upgrade: <how>` + one row in `docs/log/SHORTCUTS.md` |
 | Finish | `pnpm typecheck && pnpm build` pass → tick the item → commit |
 
 ## Never

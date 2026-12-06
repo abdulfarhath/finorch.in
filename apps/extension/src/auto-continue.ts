@@ -1,4 +1,4 @@
-// M10 I5 (b): auto-continue at a LOGIN / OTP / CAPTCHA gate (FIX_DECISIONS_TAKEN D-hands2). While such a gate is
+// M10 I5 (b): auto-continue at a LOGIN / OTP / CAPTCHA gate (DECISIONS_LOG D-hands2). While such a gate is
 // open the worker looks at the run tab now and then (a LOCAL snapshot, never sent: no snapshot leaves during a gate)
 // and feeds each look here. Pure: no chrome.*, no DOM, so root `tsx --test` runs it.
 //

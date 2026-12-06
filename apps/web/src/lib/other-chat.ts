@@ -1,5 +1,5 @@
 /**
- * M6 E4 (FIX_DECISIONS_TAKEN D-chat1): one open run at a time per user (one browser tab). A first or next order in a
+ * M6 E4 (DECISIONS_LOG D-chat1): one open run at a time per user (one browser tab). A first or next order in a
  * chat while a run of ANOTHER chat of this user is open gets ONE small card in THIS chat: "Your other chat is still
  * working: <name>." with [go to it] (opens that chat) and [stop it] (stops only that run, then starts this order here).
  * The other chat is never written to: no message goes there, and its run goes on until the user stops it.

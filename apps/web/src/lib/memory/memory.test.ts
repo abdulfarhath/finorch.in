@@ -1,5 +1,5 @@
 /**
- * M5 memory (D2, D3, D5, D6, C2; FIX_DECISIONS_TAKEN D-mem1). Pure parts: the "remember / always / never" command,
+ * M5 memory (D2, D3, D5, D6, C2; DECISIONS_LOG D-mem1). Pure parts: the "remember / always / never" command,
  * the per-scope caps, the safety refusal (PII, a secret, a session value), the explorer rules block, the rolling
  * summary and the outcome line. Pattern from VCFO ask memory (code decides, no AI call) and FirmOS (refuse, never store).
  */

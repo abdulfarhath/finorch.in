@@ -6,7 +6,7 @@ Updated: 2026-12-01 (UI refresh loop, item 12.1). Sections from "What round 3 ad
 ## Done: names, avatars and a smaller app (loop, 30 Nov – 1 Dec 2026)
 
 Branch `loop/ui-refresh` (local only). Plan: `loop/fix_plan.md`, spec `loop/SPEC-2-ui.md`, decision F-21
-(`docs/product/DECISIONS.md`) and rows D-123 to D-139 in `FIX_DECISIONS_TAKEN.md`. Progress: `loop/PROGRESS.md`.
+(`docs/product/DECISIONS.md`) and rows D-123 to D-139 in `docs/log/DECISIONS_LOG.md`. Progress: `loop/PROGRESS.md`.
 
 | Area | Now |
 |---|---|

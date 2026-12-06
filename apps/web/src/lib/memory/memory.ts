@@ -1,5 +1,5 @@
 /**
- * M5 memory, pure parts (FIX_DECISIONS_TAKEN D-mem1). The DB store is packages/db/src/memories.ts; the chat side is
+ * M5 memory, pure parts (DECISIONS_LOG D-mem1). The DB store is packages/db/src/memories.ts; the chat side is
  * app/(app)/chat/actions.ts; the end of a run is lib/task-end.ts; the explorer is engine/explorer.ts.
  *
  * - D3 taught rules: "remember …" / "always …" / "never …" is decided by code (no AI call), like VCFO `teachingFrom`.

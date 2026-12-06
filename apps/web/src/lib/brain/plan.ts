@@ -1,5 +1,5 @@
 /**
- * M12 J2 (FIX_DECISIONS_TAKEN D-cc3): main's live checklist (cf09ca3: reply `steps` -> runs.loop_state.plan, ticked
+ * M12 J2 (DECISIONS_LOG D-cc3): main's live checklist (cf09ca3: reply `steps` -> runs.loop_state.plan, ticked
  * up to `planDone` from the explorer's `plan_step`, all ticked when the run is done) covers J2. What it lacked: a step
  * the USER does (a gate such as login / captcha / "You press Send", or a stuck step they did) never ticked an item,
  * because only the AI's acts carry `plan_step`. `planDoneAfter` closes that gap with plain word matching (no AI call):

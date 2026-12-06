@@ -1,5 +1,5 @@
 /**
- * M12 J9 (b) (FIX_DECISIONS_TAKEN D-cc6): when the user's approved rules go into the explorer prompt for a step, the
+ * M12 J9 (b) (DECISIONS_LOG D-cc6): when the user's approved rules go into the explorer prompt for a step, the
  * chat gets ONE code line "using your rule: <rule>" per rule per run (no AI call). The rules are the user's own words,
  * checked for PII / secrets / values when they were kept (lib/memory D6). Pure part; the poster is rule-use-post.ts (called from engine/explorer.ts `explore`).
  */

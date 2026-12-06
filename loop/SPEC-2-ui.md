@@ -4,8 +4,8 @@ Frozen. Approved by the owner on 2026-11-30 (plan approval in the owner's chat; 
 the same day). The loop reads this file and never edits it. A change needs the owner.
 
 Gate: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`.
-Decisions: `FIX_DECISIONS_TAKEN.md` (next free id D-122; D-115 and D-116 reserved). Shortcuts:
-`SHORTCUTS.md` (next free row 215). Branch: `loop/ui-refresh`.
+Decisions: `docs/log/DECISIONS_LOG.md` (next free id D-122; D-115 and D-116 reserved). Shortcuts:
+`docs/log/SHORTCUTS.md` (next free row 215). Branch: `loop/ui-refresh`.
 
 ## 0. Sources (read them; they are part of this spec)
 
@@ -91,7 +91,7 @@ Not taken: history drawer, float/dock panel, changesets, memory, connectors, age
 
 ## 4. Acceptance (all must hold at the end)
 
-1. Gate green. `grep -c "// shortcut:"` in code equals the open rows in `SHORTCUTS.md`.
+1. Gate green. `grep -c "// shortcut:"` in code equals the open rows in `docs/log/SHORTCUTS.md`.
 2. A test scans `packages/shared/src/terms.ts` (and side panel strings) for the banned words of §2.
 3. `grep -rniE "commander|officer|soldier" apps packages prompts` finds no user-facing string.
 4. Token test: every colour token has a light and a dark value; listed text/background pairs pass AA.

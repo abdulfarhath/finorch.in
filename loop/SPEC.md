@@ -5,13 +5,13 @@ A change to this file needs the owner.
 
 Source (read-only): `~/Documents/flowprint/src`. Nothing in that folder changes.
 Gate: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`.
-Decisions file: `FIX_DECISIONS_TAKEN.md` (next id D-114). Shortcut ledger: `SHORTCUTS.md`.
+Decisions file: `docs/log/DECISIONS_LOG.md` (next id D-114). Shortcut ledger: `docs/log/SHORTCUTS.md`.
 
 Rules for every port:
 
 - Port to TypeScript. Do not copy plain JavaScript.
 - R2 + R3: no real value reaches the AI. Read text with `safeText`, never `innerText`.
-- Each shortcut gets a `// shortcut: <what> — upgrade: <how>` comment and a `SHORTCUTS.md` row.
+- Each shortcut gets a `// shortcut: <what> — upgrade: <how>` comment and a `docs/log/SHORTCUTS.md` row.
 - Never push. Never deploy. Never call a real portal.
 
 
@@ -180,6 +180,6 @@ network data that Orchesh rule R2/R3 forbids.
 3. End of Milestone 2: the leak-canary and injection eval cases in `evals/cases` still pass.
 4. End of Milestone 3: train one soldier on the simulator, add a button before the target in
    the fixture, replay, and confirm the step still finds its element.
-5. `grep -c "// shortcut:"` in code equals the row count in `SHORTCUTS.md` (rule B4).
+5. `grep -c "// shortcut:"` in code equals the row count in `docs/log/SHORTCUTS.md` (rule B4).
 6. `git -C ~/Documents/flowprint status` shows no new change from this work.
 

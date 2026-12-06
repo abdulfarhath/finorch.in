@@ -1,5 +1,5 @@
 /**
- * M12 J7 (FIX_DECISIONS_TAKEN D-cc4): side tasks. While a run of the chat is open and the user asks for a different
+ * M12 J7 (DECISIONS_LOG D-cc4): side tasks. While a run of the chat is open and the user asks for a different
  * task, the brain calls `start`: code parks the open run (the existing pause, audit reason "side task"), remembers it
  * in `chat_task_state.parked_run_id` (one per chat) and starts the new run in the same chat and work session. When the
  * side run ends (lib/task-end.ts), the chat gets "Back to <goal>?" with [resume] (the existing `run_retry` action on

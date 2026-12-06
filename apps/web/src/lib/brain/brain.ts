@@ -1,5 +1,5 @@
 /**
- * M10 I1 + I2: the chat's brain (FIX_DECISIONS_TAKEN D-brain1). ONE small-model turn per user message: it reads the
+ * M10 I1 + I2: the chat's brain (DECISIONS_LOG D-brain1). ONE small-model turn per user message: it reads the
  * value-blind context (context.ts), answers in its own words and calls 0..2 tools (tools.ts). Before it, code keeps
  * only what must be exact: done words on a waiting step, an answer to an open value / site ask, a "remember …"
  * command; and a value typed in plain chat is saved and masked (I4) so the brain sees its NAME only.

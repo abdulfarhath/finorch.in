@@ -1,5 +1,5 @@
 /**
- * M10 I1: the brain's input, built by code from words only (FIX_DECISIONS_TAKEN D-brain1). Pure: no DB, no AI, so
+ * M10 I1: the brain's input, built by code from words only (DECISIONS_LOG D-brain1). Pure: no DB, no AI, so
  * the root `tsx --test` runs it. The DB loader that fills `BrainFacts` is lib/brain/load.ts.
  *
  * PRIVACY (R2, R3): every text that goes into the prompt passes `blind` (PII shapes, digit runs, secret-looking

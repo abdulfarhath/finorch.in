@@ -1,5 +1,5 @@
 /**
- * M12 J9 (a) (FIX_DECISIONS_TAKEN D-cc6): the chat's rolling summary for the brain. The brain reads the last
+ * M12 J9 (a) (DECISIONS_LOG D-cc6): the chat's rolling summary for the brain. The brain reads the last
  * BRAIN_TURNS turns word for word; once SUMMARY_EVERY more turns are older than that, ONE small call (purpose
  * `summary`, prompts/system/chat-summary.md) folds them into a short summary kept with the chat state
  * (chat_task_state.brain_summary, the mark in brain_summary_turns). Value-blind both ways: the old turns pass the

@@ -1,5 +1,5 @@
 /**
- * M6 E2 (replaces D-core1's guessing; FIX_DECISIONS_TAKEN D-chat1): one chat is one conversation and one agent. A new
+ * M6 E2 (replaces D-core1's guessing; DECISIONS_LOG D-chat1): one chat is one conversation and one agent. A new
  * order needs a new chat (the rail's "new chat" button); a message in a chat is never asked "new or same?".
  * Pure parts only: what a chat message is (the first order, a turn of this chat's open run, or the next run of this
  * chat's agent), the goal kept in the chat's working memory (D1, `chat_task_state`), and the next run's context.
