@@ -203,18 +203,40 @@ scenario("panel:controls-device-routes-and-take-over-through-the-controller", { 
   await w.idle();
   assert.notEqual(await status(), "paused");
   assert.equal(await claimed(), before + 1, "the panel's resume is one controller event");
+  // D-rev24 (1): the socket drops and opens again (its seq starts at 1 again): a new press is a new event, never a
+  // duplicate; the outbox sending that press again runs it once.
+  await w.ext.reconnect();
+  await w.idle();
+  before = await claimed();
+  await w.ext.control("pause");
+  await w.idle();
+  assert.equal(await status(), "paused", "a press after a reconnect is not dropped");
+  assert.equal(await claimed(), before + 1);
+  await w.ext.reconnect();
+  await w.idle();
+  await w.ext.resendLastPress();
+  await w.idle();
+  assert.equal(await claimed(), before + 1, "an outbox resend of the same press runs once");
+  await w.ext.control("resume");
+  await w.idle();
+  assert.notEqual(await status(), "paused");
   // The extension's HTTP routes, with the device's token (no session cookie): the device's user is the run owner.
   const token = `bench-device-token-${run.id}`;
   const device = (userId: string, t: string) => w.db.owner.insert(extensionSessions).values({ id: uuidv7(), userId, deviceLabel: "bench", extVersion: "99.0.0", tokenHash: sha256Hex(t) });
   await device(w.user.id, token);
-  const req = () => new Request(`http://bench.test/api/extension/runs/${run.id}/x`, {
-    method: "POST", headers: { origin: process.env.EXTENSION_ORIGIN!, authorization: `Bearer ${token}` },
+  const req = (press?: string) => new Request(`http://bench.test/api/extension/runs/${run.id}/x`, {
+    method: "POST", headers: { origin: process.env.EXTENSION_ORIGIN!, authorization: `Bearer ${token}`, ...(press ? { "x-press-id": press } : {}) },
   });
   const ctx = { params: Promise.resolve({ runId: run.id }) };
   before = await claimed();
-  const paused = await devicePause(req(), ctx);
+  const paused = await devicePause(req("press-pause-0001"), ctx);
   assert.deepEqual(await paused.json(), { status: "paused" });
   assert.equal(await claimed(), before + 1, "the device pause is one controller event");
+  // D-rev24 (4): the same press again (same client id): 200, the same answer, no second event (not a 409).
+  const again = await devicePause(req("press-pause-0001"), ctx);
+  assert.equal(again.status, 200, "a double press with the same id is idempotent");
+  assert.deepEqual(await again.json(), { status: "paused" });
+  assert.equal(await claimed(), before + 1);
   before = await claimed();
   await w.ext.control("resume");
   await w.idle();
@@ -226,6 +248,12 @@ scenario("panel:controls-device-routes-and-take-over-through-the-controller", { 
   assert.equal(took.error, undefined);
   assert.equal(await status(), "paused", "take over pauses the run");
   assert.equal(await claimed(), before + 1, "take over is one controller event");
+  // D-rev24 (4): take over on a run paused already: no error, the run is still the user's (held = take_over).
+  const tookAgain = await w.human.action({ type: "take_over", runId: run.id });
+  assert.equal(tookAgain.error, undefined);
+  assert.equal(await status(), "paused");
+  const [ls] = await q<{ held: string | null }>(w, `select loop_state->'training'->>'held' as held from runs where id = '${run.id}'`);
+  assert.equal(ls?.held, "take_over", "the learning run is held for the user (take over)");
   const stopped = await deviceStop(req(), ctx);
   assert.deepEqual(await stopped.json(), { status: "stopped" });
   assert.equal(await status(), "stopped");

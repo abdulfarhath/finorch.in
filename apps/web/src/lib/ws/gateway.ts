@@ -27,6 +27,8 @@
  * State lives on globalThis: server.ts loads this file through tsx, while route code bundled by Next may
  * import it again for sendToRun / setRunHandler; both copies must share one connection map.
  */
+import { randomUUID } from "node:crypto";
+import { panelAct, panelEventId, type PanelAct } from "./panel-act";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { RawData, WebSocket, WebSocketServer } from "ws";
@@ -66,21 +68,17 @@ interface RunHandler<F = InFrame> {
 }
 
 /**
- * D-core2-2d: a side panel button press on the run socket (the user's act): "i did it, continue" (not `auto`, not
- * the extension's own continue after an approved click), a control, or [Yes] at an approve gate.
- */
-export type PanelAct = { t: "continue" } | { t: "control"; action: ControlAction } | { t: "approve"; gate_id: string };
-/**
  * Registered by lib/controller/panel.ts: the act as a controller event of the run's chat, as the device's user.
  * "pass": the run's loop handles the frame as before (the controller allowed it and the loop's handler is its bound
  * effect, or the run is not its chat's current run); "done": the controller handled or refused it.
  */
+export type { PanelAct };
 export type PanelHandler = (userId: string, runId: string, eventId: string, act: PanelAct) => Promise<"pass" | "done">;
 
 type Conn = {
   ws: WebSocket; runId: string; userId: string; deviceId: string; training: boolean; inSeq: number; outSeq: number;
-  /** D-core2-2d: the extension's `approved` ok came; its next `continue` is its own (the click), not a panel press. */
-  clicked?: boolean;
+  /** D-rev24 (1): this connection's own id (an older extension's press has no press id: connId + seq is its event id). */
+  connId: string;
   /** CORE2-5 A4: the run's pinned tab once read or written (runs.tab_id; null = none yet); undefined = not read yet. */
   pin?: number | null;
   /** D-rev20 (review 6): this connection's frames, handled one after another in arrival order. */
@@ -272,10 +270,10 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
   }
   // D-core2-2d: a side panel press is a controller event of the run's chat (event id = the frame's run id + seq, so
   // a resent frame runs once). Awaited here, so the frames behind it keep their order (the fresh snapshot after it).
-  const act = panelAct(c, m);
+  const act = panelAct(m);
   if (act && state.panel) {
     const panel = state.panel;
-    const p = panel(c.userId, c.runId, `panel:${c.runId}:${m.seq}`, act).catch((e: unknown) => {
+    const p = panel(c.userId, c.runId, panelEventId(c.runId, c.connId, m), act).catch((e: unknown) => {
       console.error(`ws: panel event failed for run ${c.runId}:`, e instanceof Error ? e.name : "error");
       return "done" as const;
     });
@@ -287,25 +285,6 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
   }
   if (m.t === "approve") return; // no controller (a tool without the app): a panel [Yes] clicks nothing
   dispatch(c, m, r);
-}
-
-/** D-core2-2d: the user's press in the side panel, or null (a data frame, an auto continue, the extension's own). */
-function panelAct(c: Conn, m: ClientFrame): PanelAct | null {
-  if (m.t === "approved") {
-    c.clicked = m.ok;
-    return null;
-  }
-  if (m.t === "approve") return { t: "approve", gate_id: m.gate_id };
-  if (m.t === "continue") {
-    if (m.auto) return null;
-    if (c.clicked) {
-      c.clicked = false; // the continue that follows an approved click (CONTRACT M12 J3): the loop's own
-      return null;
-    }
-    return { t: "continue" };
-  }
-  if (m.t === "control" && m.action !== "skip") return { t: "control", action: m.action };
-  return null;
 }
 
 /** Hands a checked frame to the run's loop (training or replay) or applies a side panel control. */
@@ -367,6 +346,7 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
 export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): void {
   const c: Conn = {
     ws, runId: claims.run_id, userId: claims.user_id, deviceId: claims.ext_session_id, training: mode === "training", inSeq: 0, outSeq: 0,
+    connId: randomUUID(),
     queue: frameQueue((e: unknown) => console.error(`ws: frame failed for run ${claims.run_id}:`, e instanceof Error ? e.name : "error")),
   };
   state.conns.get(c.runId)?.ws.close(CLOSE.done, "replaced");

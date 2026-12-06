@@ -16,6 +16,7 @@
  * Every frame in and out is logged; each `progress` frame is logged WITH the page state at that moment (the
  * invariant I3 reads it). Every outgoing frame is checked against `zClientFrame` first (contract.bench.ts).
  */
+import { withPressId } from "../../../../extension/src/press-id";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
 import { zClientFrame, zServerFrame, type ApproveTarget, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
@@ -89,6 +90,8 @@ export class FakeExtension {
   private pinOrigin: string | undefined;
   private lastLook: Look | undefined;
   gate: HandoverKind | null = null;
+  /** D-rev24 (1): the last user press sent (its press id included), for `resendLastPress`. */
+  private lastPress: Record<string, unknown> | null = null;
   /** D-core2-2d: the server's approve gate id (`gate` frame with `approve`): the panel's main button is [Yes]. */
   approveGate: string | null = null;
   phase: Phase = "running";
@@ -212,9 +215,12 @@ export class FakeExtension {
     return p.finally(() => { this.pending--; });
   }
 
-  private send(frame: Record<string, unknown>): void {
+  private send(raw: Record<string, unknown>): void {
     const sock = this.socket;
     if (!sock || !this.runId) return;
+    // D-rev24 (1): as the worker's sendDurable: a user press gets its press id once (an outbox resend keeps it).
+    const frame = withPressId(raw as { t: string });
+    if ("press_id" in frame) this.lastPress = frame;
     const full = { ...frame, run_id: this.runId, seq: ++this.outSeq };
     const ok = zClientFrame.safeParse(full).success;
     if (!ok) this.violations.push(`client frame fails zClientFrame: ${JSON.stringify(full).slice(0, 300)}`);
@@ -302,7 +308,7 @@ export class FakeExtension {
         this.acts.push({ runId, tabId: t.id, url: t.url, op: "APPROVED_CLICK", label: f.target.label, role: f.target.role, reply: r.ok ? "ok" : r.failure, at: started });
         if (!r.ok) return this.send({ t: "approved", ok: false, failure: r.failure });
         this.send({ t: "approved", ok: true });
-        return this.continueGate();
+        return this.continueGate(true);
       }
       case "secret_fill": {
         const t = this.tabOf();
@@ -436,10 +442,11 @@ export class FakeExtension {
     this.afterSnapshot(tab, look(tab));
   }
 
-  private async continueGate(): Promise<void> {
+  private async continueGate(afterClick = false): Promise<void> {
     this.gate = null;
     this.approveGate = null;
-    this.send({ t: "continue" });
+    // D-rev24 (2): the continue after an approved click is the extension's own (after_click), not a panel press.
+    this.send(afterClick ? { t: "continue", after_click: true } : { t: "continue" });
     await this.sendFresh();
   }
 
@@ -457,6 +464,18 @@ export class FakeExtension {
       }
       if (this.gate) return this.continueGate();
     });
+  }
+
+  /**
+   * D-rev24 (1): the socket drops and the worker opens it again (a new JWT): the seq starts again at 1, as in the
+   * real worker (socket.ts). Then `resendLastPress` = the outbox sending the last press again (same press id).
+   */
+  reconnect(): Promise<void> {
+    return this.queued(async () => { this.socket?.close(4001); });
+  }
+
+  resendLastPress(): Promise<void> {
+    return this.queued(async () => { if (this.lastPress) this.send(this.lastPress); });
   }
 
   /** A side panel control. */

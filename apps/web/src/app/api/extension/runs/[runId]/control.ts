@@ -19,7 +19,9 @@ export const controlledDeviceControl = (action: "pause" | "stop") => async (req:
   const id = z.uuid().safeParse((await ctx.params).runId);
   if (!id.success) return jsonNoStore({ error: "not_found" }, 404);
   const out = await asDeviceUser(device.userId, async () => {
-    const c = await runControlEvent({ runId: id.data, intent: action });
+    // D-rev24 (4): an optional client id of the press (header x-press-id): a double press with it runs once (200).
+    const press = req.headers.get("x-press-id");
+    const c = await runControlEvent({ runId: id.data, intent: action, ...(press && /^[A-Za-z0-9-]{8,64}$/.test(press) ? { pressId: press } : {}) });
     if (c.notCurrent) return null;
     if (c.error) return jsonNoStore({ error: c.error }, 409);
     const [r] = await withRequestUser((tx) => tx.select({ status: runs.status }).from(runs).where(eq(runs.id, id.data)).limit(1));

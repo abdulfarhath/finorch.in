@@ -10,6 +10,11 @@ import { zHandoverKind } from "./legacy-enums.ts";
 import { z } from "zod";
 
 const zSeq = z.int().min(1);
+/**
+ * D-rev24 (1): the extension's id of one user press (side panel continue / control / [Yes]), made once and kept with
+ * the frame in its outbox: the server's event id, so a resend runs once and a new press after a reconnect is new.
+ */
+const zPressId = z.string().regex(/^[A-Za-z0-9-]{8,64}$/);
 const zStepId = z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/);
 const zHash = z.string().regex(/^[0-9a-f]{16}$/);
 const obj = z.record(z.string(), z.unknown());
@@ -238,13 +243,16 @@ export const zClientFrame = z.discriminatedUnion("t", [
      * moved, stable) and went on by itself. Absent: the user pressed the button. Never on SUBMIT / PAYMENT (D-108).
      */
     auto: z.literal(true).optional(),
+    /** D-rev24 (2): the extension's own continue after an approved click (`approved` ok): never a panel press. */
+    after_click: z.literal(true).optional(),
+    press_id: zPressId.optional(),
   }),
   /**
    * D-core2-2d (D-cc2): the user pressed Yes in the side panel at an approve gate (`gate` frame with `approve`). The
    * server takes it as the chat's [Yes] for `gate_id` (the controller's `approve`): it sends `approve_click`, never
    * for another gate. The extension keeps its SUBMIT gate open (approve_click needs it).
    */
-  z.object({ t: z.literal("approve"), run_id: z.string(), seq: zSeq, gate_id: z.string().min(1).max(64) }),
+  z.object({ t: z.literal("approve"), run_id: z.string(), seq: zSeq, gate_id: z.string().min(1).max(64), press_id: zPressId.optional() }),
   z.object({ t: z.literal("manual_step"), run_id: z.string(), seq: zSeq, step: zManualStep }),
   /**
    * M12 J3: the answer to `approve_click`. ok: the element was clicked (a `continue` follows, as after the user's
@@ -253,7 +261,7 @@ export const zClientFrame = z.discriminatedUnion("t", [
   z.object({ t: z.literal("approved"), run_id: z.string(), seq: zSeq, ok: z.boolean(), failure: z.string().regex(/^[a-z_]{1,40}$/).optional() }),
   /** M12 J4: the answer to `secret_fill`: the password field was filled (ok) or not (no value, no single field). */
   z.object({ t: z.literal("secret_filled"), run_id: z.string(), seq: zSeq, ok: z.boolean() }),
-  z.object({ t: z.literal("control"), run_id: z.string(), seq: zSeq, action: zControlAction }),
+  z.object({ t: z.literal("control"), run_id: z.string(), seq: zSeq, action: zControlAction, press_id: zPressId.optional() }),
 ]);
 export type ClientFrame = z.infer<typeof zClientFrame>;
 

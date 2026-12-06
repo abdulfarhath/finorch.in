@@ -53,6 +53,8 @@ export type ButtonExtra = {
   rule?: RuleAnswer;
   /** D-core2-2d (A1): "take over" = `pause` with the reason take_over (the AI is off, the user works by hand). */
   takeOver?: true;
+  /** D-rev24 (3, A10): [run it] on "I know this one" = `new_order` for that saved skill (its id; the order's words). */
+  skill?: { subagentId: string; order?: string };
 };
 
 /** A button under the controller's own reply (phase 2 maps it to a card action that sends this intent back). */
@@ -78,6 +80,8 @@ export interface Effects {
   controlRun(runId: string, action: "pause" | "resume" | "stop"): Promise<EffectOut>;
   /** D-core2-2d: engine/api.ts takeOverRun (pause, held = take_over for a learning run). */
   takeOver(runId: string): Promise<EffectOut>;
+  /** D-rev24 (3): a replay of this saved skill in the chat (chat/actions.ts startSubagentRun), for [run it]. */
+  runSkill(chatId: string, subagentId: string, order: string | undefined): Promise<EffectOut>;
   /** A start with no run yet (site question, held start) is dropped: the part of chat/actions.ts newChat:639 that drops them. */
   dropStart(chatId: string): Promise<EffectOut>;
   /**
@@ -234,6 +238,8 @@ export function secretGuard(s: ControllerState, text: string): boolean {
   return looksLikeSecretReply(text) || namesSecret(text);
 }
 
+const SKILL_WAITS = "A task is open in this chat. Finish or stop it first, then run the saved task.";
+
 const DONE_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.done, intent: bare("confirm_done") });
 const STOP_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.stop, intent: bare("stop") });
 
@@ -324,8 +330,9 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
   const order = intent.intent === "new_order" || intent.intent === "side_task" ? intent.order : text;
   const hint = intent.intent === "steer" ? intent.hint : text;
   switch (kind) {
-    case "start": return fx.start(chatId, order);
-    case "new_chat": return fx.newChat(order);
+    case "start": return extra.skill ? fx.runSkill(chatId, extra.skill.subagentId, extra.skill.order) : fx.start(chatId, order);
+    // [run it] while a task is open here: the open task first (one reply), never a second run of the chat.
+    case "new_chat": return extra.skill ? { ok: false, say: SKILL_WAITS } : fx.newChat(order);
     case "park_and_start": {
       if (!id) return no;
       const parked = await fx.parkRun(chatId, id);
@@ -341,7 +348,7 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       if (!id) return no;
       // D-core2-2d (step 4): check-wait.ts `checkWait` first: ok | not_yet(reason). not_yet = one reply, nothing closes.
       const f = waitFacts(s);
-      const c = f ? check(f) : { ok: true as const };
+      const c = f ? await check(f) : { ok: true as const };
       if (!c.ok) return { ok: false, say: c.notYet };
       if (s.wait === "stuck" && s.stuckLoad) return fx.pageLoadAgain(id); // "I opened it" on the page-load step
       if (s.wait === "stuck") return (await (extra.force ? fx.humanDone(id, extra.force) : fx.humanDone(id))) ?? fx.checkPost(id, "wait");
@@ -452,7 +459,10 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       if (!(await t.claim(event.id))) return { state, action, ok: false, reply: "" };
       const said = event.via === "words" ? event.text : event.via === "button" ? event.text ?? "" : "";
       const extra = event.via === "button"
-        ? { ...(event.force ? { force: event.force } : {}), ...(event.rule ? { rule: event.rule } : {}), ...(event.takeOver ? { takeOver: true as const } : {}), pressed: true }
+        ? {
+          ...(event.force ? { force: event.force } : {}), ...(event.rule ? { rule: event.rule } : {}), ...(event.takeOver ? { takeOver: true as const } : {}),
+          ...(event.skill ? { skill: event.skill } : {}), pressed: true,
+        }
         : {};
       const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra, deps.checkWait);
       // D-rev22 (5): the event is claimed only when its effect worked: a failed effect rolls back (the claim too), so

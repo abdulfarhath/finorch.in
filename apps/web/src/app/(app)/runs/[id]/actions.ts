@@ -30,7 +30,18 @@ export async function runPageAction(input: unknown): Promise<RunActionResult> {
   if (!p.success) return { error: "That action is not valid." };
   const { runId, action } = p.data;
   try {
+    // CORE2-2 phase 2: a run that is its chat's current run goes through the one controller (same path as the chat).
+    // D-rev24 (3): a skill run's confirm too (the controller's approve at wait:review checks the state first).
+    const asIntent = { pause: "pause", resume: "resume", stop: "stop", continue: "confirm_done", confirm: "approve", take_over: "take_over" } as const;
+    if (action in asIntent) {
+      const c = await runControlEvent({ runId, intent: asIntent[action as keyof typeof asIntent] });
+      if (!c.notCurrent) {
+        revalidatePath(`/runs/${runId}`);
+        return c.error ? { error: c.error } : {};
+      }
+    }
     if (action === "confirm") {
+      // Not its chat's current run (or not at the review): a skill run keeps approveReview (its own status check).
       const skillRun = await withRequestUser(async (tx) => {
         const view = await loadRunView(tx, runId);
         return !!view.subagent;
@@ -40,15 +51,6 @@ export async function runPageAction(input: unknown): Promise<RunActionResult> {
         if (r.error) return r;
         revalidatePath(`/runs/${runId}`);
         return {};
-      }
-    }
-    // CORE2-2 phase 2: a run that is its chat's current run goes through the one controller (same path as the chat).
-    const asIntent = { pause: "pause", resume: "resume", stop: "stop", continue: "confirm_done", confirm: "approve", take_over: "take_over" } as const;
-    if (action in asIntent) {
-      const c = await runControlEvent({ runId, intent: asIntent[action as keyof typeof asIntent] });
-      if (!c.notCurrent) {
-        revalidatePath(`/runs/${runId}`);
-        return c.error ? { error: c.error } : {};
       }
     }
     const out = await withRequestUser<{ run?: ControlledRun; next?: string }>(async (tx, user) => {

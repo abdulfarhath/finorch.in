@@ -15,11 +15,11 @@ import { revalidate } from "@/lib/revalidate";
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
-  and, approveMemory, chatHead, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
+  and, approveMemory, chatHead, controllerEvents, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
   saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type HandoverKind, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -57,7 +57,8 @@ import { runIsOpen } from "@/lib/brain/context";
 import { loadBrainFacts, type LoadedFacts } from "@/lib/brain/load";
 import { choiceCard, type BrainButton, type BrainCall, type BrainHands } from "@/lib/brain/tools";
 import { controllerText } from "@/lib/controller/brain-context";
-import { claimVia, handleUserEvent, type EffectOut, type Effects, type Handled, type HandleDeps, type PanelFrame, type ReplyButton, type RuleAnswer, type UserEvent } from "@/lib/controller/handle";
+import { setChatEntry } from "@/lib/controller/chat-entry";
+import { claimVia, handleUserEvent, type EffectOut, type Effects, type Handled, type HandleDeps, type ReplyButton, type RuleAnswer, type UserEvent } from "@/lib/controller/handle";
 import { bare, type Intent } from "@/lib/controller/intent";
 import { loadControllerFacts } from "@/lib/controller/load";
 import { loadReview, ReviewError } from "@/lib/review";
@@ -178,6 +179,8 @@ const STEER_WAITS_FOR_YOU = "The task waits for you now: do your step in the car
 const RULE_REFUSED = "I did not keep that rule: it looked like personal data or a secret.";
 const RULE_KEPT_ALREADY = "I follow this rule already.";
 const RULE_CARD_OPEN = "The rule card above is still open: press keep this or forget.";
+/** D-rev24 (3): the order words of [run it] when the card carries none (the skill id names the task). */
+const RUN_SAVED = "run the saved task";
 const SEND_NOT_SEEN = "I see no sent message on the page yet. Press Yes on the card and I click Send, or press Send in the tab yourself.";
 const REVIEW_PRESSED = "Thanks. I check the page, then you name and save the agent.";
 const REVIEW_NOT_SEEN = "I see no sent message on the page yet. Check the values on the card; then I ask you before I click Send.";
@@ -468,6 +471,13 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       moved(r);
       return ok();
     },
+    runSkill: async (c, subagentId, order) => {
+      // D-rev24 (3): [run it] on "I know this one" (the router's offer): this saved skill, in this chat.
+      const r = await savepoint((sp) => startSubagentRun(sp, user, c, subagentId, order));
+      if (r instanceof RunError) return fail(r.message);
+      out.start = r;
+      return ok();
+    },
     takeOver: async (runId) => {
       if (out.panel) return toLoop();
       const r = await savepoint((sp) => takeOverRun(sp, user, runId));
@@ -559,7 +569,8 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
           .where(and(eq(runs.id, runId), eq(skills.status, "approved"))).limit(1))[0]?.subagentId ?? null
         : (await chatAgentSkill(tx, c))?.subagentId ?? null;
       if (skill) {
-        out.start = await startSubagentRun(tx, user, c, skill);
+        // CORE2-1 V-4: run again with the source run's own values (keepRunId).
+        out.start = await startSubagentRun(tx, user, c, skill, undefined, runId ?? undefined);
         return ok();
       }
       return runId ? retryOf(c, runId) : fail();
@@ -1316,10 +1327,13 @@ export async function uploadSession(input: unknown): Promise<{ sessionId?: strin
 async function runButton(runId: string, where: Where, intent: Intent, o: { id?: string; other?: () => Promise<ChatResult>; force?: string; takeOver?: true } = {}): Promise<ChatResult> {
   const at = await withRequestUser(async (tx) => {
     const chatId = await chatOfRun(tx, runId);
-    return chatId ? { chatId, run: (await chatTaskStateOf(tx, chatId))?.runId ?? null } : null;
+    const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
+    return chatId ? { chatId, run: (await chatTaskStateOf(tx, chatId))?.runId ?? null, status: r?.status } : null;
   });
   if (!at) return { error: "This task is not in a chat any more." };
   if (at.run !== runId) return o.other ? o.other() : { error: CONTROL_TERMS.oldQuestion };
+  // D-rev24 (4): take over on a run paused already: no new pause, only its reason (held = take_over), as before.
+  if (o.takeOver && at.status === zRunStatus.enum.paused && o.other) return o.other();
   return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent, ...(o.force ? { force: o.force } : {}), ...(o.takeOver ? { takeOver: true as const } : {}) }));
 }
 
@@ -1328,17 +1342,27 @@ async function runButton(runId: string, where: Where, intent: Intent, o: { id?: 
  * The run must be its chat's current run; otherwise `notCurrent` and the run page keeps its own path (an old run, or a
  * run with no chat). The intent decides nothing alone: the controller checks it against the chat's state.
  */
-const zRunControl = z.strictObject({ runId: zId, intent: z.enum(["pause", "resume", "stop", "confirm_done", "approve", "take_over"]) });
+const zRunControl = z.strictObject({
+  runId: zId, intent: z.enum(["pause", "resume", "stop", "confirm_done", "approve", "take_over"]),
+  /** D-rev24 (4): the client's id of this press (the extension's HTTP pause / stop): the same id runs once. */
+  pressId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
+});
 export async function runControlEvent(input: unknown): Promise<ChatResult & { notCurrent?: true }> {
   const p = zRunControl.safeParse(input);
   if (!p.success) return { error: "Invalid action." };
-  const { runId, intent } = p.data;
+  const { runId, intent, pressId: press } = p.data;
   const mine = await withRequestUser(async (tx) => {
     const chatId = await chatOfRun(tx, runId);
     const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
     return chatId && r ? r.status : null;
   });
   if (!mine) return { notCurrent: true };
+  // D-rev24 (4): the same press again (a double press, a retried request): it ran once already; answer as before.
+  if (press) {
+    const id = `press:${runId}:${intent}:${press}`;
+    const seen = await withRequestUser(async (tx) => (await tx.select({ e: controllerEvents.eventId }).from(controllerEvents).where(eq(controllerEvents.eventId, id)).limit(1)).length > 0);
+    if (seen) return {};
+  }
   // The run page's confirm is the field review only; never a click on Send from here (D-cc2: the chat's [Yes]).
   if (intent === "approve" && mine !== zRunStatus.enum.ready_to_submit) return { notCurrent: true };
   // approve here = the field-review confirm (wait:review): no gate id, so the oldCard check cannot hold an open gate.
@@ -1346,56 +1370,13 @@ export async function runControlEvent(input: unknown): Promise<ChatResult & { no
   return runButton(runId, {}, (intent === "take_over" ? { intent: "pause" } : { intent }) as Intent, {
     other: async () => ({ notCurrent: true }) as ChatResult,
     ...(intent === "take_over" ? { takeOver: true as const } : {}),
+    ...(press ? { id: `press:${runId}:${intent}:${press}` } : {}),
   });
 }
 
-const zPanelEvent = z.strictObject({
-  runId: zId,
-  /** The frame's run id + seq (gateway): a resent frame is one event. */
-  id: z.string().min(1).max(120),
-  act: z.discriminatedUnion("t", [
-    z.strictObject({ t: z.literal("continue") }),
-    z.strictObject({ t: z.literal("control"), action: z.enum(["pause", "resume", "stop", "take_over"]) }),
-    z.strictObject({ t: z.literal("approve"), gate_id: z.string().min(1).max(64) }),
-  ]),
-});
+// D-rev24 (5): the side panel's entry (lib/controller/panel.ts) is not a server action: it reaches controlChat here.
+setChatEntry({ controlChat: (where, ev, o) => controlChat(where, ev, o) });
 
-/**
- * D-core2-2d: a side panel press (the run socket's continue / control / approve frame) as a controller event of the
- * run's chat. The user is the request user: the device's user inside lib/controller/panel.ts (`asDeviceUser`), so RLS
- * sees only that user's runs; a client calling this acts as itself. `toLoop`: hand the frame to the run's loop (the
- * controller allowed it and the loop's handler is the effect; or the run is not its chat's current run, or the state
- * does not take it: the loop's own guards, as before). A panel [Yes] is never handed on: approve_click or nothing.
- */
-export async function panelControlEvent(input: unknown): Promise<{ toLoop: boolean; error?: string }> {
-  const p = zPanelEvent.safeParse(input);
-  if (!p.success) return { toLoop: false, error: "Invalid action." };
-  const { runId, id, act } = p.data;
-  const at = await withRequestUser(async (tx) => {
-    const chatId = await chatOfRun(tx, runId);
-    return chatId ? { chatId, run: (await chatTaskStateOf(tx, chatId))?.runId ?? null } : null;
-  });
-  if (!at || at.run !== runId) return { toLoop: act.t !== "approve" };
-  const frame: PanelFrame = act.t === "approve" ? { t: "approve", gateId: act.gate_id } : act.t === "continue" ? { t: "continue" } : { t: "control", action: act.action };
-  const panel = { toLoop: false };
-  let h: Handled | undefined;
-  const r = await controlChat({ chatId: at.chatId }, () => ({ via: "panel", id, frame }), { panel, handled: (x) => { h = x; } });
-  if (panel.toLoop) return { toLoop: true };
-  // Not taken by this state (or no intent): the loop's own guards decide, as before the controller. A [Yes] is not.
-  if (act.t !== "approve" && (!h?.action || h.action.kind === "not_allowed")) return { toLoop: true };
-  // Refused (a SUBMIT wait with no send seen, a value still asked): the panel dropped its gate when it sent the
-  // frame, so the open gate is announced again (an approve gate with its id: the panel's [Yes] again).
-  if (act.t === "continue") {
-    const g = await withRequestUser(async (tx) => {
-      const [open] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents)
-        .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
-      // An approve gate only when the code knows the control to click (the chat's "Click <label>?" card).
-      return open ? { ...open, approve: (await approveCheck(tx, runId, open.id)).ok } : undefined;
-    });
-    if (g) sendToRun(runId, { t: "gate", gate: g.kind as HandoverKind, ...(g.approve ? { gate_id: g.id, approve: true as const } : {}) });
-  }
-  return { toLoop: false, ...(r.error ? { error: r.error } : {}) };
-}
 
 export async function runAction(input: unknown, place?: unknown): Promise<ChatResult> {
   const p = zTemplateAction.safeParse(input);
@@ -1459,9 +1440,12 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
 
       case "start_run":
       case "run_start": {
+        // D-rev24 (3, A10): [run it] is the controller's new_order for that skill (the state decides; idle: it runs).
         const order = a.type === "run_start" ? a.taskText : undefined;
-        const start = await inChat((tx, user, c) => startSubagentRun(tx, user, c, a.subagentId, order));
-        return paths({ start });
+        return controlChat(where, () => ({
+          via: "button", id: pressId(where.messageId, `${a.type}:${a.subagentId}`),
+          intent: { intent: "new_order", order: (order ?? "").trim() || RUN_SAVED }, skill: { subagentId: a.subagentId, ...(order ? { order } : {}) },
+        }));
       }
 
       case "result_feedback": {
@@ -1473,13 +1457,15 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       }
 
       case "run_again": {
-        const start = await inChat(async (tx, user, c) => {
+        // D-rev24 (3, A10): [run again] on the chat's current (ended) run = the controller's retry_step (run_again,
+        // with the source run's values). An older card keeps the path below.
+        const old = async (): Promise<ChatResult> => paths({ start: await inChat(async (tx, user, c) => {
           const [r] = await tx.select({ subagentId: skills.subagentId }).from(runs)
             .innerJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, a.runId)).limit(1);
           if (!r) throw new RunError("not_found", SKILL_MSG_TERMS.noSavedToRunAgain);
           return startSubagentRun(tx, user, c, r.subagentId, undefined, a.runId); // CORE2-1 V-4: the source run's values
-        });
-        return paths({ start });
+        }) });
+        return runButton(a.runId, where, { intent: "retry_step" }, { other: old });
       }
 
       case "continue":

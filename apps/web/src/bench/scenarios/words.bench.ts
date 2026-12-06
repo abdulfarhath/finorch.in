@@ -76,10 +76,8 @@ scenario("words:review-after-end-no-run-not-found", { invariants: false }, async
 
 // The WhatsApp list stays still here (rotate off): this row checks the three input paths; a list that moves between
 // replays is CORE2-3's row (recipes:replay-changed-list-no-pause), which would end the 2nd replay in needs_repair first.
-// Known red (D-core2-2c, D-rev22): [Yes] and "yes" agree. The side panel's main button at the approve card sends
-// `continue` ("I did it"); since D-rev22 a closed wait is never the send, so the run asks again (nothing sent, not
-// done) instead of ending done. It needs the panel to send the approve and the
-// panel frames to reach the controller with the socket's user (the extension and gateway are the CORE2-5 lane's now).
+// D-core2-2d: green. At the approve card the side panel's main button is [Yes] for that gate id (`approve` frame with
+// the gate id from the server's `gate` frame); it reaches the controller as the socket's user, as the chat's [Yes].
 scenario("words:buttons-and-side-panel-same-path", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   // The same "Click Send?" answered three ways: the chat's [Yes], the word "yes", the side panel's button.
   const outcome: Record<string, { sent: number; status: string }> = {};

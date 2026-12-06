@@ -15,7 +15,7 @@ type Over = Partial<Record<keyof Effects, unknown>>;
 
 const EFFECT_NAMES: (keyof Effects)[] = [
   "start", "newChat", "parkRun", "unparkRun", "controlRun", "dropStart", "humanDone", "pageLoadAgain", "steerRun",
-  "takeOver", "abortCurrentStep", "approveClick", "confirmReview", "declineSubmit", "answer", "fillLogin", "runAgain", "sendStart", "repost", "keepRule", "saveSkill",
+  "takeOver", "runSkill", "abortCurrentStep", "approveClick", "confirmReview", "declineSubmit", "answer", "fillLogin", "runAgain", "sendStart", "repost", "keepRule", "saveSkill",
   "summary", "checkPost", "redoStep", "heal", "repairNote", "endRecording", "recordAgain", "stepByYou", "showCopyCard",
 ];
 
@@ -639,10 +639,20 @@ test("D-core2-2d (step 4): check_wait asks checkWait first; not_yet = one reply,
   assert.deepEqual(ok.calls, [["checkPost", "run-1", "wait"]], "today: ok (the current [done])");
   const seen: unknown[] = [];
   const later = world(ROWS["wait:login"]!, ownerBrain);
-  later.deps.checkWait = (f) => (seen.push(f), { ok: false, notYet: "The page still shows the login." });
+  later.deps.checkWait = async (f) => (seen.push(f), { ok: false, notYet: "The page still shows the login." });
   const h = await handleUserEvent("chat-1", press({ intent: "confirm_done" }), later.deps);
   assert.deepEqual(later.calls, [], "not_yet: no effect runs");
   assert.equal(h.reply, "The page still shows the login.");
   assert.equal(later.claimed.size, 0, "not claimed: the user may press again after the step");
   assert.equal((seen[0] as { run: { id: string } }).run.id, "run-1");
+});
+
+test("D-rev24 (3): [run it] on \"I know this one\" is new_order for that skill; with a task open here it runs nothing", async () => {
+  const idle = world(ROWS.idle!, ownerBrain);
+  await handleUserEvent("chat-1", { via: "button", id: "c:m1:run_start", intent: { intent: "new_order", order: "message chinnu" }, skill: { subagentId: "s-1", order: "message chinnu" } }, idle.deps);
+  assert.deepEqual(idle.calls, [["runSkill", "chat-1", "s-1", "message chinnu"]]);
+  const busy = world(ROWS.running!, ownerBrain);
+  const h = await handleUserEvent("chat-1", { via: "button", id: "c:m2:run_start", intent: { intent: "new_order", order: "message chinnu" }, skill: { subagentId: "s-1" } }, busy.deps);
+  assert.deepEqual(busy.calls, [], "no second run while a task is open in this chat");
+  assert.equal(h.ok, false);
 });

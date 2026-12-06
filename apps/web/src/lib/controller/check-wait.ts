@@ -3,7 +3,7 @@
  * checked before anything closes. [done] in the chat, "its done" typed, the run page's "I did it" and the side
  * panel's "i did it, continue" all reach it (handle.ts runAction `check_wait`), so one check gates them alike.
  *
- * Today it returns `ok` for every wait: that is the current [done] behaviour (the bound effects then close the gate,
+ * Today it resolves to `ok` for every wait: that is the current [done] behaviour (the bound effects then close the gate,
  * save the stuck step, or refuse a SUBMIT wait with no send seen, chat/actions.ts checkPost).
  *
  * CORE2-4 extends THIS function with postconditions (SPEC-5 CORE2-4): read the facts below, return
@@ -48,8 +48,11 @@ export function waitFacts(s: ControllerState): WaitFacts | null {
   };
 }
 
-/** ok | not_yet(reason). Today: ok (the current [done] behaviour). CORE2-4 adds its postconditions here. */
-export function checkWait(_f: WaitFacts): WaitCheck {
+/**
+ * ok | not_yet(reason). Today: ok (the current [done] behaviour). CORE2-4 adds its postconditions here. Async (D-rev24
+ * 5), so a postcondition may read the page (a fresh snapshot) or the DB before it answers.
+ */
+export async function checkWait(_f: WaitFacts): Promise<WaitCheck> {
   return waitOk();
 }
 

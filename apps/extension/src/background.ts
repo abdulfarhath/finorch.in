@@ -51,6 +51,7 @@ import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
 import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate, setGateApprove } from "./gate-ui.ts";
+import { clickDone } from "./click-done.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
 import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
@@ -1648,8 +1649,16 @@ async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): 
     failure = "no_page";
   }
   if (failure) return void send({ t: "approved", ok: false, failure });
-  send({ t: "approved", ok: true });
-  await continueGate(runId, false); // the gate is done: continue, then a fresh snapshot of the next page
+  // D-rev24 (2): approved and the click's own continue (after_click) both durable; then a fresh snapshot.
+  await clickDone(runId, {
+    sendDurable,
+    gateDone: async (r) => {
+      stopAutoWatch();
+      autoSent = undefined;
+      await gateDoneLocal(r);
+    },
+  });
+  void queued(() => sendFresh(runId));
 }
 
 /**
