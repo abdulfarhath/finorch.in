@@ -6,7 +6,9 @@
  */
 import { revalidatePath } from "next/cache";
 import { toggleConnectorInterest as toggle } from "@orchesh/db";
-import { notifiable } from "@orchesh/shared";
+import { notifiable, zProviderId } from "@orchesh/shared";
+import "@/lib/connections";
+import { dbStore, disconnectIn } from "@/lib/connections/tokens";
 import { auditAs } from "@/lib/audit";
 import { withRequestUser } from "@/lib/session";
 
@@ -22,4 +24,22 @@ export async function toggleConnectorInterest(id: unknown): Promise<InterestResu
   });
   revalidatePath("/connectors");
   return { on };
+}
+
+export type DisconnectResult = { ok: true } | { error: "unknown" };
+
+/**
+ * C1 (D-conn1): disconnect an app: revoke the token when the app has a revoke URL, then delete the link (RLS: only
+ * the caller's row). The id comes from the browser: checked by shape first.
+ */
+export async function disconnect(provider: unknown): Promise<DisconnectResult> {
+  const id = zProviderId.safeParse(provider);
+  if (!id.success) return { error: "unknown" };
+  const gone = await withRequestUser(async (tx, user) => {
+    const had = await disconnectIn(dbStore(tx), id.data);
+    if (had) await auditAs(tx, { userId: user.id, actor: "user" }, "connector.disconnect", id.data);
+    return had;
+  });
+  revalidatePath("/connectors");
+  return gone ? { ok: true } : { error: "unknown" };
 }

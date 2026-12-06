@@ -68,7 +68,7 @@ type BrainChatResult<R> =
   | { via: "brain"; reply: string; tools: ToolResult[]; vars: Record<string, string>; gave: string[]; failed: boolean };
 
 /** Tools that post a card of their own (run card, value box, rule question): the reply goes above it. */
-const CARD_TOOLS: ReadonlySet<string> = new Set(["start", "ask_value", "remember", "ask_choice"]);
+const CARD_TOOLS: ReadonlySet<string> = new Set(["start", "ask_value", "remember", "ask_choice", "use_connector"]);
 
 /** The model's texts the user would read (reply, a rule to keep, a value ask's label, a choice) ask for a secret in the chat. */
 const outAsksForSecret = (out: BrainOut) =>

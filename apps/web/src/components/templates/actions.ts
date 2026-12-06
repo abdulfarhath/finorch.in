@@ -114,6 +114,11 @@ const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("approve_click"), ...runId, gateId: Id }),
   // No, do this instead: the card shows a small text box; `words` (optional) go to steer; the gate closes unclicked.
   z.strictObject({ type: z.literal("reject_click"), ...runId, gateId: Id, words: z.string().trim().max(400).optional() }),
+  // ── C1 connectors (D-conn1, D-cc2): "Send <what> with <app>?" for a connector "send" tool (code-built buttons) ──
+  // Yes: the server takes the one-time call id (pending -> running) and runs the tool; a replayed Yes does nothing.
+  z.strictObject({ type: z.literal("approve_tool"), chatId: Id, callId: Id }),
+  // No, do this instead: the call closes unrun; `words` (optional) go to the chat as the user's message.
+  z.strictObject({ type: z.literal("reject_tool"), chatId: Id, callId: Id, words: z.string().trim().max(400).optional() }),
 ] as const;
 
 export const zTemplateAction = z.discriminatedUnion("type", [...zChatAction.options, ...zTemplateOwnAction]);

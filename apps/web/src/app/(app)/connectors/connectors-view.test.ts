@@ -40,3 +40,16 @@ test("the menu has a connectors row with its own icon", () => {
   const icons = readFileSync(new URL("../../../components/shell/icons.tsx", import.meta.url), "utf8");
   assert.match(icons, new RegExp(`\\n  ${row.icon}: <svg`));
 });
+
+test("C1: a connected app shows its account and [disconnect]; a set-up app shows [connect]; others keep notify me", () => {
+  const html = renderToStaticMarkup(createElement(ConnectorsGrid, {
+    shown: CONNECTORS, on: new Set<string>(), pending: false, onToggle: () => {},
+    links: { gmail: { connected: { label: "ca@firm.example", status: "connected" } }, slack: { ready: true }, outlook: { connected: { label: null, status: "expired" } } },
+  }));
+  assert.match(html, /connected as ca@firm\.example/);
+  assert.match(html, /aria-label="disconnect Gmail"/);
+  assert.match(html, /<a class="btn btn--primary btn--sm conn-btn" href="\/api\/connect\/slack\/start" aria-label="connect Slack">connect<\/a>/);
+  assert.match(html, /the link ended: connect again/);
+  assert.doesNotMatch(html, /notify me when Gmail/);
+  assert.match(html, /aria-label="notify me when Notion is ready"/);
+});

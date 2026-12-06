@@ -30,6 +30,8 @@ import { missingDataSaved } from "@/lib/engine/loop";
 import { hintHasSecret, steerWords } from "@/lib/engine/hints";
 import { declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, turnTraining, userSubmitted, waitsOnHumanStep } from "@/lib/engine/training";
 import { approveCheck } from "@/lib/engine/approve";
+import { approveConnectorCall, connectorDeps, declineConnector, DECLINED_WORDS } from "@/lib/connections/server";
+import { useConnector } from "@/lib/connections/run-tool";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { sendToRun } from "@/lib/ws/gateway";
 import { isDoneWords } from "@/lib/done-words";
@@ -347,6 +349,14 @@ async function brainOrder(
     // M12 J8 (D-cc5): the question with one `say` button per checked option (built by code: choiceCard).
     askChoice: async (c) => {
       await appendCard(tx, user.id, "assistant", choiceCard(c.question, c.options), { chatId, by: "code" });
+      return { ok: true };
+    },
+    // C1 (D-conn1): a tool of a connected app. Its card (value-blind result, or "Send …?" for a send tool, D-cc2).
+    useConnector: async (tool, input) => {
+      const r = await useConnector(connectorDeps(tx, user.id, { chatId, sessionId: await sessionOf(), runId: openRun() }), { tool, input });
+      if (!r.ok) return { ok: false, note: r.note };
+      await appendCard(tx, user.id, "assistant", r.card, { chatId, by: "code" });
+      await auditAs(tx, who(user), r.asked ? "connector.ask" : "connector.use", tool.slice(0, 200), r.stored.map((x) => x.name).join(" ").slice(0, 500));
       return { ok: true };
     },
   };
@@ -1357,6 +1367,33 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           runStatusChanged(out.run.id, out.run.status);
         }
         return paths({ status: out.said });
+      }
+
+      // ── C1 connectors (D-conn1, D-cc2): "Send <what> with <app>?" ──
+      case "approve_tool": {
+        // Yes: the one-time call id is taken (pending -> running) under RLS; a replayed Yes finds nothing and does nothing.
+        const out = await inChat(async (tx, user, c) => {
+          if (c !== a.chatId) return null;
+          const card = await approveConnectorCall(tx, user.id, c, a.callId);
+          if (!card) return null;
+          await appendCard(tx, user.id, "assistant", card, { chatId: c, by: "code" });
+          await auditAs(tx, who(user), "connector.approve", a.callId);
+          return card;
+        });
+        if (!out) return { error: "This question is closed." };
+        return paths({ status: "Done." });
+      }
+      case "reject_tool": {
+        const out = await inChat(async (tx, user, c) => {
+          if (c !== a.chatId || !(await declineConnector(tx, c, a.callId))) return null;
+          const pii = !!a.words && (scanPii([a.words]).length > 0 || hintHasSecret(a.words));
+          if (a.words) await appendCard(tx, user.id, "user", textCard(pii ? "(Message not kept: it looked like personal data or a secret.)" : a.words), { chatId: c });
+          await appendCard(tx, user.id, "assistant", textCard(DECLINED_WORDS), { chatId: c });
+          await auditAs(tx, who(user), "connector.reject", a.callId);
+          return DECLINED_WORDS;
+        });
+        if (!out) return { error: "This question is closed." };
+        return paths({ status: out });
       }
 
       case "teach_start": {

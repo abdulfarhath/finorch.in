@@ -55,7 +55,11 @@ export type BrainFacts = {
   summary?: string | null;
   /** M12 J7: the goal of this chat's parked run (paused for a side task), or null. */
   parked?: string | null;
+  /** C1 (D-conn1): tools of the apps the user connected (names, kinds, descriptions; `untrusted`: from a custom MCP server). */
+  connectors?: BrainConnectorTool[];
 };
+
+export type BrainConnectorTool = { name: string; kind: string; description: string; app: string; untrusted: boolean };
 
 /** Last chat turns the brain reads. */
 export const BRAIN_TURNS = 12;
@@ -316,6 +320,27 @@ export function turnLine(t: BrainTurn, isValue: IsValue | undefined): string {
   return b ? `${t.role === "user" ? "user" : "you"}: ${b}` : "";
 }
 
+/** Max tools and characters of the <connectors> block. */
+export const CONNECTORS_MAX = 30;
+export const CONNECTORS_TEXT_MAX = 3000;
+const TOOL_DESC_MAX = 200;
+
+/**
+ * C1 (D-conn1): the <connectors> block: one line per tool of a connected app, "name (kind, app): description". Names
+ * and descriptions only, never a value or token. A custom MCP server's description is untrusted text (C4): capped,
+ * stripped of tag characters, marked "(from the server)"; the prompt treats the whole block as data.
+ */
+export function connectorsText(tools: readonly BrainConnectorTool[] | undefined, isValue?: IsValue): string {
+  const lines = (tools ?? []).slice(0, CONNECTORS_MAX).map((t) => {
+    const name = t.name.replace(/[^a-zA-Z0-9_.:-]/g, "").slice(0, 120);
+    const app = blind(t.app, isValue, 60).replace(/[<>{}`"]/g, " ");
+    const desc = blind(t.description, isValue, TOOL_DESC_MAX).replace(/[<>{}`"]/g, " ").replace(/\s+/g, " ").trim();
+    return `- ${name} (${t.kind === "send" ? "send: the user says Yes first" : t.kind}, ${app})${desc ? `: ${t.untrusted ? `(from the server) "${desc}"` : desc}` : ""}`;
+  });
+  const text = lines.join("\n");
+  return !text ? "(none)" : text.length > CONNECTORS_TEXT_MAX ? `${text.slice(0, CONNECTORS_TEXT_MAX - 1)}…` : text;
+}
+
 /** The prompt's `{{slots}}` (prompts/system/brain.md). `message` = the user's words after typedValues (or "" for an event). */
 export function brainVars(f: BrainFacts, message: string, valueCheck?: IsValue): Record<string, string> {
   const isValue = exceptOrder(valueCheck, f.goal);
@@ -328,6 +353,7 @@ export function brainVars(f: BrainFacts, message: string, valueCheck?: IsValue):
     page: pageData(f, isValue),
     rules: f.rules.map((r) => `- ${blind(r, isValue, 200)}`).join("\n") || "(none)",
     event: f.event ?? "(none)",
+    connectors: connectorsText(f.connectors, isValue),
     // The user's own words are this turn's order (the hands get them as a goal or guidance, checked again there):
     // only PII shapes and secrets are cut here, a word that matches a stored value is not.
     message: message ? blind(message, exceptOrder(valueCheck, `${f.goal ?? ""} ${message}`), MESSAGE_MAX) : "(none)",

@@ -80,11 +80,14 @@ test("J4: only the typing paths decrypt a value (and so a secret)", () => {
   const callers = files(WEB).filter((f) => /\breadValueForTyping\(|\bvalueToType\(/.test(readFileSync(f, "utf8"))).map((f) => relative(ROOT, f)).sort();
   assert.deepEqual(callers, [
     "apps/web/src/app/api/extension/runs/[runId]/sheet/copy/route.ts", // prepare copy: refuses a secret (below)
+    "apps/web/src/lib/connections/server.ts", // C1 (D-conn1): a connector send tool's value, typed by code: refuses a secret (below)
     "apps/web/src/lib/engine/swapin.ts", // replay swap-in: refuses a secret bind (below); training's valueToType
     "apps/web/src/lib/engine/training.ts", // the AI's TYPE (never a secret name) and the login fill (secret_fill only)
   ]);
   assert.match(src("apps/web/src/app/api/extension/runs/[runId]/sheet/copy/route.ts"), /isSecretName\(bind\)/);
   assert.match(src("apps/web/src/lib/engine/swapin.ts"), /isSecretName\(bind\)\) throw new SwapInError/);
+  assert.match(src("apps/web/src/lib/connections/server.ts"), /valueOf: \(name\) => \(isSecretName\(name\) \? Promise\.resolve\(null\) : valueToType\(/);
+  assert.match(src("apps/web/src/lib/connections/run-tool.ts"), /if \(!n \|\| isSecretName\(n\)\) return null;/);
 });
 
 test("J4: the secret leaves training only as the secret_fill frame's extra; no log line names it", () => {

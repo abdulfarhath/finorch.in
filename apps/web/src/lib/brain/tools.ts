@@ -12,7 +12,7 @@ import type { TemplateCardValue } from "../../components/templates/parse";
 import { hintHasSecret } from "../engine/hints";
 import { asksForSecret } from "./context";
 
-const BRAIN_TOOLS = ["start", "steer", "ask_value", "pause", "resume", "stop", "remember", "ask_choice", "none"] as const;
+const BRAIN_TOOLS = ["start", "steer", "ask_value", "pause", "resume", "stop", "remember", "ask_choice", "use_connector", "none"] as const;
 type BrainToolName = (typeof BRAIN_TOOLS)[number];
 const REPLY_MAX = 600;
 const TOOLS_MAX = 2;
@@ -62,6 +62,8 @@ export const brainTool: CodeTool = {
               type: "array", minItems: OPTIONS_MIN, maxItems: OPTIONS_MAX, items: { type: "string", maxLength: OPTION_MAX },
               description: "ask_choice: 2-4 short answers the user can tap, no values.",
             },
+            tool: { type: "string", maxLength: 320, description: "use_connector: the tool name from <connectors>, e.g. demo.list_invoices." },
+            input: { type: "object", description: "use_connector: the tool's input. Value NAMES only (session.x), never a value." },
           },
         },
       },
@@ -80,6 +82,9 @@ const zCall = z.object({
   // M12 J8: lengths are checked by code again (cleanList); the schema only bounds the size.
   question: z.string().max(QUESTION_MAX).optional(),
   options: z.array(z.string().max(120)).max(6).optional(),
+  // C1 (D-conn1): a connector tool by name; its input is checked by the tool's own zod schema in code.
+  tool: z.string().max(320).optional(),
+  input: z.record(z.string(), z.unknown()).optional(),
 });
 export type BrainCall = z.infer<typeof zCall>;
 
@@ -115,6 +120,11 @@ export interface BrainHands {
   remember(rule: string): Promise<ToolOutcome>;
   /** M12 J8: post the question card with one `say` button per option (built by `choiceCard`). */
   askChoice(c: { question: string; options: string[] }): Promise<ToolOutcome>;
+  /**
+   * C1 (D-conn1): run a tool of a connected app (lib/connections/run-tool.ts useConnector): it posts its own card (the
+   * value-blind result, or the approve card of a "send" tool, D-cc2). Absent: no connector can run here.
+   */
+  useConnector?(tool: string, input: Record<string, unknown>): Promise<ToolOutcome>;
 }
 
 /**
@@ -151,6 +161,7 @@ const NOTES = {
   empty: "(I had nothing to pass on.)",
   parked: "(Another task is already parked for a side task. Finish or stop this one first.)",
   badChoice: "(I could not show those choices.)",
+  noConnector: "(That app is not connected. Connect it on the connectors page.)",
 } as const;
 
 /**
@@ -238,6 +249,15 @@ export async function runBrainTools(calls: readonly BrainCall[], hands: BrainHan
           break;
         }
         done(await hands.askChoice({ question, options }));
+        break;
+      }
+      case "use_connector": {
+        const tool = clean(c.tool);
+        if (!tool || !hands.useConnector) { done({ ok: false, note: NOTES.noConnector }); break; }
+        const input = c.input ?? {};
+        // R2: the brain names values; an input with a value or secret shape never reaches the app.
+        if (unsafe(JSON.stringify(input))) { done({ ok: false, note: NOTES.unsafe }); break; }
+        done(await hands.useConnector(tool, input));
         break;
       }
       case "remember": {

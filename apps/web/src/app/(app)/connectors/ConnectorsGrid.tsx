@@ -14,15 +14,21 @@ export function matchConnectors(list: readonly Connector[], q: string): Connecto
 /** Up to 2 letters for the mark: first letters of the first two words of the name. */
 export const markOf = (name: string) => name.split(/[\s-]+/).slice(0, 2).map((w) => w[0] ?? "").join("").toUpperCase();
 
+/** C1 (D-conn1): a card's link state: connected (with the account label) or ready to connect (env set). */
+export type LinkState = { connected?: { label: string | null; status: string }; ready?: boolean };
+
 /**
  * D-156: the cards, one grid per group. One button per card at most ("notify me", only where the connector does not
  * work yet); the state is a word in a chip, not only a colour. No server imports: the page test renders it.
  */
-export function ConnectorsGrid({ shown, on, pending, onToggle }: {
+export function ConnectorsGrid({ shown, on, pending, onToggle, links = {}, onDisconnect }: {
   shown: readonly Connector[];
   on: ReadonlySet<string>;
   pending: boolean;
   onToggle: (x: Connector) => void;
+  /** C1: link state per connector id (connected / ready). */
+  links?: Readonly<Record<string, LinkState>>;
+  onDisconnect?: (x: Connector) => void;
 }) {
   if (shown.length === 0) return <p className="note">{T.noMatch}</p>;
   return (
@@ -36,15 +42,34 @@ export function ConnectorsGrid({ shown, on, pending, onToggle }: {
             <ul className="conn-grid">
               {items.map((x) => {
                 const asked = on.has(x.id);
+                const link = links[x.id];
+                const linked = link?.connected;
+                const state = linked ? "connected" : x.state;
                 return (
-                  <li key={x.id} className="conn-card well" data-state={x.state}>
+                  <li key={x.id} className="conn-card well" data-state={state}>
                     <span className="conn-mark" aria-hidden="true">{markOf(x.name)}</span>
                     <span className="conn-text">
                       <span className="conn-name">{x.name}</span>
-                      <span className="small muted">{x.how}</span>
-                      <span className={`conn-chip is-${x.state}`}>{T.state[x.state]}</span>
+                      <span className="small muted">
+                        {linked
+                          ? linked.status === "connected" ? (linked.label ? T.connectedAs(linked.label) : T.connectedNoLabel) : T.expired
+                          : x.how}
+                      </span>
+                      <span className={`conn-chip is-${state}`}>{T.state[state]}</span>
                     </span>
-                    {canNotify(x) && (
+                    {linked ? (
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm conn-btn"
+                        aria-label={T.disconnectLabel(x.name)}
+                        disabled={pending}
+                        onClick={() => onDisconnect?.(x)}
+                      >
+                        {T.disconnect}
+                      </button>
+                    ) : link?.ready ? (
+                      <a className="btn btn--primary btn--sm conn-btn" href={`/api/connect/${x.id}/start`} aria-label={T.connectLabel(x.name)}>{T.connect}</a>
+                    ) : canNotify(x) && (
                       <button
                         type="button"
                         className="btn btn--secondary btn--sm conn-btn"

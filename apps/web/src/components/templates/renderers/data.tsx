@@ -27,7 +27,8 @@ function Line({ parts }: { parts: Inline[] }) {
 export function Text({ data, onAction }: RendererProps<TextData>) {
   const other = data.otherChat;
   // M12 J3: "No, do this instead" (reject_click) opens a small text box; its words go with the action (steer).
-  const [instead, setInstead] = useState<Extract<TemplateAction, { type: "reject_click" }> | null>(null);
+  // C1 (D-conn1): the connector approve card's "No, do this instead" (reject_tool) opens the same box.
+  const [instead, setInstead] = useState<Extract<TemplateAction, { type: "reject_click" | "reject_tool" }> | null>(null);
   const [words, setWords] = useState("");
   const insteadId = useId();
   const sendInstead = (e: FormEvent) => {
@@ -113,7 +114,7 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
       {data.buttons && (
         <div className="btns">
           {data.buttons.map((b, i) => (
-            <Btn key={i} primary={i === 0 && b.action.type !== "say"} onClick={() => (b.action.type === "reject_click" ? setInstead(b.action) : onAction(b.action))}>{b.label}</Btn>
+            <Btn key={i} primary={i === 0 && b.action.type !== "say"} onClick={() => (b.action.type === "reject_click" || b.action.type === "reject_tool" ? setInstead(b.action) : onAction(b.action))}>{b.label}</Btn>
           ))}
         </div>
       )}

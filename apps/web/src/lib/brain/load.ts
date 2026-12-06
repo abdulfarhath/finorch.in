@@ -9,6 +9,7 @@ import { NOT_KEPT } from "../chat-turn";
 import { pageHasSecret } from "../engine/hints";
 import { siteKey } from "../memory/memory";
 import { valueCheck } from "../memory/server";
+import { connectorToolList } from "../connections/server";
 import { parkedRunOf } from "./park";
 import { BRAIN_TURNS, cardLine, type BrainFacts, type BrainRun, type BrainTurn, type IsValue } from "./context";
 
@@ -79,6 +80,8 @@ export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFact
   const facts: BrainFacts = {
     turns, goal, site: task?.site ?? null, run: run ? stripSession(run) : null, rules,
     summary: task?.brainSummary ?? null, parked: parked ? parked.goal ?? "an earlier task" : null,
+    // C1 (D-conn1): tool names and descriptions of the connected apps only (never a value or a token).
+    connectors: await connectorToolList(tx),
   };
   return { facts, isValue, first: !task, runId: task?.runId ?? null, sessionId: run?.sessionId ?? null };
 }
