@@ -651,8 +651,8 @@
         {
           "id": "C1",
           "item": "Connection core: connections table (encrypted token in the vault, scopes, status; RLS), OAuth start/callback, refresh, disconnect; brain tools return value names only (R2/R3)",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/conn-core, D-conn1: shared/connections.ts interface, migration 0017 (connections, connector_calls), lib/connections (registry, oauth, tokens, run-tool, server, providers/demo), /api/connect/[provider]/start|callback, use_connector + approve_tool/reject_tool. Tests: lib/connections/connections.test.ts (full flow vs local fake), db connections.test.ts. Migration 0017 not applied to the dev DB."
         },
         {
           "id": "C2",
