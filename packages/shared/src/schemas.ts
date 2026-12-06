@@ -61,6 +61,12 @@ export const zRecipeParam = z.strictObject({
   required: z.boolean(),
   default: z.string().max(200).optional(),
   profile: z.string().regex(/^profile\.[a-z0-9_]+$/).optional(),
+  /**
+   * Shortcut 288 (D-core2-1b1): set at learning time by the tidy call. true = a long-lived fact about the user (PAN,
+   * director name: the profile may hold it), false = a task input (a song, a contact: belongs to one order). Value
+   * scoping reads this first (`isProfileFact`); unset (old recipes, tidy failed) falls back to the word list.
+   */
+  fact: z.boolean().optional(),
 });
 export type RecipeParam = z.infer<typeof zRecipeParam>;
 /** A page control that names the page (role + name), for page identity (RC-5). Literal text, never a value. */

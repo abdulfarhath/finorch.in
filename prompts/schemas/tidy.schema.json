@@ -7,7 +7,8 @@
     "name",
     "steps",
     "merge",
-    "keywords"
+    "keywords",
+    "facts"
   ],
   "properties": {
     "name": {
@@ -42,6 +43,14 @@
       "type": "array",
       "items": {
         "type": "string"
+      }
+    },
+    "facts": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "string",
+        "pattern": "^session\\.[a-z0-9_]+$"
       }
     },
     "keywords": {
