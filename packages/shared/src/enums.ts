@@ -23,7 +23,7 @@ export const ENUMS = {
     "field_review", "rule_confirm", "save_subagent", "result", "error", "missing_data",
     "table", "chart", "compare", "file_card", "text",
   ] as const,
-  sessionValueSource: ["upload", "you", "ai_ask"] as const,
+  sessionValueSource: ["upload", "you", "ai_ask", "connector"] as const,
   evidenceKind: ["screenshot", "receipt", "download"] as const,
   aiPurpose: ["route", "explore", "repair", "tidy", "legality", "summary", "chat"] as const,
   /** Screen roles (SPEC-2 §2): Orchesh, agent, subagent, helper. */

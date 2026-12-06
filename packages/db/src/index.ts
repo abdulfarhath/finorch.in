@@ -24,3 +24,8 @@ export {
   MEMORY_CAPS, MEMORY_TEXT_MAX, approveMemory, forgetAllMemories, forgetMemory, listMemories, overCap, rulesFor, saveMemory,
   type MemoryRow,
 } from "./memories.ts";
+export {
+  claimConnectorCall, createConnectorCall, declineConnectorCall, deleteConnection, finishConnectorCall, getConnection,
+  listConnections, openTokens, replaceTokens, saveTokens, sealTokens, setConnectionConfig, setStatus, touchConnection,
+  type ConnectionInfo, type ConnectionRow, type ConnectorCall,
+} from "./connections.ts";

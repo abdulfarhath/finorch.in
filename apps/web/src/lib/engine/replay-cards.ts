@@ -121,7 +121,7 @@ export const errorCard = (runId: string, code: T.ErrorData["code"], message: str
 
 export type ReviewField = { key: string; label: string };
 
-const SOURCE_NOTE: Record<(typeof ENUMS.sessionValueSource)[number], string> = { upload: "session file", you: "you", ai_ask: "you (asked in chat)" };
+const SOURCE_NOTE: Record<(typeof ENUMS.sessionValueSource)[number], string> = { upload: "session file", you: "you", ai_ask: "you (asked in chat)", connector: "a connected app" };
 
 export async function fieldReviewFacts(tx: Tx, runId: string, sessionId: string | null, fields: ReviewField[]): Promise<Facts<T.FieldReviewData>> {
   const meta = await sessionValueMeta(tx, sessionId);

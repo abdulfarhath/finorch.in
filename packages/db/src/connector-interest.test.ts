@@ -22,7 +22,9 @@ test("RLS: connector_interest is owned, id-checked, one row per user and connect
   assert.match(sql, /CREATE UNIQUE INDEX "connector_interest_user_connector" ON "connector_interest" \("user_id", "connector"\)/);
   assert.match(sql.trim(), /SELECT orchesh_secure_tables\(\);$/);
   const journal = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
-  assert.deepEqual(journal.entries.at(-1), { ...journal.entries.at(-1), idx: 16, tag: "0016_connector_interest" });
+  // The migration is in the journal at its index (a later migration may follow it).
+  assert.equal(journal.entries.find((e) => e.tag === "0016_connector_interest")?.idx, 16);
+  assert.deepEqual(journal.entries.map((e) => e.idx), journal.entries.map((_, i) => i), "indexes run 0..n with no gap");
 });
 
 // shortcut: RLS is proved from the migration text and a fake that applies owner_only, not on a real Postgres — upgrade: run this test against a throwaway migrated database as the app role

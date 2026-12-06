@@ -659,7 +659,7 @@ export const RUN_TERMS = {
   filledOf: (n: number, m: number) => `${n} of ${m} filled`,
   reviewCaption: "Values this run types, by name. Values are not shown.",
   reviewCols: { name: "value name", label: "label", source: "source", state: "state", edit: "edit" },
-  source: { upload: "your file", you: "you", ai_ask: "asked" },
+  source: { upload: "your file", you: "you", ai_ask: "asked", connector: "a connected app" },
   fieldState: { filled: "filled", missing: "missing", fails: "filled, check fails", empty: "empty, optional" },
   edit: "edit",
   editLabel: (label: string) => `edit ${label}`,

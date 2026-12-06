@@ -102,6 +102,36 @@ export const CONNECTOR_TERMS = {
   notified: "we tell you",
   notifiedLabel: (name: string) => `stop the note for ${name}`,
   notifyFailed: "That did not save. Try again.",
+  // C1 (D-conn1): a connector you link with your own account.
+  connect: "connect",
+  connectLabel: (name: string) => `connect ${name}`,
+  disconnect: "disconnect",
+  disconnectLabel: (name: string) => `disconnect ${name}`,
+  connectedAs: (label: string) => `connected as ${label}`,
+  connectedNoLabel: "connected",
+  expired: "the link ended: connect again",
+  connectedNow: (name: string) => `${name} is connected.`,
+  connectFailed: "That did not connect. Try again.",
+  disconnectFailed: "That did not disconnect. Try again.",
+  /** The approve card of a connector "send" tool (D-cc2): "Send the mail with Gmail?" */
+  sendAsk: (what: string, app?: string) => `Send ${what} with ${app ?? "this app"}?`,
+  sendYes: "Yes",
+  sendNo: "No, do this instead",
+  sendDeclined: "OK, I did not send it. Tell me what to do instead.",
+  sendClosed: "This question is closed.",
+  toolFailed: "That app did not answer. Try again later.",
+  notConnected: "That app is not connected. Connect it on the connectors page.",
+  // C4 (D-conn4): a custom MCP server.
+  mcpTitle: "Custom MCP server",
+  mcpUrl: "server link (https)",
+  mcpToken: "access token (optional)",
+  mcpConnect: "connect",
+  mcpTools: "tools",
+  mcpAllow: "allow",
+  mcpAsk: "ask me before it runs",
+  mcpNoTools: "This server has no tools.",
+  mcpBadUrl: "Use an https link to an MCP server.",
+  mcpFailed: "The server did not answer as an MCP server.",
 } as const;
 
 export const connectorById = (id: string): Connector | undefined => CONNECTORS.find((x) => x.id === id);

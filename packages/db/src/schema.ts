@@ -659,3 +659,36 @@ export const aiModels = pgTable("ai_models", {
   pinnedAt: ts("pinned_at").notNull().defaultNow(),
   evalScore: real("eval_score"),
 });
+
+/**
+ * C1 (D-conn1): one linked app per user and provider (`gmail`, `demo`, `mcp:<host>` for a custom MCP server, C4).
+ * `token_ciphertext` = vault envelope (JSON `{ciphertext, dataKeyId}`) of the token set JSON
+ * `{access_token, refresh_token?, expires_at?}`, aad = this row's id: a ciphertext copied to another row does not
+ * open. The token never leaves code (R2). `config`: per-provider settings without secrets (C4: the server link and
+ * which tools are allowed / ask first). RLS owner_only (migration 0017).
+ */
+export const connections = pgTable("connections", {
+  ...owned(),
+  provider: text("provider").notNull(),
+  status: text("status").$type<"connected" | "expired" | "revoked" | "error">().notNull().default("connected"),
+  scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
+  accountLabel: text("account_label"),
+  tokenCiphertext: text("token_ciphertext").notNull(),
+  config: jsonb("config").$type<Record<string, unknown>>(),
+  lastUsedAt: ts("last_used_at"),
+}, (t) => [uniqueIndex("connections_user_provider").on(t.userId, t.provider)]);
+
+/**
+ * C1 (D-conn1, D-cc2): a connector "send" call the brain asked for, waiting for the user's Yes on its approve card.
+ * The card carries only this row's id; the tool and its (value-blind) input stay here. Yes moves `pending` ->
+ * `running` once (a replayed Yes finds no pending row and does nothing). RLS owner_only (migration 0017).
+ */
+export const connectorCalls = pgTable("connector_calls", {
+  ...owned(),
+  chatId: uuid("chat_id").notNull().references(() => chats.id),
+  sessionId: uuid("session_id").notNull().references(() => workSessions.id, { onDelete: "cascade" }),
+  runId: uuid("run_id"),
+  tool: text("tool").notNull(),
+  input: jsonb("input").notNull(),
+  status: text("status").$type<"pending" | "running" | "done" | "declined" | "failed">().notNull().default("pending"),
+});
