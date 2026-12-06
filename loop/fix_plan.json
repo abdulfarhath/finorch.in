@@ -48,8 +48,8 @@
           "item": "Snapshot reach benchmark on simulator pages",
           "done_means": "apps/simulator/src/bench/snapshot-reach.ts writes docs/bench/snapshot-reach.md with found/missed controls per page and per kind",
           "test": "bench unit test on a fixed HTML fixture proves found/missed counts for each control kind",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "bench/reach.ts: reach(html,url) lists controls by kind (label-wrapped, native, contenteditable, role-button, tabindex>=0, own cursor:pointer + click handler; jsdom runs page scripts only to record click listeners) and marks found = snapshot control at it or inside it (not around it: a click on the row never reaches the cell's handler); reachReport() writes per page / per kind / missed tables. bench/snapshot-reach.ts walks every portal page group (walk.ts, extracted from sigs.ts unchanged) + /fixture/mail + /fixture/chat and writes docs/bench/snapshot-reach.md. Not run (owner rule: no simulator runs), so docs/bench/snapshot-reach.md is not written yet: run `pnpm sim` then `pnpm --filter @orchesh/simulator run bench:reach`. 12.2 needs that report (or a reading of the fixtures: the chat .cell is a pointer miss)."
         },
         {
           "id": "12.2",

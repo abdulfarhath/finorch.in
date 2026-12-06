@@ -9,3 +9,4 @@ One line each: date, what happened, what to do instead.
 - 2026-12-06: never put invisible Unicode characters literally in source; write them as \uXXXX (eslint no-irregular-whitespace).
 - 2026-12-06: canary Aadhaar values changed in M11.1; a dev DB seeded before that still holds the old (bad-checksum) values until it is re-seeded.
 - 2026-12-06: `pnpm install --offline` (not frozen) rewrote ~1500 lockfile lines; to add a workspace dep, hand-add the importer's 3 lines in pnpm-lock.yaml, then `pnpm install --offline --frozen-lockfile` to relink.
+- 2026-12-06: jsdom getComputedStyle inherits `cursor` (a child of a cursor:pointer element reads pointer too); compare with the parent to find the element that sets it.
