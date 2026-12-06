@@ -762,6 +762,8 @@ export const RELEARN_TERMS = {
   learnAgain: "learn again",
   stop: "stop",
   refused: "This saved task needs to be learned again: its last 2 runs needed repair. Give the order in the chat.",
+  /** D-rev26: an order with no site whose action is not this chat's (and no saved skill does it). */
+  whichApp: "Which app should I use?",
 } as const;
 
 export const SKILL_MSG_TERMS = {

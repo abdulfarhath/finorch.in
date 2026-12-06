@@ -5,10 +5,11 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { loadVerifiedSkill, withUser } from "@orchesh/db";
+import { approveAndSign, loadVerifiedSkill, withUser, writeSkillVersion } from "@orchesh/db";
+import type { Recipe } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { q } from "../harness/checks";
-import { lastRun, runSkill, savedSubagent, waOrder, ytOrder } from "../harness/flows";
+import { approveSend, lastRun, runSkill, savedSubagent, waOrder, ytOrder } from "../harness/flows";
 import { scenario } from "../harness/scenario";
 
 const WA = "message chinnu saying hi on whatsapp";
@@ -84,9 +85,10 @@ scenario("recipes:self-heal-writes-new-version", {}, async (w) => {
 const WA2 = "message husn saying hello on whatsapp";
 
 let good: Record<string, NonNullable<ReturnType<Parameters<typeof waOrder>[0]["model"]["policy"]>>> = {};
-async function twoFailedReplays(w: Parameters<typeof waOrder>[0]) {
+async function twoFailedReplays(w: Parameters<typeof waOrder>[0], craft?: (subagentId: string) => Promise<void>) {
   await waOrder(w, WA, { save: "message a contact" });
   const sub = await savedSubagent(w);
+  if (craft) await craft(sub.id);
   (w.wa.opts as { searchLabel: string }).searchLabel = "Find a chat";
   good = { act: w.model.policy("act")!, explore_act: w.model.policy("explore_act")! };
   w.model.use({ act: () => ({ op: "BLOCKED", reason: "no element fits" }), explore_act: () => ({ op: "STUCK", reason: "no element fits" }) });
@@ -168,6 +170,58 @@ scenario("recipes:relearn-saved-is-a-new-version", { invariants: false }, async 
   assert.equal(await subs(), before, "no second skill");
   await runSkill(w, sub.id, WA);
   assert.equal((await lastRun(w))!.mode, "replay", "the new version replays");
+});
+
+scenario("recipes:relearn-retried-then-saved-is-a-new-version", { invariants: false }, async (w) => {
+  // D-rev26 (1): a re-learn stopped, then [retry] (retry_step on the chat's run): the retried run is still the re-learn
+  // of that skill, so its save is the skill's next version, not a second skill, and the skill is not due any more.
+  const sub = await twoFailedReplays(w);
+  const v = await versions(w, sub.id);
+  const subs = async () => Number((await q<{ n: string }>(w, `select count(*) as n from subagents`))[0]!.n);
+  const before = await subs();
+  await w.human.say(WA);
+  const first = (await lastRun(w))!;
+  assert.equal(trOf(first)?.relearnOf, sub.id);
+  await w.human.action({ type: "run_stop", runId: first.id });
+  (w.wa.opts as { searchLabel: string }).searchLabel = "Search";
+  w.model.use(good);
+  await w.human.action({ type: "run_retry", runId: first.id });
+  const again = (await lastRun(w))!;
+  assert.notEqual(again.id, first.id, "a new run");
+  assert.equal(again.mode, "training");
+  assert.equal(trOf(again)?.relearnOf, sub.id, "the retried run keeps relearnOf");
+  await approveSend(w);
+  await w.human.save();
+  assert.equal(await versions(w, sub.id), v + 1, "saved as the next version of the old skill");
+  assert.equal(await subs(), before, "no second skill");
+  await runSkill(w, sub.id, WA);
+  assert.equal((await lastRun(w))!.mode, "replay", "not due any more: it replays");
+});
+
+scenario("recipes:relearn-guide-and-start-hold-no-value", { invariants: false }, async (w) => {
+  // D-rev26 (4): the live version a re-learn reads has a start page with the learned order's value in its query and
+  // a format 3 style literal intent. Neither the guide nor the new run's start page holds a value.
+  const sub = await twoFailedReplays(w, async (id) => {
+    const [k] = await q<{ id: string }>(w, `select id from skills where subagent_id = '${id}' order by version desc limit 1`);
+    await withUser(appDb(), w.user.id, async (tx) => {
+      const live = await loadVerifiedSkill(tx, k!.id);
+      const r = live.recipe as Recipe;
+      const steps = r.steps.map((x, i) => (i === 1 ? { ...x, intent: "open chinnu's chat" } : x));
+      const recipe = { ...r, start: { ...r.start!, url: `${new URL(r.start!.url).origin}/?search_query=husn+song` }, steps };
+      const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId: id, files: { "recipe.json": recipe, "fieldmap.json": live.fieldmap, "gates.json": live.gates } });
+      await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
+    });
+  });
+  await w.human.say(WA2);
+  const next = (await lastRun(w))!;
+  assert.equal(next.mode, "training");
+  const tr = trOf(next);
+  assert.equal(tr?.relearnOf, sub.id);
+  assert.equal(tr?.startUrl, "https://whatsapp.test/", "the start page is the site's origin, no query");
+  const old = (tr?.guide ?? "").slice((tr?.guide ?? "").indexOf("The saved steps"));
+  assert.match(old, /^The saved steps of this task no longer work/);
+  assert.match(old, /Start from https:\/\/whatsapp\.test\/\./);
+  for (const v of [/chinnu/i, /husn/i, /search_query/i, /\bhello\b/i, /\bhi\b/i]) assert.doesNotMatch(old, v);
 });
 
 scenario("youtube:play-right-result-past-sponsored-row", {}, async (w) => {

@@ -190,16 +190,20 @@ export const routeSkillPolicy: Policy = (req) => {
   const head = order.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!;
   // D-core2-2g: the site is named before the message body, or as the order's last words after it ("... saying hi
   // on whatsapp"), as a careful model reads it; a site word inside the body ("saying check amazon") is not.
-  const where = `${head} ${/\s(?:on|in|via|using)\s+(\w+)\s*$/.exec(order)?.[1] ?? ""}`;
+  const where = `${head} ${/\s(?:on|in|via|using)\s+([\w.]+)\s*$/.exec(order)?.[1] ?? ""}`;
   const site = /\bwhatsapp\b/.test(where) ? "whatsapp.test" : /\byoutube\b/.test(where) ? "youtube.test"
     : /\b(portal|lite)\b/.test(where) ? "portal.test" : /\bsignal\b/.test(where) ? "signal.org" : "none";
-  const action = /\b(e-?mail|mail)\b/.test(head) ? "send_email"
+  const actionOf = (head: string) => /\b(e-?mail|mail)\b/.test(head) ? "send_email"
     : /\b(money|rupees|rs\.?|pay)\b/.test(head) ? "pay"
     : /^(play|watch|listen)\b/.test(head) ? "play"
     : /^(search|find|look up)\b/.test(head) ? "search"
     : /^(register|apply|file)\b/.test(head) ? "fill_form"
     : /\bsms\b/.test(head) ? "other"
     : /^(message|send|text|write|tell|ping)\b/.test(head) ? "send_message" : "other";
+  const action = actionOf(head);
+  // D-rev26: the chat's last order's action (the same reading).
+  const prev = tagOf(req.text, "previous").toLowerCase().trim();
+  const previous = !prev || prev === "none" ? "other" : actionOf(prev.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!);
   const skills = tagOf(req.text, "skills").split("\n").map((l) => /^- id=(\S+) .* sites: ([^;]*); params: (.*)$/.exec(l.trim()))
     .filter((m): m is RegExpExecArray => !!m)
     .map((m) => {
@@ -211,5 +215,5 @@ export const routeSkillPolicy: Policy = (req) => {
     });
   const pick = action === "other" ? undefined
     : skills.find((s) => s.kind === action && (site === "none" || s.sites.some((x) => x === site || x.endsWith(`.${site}`))));
-  return { skill_id: pick?.id ?? "none", site, order_action: action, skill_action: pick?.kind ?? "other" };
+  return { skill_id: pick?.id ?? "none", site, order_action: action, skill_action: pick?.kind ?? "other", previous_action: previous };
 };

@@ -156,7 +156,11 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
     const run = await createRun(tx, {
       userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: r.mode, goal: r.goal,
       loopState: {
-        training: newTrainingState({ startUrl: old?.startUrl, guide: old?.guide, agentId: old?.agentId, domains: host ? [host] : old?.domains ?? [] }),
+        training: {
+          ...newTrainingState({ startUrl: old?.startUrl, guide: old?.guide, agentId: old?.agentId, domains: host ? [host] : old?.domains ?? [] }),
+          // D-rev26: a retried re-learn is still that skill's re-learn (a save is its next version, not a second skill).
+          ...(old?.relearnOf ? { relearnOf: old.relearnOf } : {}),
+        },
         ...(host ? { site: host } : {}),
       },
     });

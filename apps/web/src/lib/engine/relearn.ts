@@ -76,14 +76,14 @@ export function relearnGuide(recipe: Pick<Recipe, "steps" | "start">, tagOf: Tag
 }
 
 /**
- * D-rev25 (4, 5): the old recipe's start page as origin + path (a query or fragment may hold the learned order's
- * value, e.g. ?search_query=…: R2), or undefined.
+ * D-rev25 (4, 5) / D-rev26: the old recipe's start page as its origin only (a query, a fragment or a results path may
+ * hold the learned order's value, e.g. /results?search_query=…: R2), or undefined. Learning starts from the site.
  */
 export function relearnStartUrl(recipe: Pick<Recipe, "start">): string | undefined {
   const raw = recipe.start?.url;
   if (!raw || !URL.canParse(raw)) return undefined;
   const u = new URL(raw);
-  return u.protocol === "https:" || u.protocol === "http:" ? `${u.origin}${u.pathname}` : undefined;
+  return u.protocol === "https:" || u.protocol === "http:" ? `${u.origin}/` : undefined;
 }
 
 /** D-rev25 (4): the start page of a re-learn: the live version's start (origin + path), or undefined. */

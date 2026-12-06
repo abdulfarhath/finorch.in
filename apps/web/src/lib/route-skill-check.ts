@@ -7,7 +7,8 @@ export const ROUTE_ACTIONS = ["send_message", "send_email", "pay", "play", "sear
 export type RouteAction = (typeof ROUTE_ACTIONS)[number];
 
 export type RouteSkillEntry = { id: string; agentId: string; name: string; agent: string; sites: string[]; params: string[] };
-export type RouteSkillOut = { skill_id: string; site: string; order_action: RouteAction; skill_action: RouteAction };
+/** `previous_action`: the action of the chat's last order (D-rev26), `other` when none or unknown. */
+export type RouteSkillOut = { skill_id: string; site: string; order_action: RouteAction; skill_action: RouteAction; previous_action: RouteAction };
 
 /** A plain host name ("web.whatsapp.com"), lower case, or null ("none", a URL with a path is cut to its host). */
 export function orderHost(raw: string | null | undefined): string | null {
@@ -25,16 +26,29 @@ export const sameHost = (a: string, b: string) => {
 };
 
 /**
- * The checked answer: the picked skill (or null) and the order's site (or null). `chatSite`: the chat's own site, used
- * for the site check only when the order names none ("message husn saying hello" in a WhatsApp chat).
+ * The checked answer: the picked skill (or null), the order's site (or null) and `askApp`.
+ * - The order names its site: the skill must be on it.
+ * - D-rev26: it names none. On the chat's own site (`chatSite`) the skill is kept and the site stays none ("message
+ *   husn saying hello" in a WhatsApp chat). Else the action decides: the skill that does it gives the site (its first
+ *   site: a new site, its own tab), so "message chinnu saying hi" in a YouTube chat goes to WhatsApp.
+ * - No skill, no site, and the order's action differs from the chat's last order's action (both known): `askApp`
+ *   ("Which app should I use?"), so the order is never typed into another site's run. The same action (or search
+ *   after play) goes on on the chat's site.
  */
+const FOLLOWS: Partial<Record<RouteAction, readonly RouteAction[]>> = { play: ["search"], search: ["play"] };
+
 export function checkRoutePick(
   out: RouteSkillOut, skills: readonly RouteSkillEntry[], chatSite?: string | null,
-): { skill: RouteSkillEntry | null; site: string | null } {
+): { skill: RouteSkillEntry | null; site: string | null; askApp: boolean } {
   const site = orderHost(out.site);
-  const where = site ?? orderHost(chatSite);
+  const chat = orderHost(chatSite);
   const s = skills.find((x) => x.id === out.skill_id);
-  const ok = !!s && !!where && s.sites.some((h) => sameHost(h, where))
-    && out.order_action !== "other" && out.order_action === out.skill_action;
-  return { skill: ok ? s : null, site };
+  const acts = !!s && out.order_action !== "other" && out.order_action === out.skill_action;
+  if (site) return { skill: acts && s!.sites.some((h) => sameHost(h, site)) ? s! : null, site, askApp: false };
+  if (acts && chat && s!.sites.some((h) => sameHost(h, chat))) return { skill: s!, site: null, askApp: false };
+  const other = acts ? orderHost(s!.sites[0]) : null;
+  if (acts && other) return { skill: s!, site: other, askApp: false };
+  const prev = out.previous_action, now = out.order_action;
+  const askApp = !!chat && now !== "other" && prev !== "other" && now !== prev && !(FOLLOWS[prev] ?? []).includes(now);
+  return { skill: null, site: null, askApp };
 }

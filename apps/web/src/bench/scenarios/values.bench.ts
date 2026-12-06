@@ -4,6 +4,7 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
+import { textHash } from "@orchesh/snapshot";
 import { profileTable, q, runValuesProblems, subagentOf } from "../harness/checks";
 import { approveSend, lastCard, lastRun, runSkill, typedOn, waOrder, ytOrder } from "../harness/flows";
 import { i1, i9 } from "../harness/invariants";
@@ -119,8 +120,11 @@ scenario("values:side-task-values-isolated", {}, async (w) => {
   const [parked] = await q<{ id: string | null }>(w, `select parked_run_id as id from chat_task_state where chat_id = '${wa.chatId}'`);
   assert.equal(parked?.id, wa.id, "and it is the chat's parked run");
   assert.doesNotMatch(yt.goal ?? "", /^first\b/i, "no \"first\" left in the side task's order");
-  const ytValues = await q<{ name: string }>(w, `select name from run_values where run_id = '${yt.id}'`);
-  assert.ok(ytValues.length > 0 && ytValues.every((v) => !/first/i.test(v.name)), `the side task's values: ${JSON.stringify(ytValues)}`);
+  const ytValues = await q<{ name: string; text_hash: string | null }>(w, `select name, text_hash from run_values where run_id = '${yt.id}'`);
+  assert.ok(ytValues.length > 0 && ytValues.every((v) => !/first/i.test(v.name)), `the side task's value names: ${JSON.stringify(ytValues.map((v) => v.name))}`);
+  // D-rev26: the values too: each is "husn song" (the side order's own), never "first husn song" or a WhatsApp value.
+  const hashed = ytValues.filter((v) => v.text_hash);
+  assert.ok(hashed.length > 0 && hashed.every((v) => v.text_hash === textHash("husn song")), "the side task's only value is husn song");
   const back = await w.human.button(/^resume$|back|go back/i);
   assert.ok(back, "the side task ended with a [resume] for the parked run");
   await w.human.click(back.label);
@@ -150,6 +154,39 @@ scenario("values:plain-order-while-waiting-opens-new-chat", {}, async (w) => {
   assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"]);
   assert.deepEqual(w.sent(), [], "nothing sent on WhatsApp");
   assert.deepEqual(await runValuesProblems(w), [], "run_values: each run holds exactly its own order's values");
+});
+
+// D-rev26 (3, the owner's bug): in a YouTube chat, "message chinnu saying hi" names no site. The action decides: the
+// saved WhatsApp skill does it, so it runs on WhatsApp (its own tab); with no such skill the user is asked which app.
+// Never typed into the YouTube tab.
+scenario("values:yt-chat-message-no-site-goes-to-whatsapp-skill", {}, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  await w.human.newChat();
+  await ytOrder(w, YT);
+  await w.human.say("message chinnu saying hi");
+  const offer = [...(await w.human.cards())].reverse().find((c) => (c.data as { known?: unknown }).known);
+  const known = (offer?.data as { known?: { subagentId: string; taskText: string } } | undefined)?.known;
+  assert.ok(known, "the WhatsApp skill is offered for it (I know this one)");
+  await w.human.action({ type: "run_start", subagentId: known.subagentId, taskText: known.taskText }); // [run it]
+  await approveSend(w);
+  assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"], "nothing typed on YouTube");
+  assert.deepEqual(w.sent().map((s) => [s.contact, s.text]), [["chinnu", "hi"], ["chinnu", "hi"]], "sent on WhatsApp");
+  const last = (await lastRun(w))!;
+  assert.equal(last.mode, "replay");
+  assert.deepEqual(await runValuesProblems(w), []);
+});
+
+scenario("values:yt-chat-message-no-site-no-skill-asks-which-app", {}, async (w) => {
+  await ytOrder(w, YT);
+  const runs = (await w.allRuns()).length;
+  await w.human.say("message chinnu saying hi");
+  assert.equal((await w.allRuns()).length, runs, "no run started");
+  const ask = [...(await w.human.cards())].reverse().find((c) => /which app should i use/i.test(String((c.data as { markdown?: string }).markdown ?? "")));
+  assert.ok(ask, "one question: which app");
+  const opts = ((ask!.data as { buttons?: { action: { type: string; text: string } }[] }).buttons ?? []);
+  assert.ok(opts.every((b) => b.action.type === "say" && /^message chinnu saying hi on /.test(b.action.text)), JSON.stringify(opts));
+  assert.deepEqual(typedOn(w, HOSTS.yt), ["husn song"], "nothing typed on YouTube");
+  assert.deepEqual(w.sent(), []);
 });
 
 scenario("values:api-runs-start-same-path", { world: STABLE }, async (w) => {

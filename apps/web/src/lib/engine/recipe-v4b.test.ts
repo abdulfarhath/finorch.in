@@ -139,9 +139,9 @@ test("relearnGuide: the old recipe's steps and start, value-blind for an old for
   assert.match(relearnGuide({ ...v4 }), /Start from https:\/\/whatsapp\.test\//);
   // D-rev25 (5, R2): the start page goes in as origin + path only: a query holds the learned order's value.
   const yt = relearnGuide({ ...v4, start: { ...v4.start!, url: "https://youtube.test/results?search_query=husn+song#x" } });
-  assert.match(yt, /Start from https:\/\/youtube\.test\/results\./);
+  assert.match(yt, /Start from https:\/\/youtube\.test\/\./);
   assert.ok(!/husn|search_query/.test(yt), "no value of the old order in the guide");
-  assert.equal(relearnStartUrl({ start: { ...v4.start!, url: "https://youtube.test/results?search_query=husn" } }), "https://youtube.test/results");
+  assert.equal(relearnStartUrl({ start: { ...v4.start!, url: "https://youtube.test/results?search_query=husn" } }), "https://youtube.test/", "the origin: a results page path is the old order too");
   assert.equal(relearnStartUrl({}), undefined);
 });
 

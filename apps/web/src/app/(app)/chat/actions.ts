@@ -46,7 +46,7 @@ import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
 import { knownCard } from "@/lib/known-subagent";
-import { routeSkill } from "@/lib/route-skill";
+import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -770,6 +770,9 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
   if (!("run" in reply)) return { chatId, checking, dispatch };
   // D-rev21 (D-rev20 rule): the router's keyword pick in a new chat is offered too ("I know this one"), never run
   // unasked: only the chat that owns a skill replays it without asking (nextRun).
+  // D-rev26: the keyword router's pick (route_skill picked none, or failed) is checked for RC-9 too.
+  const due = await relearnRoute(tx, user, chatId, reply.run.subagentId, { taskText: text, agentId: agentId ?? chatAgent ?? undefined, site: linked[0] ?? null });
+  if (due) return { chatId, checking, dispatch, site: due };
   const [sub] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, reply.run.subagentId)).limit(1);
   const k = { subagentId: reply.run.subagentId, agentId: reply.run.agentId, name: sub?.name ?? "a saved skill", score: 0 };
   await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }), { chatId });
@@ -826,7 +829,13 @@ async function nextRun(
   // real id, the skill's site, same action) and the order's site. The site is where the order says the task is done,
   // never a word of the message body ("message ravi saying check amazon" stays in the chat's site).
   const chat = await chatAgentSkill(tx, chatId);
-  const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site });
+  const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site, previous: n.prevGoal });
+  if (pick.askApp && !n.newSite) {
+    // D-rev26: no site named, no saved skill does it, and it is not what this chat did ("message chinnu saying hi"
+    // after a song): one question with code-built options; never typed into this chat's site.
+    await appendCard(tx, user.id, "assistant", await whichAppCard(tx, n.text, n.site), { chatId });
+    return { chatId, checking: [] as string[] };
+  }
   n = { ...n, ...nextRunSite({ site: n.site, newSite: !!n.newSite }, pick.site) }; // D-core2-2g
   if (pick.skill) {
     // D-core2-2e / D-rev25 (CORE2-3 RC-9): the picked skill (this chat's own or another) whose last 2 replays needed
@@ -849,6 +858,13 @@ async function nextRun(
     const learn = { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}) };
     await appendCard(tx, user.id, "assistant", knownCard({ subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 }, learn), { chatId });
     return { chatId, checking: [] as string[] };
+  }
+  if (chat?.subagentId && !n.newSite) {
+    // D-rev26: route_skill did not pick the chat's own skill, but a learning run here is that task again: a due skill
+    // is re-learned (its old steps as the guide, a save is its next version), never a plain second skill.
+    const context = chatContext({ prevGoal: n.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: n.text });
+    const r = await relearnRoute(tx, user, chatId, chat.subagentId, { taskText: n.text, agentId: n.agentId ?? chat.agentId ?? undefined, site: n.site, context });
+    if (r) return { chatId, checking: [] as string[], site: r };
   }
   const routed = { agentId: chat?.agentId ?? null };
   const startUrl = n.site ? siteStartUrl(n.site) : undefined;
@@ -957,6 +973,27 @@ async function startAgain(tx: Tx, runId: string): Promise<ExtStart | undefined> 
   const [r] = await tx.select({ status: runs.status, mode: runs.mode, tabId: runs.tabId, tabOrigin: runs.tabOrigin }).from(runs).where(eq(runs.id, runId)).limit(1);
   if (!r || !needsStartAgain(r.status, hasSocket(runId))) return undefined;
   return { run_id: runId, mode: r.mode, ...(r.tabId !== null ? { tab_id: r.tabId, ...(r.tabOrigin ? { tab_origin: r.tabOrigin } : {}) } : {}) };
+}
+
+/**
+ * D-rev26: "Which app should I use?" with code-built options: the user's saved skills' sites and allowed sites, the
+ * chat's own site last. Each option says the order again with "on <site>" (`say`: the same path as typing it).
+ */
+async function whichAppCard(tx: Tx, order: string, chatSite: string | null) {
+  const start = chatSite ? siteStartUrl(chatSite) : undefined;
+  const here = start ? cleanHost(new URL(start).hostname) : null;
+  const saved = (await savedSkillList(tx)).flatMap((s) => s.sites);
+  const allowed = (await tx.selectDistinct({ domain: rules.domain }).from(rules).where(and(eq(rules.verdict, "allow"), isNotNull(rules.approvedAt)))).map((r) => r.domain);
+  const hosts = [...new Set([...saved, ...allowed].map((h) => cleanHost(h)).filter((h): h is string => !!h && h !== here))].slice(0, here ? 3 : 4);
+  const options = [...hosts, ...(here ? [here] : [])];
+  const text = order.replace(/\s+/g, " ").trim().slice(0, 300);
+  return {
+    t: "text" as const, v: 1 as const,
+    data: {
+      markdown: RELEARN_TERMS.whichApp,
+      ...(options.length ? { buttons: options.map((h) => ({ label: h.slice(0, 40), action: { type: "say" as const, text: `${text} on ${h}` } })) } : {}),
+    },
+  };
 }
 
 /** D-rev25: "<name>: its steps stopped working … Learn it again?" with [learn again] (teach_start, relearn) and [stop]. */
