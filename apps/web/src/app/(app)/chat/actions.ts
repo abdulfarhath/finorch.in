@@ -1343,7 +1343,8 @@ async function runButton(runId: string, where: Where, intent: Intent, o: { id?: 
     const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
     return chatId ? { chatId, run: (await chatTaskStateOf(tx, chatId))?.runId ?? null, status: r?.status } : null;
   });
-  if (!at) return { error: "This task is not in a chat any more." };
+  // A run with no chat (made by the API, a Prepare run) is stopped or paused by its own button as before (main).
+  if (!at) return o.other ? o.other() : { error: "This task is not in a chat any more." };
   if (at.run !== runId) return o.other ? o.other() : { error: CONTROL_TERMS.oldQuestion };
   // D-rev24 (4): take over on a run paused already: no new pause, only its reason (held = take_over), as before.
   if (o.takeOver && at.status === zRunStatus.enum.paused && o.other) return o.other();
