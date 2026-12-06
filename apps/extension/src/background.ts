@@ -5,11 +5,15 @@
 import {
   type Check,
   type DoExtra,
+  type DownloadsReply,
+  DOWNLOAD_MAX_BYTES,
   type HandoverKind,
   type ManualStep,
   type RunAct,
   type RunMode,
   type ServerFrame,
+  type TallyExportReply,
+  type TallyTestReply,
   type TraceEvent,
   mayAutoContinue,
   zDoExtra,
@@ -54,7 +58,12 @@ import type { MaskRequest } from "./page/mask.ts";
 import { scanGates } from "./page/gates.ts";
 import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
 import { approveTargetIn, secretBoxIn } from "./hands.ts";
+import {
+  type DownloadInfo, type Pending, PENDING_KEY, belongsToRun, decodeDataUrl, downloadsReply, fromB64, planDownload, readCapped, readWay, serial,
+} from "./downloads.ts";
 import { stepAbort } from "./page/abort.ts";
+import { TALLY_ORIGINS } from "./manifest.ts";
+import { tallyExport, tallyTest } from "./tally.ts";
 import { ensureConnected, send, sendDurable, setFrameHandler, setOpenHandler, startRun, stop } from "./socket.ts";
 
 /** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
@@ -80,7 +89,7 @@ function loadAllowlist(): Promise<string[]> {
 
 // Host permissions = allowlisted portal hosts only: drop grants the server no longer lists.
 async function dropUnlistedGrants(hosts: string[]): Promise<void> {
-  const keep = new Set([`${APP_ORIGIN}/*`, ...hosts.map(originPattern)]);
+  const keep = new Set([`${APP_ORIGIN}/*`, ...TALLY_ORIGINS, ...hosts.map(originPattern)]); // C3a: the Tally grant is not a site grant
   const { origins = [] } = await chrome.permissions.getAll();
   const drop = origins.filter((o) => !keep.has(o));
   if (drop.length > 0) await chrome.permissions.remove({ origins: drop }).catch(() => false);
@@ -427,13 +436,28 @@ async function onAppPair(m: { t: "status" } | { t: "pair"; code: string }): Prom
 // The app page starts a run (`start`, or the v2.1 `run`), starts / stops a Teach session, asks the pairing `status`
 // or pairs this browser (`pair`). externally_connectable, app origin only. Not user activity. A run and a recording
 // never overlap.
-chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: AppReply | StatusReply | PairReply) => void) => {
+chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: AppReply | StatusReply | PairReply | TallyTestReply | TallyExportReply | DownloadsReply) => void) => {
   if (sender.origin !== APP_ORIGIN) return false;
   const msg = zAppMessage.safeParse(raw);
   if (!msg.success) return false;
   const m = msg.data;
   if (m.t === "status" || m.t === "pair") {
     void onAppPair(m).then(reply);
+    return true;
+  }
+  // C3a: Tally is on this computer, not on the server: no pairing needed (only the app origin reaches this listener).
+  if (m.t === "tally_test") {
+    void (async (): Promise<TallyTestReply> => ((await askTallyGrant()) ? tallyTest(fetch) : { ok: false, error: "no_permission" }))().then(reply);
+    return true;
+  }
+  if (m.t === "tally_export") {
+    void (async (): Promise<TallyExportReply> =>
+      (await tallyGranted()) ? tallyExport(m, fetch, new Date().toISOString().slice(0, 10)) : { ok: false, error: "no_permission" })().then(reply);
+    return true;
+  }
+  if (m.t === "downloads" || m.t === "downloads_status") {
+    // D-158: a browser permission, not a run: no pairing needed. Off removes it; on opens the grant window.
+    void downloadsReply(chrome.permissions, m.t === "downloads" ? m.on : undefined, askDownloads).then(reply);
     return true;
   }
   void (async (): Promise<AppReply> => {
@@ -454,6 +478,49 @@ chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: A
   })().then(reply);
   return true;
 });
+
+// ── C3a TallyPrime (D-157): the optional host permission, asked only from the app's [connect] ─────────────────
+
+const tallyGranted = () => chrome.permissions.contains({ origins: [...TALLY_ORIGINS] });
+const TALLY_ASK_MS = 120_000;
+
+/**
+ * Granted, or ask now: permissions.request needs a click in an extension page, and an app message brings no click, so
+ * a small FINORCH window (tally.html) shows ONE button, allow. Resolves when the grant arrives, the window closes, or
+ * after 2 minutes. An export never asks: it answers `no_permission`.
+ */
+async function askTallyGrant(): Promise<boolean> {
+  if (await tallyGranted()) return true;
+  const win = await chrome.windows
+    .create({ url: chrome.runtime.getURL("tally.html"), type: "popup", width: 420, height: 320, focused: true })
+    .catch(() => undefined);
+  if (win?.id === undefined) return false;
+  return new Promise<boolean>((resolve) => {
+    let over = false;
+    // The app waits for this reply up to TALLY_ASK_MS: an extension API call every 20 s keeps the worker (and the
+    // reply channel) alive meanwhile (MV3 idles a worker after ~30 s with no event), as the downloads grant does.
+    const alive = setInterval(() => void chrome.runtime.getPlatformInfo().catch(() => undefined), 20_000);
+    const done = (ok: boolean) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      clearInterval(alive);
+      chrome.permissions.onAdded.removeListener(onAdded);
+      chrome.windows.onRemoved.removeListener(onRemoved);
+      resolve(ok);
+    };
+    const onAdded = () => void tallyGranted().then((ok) => ok && done(true));
+    const onRemoved = (id: number) => {
+      if (id === win.id) void tallyGranted().then(done);
+    };
+    const timer = setTimeout(() => {
+      void chrome.windows.remove(win.id!).catch(() => undefined);
+      done(false);
+    }, TALLY_ASK_MS);
+    chrome.permissions.onAdded.addListener(onAdded);
+    chrome.windows.onRemoved.addListener(onRemoved);
+  });
+}
 
 /** Make `runId` the active run with this view, connect, and ask for the capture grant. */
 async function beginRun(runId: string, view: RunView): Promise<void> {
@@ -626,6 +693,7 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 
 // The user granted a host from the side panel: inject into its open tabs.
 chrome.permissions.onAdded.addListener(() => {
+  watchDownloads(); // D-158: the user may have just turned "keep downloaded files" on
   allowlist = null; // the user usually grants a site just after confirming it in the app: the cached list predates it
   void loadAllowlist().then(injectOpenTabs);
 });
@@ -1187,6 +1255,151 @@ async function capture(runId: string, kind: z.infer<typeof zEvidenceKind>, stepI
   void authFetch(`/api/extension/runs/${encodeURIComponent(runId)}/evidence`, "POST", { body, headers })
     .finally(() => body.fill(0))
     .then((res) => (res?.ok ? undefined : lost("upload_failed")));
+}
+
+// ── D-158 (P5b): files the site downloads, kept as evidence (CONTRACT.md §10) ─────────────────────────────
+
+/** Grant window for the optional `downloads` permission; resolves when the user closes it (or after 2 minutes). */
+async function askDownloads(): Promise<"closed" | "no_window"> {
+  const w = await chrome.windows.create({ url: chrome.runtime.getURL("grant.html"), type: "popup", width: 420, height: 300, focused: true }).catch(() => null);
+  const id = w?.id;
+  if (id === undefined) return "no_window";
+  return new Promise((resolve) => {
+    // The app waits for this reply: an extension API call every 20 s keeps the worker (and the reply channel) alive
+    // past the 30 s idle stop while the user reads the browser's prompt.
+    const alive = setInterval(() => void chrome.runtime.getPlatformInfo().catch(() => undefined), 20_000);
+    const done = () => {
+      chrome.windows.onRemoved.removeListener(onRemoved);
+      clearTimeout(timer);
+      clearInterval(alive);
+      resolve("closed");
+    };
+    const onRemoved = (closed: number) => { if (closed === id) done(); };
+    const timer = setTimeout(() => { void chrome.windows.remove(id).catch(() => undefined); done(); }, 120_000);
+    chrome.windows.onRemoved.addListener(onRemoved);
+  });
+}
+
+const downloadCreated = (item: chrome.downloads.DownloadItem) => void onDownloadCreated(item);
+const downloadChanged = (delta: chrome.downloads.DownloadDelta) => void onDownloadChanged(delta);
+/**
+ * chrome.downloads exists only while the user has granted it. Called at the top level (a worker that wakes for a
+ * download event must have its listeners added in the first turn) and again when a permission is added. The same
+ * two functions are added at most once (hasListener): an off/on toggle must not handle each download twice.
+ */
+function watchDownloads(): void {
+  if (!chrome.downloads) return;
+  if (!chrome.downloads.onCreated.hasListener(downloadCreated)) chrome.downloads.onCreated.addListener(downloadCreated);
+  if (!chrome.downloads.onChanged.hasListener(downloadChanged)) chrome.downloads.onChanged.addListener(downloadChanged);
+}
+watchDownloads();
+
+/** One read-modify-write of the pending list at a time. */
+const pendingLock = serial();
+async function pendingDownloads(): Promise<Pending> {
+  const got = (await chrome.storage.session.get(PENDING_KEY))[PENDING_KEY] as Pending | undefined;
+  return got && typeof got === "object" ? got : {};
+}
+
+/** The run tab's top-frame URL while a run is active and the tab is on an allowed site; else undefined. */
+async function runTabUrl(): Promise<{ tabId: number; url: URL } | undefined> {
+  const s = await getSession();
+  if (!s.runId) return undefined;
+  const tabId = await rememberedTab();
+  const tab = tabId === undefined ? null : await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab?.url || tabId === undefined || !isAllowedUrl(tab.url, await loadAllowlist())) return undefined;
+  return { tabId, url: new URL(tab.url) };
+}
+
+/** The tab noted with a download, only while it is still on the same origin and an allowed site. */
+async function notedTab(p: Pending[string]): Promise<{ tabId: number; url: URL } | undefined> {
+  if (p.tabId === undefined || !p.origin) return undefined;
+  const tab = await chrome.tabs.get(p.tabId).catch(() => null);
+  if (!tab?.url || !isAllowedUrl(tab.url, await loadAllowlist())) return undefined;
+  const url = new URL(tab.url);
+  return url.origin === p.origin ? { tabId: p.tabId, url } : undefined;
+}
+
+/** A download started: note it with the run and the step in hand now, when it came from the run's site. */
+async function onDownloadCreated(item: chrome.downloads.DownloadItem): Promise<void> {
+  const s = await getSession();
+  const tab = await runTabUrl();
+  if (!s.runId || !tab || !belongsToRun(item, tab.url.hostname)) return;
+  const runId = s.runId;
+  const entry = { runId, tabId: tab.tabId, origin: tab.url.origin, ...(lastStep ? { stepId: lastStep } : {}) };
+  await pendingLock(async () => {
+    const pending = await pendingDownloads();
+    pending[String(item.id)] = entry;
+    await chrome.storage.session.set({ [PENDING_KEY]: pending });
+  });
+}
+
+/**
+ * A noted download finished (or failed): read it, check it and upload it, or note why it was skipped. Not tied to
+ * the run still being active here: the receipt often lands just after the run is done; the server decides (2 min grace).
+ */
+async function onDownloadChanged(delta: chrome.downloads.DownloadDelta): Promise<void> {
+  const state = delta.state?.current;
+  if (state !== "complete" && state !== "interrupted") return;
+  const p = await pendingLock(async () => {
+    const pending = await pendingDownloads();
+    const got = pending[String(delta.id)];
+    if (!got) return undefined;
+    delete pending[String(delta.id)];
+    await chrome.storage.session.set({ [PENDING_KEY]: pending });
+    return got;
+  });
+  if (!p || state !== "complete") return;
+  const [item] = await chrome.downloads.search({ id: delta.id }).catch(() => [] as chrome.downloads.DownloadItem[]);
+  if (!item) return;
+  const tab = await notedTab(p);
+  const plan = await planDownload(item as DownloadInfo, p.stepId, () => readDownload(item.finalUrl || item.url, tab));
+  const route = `/api/extension/runs/${encodeURIComponent(p.runId)}`;
+  const note = (reason: EvidenceMissing["reason"]) => {
+    const body: EvidenceMissing = { kind: "download", reason, ...(p.stepId ? { step_id: p.stepId } : {}) };
+    void authFetch(`${route}/evidence/missing`, "POST", { body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+  };
+  if (!plan.upload) return note(plan.skip);
+  // shortcut: one upload attempt, no retry (as the screenshot) — upgrade: retry with backoff while the run is active
+  const res = await authFetch(`${route}/evidence/download`, "POST", { body: plan.bytes, headers: plan.headers });
+  plan.bytes.fill(0);
+  if (!res?.ok && res?.status !== 409 && res?.status !== 410) note("upload_failed");
+}
+
+/**
+ * Read the finished file again (an extension cannot open the Downloads folder): a data: URL is decoded; a URL of the
+ * run tab's own origin (or a blob: the page made) is fetched inside the run tab's top frame with the page's cookies;
+ * an https URL of another allowed site is fetched from the worker with cookies (never any other host, never the app).
+ * At most DOWNLOAD_MAX_BYTES is held. null when it cannot be read.
+ */
+// shortcut: the file is fetched again by GET, so a download that only a POST gives (a form reply) is skipped as `file_unread` — upgrade: chrome.debugger Fetch.getResponseBody on the run tab, or a page hook on the form's response
+async function readDownload(url: string, tab: { tabId: number; url: URL } | undefined): Promise<Uint8Array<ArrayBuffer> | null> {
+  const hosts = await loadAllowlist();
+  const way = readWay(url, tab?.url.origin, (u) => isAllowedUrl(u, hosts));
+  if (way === "data") return decodeDataUrl(url);
+  if (way === "worker") {
+    const res = await fetch(url, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    return readCapped(res, DOWNLOAD_MAX_BYTES);
+  }
+  if (way !== "page" || !tab) return null;
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId: tab.tabId, frameIds: [0] },
+    args: [url, DOWNLOAD_MAX_BYTES],
+    func: async (u: string, max: number) => {
+      try {
+        const res = await fetch(u, { credentials: "include", cache: "no-store" });
+        if (!res.ok || Number(res.headers.get("content-length")) > max) return null;
+        const b = new Uint8Array(await res.arrayBuffer());
+        if (b.length > max) return null;
+        let bin = "";
+        for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+        return btoa(bin);
+      } catch {
+        return null;
+      }
+    },
+  }).catch(() => [] as chrome.scripting.InjectionResult<string | null>[]);
+  return typeof r?.result === "string" ? fromB64(r.result) : null;
 }
 
 // ── server frames ──────────────────────────────────────────────────────────────────────────────────────────

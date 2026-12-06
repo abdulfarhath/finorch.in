@@ -42,6 +42,7 @@ import { appendRunCard, runErrorCard as errorCard } from "./replay-cards";
 import { fillFromOrder } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, tidy } from "./explorer";
+import { filesNote } from "../evidence-download";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
@@ -318,8 +319,9 @@ async function advance(l: Live): Promise<void> {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
-          note: tr.domains.length ? undefined
+          note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
+          filesNote(tr.files)].filter(Boolean).join("\n") || undefined, // D-158: kept downloads, names and types only
         });
       } catch (e) {
         if (e instanceof AiError) return e;

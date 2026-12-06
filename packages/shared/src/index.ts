@@ -14,3 +14,4 @@ export * from "./dispatch.ts";
 export * from "./composer-keys.ts";
 export * from "./live-line.ts";
 export * from "./connectors.ts";
+export * from "./downloads.ts";

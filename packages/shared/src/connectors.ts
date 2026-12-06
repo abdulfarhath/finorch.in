@@ -8,6 +8,8 @@
  *   soon       we can build it (open API; Activepieces MIT code or our own)
  *   partner    needs a licence or a partner first (GSP, ERI, Account Aggregator, DigiLocker)
  *   browser    no API: FINORCH does it in your browser tab today
+ *   local      an app on your own computer: press "connect", the extension asks for its permission and tests the link
+ *              (C3a TallyPrime, D-157)
  */
 import { z } from "zod";
 
@@ -19,7 +21,7 @@ export const CONNECTOR_GROUPS = [
   { id: "any", name: "Any other app" },
 ] as const;
 
-export const zConnectorState = z.enum(["connected", "soon", "partner", "browser"]);
+export const zConnectorState = z.enum(["connected", "soon", "partner", "browser", "local"]);
 export type ConnectorState = z.infer<typeof zConnectorState>;
 export type ConnectorGroup = (typeof CONNECTOR_GROUPS)[number]["id"];
 
@@ -46,7 +48,7 @@ export const CONNECTORS: readonly Connector[] = [
   c("traces", "TRACES", "finance", "browser", "TDS returns, Form 16 and 26AS in your tab."),
   c("mca", "MCA21", "finance", "browser", "Company master data and filings in your tab."),
   c("epfo", "EPFO and ESIC", "finance", "browser", "PF and ESI work in your tab."),
-  c("tally", "TallyPrime", "finance", "soon", "Read ledgers and vouchers from Tally on your computer."),
+  c("tally", "TallyPrime", "finance", "local", "Read ledgers and vouchers from Tally on your computer. Read only."),
   c("zoho-books", "Zoho Books", "finance", "soon", "Invoices, bills and contacts from Zoho Books (India)."),
   c("quickbooks", "QuickBooks", "finance", "soon", "Invoices and reports from QuickBooks."),
   c("xero", "Xero", "finance", "soon", "Invoices and reports from Xero."),
@@ -96,7 +98,7 @@ export const CONNECTOR_TERMS = {
   lead: "FINORCH works on any website through the extension. A connector is a direct link to an app, so a task needs fewer steps in your tab. FINORCH never sees your values in them.",
   search: "search connectors",
   noMatch: "No connector matches. Use the browser extension: it works on any website.",
-  state: { connected: "connected", soon: "coming soon", partner: "needs a partner", browser: "works in your tab" } satisfies Record<ConnectorState, string>,
+  state: { connected: "connected", soon: "coming soon", partner: "needs a partner", browser: "works in your tab", local: "on your computer" } satisfies Record<ConnectorState, string>,
   notify: "notify me",
   notifyLabel: (name: string) => `notify me when ${name} is ready`,
   notified: "we tell you",
@@ -105,6 +107,44 @@ export const CONNECTOR_TERMS = {
 } as const;
 
 export const connectorById = (id: string): Connector | undefined => CONNECTORS.find((x) => x.id === id);
+
+/** Connectors with a [connect] button (an app on this computer, through the extension). */
+export const canConnect = (x: Connector): boolean => x.state === "local";
+
+/**
+ * C3a (D-157): words of the TallyPrime [connect] button, its result line, the extension's permission window and the
+ * export summary. Error keys = `zTallyError` (ext-protocol.ts) plus the app's own `no_extension`.
+ */
+export const TALLY_TERMS = {
+  connect: "connect",
+  connectLabel: "connect TallyPrime on this computer",
+  testAgain: "test again",
+  testAgainLabel: "test the link to TallyPrime again",
+  working: "connecting…",
+  wait: "If FINORCH opens a small window, press allow in it.",
+  connected: "connected",
+  ok: (n: number) => `Connected to TallyPrime. Open companies: ${n}.`,
+  error: {
+    no_extension: "The FINORCH extension did not answer. Install it or turn it on, then press connect again.",
+    no_permission: "FINORCH has no permission to read Tally. Press connect, then press allow.",
+    not_reachable: "Tally is not open, or the HTTP server is off in Tally. Open Tally, then go to F1 Help > Settings > Connectivity and set port 9000.",
+    timeout: "Tally did not answer in time. Close the open screens in Tally and try again.",
+    too_big: "The Tally data is too large. Use a shorter date range.",
+    no_company: "Tally is open, but no company is open. Open a company in Tally.",
+    bad_reply: "Tally sent an answer that FINORCH cannot read.",
+    tally_error: "Tally did not accept the request. Open a company in Tally and try again.",
+  },
+  /** The extension's permission window (apps/extension/static/tally.html). */
+  ask: {
+    title: "Read TallyPrime",
+    lead: "Let FINORCH read TallyPrime on this computer? FINORCH only reads companies, ledgers and the day book. It never changes your Tally data.",
+    allow: "allow",
+    allowed: "Allowed. You can close this window.",
+    refused: "Not allowed. Close this window, or press allow again.",
+  },
+  /** What the AI and the chat may learn about an export: the file name, the rows and the columns. Never a value. */
+  saved: (name: string, rows: number, columns: readonly string[]) => `Saved ${name}: ${rows} rows. Columns: ${columns.join(", ")}.`,
+} as const;
 
 /** Connectors that can take a "notify me" (not working yet). */
 export const canNotify = (x: Connector): boolean => x.state === "soon" || x.state === "partner";

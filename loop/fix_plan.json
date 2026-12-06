@@ -2,7 +2,6 @@
   "spec": "specs/SPEC-3-finorch-m11.md",
   "note": "One plan (6 Dec 2026). The loop's own milestones M11-M14 (SPEC-3) come first (built by the loop, merged to main with tests: D-merge-m11). After them: the earlier milestones M1-M10 and M12-J (Part J, SPEC-4) from loop-live/fix_plan.json, kept for history; open there: H7 and J1 (owner).",
   "owner_must_choose": [
-    "P5(b): add the 'downloads' permission so receipts the portal downloads are kept as evidence?",
     "P5(c): rrweb DOM replay of runs (records page text; only with full masking) - spike or skip?",
     "Put the tagline 'THE WEB, AUTOMATED...' into the logo files now?",
     "v2 menu (schedules, clients, team) - when?"
@@ -665,7 +664,7 @@
           "id": "C3",
           "item": "Local: TallyPrime through the extension (localhost:9000), Zoho Books India (zohoapis.in)",
           "passes": false,
-          "notes": ""
+          "notes": "C3a TallyPrime done in lane/tally (D-157): extension optional permission + read-only whitelist (companies, ledgers, day book), CSV into session files, AI sees name/rows/columns only, [connect] on /connectors. Open: export from chat waits for the C1 tool interface (seam: exportTallyToSession in apps/web/src/lib/tally-link.ts); not yet tried against a real TallyPrime. Zoho next (C3b)."
         },
         {
           "id": "C4",
@@ -680,6 +679,15 @@
           "notes": "Owner: partner and licence choices."
         }
       ]
+    }
+  ],
+  "owner_chose": [
+    {
+      "id": "P5(b)",
+      "passes": true,
+      "decision": "D-158",
+      "item": "Add the 'downloads' permission so receipts the portal downloads are kept as evidence",
+      "notes": "Owner said build everything (6 Dec 2026). Built as an OPTIONAL permission, off until the user turns on Settings > this browser > 'Keep files the site downloads as evidence' (extension grant window, the browser's own prompt; off removes it). Downloads from the run tab's host during an active run: type pdf/png/jpeg/csv/xlsx/zip, <= 10 MB, magic bytes; uploaded to POST /api/extension/runs/:runId/evidence/download as evidence kind 'download' for the current step (<= 10 per run); skipped files noted via /evidence/missing (file_type, file_size, file_unread). AI sees only the masked file name and type (TrainingLoopState.files note). Evidence page shows the name. Tests: packages/shared/src/downloads.test.ts, apps/extension/src/downloads.test.ts, apps/web/src/lib/evidence-download.test.ts, apps/web/src/app/(app)/settings/downloads-toggle.test.ts. Branch lane/downloads (not merged). Shortcuts 266-269."
     }
   ]
 }
