@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { BUILT_IN_VALUES, isBuiltInValue, isProfileValueName, profileNameOf, sessionNameOf } from "./run-values.ts";
-import { profileValues, runValues, RUN_VALUE_SOURCES, PROFILE_VALUE_SOURCES } from "./schema.ts";
+import { CHAT_VALUE_SOURCES, chatValues, profileValues, runValues, RUN_VALUE_SOURCES, PROFILE_VALUE_SOURCES } from "./schema.ts";
 
 const mig = (f: string) => readFileSync(resolve(import.meta.dirname, "../migrations", f), "utf8");
 
@@ -49,4 +49,31 @@ test("V-6 built-ins and the name maps: session.x <-> profile.x", () => {
   assert.equal(profileNameOf("profile.pan"), "profile.pan");
   assert.equal(sessionNameOf("profile.gstin"), "session.gstin");
   assert.ok(isProfileValueName("profile.pan") && !isProfileValueName("session.pan") && !isProfileValueName("profile.PAN"));
+});
+
+test("0022 (CORE2-1b): kind marks the one profile session, chat_values wait for a chat's next run, data fix keeps history", () => {
+  const sql = mig("0022_order_values_fix.sql");
+  assert.match(sql, /ADD COLUMN "kind" text DEFAULT 'work' NOT NULL/);
+  assert.match(sql, /CREATE UNIQUE INDEX "work_sessions_one_profile" ON "work_sessions" \("user_id"\) WHERE kind = 'profile'/);
+  assert.match(sql, /CREATE TABLE "chat_values"[\s\S]*"chat_id" uuid NOT NULL REFERENCES "chats"\("id"\) ON DELETE CASCADE/);
+  assert.match(sql, /CONSTRAINT "chat_values_chat_id_name_unique" UNIQUE \("chat_id", "name"\)/);
+  assert.match(sql, /"vault_token" uuid NOT NULL REFERENCES "pii_vault"\("token"\)/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION orchesh_is_profile_fact\(n text\)/);
+  // The data fix deletes a profile row only where its history row still holds the value; never a session value.
+  assert.match(sql, /DELETE FROM "profile_values" pv USING "session_values" sv\s+WHERE sv\."vault_token" = pv\."vault_token" AND NOT orchesh_is_profile_fact/);
+  assert.doesNotMatch(sql, /DELETE FROM "session_values"|DROP TABLE "session_values"|TRUNCATE/i);
+  assert.match(sql.trim(), /SELECT orchesh_secure_tables\(\);$/, "RLS (owner_only on user_id) is applied last");
+  assert.equal(getTableConfig(chatValues).name, "chat_values");
+  assert.deepEqual([...CHAT_VALUE_SOURCES], ["you", "ai_ask", "upload"]);
+});
+
+test("0022 in the journal: last, after 0021 (a lower `when` is skipped by drizzle without an error)", () => {
+  const journal = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string; when: number }[] };
+  const e = journal.entries.find((x) => x.tag === "0022_order_values_fix");
+  assert.ok(e, "0022 is in the journal");
+  // idx = position (journal tests): 20 on this lane, 22 once main's 0019 / 0020 land before 0021 (renumbered at merge).
+  assert.equal(e.idx, journal.entries.length - 1);
+  assert.equal(journal.entries.at(-1), e);
+  assert.equal(e.when, 1796800000000);
+  for (const x of journal.entries) if (x !== e) assert.ok(x.when < e.when, `${x.tag} runs before 0022`);
 });

@@ -1,13 +1,19 @@
+import type { UploadScope } from "@/lib/session-upload";
+
 /**
  * Client side of a session upload (POST /api/sessions/:id/files, multipart `name` + `file`). `route` is
- * SESSION_UPLOAD_ROUTE (lib/sessions-api.ts) with `:id` in it. Returns an error text or null.
+ * SESSION_UPLOAD_ROUTE (lib/sessions-api.ts) with `:id` in it. CORE2-1b: `scope` names the order the file is given
+ * for (the run of a missing_data card, or the chat with no run open), so the values read from it go to that order.
+ * Returns an error text or null.
  */
 export async function uploadToSession(
-  route: string, sessionId: string, name: string, file: File, onProgress?: (loaded: number) => void,
+  route: string, sessionId: string, name: string, file: File, onProgress?: (loaded: number) => void, scope: UploadScope = {},
 ): Promise<string | null> {
   const body = new FormData();
   body.set("name", name);
   body.set("file", file);
+  if (scope.runId) body.set("runId", scope.runId);
+  else if (scope.chatId) body.set("chatId", scope.chatId);
   if (onProgress) return postWithProgress(route.replace(":id", encodeURIComponent(sessionId)), body, onProgress);
   try {
     const res = await fetch(route.replace(":id", encodeURIComponent(sessionId)), { method: "POST", body, redirect: "error" });

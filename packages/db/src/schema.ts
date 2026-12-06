@@ -341,7 +341,14 @@ export const workSessions = pgTable("work_sessions", {
   // Salt of the teach bind hashes (CONTRACT.md "Bind hash"), so they are computed once, at write time (FX1.3).
   bindSalt: text("bind_salt").notNull().default(sql`replace(gen_random_uuid()::text, '-', '')`),
   deleteAfter: ts("delete_after").notNull().default(sql`now() + interval '90 days'`),
-});
+  /**
+   * CORE2-1b (0022): `profile` marks the user's ONE profile work session (profile values' vault rows, the value salt);
+   * a partial unique index keeps it one per user. A title is the user's words and reserves nothing.
+   */
+  kind: text("kind").$type<WorkSessionKind>().notNull().default("work"),
+}, (t) => [uniqueIndex("work_sessions_one_profile").on(t.userId).where(sql`kind = 'profile'`)]);
+export const WORK_SESSION_KINDS = ["work", "profile"] as const;
+export type WorkSessionKind = (typeof WORK_SESSION_KINDS)[number];
 
 /** Ciphertext of every real value (R2, R3), keyed by work session. Decrypted only by readValueForTyping (FX1.3). */
 export const piiVault = pgTable("pii_vault", {
@@ -405,6 +412,29 @@ export const profileValues = pgTable("profile_values", {
   textHash: text("text_hash").notNull(),
   bindHash: text("bind_hash").notNull(),
 }, (t) => [unique().on(t.userId, t.name)]);
+
+/** CORE2-1b: where a chat value came from (the user's answer, an AI ask answered, a file attached in the chat). */
+export const CHAT_VALUE_SOURCES = ["you", "ai_ask", "upload"] as const;
+export type ChatValueSource = (typeof CHAT_VALUE_SOURCES)[number];
+
+/**
+ * CORE2-1b (0022, D-core2-1b2): task inputs the user gave in a chat with NO run open (an answer to the brain's ask, a
+ * file attached in the order box). They wait for the chat's next run: its start moves them into run_values and
+ * deletes them here, so they belong to that one order (V-2), never to the profile (V-5). Vault rows live in the work
+ * session the chat used (deleted with it).
+ */
+export const chatValues = pgTable("chat_values", {
+  ...owned(),
+  chatId: uuid("chat_id").notNull().references(() => chats.id, { onDelete: "cascade" }),
+  sessionId: uuid("session_id").notNull().references(() => workSessions.id),
+  name: text("name").notNull(), // session.<snake>, checked in SQL too
+  label: text("label").notNull(),
+  vaultToken: uuid("vault_token").notNull().references(() => piiVault.token),
+  source: text("source").$type<ChatValueSource>().notNull(),
+  valid: boolean("valid").notNull().default(false),
+  textHash: text("text_hash").notNull(),
+  bindHash: text("bind_hash").notNull(), // with the user's value salt
+}, (t) => [unique().on(t.chatId, t.name)]);
 
 /** Files the AI may name for UPLOAD (`file.pan_card`). Blob key `u/<user>/s/<session>/<id>`. */
 export const sessionFiles = pgTable("session_files", {

@@ -12,20 +12,24 @@
  * `copyRunValues` (decrypted and sealed again under a new vault token for the retried run; it never leaves the
  * function). Every other reader gets names, labels, sources, checks and hashes. Nothing here logs a value.
  */
-import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { FIELD_VALIDATORS, isSecretName, isSessionValueName, labelOfName, validatorOfName } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
 import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Tx } from "./client.ts";
 import {
-  piiVault, profileValues, runValues, runs, sessionValues, workSessions, type ProfileValueSource, type RunValueSource,
+  chatValues, piiVault, profileValues, runValues, runs, sessionValues, workSessions, type ChatValueSource, type ProfileValueSource,
+  type RunValueSource,
 } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
 import { SessionError, bindHash } from "./work-sessions.ts";
 
 const VALUE_MAX = 4096;
 const LABEL_MAX = 120;
-/** Title of the user's one profile work session (holds the profile values' vault rows; never expires). */
+/**
+ * Title of the user's one profile work session (holds the profile values' vault rows; never expires). A label only:
+ * CORE2-1b (0022) finds that session by `kind = 'profile'`, never by its title (an order "profile" may title a session).
+ */
 export const PROFILE_SESSION_TITLE = "profile";
 
 // ── Names ──────────────────────────────────────────────────────────────────
@@ -54,18 +58,26 @@ function checked(name: string, raw: string): { value: string; valid: boolean } {
 // ── The profile work session (vault rows of profile values; the user's value salt) ──
 
 /**
- * The user's one profile work session, made on first use. Title `profile`, `delete_after` infinity (the retention
- * sweep never takes it; `defaultWorkSession` skips it). Its `bind_salt` is the user's VALUE SALT: the bind hashes of
- * run values and profile values both use it, so one `{salt, binds}` list serves a run (CONTRACT.md "Bind hash").
+ * The user's one profile work session, made on first use: `kind` profile (CORE2-1b: unambiguous; the title is a
+ * label), `delete_after` far away (the retention sweep never takes it; `defaultWorkSession` skips it). Its
+ * `bind_salt` is the user's VALUE SALT: the bind hashes of run, chat and profile values all use it, so one
+ * `{salt, binds}` list serves a run (CONTRACT.md "Bind hash"). Race-safe: the partial unique index
+ * `work_sessions_one_profile` keeps one per user; a second first use at the same time inserts nothing and reads the
+ * winner's row.
  */
 export async function profileSession(tx: Tx, userId: string): Promise<{ id: string; bindSalt: string }> {
-  const [row] = await tx.select({ id: workSessions.id, bindSalt: workSessions.bindSalt }).from(workSessions)
-    .where(and(eq(workSessions.userId, userId), eq(workSessions.title, PROFILE_SESSION_TITLE)))
-    .orderBy(asc(workSessions.createdAt)).limit(1);
+  const find = () => tx.select({ id: workSessions.id, bindSalt: workSessions.bindSalt }).from(workSessions)
+    .where(and(eq(workSessions.userId, userId), eq(workSessions.kind, "profile"))).limit(1);
+  const [row] = await find();
   if (row) return row;
-  const [made] = await tx.insert(workSessions).values({ userId, title: PROFILE_SESSION_TITLE, deleteAfter: new Date("9999-12-31T00:00:00Z") })
+  const [made] = await tx.insert(workSessions)
+    .values({ userId, title: PROFILE_SESSION_TITLE, kind: "profile", deleteAfter: new Date("9999-12-31T00:00:00Z") })
+    .onConflictDoNothing({ target: workSessions.userId, where: sql`kind = 'profile'` })
     .returning({ id: workSessions.id, bindSalt: workSessions.bindSalt });
-  return made!;
+  if (made) return made;
+  const [won] = await find();
+  if (!won) throw new SessionError("not_found", "Profile session not found.");
+  return won;
 }
 
 async function runOf(tx: Tx, runId: string): Promise<{ userId: string; sessionId: string }> {
@@ -331,6 +343,10 @@ export async function runValueTags(tx: Tx, runId: string): Promise<{ exact: Map<
   const others = await tx.select({ h: runValues.textHash, b: runValues.bindHash }).from(runValues)
     .where(and(eq(runValues.userId, userId), ne(runValues.runId, runId), isNotNull(runValues.textHash)));
   for (const r of others) put(r.h, r.b, EARLIER_VALUE_TAG);
+  // CORE2-1b: values waiting in a chat for its next run are not this run's to type either.
+  for (const r of await tx.select({ h: chatValues.textHash, b: chatValues.bindHash }).from(chatValues).where(eq(chatValues.userId, userId))) {
+    put(r.h, r.b, EARLIER_VALUE_TAG);
+  }
   const old = await tx.select({ h: sessionValues.textHash }).from(sessionValues).where(and(eq(sessionValues.userId, userId), ne(sessionValues.textHash, "asked")));
   for (const r of old) put(r.h, null, EARLIER_VALUE_TAG); // other salt: exact match only
   return { exact, prefix: { salt, hashes } };
@@ -344,14 +360,17 @@ export async function runValueTags(tx: Tx, runId: string): Promise<{ exact: Map<
 export async function anyValueCheck(tx: Tx, userId?: string): Promise<(words: string) => boolean> {
   const bySalt = new Map<string, Set<string>>();
   const add = (salt: string, h: string | null) => { if (h) (bySalt.get(salt) ?? bySalt.set(salt, new Set()).get(salt)!).add(h); };
-  const profileOf = (uid: typeof runValues.userId | typeof profileValues.userId) =>
-    and(eq(workSessions.userId, uid), eq(workSessions.title, PROFILE_SESSION_TITLE));
+  const profileOf = (uid: typeof runValues.userId | typeof profileValues.userId | typeof chatValues.userId) =>
+    and(eq(workSessions.userId, uid), eq(workSessions.kind, "profile"));
   const run = await tx.select({ salt: workSessions.bindSalt, h: runValues.bindHash }).from(runValues)
     .innerJoin(workSessions, profileOf(runValues.userId)).where(userId ? eq(runValues.userId, userId) : undefined);
   for (const r of run) add(r.salt, r.h);
   const prof = await tx.select({ salt: workSessions.bindSalt, h: profileValues.bindHash }).from(profileValues)
     .innerJoin(workSessions, profileOf(profileValues.userId)).where(userId ? eq(profileValues.userId, userId) : undefined);
   for (const r of prof) add(r.salt, r.h);
+  const chat = await tx.select({ salt: workSessions.bindSalt, h: chatValues.bindHash }).from(chatValues)
+    .innerJoin(workSessions, profileOf(chatValues.userId)).where(userId ? eq(chatValues.userId, userId) : undefined);
+  for (const r of chat) add(r.salt, r.h);
   const old = await tx.select({ salt: workSessions.bindSalt, h: sessionValues.bindHash }).from(sessionValues)
     .innerJoin(workSessions, eq(workSessions.id, sessionValues.sessionId)).where(userId ? eq(sessionValues.userId, userId) : undefined);
   for (const r of old) add(r.salt, r.h);
@@ -416,4 +435,64 @@ export async function forgetProfileValue(tx: Tx, userId: string, name: string): 
   await tx.delete(sessionValues).where(and(eq(sessionValues.userId, userId), eq(sessionValues.vaultToken, r.token)));
   await tx.delete(piiVault).where(eq(piiVault.token, r.token));
   return true;
+}
+
+// ── Chat values (CORE2-1b: task inputs given in a chat with no run open; they wait for the chat's next run) ──
+
+/**
+ * Stores one task input of a chat that has no run open (D-core2-1b2): the answer to the brain's ask, a value read from
+ * a file attached in the order box. Encrypted under a new vault token in `sessionId` (the work session the chat uses),
+ * hashed like a run value. Replaces the chat's waiting value of the same name. Never the profile (V-5).
+ */
+export async function putChatValue(
+  tx: Tx,
+  v: { userId: string; chatId: string; sessionId: string; name: string; value: string; source: ChatValueSource; label?: string },
+): Promise<{ name: string; valid: boolean }> {
+  if (!isSessionValueName(v.name) || isBuiltInValue(v.name) || isSecretName(v.name)) throw new SessionError("bad_name", "A value name must be session.<snake_case>.");
+  const { value, valid } = checked(v.name, v.value);
+  const salt = (await profileSession(tx, v.userId)).bindSalt;
+  const token = uuidv7();
+  const sealed = await encrypt(keyProviderFromEnv(), value, token);
+  await tx.insert(piiVault).values({ userId: v.userId, sessionId: v.sessionId, token, piiType: v.name, ...sealed });
+  const label = (v.label?.trim() || labelOfName(v.name)).slice(0, LABEL_MAX);
+  const row = { vaultToken: token, source: v.source, valid, label, textHash: textHash(value), bindHash: bindHash(salt, value), sessionId: v.sessionId };
+  const [old] = await tx.select({ token: chatValues.vaultToken }).from(chatValues)
+    .where(and(eq(chatValues.chatId, v.chatId), eq(chatValues.name, v.name))).limit(1);
+  if (old) {
+    await tx.update(chatValues).set(row).where(and(eq(chatValues.chatId, v.chatId), eq(chatValues.name, v.name)));
+    await tx.delete(piiVault).where(eq(piiVault.token, old.token));
+  } else {
+    await tx.insert(chatValues).values({ userId: v.userId, chatId: v.chatId, name: v.name, ...row });
+  }
+  return { name: v.name, valid };
+}
+
+/** The values waiting in a chat for its next run: names, labels, sources, checks and hashes. Never a value. */
+export async function chatValueRows(tx: Tx, chatId: string): Promise<{ name: string; label: string; source: ChatValueSource; valid: boolean; textHash: string }[]> {
+  return tx.select({ name: chatValues.name, label: chatValues.label, source: chatValues.source, valid: chatValues.valid, textHash: chatValues.textHash })
+    .from(chatValues).where(eq(chatValues.chatId, chatId)).orderBy(asc(chatValues.name));
+}
+
+/**
+ * The chat's next run takes the chat's waiting values (D-core2-1b2, one value step at the start): each is sealed again
+ * under a new vault token in the run's work session (plaintext never leaves this function, as copyRunValues) and the
+ * chat row and its vault row go. A value given in the chat is newer than one a retry copied, so it replaces it. A run
+ * of another user or no chat: nothing. Returns the names moved.
+ */
+export async function takeChatValues(tx: Tx, t: { chatId: string; runId: string }): Promise<string[]> {
+  const run = await runOf(tx, t.runId);
+  const rows = await tx.select({ name: chatValues.name, label: chatValues.label, source: chatValues.source, token: chatValues.vaultToken })
+    .from(chatValues).where(and(eq(chatValues.chatId, t.chatId), eq(chatValues.userId, run.userId))).orderBy(asc(chatValues.name));
+  const out: string[] = [];
+  for (const r of rows) {
+    let value: string | null = await openVault(tx, r.token);
+    if (value !== null && value !== "") {
+      await putRunValue(tx, { userId: run.userId, runId: t.runId, name: r.name, value, source: r.source, label: r.label });
+      out.push(r.name);
+    }
+    value = null;
+    await tx.delete(chatValues).where(and(eq(chatValues.chatId, t.chatId), eq(chatValues.name, r.name)));
+    await tx.delete(piiVault).where(eq(piiVault.token, r.token));
+  }
+  return out;
 }

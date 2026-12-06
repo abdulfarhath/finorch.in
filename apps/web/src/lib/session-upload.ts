@@ -32,12 +32,24 @@ export function sniffMime(b: Buffer, name = ""): FileMime | null {
   return isCsvText(b, name) ? "text/csv" : null;
 }
 
-/** Multipart form of POST /api/sessions/:id/files. */
+/**
+ * Multipart form of POST /api/sessions/:id/files. CORE2-1b: `runId` = the run the file is given for (a missing_data
+ * card of that run), `chatId` = the chat it is attached in with no run open; the values read from it belong to that
+ * order (saveExtractedValues). Neither: a file given outside any order (profile facts only).
+ */
 export const zUploadForm = z.object({
   sessionId: z.uuid(),
   name: zSessionFileName,
   file: z.instanceof(File, { message: "Choose a file." }),
+  runId: z.uuid().optional(),
+  chatId: z.uuid().optional(),
 });
+
+/** The order a file is given for (CORE2-1b): the run of a missing_data card, or the chat with no run open. */
+export type UploadScope = { runId?: string; chatId?: string };
+
+/** Form value -> optional field (a missing or empty field is "not given"). */
+export const formOpt = (v: FormDataEntryValue | null | undefined): string | undefined => (typeof v === "string" && v ? v : undefined);
 
 /** Reads and checks one uploaded file. */
 export async function readUpload(file: File): Promise<{ body: Buffer; mime: FileMime }> {

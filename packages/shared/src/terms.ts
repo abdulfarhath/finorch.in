@@ -98,6 +98,23 @@ export const SHELL_TERMS = {
     memoryNoMatch: (q: string) => `No rule has “${q}” in it.`,
     /** Where a remembered rule applies (Settings › Memory). */
     memoryWhere: { me: "everywhere", site: "on", subagent: `for a ${TERMS.subagent}` },
+    /** CORE2-1b: Settings › Profile › saved details (the user's profile values, by name; never the value). */
+    saved: {
+      title: "saved details",
+      note: `${TERMS.orchestrator} types these for you in any task that needs them. Details for one task stay with that task.`,
+      empty: "Nothing saved yet. Details like your PAN or GSTIN show here when you save them.",
+      detail: "detail",
+      from: "from",
+      value: "value",
+      sources: { you: "you", upload: "a file", connector: "an app" },
+      hidden: "hidden",
+      check: "check it",
+      change: "change",
+      forget: "forget",
+      save: "save",
+      cancel: "cancel",
+      newValue: (label: string) => `New value for ${label}`,
+    },
   },
 } as const;
 
