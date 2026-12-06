@@ -1,13 +1,15 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { SETTINGS_TERMS as T } from "@orchesh/shared";
+import { SETTINGS_TERMS as T, SHELL_TERMS } from "@orchesh/shared";
+import { tokens } from "@/components/shell/shell-rules";
 import { fieldErrors } from "@/components/ui/field";
 import { zLimitsForm } from "@/lib/settings";
 import { saveLimit, type KeyResult } from "./keys-actions";
 
-/** The one monthly token limit and the warn percent (users.settings). */
-export function LimitCard({ monthlyTokenLimit, alertPct }: { monthlyTokenLimit: number; alertPct: number }) {
+/** The one monthly token limit and the warn percent (users.settings), and the tokens used this month. */
+export function LimitCard({ monthlyTokenLimit, alertPct, used }: { monthlyTokenLimit: number; alertPct: number; used: number }) {
+  const month = tokens(used);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState<KeyResult | null>(null);
   const [pending, setPending] = useState(false);
@@ -35,6 +37,10 @@ export function LimitCard({ monthlyTokenLimit, alertPct }: { monthlyTokenLimit: 
     <section className="panel" aria-labelledby="limit-h">
       <div className="section-head"><h2 id="limit-h">{T.limitHeading}</h2></div>
       <form onSubmit={onSubmit} noValidate className="well card">
+        <p className="limit-used">
+          <span className="small muted">{SHELL_TERMS.tokensThisMonth}</span>{" "}
+          <span className="value">{month.value}</span> <span className="readout">{SHELL_TERMS.tokUnit(month.unit)}</span>
+        </p>
         <div className="formrow">
           <div className="field">
             <label htmlFor="monthlyTokenLimit">{T.monthlyTokens}</label>

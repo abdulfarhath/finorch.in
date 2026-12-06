@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { HOST_RE } from "@/app/(app)/settings/rules/schema";
+import { HOST_RE } from "../../app/(app)/settings/rules/schema"; // relative: node:test (tsx from the repo root) has no "@/" alias
 import { ENUMS } from "./shared-shim";
-import { Id } from "./schemas";
 
 const zUuid = z.uuid();
+/** Same as schemas.ts `Id` (kept here: schemas.ts imports this file for the text card's `buttons`, M10 I2). */
+const Id = z.string().min(1).max(128);
 
 /**
  * The v2.1 chat card actions (moved here from the removed components/cards in FX4.4). `start_run`,
@@ -46,6 +47,18 @@ export const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("focus_tab"), ...runId }),
   z.strictObject({ type: z.literal("run_pause"), ...runId }),
   z.strictObject({ type: z.literal("run_stop"), ...runId }),
+  // M6 E4: the other-chat card: [go to it] opens that chat (navigation), [stop it] stops only that run, then the order
+  z.strictObject({ type: z.literal("open_chat"), chatId: Id }),
+  z.strictObject({ type: z.literal("stop_other"), ...runId, taskText: z.string().min(1).max(400) }),
+  // M3 C3: "I can't read this page yet" card: try again (start sent again + look) / I opened it (look again)
+  z.strictObject({ type: z.literal("load_retry"), ...runId }),
+  z.strictObject({ type: z.literal("load_opened"), ...runId }),
+  // M8 F3: "I see no change on the page. Continue anyway?" [yes]: save the user's step as it is and go on
+  // Review 6 Dec: `stepId` ties [yes] to the step it asked about; an old [yes] for another step only checks the page.
+  z.strictObject({ type: z.literal("done_anyway"), ...runId, stepId: z.string().min(1).max(64).optional() }),
+  // M5 D3: text card of a taught rule: [forget] deletes it, [keep this] approves a rule proposed from a hint
+  z.strictObject({ type: z.literal("memory_forget"), memoryId: Id }),
+  z.strictObject({ type: z.literal("memory_keep"), memoryId: Id }),
   z.strictObject({ type: z.literal("gate_input_save"), ...runId, stepNo: z.number().int(), value: z.string().max(200) }),
   // field_review
   z.strictObject({ type: z.literal("vault_reveal"), ...runId, key: z.string().max(120) }),

@@ -1,20 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SHELL_TERMS, slashFocuses } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ActivityPanel } from "./ActivityPanel";
-import { ExtensionLink } from "./ExtensionLink";
+import { ExtBanner, ExtLinkContext, useExtLink } from "./ExtensionLink";
+import { NowSlotContext } from "./now-slot";
+import { nowPlace, pageHasPanel, showPanel } from "./shell-rules";
 import { SideNav } from "./SideNav";
 
 const POLL_MS = 5000;
-/** Pages drawn without the activity panel (".app.two" in the design: settings, welcome, states, templates). */
-const NO_PANEL = ["/settings", "/states"];
+/** At and above this width the right panel is a side column (shell.css); below it stacks under the page. */
+const WIDE = "(min-width: 60.0625rem)";
 
 /**
- * Hallmark shell (FX3.3, Main.html): side nav · main · right panel. Holds the server-rendered shell data and
+ * Hallmark shell (FX3.3, Main.html): icon rail · main · right panel. Holds the server-rendered shell data and
  * polls GET /api/shell every 5 s while the tab is visible, so "your turn" and "on mission" stay live.
+ * M4 W4: the right panel shows only when something needs the user or a run is live (shell-rules.ts `showPanel`).
+ * M4 W6: the extension status is a dot in the rail when fine and a one-line banner on top of main when broken.
  */
 export function AppFrame({ initial, extensionId, children }: { initial: ShellData; extensionId: string | null; children: React.ReactNode }) {
   const pathname = usePathname();
@@ -22,6 +26,20 @@ export function AppFrame({ initial, extensionId, children }: { initial: ShellDat
   const [data, setData] = useState(initial);
   const [said, setSaid] = useState("");
   const [seen, setSeen] = useState(initial);
+  const ext = useExtLink(extensionId);
+  // M2 U1: the "now" slot in the panel and how many <NowPortal>s (the chat's live run) want it.
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [localCount, setLocalCount] = useState(0);
+  const setLive = useCallback((d: 1 | -1) => setLocalCount((n) => Math.max(0, n + d)), []);
+  // null until the media query ran (review fix 11: the "now" content waits for it).
+  const [wide, setWide] = useState<boolean | null>(null);
+  useEffect(() => {
+    const mq = window.matchMedia(WIDE);
+    const on = () => setWide(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
 
   // A server render (revalidatePath after an action) brings fresh data: take it.
   if (seen !== initial) {
@@ -74,19 +92,32 @@ export function AppFrame({ initial, extensionId, children }: { initial: ShellDat
     return () => window.removeEventListener("keydown", onKey);
   }, [router]);
 
-  // /runs/<id> draws its own right column (this run, control, your turn: RunTraining.html).
-  const panel = !NO_PANEL.some((p) => pathname === p || pathname.startsWith(`${p}/`)) && !/^\/runs\/[^/]+$/.test(pathname);
+  const localLive = localCount > 0;
+  const panel = showPanel({
+    path: pathname,
+    open: data.yourTurn.length + data.pendingRules.length,
+    liveRuns: data.onMission.length,
+    // On a narrow screen the chat draws its run inline, so it alone does not open the panel.
+    localLive,
+    wide: wide === true,
+  });
+  const nowSlot = useMemo(() => {
+    const s = panel && wide ? slot : null;
+    return { slot: s, setLive, place: nowPlace({ wide, panelPage: pageHasPanel(pathname), slot: !!s }) };
+  }, [panel, wide, slot, setLive, pathname]);
   return (
-    <div className="shell-scroll">
-      <div className={`hm app shell${panel ? "" : " two"}`}>
-        <SideNav data={data} />
-        <main id="main" tabIndex={-1} className="main">
-          {children}
-          <ExtensionLink extensionId={extensionId} />
-        </main>
-        {panel && <ActivityPanel data={data} />}
+    <NowSlotContext.Provider value={nowSlot}>
+      <div className="shell-scroll">
+        <div className={`hm app shell${panel ? "" : " two"}`}>
+          <SideNav data={data} ext={ext} />
+          <main id="main" tabIndex={-1} className="main">
+            <ExtBanner ext={ext} />
+            <ExtLinkContext.Provider value={ext}>{children}</ExtLinkContext.Provider>
+          </main>
+          {panel && <ActivityPanel data={data} nowRef={setSlot} localLive={localLive} wide={wide === true} />}
+        </div>
+        <div role="status" aria-live="polite" className="sr-only">{said}</div>
       </div>
-      <div role="status" aria-live="polite" className="sr-only">{said}</div>
-    </div>
+    </NowSlotContext.Provider>
   );
 }

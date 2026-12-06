@@ -5,7 +5,7 @@
 // and books the biometric visit on its own site); they say so on the page.
 // Built, never run by the builder (R15, B3). Run: `pnpm sim`.
 import { randomUUID } from "node:crypto";
-import { mailFixture } from "./fixtures.ts";
+import { chatFixture, mailFixture } from "./fixtures.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { prefillAll, promoterCount, simClient } from "./clients.ts";
@@ -555,6 +555,7 @@ async function route(s: Session, path: string, post: boolean, posted: Posted, q:
     case "/registration/ack": return ack(s);
     // Simulator controls for e2e/eval drivers: fresh session (drift via ?drift=), or a canary client pre-filled up to Part B.
     case "/fixture/mail": return { html: mailFixture() }; // E2E fixture (Gmail compose case), not a portal page
+    case "/fixture/chat": return { html: chatFixture() }; // D-click2 fixture (WhatsApp chat list), not a portal page
     case "/sim/reset": return go("/");
     case "/sim/prefill": {
       const c = simClient(q.get("client") ?? "");

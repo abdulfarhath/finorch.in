@@ -3,8 +3,17 @@ import { RUNS_TERMS } from "@orchesh/shared";
 
 const TZ = "Asia/Kolkata";
 
-/** Short run number for readouts ("run 0f3a"), same as the shell. */
+/** Short run number for readouts ("run 0f3a"): the run page and the files list only, where it is an id. */
 export const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
+
+/**
+ * How a run is named in the chat, cards and side panel: its order, else its saved subagent, in quotes
+ * ("run “message hi to chinnu…”"). Never the id letters: "run aeea" was read as the name of a skill.
+ */
+export function runName(r: { subagent?: string | null; goal?: string | null }): string {
+  const s = (r.goal ?? r.subagent ?? "").replace(/\s+/g, " ").trim() || "training";
+  return `“${s.length > 32 ? `${s.slice(0, 31)}…` : s}”`;
+}
 
 /** 640 · 1.4k · 1.2m. */
 export function fmtTok(n: number): string {

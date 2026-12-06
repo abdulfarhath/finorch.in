@@ -12,10 +12,29 @@ export type LiveLineEvent =
   | { type: "end"; runId: string }
   | { type: "dispatch" | "error"; runId?: string };
 
+/**
+ * M9 H6: the step a live run is on = steps done (run_steps with ok = true) + 1. The panel's live line and the chat's
+ * run card both count with this, from the same rows, so they never show two different numbers.
+ */
+export const stepNoOf = (done: number): number => Math.max(0, done) + 1;
+
 /** "Step <done + 1>[ of about <expected>][: <step>]". */
 export function liveLineText(p: { done: number; expected?: number | null; step?: string | null }): string {
   const of = p.expected ? ` of about ${p.expected}` : "";
-  return `Step ${p.done + 1}${of}${p.step ? `: ${p.step}` : ""}`;
+  return `Step ${stepNoOf(p.done)}${of}${p.step ? `: ${p.step}` : ""}`;
+}
+
+const STATUS_WORD: Record<string, string> = {
+  queued: "working", running: "working", waiting_human: "your turn", ready_to_submit: "your turn", paused: "paused",
+};
+
+/**
+ * M9 H6 (owner, 6 Dec: the run card's mono chips): the run card's ONE status line, plain words: "working · step 3",
+ * "your turn · step 2", "paused · step 2"; an ended run says only "done" / "failed" / "stopped".
+ */
+export function runStatusLine(status: string, done: number): string {
+  const word = STATUS_WORD[status];
+  return word ? `${word} · step ${stepNoOf(done)}` : status;
 }
 
 /** One line per run: a status event replaces that run's line in place; `end` drops it; other events change nothing. */

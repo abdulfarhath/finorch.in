@@ -23,6 +23,11 @@ export interface SnapNode<R = unknown> {
   /** `label` is the name of an inner icon (alt / aria-label / title of a child node), not the control's own name. */
   iconName?: boolean;
   /**
+   * A focusable list / grid row (`role=listitem|row|gridcell`) with a markup name in `label` (adapter): a button when it
+   * holds no other control (a WhatsApp chat row in the chat list or the search results).
+   */
+  row?: boolean;
+  /**
    * First stable one of `data-testid`, `id`, `name` (stable.ts), set by the adapter only when the control has no label
    * of its own. Page markup, not a user value; the value guard still runs on it. Not part of the page signature.
    */
@@ -63,6 +68,11 @@ export interface SnapEl {
    */
   icon?: true;
   /**
+   * A focusable list / grid row shown as a button (`SnapNode.row`: a WhatsApp chat row). Its label is the row's title,
+   * which is user content (a chat named "Amazon Pay"): a gate word in it guards the row but does not open a gate.
+   */
+  row?: true;
+  /**
    * A control with no kept label: its stable site-written id (`SnapNode.key`). The step saver stores it as `#<key>`
    * so replay does not depend on position. Never in the page signature, never in the AI's tables (D-150).
    */
@@ -102,6 +112,39 @@ export function fnv64(s: string): string {
   return h.toString(16).padStart(16, "0");
 }
 
+/** 64-bit FNV-1a hash as two 32-bit halves (same bytes as fnv64; no BigInt). FNV prime = 2^40 + 0x1b3. */
+export const fnv64Hex = (hi: number, lo: number) => hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+
+/**
+ * Calls `each(hi, lo, k)` with fnv64(head + tail.slice(0, k)) as two 32-bit halves, for every k from `min` to
+ * min(tail.length, max), in one pass (M9 H1: the server hashes word prefixes of page labels to match them with
+ * value hashes, no decrypt). Numbers, not strings, so a caller can drop most prefixes by `hi` before it builds a hex.
+ */
+export function fnv64PrefixScan(head: string, tail: string, min: number, max: number, each: (hi: number, lo: number, k: number) => void): void {
+  let hi = 0xcbf29ce4, lo = 0x84222325;
+  const step = (byte: number) => {
+    lo = (lo ^ byte) >>> 0;
+    const l = lo * 0x1b3;
+    hi = (Math.imul(hi, 0x1b3) + Math.floor(l / 0x100000000) + ((lo << 8) >>> 0)) >>> 0;
+    lo = l >>> 0;
+  };
+  for (let i = 0; i < head.length; i++) { const c = head.charCodeAt(i); step(c & 0xff); step(c >> 8); }
+  const end = Math.min(tail.length, max);
+  for (let k = 1; k <= end; k++) {
+    const c = tail.charCodeAt(k - 1);
+    step(c & 0xff);
+    step(c >> 8);
+    if (k >= min) each(hi, lo, k);
+  }
+}
+
+/** fnv64(head + tail.slice(0, k)) for every k from `min` to min(tail.length, max), as hex (fnv64PrefixScan). */
+export function fnv64Prefixes(head: string, tail: string, min: number, max = Infinity): string[] {
+  const out: string[] = [];
+  fnv64PrefixScan(head, tail, min, max, (hi, lo) => out.push(fnv64Hex(hi, lo)));
+  return out;
+}
+
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** Hash used for the static text set. The server uses it to drop profile values from the set (docs/03 §4). */
@@ -136,6 +179,7 @@ const SECRET = /password|passcode|otp|one-time|captcha/i;
 function roleOf(n: SnapNode<unknown>): Role | undefined {
   const aria = ARIA_ROLES[(n.attrs.role ?? "").trim().split(/\s+/)[0] ?? ""];
   if (aria) return aria;
+  if (n.row && n.label && !hasControl(n)) return "button";
   switch (n.tag) {
     case "input": {
       const t = (n.attrs.type ?? "text").toLowerCase();
@@ -192,6 +236,7 @@ interface Raw<R> {
   selected?: string;
   layer: boolean;
   icon?: boolean;
+  row?: boolean;
   key?: string;
   ref?: R;
 }
@@ -214,7 +259,8 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
     const state = secret ? undefined : field ? stateOf(n) : stateOf(n) === "disabled" ? "disabled" : undefined;
     const isLabel = role !== "link" || n.label !== undefined;
     const icon = n.iconName === true && !!n.label && name === n.label;
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, key: n.key, ref: n.ref });
+    const row = n.row === true && role === "button";
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, key: n.key, ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
     if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet, layer);
     return;
@@ -271,6 +317,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     const el: SnapEl = { id, role: r.role, ...keep(r.name, r.isLabel) };
     if (r.layer) el.layer = true;
     if (r.icon && el.label !== undefined) el.icon = true;
+    if (r.row) el.row = true;
     if (r.secret) return { ...el, secret: true };
     if (r.key && el.label === undefined && CONTROL_ROLES.has(r.role) && !looksLikeValue(r.key)) el.key = r.key;
     if (r.state) el.state = r.state;
@@ -296,21 +343,33 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
   };
 }
 
+/**
+ * P0 (D-143): page text sits inside a `<page>` block of the prompt and JSON.stringify does not escape `<` / `>`, so
+ * a label holding `</page>` could close the block early. Every page string that enters an AI table goes through
+ * this: `<` -> `‹`, `>` -> `›`. The snapshotter strips both already (clip); this also covers a snapshot that came
+ * from the extension (a trust boundary) or a label rewritten after the snapshot.
+ */
+export const escapeTags = (t: string) => t.replace(/</g, "\u2039").replace(/>/g, "\u203a");
+const q = (t: string) => JSON.stringify(escapeTags(t));
+
 /** The `{{snapshot}}` table for prompts (docs/03 §1). Never includes text_hashes. */
 export function toTable(s: Snapshot): string {
-  const lines = [`page_sig: ${s.page_sig}  url_path: ${s.url_path}`];
+  const lines = [tableHead(s)];
   for (const el of s.els) {
     let line = `[${el.id}] ${el.role}`;
-    if (el.label !== undefined) line += ` ${JSON.stringify(el.label)}`;
+    if (el.label !== undefined) line += ` ${q(el.label)}`;
     else if (el.shape) line += ` <${el.role === "text" ? "para" : "text"} len=${el.shape.len} digits=${el.shape.digits ? "yes" : "no"}>`;
     if (el.secret) line += " secret";
     if (el.opts !== undefined) line += ` opts:${el.opts}`;
-    if (el.selected !== undefined) line += ` selected=${JSON.stringify(el.selected)}`;
+    if (el.selected !== undefined) line += ` selected=${q(el.selected)}`;
     if (el.state) line += ` state=${el.state}`;
     lines.push(line);
   }
   return lines.join("\n");
 }
+
+/** First line of both tables. url_path comes from the page too: escaped like a label. */
+const tableHead = (s: Snapshot) => `page_sig: ${escapeTags(s.page_sig)}  url_path: ${escapeTags(s.url_path)}`;
 
 /** Hard budget of the explorer's page table (~1.8–2k tokens at ~3.5–4 chars per token). */
 export const EXPLORER_TABLE_CHARS = 7_000;
@@ -365,8 +424,9 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): PageDelta {
  *   3. the same (role, label) again as link / text / button / tab: dropped after the first;
  *   4. a run of more than RUN_KEEP links / texts in a row (no field, button or heading between): the first RUN_KEEP
  *      + one "+K more like these" line;
- *   5. still over `maxChars`: texts from the end, then links from the end, then everything else from the end.
- * Fields, buttons, tabs, errors and headings are kept before anything else. Never text_hashes, never values.
+ *   5. still over `maxChars`: texts from the end, then links from the end, then buttons / tabs / headings / errors
+ *      from the end, then fields from the end.
+ * Fields, buttons, tabs, errors and headings are kept before anything else; fields longest. Never text_hashes, never values.
  *
  * PRIORITY rows = elements inside an open dialog / top layer (`layer`) and elements that are new since the last
  * action (`delta.fresh`). They are listed FIRST, are never part of (3) or (4) against the static page, and (5) cuts
@@ -408,15 +468,17 @@ export function toBudgetTable(s: Snapshot, maxChars = EXPLORER_TABLE_CHARS, delt
     rows.push({ id: el.id, role: el.role, line: lineOf(el), pri });
   }
   flush();
-  const head = `page_sig: ${s.page_sig}  url_path: ${s.url_path}`;
+  // (5) tiers: a field is cut last (a long list of row buttons before WhatsApp's message box must not push it out, L3).
+  const tierOf = (role: Role) => role === "text" || role === "link" ? role : FIELD_ROLES.has(role) ? "field" : "other";
+  const head = tableHead(s);
   let size = rows.reduce((n, r) => n + r.line.length + 1, head.length + 400);
   const drop = new Set<number>();
   let cut = 0;
   for (const pri of [false, true]) { // (5): the static page first, the dialog / new elements last
-    for (const tier of ["text", "link", null] as const) {
+    for (const tier of ["text", "link", "other", "field"] as const) {
       for (let i = rows.length - 1; i >= 0 && size > maxChars; i--) {
         const r = rows[i]!;
-        if (r.pri !== pri || drop.has(i) || (tier !== null && r.role !== tier)) continue;
+        if (r.pri !== pri || drop.has(i) || tierOf(r.role) !== tier) continue;
         drop.add(i);
         size -= r.line.length + 1;
         if (!r.note) cut++;

@@ -1,6 +1,7 @@
 /* Small additions the Hallmark design CSS lacks, for the answer templates only. Uses Hallmark variables. */
 .tpl-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.tpl-title { margin: 0; font-family: var(--font-body); font-size: var(--text-md); font-weight: 500; letter-spacing: normal; line-height: 1.4; text-transform: none; }
+/* Card title: one calm style (owner, 2026-12-06). `.hm` is needed to beat `.hm h3` (display serif, line-height 1). */
+.hm .tpl-title { margin: 0; font-family: var(--font-body); font-size: var(--text-md); font-weight: 600; letter-spacing: normal; line-height: 1.4; text-transform: none; text-wrap: pretty; }
 .tpl-card--wait { border-color: color-mix(in oklab, var(--color-accent) 50%, var(--color-rule)); }
 .tpl-card--err { border-color: var(--color-error); }
 .tpl-state { display: inline-flex; align-items: center; gap: var(--space-2xs); white-space: nowrap; }
@@ -19,7 +20,7 @@
 .tpl-thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
 .tpl-thumbs__reasons { display: flex; flex-wrap: wrap; gap: var(--space-2xs); flex-basis: 100%; }
 .tpl-thumb, .tpl-thumbs__reasons button {
-  display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 32px; min-width: 32px; justify-content: center;
+  display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: var(--control-xs); min-width: var(--control-xs); justify-content: center;
   padding: 0 var(--space-xs); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-pill);
   background: transparent; color: var(--color-ink); font: inherit; font-size: var(--text-xs); cursor: pointer;
 }
@@ -27,20 +28,20 @@
   border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 14%, transparent);
 }
 .tpl-thumb:focus-visible, .tpl-thumbs__reasons button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-/* loop 8.8: kept cards: step track, chips, "saved subagent" / "learning" badge (tokens only, light and dark) */
+/* loop 8.8: kept cards: step track (tokens only, light and dark) */
 .tpl-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .tpl-step {
-  position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center;
+  position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center;
   gap: var(--space-sm); padding: var(--space-2xs) 0;
 }
 .tpl-step + .tpl-step::before {
-  content: ""; position: absolute; left: 11px; top: calc(-1 * var(--space-2xs)); height: calc(2 * var(--space-2xs));
-  border-left: 2px solid var(--color-rule);
+  content: ""; position: absolute; left: 9.5px; top: calc(-1 * var(--space-2xs)); height: calc(2 * var(--space-2xs));
+  border-left: var(--rule-hair) solid var(--color-rule-2);
 }
 .tpl-step__no {
-  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius-pill);
-  border: 2px solid var(--color-rule-2); background: var(--color-paper-2); color: var(--color-ink-2);
-  font: 500 var(--text-xs)/1 var(--font-outlier);
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: var(--radius-pill);
+  border: 1.5px solid var(--color-rule-2); background: var(--color-paper-2); color: var(--color-ink-2);
+  font: 500 var(--text-xs)/1 var(--font-body);
 }
 .tpl-step--done .tpl-step__no { border-color: var(--color-live); color: var(--color-live); }
 .tpl-step--running .tpl-step__no { border-color: var(--color-live); background: color-mix(in oklab, var(--color-live) 16%, var(--color-paper-2)); color: var(--color-ink); }
@@ -49,18 +50,84 @@
 .tpl-step--todo .tpl-step__no { border-style: dashed; color: var(--color-muted); }
 .tpl-step--todo .tpl-step__text { color: var(--color-muted); }
 .tpl-step__text { min-width: 0; overflow-wrap: anywhere; }
-.tpl-step__meta { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs); }
-.tpl-chip {
-  display: inline-flex; align-items: center; min-height: 22px; padding: 0 var(--space-xs); border-radius: var(--radius-pill);
-  border: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-2); color: var(--color-ink-2);
-  font: 400 var(--text-xs)/1.4 var(--font-outlier); text-transform: lowercase; white-space: nowrap;
-}
-.tpl-badge {
-  display: inline-flex; align-items: center; min-height: 22px; padding: 0 var(--space-xs); border-radius: var(--radius-bar);
-  border: var(--rule-hair) solid currentColor; font: 500 var(--text-xs)/1.4 var(--font-outlier); text-transform: lowercase; white-space: nowrap;
-}
-.tpl-badge--saved { color: var(--color-live); background: color-mix(in oklab, var(--color-live) 12%, transparent); }
-.tpl-badge--learning { color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 12%, transparent); }
+.tpl-step__meta { white-space: nowrap; font-size: var(--text-sm); color: var(--color-ink-2); }
+/* M9 H6 (owner, 6 Dec): no mono and no boxed chips on the run card: plain small words, state by word + colour */
+.hm .tpl-status { margin: 0; font-family: var(--font-body); font-size: var(--text-sm); line-height: 1.4; color: var(--color-ink-2); }
+.hm .tpl-step__meta.is-live, .hm .tpl-status.is-live { color: var(--color-live); }
+.hm .tpl-step__meta.is-wait, .hm .tpl-status.is-wait { color: var(--color-accent); }
+.hm .tpl-step__meta.is-err, .hm .tpl-status.is-err { color: var(--color-error); }
 /* text card: inline code and wrapped paragraphs (renderers/data.tsx) */
 .tpl-wrap { overflow-wrap: anywhere; }
 .tpl-code { padding: 0 var(--space-3xs); border-radius: var(--radius-bar); background: var(--color-paper-3); font: 400 0.9em/1.4 var(--font-outlier); }
+/* M4 W2 (owner, 6 Dec 2026: "small, neat and simple"): one-line title, small card buttons, current step + "N steps" toggle */
+/* `.hm` beats `.hm .tpl-title` (its `text-wrap: pretty` would turn wrapping back on) */
+.hm .tpl-one-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-wrap: nowrap; }
+.btn.tpl-btn { min-height: var(--control-xs); padding-inline: var(--space-sm); border-radius: 8px; font-size: var(--text-sm); }
+.tpl-btn.btn--ghost { color: var(--color-ink); background: transparent; }
+.tpl-btn.btn--ghost:hover { background: color-mix(in oklab, var(--color-ink) 8%, transparent); }
+.tpl-btn.btn--ghost:active { background: color-mix(in oklab, var(--color-ink) 12%, transparent); }
+.tpl-now { font-size: var(--text-sm); color: var(--color-ink-2); }
+.tpl-more > summary {
+  display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 24px; padding-right: var(--space-2xs);
+  border-radius: 8px; color: var(--color-ink-2); font-size: var(--text-sm); cursor: pointer; list-style: none;
+}
+.tpl-more > summary::-webkit-details-marker { display: none; }
+.tpl-more > summary:hover { color: var(--color-ink); }
+.tpl-more > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.tpl-more__icon { transition: transform var(--dur-micro) var(--ease-out); }
+.tpl-more[open] .tpl-more__icon { transform: rotate(90deg); }
+.tpl-more[open] > summary { margin-bottom: var(--space-2xs); }
+@media (prefers-reduced-motion: reduce) { .tpl-more__icon { transition: none; } }
+/* M10 I7 (owner, 6 Dec 2026: "exactly like running an agent in Claude Code"): answers said as words (Say): one
+ * sentence, then an inline row of small buttons; no title bar, no box of its own. */
+.tpl-say { gap: var(--space-xs); }
+.tpl-say > p { margin: 0; }
+.hm .tpl-fine { margin: 0; font-size: var(--text-sm); line-height: 20px; color: var(--color-ink-2); }
+.tpl-lead { font-weight: 600; }
+.tpl-lead.is-wait { color: var(--color-accent); }
+.tpl-lead.is-err { color: var(--color-error); }
+/* run steps as tool-call lines: "● opened web.whatsapp.com ✓"; dot colour = state, words grey */
+.tpl-run { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2xs); font-size: var(--text-sm); line-height: 20px; color: var(--color-ink-2); }
+.tpl-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.tpl-line { display: flex; align-items: flex-start; gap: var(--space-xs); min-width: 0; }
+.tpl-line__mark { flex: none; display: grid; place-items: center; width: 8px; height: 20px; color: var(--color-muted); }
+.tpl-line__mark::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tpl-line.is-ok .tpl-line__mark { color: var(--color-live); }
+.tpl-line.is-fail .tpl-line__mark { color: var(--color-error); }
+.tpl-line.is-work .tpl-line__mark { color: var(--color-ink-2); }
+.tpl-line.is-work .tpl-line__mark::before { width: 8px; height: 8px; box-sizing: border-box; background: none; border: 1.5px solid currentColor; border-right-color: transparent; animation: tpl-spin 800ms linear infinite; }
+.tpl-line.is-work .tpl-line__text { color: var(--color-ink); }
+.tpl-line__text { min-width: 0; overflow-wrap: anywhere; }
+.tpl-line__tick { color: var(--color-live); }
+.tpl-line__x { color: var(--color-error); }
+@keyframes tpl-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tpl-line.is-work .tpl-line__mark::before { animation: none; } }
+/* small text buttons of a run ([pause] [stop], "+N more"); 24px tall targets, words line up with the step text */
+.tpl-run__acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); padding-left: var(--space-sm); }
+.tpl-run > .tpl-tiny { margin-left: var(--space-sm); }
+.tpl-tiny {
+  display: inline-flex; align-items: center; min-height: 24px; padding: 0 var(--space-2xs); border: 0; border-radius: 8px;
+  background: transparent; color: var(--color-ink-2); font: inherit; font-size: var(--text-sm); cursor: pointer;
+}
+.tpl-tiny:hover { color: var(--color-ink); background: color-mix(in oklab, var(--color-ink) 8%, transparent); }
+.tpl-tiny:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.tpl-tiny-q { color: var(--color-ink); padding-left: var(--space-2xs); }
+/* "show what I typed" rows and evidence rows: name, masked value, mark, small buttons; no table */
+.tpl-vals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }
+.tpl-val { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-xs); font-size: var(--text-sm); line-height: 20px; }
+.tpl-val__name { color: var(--color-ink-2); }
+.tpl-val .btn.tpl-btn { min-height: 24px; padding-inline: var(--space-2xs); }
+/* I4: compact input in the bubble: [value ••••] [eye] [save] */
+.tpl-ask { display: flex; flex-direction: column; gap: var(--space-2xs); }
+.tpl-inline { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; }
+.tpl-inline > .input, .tpl-inline > .select { flex: 1 1 auto; min-width: 0; border-radius: 8px; }
+.tpl-eye {
+  flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--color-ink-2); cursor: pointer;
+}
+.tpl-eye:hover { color: var(--color-ink); background: color-mix(in oklab, var(--color-ink) 8%, transparent); }
+.tpl-eye:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.tpl-fine .tpl-eye { width: 24px; height: 20px; vertical-align: bottom; margin-left: var(--space-2xs); }
+/* I7: words in chat buttons and asked-value labels show as written ("I pressed Send", "Message to send"); Hallmark
+ * lower-cases every button and label, which turned "I" into "i" */
+.hm .tpl-btn, .hm .tpl-tiny, .hm .tpl-ask label { text-transform: none; }

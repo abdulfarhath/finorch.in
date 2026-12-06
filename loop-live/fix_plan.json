@@ -1,0 +1,443 @@
+{
+  "goal": "An order like 'message chinnu saying hi on whatsapp' runs end to end in learning mode without wrong values, dead ends or wrong clicks.",
+  "milestones": [
+    {
+      "id": "M1",
+      "title": "WhatsApp message flow",
+      "reviewed": false,
+      "items": [
+        {
+          "id": "L1",
+          "title": "A hint may name a value that is already in the order",
+          "done_means": "hintHasValue ignores word runs that also appear in the order text (the AI already sees the order). 'click on chinnu just below the search box' for order 'message chinnu saying hi on whatsapp' is taken as a hint.",
+          "test": "apps/web/src/lib/engine/hints.test.ts",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "L2",
+          "title": "An answer typed for one task is not reused by the next task",
+          "done_means": "Free-text values the user typed on an ASK (no validator: search term, contact name, message) are emptied at the next run start like order values. Values with a validator (PAN, GSTIN, email, phone, IFSC...) and file values stay. Decision row logged.",
+          "test": "apps/web/src/lib/order-leak.test.ts",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "L3",
+          "title": "The AI sees and can type into a rich-text message box",
+          "done_means": "The snapshot lists a contenteditable / role=textbox editor (WhatsApp 'Type a message') as a field with its aria-label. The extension types into it so the site's editor registers the text (insertText / InputEvent, not .value). Send by Enter or the send button works in a fixture.",
+          "test": "packages/snapshot/src/dom.test.ts + extension typing test",
+          "passes": true,
+          "notes": "bdbb418. Send stays guarded by D-108 (a Send button is the user's, R4): the AI types the message; its click on Send becomes the user's turn. Ungating needs an owner change of D-108. No PRESS/Enter op exists."
+        },
+        {
+          "id": "L4",
+          "title": "Skeptical review of M1",
+          "done_means": "A fresh reviewer agent checks the merged diff for R2/R3/R4 breaks, wrong logic and missing tests; findings become new items.",
+          "test": "pnpm typecheck && pnpm test",
+          "passes": true,
+          "notes": "review done 6 Dec: 1 blocker, 6 should-fix, 4 nits -> M1b"
+        }
+      ]
+    },
+    {
+      "id": "M1b",
+      "title": "Review fixes",
+      "reviewed": false,
+      "items": [
+        {
+          "id": "R1",
+          "title": "BLOCKER hint value check: punctuation, long values, passwords",
+          "test": "hints.test.ts",
+          "passes": true,
+          "notes": "f9fe260: all run lengths, 3 normalisations (as typed / run edges / word edges), hashes only; hintHasSecret; pageHasSecret on live snap. Open: chat/actions.ts stores the raw words as a user card before hintTraining refuses (chat lane)."
+        },
+        {
+          "id": "R2",
+          "title": "Row buttons only guard, never open false R4 gates",
+          "test": "packages/snapshot gates/dom tests",
+          "passes": true,
+          "notes": "19e50e1. SnapEl.row marker; scanGates: a row guards only (like an icon name), never opens a gate, never counts as a login button. Tests in packages/snapshot/src/dom.test.ts. R7 part 'options stay dropped' done in 2261cbb (explorer.ts withoutSessionText; order-leak.test.ts assertion updated to match). Other R7 nits still open."
+        },
+        {
+          "id": "R3",
+          "title": "Forget only task-only values (invert keep list)",
+          "test": "order-leak.test.ts",
+          "passes": true,
+          "notes": "69c1b9e: TASK_ONLY_WORDS replace KEPT_IDENTITY; D-values2."
+        },
+        {
+          "id": "R4",
+          "title": "User-recorded step labels/intent checked for value echo",
+          "test": "training/step-saver test",
+          "passes": true,
+          "notes": "114beac: manualLabels / manualIntent (step-saver.ts), textHash echo like settleAct."
+        },
+        {
+          "id": "R5",
+          "title": "stop_and_order on an old card: skip stop if run not waiting",
+          "test": "typecheck",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "R6",
+          "title": "Error status wraps (no ellipsis)",
+          "test": "typecheck",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "R7",
+          "title": "Nits: one run name order, options stay dropped, hint keeps manual step, comment",
+          "test": "tests",
+          "passes": true,
+          "notes": "orchestrator: run name order + run-view comment done; options drop -> lane/gates; manual step -> lane/privacy | options drop done in 2261cbb | manual step kept in 69cfcba"
+        }
+      ]
+    },
+    {
+      "id": "M4",
+      "title": "Small neat chat like a messaging app (Part C)",
+      "items": [
+        {
+          "id": "W1",
+          "what": "Bubbles: user right tinted, agent left neutral, time inside, no per-message header/avatar, grouped",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "W2",
+          "what": "Cards become small bubbles: no border/icon tile, one-line title, current step only, 28px buttons, one primary",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "W3",
+          "what": "Side nav becomes a 56px icon rail; user menu under initials",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "W4",
+          "what": "Right panel only when something needs you or a run is live; tokens move to settings",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "W5",
+          "what": "One input bar: [+] text [send]; no 'your order' box",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "W6",
+          "what": "Extension status: dot in rail when ok, one-line banner when broken",
+          "passes": true,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M2",
+      "title": "Diagram and live line in the right panel (Part A)",
+      "items": [
+        {
+          "id": "U1",
+          "what": "Compact horizontal dispatch diagram in the panel, only this order's subagent, hidden when run ends",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "U2",
+          "what": "Live step line in the panel, not in the chat",
+          "passes": true,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M3",
+      "title": "Conversational agent core (Part B + D1)",
+      "items": [
+        {
+          "id": "C1",
+          "what": "A message on an open/recent task is a turn of it; no re-route, no site picker; /new starts fresh",
+          "passes": true,
+          "notes": "chatTurn in lib/chat-turn.ts; turn/follow-up/new in placeOrder; /new + new_task; D-core1"
+        },
+        {
+          "id": "D1",
+          "what": "chat_task_state working memory table + RLS",
+          "passes": true,
+          "notes": "chat_task_state, migration 0011, RLS owner_only; written at run start, done at run end (lib/task-end.ts)"
+        },
+        {
+          "id": "C3",
+          "what": "Never silent: 0-controls after retries posts a card and leaves queued",
+          "passes": true,
+          "notes": "durable loadWaits + 'I can't read this page yet.' card; root cause: frames.ts zEl had no `row` (WhatsApp chat rows), D-core2"
+        },
+        {
+          "id": "C5",
+          "what": "Loop guard: repeat blocked but page changed -> act on new elements, one more try",
+          "passes": true,
+          "notes": "repeatNote WORKED + one STUCK grace, D-core3"
+        }
+      ]
+    },
+    {
+      "id": "M5",
+      "title": "Memory (Part D)",
+      "items": [
+        {
+          "id": "C2",
+          "what": "Last user turns (privacy-checked) in the explorer prompt",
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
+        },
+        {
+          "id": "C4",
+          "what": "Named one-button human steps in the chat card",
+          "passes": true,
+          "notes": "lane/handoff D-hand1: handoffWords + one named primary button, panel row links to the chat card"
+        },
+        {
+          "id": "C6",
+          "what": "Short working line from step intent",
+          "passes": true,
+          "notes": "lane/handoff D-hand1: workingLine from in-flight intent (run_progress facts.now)"
+        },
+        {
+          "id": "D2",
+          "what": "Rolling summary <=1200 chars from step intents",
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
+        },
+        {
+          "id": "D3",
+          "what": "Taught rules table memories + remember command + keep-this button + settings list",
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
+        },
+        {
+          "id": "D4",
+          "what": "Full-text intent match offers saved subagent replay",
+          "passes": true,
+          "notes": "lane/handoff D-hand1: token-overlap intent match + 'I know this one' card; AI repair with a new label is noted as a draft version"
+        },
+        {
+          "id": "D5",
+          "what": "runs.outcome one line",
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
+        },
+        {
+          "id": "D6",
+          "what": "Memory safety: scanPii + hintHasSecret, audit, delete all",
+          "passes": true,
+          "notes": "lane/memory, D-mem1"
+        }
+      ]
+    },
+    {
+      "id": "M6",
+      "title": "One chat = one agent; new chat button (Part E)",
+      "items": [
+        {
+          "id": "E1",
+          "what": "New chat button in the rail (+ header on narrow screens), newChat action",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "E2",
+          "what": "chatTurn: first / turn / next only; no /new, no 30-min window, no other-site new, no busy",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "E3",
+          "what": "Remove stop_and_order, new_task, busyWords, newOrder/newTask card fields, '/new' line",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "E4",
+          "what": "One open run at a time: other chat working -> [go to it] [stop it]",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "E5",
+          "what": "Chat header shows the agent name; agents page lists chats with outcome",
+          "passes": true,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M7",
+      "title": "Run page redesign: one card like the chat (D-run1)",
+      "reviewed": false,
+      "items": [
+        {
+          "id": "G1",
+          "what": "One column max 640px: thin header (back to chat, name cut to 40, status dot + word), one card in the chat bubble style; no icon tile, serif headline, run id or right column",
+          "test": "apps/web/src/app/(app)/runs/[id]/run-card.test.ts",
+          "passes": true,
+          "notes": "headless screenshots 1280 + 390 of a static render; no sideways scroll"
+        },
+        {
+          "id": "G2",
+          "what": "Field review: label + icon + word per field; main button = handoffWords SUBMIT ('I pressed Send' / 'I submitted') doing the old confirm; go to tab and stop as text; one primary per state",
+          "test": "apps/web/src/app/(app)/runs/[id]/run-card.test.ts",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "G3",
+          "what": "Closed details: site (one line, ellipsis + title), browser, extension, steps with state, value names with source; no session.x above it",
+          "test": "apps/web/src/app/(app)/runs/[id]/run-card.test.ts",
+          "passes": true,
+          "notes": ""
+        },
+        {
+          "id": "G4",
+          "what": "Extension row uses the rail dot's live state (ExtLinkContext from AppFrame); hidden when unknown",
+          "test": "apps/web/src/app/(app)/runs/[id]/run-card.test.ts",
+          "passes": true,
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "id": "M8",
+      "title": "Hand-off works (Part F)",
+      "items": [
+        {
+          "id": "F3",
+          "what": "\"done\" always works: recorded step as before; else page compare -> \"you did: \u2026\" step (replay hands it to the user) or \"I see no change on the page. Continue anyway?\" [yes] [no]; side panel continue takes the same server path",
+          "passes": true,
+          "notes": "lane/handoff2 D-hand2: humanDone/doneChecked (training.ts), human-done.ts, background.ts stuck_done -> continue frame"
+        },
+        {
+          "id": "F4",
+          "what": "Done words in the chat = the waiting card's main button (max 4 words, fixed list)",
+          "passes": true,
+          "notes": "lib/done-words.ts isDoneWords; placeOrder doneTurn"
+        },
+        {
+          "id": "F5",
+          "what": "Less noise: one your-turn card per run; rule question only after the hint led to a working step",
+          "passes": true,
+          "notes": "groups.ts latestTurnsOnly; hints.ts ruleAsk/ruleAskDue; training.ts askKeepRule"
+        },
+        {
+          "id": "F6",
+          "what": "Chat words never send the user to the side panel; no duplicate status line under the chat",
+          "passes": true,
+          "notes": "handoff.ts handoffChatLine; ChatResult.inChat; site check cards go to the order's chat (chatId)"
+        }
+      ]
+    },
+    {
+      "id": "M9",
+      "title": "Live test 6 Dec 04:26 fixes + side nav with names",
+      "items": [
+        {
+          "id": "H1",
+          "what": "Partial value match tag: label word prefixes hashed vs value hashes -> [starts with session.x]; prompt says judge by tags",
+          "passes": true
+        },
+        {
+          "id": "H2",
+          "what": "No false 'page did not load': only no_page/snapshot_failed/exec_error count; HELD and gate re-look after 1 s; pause only running+explore; log failure class",
+          "passes": true
+        },
+        {
+          "id": "H3",
+          "what": "Message from the order: pattern pass before the AI (send X msg, msg X to, text X to, quoted)",
+          "passes": true
+        },
+        {
+          "id": "H4",
+          "what": "Used cards go quiet: passed your_turn card shows done, no buttons; other-chat card after use shows one line",
+          "passes": true
+        },
+        {
+          "id": "H5",
+          "what": "Panel now: waiting run shows 'waiting for you: <what>'",
+          "passes": true
+        },
+        {
+          "id": "H6",
+          "what": "Run card calm: no mono, no boxed chip, one status line, step count same source as panel",
+          "passes": true
+        },
+        {
+          "id": "H7",
+          "what": "Fix React conditional use() dev error on Home",
+          "passes": false
+        },
+        {
+          "id": "H8",
+          "what": "Side nav with names: 184px open nav, icon + name rows; phone tab bar with small names; TASTE.md correction",
+          "passes": true
+        }
+      ]
+    },
+    {
+      "id": "M10",
+      "title": "A brain that talks (Claude Code feel), owner 6 Dec 04:46",
+      "items": [
+        {
+          "id": "I1",
+          "what": "The brain: lib/brain (brain.ts, tools.ts, context.ts) + fix-kit/prompts/system/brain.md, purpose chat, MODEL_SMALL; reply text + 0..2 tool calls; honest line on AI error",
+          "passes": true
+        },
+        {
+          "id": "I2",
+          "what": "Every chat message goes to the brain after code safety checks; no canned refusals; first message: plan then start(goal); flag ORCHESH_BRAIN",
+          "passes": true
+        },
+        {
+          "id": "I3",
+          "what": "Steer at any time: guidance accepted in every live run state, used from the next step",
+          "passes": true
+        },
+        {
+          "id": "I4",
+          "what": "Values like PAN/OTP: ask_value masked bubble, plain-chat value caught by scanPii and stored, masked in thread, never to the AI",
+          "passes": true,
+          "notes": "lane/brain: server side done (typedValues + vault + masked thread + ask_value card; D-brain2). Left: masked input bubble + eye toggle in the chat UI (UI lane).",
+          "ui": "done in lane/chatui10 (D-chatui10c): masked input in the bubble, eye toggle, masked echo ABC\u2022\u2022\u2022\u20224F; server part (ask_value, scanPii) is the brain lane's"
+        },
+        {
+          "id": "I5",
+          "what": "Human hand-offs: fill everything else first, one sentence + one button, auto-continue when the page shows the login finished",
+          "passes": true
+        },
+        {
+          "id": "I6",
+          "what": "Learns from corrections: brain asks to keep a working guidance as a rule (memories)",
+          "passes": true
+        },
+        {
+          "id": "I7",
+          "what": "Chat like Claude Code: brain bubbles, grey step lines grouped, one inline button row, cards become sentences, thinking line",
+          "passes": true
+        },
+        {
+          "id": "I8",
+          "what": "Narration without cost: step lines from intents; brain only for user messages and stuck/value/hand-off/done/failed events",
+          "passes": true
+        }
+      ]
+    }
+  ],
+  "owner_must": [
+    "Live test on real WhatsApp (sends a real message)",
+    "Reload the extension after each extension change"
+  ]
+}

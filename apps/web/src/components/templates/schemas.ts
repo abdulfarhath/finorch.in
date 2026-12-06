@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ENUMS } from "./shared-shim";
+import { zTemplateAction } from "./actions";
 
 /**
  * The 17 answer templates (fix-kit/plan/TEMPLATES.md §3), v1.
@@ -123,6 +124,8 @@ export const runProgress = withFacts(
     totalSteps: z.number().int().min(0),
     tokens: Tokens,
     elapsedSec: z.number().int().min(0),
+    /** M5 C6: the intent of the step the run works on now (running only); the card shows it as "searching …". */
+    now: Short.nullable().optional(),
   }),
 );
 
@@ -138,7 +141,11 @@ export const yourTurn = withFacts(
     instructions: z.array(z.string().max(120)).min(1).max(6),
     needsInput: z.strictObject({ label: z.string().max(80), pattern: z.string().max(200).optional() }).optional(),
   }),
-  z.strictObject({ runLabel: Short, title: Short, who: Palette, openedAt: IsoDate, deadlineAt: IsoDate.nullable() }),
+  z.strictObject({
+    runLabel: Short, title: Short, who: Palette, openedAt: IsoDate, deadlineAt: IsoDate.nullable(),
+    /** M5 C4: host of the run's tab (or the outside page it moved to); the card names the site ("Sign in to WhatsApp"). */
+    site: z.string().max(253).nullable().optional(),
+  }),
 );
 
 // ---- 3.7 field_review ----
@@ -160,6 +167,8 @@ export const fieldReview = withFacts(
         check: z.strictObject({ ok: z.boolean(), word: z.string().max(40) }),
       }),
     ),
+    /** M10 I7: host of the run's tab; the sentence names the site and its button ("I pressed Send" on a message site). */
+    site: z.string().max(253).nullable().optional(),
   }),
 );
 
@@ -352,7 +361,44 @@ export const fileCard = withFacts(
 );
 
 // ---- 3.17 text ----
-export const text = withFacts(z.strictObject({ markdown: z.string().max(1200) }), z.strictObject({}));
+// M6 E3: no guessing fields (`newOrder` "stop it and do my new order" and `newTask` "new task" are gone): a new
+// order is a new chat. `otherChat` (M6 E4) / `pageLoad` (M3 C3) / `memory` / `known`: see below.
+const textBase = withFacts(
+  z.strictObject({
+    markdown: z.string().max(1200),
+    /**
+     * M6 E4: another chat of this user has an open run: [go to it] (that chat, or the run page when it has no chat)
+     * and [stop it] (stops only that run, then starts `taskText` in this chat). Code only.
+     */
+    otherChat: z.strictObject({ runId: Id, chatId: Id.optional(), taskText: z.string().min(1).max(400) }).optional(),
+    /** M3 C3: the run cannot read its page yet: [try again] and [I opened it]. */
+    pageLoad: z.strictObject({ runId: Id }).optional(),
+    /** M8 F3: "done" but the page did not change: [yes] continues anyway (done_anyway), [no] keeps waiting. */
+    doneAsk: z.strictObject({ runId: Id, stepId: z.string().min(1).max(64).optional() }).optional(),
+    /** M5 D3: a rule just kept: [forget] (approved) or [keep this] (proposed from a hint). */
+    memory: z.strictObject({ memoryId: Id, ask: z.enum(["forget", "keep"]) }).optional(),
+    /**
+     * M5 D4: a new order fits a saved subagent by intent: [run it] (run_start) and [learn again] (teach_start).
+     * Code only: the router drops it from an AI card (route-pick.ts aiPick).
+     */
+    known: z.strictObject({
+      subagentId: Id,
+      name: Short,
+      taskText: z.string().min(1).max(200),
+      agentId: Id.optional(),
+      startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+    }).optional(),
+  }),
+  z.strictObject({}),
+);
+
+/**
+ * M10 I2: up to 3 small buttons under the brain's reply, the first one primary. Each is an existing template action
+ * (T6: a button never runs AI text; runAction checks it again). Code only: in `data`, not in the `ai` schema, so the
+ * show_card tool never offers it and an AI card with it fails its check.
+ */
+export const textButtons = z.array(z.strictObject({ label: z.string().min(1).max(40), action: zTemplateAction })).min(1).max(3);
+export const text = { ...textBase, data: textBase.data.extend({ buttons: textButtons.optional() }) };
 
 export type AgentSuggestData = z.infer<typeof agentSuggest.data>;
 export type AgentCreateData = z.infer<typeof agentCreate.data>;

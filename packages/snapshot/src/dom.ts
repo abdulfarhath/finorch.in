@@ -98,16 +98,44 @@ function labelOf(el: DomLike, tag: string): string | undefined {
 const NAMED_ROLES = new Set(["button", "link", "tab", "menuitem"]);
 const SIBLING_MAX = 60;
 
-/** Name of an icon-only button / link: the first inner `alt`, `aria-label` or `title` (page markup, not text content). */
+/** Icon name from `data-icon` markup: "send", "wds-ic-send-filled" -> "send" (WhatsApp's Send button, L3). */
+const iconWord = (v: string | null | undefined) =>
+  v?.trim().replace(/^(wds-)?ic-/, "").replace(/-(filled|outlined?|refreshed)$/, "").replace(/[-_]+/g, " ").trim() || undefined;
+
+/**
+ * Name of an icon-only button / link: the first inner `alt`, `aria-label`, `title` or `data-icon` name (page markup,
+ * not text content).
+ */
 function innerName(n: DomLike, depth = 0): string | undefined {
   if (depth > 4) return undefined;
   for (const c of kids(n)) {
     if (c.nodeType !== ELEMENT) continue;
-    const own = ["alt", "aria-label", "title"].map((a) => c.getAttribute?.(a)?.trim()).find(Boolean);
+    const own = ["alt", "aria-label", "title"].map((a) => c.getAttribute?.(a)?.trim()).find(Boolean) || iconWord(c.getAttribute?.("data-icon"));
     const got = own || innerName(c, depth + 1);
     if (got) return got;
   }
   return undefined;
+}
+
+/**
+ * List / grid rows a site makes clickable with no control role (WhatsApp chat list and search results:
+ * `role=listitem|row|gridcell` with `tabindex` / `aria-selected`, the chat name in a `span[title]`).
+ */
+const ROW_ROLES = new Set(["row", "gridcell", "listitem"]);
+const ROW_DEPTH = 10;
+
+/** First inner `title` (page markup, e.g. a chat name), else the first inner `aria-label`, of a row. Never text content. */
+function rowName(n: DomLike): string | undefined {
+  const find = (c: DomLike, a: string, depth: number): string | undefined => {
+    if (depth > ROW_DEPTH) return undefined;
+    for (const k of kids(c)) {
+      if (k.nodeType !== ELEMENT || VALUE_TAGS.has((k.tagName ?? "").toLowerCase())) continue;
+      const got = k.getAttribute?.(a)?.trim() || find(k, a, depth + 1);
+      if (got) return got;
+    }
+    return undefined;
+  };
+  return find(n, "title", 0) ?? find(n, "aria-label", 0);
 }
 
 /** A text field with no label of its own: the short text of the element just before it ("Subject" <input>). */
@@ -203,8 +231,12 @@ export function fromDom(el: DomLike, isHidden?: (el: DomLike) => boolean | "self
       iconName = label !== undefined;
     }
   }
+  // A focusable list / grid row: a button named by its markup (core keeps it only when it holds no other control).
+  const focusable = el.getAttribute?.("tabindex") != null || el.getAttribute?.("aria-selected") != null;
+  const row = ROW_ROLES.has(role) && focusable && !!(label ??= rowName(el));
   const hid = isHidden?.(el);
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
+  if (row) node.row = true;
   if (hid === "self") node.hiddenSelf = true;
   if (iconName) node.iconName = true;
   if (!label) {

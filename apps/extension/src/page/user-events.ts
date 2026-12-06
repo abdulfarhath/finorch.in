@@ -35,6 +35,26 @@ export function pressEvents(clientX: number, clientY: number): PressEvent[] {
   ];
 }
 
+/** The pointer is over the element (the first part) and the button press (the rest, from pointerdown). */
+export function splitPress(events: PressEvent[]): { hover: PressEvent[]; press: PressEvent[] } {
+  const at = events.findIndex((e) => e.type === "pointerdown");
+  return at < 0 ? { hover: [], press: events } : { hover: events.slice(0, at), press: events.slice(at) };
+}
+
+export interface KeyPress {
+  type: "keydown" | "keypress" | "keyup";
+  init: { bubbles: true; cancelable: true; composed: true; key: "Enter" | " "; code: "Enter" | "Space"; keyCode: 13 | 32; which: 13 | 32 };
+}
+
+/** One key press of Enter or Space (a click's keyboard way, F2): down, press, up. Old pages read keyCode / which. */
+export function keyEvents(key: "Enter" | " "): KeyPress[] {
+  const code = key === "Enter" ? "Enter" : "Space";
+  const keyCode = key === "Enter" ? 13 : 32;
+  return (["keydown", "keypress", "keyup"] as const).map((type) => ({
+    type, init: { bubbles: true, cancelable: true, composed: true, key, code, keyCode, which: keyCode },
+  }));
+}
+
 export type TypeStep =
   | { set: true } // put the value into the field here (native setter)
   | { kind: "key"; type: "keydown" | "keyup"; init: { bubbles: true; cancelable: true; composed: true; key: string } }
@@ -55,4 +75,26 @@ export function typeSteps(value: string): TypeStep[] {
     ({ kind: "key", type, init: { bubbles: true, cancelable: true, composed: true, key: Array.from(value).pop() ?? "" } });
   const core: TypeStep[] = [input("beforeinput"), { set: true }, input("input")];
   return value ? [key("keydown"), ...core, key("keyup")] : core;
+}
+
+/**
+ * Where the caret goes before a value is typed into a rich text box (contenteditable: Lexical, Draft, ProseMirror).
+ * An empty box keeps an empty line (`<p><br></p>`): the caret goes into it. A box with text gets all of it selected,
+ * so the value replaces it, as in a plain field.
+ */
+export const editableCaret = (hasText: boolean): "select_all" | "empty_line" => (hasText ? "select_all" : "empty_line");
+
+/**
+ * Ways to put a value into a rich text box, in order. Never `textContent =`: that replaces the editor's own nodes, so
+ * the editor's model does not have the text and its next render loses it or breaks.
+ *   exec_command  `document.execCommand("insertText")`: the browser's own editing, so the editor gets a real
+ *                 beforeinput / textInput / input. `took` = the command ran.
+ *   before_input  a cancelable beforeinput with the text. `took` = the page cancelled it (its editor inserted the text).
+ *   insert_node   a text node at the caret, then an input event (plain contenteditable with no editor). The last way.
+ */
+export type EditableWay = "exec_command" | "before_input" | "insert_node";
+export function nextEditableWay(tried: EditableWay | undefined, took: boolean): EditableWay | undefined {
+  if (tried === undefined) return "exec_command";
+  if (took || tried === "insert_node") return undefined;
+  return tried === "exec_command" ? "before_input" : "insert_node";
 }

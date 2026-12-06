@@ -16,3 +16,8 @@ export * from "./teach.ts";
 export * from "./work-sessions.ts";
 export * from "./chats.ts";
 export { listRunFeedback, saveRunFeedback } from "./feedback.ts";
+export { chatOfRun, chatTaskStateOf, markTaskDone, putTaskState, putTaskSummary, taskSummaryOfRun, type TaskStateInput } from "./task-state.ts";
+export {
+  MEMORY_CAPS, MEMORY_TEXT_MAX, approveMemory, forgetAllMemories, forgetMemory, listMemories, overCap, rulesFor, saveMemory,
+  type MemoryInput, type MemoryRow,
+} from "./memories.ts";

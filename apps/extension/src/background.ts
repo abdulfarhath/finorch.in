@@ -11,6 +11,7 @@ import {
   type RunMode,
   type ServerFrame,
   type TraceEvent,
+  mayAutoContinue,
   zDoExtra,
   zEvidenceKind,
   zHandoverKind,
@@ -40,6 +41,7 @@ import {
   zPanelMessage,
   zSheet,
   zTeachBinds,
+  zUserInputMessage,
 } from "./messages.ts";
 import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
 import { ruleMatch } from "@orchesh/resolver";
@@ -50,6 +52,7 @@ import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
 import { scanGates } from "./page/gates.ts";
+import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
 import { ensureConnected, send, sendDurable, setFrameHandler, setOpenHandler, startRun, stop } from "./socket.ts";
 
 /** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
@@ -148,12 +151,94 @@ async function wake(): Promise<void> {
 
 /** Forget the active run locally (stop, run over). */
 async function endRunLocal(): Promise<void> {
+  stopAutoWatch();
+  autoSent = undefined;
   gateOpen = false;
   resetEvidence();
   stop();
   await chrome.storage.session.remove(["runId", "conn", STUCK_STEP_KEY]);
   await clearRunView();
   await clearGate();
+}
+
+/**
+ * The gate is done: the user pressed "i did it, continue" (`auto` false), or M10 I5 the auto-continue watch saw a
+ * LOGIN / OTP / CAPTCHA gate finished on the page (`auto` true, the same frame with `auto: true`).
+ * D-rev11: an auto continue keeps the local gate (and the panel's button) until the server's `gate_closed` ack
+ * (`autoSent`); a server that ignores it sends nothing, so both sides keep the gate and the user presses the button.
+ */
+async function continueGate(runId: string, auto: boolean): Promise<void> {
+  stopAutoWatch();
+  if (auto) {
+    autoSent = runId;
+    await sendDurable(runId, { t: "continue", auto: true });
+    return;
+  }
+  autoSent = undefined;
+  await gateDoneLocal(runId);
+  await sendDurable(runId, { t: "continue" });
+  void queued(() => sendFresh(runId)); // FX7.1: a fresh snapshot of the next page (the gate is over)
+}
+
+/** Drop the local gate: the receipt moment arms, the panel's gate goes; `view` = a paused gate view runs again. */
+async function gateDoneLocal(runId: string, view = true): Promise<void> {
+  if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep }; // FX7.4 receipt: the next gate-free new page is the result page
+  finalOpen = false;
+  gateOpen = false;
+  await clearGate();
+  if (view) await updateRunView(runId, (v) => ({ ...v, phase: v.phase === "paused" ? "running" : v.phase }));
+}
+
+// ── M10 I5: auto-continue at a LOGIN / OTP / CAPTCHA gate (D-hands2) ──────────────────────────────────────────
+// While such a gate is open, look at the run tab every AUTO_LOOK_MS with a LOCAL snapshot (never sent: no snapshot
+// leaves during a gate; value-blind anyway). auto-continue.ts decides; on "fire" the run goes on exactly like the
+// user's button. The button stays as the fallback. Paused gate, other kinds, another run: no watch.
+// shortcut: the watch lives in worker memory; a worker restart drops it until the gate is announced again (reconnect) — upgrade: keep it in storage.session and resume it on wake
+const AUTO_LOOK_MS = 750;
+const AUTO_MAX_MS = 15 * 60_000;
+const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
+/** The open watch; `w` is updated by each look and by the user's input in the run tab (D-rev11). */
+let autoWatch: { runId: string; timer: ReturnType<typeof setTimeout>; w: AutoWatch } | undefined;
+/** D-rev11: the run whose auto continue waits for the server's `gate_closed` ack (the local gate stays until then). */
+let autoSent: string | undefined;
+
+function stopAutoWatch(): void {
+  if (autoWatch) clearTimeout(autoWatch.timer);
+  autoWatch = undefined;
+}
+
+function startAutoWatch(runId: string, kind: HandoverKind): void {
+  stopAutoWatch();
+  if (!mayAutoContinue(kind)) return;
+  const until = Date.now() + AUTO_MAX_MS;
+  const tick = async (): Promise<void> => {
+    if (autoWatch?.runId !== runId) return;
+    const g = await getGate();
+    if ((await getSession()).runId !== runId || !g || g.kind !== kind || Date.now() > until) return stopAutoWatch();
+    if (!g.paused) {
+      const tabId = await findRunTab();
+      const snap = tabId === undefined ? null : await snapshotTab(tabId, null).catch(() => null);
+      const look = snap && {
+        path: snap.snapshot.url_path, sig: snap.snapshot.page_sig,
+        kinds: scanGates(snap.snapshot).gates.map((x) => x.kind),
+        controls: snap.snapshot.els.filter((e) => ACTIONABLE.has(e.role)).length,
+      };
+      const a = autoWatch;
+      if (a?.runId !== runId) return;
+      const r = autoContinueStep(a.w, look, Date.now()); // a.w: the newest, with input reported during the look
+      a.w = r.w;
+      if (r.fire) return queued(() => continueGate(runId, true));
+    }
+    if (autoWatch?.runId === runId) autoWatch.timer = setTimeout(() => void tick(), AUTO_LOOK_MS);
+  };
+  autoWatch = { runId, timer: setTimeout(() => void tick(), AUTO_LOOK_MS), w: { kind } };
+}
+
+/** D-rev11: the content script saw the user's own input (isTrusted) in `tabId`. Counts only in the watched run tab. */
+async function onUserInput(what: UserInput, tabId: number | undefined): Promise<void> {
+  const a = autoWatch;
+  if (!a || tabId === undefined || tabId !== (await findRunTab())) return;
+  if (autoWatch === a) a.w = noteUserInput(a.w, what, Date.now());
 }
 
 /** Exchange a one-time code for a device token: the side panel's typed code and the app's automatic `pair` (D-96). */
@@ -181,13 +266,7 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   const runId = s.runId;
   if (msg.t === "continue") {
     if (!runId) return { ok: true };
-    if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep }; // FX7.4 receipt: the next gate-free new page is the result page
-    finalOpen = false;
-    gateOpen = false;
-    await clearGate();
-    await updateRunView(runId, (v) => ({ ...v, phase: v.phase === "paused" ? "running" : v.phase }));
-    await sendDurable(runId, { t: "continue" });
-    void queued(() => sendFresh(runId)); // FX7.1: a fresh snapshot of the next page (the gate is over)
+    await continueGate(runId, false);
     return { ok: true };
   }
   if (msg.t === "pause") {
@@ -222,7 +301,15 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
       void queued(() => sendFresh(runId));
       return { ok: true };
     }
-    if (!step) return { ok: false, error: "not_seen" };
+    if (!step) {
+      // M8 F3: the recorder saw no step (a click it could not map): the same server path as "done" in the chat. The
+      // server compares the page with the one before the hand-off, saves "you did: …" or asks "Continue anyway?" in
+      // the chat (then it sends `stuck` again). It asks for the snapshot itself (onRunning), so no sendFresh here.
+      await stopStuckRecorder();
+      await updateRunView(runId, (v) => ({ ...v, phase: "running", stuck: undefined }));
+      await sendDurable(runId, { t: "continue" });
+      return { ok: true };
+    }
     await chrome.storage.session.remove(STUCK_STEP_KEY);
     await updateRunView(runId, (v) => ({ ...v, phase: "running", stuck: undefined }));
     await sendDurable(runId, { t: "manual_step", step });
@@ -304,7 +391,9 @@ chrome.storage.session.onChanged.addListener((changes) => {
 // Side panel, plus `record_events` from a content script (Teach / demo tab, or the run tab during a human step).
 chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
   if (sender.id === chrome.runtime.id && sender.tab) {
-    void onRecordEvents(raw, sender);
+    const input = zUserInputMessage.safeParse(raw);
+    if (input.success) void onUserInput(input.data.what, sender.tab.id);
+    else void onRecordEvents(raw, sender);
     return false;
   }
   if (sender.id !== chrome.runtime.id || sender.tab || !sender.url?.startsWith(chrome.runtime.getURL("sidepanel.html")))
@@ -945,6 +1034,7 @@ async function openGate(runId: string, kinds: HandoverKind[], stepId: string | u
   gateOpen = true;
   if (announce) send({ t: "gate", gate: kind });
   await onGate(kind, p ? handOver(kind, p.snapshot, p.scan) : undefined);
+  startAutoWatch(runId, kind); // M10 I5: LOGIN / OTP / CAPTCHA only; a no-op for other kinds
 }
 
 // ── Evidence (FX7.4, DECISIONS F-18): exactly two captures per run, uploaded and dropped ─────────────────────
@@ -1118,12 +1208,24 @@ setFrameHandler((msg, raw) => {
   }
   if (msg.t === "gate_closed") {
     // The user pressed "continue" in the app, not in the panel: the server's gate is closed, so is ours.
+    const { run_id } = msg;
     void queued(async () => {
+      // D-119: a hint typed in the chat ended a stuck step (the run is running again): drop the panel's human step,
+      // else every act is refused with "human_step".
+      const v = await getRunView();
+      if (v?.runId === run_id && v.phase === "stuck") {
+        await stopStuckRecorder();
+        await chrome.storage.session.remove(STUCK_STEP_KEY);
+        await updateRunView(run_id, (r) => ({ ...r, phase: "running", stuck: undefined }));
+      }
+      // D-rev11: the ack of our auto continue: the server closed the gate, now the local one goes and the next page
+      // is sent (as after the button). Without our auto continue this is the app's continue (no snapshot from here).
+      const acked = autoSent === run_id;
+      autoSent = undefined;
       if (!gateOpen && (await getGate()) === undefined) return;
-      if (finalOpen) receipt = { sig: finalSig ?? "", step: finalStep };
-      finalOpen = false;
-      gateOpen = false;
-      await clearGate();
+      stopAutoWatch();
+      await gateDoneLocal(run_id, acked);
+      if (acked) void queued(() => sendFresh(run_id));
     });
     return;
   }
@@ -1146,7 +1248,11 @@ setFrameHandler((msg, raw) => {
 
 // Every (re)open: an open gate is announced again so the server and the panel agree (the server may have restarted).
 setOpenHandler((runId) => {
-  void getGate().then((g) => (g ? send({ t: "gate", gate: g.kind }) : undefined));
+  void getGate().then((g) => {
+    if (!g) return;
+    send({ t: "gate", gate: g.kind });
+    if (autoWatch?.runId !== runId) startAutoWatch(runId, g.kind); // M10 I5: the watch is lost on a worker restart
+  });
   void getRunView().then((v) => {
     if (v?.runId === runId && v.phase === "stuck" && !v.stuck?.seen) void startStuckRecorder(runId);
   });

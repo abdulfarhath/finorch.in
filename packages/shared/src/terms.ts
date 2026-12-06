@@ -7,7 +7,7 @@
  */
 import type { ENUMS } from "./enums.ts";
 export const TERMS = {
-  orchestrator: "Orchesh",
+  orchestrator: "FINORCH",
   agent: "agent",
   agents: "agents",
   subagent: "subagent",
@@ -39,12 +39,25 @@ export const TERMS = {
  * Functions build readouts from counts and names; never from a value the user typed.
  */
 export const SHELL_TERMS = {
-  brand: "orchesh",
+  brand: "FINORCH",
   navLabel: "main",
   sideLabel: "navigation",
   asideLabel: "activity",
   skipToContent: "skip to content",
-  nav: { home: TERMS.home, agents: TERMS.agents, runs: TERMS.runs, subagents: TERMS.subagents, files: "files", usage: "usage", settings: "settings" },
+  /** M6 E1: the side nav button that opens a new, empty chat (one chat = one agent). */
+  newChat: "new chat",
+  /** M9 H8: the side nav's extension row (a dot + this word). */
+  extension: "extension",
+  nav: {
+    home: TERMS.home, agents: TERMS.agents, runs: TERMS.runs, subagents: TERMS.subagents, files: "files", usage: "usage", settings: "settings",
+    // menu plan (owner, 6 Dec): your turn, library and activity rows; help, memory in the user menu
+    yourTurn: "your turn", library: "library", activity: "activity", help: "help", memory: "memory",
+  },
+  /** Menu: the newest chats under the rows (one chat = one agent), and the link to all of them. */
+  chatsHead: "chats",
+  allChats: "all chats",
+  /** Screen-reader text of the your-turn count in the menu. */
+  waitingCount: (n: number) => `${n} waiting on you`,
   agentsGroup: TERMS.agents,
   live: (n: number) => `${n} live`,
   open: (n: number) => `${n} open`,
@@ -64,9 +77,16 @@ export const SHELL_TERMS = {
   ruleNote: (proposed: string) => `The AI proposes ${proposed}. You confirm once.`,
   noneYourTurn: "Nothing needs you now.",
   noneOnMission: "No run is running.",
+  /** Right panel, top section: what the agent is doing now (M2 U1). */
+  now: "now",
+  /** Rail logo link and the initials button (M4 W3). */
+  brandHome: "FINORCH, home",
+  accountMenu: (name: string) => `account menu, ${name}`,
   /** A run that waits for a value answered in the chat. */
   askTitle: (n: string) => `Answer a question for run ${n}`,
   answer: "answer",
+  /** M5 C4: a your-turn row links to the card in the chat (its one named button is there). */
+  goToCard: "go to it",
   /** Polite live region when the panel counts change. */
   announce: (turn: number, live: number) => `${turn} ${TERMS.gate}, ${live} ${TERMS.onMission}.`,
   ruleUnreadable: "This rule could not be read.",
@@ -169,21 +189,21 @@ export const SETTINGS_TERMS = {
   pageTitle: "settings",
   /** loop 9.8: the one Settings page's sections (brief 2.7 + theme). */
   sections: { key: "api key", sites: "sites I allow", browser: "this browser", theme: "theme", signOut: "sign out" },
-  signOutHelp: "Sign out of Orchesh in this browser.",
+  signOutHelp: "Sign out of FINORCH in this browser.",
   addKey: "add key",
   cols: { label: "label", provider: "provider", key: "key", status: "status", action: "action" },
   status: { active: "active", spare: "spare", invalid: "not accepted" },
   test: "test",
   testing: "testing",
   remove: "remove",
-  removeAsk: (label: string) => `Remove the key ${label}? Orchesh stops using it at once.`,
+  removeAsk: (label: string) => `Remove the key ${label}? FINORCH stops using it at once.`,
   removeYes: "yes, remove",
   cancel: "cancel",
   removeNote: "Also revoke the key in the Anthropic console so it cannot be used anywhere.",
   keyEnds: (last4: string) => `key ending in ${last4.split("").join(" ")}`,
   newKeyHeading: "add a key",
   newKeyHelp: "Your own Anthropic key. It is tested before it is saved, stored encrypted, and only the last 4 characters are shown.",
-  newKeySpare: "This will be the spare key. Orchesh uses it only when the main key fails with a key or credit error.",
+  newKeySpare: "This will be the spare key. FINORCH uses it only when the main key fails with a key or credit error.",
   newKeyMain: "This will be the main key.",
   labelField: "label",
   keyField: "api key",
@@ -206,7 +226,7 @@ export const SETTINGS_TERMS = {
   addRejected: "Anthropic did not accept this key. It was not saved.",
   tooMany: "You already have a main key and a spare key. Remove one first.",
   unknownKey: "Unknown key.",
-  extensionHelp: "The Orchesh extension connects by itself while this app is open in the same browser. Nothing to set up.",
+  extensionHelp: "The FINORCH extension connects by itself while this app is open in the same browser. Nothing to set up.",
   mfaHeading: "two-step login (authenticator app)",
   mfaOn: "on",
   mfaOff: "off",
@@ -321,7 +341,7 @@ export const SESSION_TERMS = {
 export const EXT_START_TERMS = {
   ok: "Started. The extension picked it up; watch it in your browser tab.",
   // Every other reply: the extension did not take the run, so the chat ends it (Chat.tsx endUnstartedRun).
-  none: "Not started: the Orchesh extension did not answer in this browser. Install it or turn it on, then give the order again.",
+  none: "Not started: the FINORCH extension did not answer in this browser. Install it or turn it on, then give the order again.",
   not_paired: "Not started: the extension is not connected yet. Reload this page, then give the order again.",
   busy: "Not started: the extension is busy with another recording. Stop that first.",
   no_hosts: "Not started: no site is allowed yet. Confirm a site rule first.",
@@ -346,10 +366,12 @@ export const DECK_TERMS = {
     subagents: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
   },
   orderPlaceholder: "Renew the LUT for ABC Traders",
-  replyPlaceholder: `Reply to the ${TERMS.orchestrator}`,
+  replyPlaceholder: `Reply to ${TERMS.orchestrator}`,
+  /** M6 E1: the order box of an empty chat (a new chat = a new agent). */
+  newChatPlaceholder: "What should this agent do?",
   /** Order box while a run waits for one value: the reply is that value (lib/chat-answer.ts). */
   answerPlaceholder: (label: string) => `Answer: ${label}`,
-  answerCardPlaceholder: (runNo: string) => `Run ${runNo} waits: fill the card above, or start with / for a new order`,
+  answerCardPlaceholder: (runNo: string) => `Run ${runNo} waits: fill the card above`,
   answerNeeded: "A run waits for your answer. The card is at the end of the chat.",
   liveLines: "runs in progress",
   yourTurnNow: "Your turn. The card is at the end of the chat.",
@@ -362,6 +384,8 @@ export const DECK_TERMS = {
   attachSoon: "Attach files on the work page (not here yet).",
   attached: "attached to this work",
   attachFailed: "The file was not attached. Try again.",
+  /** M4 W5: the [+] button of the input bar and the small panel it opens. */
+  orderMore: "attach a file or choose the agent",
   working: "working",
   /** loop 9.4: a saved subagent fits the order, but one of its sites waits for the user's allow (the card above). */
   allowSiteFirst: `Allow the site on the card above first. Then press ${TERMS.run} on it in your saved list.`,
@@ -473,6 +497,10 @@ export const AGENTS_TERMS = {
   helpersTitle: `Shared ${TERMS.helpers}`,
   helpersNote: `Every ${TERMS.agent} uses these. You do not give them orders.`,
   helpers: { explorer: "explorer", resolver: "resolver", "recipe-tidy": "recipe tidy", router: "router" },
+  /** M6 E5: the user's chats (one chat = one agent being built), newest first. */
+  chatsTitle: "Your chats",
+  chatsNote: "One chat builds one agent. Open one to go on.",
+  noOutcome: "No run yet.",
 } as const;
 
 /** Old agents list (FX8.2, Officers.html), now the per-agent subagent list behind /agents/[id]. */
@@ -718,7 +746,7 @@ export const RUN_TERMS = {
   gateDo: {
     LOGIN: "Log in on the site in your tab.",
     CAPTCHA: "Solve the captcha in your tab.",
-    OTP: "Type the OTP in your tab. Orchesh does not read it.",
+    OTP: "Type the OTP in your tab. FINORCH does not read it.",
     AADHAAR: "Do the Aadhaar check in your tab.",
     GSK: "Book or finish the service centre visit, then come back.",
     DSC: "Sign with your DSC in your tab.",
@@ -802,7 +830,69 @@ export const RUN_TERMS = {
   emptyCell: "none",
   tok: (n: string) => `${n} tok`,
   runIsLive: "Run is live",
-  extensionHint: "Open the Orchesh extension side panel to follow the run.",
+  extensionHint: "Open the FINORCH extension side panel to follow the run.",
+} as const;
+
+/**
+ * D-run1 (owner, 6 Dec 2026: "Why is this page so ugly?"): the run page as ONE card in the chat style. Plain words,
+ * sentence case, one main button per state. Never a value, never a value name (`session.x`) above the details.
+ */
+export const RUN_CARD_TERMS = {
+  back: "back to chat",
+  status: {
+    queued: "starting", running: "working", waiting_human: "waiting for you", paused: "paused",
+    ready_to_submit: "waiting for you", done: "done", failed: "failed", stopped: "stopped",
+  },
+  working: {
+    title: "Working in the tab",
+    learnLead: "I do each step in your tab. Every step that works is saved.",
+    replayLead: "I do the saved steps in your tab.",
+    starting: "starting…",
+    stepsSaved: (n: number, m: number | null) => (m ? `${n} of about ${m} steps saved` : `${n} ${n === 1 ? "step" : "steps"} saved`),
+    stepsDone: (n: number, m: number | null) => (m ? `${n} of ${m} steps done` : `${n} ${n === 1 ? "step" : "steps"} done`),
+  },
+  paused: { title: "Paused", lead: "Nothing happens in the tab until you resume." },
+  // 6 Dec design check: a run that waits for an answer (a value) said "Working in the tab".
+  waiting: { title: "Waiting for you", lead: "Answer the question in the chat, then I go on.", button: "answer in chat" },
+  yourTurn: {
+    title: (site: string) => `Your turn on ${site}`,
+    note: "I do not see what you type. Nothing is recorded during this step.",
+  },
+  review: {
+    titleSend: (site: string) => `Check, then press Send on ${site}`,
+    titleSubmit: (site: string) => `Check, then submit on ${site}`,
+    lead: "I typed these in the tab. I never saw them.",
+    fieldsLabel: "Fields I typed",
+    field: { filled: "filled", missing: "empty", fails: "check it", empty: "empty, optional" },
+    fixFirst: "Fill the empty fields in the tab first.",
+    error: "I could not read the fields of this run.",
+    none: "I typed nothing in this run.",
+    handBack: "The tab is yours. Press the button after you are done.",
+  },
+  done: {
+    title: "Done",
+    receipt: (ref: string) => `Receipt: ${ref}`,
+    learnt: "Every step is saved. Save the helper so next time it runs by itself.",
+    noLearn: "Every step worked.",
+  },
+  failed: { title: "Failed", at: (step: string) => `It stopped at: ${step}.`, lead: "Steps already saved stay saved." },
+  stopped: { title: "Stopped", lead: "Steps already saved stay saved." },
+  buttons: {
+    goToTab: "go to tab", stop: "stop", pause: "pause", resume: "resume", takeOver: "take over", runAgain: "run again",
+    tryAgain: "try again", save: "save the helper", proof: "see proof",
+  },
+  details: {
+    summary: "details",
+    site: "site",
+    browser: "browser",
+    extension: "extension",
+    steps: "steps",
+    values: "value names",
+    time: "time and tokens",
+    ext: { ok: "connected", connecting: "connecting…", broken: "not connected" },
+    noSteps: "No steps yet.",
+  },
+  stopConfirm: "Stop this run? Steps already saved stay saved.",
 } as const;
 
 /** loop 8.5: thumbs on the result card. Reason labels follow ENUMS.feedbackReason. */
@@ -819,4 +909,35 @@ export const FEEDBACK_TERMS = {
     other: "Something else",
   } satisfies Record<(typeof ENUMS.feedbackReason)[number], string>,
   thanks: "Thanks. Noted for this run.",
+} as const;
+
+/** Menu plan (owner, 6 Dec 2026): the your turn, library and help pages. Plain words, one word per thing. */
+export const PAGES_TERMS = {
+  yourTurnTitle: "your turn",
+  yourTurnNote: "Everything waiting on you. Open one to do your step: FINORCH goes on after it.",
+  yourTurnNone: "Nothing is waiting on you.",
+  rulesHead: "sites to answer",
+  libraryTitle: "library",
+  libraryNote: "Ready agents. Pick one: a new chat opens with the order filled in. Change it, then send.",
+  use: "use",
+  useLabel: (name: string) => `Use ${name}`,
+  makeOwn: "make your own",
+  makeOwnNote: "Type any order in a new chat. FINORCH learns the steps and saves them.",
+  /** Starter agents. The order text is a template: words in [brackets] are for the user to replace. */
+  library: [
+    { code: "GST", name: "GST registration", note: "New GST number on the GST portal, up to the ARN.", order: "Register [client name] for GST on the GST portal" },
+    { code: "LUT", name: "LUT renewal", note: "Yearly export letter (LUT) on the GST portal.", order: "File the LUT for [client name] for this year on the GST portal" },
+    { code: "TDS", name: "TDS challan", note: "Fills the TDS challan. You make the payment.", order: "Fill the TDS challan for [client name] for this month" },
+    { code: "ITR", name: "Income tax login check", note: "Opens the income tax portal and checks the return status.", order: "Check the income tax return status of [client name]" },
+    { code: "ROC", name: "Company master data", note: "Looks up a company on the MCA portal.", order: "Look up the master data of [company name] on the MCA portal" },
+  ],
+  helpTitle: "help",
+  helpSteps: [
+    { head: "1. Give an order", text: "Type what you want in plain words, for example: register a client for GST." },
+    { head: "2. FINORCH works in your tab", text: "It opens the site in your browser and does the steps. Each step that works is saved." },
+    { head: "3. Your turn", text: "Login, captcha, OTP, Aadhaar, DSC, EVC, payment and the final submit are always yours. FINORCH waits, then goes on." },
+    { head: "4. Next time, one click", text: "The saved agent runs the same steps again. It asks the AI only when the page changed." },
+  ],
+  helpExtension: "The FINORCH extension must be on in this browser. It connects by itself while this app is open.",
+  helpValues: "The AI never sees your values. It only names them; code types them into the page.",
 } as const;

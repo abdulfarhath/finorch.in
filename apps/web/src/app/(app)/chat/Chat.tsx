@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Orchesh chat (FX4.4, loop 9.x): the thread of template cards and the order box. Every card is drawn by <TemplateCard>; every button goes through
+ * Orchesh chat (FX4.4, loop 9.x, M4): the thread of message bubbles and the input bar. Every card is drawn by <TemplateCard>; every button goes through
  * `onAction`: navigation here, everything else to the server action `runAction`. A started run is handed to the
  * extension with the v3 `start` message (lib/tell-extension.ts).
  */
@@ -10,7 +10,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DECK_TERMS as T, SETTINGS_TERMS, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
 import { Avatar, SubagentCircle } from "@/components/Avatar";
-import { DispatchDiagram } from "@/components/DispatchDiagram";
+import { DispatchNow } from "@/components/DispatchDiagram";
+import { NowPortal } from "@/components/shell/now-slot";
 import { OrderBox, type OrderBoxHandle, type OrderAgent } from "@/components/deck/OrderBox";
 import type { Suggestion } from "@/lib/home-suggestions";
 import type { SavedSubagentRow } from "@/lib/saved-subagents";
@@ -18,6 +19,7 @@ import { settingsHref } from "../settings/sections";
 import { RunSubagentButton } from "../skills/[subagentId]/RunSubagentButton";
 import { checkSites } from "@/components/deck/site-check-client";
 import { TemplateCard } from "@/components/templates/TemplateCard";
+import { PrimaryOk } from "@/components/templates/ui";
 import type { OnTemplateAction, TemplateAction } from "@/components/templates/actions";
 import type { ThreadMessage } from "@/lib/orchestrator-chat";
 import { pollWhileUsed } from "@/lib/poll";
@@ -26,15 +28,14 @@ import { startInExtension, whyNotStarted } from "@/lib/tell-extension";
 import { uploadToSession } from "@/components/deck/upload-client";
 import { UploadChips, useUploads } from "@/components/deck/UploadChips";
 import { endUnstartedRun, runAction, uploadSession, type ChatResult } from "./actions";
+import { groupBySide, latestTurnsOnly, newestActionable, quietCards, quietLine } from "./groups";
 
 /** A run of this chat that waits for values (lib/chat-answer.ts): the order box answers it. */
-export type ChatWaiting = { runId: string; runNo: string; count: number; label: string } | null;
+export type ChatWaiting = { runId: string; runName: string; count: number; label: string } | null;
 
 /** Cards that need the user now: scrolled into view and focused when they arrive. */
 const ATTENTION = new Set(["missing_data", "your_turn"]);
 const END = new Set(["done", "failed", "stopped"]);
-/** Run statuses whose live line shows the waiting (amber) dot; the words of the line say the rest. */
-const WAITING = new Set(["waiting_human", "paused", "ready_to_submit", "queued"]);
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -47,6 +48,7 @@ function hrefOf(a: TemplateAction): string | null {
     case "open_settings": return settingsHref(a.page === "keys" ? "api-key" : "sites");
     case "check_site": return settingsHref("sites", a.domain);
     case "teach": return "/";
+    case "open_chat": return `/?chat=${encodeURIComponent(a.chatId)}`;
     case "file_open":
     case "file_download": return `/files?file=${encodeURIComponent(a.fileId)}`;
     case "open_draft":
@@ -56,30 +58,48 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, agents, sessionId, extensionId, uploadRoute, userInitials, waiting, suggestions = [], saved = [],
+  thread, runStatus = {}, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], saved = [], chatId, title, fill,
 }: {
   thread: ThreadMessage[];
+  /** M9 H4: status of the runs named by your-turn and other-chat cards (page.tsx); a used card goes quiet. */
+  runStatus?: Readonly<Record<string, string>>;
   agents: OrderAgent[];
   sessionId?: string;
   extensionId: string | null;
   uploadRoute: string | null;
-  userInitials: string;
   waiting: ChatWaiting;
   /** Home empty state cards (loop 8.4); shown only while the thread is empty. */
   suggestions?: Suggestion[];
-  /** Saved subagents under the order box (loop 9.2). */
+  /** Saved subagents (loop 9.2); above the input bar since M4 W5. */
   saved?: SavedSubagentRow[];
+  /** M6 E4: the chat shown (`/?chat=<id>`); none = the newest chat. Every order and button goes to this chat. */
+  chatId?: string;
+  /** M6 E5: the chat's agent name (saved subagent name, else its first order, else "New chat"). */
+  title?: string;
+  /** Library "use" (menu plan): order text to put in the order box once; the user edits and sends it. */
+  fill?: string;
 }) {
   const orderRef = useRef<OrderBoxHandle>(null);
+  useEffect(() => { if (fill) orderRef.current?.fill(fill); }, [fill]);
   const router = useRouter();
-  const [status, setStatus] = useState("");
+  const [status, setStatusText] = useState("");
+  // Only an error shows on screen: other status words repeated the chat's last message under the order box.
+  const [statusErr, setStatusErr] = useState(false);
+  const setStatus = (text: string, err = false) => { setStatusText(text); setStatusErr(err); };
   const [lines, setLines] = useState<readonly LiveLine[]>([]);
   const [pending, start] = useTransition();
+  // M10 I7: an order being sent from the input bar (OrderBox); with `pending` it shows the "thinking" line.
+  const [sending, setSending] = useState(false);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [dispatch, setDispatch] = useState<{ input: DispatchInput; key: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const { uploads, track, clear } = useUploads();
-  const where = sessionId ? { sessionId } : undefined;
+  const where = sessionId || chatId ? { ...(sessionId ? { sessionId } : {}), ...(chatId ? { chatId } : {}) } : undefined;
+  // M6 E1: an empty chat (a new one) puts the cursor in the order box.
+  const empty = thread.length === 0;
+  useEffect(() => {
+    if (empty) orderRef.current?.focus();
+  }, [empty, chatId]);
 
   // While a run of this chat is live, the thread is read again every 5 s, so a new missing_data / your_turn card shows.
   const live = !!waiting || thread.some((m) => {
@@ -113,6 +133,15 @@ export function Chat({
     const keep = new Set(liveRunIds.split(","));
     setLines((l) => (l.every((x) => keep.has(x.runId)) ? l : l.filter((x) => keep.has(x.runId))));
   }, [liveRunIds]);
+  // M2 U1: the pick leaves the "now" panel when the run ends (the last live run of this chat is gone).
+  const wasLive = useRef(false);
+  useEffect(() => {
+    if (liveRunIds) wasLive.current = true;
+    else if (wasLive.current) {
+      wasLive.current = false;
+      setDispatch(null);
+    }
+  }, [liveRunIds]);
 
   /** Last attention card already brought into view (undefined = first render). */
   const seen = useRef<string | null | undefined>(undefined);
@@ -142,13 +171,17 @@ export function Chat({
 
   /** Common handling of a server answer: extension start, site check, navigation, words for the live region. */
   async function after(r: ChatResult) {
-    if (r.error) setStatus(r.error);
+    // M8 F6: an error that is already a card in the chat is not shown again under it (screen readers still hear it).
+    if (r.error) setStatus(r.error, !r.inChat);
     else if (r.start) {
       // loop 7.3: the pick of this order (or of the order the run comes from) goes to the side panel too.
       const s = await startInExtension(extensionId, r.start, r.dispatch ?? dispatch?.input);
       setStatus(s.said);
       // The extension did not take the run: it can never connect, so it ends now (no run left "live" forever).
-      if (!s.ok) await endUnstartedRun({ runId: r.start.run_id, why: whyNotStarted(s.said) });
+      if (!s.ok) {
+        setDispatch(null);
+        await endUnstartedRun({ runId: r.start.run_id, why: whyNotStarted(s.said) });
+      }
     }
     else setStatus(r.status ?? T.done);
     if (r.redirect) {
@@ -157,8 +190,8 @@ export function Chat({
     }
     router.refresh();
     if (r.checking?.length) {
-      const ok = await checkSites(r.checking);
-      if (!ok) setStatus(`The site check did not run. Try again, or use Settings → ${SETTINGS_TERMS.sections.sites}.`);
+      const ok = await checkSites(r.checking, r.chatId ?? chatId); // the rule card goes to this chat, not the newest
+      if (!ok) setStatus(`The site check did not run. Try again, or use Settings → ${SETTINGS_TERMS.sections.sites}.`, true);
       router.refresh();
     }
   }
@@ -196,69 +229,123 @@ export function Chat({
     });
   };
 
-  const visible = thread.filter((m) => !hidden.has(m.id));
+  // M8 F5: a run's newer your-turn card replaces its older ones (a hint no longer adds a second hand-off card).
+  const visible = latestTurnsOnly(thread.filter((m) => !hidden.has(m.id)));
+  // M9 H4: a used your-turn card ("done ✓") or other-chat card (one past-tense line) shows no buttons.
+  const quiet = quietCards(visible, runStatus);
+  // M10 I7 (TASTE: one main button): only the newest card that needs the user keeps a primary button.
+  const primaryId = newestActionable(visible, quiet);
+  const lastId = visible.at(-1)?.id;
+  // M5 C4: the newest your_turn card of each run gets the anchor `turn-<runId>`; the side panel's your-turn row links to it.
+  const turnAnchor = new Map<string, string>();
+  for (const m of visible) {
+    const runId = m.card.t === "your_turn" ? (m.card.data as { runId?: string }).runId : undefined;
+    if (runId) {
+      for (const [k, v] of turnAnchor) if (v === runId) turnAnchor.delete(k);
+      turnAnchor.set(m.id, runId);
+    }
+  }
   return (
     <div className="chat-col">
-      <h1 className="tpl-sr-only">{T.chatTitle}</h1>
+      {/* M6 E5: a thin header with the agent this chat builds; the page's h1 for screen readers too. */}
+      <header className="chat-head">
+        <h1 className="chat-head-name" title={title}>{title ?? T.chatTitle}</h1>
+      </header>
       {visible.length === 0 && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
-      <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" className="chat-col">
-        {visible.map((m) =>
-          m.role === "user" ? (
-            <div key={m.id} className="msg you">
-              <span className="initials" aria-hidden="true">{userInitials}</span>
-              <div className="body">
-                <span className="readout">
-                  {T.you}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>
-                </span>
-                <p className="bubble tpl-pre">{(m.card.data as { markdown?: string }).markdown ?? ""}</p>
-              </div>
-            </div>
-          ) : (
-            <div key={m.id} className="msg" data-msg={m.id}>
-              <Avatar role="orchestrator" size={48} decorative />
-              <div className="body">
-                <span className="readout">
-                  {TERMS.orchestrator}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>
-                  {", "}
-                  {m.by === "code" ? T.code : T.tok(m.tok)}
-                </span>
-                <TemplateCard card={m.card} onAction={onAction(m.id)} />
-              </div>
-            </div>
-          ),
+      {/* M4 W1 (owner, 6 Dec 2026: "like WhatsApp"): your messages right in a tinted bubble, the agent's left in a neutral
+          one; no header line or avatar per message (who and time stay for screen readers); same-side messages grouped. */}
+      <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" className="chat-log">
+        {groupBySide(visible).map((g) => (
+          <div key={g.key} className={`msg-group is-${g.side}`}>
+            {g.items.map((m) =>
+              m.role === "user" ? (
+                <div key={m.id} className="msg you">
+                  <p className="bubble bubble--you tpl-pre">
+                    <span className="tpl-sr-only">{T.you}: </span>
+                    {(m.card.data as { markdown?: string }).markdown ?? ""}
+                    <MsgTime at={m.at} />
+                  </p>
+                </div>
+              ) : m.card.t === "run_progress" ? (
+                // M10 I7 (owner: "like Claude Code"): a run's steps are small grey lines, not a bubble (tool calls).
+                <div key={m.id} className={`msg msg--run${m.id === lastId ? " is-end" : ""}`} data-msg={m.id}>
+                  <span className="tpl-sr-only">{TERMS.orchestrator}, <time dateTime={m.at} suppressHydrationWarning>{time(m.at)}</time>: </span>
+                  <TemplateCard card={m.card} onAction={onAction(m.id)} />
+                </div>
+              ) : (
+                <div key={m.id} className="msg" data-msg={m.id} id={turnAnchor.has(m.id) ? `turn-${turnAnchor.get(m.id)}` : undefined}>
+                  <div className="bubble bubble--agent">
+                    <span className="tpl-sr-only">{TERMS.orchestrator}: </span>
+                    {quiet.has(m.id)
+                      ? <span className="msg-quiet">{quietLine(m, quiet.get(m.id)!)}</span>
+                      : (
+                        <PrimaryOk.Provider value={m.id === primaryId}>
+                          <TemplateCard card={m.card} onAction={onAction(m.id)} />
+                        </PrimaryOk.Provider>
+                      )}
+                    <MsgTime at={m.at} extra={m.by === "code" ? T.code : T.tok(m.tok)} />
+                  </div>
+                </div>
+              ),
+            )}
+          </div>
+        ))}
+        {/* M10 I7: while a chat action or an order is on its way, one "thinking" line with three dots (screen readers
+            hear the status line below instead). */}
+        {(pending || sending) && (
+          <div className="msg-group is-agent" aria-hidden="true">
+            <p className="msg-thinking">thinking<span className="msg-dots"><span>.</span><span>.</span><span>.</span></span></p>
+          </div>
         )}
       </div>
 
+      {/* M2 U1/U2: the pick of this order and its newest live line, in the right panel's "now" slot (inline here on a narrow screen). */}
+      {(dispatch || lines.length > 0) && (
+        <NowPortal>
+          <DispatchNow key={dispatch?.key} dispatch={dispatch?.input ?? null} line={lines.at(-1) ?? null} />
+        </NowPortal>
+      )}
+      <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
       <UploadChips uploads={uploads} />
       <OrderBox
         ref={orderRef}
         agents={agents}
         sessionId={sessionId}
-        placeholder={waiting ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runNo)) : T.replyPlaceholder}
+        chatId={chatId}
+        placeholder={waiting
+          ? (waiting.count === 1 ? T.answerPlaceholder(waiting.label) : T.answerCardPlaceholder(waiting.runName))
+          : empty ? T.newChatPlaceholder : T.replyPlaceholder}
         uploadRoute={uploadRoute}
+        onPending={setSending}
         onDone={(r) => {
           // loop 7.2: each order shows the router's pick (or none) above the live line; a new key replays the animation.
           setDispatch(r.dispatch ? { input: r.dispatch, key: (dispatch?.key ?? 0) + 1 } : null);
           void after(r);
         }}
       />
-      {dispatch && <DispatchDiagram key={dispatch.key} {...dispatch.input} />}
-      {lines.length > 0 && (
-        <ul className="live-lines" aria-live="polite" aria-label={T.liveLines}>
-          {lines.map((l) => (
-            <li key={l.runId} className="live-line">
-              <span className={`agent-dot ${WAITING.has(l.status) ? "is-waiting" : "is-working"}`} aria-hidden="true" />
-              {l.line}
-            </li>
-          ))}
-        </ul>
-      )}
-      <p role="status" aria-live="polite" className="small muted">
+      {/* Status words: screen readers get all of them (aria-live); on screen only an error, wrapped in full. */}
+      <p role="status" aria-live="polite" className={statusErr && !pending ? "small muted" : "tpl-sr-only"} title={pending ? undefined : status || undefined}>
         {pending ? T.working : status}
       </p>
-      <SavedList saved={saved} extensionId={extensionId} onStarted={() => router.refresh()} />
       <div ref={endRef} />
     </div>
+  );
+}
+
+/**
+ * Time inside a bubble, bottom right. A hidden copy of the same words ends the text line, so the time never covers the
+ * last words: it sits on the last line when there is room and wraps below it when there is not (screens.css).
+ */
+function MsgTime({ at, extra }: { at: string; extra?: string }) {
+  const t = time(at);
+  return (
+    <>
+      <span className="msg-time-space" aria-hidden="true" suppressHydrationWarning>{t}</span>
+      <span className="msg-time">
+        <time dateTime={at} suppressHydrationWarning>{t}</time>
+        {extra && <span className="tpl-sr-only">, {extra}</span>}
+      </span>
+    </>
   );
 }
 
@@ -294,7 +381,7 @@ function SavedList({ saved, extensionId, onStarted }: { saved: SavedSubagentRow[
 function EmptyState({ suggestions, onPick }: { suggestions: Suggestion[]; onPick: (text: string, agentId?: string) => void }) {
   return (
     <section className="home-empty" aria-labelledby="home-empty-title">
-      <Avatar role="orchestrator" size={150} mood="idle" decorative />
+      <Avatar role="orchestrator" size={64} mood="idle" decorative />
       <h2 id="home-empty-title" className="home-empty-title">{T.emptyTitle}</h2>
       <p className="home-empty-lead">{T.lead}</p>
       {suggestions.length > 0 && (
@@ -309,7 +396,8 @@ function EmptyState({ suggestions, onPick }: { suggestions: Suggestion[]; onPick
                 {s.kind === "subagent" && <Avatar role="subagent" size={32} decorative />}
                 <span className="home-empty-card-text">
                   <span className="home-empty-card-name">{s.kind === "subagent" ? s.name : s.text}</span>
-                  <span className="readout">{s.kind === "subagent" ? T.suggestSaved(s.agentName) : T.suggestExample}</span>
+                  {/* Owner 6 Dec ("small, neat"): an example needs no label; a saved agent says whose it is, in plain small text. */}
+                  {s.kind === "subagent" && <span className="small muted">{T.suggestSaved(s.agentName)}</span>}
                 </span>
               </button>
             </li>

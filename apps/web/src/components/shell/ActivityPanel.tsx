@@ -3,27 +3,19 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { SHELL_TERMS as T } from "@orchesh/shared";
-import { Avatar } from "@/components/Avatar";
-import type { PendingRule, ShellData, YourTurnItem } from "@/lib/shell-data";
+import type { OnMissionItem, PendingRule, ShellData, YourTurnItem } from "@/lib/shell-data";
 import { answerRule } from "./actions";
+import { tokens } from "./shell-rules";
 
-/** 1240000 -> { value: "1.24", unit: "m" }. */
-export function tokens(n: number): { value: string; unit: "" | "k" | "m" } {
-  if (n >= 1_000_000) return { value: (n / 1_000_000).toFixed(2), unit: "m" };
-  if (n >= 1_000) return { value: (n / 1_000).toFixed(1), unit: "k" };
-  return { value: String(n), unit: "" };
-}
-
-function YourTurnRow({ item }: { item: YourTurnItem }) {
+export function YourTurnRow({ item }: { item: YourTurnItem }) {
   if (item.ask) {
     // A run waiting for a value is answered in its chat (the card is scrolled into view and focused there).
-    const title = T.askTitle(item.runNo);
+    const title = T.askTitle(item.runName);
     return (
       <li>
-        <Avatar role="subagent" palette={item.who} size={48} decorative />
-        <div className="row-text">
+          <div className="row-text">
           <span className="row-title">{title}</span>
-          <span className="readout">{T.runReadout(item.runNo, item.subagentName)}</span>
+          <span className="small muted one-line">{T.runReadout(item.runName, item.subagentName)}</span>
         </div>
         <Link className="btn btn--secondary btn--sm" href="/" aria-label={`${T.answer}: ${title}`}>
           {T.answer}
@@ -32,26 +24,30 @@ function YourTurnRow({ item }: { item: YourTurnItem }) {
     );
   }
   const review = item.status === "ready_to_submit" || item.gate === "SUBMIT";
+  // A gate or a stuck / outside-page step has its your_turn card in the chat; a pause or field review has none.
+  // M6 E4: the link opens the run's own chat (`/?chat=<id>`); a run with no chat: Home.
+  const inChat = item.status === "waiting_human";
+  const word = inChat ? T.goToCard : review ? T.review : T.openRun;
   const title = item.gate ? T.gateTitle[item.gate] : T.waitTitle[item.status as keyof typeof T.waitTitle] ?? T.waitTitle.waiting_human;
   return (
     <li>
-      <Avatar role="subagent" palette={item.who} size={48} decorative />
       <div className="row-text">
         <span className="row-title">{title}</span>
-        <span className="readout">{T.runReadout(item.runNo, item.subagentName)}</span>
+        <span className="small muted one-line">{T.runReadout(item.runName, item.subagentName)}</span>
       </div>
+      {/* M5 C4: the card with the one named button sits in the chat; the row goes to it. Pause and field review stay on the run page. */}
       <Link
         className="btn btn--secondary btn--sm"
-        href={`/runs/${item.runId}`}
-        aria-label={`${review ? T.review : T.openRun}: ${title}, ${T.runReadout(item.runNo, item.subagentName)}`}
+        href={inChat ? `/${item.chatId ? `?chat=${item.chatId}` : ""}#turn-${item.runId}` : `/runs/${item.runId}`}
+        aria-label={`${word}: ${title}, ${T.runReadout(item.runName, item.subagentName)}`}
       >
-        {review ? T.review : T.openRun}
+        {word}
       </Link>
     </li>
   );
 }
 
-function RuleRow({ rule }: { rule: PendingRule }) {
+export function RuleRow({ rule }: { rule: PendingRule }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
   const ask = T.ruleAsk(rule.domain, rule.action);
@@ -79,32 +75,61 @@ function RuleRow({ rule }: { rule: PendingRule }) {
   );
 }
 
-/** Right panel (Main.html): your turn and tokens this month; the "on mission" rail left in loop 9.1. */
-export function ActivityPanel({ data }: { data: ShellData }) {
+/** A live run of another page: one line, opens the run. */
+function LiveRow({ item }: { item: OnMissionItem }) {
+  const t = tokens(item.tokens);
+  const readout = T.stepReadout(item.stepsDone, item.stepsTotal, item.method && T.stepMethod[item.method], `${t.value}${t.unit}`);
+  return (
+    <li>
+      <Link className="now-row" href={`/runs/${item.runId}`} aria-label={`${T.openRun}: ${T.runReadout(item.runName, item.subagentName)}, ${readout}`}>
+        <span className="agent-dot is-working" aria-hidden="true" />
+        <span className="one-line">{item.subagentName}</span>
+        <span className="readout now-row-step">{readout}</span>
+      </Link>
+    </li>
+  );
+}
+
+/**
+ * Right panel, 280px (M4 W4, M2 U1/U2). Drawn by AppFrame only when something needs the user or a run is live.
+ * Top: "now", with the slot `#panel-now` where the chat draws the pick of this order and its newest live line; while
+ * the chat draws nothing there, the server's live runs show as one line each. Below: your turn, only when not empty.
+ * "tokens this month" moved to Settings (limit section).
+ */
+export function ActivityPanel({ data, nowRef, localLive, wide }: {
+  data: ShellData;
+  nowRef: (el: HTMLDivElement | null) => void;
+  /** The chat on this page draws its run into the slot (or inline on a narrow screen): no second line for it here. */
+  localLive: boolean;
+  /** Wide screen: the panel is a side column, so the slot is used. Narrow: the chat draws inline. */
+  wide: boolean;
+}) {
   const open = data.yourTurn.length + data.pendingRules.length;
-  const month = tokens(data.tokensThisMonth);
+  const others = localLive ? [] : data.onMission;
+  const slot = localLive && wide;
   return (
     <aside className="aside shell-aside" aria-label={T.asideLabel}>
-      <section className="panel" aria-labelledby="panel-your-turn">
-        <div className="section-head">
-          <h2 id="panel-your-turn">{T.yourTurn}</h2>
-          {open > 0 && <span className="readout wait">{T.open(open)}</span>}
-        </div>
-        {open === 0 ? (
-          <p className="note">{T.noneYourTurn}</p>
-        ) : (
+      {(slot || others.length > 0) && (
+        <section className="panel" aria-labelledby="panel-now-h">
+          <div className="section-head">
+            <h2 id="panel-now-h">{T.now}</h2>
+          </div>
+          {slot && <div id="panel-now" ref={nowRef} />}
+          {others.length > 0 && <ul className="now-rows">{others.map((i) => <LiveRow key={i.runId} item={i} />)}</ul>}
+        </section>
+      )}
+      {open > 0 && (
+        <section className="panel" aria-labelledby="panel-your-turn">
+          <div className="section-head">
+            <h2 id="panel-your-turn">{T.yourTurn}</h2>
+            <span className="readout wait">{T.open(open)}</span>
+          </div>
           <ul className="well rows">
             {data.yourTurn.map((i) => <YourTurnRow key={i.runId} item={i} />)}
             {data.pendingRules.map((r) => <RuleRow key={r.id} rule={r} />)}
           </ul>
-        )}
-      </section>
-      <div className="figure">
-        <span className="small muted">{T.tokensThisMonth}</span>
-        <span>
-          <span className="value">{month.value}</span> <span className="readout">{T.tokUnit(month.unit)}</span>
-        </span>
-      </div>
+        </section>
+      )}
     </aside>
   );
 }

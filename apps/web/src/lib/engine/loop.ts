@@ -18,10 +18,10 @@
  * No autonomy levels (F-09): every non-gate step is acted on; before final submit the run stops at field_review.
  * Cards go through ONE adapter (replay-cards.ts) in the template format {t, v, data}.
  */
-import { AiError, call } from "@orchesh/ai-proxy";
+import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import {
-  and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules,
-  loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
+  and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
+  loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, recordStep, resumePoint, runSteps, runs, sessionNames, sessionValueMeta,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
@@ -29,7 +29,7 @@ import {
 } from "@orchesh/resolver";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
-  zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
+  mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
 } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
@@ -38,14 +38,22 @@ import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "..
 import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
+import { isHumanDoneStep } from "./human-done";
+import { autoGoOnWords } from "@/components/templates/handoff";
+import { textCard } from "../orchestrator-chat";
 import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
+import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import { notePage, staticSetIfGrown } from "./pages";
 import {
   errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
-import { addNote, draftFromNotes, fieldNote, gateNote } from "./replay-repair";
+import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
+import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
+import { sessionValueTags } from "./explorer";
+import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, buildDo, sessionValueHashes, inactiveSteps, waitDo } from "./swapin";
+import { brainEventLater } from "../brain/events";
 
 const S = zRunStatus.enum;
 const M = zRunMode.enum;
@@ -82,6 +90,8 @@ interface RunState {
   /** The run's work session: values are read from it at typing time (FX1.3). */
   sessionId: string | null;
   skillId: string;
+  /** M10 I6: the saved subagent this skill belongs to: its approved rules reach the AI repair. */
+  subagentId: string;
   recipe: Recipe;
   fieldmap: Fieldmap;
   /** gates.json: gate kind by step id (R1). */
@@ -144,6 +154,10 @@ interface RunState {
   host?: string;
   /** Hosts outside the recipe's domains already checked this run (each is asked once). */
   sitesSeen: Set<string>;
+  /** P3a (D-145): `target` repair notes of past done runs of this subagent (few-shots), read once per run. */
+  pastRepairs?: RepairNote[];
+  /** P2 (D-144): injection-guard reasons from the last AI table built (written as one audit row by aiResolve). */
+  hidden?: string[];
 }
 
 // The socket-bound part of a run (reply queue, last snapshot, caches) lives in the process that holds the run's
@@ -179,12 +193,15 @@ const logErr = (what: string, runId: string, e: unknown) =>
   console.error(`engine: ${what} failed for run ${runId}:`, e instanceof Error ? e.name : "error");
 /** prepare_check wins over autofill (R11, fail closed). */
 const stricter = (a: RunMode, b: RunMode): RunMode => (a === M.replay && b === M.replay ? M.replay : M.prepare);
-const isAction = (s: RecipeStep) => !s.gate && s.op !== undefined && s.target !== undefined;
+// M8 F3: a step the user did with no recorded target ("you did: …", human-done.ts) is not acted on: it is handed to the user.
+const isAction = (s: RecipeStep) => !s.gate && s.op !== undefined && s.target !== undefined && !isHumanDoneStep(s);
 const gateOf = (st: RunState, s: RecipeStep): HandoverKind | undefined => s.gate ?? st.gateAt.get(s.id);
 const isFailure = (f: string): f is Failure => (FAILURES as readonly string[]).includes(f);
 
 /** Gate the human sees when a step is handed over for `failure`. */
-function gateFor(failure: string | null | undefined): HandoverKind {
+function gateFor(stored: string | null | undefined): HandoverKind {
+  // P3c (D-145): failure_class may carry the triage class after a slash ("no_match/label_renamed").
+  const failure = stored?.split("/")[0];
   if (!failure) return G.BLOCKED;
   if (LOST.has(failure)) return G.PORTAL_DOWN;
   if (failure === "missing_data" || failure === "file_unavailable") return G.MISSING_DATA;
@@ -312,6 +329,7 @@ async function pauseRun(st: RunState, reason: string, extra?: (t: Tx) => Promise
     return r;
   });
   notify(st.runId, run.status);
+  brainEventLater(st.userId, st.runId, "failed", undefined, { pause: code }); // M10 I8: one sentence below the error card (D-rev10: not for LIMIT_REACHED)
 }
 
 /**
@@ -348,6 +366,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   });
   if (!status) return;
   notify(st.runId, status);
+  brainEventLater(st.userId, st.runId, "gate", `${kind}|${stepId ?? ""}`); // M10 I8
   if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
 }
 
@@ -414,6 +433,7 @@ async function steps(st: RunState): Promise<void> {
         await writeReplayCard(t, st.userId, st.sessionId, await resultCard(t, st.runId, `${st.recipe.name}: all saved steps done.`));
         return r;
       });
+      brainEventLater(st.userId, st.runId, "done"); // M10 I8
       return notify(st.runId, run.status);
     }
     st.current = step;
@@ -574,6 +594,8 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
       await confirmStep(t, st.runId, step.id);
       if (st.inFlight === step.id) { st.inFlight = undefined; await saveState(t, st); }
     });
+    // M5 D4: the AI repair found the target under a new label: saved in the draft new version at the end of the run.
+    if (method === zStepMethod.enum.repair) await noteChange(st, targetNote(step, snap, r.act.target_id, st.valueHashes));
     return false;
   }
   const exec = st.execFailure;
@@ -603,8 +625,10 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   if (exec === undefined && r.failure === "gate") await noteChange(st, gateNote(step, snap.page_sig, r.gate));
   else if (exec === undefined && (r.failure === "field_error" || r.failure === "expect_failed")) await noteChange(st, fieldNote(step, r.snapshot, st.recipe));
   // The resolver names the gate kind when it refused a gate control (A-67): show that, not BLOCKED.
+  // P3c (D-145): a repairable failure gets its triage class after a slash (gateFor reads the part before it).
+  const triage = exec === undefined && REPAIR.has(r.failure) ? triageFailure(step, snap, r.snapshot, r.failure, st.recipe) : undefined;
   await handToHuman(st, exec === undefined && r.failure === "gate" ? r.gate : gateFor(failure), step.id, {
-    row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: failure },
+    row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: triage ? `${failure}/${triage}` : failure },
     repair: exec === undefined && REPAIR.has(r.failure),
     why: r.detail,
   });
@@ -690,6 +714,7 @@ async function askMissing(st: RunState, step: RecipeStep, known: boolean): Promi
   });
   if (!status) return false;
   notify(st.runId, status);
+  brainEventLater(st.userId, st.runId, "value", step.id); // M10 I8
   return true;
 }
 
@@ -751,12 +776,27 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
   return {
     cache,
     binds: new Set(Object.keys(st.fieldmap)),
+    // D-143: the AI repair table masks this session's values like the explorer's (R2 backstop); read per AI turn.
+    sessionTags: async () => {
+      if (!st.sessionId) return { names: new Map() };
+      const tags = await tx(st, (t) => sessionValueTags(t, st.sessionId!));
+      return { names: tags.exact, prefix: tags.prefix };
+    },
+    // D-144: page text aimed at the agent is hidden before the masking; the reasons become one audit row below.
+    scrub: (snap: Snapshot) => {
+      const g = withoutInjection(snap);
+      st.hidden = g.reasons.length ? g.reasons : undefined;
+      return g.snap;
+    },
     execute: (act: Act) => execute(st, step, act),
     aiResolve: async (input: AiTurnInput) => {
+      // M10 I6: the user's approved rules for the site and this subagent, read per call (a rule kept during the run applies).
+      const taught = await tx(st, (t) => rulesFor(t, { site: st.recipe.domains[0] ?? null, subagentId: st.subagentId }));
+      st.pastRepairs ??= await tx(st, (t) => pastRepairs(t, st.subagentId));
       const vars = {
-        skill_context: `Skill: ${st.recipe.name}. Steps: ${st.recipe.steps.length}.`,
-        // shortcut: no few-shots from past resolutions of this page — upgrade: up to 3 resolver_cache rows for page_sig (docs/06 §5)
-        fewshots: "None.",
+        skill_context: skillContext(st.recipe, taught),
+        // P3a (D-145): up to 3 past successful repairs of this subagent, labels only (value-blind, injection-checked).
+        fewshots: fewshotsFrom(st.pastRepairs, st.recipe, input.step.id, (l) => !flagInjection(l).flagged),
         step: JSON.stringify({
           id: input.step.id, intent: input.step.intent, target: input.step.target, op: input.step.op,
           bind: input.step.value, file: input.step.file, expect: input.step.expect, turn: input.turn, last_failure: input.last_failure ?? null,
@@ -765,6 +805,10 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
       };
       // ai_usage rows are written in this tx; an AiError is caught inside so they commit (R14, A-20).
       const out = await tx(st, async (t) => {
+        if (st.hidden) {
+          await audit(t, { userId: st.userId, actor: "system", action: "run.page_text_hidden", target: st.runId, detail: `${input.step.id} · ${injectionNote(st.hidden)}` });
+          st.hidden = undefined;
+        }
         try {
           const o = await call({ purpose: "repair", prompt: "resolver", vars, schema: zAct }, { tx: t, userId: st.userId, runId: st.runId, stepTurns: st.stepTurns });
           st.stepTurns += o.turns;
@@ -779,6 +823,15 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
       return out.output;
     },
   };
+}
+
+/** Few-shot source: newest `target` repair notes of done runs of this subagent's skills (RLS: this user's runs). */
+// shortcut: notes from the last 20 done runs only, read once per run — upgrade: a per-subagent few-shot table kept by draftFromNotes
+async function pastRepairs(t: Tx, subagentId: string): Promise<RepairNote[]> {
+  const rows = await t.select({ ls: runs.loopState }).from(runs).innerJoin(skills, eq(runs.skillId, skills.id))
+    .where(and(eq(skills.subagentId, subagentId), eq(runs.status, S.done), sql`${runs.loopState} ? 'repairs'`))
+    .orderBy(desc(runs.createdAt)).limit(20);
+  return rows.flatMap((r) => [...(r.ls.repairs ?? [])].reverse().filter((n) => n.kind === "target"));
 }
 
 /** Sends one act (swap-in, B4.4) and waits for its result + snapshot. Throws on any failure (never retried, A-24). */
@@ -869,7 +922,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
   if ("failed" in res) { if (res.failed) notify(runId, res.failed); return null; }
   const { rp, skillId, sessionId, skill, valueHashes, off, ls } = res;
   return {
-    runId, userId, sessionId, skillId,
+    runId, userId, sessionId, skillId, subagentId: skill.skill.subagentId,
     recipe: skill.recipe, fieldmap: skill.fieldmap, gates: skill.gates,
     gateAt: new Map(skill.gates.map((x) => [x.where.step_id, x.kind])),
     branchOf: new Map((skill.recipe.branches ?? []).flatMap((b, n) => b.steps.map((id) => [id, n] as const))),
@@ -1024,13 +1077,20 @@ async function onGate(st: RunState, kind: HandoverKind) {
   await handToHuman(st, onPage ? own : kind, onPage ? step.id : null, { announce: false, ext: true });
 }
 
-async function onContinue(st: RunState) {
-  st.extGate = undefined;
-  const { run, stepId } = await tx(st, async (t) => {
-    const [open] = await t.select({ stepId: gateEvents.stepId }).from(gateEvents)
+async function onContinue(st: RunState, auto?: boolean) {
+  const got = await tx(st, async (t) => {
+    const [open] = await t.select({ stepId: gateEvents.stepId, kind: gateEvents.kind }).from(gateEvents)
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
+    // M10 I5 (D-hands2): the extension went on by itself: only a LOGIN / OTP / CAPTCHA gate (never SUBMIT / PAYMENT, D-108).
+    if (auto && !mayAutoContinue(open?.kind)) return null;
+    if (auto) await writeReplayCard(t, st.userId, st.sessionId, textCard(autoGoOnWords(open!.kind)));
     return { run: await closeGate(t, st.runId), stepId: open?.stepId };
   });
+  if (!got) return;
+  st.extGate = undefined;
+  // D-rev11: the ack of an auto continue (the extension keeps its gate until it), before the `do` that poll sends.
+  if (auto) sendToRun(st.runId, { t: "gate_closed" });
+  const { run, stepId } = got;
   notify(st.runId, run.status);
   // The human may be on the next page already (the ARN page after the submit gate): ask with that page's set.
   const next = pageAfterGate(st, stepId ?? st.current?.id);
@@ -1050,7 +1110,8 @@ function onFrame(runId: string, msg: InFrame, raw: Record<string, unknown>) {
   // A Continue right behind a gate frame must close that gate, not race it.
   const kind = msg.t === "gate" ? msg.gate : undefined;
   if (!kind) st.stale = true; // at once: a decision the loop is making on the old snapshot must not open a gate
-  const turn = (st.human ?? Promise.resolve()).then(() => (kind ? onGate(st, kind) : onContinue(st)));
+  const auto = msg.t === "continue" && msg.auto === true;
+  const turn = (st.human ?? Promise.resolve()).then(() => (kind ? onGate(st, kind) : onContinue(st, auto)));
   st.human = turn.catch(() => undefined);
   return turn;
 }

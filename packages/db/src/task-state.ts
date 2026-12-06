@@ -1,0 +1,62 @@
+/**
+ * M3 D1: working memory of a chat's task (`chat_task_state`, one row per chat). Call inside `withUser` (the web app:
+ * `withRequestUser`), so RLS (owner_only) shows and accepts only the caller's rows. The caller PII-checks `goal`
+ * (the user's own order words) before it gets here; nothing here holds a session value (R2).
+ */
+import { eq, sql } from "drizzle-orm";
+import type { TaskStateStatus } from "@orchesh/shared";
+import type { Tx } from "./client.ts";
+import { chatTaskState } from "./schema.ts";
+
+export type TaskStateInput = {
+  userId: string; chatId: string; runId?: string | null; goal: string; site?: string | null; status: TaskStateStatus;
+};
+
+/** Writes (or replaces) the task of one chat. A missing site keeps the one already known. */
+export async function putTaskState(tx: Tx, s: TaskStateInput): Promise<void> {
+  const row = { userId: s.userId, chatId: s.chatId, runId: s.runId ?? null, goal: s.goal.slice(0, 500), site: s.site ?? null, status: s.status };
+  await tx.insert(chatTaskState).values(row).onConflictDoUpdate({
+    target: chatTaskState.chatId,
+    set: {
+      runId: row.runId, goal: row.goal, status: row.status, updatedAt: sql`now()`,
+      site: sql`coalesce(excluded.site, ${chatTaskState.site})`,
+    },
+  });
+}
+
+/** The run ended: its chat's task is done (the follow-up window starts at updated_at). A known site is kept. */
+export async function markTaskDone(tx: Tx, runId: string, site?: string | null): Promise<void> {
+  await tx.update(chatTaskState)
+    .set({ status: "done", updatedAt: sql`now()`, ...(site ? { site: sql`coalesce(${chatTaskState.site}, ${site})` } : {}) })
+    .where(eq(chatTaskState.runId, runId));
+}
+
+/** The task of one chat, or null. No user filter here: RLS keeps other users' rows out. */
+export async function chatTaskStateOf(tx: Tx, chatId: string) {
+  const [r] = await tx.select({
+    runId: chatTaskState.runId, goal: chatTaskState.goal, site: chatTaskState.site, status: chatTaskState.status, updatedAt: chatTaskState.updatedAt,
+    summary: chatTaskState.summary,
+  }).from(chatTaskState).where(eq(chatTaskState.chatId, chatId)).limit(1);
+  return r ?? null;
+}
+
+/** M5 D2: the rolling summary of the chat whose task ran `runId` (null: no row, or no summary yet). */
+export async function taskSummaryOfRun(tx: Tx, runId: string): Promise<{ chatId: string; summary: string | null } | null> {
+  const [r] = await tx.select({ chatId: chatTaskState.chatId, summary: chatTaskState.summary }).from(chatTaskState)
+    .where(eq(chatTaskState.runId, runId)).limit(1);
+  return r ?? null;
+}
+
+/** M5 D2: writes the chat's rolling summary (the caller built it from outcome lines: intents only, never a value). */
+export async function putTaskSummary(tx: Tx, chatId: string, summary: string): Promise<void> {
+  await tx.update(chatTaskState).set({ summary: summary.slice(0, 1200), updatedAt: sql`now()` }).where(eq(chatTaskState.chatId, chatId));
+}
+
+/**
+ * M6 E4: the chat a run belongs to (the chat whose task started it; RLS: the caller's own), or null (a run started
+ * outside a chat). Run cards go there, never to whichever chat is newest, so two chats never mix.
+ */
+export async function chatOfRun(tx: Tx, runId: string): Promise<string | null> {
+  const [r] = await tx.select({ chatId: chatTaskState.chatId }).from(chatTaskState).where(eq(chatTaskState.runId, runId)).limit(1);
+  return r?.chatId ?? null;
+}

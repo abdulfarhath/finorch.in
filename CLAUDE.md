@@ -1,4 +1,6 @@
-# CLAUDE.md — Orchesh FIX kit (read first)
+# CLAUDE.md — FINORCH (was Orchesh) FIX kit (read first)
+
+Product name on screen: **FINORCH** (F-23). Final logo: `fix-kit/design/logo/final/` — never redesign it. Read `TASTE.md` before any UI work.
 
 You are fixing an existing Orchesh repo that was built from an older plan (v2.1) that went
 wrong. Your job: change the repo to match **this kit**. Start with `fix-kit/FIX.md` (the loop).

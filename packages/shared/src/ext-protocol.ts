@@ -185,11 +185,25 @@ export const zClientFrame = z.discriminatedUnion("t", [
     host: z.string().max(253).regex(/^[a-z0-9.-]+$/).optional(),
   }),
   z.object({ t: z.literal("gate"), run_id: z.string(), seq: zSeq, gate: zHandoverKind }),
-  z.object({ t: z.literal("continue"), run_id: z.string(), seq: zSeq }),
+  z.object({
+    t: z.literal("continue"), run_id: z.string(), seq: zSeq,
+    /**
+     * EXTENSION M10 I5: the extension saw a LOGIN / OTP / CAPTCHA gate finished on the page (its field gone, the page
+     * moved, stable) and went on by itself. Absent: the user pressed the button. Never on SUBMIT / PAYMENT (D-108).
+     */
+    auto: z.literal(true).optional(),
+  }),
   z.object({ t: z.literal("manual_step"), run_id: z.string(), seq: zSeq, step: zManualStep }),
   z.object({ t: z.literal("control"), run_id: z.string(), seq: zSeq, action: zControlAction }),
 ]);
 export type ClientFrame = z.infer<typeof zClientFrame>;
+
+/**
+ * M10 I5: the gate kinds the extension may end by itself when the page shows the step finished. SUBMIT, PAYMENT and
+ * every signing kind are never ended by code: the user's own press is the signal there (D-108, R4).
+ */
+export const AUTO_CONTINUE_GATES: readonly string[] = ["LOGIN", "OTP", "CAPTCHA"];
+export const mayAutoContinue = (kind: string | null | undefined): boolean => !!kind && AUTO_CONTINUE_GATES.includes(kind);
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** A client frame before the socket adds `run_id` and `seq`. */
 export type OutFrame = DistributiveOmit<ClientFrame, "run_id" | "seq">;

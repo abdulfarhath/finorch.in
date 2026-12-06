@@ -5,12 +5,13 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  bigint, boolean, check, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
+  bigint, boolean, check, index, integer, jsonb, pgTable, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, evidenceKindEnum, feedbackReasonEnum, feedbackVoteEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
+  taskStateStatusEnum, memoryScopeEnum, memorySourceEnum, memoryStatusEnum,
 } from "./gen/enums.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
@@ -89,7 +90,9 @@ export interface TrainingLoopState {
   startUrl?: string;
   /** Guide text (hints for the explorer, PII-scanned before it got here). */
   guide?: string;
-  phase: "explore" | "ask" | "stuck" | "gate" | "rule" | "away" | "review" | "finishing" | "done";
+  /** D-119 / M10 I3: hints the user typed in the chat in any live state (max 5 x 200 chars; PII-scanned, no session value). */
+  hints?: string[];
+  phase:"explore" | "ask" | "stuck" | "gate" | "rule" | "away" | "review" | "finishing" | "done";
   /** Failed tries on the current step (R7: max 3). */
   tries: number;
   lastError?: string;
@@ -117,14 +120,35 @@ export interface TrainingLoopState {
   loadedSig?: string;
   /** Loop guard: `acts` count when the explorer was last told "you already did this". */
   repeatWarnedAt?: number;
+  /** M3 C5: `acts` count when a repeated act was reported as WORKED (the page changed): one STUCK then gets one more step. */
+  repeatWorkedAt?: number;
+  /** M3 C3: B1 loading waits done (durable: a socket reconnect must not restart the wait; it ends in a chat card). */
+  loadWaits?: number;
   /** ASK: value / file names the run waits for. */
   ask?: string[];
-  /** Human step open (stuck frame sent). */
-  stuck?: { intent: string; stepId: string; tries: number; load?: true };
+  /**
+   * Human step open (stuck frame sent). M8 F3: `before` = the page when it opened (hashes and counts only, no label);
+   * `done` = the user pressed done with no recorded step: "check" compares the next snapshot with `before`, "force"
+   * (the user said continue anyway) saves it as is; `noChange` = the "Continue anyway?" question is open.
+   */
+  stuck?: {
+    intent: string; stepId: string; tries: number; load?: true;
+    before?: { sig: string; path: string; count: number; keys: string[] };
+    done?: "check" | "force";
+    noChange?: true;
+  };
+  /** M8 F5: the hint that un-stuck the last step; "Keep this as a rule?" is asked when the next step works. */
+  ruleAsk?: string;
+  /** M10 I6: acts sent when `ruleAsk` was given; only a step of a later act counts as "it worked". */
+  ruleAskFrom?: number;
+  /** M10 I6: hints already offered as a rule in this run (max 20): never asked again (kept or forgotten). */
+  ruleAsked?: string[];
   /** A manual step received; saved when the snapshot after it arrives. */
   manual?: {
     op: "CLICK" | "TYPE" | "SELECT" | "UPLOAD"; role: string; label: string[]; value?: string; option?: string; file?: string;
     pageSig: string; targetLeft?: boolean;
+    /** R4: a label was the text of a session value and was dropped; the saved intent names the role only. */
+    echo?: true;
   };
   /** Gate open: kind, page it opened on, the saved step id it becomes. */
   gate?: { kind: string; sig: string; stepId: string };
@@ -153,7 +177,12 @@ export type RepairNote =
   | { kind: "gate"; before: string; page: string; gate: string }
   | { kind: "field"; before: string; page: string; role: string; label: string }
   /** A site outside the soldier's domains (snapshot host, X12) the user confirmed during the run: added to `domains`. */
-  | { kind: "site"; host: string };
+  | { kind: "site"; host: string }
+  /**
+   * M5 D4: the AI repair found the step's target under a new label (same intent, the page changed its words): the
+   * new label goes in front of the step's labels in the draft version, so the next replay finds it without the AI.
+   */
+  | { kind: "target"; before: string; role: string; label: string };
 
 export interface UserSettings {
   monthlyTokenLimit: number;
@@ -376,6 +405,8 @@ export const runs = pgTable("runs", {
   tokensTotal: integer("tokens_total").notNull().default(0),
   activeHumanS: integer("active_human_s").notNull().default(0),
   loopState: jsonb("loop_state").$type<RunLoopState>().notNull().default({}), // engine/loop.ts, written with each pause
+  /** M5 D5: one line of what the run did, from step intents (never a value), <= 200 chars; written at its end. */
+  outcome: text("outcome"),
 }, (t) => [
   // One active run per work session.
   uniqueIndex("runs_one_active_per_session").on(t.sessionId).where(sql`${t.status} not in ('done', 'failed', 'stopped')`),
@@ -454,6 +485,38 @@ export const messages = pgTable("messages", {
   chatId: uuid("chat_id").notNull().references(() => chats.id),
   role: text("role").notNull(), // user | assistant
   card: jsonb("card").notNull(), // card JSON, validated by the card schemas in @orchesh/shared
+});
+
+/**
+ * M3 D1: working memory of a chat's task, one row per chat. A message in the same chat is a turn of the task (or its
+ * follow-up on the same site) instead of a new order. `goal`: the order as the user gave it, after the PII scan
+ * (a PII-looking order is stored as "(not kept)"). `site`: host the task works on. `tab_id` / `summary`: for later.
+ * Never a session value (R2).
+ */
+export const chatTaskState = pgTable("chat_task_state", {
+  ...owned(),
+  chatId: uuid("chat_id").notNull().unique().references(() => chats.id),
+  // Review fix 1 (migration 0013): a deleted run (session delete, retention) leaves the chat's task without a run.
+  runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+  goal: text("goal").notNull(),
+  site: text("site"),
+  tabId: integer("tab_id"),
+  summary: text("summary"),
+  status: taskStateStatusEnum("status").notNull().default("open"),
+}, (t) => [index("chat_task_state_run_id_idx").on(t.runId)]);
+
+/**
+ * M5 D3: rules the user taught ("remember …", "always …", "never …", or a hint kept with [keep this]). `scope_key`:
+ * the host for `site`, the subagent id for `subagent`, null for `me`. `text` <= 300 chars, refused before it gets here
+ * when it looks like PII, a secret or a session value (lib/memory). Approved rules go into the explorer prompt.
+ */
+export const memories = pgTable("memories", {
+  ...owned(),
+  scope: memoryScopeEnum("scope").notNull(),
+  scopeKey: text("scope_key"),
+  text: text("text").notNull(),
+  status: memoryStatusEnum("status").notNull(),
+  source: memorySourceEnum("source").notNull(),
 });
 
 // ── Audit ──────────────────────────────────────────────────────────────────

@@ -8,7 +8,7 @@
  */
 import {
   deleteSessionCascade, and, asc, desc, eq, inArray, piiVault, putSessionValue, runs, sessionFiles, sessionValues, skills, sql, subagents,
-  workSessions, createWorkSession, getWorkSession, touchWorkSession, uuidv7, bindHash, type SessionValueSource, type Tx,
+  workSessions, createWorkSession, getWorkSession, touchWorkSession, uuidv7, bindHash, vaultSetCiphertext, type SessionValueSource, type Tx,
 } from "@orchesh/db";
 import {
   FIELD_VALIDATORS, isSessionFileName, isSessionValueName, labelOfName, validatorOfName, type RunMode, type RunStatus,
@@ -34,6 +34,79 @@ export class SessionActionError extends Error {}
 // hash — upgrade: add a nullable vault_token (or a `filled` column) in a migration and drop the marker.
 export const ASKED_HASH = "asked";
 const isFilled = (h: string) => h !== ASKED_HASH;
+
+/** Label suffix of a value taken from an order (no session_values source for it). */
+// shortcut: "from the order" is the label suffix + source ai_ask, not its own source enum — upgrade: add source `order` in a migration
+export const FROM_ORDER = " (from your order)";
+
+/**
+ * R3 (6 Dec 2026, replaces the L2 keep-list): words of a value name that mark free text for ONE task (a search term,
+ * a chat contact, a message). A value name is task-only when one of these is a whole word of it (`session.search_query`,
+ * `session.message_text`, `session.contact_name`, `session.send_to`). Everything else is kept: Orchesh serves CA firms,
+ * and names, company names, dates of birth, account numbers, user names and designations must not be asked again
+ * on every order.
+ */
+export const TASK_ONLY_WORDS = [
+  "search", "query", "keyword", "keywords", "term", "terms", "message", "messages", "msg", "text", "texts", "note",
+  "notes", "comment", "comments", "contact", "contacts", "recipient", "recipients", "to", "subject", "body", "chat",
+  "chats", "reply",
+] as const;
+const TASK_ONLY = new Set<string>(TASK_ONLY_WORDS);
+const isTaskOnly = (name: string) => name.replace(/^session\./, "").split("_").some((w) => TASK_ONLY.has(w));
+
+/**
+ * Names of values a new order must not reuse, that still hold a value:
+ * - a value an earlier order gave (source ai_ask, label ends with FROM_ORDER);
+ * - L2 / R3: task-only free text the user typed on the AI's ASK (source ai_ask, no validator for the name, a
+ *   TASK_ONLY_WORDS word in the name), e.g. "chinnu" for session.search_query.
+ * Every other ASK answer stays (session.name, session.company_name, session.date_of_birth, ...), as do values with a
+ * validator (PAN, GSTIN, email, phone, IFSC, ...), source `you` and source `upload`.
+ */
+export function staleOrderNames(rows: { name: string; label: string; source: SessionValueSource; filled: boolean }[]): string[] {
+  return rows.filter((r) => r.filled && r.source === "ai_ask"
+    && (r.label.endsWith(FROM_ORDER) || (!validatorOfName(r.name) && isTaskOnly(r.name)))).map((r) => r.name);
+}
+
+/**
+ * L2: source (and label) of a value the user types on a `missing_data` card. A value the AI asked for (row source
+ * ai_ask) stays `ai_ask` (DATA_MODEL §3 "asked by the AI": stored with source ai_ask), so staleOrderNames can find it;
+ * the order mark leaves its label (the user typed it, the order did not give it). Any other value is `you`.
+ */
+export function askAnswerSource(old: { source: SessionValueSource; label: string } | undefined): { source: SessionValueSource; label?: string } {
+  if (old?.source !== "ai_ask") return { source: "you" };
+  return old.label.endsWith(FROM_ORDER) ? { source: "ai_ask", label: old.label.slice(0, -FROM_ORDER.length) } : { source: "ai_ask" };
+}
+
+/**
+ * A value taken from an order belongs to that order only. At the start of the next run it goes back to "asked"
+ * (empty): the old text is overwritten in the vault, the name and label stay. The new order then fills it again, or
+ * the run asks. Before this, "play husn song on youtube" left session.search_query filled, and a later WhatsApp order
+ * typed "husn song" in the chat search.
+ * L2 / R3 (6 Dec 2026): the same for task-only free text the user typed on the AI's ASK in an earlier run (a search
+ * term, a contact, a message: no validator, a TASK_ONLY_WORDS word in the name). The user typed "chinnu" for "Search";
+ * the next order "message ravi on whatsapp" must not type it again. Every other ASK answer (names, company name, date
+ * of birth, account number, ...), values with a validator, values typed outside an ASK (source `you`) and file values
+ * are kept (CARRY_OVER §3). See staleOrderNames.
+ */
+export async function forgetOrderValues(tx: Tx, sessionId: string): Promise<string[]> {
+  const names = staleOrderNames(await sessionValueRows(tx, sessionId));
+  if (!names.length) return [];
+  const ws = await getWorkSession(tx, sessionId);
+  const kp = keyProviderFromEnv();
+  for (const name of names) {
+    const where = and(eq(sessionValues.sessionId, sessionId), eq(sessionValues.name, name));
+    const [r] = await tx.select({ token: sessionValues.vaultToken, label: sessionValues.label }).from(sessionValues).where(where).limit(1);
+    if (!r) continue;
+    const sealed = await encrypt(kp, "", r.token);
+    await vaultSetCiphertext(tx, r.token, sealed.ciphertext, sealed.dataKeyId);
+    await tx.update(sessionValues).set({
+      label: (r.label.endsWith(FROM_ORDER) ? r.label.slice(0, -FROM_ORDER.length) : r.label) || labelOfName(name), valid: false, textHash: ASKED_HASH,
+      bindHash: `${ASKED_HASH}:${bindHash(ws.bindSalt, r.token)}`, // matches no typed value, as addAskedValue
+    }).where(where);
+  }
+  await auditAs(tx, { userId: ws.userId, actor: "system" }, "session.value.forget", sessionId, names.join(", "));
+  return names;
+}
 
 /** Default title: "session, 23 nov 10:42" (India time). Structure only, no values. */
 export function newSessionTitle(now = new Date()): string {
@@ -268,7 +341,7 @@ export interface MissingDataResult {
 
 /**
  * The `missing_data` card's values (FX4.5 e): each value checked again here, saved encrypted to the session with
- * source `you`; file keys are checked against the session's files (the page uploads them first through
+ * source `you`, or `ai_ask` when the AI asked for it (askAnswerSource, L2); file keys are checked against the session's files (the page uploads them first through
  * POST /api/sessions/:id/files). A runId must be a run of this session.
  */
 export async function saveMissingData(
@@ -287,7 +360,9 @@ export async function saveMissingData(
     if (!isSessionValueName(key)) { errors.push({ key, error: "Unknown value name." }); continue; }
     const c = checkValue(key, value);
     if ("error" in c) { errors.push({ key, error: c.error }); continue; }
-    await putSessionValue(tx, { userId: user.id, sessionId: s.sessionId, name: key, value: c.value, source: "you" });
+    const [old] = await tx.select({ source: sessionValues.source, label: sessionValues.label }).from(sessionValues)
+      .where(and(eq(sessionValues.sessionId, s.sessionId), eq(sessionValues.name, key))).limit(1);
+    await putSessionValue(tx, { userId: user.id, sessionId: s.sessionId, name: key, value: c.value, ...askAnswerSource(old) });
     filled.push(key);
   }
   const keys = s.fileKeys.filter(isSessionFileName);

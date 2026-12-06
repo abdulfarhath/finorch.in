@@ -1,5 +1,5 @@
 /** @jsxRuntime automatic */
-import { useId, type ReactNode } from "react";
+import { createContext, useContext, useId, type ReactNode } from "react";
 import {
   CircleCheck, CircleDashed, CircleDot, CirclePause, CircleX, Hand, Loader, OctagonX, ShieldCheck, type LucideIcon,
 } from "lucide-react";
@@ -52,18 +52,20 @@ export function methodWord(m: StepMethod | null): string {
   return m === "human" ? "you" : m;
 }
 
-/** Card frame: Hallmark `.well.card`, labelled by its heading. */
+/**
+ * Card frame: Hallmark `.well.card`, labelled by its heading. M4 W2 (owner, 6 Dec 2026: "small, neat and simple"): in the
+ * chat the card sits in a bubble with no border of its own and no icon tile; the title is one line ("…" when long, the full
+ * text stays in the DOM and in the tooltip).
+ */
 export function Shell({
   title,
   tone,
-  head,
   children,
   actions,
   label,
 }: {
   title: ReactNode;
   tone?: "wait" | "err";
-  head?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
   /** Accessible name when the visible title is not a good one. */
@@ -76,20 +78,37 @@ export function Shell({
       aria-labelledby={label ? undefined : id}
       aria-label={label}
     >
-      <div className="line">
-        {head}
-        <div className="row-text">
-          <h3 id={id} className="row-title tpl-title">
-            {title}
-          </h3>
-        </div>
-      </div>
+      <h3 id={id} className="tpl-title tpl-one-line" title={typeof title === "string" ? title : undefined}>
+        {title}
+      </h3>
       {children}
       {actions && <div className="btns">{actions}</div>}
     </article>
   );
 }
 
+/**
+ * M10 I7 (owner: "like Claude Code"; TASTE: one main button): false inside every card but the newest one that needs
+ * the user (Chat.tsx, `newestActionable`). A primary button there is drawn as a secondary one. Default true, so a card
+ * rendered alone (tests, other pages) keeps its primary.
+ */
+export const PrimaryOk = createContext(true);
+
+/**
+ * M10 I7: an answer said as words: one sentence (or two) and an inline row of small buttons, no title bar, no frame
+ * of its own (the chat bubble is the frame). `label` names it for screen readers.
+ */
+export function Say({ label, children, actions, foot }: { label: string; children?: ReactNode; actions?: ReactNode; foot?: ReactNode }) {
+  return (
+    <article className="card tpl-say" aria-label={label}>
+      {children}
+      {actions && <div className="btns tpl-acts">{actions}</div>}
+      {foot}
+    </article>
+  );
+}
+
+/** Card button (M4 W2): 28px tall, 13px text, 8px corners. One primary per card; the others are text (ghost) buttons. */
 export function Btn({
   primary,
   onClick,
@@ -97,6 +116,7 @@ export function Btn({
   type = "button",
   disabled,
   describedBy,
+  label,
 }: {
   primary?: boolean;
   onClick?: () => void;
@@ -104,14 +124,18 @@ export function Btn({
   type?: "button" | "submit";
   disabled?: boolean;
   describedBy?: string;
+  /** Accessible name when the visible words are short (e.g. "edit" in a table row). */
+  label?: string;
 }) {
+  const ok = useContext(PrimaryOk);
   return (
     <button
       type={type}
-      className={primary ? "btn btn--primary" : "btn btn--secondary btn--sm"}
+      className={`btn tpl-btn ${primary ? (ok ? "btn--primary" : "btn--secondary") : "btn--ghost"}`}
       onClick={onClick}
       disabled={disabled}
       aria-describedby={describedBy}
+      aria-label={label}
     >
       {children}
     </button>

@@ -18,7 +18,8 @@ export interface GateScan {
   controls: ReadonlyMap<number, GateKind>;
   /**
    * Captcha is the only gate and the page also has ordinary fields: code may fill those first, then the human
-   * does the captcha and submits the form. The gate controls stay refused the whole time.
+   * does the captcha and submits the form. The gate controls stay refused the whole time. M10 I5: also a login page
+   * with an empty user name (or other ordinary text box): code fills it, then the human signs in.
    */
   fillFirst: boolean;
 }
@@ -84,6 +85,36 @@ export function gateOfControl(role: Role, label: string, secret = false): { kind
   return undefined;
 }
 
+// D-rev11: a user-name box of a login form, by its label, or by its site-written key when it has no label.
+// shortcut: label / key / position only (the snapshot does not carry `autocomplete` or `type=email`) — upgrade: a value-blind `user` flag on SnapEl from autocomplete=username|email and type=email in dom.ts / core.ts (and the three strict snapshot schemas)
+const USER_LABEL = /\b(user ?(name|id)?|login( ?id)?|e-?mail( address| id)?|mobile( number| no\.?)?|phone( number)?)\b/i;
+const USER_KEY = /user|login|e-?mail|mobile|phone/i;
+/** How many snapshot rows before the password a box may sit and still be "the field next to the password". */
+const NEAR_PASSWORD = 3;
+
+/**
+ * The user-name boxes of a login page (D-rev11): ordinary text boxes named a user name / login / email / mobile (label,
+ * or key), the `users` rule of scanGates, and the ordinary text box right before a password (only text / headings /
+ * links between). A box that is a gate control for another reason (a captcha box) never counts.
+ */
+function nameBoxes(els: readonly SnapEl[], live: readonly SnapEl[], users: readonly SnapEl[], controls: ReadonlyMap<number, GateKind>): SnapEl[] {
+  const out = new Set<SnapEl>();
+  const ordinary = (e: SnapEl) => e.role === "textbox" && !e.secret && e.state !== "disabled";
+  for (const e of live) {
+    if (!ordinary(e)) continue;
+    if (users.includes(e) || (e.label ? USER_LABEL.test(e.label) : !!e.key && USER_KEY.test(e.key))) out.add(e);
+  }
+  els.forEach((p, i) => {
+    if (!(p.secret && controls.get(p.id) === K.LOGIN)) return;
+    for (let j = i - 1; j >= Math.max(0, i - NEAR_PASSWORD); j--) {
+      const e = els[j]!;
+      if (ordinary(e)) { out.add(e); return; }
+      if (FIELDS.has(e.role) || e.role === "button") return;
+    }
+  });
+  return [...out].filter((e) => !controls.has(e.id) || users.includes(e));
+}
+
 /** Gates and gate controls of one page. */
 export function scanGates(snapshot: Snapshot): GateScan {
   const controls = new Map<number, GateKind>();
@@ -99,8 +130,9 @@ export function scanGates(snapshot: Snapshot): GateScan {
   for (const el of live) {
     const g = gateOfControl(el.role, el.label ?? "", el.secret);
     // An icon-only control named by an inner icon's alt / title guards only (R4 still: code never acts on it; a
-    // click on it by the AI opens the gate). Gmail and other apps carry such tooltips on plain pages.
-    if (g?.opens && !el.icon) open(g.kind, el);
+    // click on it by the AI opens the gate). Gmail and other apps carry such tooltips on plain pages. A list row
+    // (a WhatsApp chat "Amazon Pay") is named by user content: it guards only too.
+    if (g?.opens && !el.icon && !el.row) open(g.kind, el);
     else if (g) {
       controls.set(el.id, g.kind);
       declaration ||= el.role === "checkbox" && !g.opens;
@@ -108,7 +140,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
   }
   // Login: a password field (above), or a user name field together with a login button. A link is never enough.
   const users = live.filter((e) => e.role === "textbox" && !e.secret && USERNAME.test(e.label ?? ""));
-  const logins = live.filter((e) => e.role === "button" && kindOf(e.label ?? "") === K.LOGIN);
+  const logins = live.filter((e) => e.role === "button" && !e.row && kindOf(e.label ?? "") === K.LOGIN);
   if (found.has(K.LOGIN) || (users.length > 0 && logins.length > 0)) for (const el of [...users, ...logins]) open(K.LOGIN, el);
 
   // On a page with a gate signal the rest of the gate is the human's too: every button ("Proceed", "Verify",
@@ -136,7 +168,17 @@ export function scanGates(snapshot: Snapshot): GateScan {
   }
 
   const gates = RULES.filter((r) => found.has(r.kind)).map((r) => ({ kind: r.kind, elementIds: found.get(r.kind)! }));
-  const fillFirst = gates.length > 0 && gates.every((g) => g.kind === K.CAPTCHA) &&
+  const captchaFill = gates.length > 0 && gates.every((g) => g.kind === K.CAPTCHA) &&
     live.some((e) => FIELDS.has(e.role) && !e.secret && !controls.has(e.id));
-  return { gates, controls, fillFirst };
+  // M10 I5 (D-hands2): a login page (LOGIN, maybe with a captcha) whose user name is still empty is filled first: the
+  // AI types the user name from a session value, then the gate opens (the password, the captcha and every button stay
+  // the user's). Once the user name is filled, the gate opens as before.
+  // D-rev11: only a user-name box counts (`nameBoxes`), never any empty ordinary box: an empty header search box kept
+  // fillFirst true and the LOGIN gate never opened.
+  const typable = (e: SnapEl) => (e.role === "textbox" || e.role === "combobox") && !e.secret && e.state === "empty";
+  const names = found.has(K.LOGIN) ? nameBoxes(snapshot.els, live, users, controls) : [];
+  const loginFill = found.has(K.LOGIN) && gates.every((g) => g.kind === K.LOGIN || g.kind === K.CAPTCHA) &&
+    names.some(typable);
+  if (loginFill) for (const u of names) if (typable(u)) controls.delete(u.id);
+  return { gates, controls, fillFirst: captchaFill || loginFill };
 }

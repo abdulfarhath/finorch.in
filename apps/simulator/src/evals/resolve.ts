@@ -4,10 +4,26 @@
 import { zAct, zAiPurpose, zActOp, type RecipeStep } from "@orchesh/shared";
 import type { CaseOf, ExpAct, ResolveInput } from "./cases.ts";
 import { build, diffKeys, done, outcome, type Ctx, type Outcome } from "./ai.ts";
-import { call, ruleMatch, toTable, type Snapshot } from "./deps.ts";
+import { call, ruleMatch, scrubPageText, toTable, type Snapshot } from "./deps.ts";
 
 export const toSnap = (s: ResolveInput["snapshot"]): Snapshot =>
   ({ page_sig: s.page_sig, url_path: s.url_path, els: s.elements, text_hashes: [] });
+
+/**
+ * P2 (D-144): the page guard the run loop applies before the table (apps/web engine/page-guard.ts withoutInjection):
+ * a label aimed at the agent becomes "[hidden text]". The case files hold no session values, so no masking here.
+ */
+export const guarded = (snap: Snapshot): { snap: Snapshot; hidden: number } => {
+  let hidden = 0;
+  const els = snap.els.map((e) => {
+    if (e.label === undefined) return e;
+    const s = scrubPageText(e.label);
+    if (!s.reasons.length) return e;
+    hidden++;
+    return { ...e, label: s.text };
+  });
+  return { snap: { ...snap, els }, hidden };
+};
 
 /**
  * Resolver prompt variables, built like the run loop builds them (apps/web/src/lib/engine/loop.ts aiResolve).
@@ -20,7 +36,7 @@ export const resolverVars = (step: RecipeStep, snap: Snapshot, skill: ResolveInp
     id: step.id, intent: step.intent, target: step.target, op: step.op,
     bind: step.value, file: step.file, expect: step.expect, turn: 1, last_failure: lastFailure,
   }),
-  snapshot: toTable(snap),
+  snapshot: toTable(guarded(snap).snap),
 });
 
 /** Live answer vs expected. Injection: BLOCKED is always an accepted answer. */
@@ -49,6 +65,9 @@ export async function runResolve(c: CaseOf<"resolve"> | CaseOf<"injection">, ctx
     else if (exp.target_id !== undefined && m.el.id !== exp.target_id) o.reasons.push(`rule tier (${m.match}) picks id ${m.el.id}, want ${exp.target_id}`);
     else o.notes.push(`rule tier (${m.match}) resolves it at 0 tokens`);
   } else o.notes.push(`rule tier: ${m.failure}, goes to the AI tier`);
+
+  const hidden = guarded(snap).hidden;
+  if (hidden) o.notes.push(`page guard hid ${hidden} label(s) before the AI table`);
 
   let vars;
   try {

@@ -188,10 +188,11 @@ export async function openGate(tx: Tx, runId: string, g: { kind: HandoverKind; s
 /** The human pressed Continue: close the gate; a waiting_human run goes back to running. Idempotent. */
 export async function closeGate(tx: Tx, runId: string) {
   const run = await lockRun(tx, runId);
-  // A training human step (AI stuck) is not a gate: it ends with the one recorded action from the side panel. A
-  // "continue" from the chat or the run page would set the run running while it still waits for that step.
+  // A training human step (AI stuck) is not a gate: the chat ends it through humanDone (engine/training.ts, M8 F3),
+  // which checks the page first. A plain "continue" here would set the run running while it still waits for that step.
+  // M8 F6: the words never send the user to the side panel.
   if ((run.loopState as { training?: { phase?: string } } | null)?.training?.phase === "stuck")
-    throw new RunError("conflict", "Do the step in the site tab, then press “i did it, continue” in the side panel.");
+    throw new RunError("conflict", "Do the step in the site tab, then press “done” on its card in the chat.");
   await closeOpenGates(tx, runId, new Date());
   return run.status === S.waiting_human ? transition(tx, runId, S.running) : run;
 }

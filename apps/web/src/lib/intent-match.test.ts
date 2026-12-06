@@ -1,0 +1,61 @@
+/**
+ * M5 D4: a NEW order with no routed saved subagent is matched by intent (goal + site) against the user's saved
+ * subagents before learning starts; a good match offers "I know this one: <name>. [run it] [learn again]".
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { intentScore, knownMatch, KNOWN_MIN, type IntentCandidate } from "./intent-match";
+
+const wa: IntentCandidate = {
+  subagentId: "s-wa", name: "WhatsApp message", goal: "message ravi saying hello on whatsapp",
+  examples: [], keywords: [], sites: ["web.whatsapp.com"],
+};
+const yt: IntentCandidate = {
+  subagentId: "s-yt", name: "YouTube song", goal: "play husn song on youtube", examples: [], keywords: [], sites: ["www.youtube.com"],
+};
+const gst: IntentCandidate = {
+  subagentId: "s-gst", name: "GST return status", goal: "check gst return status", examples: ["track gstr 3b filing"], keywords: [],
+  sites: ["services.gst.gov.in"],
+};
+
+test("the same kind of order on the same site matches", () => {
+  assert.equal(knownMatch("message chinnu saying hi on whatsapp", [yt, wa, gst])?.subagentId, "s-wa");
+  assert.equal(knownMatch("message ravi saying good morning on whatsapp", [yt, wa])?.subagentId, "s-wa");
+  assert.equal(knownMatch("play kesariya song on youtube", [yt, wa])?.subagentId, "s-yt");
+});
+
+test("the very same words match without a site word", () => {
+  assert.equal(knownMatch("check gst return status", [gst])?.subagentId, "s-gst");
+});
+
+test("a different task on the same site does not match", () => {
+  assert.equal(knownMatch("search chinnu on whatsapp", [wa]), null);
+  assert.equal(knownMatch("open whatsapp", [wa]), null);
+});
+
+test("the same task on another site does not match", () => {
+  assert.equal(knownMatch("message chinnu saying hi on telegram", [wa]), null);
+  assert.equal(knownMatch("message chinnu saying hi on https://web.telegram.org", [wa]), null);
+});
+
+test("an unrelated order matches nothing; no candidates = null", () => {
+  assert.equal(knownMatch("file my income tax return", [wa, yt]), null);
+  assert.equal(knownMatch("message chinnu", []), null);
+  assert.equal(knownMatch("", [wa]), null);
+});
+
+test("score: site bonus only when the order names the candidate's site; threshold is tested", () => {
+  const withSite = intentScore("message chinnu saying hi on whatsapp", wa);
+  const noSite = intentScore("message chinnu saying hi", wa);
+  assert.ok(withSite > noSite, `${withSite} > ${noSite}`);
+  assert.ok(withSite >= KNOWN_MIN);
+  assert.ok(intentScore("search chinnu on whatsapp", wa) < KNOWN_MIN);
+  assert.equal(intentScore("message chinnu on telegram.org", wa), 0);
+});
+
+test("two close candidates: the best one wins, a tie is not a match", () => {
+  const wa2 = { ...wa, subagentId: "s-wa2", name: "WhatsApp hello" };
+  assert.equal(knownMatch("message chinnu saying hi on whatsapp", [wa, wa2]), null);
+  const other = { ...wa, subagentId: "s-wa3", name: "Family photo", goal: "message the family group a photo on whatsapp" };
+  assert.equal(knownMatch("message chinnu saying hi on whatsapp", [other, wa])?.subagentId, "s-wa");
+});

@@ -1,7 +1,8 @@
 // Tests for the event plans of a click and a typed value: plain data, no browser needed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pressEvents, typeSteps } from "./user-events.ts";
+import { readFileSync } from "node:fs";
+import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, typeSteps, type EditableWay } from "./user-events.ts";
 
 test("a click is the full pointer sequence of a real mouse click, in order", () => {
   assert.deepEqual(pressEvents(10, 20).map((e) => e.type), [
@@ -37,6 +38,18 @@ test("pointer events (and the click, as in Chrome) are mouse pointer events", ()
   }
 });
 
+test("the hover part of a click ends before the button goes down", () => {
+  const { hover, press } = splitPress(pressEvents(1, 2));
+  assert.deepEqual(hover.map((e) => e.type), ["pointerover", "mouseover", "pointermove", "mousemove"]);
+  assert.deepEqual(press.map((e) => e.type), ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]);
+});
+
+test("a key press (the Enter / Space fallback of a click) is down, press, up, with the key's code", () => {
+  assert.deepEqual(keyEvents("Enter").map((e) => e.type), ["keydown", "keypress", "keyup"]);
+  for (const e of keyEvents("Enter")) assert.deepEqual([e.init.key, e.init.code, e.init.keyCode, e.init.bubbles, e.init.composed], ["Enter", "Enter", 13, true, true]);
+  for (const e of keyEvents(" ")) assert.deepEqual([e.init.key, e.init.code, e.init.keyCode], [" ", "Space", 32]);
+});
+
 test("a typed value: key down, beforeinput, the value is set, input, key up", () => {
   const steps = typeSteps("abc");
   assert.deepEqual(steps.map((s) => ("set" in s ? "set" : s.type)), ["keydown", "beforeinput", "set", "input", "keyup"]);
@@ -57,4 +70,33 @@ test("an empty value clears the field: no key, a delete input", () => {
   const steps = typeSteps("");
   assert.deepEqual(steps.map((s) => ("set" in s ? "set" : s.type)), ["beforeinput", "set", "input"]);
   for (const s of steps) if (!("set" in s) && s.kind === "input") assert.deepEqual([s.init.inputType, s.init.data], ["deleteContentBackward", null]);
+});
+
+// ── Rich text box (L3, WhatsApp's Lexical "Type a message" box) ─────────────
+test("an empty rich text box gets a caret in its empty line; one with text gets all of it selected (the value replaces it)", () => {
+  assert.equal(editableCaret(false), "empty_line");
+  assert.equal(editableCaret(true), "select_all");
+});
+
+test("a rich text box is typed into by the editing command first; when it is refused, by beforeinput, then a text node", () => {
+  assert.equal(nextEditableWay(undefined, false), "exec_command");
+  assert.equal(nextEditableWay("exec_command", true), undefined, "the browser's editing took it: done");
+  assert.equal(nextEditableWay("exec_command", false), "before_input");
+  assert.equal(nextEditableWay("before_input", true), undefined, "the page's editor cancelled beforeinput: it took the text");
+  assert.equal(nextEditableWay("before_input", false), "insert_node");
+  assert.equal(nextEditableWay("insert_node", true), undefined);
+  assert.equal(nextEditableWay("insert_node", false), undefined, "the last way: no loop");
+});
+
+test("every way ends in at most three tries and none of them sets the box's text directly", () => {
+  const ways = new Set<EditableWay>();
+  for (const took of [[false, false, false], [false, true], [true]]) {
+    let way = nextEditableWay(undefined, false);
+    for (const t of took) { if (!way) break; ways.add(way); way = nextEditableWay(way, t); }
+    assert.equal(way, undefined);
+  }
+  assert.deepEqual([...ways].sort(), ["before_input", "exec_command", "insert_node"]);
+  // `textContent =` replaces the editor's own nodes: Lexical / Draft lose the text or break (L3).
+  const src = readFileSync(new URL("./execute.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /\.textContent\s*=[^=]/);
 });

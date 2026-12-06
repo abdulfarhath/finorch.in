@@ -1,7 +1,9 @@
 // Tests for the DOM adapter's label fallbacks (FIX_DECISIONS_TAKEN D-109), on fake DomLike nodes: no browser needed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { snapshot, textHash, toBudgetTable, toTable } from "./core.ts";
 import { fromDom, type DomLike } from "./dom.ts";
+import { scanGates } from "./gates.ts";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
 
@@ -106,4 +108,119 @@ test("a control with no label of its own gets the first stable of data-testid, i
 test("a control with a label of its own gets no key", () => {
   assert.equal(fromDom(el("input", { "aria-label": "PAN", id: "pan-field" })).key, undefined);
   assert.equal(fromDom(el("button", { id: "compose" }, [el("img", { alt: "Compose" })])).key, undefined);
+});
+
+// ── Clickable list / grid rows (bug of 6 Dec 2026, WhatsApp "message hi to chinnu") ─────────────
+// WhatsApp Web's chat list and search results: listitem > row (tabindex, aria-selected) > gridcells, the chat name in
+// a span[title]. With no control role the row was only page text (shape-only, not in the explorer's table), so the
+// AI could not click the chat it had searched for.
+const chatRow = (name: string, preview: string, rowAttrs: Record<string, string> = { tabindex: "-1", "aria-selected": "false", role: "row" }, extra: DomLike[] = []) =>
+  el("div", { role: "listitem" }, [
+    el("div", rowAttrs, [
+      el("div", { role: "gridcell", "aria-colindex": "1" }, [el("img", { alt: "" })]),
+      el("div", { role: "gridcell", "aria-colindex": "2" }, [
+        el("div", {}, [el("div", {}, [el("span", { dir: "auto", title: name }, [txt(name)])])]),
+        el("div", {}, [el("span", { title: preview }, [txt(preview)])]),
+        el("div", {}, [txt("10:42")]),
+        ...extra,
+      ]),
+    ]),
+  ]);
+const page = (...rows: DomLike[]) => fromDom(el("body", {}, [el("div", { "aria-label": "Search results.", role: "grid" }, rows)]));
+
+test("a focusable chat row is one button named by its title, not by the message preview", () => {
+  const { snapshot: s } = snapshot(page(chatRow("chinnu", "see you"), chatRow("Chinna bottles", "ok")), { url: "https://web.whatsapp.com/" });
+  const buttons = s.els.filter((e) => e.role === "button");
+  assert.deepEqual(buttons.map((b) => b.label), ["chinnu", "Chinna bottles"]);
+  assert.ok(!s.els.some((e) => e.label === "see you" || e.label === "ok"), "the preview is not a label");
+});
+
+test("a row that is not focusable stays page text", () => {
+  const { snapshot: s } = snapshot(page(chatRow("chinnu", "see you", { role: "row" })), { url: "https://web.whatsapp.com/" });
+  assert.equal(s.els.filter((e) => e.role === "button").length, 0);
+});
+
+test("a row that holds its own control is not a button: the control inside is kept", () => {
+  const inner = el("button", { "aria-label": "Pin chat" });
+  const { snapshot: s } = snapshot(page(chatRow("chinnu", "see you", undefined, [inner])), { url: "https://web.whatsapp.com/" });
+  assert.deepEqual(s.els.filter((e) => e.role === "button").map((b) => b.label), ["Pin chat"]);
+});
+
+// ── Row buttons only guard (R2 review fix, 6 Dec 2026) ─────────────
+// A chat row is named by the chat's title. Chat names are user content: "Amazon Pay" or "Login help" in the chat list
+// opened a PAYMENT / LOGIN gate, every button on the page became the user's turn, and the WhatsApp flow stalled.
+const chatList = (...extra: DomLike[]) => fromDom(el("body", {}, [
+  el("input", { type: "text", "aria-label": "User name" }),
+  el("button", { "aria-label": "New chat" }),
+  ...extra,
+  el("div", { "aria-label": "Chat list", role: "grid" }, [chatRow("chinnu", "hi"), chatRow("Amazon Pay", "Your payment of Rs 499 is done"), chatRow("Login help", "ok")]),
+]));
+
+test("a chat row carries the row marker into the snapshot", () => {
+  const { snapshot: s } = snapshot(chatList(), { url: "https://web.whatsapp.com/" });
+  const rows = s.els.filter((e) => e.row);
+  assert.deepEqual(rows.map((e) => [e.role, e.label]), [["button", "chinnu"], ["button", "Amazon Pay"], ["button", "Login help"]]);
+  assert.equal(s.els.find((e) => e.label === "New chat")?.row, undefined);
+});
+
+test("chat rows named with gate words open no gate: the page's other buttons stay the AI's", () => {
+  const { snapshot: s } = snapshot(chatList(), { url: "https://web.whatsapp.com/" });
+  const scan = scanGates(s);
+  assert.deepEqual(scan.gates, []);
+  const id = (label: string) => s.els.find((e) => e.label === label)!.id;
+  assert.equal(scan.controls.get(id("Amazon Pay")), "PAYMENT", "a click on the Amazon Pay row itself is still guarded (R4)");
+  assert.equal(scan.controls.has(id("New chat")), false);
+  assert.equal(scan.controls.has(id("chinnu")), false);
+  assert.equal(scan.controls.has(id("User name")), false);
+});
+
+test("a real Pay now button next to the chat rows still opens PAYMENT", () => {
+  const { snapshot: s } = snapshot(chatList(el("button", {}, [txt("Pay now")])), { url: "https://web.whatsapp.com/" });
+  const scan = scanGates(s);
+  const pay = s.els.find((e) => e.label === "Pay now")!;
+  assert.deepEqual(scan.gates.map((g) => g.kind), ["PAYMENT"]);
+  assert.ok(scan.gates[0]!.elementIds.includes(pay.id));
+  assert.equal(scan.controls.get(pay.id), "PAYMENT");
+});
+
+// ── Rich-text message box (L3, bug of 6 Dec 2026: WhatsApp "No message input box visible") ─────────────
+// WhatsApp Web's composer: a Lexical editor (div contenteditable role=textbox aria-label="Type a message") in a
+// <footer>; the Send button (aria-label "Send", or only an inner span[data-icon=send]) appears after text is typed.
+const editor = (typed: string) => {
+  const box = el("div", { contenteditable: "true", role: "textbox", "aria-label": "Type a message", "data-lexical-editor": "true", "data-tab": "10" },
+    [el("p", {}, typed ? [el("span", { "data-lexical-text": "true" }, [txt(typed)])] : [el("br")])]);
+  box.isContentEditable = true;
+  box.textContent = typed;
+  return box;
+};
+const footer = (typed: string, send: DomLike[] = []) =>
+  fromDom(el("body", {}, [el("div", { id: "main" }, [el("footer", {}, [el("div", {}, [editor(typed)]), ...send])])]));
+
+test("a WhatsApp message box is a textbox named by its aria-label", () => {
+  const { snapshot: s } = snapshot(footer(""), { url: "https://web.whatsapp.com/" });
+  const box = s.els.find((e) => e.role === "textbox");
+  assert.equal(box?.label, "Type a message");
+  assert.equal(box?.state, "empty");
+});
+
+test("text typed into the message box is a value: only 'filled' shows, never the text (R2/R3)", () => {
+  const { snapshot: s } = snapshot(footer("hello chinnu 9876543210"), { url: "https://web.whatsapp.com/" });
+  const box = s.els.find((e) => e.role === "textbox");
+  assert.equal(box?.label, "Type a message");
+  assert.equal(box?.state, "filled");
+  const all = JSON.stringify(s) + toTable(s) + toBudgetTable(s).text;
+  assert.ok(!all.includes("hello") && !all.includes("chinnu") && !all.includes("9876543210"), "the typed text never reaches the AI");
+  assert.ok(!s.text_hashes.includes(textHash("hello chinnu 9876543210")), "no hash of the typed text either");
+});
+
+test("the Send button that appears after typing is a button named Send", () => {
+  const send = el("button", { "aria-label": "Send" }, [el("span", { "data-icon": "send" })]);
+  const { snapshot: s } = snapshot(footer("hi", [send]), { url: "https://web.whatsapp.com/" });
+  assert.ok(s.els.some((e) => e.role === "button" && e.label === "Send"));
+});
+
+test("a send button named only by its inner icon (span[data-icon=send]) is a button named send", () => {
+  const send = el("div", { role: "button", tabindex: "0" }, [el("span", { "data-icon": "send" })]);
+  const { snapshot: s } = snapshot(footer("hi", [send]), { url: "https://web.whatsapp.com/" });
+  assert.ok(s.els.some((e) => e.role === "button" && e.label === "send"), JSON.stringify(s.els));
 });

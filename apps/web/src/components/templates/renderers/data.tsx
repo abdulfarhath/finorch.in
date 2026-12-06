@@ -5,7 +5,8 @@ import { Fragment } from "react";
 import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
-import type { RendererProps } from "../ui";
+import { Btn, type RendererProps } from "../ui";
+import { OTHER_CHAT_GO, OTHER_CHAT_STOP } from "../../../lib/other-chat";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
 
@@ -22,7 +23,8 @@ function Line({ parts }: { parts: Inline[] }) {
 
 // ---- 3.17 text ----
 // Basic markdown (paragraphs, headings, bullets, numbered lists, bold, code; links as plain text): ../markdown.ts.
-export function Text({ data }: RendererProps<TextData>) {
+export function Text({ data, onAction }: RendererProps<TextData>) {
+  const other = data.otherChat;
   return (
     <article className="well card" aria-label={`${TERMS.orchestrator} answer`}>
       {parseMarkdown(data.markdown).map((b, i) => {
@@ -45,6 +47,53 @@ export function Text({ data }: RendererProps<TextData>) {
             );
         }
       })}
+      {other && (
+        <div className="btns">
+          <Btn
+            primary
+            onClick={() => onAction(other.chatId ? { type: "open_chat", chatId: other.chatId } : { type: "open_run", runId: other.runId })}
+          >
+            {OTHER_CHAT_GO}
+          </Btn>
+          <Btn onClick={() => onAction({ type: "stop_other", runId: other.runId, taskText: other.taskText })}>{OTHER_CHAT_STOP}</Btn>
+        </div>
+      )}
+      {data.pageLoad && (
+        <div className="btns">
+          <Btn primary onClick={() => onAction({ type: "load_opened", runId: data.pageLoad!.runId })}>I opened it</Btn>
+          <Btn onClick={() => onAction({ type: "load_retry", runId: data.pageLoad!.runId })}>try again</Btn>
+        </div>
+      )}
+      {data.doneAsk && (
+        <div className="btns">
+          <Btn primary onClick={() => onAction({ type: "done_anyway", runId: data.doneAsk!.runId, ...(data.doneAsk!.stepId ? { stepId: data.doneAsk!.stepId } : {}) })}>yes</Btn>
+          <Btn onClick={() => onAction({ type: "dismiss" })}>no</Btn>
+        </div>
+      )}
+      {data.known && (
+        <div className="btns">
+          <Btn primary onClick={() => onAction({ type: "run_start", subagentId: data.known!.subagentId, taskText: data.known!.taskText })}>
+            run it
+          </Btn>
+          <Btn
+            onClick={() => onAction({
+              type: "teach_start", mode: "training", taskText: data.known!.taskText,
+              ...(data.known!.agentId ? { agentId: data.known!.agentId } : {}),
+              ...(data.known!.startUrl ? { startUrl: data.known!.startUrl } : {}),
+            })}
+          >
+            learn again
+          </Btn>
+        </div>
+      )}
+      {/* M10 I2: the brain's reply buttons (code-made template actions); one small row, the first primary. */}
+      {data.buttons && (
+        <div className="btns">
+          {data.buttons.map((b, i) => (
+            <Btn key={i} primary={i === 0} onClick={() => onAction(b.action)}>{b.label}</Btn>
+          ))}
+        </div>
+      )}
     </article>
   );
 }

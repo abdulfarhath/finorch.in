@@ -19,8 +19,8 @@ const need = (name: string): string => {
 };
 
 const MAILS = {
-  verify: { subject: "Orchesh: confirm your email address", line: "Open this link to confirm your email address for Orchesh:" },
-  "reset-password": { subject: "Orchesh: reset your password", line: "Open this link to set a new Orchesh password:" },
+  verify: { subject: "FINORCH: confirm your email address", line: "Open this link to confirm your email address for FINORCH:" },
+  "reset-password": { subject: "FINORCH: reset your password", line: "Open this link to set a new FINORCH password:" },
 } as const;
 
 /**
@@ -45,7 +45,7 @@ function build() {
   // updateAge 60 s = the expiry moves forward at most once a minute. The proxy does the refresh.
   const idleSeconds = z.coerce.number().int().positive().default(30).parse(process.env.SESSION_IDLE_MINUTES) * 60;
   return betterAuth({
-    appName: "Orchesh",
+    appName: "FINORCH",
     baseURL: need("BETTER_AUTH_URL"),
     secret: need("BETTER_AUTH_SECRET"),
     database: drizzleAdapter(dbFor("JOBS_DATABASE_URL"), {
@@ -68,7 +68,7 @@ function build() {
     },
     session: { expiresIn: idleSeconds, updateAge: 60 },
     plugins: [
-      twoFactor({ issuer: "Orchesh", schema: { user: { fields: { twoFactorEnabled: "mfaEnabled" } } } }),
+      twoFactor({ issuer: "FINORCH", schema: { user: { fields: { twoFactorEnabled: "mfaEnabled" } } } }),
       nextCookies(), // must stay last
     ],
   });

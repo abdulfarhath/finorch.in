@@ -12,8 +12,9 @@
  *
  * Runs inside the caller's withUser tx (RLS).
  */
+import { runName } from "../list-format";
 import {
-  agents, aiUsage, and, asc, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
+  agents, aiUsage, and, asc, chatOfRun, eq, evidence, runSteps, runs, sessionValueMeta, skills, sql, subagents, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type HandoverKind, type Recipe, type StepMethod } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
@@ -25,13 +26,29 @@ type Palette = (typeof ENUMS.agentPalette)[number];
 type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const runLabel = (id: string) => `run ${id.replace(/-/g, "").slice(-4)}`;
+/** "run “<subagent or order>”" (never the id letters), as lib/cards/enrich.ts. */
+async function runLabel(tx: Tx, runId: string): Promise<string> {
+  const [r] = await tx.select({ goal: runs.goal, subagent: subagents.name }).from(runs)
+    .leftJoin(skills, eq(skills.id, runs.skillId)).leftJoin(subagents, eq(subagents.id, skills.subagentId))
+    .where(eq(runs.id, runId)).limit(1);
+  return `run ${runName(r ?? {})}`;
+}
 /** Fixed mask shown for a value the session holds (never derived from the value). */
 const MASK = "••••";
 // shortcut: same fixed estimate as lib/cards/enrich.ts REPLAY_TOKENS (other branch) — upgrade: average of the soldier's replay runs
 const REPLAY_TOKENS = { min: 0, max: 2000 };
 
 // ── Writer ─────────────────────────────────────────────────────────────────
+
+/**
+ * M6 E4: the chat a run card goes to: the chat of its run (`runId`, else the card's `data.runId`; chat_task_state),
+ * so a run of an older chat never writes into the newest one. Fallback: the session's chat (a run with no chat).
+ */
+async function runCardChat(tx: Tx, userId: string, sessionId: string | null, card: TemplateCardValue, runId?: string): Promise<string> {
+  const id = runId ?? (card.data as { runId?: unknown } | undefined)?.runId;
+  const own = typeof id === "string" ? await chatOfRun(tx, id) : null;
+  return own ?? chatOf(tx, userId, sessionId);
+}
 
 /**
  * Validates, enriches and stores one assistant card in the chat of the run's work session (linked on first use),
@@ -44,7 +61,7 @@ export async function writeReplayCard(tx: Tx, userId: string, sessionId: string 
     console.error(`replay-cards: invalid ${card.t} card`);
     return;
   }
-  const chatId = await chatOf(tx, userId, sessionId);
+  const chatId = await runCardChat(tx, userId, sessionId, card);
   await appendCard(tx, userId, "assistant", r.card, { by: "code", chatId });
 }
 
@@ -52,8 +69,8 @@ export async function writeReplayCard(tx: Tx, userId: string, sessionId: string 
  * Strict form for the training loop and the demo path: an invalid card is a server bug and throws (the caller's tx
  * rolls back). Same storage as writeReplayCard: the shared `appendCard` (with the enricher) in the session's chat.
  */
-export async function appendRunCard(tx: Tx, userId: string, sessionId: string, card: TemplateCardValue): Promise<void> {
-  const chatId = await chatOf(tx, userId, sessionId);
+export async function appendRunCard(tx: Tx, userId: string, sessionId: string, card: TemplateCardValue, runId?: string): Promise<void> {
+  const chatId = await runCardChat(tx, userId, sessionId, card, runId);
   await appendCard(tx, userId, "assistant", card, { by: "code", chatId });
 }
 
@@ -82,7 +99,7 @@ export function yourTurnCard(runId: string, stepNo: number, kind: HandoverKind, 
     ? [SAY[kind]!]
     : [clip(`I could not do step ${stepNo}${intent ? ` (${intent})` : ""}. Do this one step yourself on the portal tab.`, 120)];
   if (why) lines.push(clip(why, 120));
-  lines.push("Then press “i did it, continue”.");
+  lines.push("Then press the button here."); // M8 F6: the card's own button (handoffWords), never the side panel
   return { t: "your_turn", v: 1, data: { runId, stepNo: Math.max(0, stepNo), kind: gate ?? "OTHER", instructions: lines } };
 }
 
@@ -114,7 +131,7 @@ export async function fieldReviewFacts(tx: Tx, runId: string, sessionId: string 
       ? { valueMasked: MASK, source: v.source, sourceNote: SOURCE_NOTE[v.source], check: { ok: v.valid, word: v.valid ? "ok" : "check failed" } }
       : { valueMasked: null, source: "you", sourceNote: "not given", check: { ok: false, word: "missing" } };
   }
-  return { runLabel: runLabel(runId), values };
+  return { runLabel: await runLabel(tx, runId), values };
 }
 
 export async function fieldReviewCard(tx: Tx, runId: string, sessionId: string | null, section: string, fields: ReviewField[]): Promise<TemplateCardValue | null> {
@@ -159,7 +176,7 @@ export async function resultFacts(tx: Tx, runId: string): Promise<Facts<T.Result
   const start = (r.startedAt ?? r.createdAt).getTime();
   const end = (r.endedAt ?? new Date()).getTime();
   return {
-    runLabel: runLabel(runId),
+    runLabel: await runLabel(tx, runId),
     title: clip(r.subagent ?? "training", 120),
     who: await paletteOf(tx, r.agentId),
     agent: r.agent ? clip(r.agent, 120) : null,
@@ -185,7 +202,7 @@ export async function saveSubagentFacts(tx: Tx, runId: string, agentId: string, 
   const n = await tx.select({ n: sql<number>`count(*)::int` }).from(agents);
   const p = ENUMS.agentPalette;
   return {
-    runLabel: runLabel(runId),
+    runLabel: await runLabel(tx, runId),
     agents: a ? { [agentId]: { name: clip(a.name, 120), palette: await paletteOf(tx, agentId) } } : {},
     nextPalette: p[(n[0]?.n ?? 0) % p.length]!,
     steps: recipe.steps.slice(0, 200).map((s, i) => ({

@@ -2,103 +2,85 @@
 /** @jsxRuntime automatic */
 
 import { useId, useState, type FormEvent } from "react";
-import { CircleCheck, CircleX, Hand, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
+import { ChevronRight, Eye, EyeOff, ThumbsDown, ThumbsUp } from "lucide-react";
 import { DECK_TERMS, FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
-import { Avatar } from "../Avatar";
 import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
   YourTurnData,
 } from "../schemas";
-import { ENUMS, TERMS, type RuleVerdict, type RunMode, type StepMethod } from "../shared-shim";
+import { handoffWords } from "../handoff";
+import { collapseLines, fieldName, maskValue, reviewWords, stepLines } from "../say";
+import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
 import {
-  Btn, fmtBytes, fmtDateTime, fmtDuration, fmtTokens, methodWord, Pending, RUN_STATE, Shell, StateWord, STEP_STATE,
-  VERDICT, type RendererProps,
+  Btn, fmtBytes, fmtDuration, methodWord, Pending, RUN_STATE, Say, VERDICT, type RendererProps,
 } from "../ui";
 
 // ---- 3.5 run_progress ----
+/**
+ * M10 I7 (owner: "exactly like running an agent in Claude Code"): the run as small grey lines, like tool calls:
+ * "● opened web.whatsapp.com ✓", "● typed in search ✓", a spinner on the step it works on now. Only the last 3 show,
+ * "+N more" opens the rest. [pause] and [stop] are small text buttons (seen on hover or focus; always on a touch
+ * screen and when the run is the newest message, screens.css). No title bar, no chips, no progress bar.
+ */
 export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) {
   const f = data.facts;
+  const [open, setOpen] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
-  if (!f) {
-    return (
-      <Shell title={TERMS.run}>
-        <Pending what={TERMS.run} />
-      </Shell>
-    );
-  }
-  const state = RUN_STATE[f.status];
-  const done = f.steps.filter((s) => s.status === "done").length;
+  if (!f) return <Say label={TERMS.run}><Pending what={TERMS.run} /></Say>;
+  const lines = stepLines(f);
+  const { shown, hidden } = collapseLines(lines, open);
   const live = !["done", "failed", "stopped"].includes(f.status);
-  const percent = f.totalSteps > 0 ? Math.round((done / f.totalSteps) * 100) : 0;
   return (
-    <Shell
-      title={`${f.runLabel}, ${f.title}`}
-      tone={state.tone === "err" ? "err" : undefined}
-      head={<Avatar role="subagent" palette={f.who} working={state.avatar === "working"} size={40} />}
-      actions={
-        live && (
-          <>
-            <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to site tab</Btn>
-            {f.status !== "paused" && <Btn onClick={() => onAction({ type: "run_pause", runId: data.runId })}>pause</Btn>}
-            {confirmStop ? (
-              <>
-                <Btn onClick={() => onAction({ type: "run_stop", runId: data.runId })}>yes, stop the {TERMS.run}</Btn>
-                <Btn onClick={() => setConfirmStop(false)}>keep going</Btn>
-              </>
-            ) : (
-              <Btn onClick={() => setConfirmStop(true)}>stop</Btn>
-            )}
-          </>
-        )
-      }
-    >
-      <div className="line">
-        <StateWord {...state} />
-        <ModeBadge mode={f.mode} />
-        <span className="readout">
-          {done} of {f.totalSteps}
-        </span>
-      </div>
-      <div
-        className="track"
-        role="progressbar"
-        aria-label={`${f.runLabel} progress`}
-        aria-valuenow={percent}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div className={`fill${state.tone === "wait" ? " wait" : ""}`} style={{ width: `${percent}%` }} />
-      </div>
-      <ol className="tpl-steps" aria-label="steps">
-        {f.steps.map((s) => (
-          <li key={s.no} className={`tpl-step tpl-step--${s.status}`}>
-            <span className="tpl-step__no" aria-hidden="true">{s.no}</span>
-            <span className="tpl-step__text">
-              <span className="tpl-sr-only">step {s.no}: </span>
-              {s.title}
-              {s.note && <span className="small muted"> · {s.note}</span>}
-            </span>
-            <span className="tpl-step__meta">
-              <StateWord {...STEP_STATE[s.status]} />
-              {s.method && <span className="tpl-chip">{methodWord(s.method)}</span>}
-              {s.tokens !== null && <span className="tpl-chip">{fmtTokens(s.tokens)}</span>}
+    <section className="tpl-run" aria-label={`${TERMS.run}: ${f.title}`}>
+      {hidden > 0 && (
+        <button type="button" className="tpl-tiny" aria-expanded={false} onClick={() => setOpen(true)}>+{hidden} more</button>
+      )}
+      <ol className="tpl-lines">
+        {shown.map((l) => (
+          <li key={l.key} className={`tpl-line is-${l.mark}`}>
+            <span className="tpl-line__mark" aria-hidden="true" />
+            <span className="tpl-line__text">
+              {l.text}
+              {/* the end line ("stopped", "finished") says its state in words: no second mark */}
+              {l.key !== "end" && l.mark === "ok" && <span className="tpl-line__tick" aria-hidden="true"> ✓</span>}
+              {l.key !== "end" && l.mark === "fail" && <span className="tpl-line__x" aria-hidden="true"> ×</span>}
+              {l.key !== "end" && (l.mark === "ok" || l.mark === "fail") && <span className="tpl-sr-only">{l.mark === "ok" ? ", done" : ", not done"}</span>}
             </span>
           </li>
         ))}
       </ol>
-      <span className="readout">
-        tokens this {TERMS.run}: {fmtTokens(f.tokens)}, {fmtDuration(f.elapsedSec)}
-      </span>
-    </Shell>
+      {(open && lines.length > 4 || live) && (
+        <div className="tpl-run__acts">
+          {open && lines.length > 4 && <button type="button" className="tpl-tiny" aria-expanded={true} onClick={() => setOpen(false)}>show less</button>}
+          {live && (confirmStop ? (
+            <>
+              <span className="tpl-tiny-q">Stop the {TERMS.run}?</span>
+              <button type="button" className="tpl-tiny" onClick={() => onAction({ type: "run_stop", runId: data.runId })}>yes, stop</button>
+              <button type="button" className="tpl-tiny" onClick={() => setConfirmStop(false)}>keep going</button>
+            </>
+          ) : (
+            <>
+              {f.status !== "paused" && <button type="button" className="tpl-tiny" onClick={() => onAction({ type: "run_pause", runId: data.runId })}>pause</button>}
+              <button type="button" className="tpl-tiny" onClick={() => setConfirmStop(true)}>stop</button>
+            </>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
-/** A run from a saved subagent vs a learning run; other modes get no badge. Text, not colour only. */
-function ModeBadge({ mode }: { mode: RunMode }) {
-  if (mode === "replay") return <span className="tpl-badge tpl-badge--saved">saved {TERMS.subagent}</span>;
-  if (mode === "training") return <span className="tpl-badge tpl-badge--learning">{TERMS.training}</span>;
-  return null;
+/**
+ * The step the run is on now (M4 W2): the one running or waiting for you, else the failed one, else the next to do,
+ * else the last done. null when the run has no steps yet.
+ */
+export function currentStep<S extends { status: string }>(steps: readonly S[]): S | null {
+  return steps.find((s) => s.status === "running" || s.status === "waiting")
+    ?? steps.find((s) => s.status === "failed")
+    ?? steps.find((s) => s.status === "todo")
+    ?? steps[steps.length - 1]
+    ?? null;
 }
 
 // ---- 3.6 your_turn ----
@@ -116,50 +98,46 @@ const CHECKPOINT_WORD: Record<z.infer<typeof Checkpoint>, string> = {
   OTHER: "a step for you",
 };
 
+/**
+ * M5 C4 (owner: "when it needs me it shows ONE button saying 'sign in'; I click it after signing in, it continues"):
+ * one short line says what to do, ONE primary button names what the user did (handoffWords) and is the existing
+ * `continue`, plus a small "go to tab". `data-turn` lets the side panel's your-turn row point at the card.
+ */
 export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
   const f = data.facts;
   const [value, setValue] = useState("");
   const inputId = useId();
+  const words = handoffWords(data.kind, f?.site);
+  // A step handed over (stuck, outside page) keeps its own first line: it says which step it is.
+  const own = data.kind === "OTHER" ? data.instructions[0] : undefined;
   const save = (e: FormEvent) => {
     e.preventDefault();
     onAction({ type: "gate_input_save", runId: data.runId, stepNo: data.stepNo, value });
   };
+  // M10 I7: one sentence and the buttons inline. A private step says in the same sentence that nothing is seen.
   return (
-    <Shell
-      title={`${TERMS.gate}: ${CHECKPOINT_WORD[data.kind]}`}
-      tone="wait"
-      head={<Avatar role="subagent" palette={f?.who} size={40} />}
-      actions={
-        <>
-          <Btn primary onClick={() => onAction({ type: "continue", runId: data.runId })}>
-            {TERMS.continueAfterGate}
-          </Btn>
-          <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to site tab</Btn>
-          <Btn onClick={() => onAction({ type: "run_stop", runId: data.runId })}>stop {TERMS.run}</Btn>
-        </>
-      }
-    >
-      <div className="line">
-        <StateWord icon={Hand} word={TERMS.stateLabel.waiting} tone="wait" />
-        <span className="readout">
-          {f ? `${f.runLabel}, ${f.title}, ` : ""}step {data.stepNo}
-          {f && `, since ${fmtDateTime(f.openedAt)}`}
-          {f?.deadlineAt && `, by ${fmtDateTime(f.deadlineAt)}`}
-        </span>
-      </div>
-      <ol className="tpl-ol">
-        {data.instructions.map((s, i) => (
-          <li key={i}>{s}</li>
-        ))}
-      </ol>
-      <p className="note">I do not see what you type. Nothing is recorded during this step.</p>
-      {data.needsInput && (
-        <form className="field" onSubmit={save}>
-          <label htmlFor={inputId}>{data.needsInput.label}</label>
-          <div className="btns">
+    <div data-turn={data.runId}>
+      <Say
+        label={`${TERMS.gate}: ${CHECKPOINT_WORD[data.kind]}`}
+        actions={
+          <>
+            <Btn primary onClick={() => onAction({ type: "continue", runId: data.runId })}>{words.button}</Btn>
+            <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to tab</Btn>
+          </>
+        }
+      >
+        <p className="tpl-wrap">
+          {own && <>{own} </>}
+          {words.line}
+          {PRIVATE_STEP.has(data.kind) && " I don’t see what you type."}
+        </p>
+        {data.needsInput && (
+          <form className="tpl-inline" onSubmit={save}>
             <input
               id={inputId}
               className="input"
+              aria-label={data.needsInput.label}
+              placeholder={data.needsInput.label}
               value={value}
               maxLength={200}
               pattern={data.needsInput.pattern}
@@ -167,118 +145,78 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
               onChange={(e) => setValue(e.target.value)}
             />
             <Btn type="submit">save</Btn>
-          </div>
-        </form>
-      )}
-    </Shell>
+          </form>
+        )}
+      </Say>
+    </div>
   );
 }
 
-// ---- 3.7 field_review ----
-const SOURCE_WORD = { upload: "session, file", you: "session, you", ai_ask: "you, in chat" } as const;
+/** Steps whose typing the user does alone: the sentence says the AI does not see it. */
+const PRIVATE_STEP: ReadonlySet<string> = new Set(["LOGIN", "OTP", "AADHAAR_OTP", "CAPTCHA", "PAYMENT", "DSC", "EVC"]);
 
+// ---- 3.7 field_review ----
+/**
+ * M10 I7: one sentence ("I typed: Message to send ✓. Check it in WhatsApp, then press Send.") and ONE primary button
+ * with the existing hand-off word (handoffWords: "I pressed Send" / "I submitted"). The masked value rows (show / edit)
+ * open from a small "show what I typed"; no table, no source column.
+ */
 export function FieldReview({ data, onAction }: RendererProps<FieldReviewData>) {
   const f = data.facts;
-  const filled = f ? data.fields.filter((x) => f.values[x.key]?.valueMasked).length : 0;
-  const allOk = !!f && data.fields.every((x) => f.values[x.key]?.check.ok);
+  const w = reviewWords(data.fields, f?.values, f?.site);
   return (
-    <Shell
-      title={`check fields, then you submit: ${data.section}`}
-      tone="wait"
-      actions={
-        <Btn primary disabled={!allOk} onClick={() => onAction({ type: "field_review_confirm", runId: data.runId })}>
-          all correct, i will submit
-        </Btn>
-      }
-    >
-      <p className="small muted">Values come from this {TERMS.session} and are shown only to you. The AI never saw them.</p>
-      {f ? (
-        <>
-          <span className={`readout${filled === data.fields.length ? " live" : " wait"}`}>
-            {f.runLabel}, {filled} of {data.fields.length} filled
-          </span>
-          <div className="well tablebox">
-            <table>
-              <caption className="tpl-sr-only">fields in {data.section}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">field</th>
-                  <th scope="col">value</th>
-                  <th scope="col">source</th>
-                  <th scope="col">check</th>
-                  <th scope="col" className="act">
-                    <span className="tpl-sr-only">actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.fields.map((x) => {
-                  const v = f.values[x.key];
-                  return (
-                    <tr key={x.key}>
-                      <th scope="row">{x.label}</th>
-                      <td>{v?.valueMasked ?? <span className="muted">empty</span>}</td>
-                      <td className="readout">
-                        {v ? (v.sourceNote ? `${TERMS.session}, ${v.sourceNote}` : SOURCE_WORD[v.source]) : ""}
-                      </td>
-                      <td>
-                        {v ? (
-                          <StateWord icon={v.check.ok ? CircleCheck : TriangleAlert} word={v.check.word} tone={v.check.ok ? "live" : "err"} />
-                        ) : (
-                          <StateWord icon={TriangleAlert} word="missing" tone="wait" />
-                        )}
-                      </td>
-                      <td className="act">
-                        <div className="btns tpl-nowrap">
-                          {v?.valueMasked && (
-                            <button
-                              type="button"
-                              className="btn btn--secondary btn--sm"
-                              aria-label={`show value of ${x.label}`}
-                              onClick={() => onAction({ type: "vault_reveal", runId: data.runId, key: x.key })}
-                            >
-                              show
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn--secondary btn--sm"
-                            aria-label={`edit ${x.label}`}
-                            onClick={() => onAction({ type: "field_edit", runId: data.runId, key: x.key })}
-                          >
-                            edit
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
-      ) : (
-        <Pending what="fields" />
+    <Say
+      label={`check fields, then you submit: ${data.section}`}
+      actions={<Btn primary disabled={!w.ok} onClick={() => onAction({ type: "field_review_confirm", runId: data.runId })}>{w.button}</Btn>}
+      foot={f && (
+        <details className="tpl-more">
+          <summary>
+            <ChevronRight aria-hidden="true" size={14} className="tpl-more__icon" />
+            show what I typed
+          </summary>
+          <ul className="tpl-vals">
+            {data.fields.map((x) => {
+              const v = f.values[x.key];
+              const ok = !!v?.valueMasked && v.check.ok;
+              return (
+                <li key={x.key} className="tpl-val">
+                  <span className="tpl-val__name">{x.label}</span>
+                  <span className="tpl-val__v">{v?.valueMasked ?? "empty"}</span>
+                  <span className={ok ? "tpl-line__tick" : "tpl-line__x"} title={v?.check.word ?? "missing"}>
+                    <span aria-hidden="true">{ok ? "✓" : "×"}</span>
+                    <span className="tpl-sr-only">{v?.check.word ?? "missing"}</span>
+                  </span>
+                  {v?.valueMasked && (
+                    <Btn label={`show value of ${x.label}`} onClick={() => onAction({ type: "vault_reveal", runId: data.runId, key: x.key })}>show</Btn>
+                  )}
+                  <Btn label={`edit ${x.label}`} onClick={() => onAction({ type: "field_edit", runId: data.runId, key: x.key })}>edit</Btn>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="tpl-fine">Only you see these. The AI never saw them.</p>
+        </details>
       )}
-    </Shell>
+    >
+      <p className="tpl-wrap">{w.line}</p>
+    </Say>
   );
 }
 
 // ---- 3.8 rule_confirm ----
+/** M10 I7: the rule ask as one sentence and three small buttons inline; no readout line, no nested box. */
 export function RuleConfirm({ data, onAction }: RendererProps<RuleConfirmData>) {
-  const p = VERDICT[data.proposal];
   const save = (verdict: RuleVerdict) =>
     onAction({ type: "rule_save", domain: data.domain, action: data.action, verdict, runId: data.runId });
   // A3: the rule of this card is saved already (this card or another): the buttons are off, no error.
   const saved = data.facts?.existingRules.find((r) => r.action === data.action || r.action === "*");
   // A5: what "allow" does next depends on what waits for this site.
-  const next = data.runId ? `after “allow”, the run opens ${data.domain} and goes on by itself.`
-    : data.held ? `after “allow”, training opens ${data.domain} and starts.`
-    : `your choice is saved for ${data.domain}.`;
+  const next = data.runId ? `After “allow”, the run opens ${data.domain} and goes on by itself.`
+    : data.held ? `After “allow”, I open ${data.domain} and start.`
+    : `Your choice is kept for ${data.domain}.`;
   return (
-    <Shell
-      title={`New action on ${data.domain}`}
-      tone="wait"
+    <Say
+      label={`New action on ${data.domain}`}
       actions={
         <>
           <Btn primary disabled={!!saved} onClick={() => save("allow")}>yes, allow always</Btn>
@@ -287,42 +225,29 @@ export function RuleConfirm({ data, onAction }: RendererProps<RuleConfirmData>) 
         </>
       }
     >
-      <p>“{data.action}”</p>
-      <div className="line">
-        <span className="small muted">AI proposes:</span>
-        <StateWord {...p} />
-      </div>
-      <p className="small">Why: {data.reason}</p>
-      <p className="small">{saved ? `Saved: ${VERDICT[saved.verdict].word} on ${data.domain}.` : `Next: ${next}`}</p>
-      {data.sources.length > 0 && (
-        <ul className="tpl-list">
-          {data.sources.map((s, i) => (
-            <li key={i}>
-              <a className="link small" href={s.url} target="_blank" rel="noopener noreferrer nofollow">
-                {s.title}
-                <span className="tpl-sr-only"> (opens in a new tab)</span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
-      {data.facts && (
-        <span className="readout">
-          {data.facts.existingRules.length > 0
-            ? `saved on this site: ${data.facts.existingRules.map((r) => `${r.action} ${VERDICT[r.verdict].word}`).join(", ")}`
-            : "no saved rules on this site"}
-          {data.facts.lastCheckedAt && `, terms read ${fmtDateTime(data.facts.lastCheckedAt)}`}
-        </span>
-      )}
-      <p className="note">Login, captcha, OTP, Aadhaar, DSC, EVC, payment and final submit are always yours.</p>
-    </Shell>
+      <p className="tpl-wrap">
+        {data.action === "*" ? `New site: ${data.domain}.` : `New on ${data.domain}: “${data.action}”.`} I suggest: {VERDICT[data.proposal].word}. {data.reason}
+      </p>
+      <p className="tpl-fine">
+        {saved ? `Saved: ${VERDICT[saved.verdict].word} on ${data.domain}.` : next}
+        {data.sources.map((src, i) => (
+          <span key={i}>
+            {" "}
+            <a className="link" href={src.url} target="_blank" rel="noopener noreferrer nofollow">
+              {src.title}
+              <span className="tpl-sr-only"> (opens in a new tab)</span>
+            </a>
+          </span>
+        ))}
+      </p>
+    </Say>
   );
 }
 
 // ---- 3.10 result ----
+/** M10 I7: the result as words: the summary, one small facts line, the [Save] box, evidence as a short list (no table). */
 export function Result({ data, onAction }: RendererProps<ResultData>) {
   const f = data.facts;
-  const state = f ? RUN_STATE[f.status] : RUN_STATE.done;
   const byMethod = f
     ? Object.entries(f.stepsByMethod)
         .filter(([, n]) => n > 0)
@@ -330,84 +255,38 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
     : [];
   const steps = f ? Object.values(f.stepsByMethod).reduce((a, b) => a + b, 0) : 0;
   return (
-    <Shell
-      title={f ? `${f.runLabel}, ${f.title}` : TERMS.run}
-      head={<Avatar role="subagent" palette={f?.who} working={state.avatar === "working"} size={40} />}
+    <Say
+      label={f ? f.title : TERMS.run}
       actions={
         <>
           <Btn onClick={() => onAction({ type: "open_run", runId: data.runId })}>open {TERMS.run}</Btn>
           <Btn onClick={() => onAction({ type: "run_again", runId: data.runId })}>{TERMS.run} again</Btn>
         </>
       }
+      foot={<RunThumbs runId={data.runId} onAction={onAction} />}
     >
-      <div className="line">
-        <StateWord {...state} />
-        {f && <span className="readout">{fmtDuration(f.durationSec)}</span>}
-      </div>
-      <p>{data.summary}</p>
-      {f?.agent && <p className="small muted">{DECK_TERMS.savedUnder(f.agent)}</p>}
-      {data.save && <SaveBox save={data.save} onAction={onAction} />}
-      {f ? (
-        <>
-          <dl className="kv">
-            {data.refLabel && f.refValue && (
-              <>
-                <dt>{data.refLabel}</dt>
-                <dd>
-                  <span className="readout">{f.refValue}</span>
-                </dd>
-              </>
-            )}
-            <dt>steps</dt>
-            <dd>
-              <span className="readout">
-                {steps}
-                {byMethod.length > 0 && `: ${byMethod.join(", ")}`}, {fmtTokens(f.tokens)}
-              </span>
-            </dd>
-          </dl>
-          {f.evidence.length > 0 && (
-            <div className="well tablebox">
-              <table>
-                <caption className="tpl-sr-only">evidence</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">kind</th>
-                    <th scope="col">name</th>
-                    <th scope="col" className="num">size</th>
-                    <th scope="col" className="act">
-                      <span className="tpl-sr-only">action</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {f.evidence.map((e) => (
-                    <tr key={e.id}>
-                      <th scope="row">{e.kind}</th>
-                      <td>{e.label}</td>
-                      <td className="num readout">{fmtBytes(e.sizeBytes)}</td>
-                      <td className="act">
-                        <button
-                          type="button"
-                          className="btn btn--secondary btn--sm"
-                          aria-label={`open ${e.label}`}
-                          onClick={() => onAction({ type: "open_evidence", evidenceId: e.id })}
-                        >
-                          open
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      ) : (
-        <Pending what="details" />
+      <p className="tpl-wrap">{data.summary}</p>
+      {f && (
+        <p className="tpl-fine">
+          {RUN_STATE[f.status].word} · {steps} {steps === 1 ? "step" : "steps"}
+          {byMethod.length > 0 && ` (${byMethod.join(", ")})`} · {fmtDuration(f.durationSec)}
+          {data.refLabel && f.refValue && <> · {data.refLabel}: {f.refValue}</>}
+          {f.agent && <> · {DECK_TERMS.savedUnder(f.agent)}</>}
+        </p>
       )}
-      <RunThumbs runId={data.runId} onAction={onAction} />
-    </Shell>
+      {data.save && <SaveBox save={data.save} onAction={onAction} />}
+      {f && f.evidence.length > 0 && (
+        <ul className="tpl-vals" aria-label="evidence">
+          {f.evidence.map((e) => (
+            <li key={e.id} className="tpl-val">
+              <span className="tpl-val__name">{e.label}</span>
+              <span className="tpl-val__v">{e.kind}, {fmtBytes(e.sizeBytes)}</span>
+              <Btn label={`open ${e.label}`} onClick={() => onAction({ type: "open_evidence", evidenceId: e.id })}>open</Btn>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Say>
   );
 }
 
@@ -417,9 +296,9 @@ function SaveBox({ save, onAction }: { save: NonNullable<ResultData["save"]>; on
   const id = useId();
   const ok = name.trim().length >= 2;
   return (
-    <div className="field">
-      <label htmlFor={id}>{TERMS.subagent} name</label>
-      <input id={id} className="input" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-invalid={!ok} />
+    <div className="tpl-inline">
+      <label htmlFor={id} className="tpl-sr-only">{TERMS.subagent} name</label>
+      <input id={id} className="input" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-invalid={!ok} placeholder={`${TERMS.subagent} name`} />
       <Btn
         primary
         disabled={!ok}
@@ -467,24 +346,26 @@ function RunThumbs({ runId, onAction }: { runId: string; onAction: RendererProps
 }
 
 // ---- 3.11 error ----
+/** M10 I7: one sentence ("Paused: the page … did not load.") and the buttons inline; no state chip, no date line. */
 export function ErrorTemplate({ data, onAction }: RendererProps<ErrorData>) {
   const f = data.facts;
   const where = f?.runLabel
     ? `${f.runLabel} ${f.paused ? "paused" : f.stopped ? "stopped" : "failed"}${f.stepNo ? ` at step ${f.stepNo}` : ""}${f.stepTitle ? `, ${f.stepTitle}` : ""}`
     : "failed";
   const runId = data.runId;
+  // M4 W2: at most one primary button: the key fix, else resume, else try again.
+  const main = data.code === "KEY_FAILED" ? "key" : runId && f?.paused ? "open" : "retry";
+  const lead = f?.paused ? "Paused" : f?.stopped ? "Stopped" : "I could not go on";
   return (
-    <Shell
-      title={where}
-      tone={f?.stopped ? "err" : undefined}
-      head={<Avatar role="subagent" size={40} />}
+    <Say
+      label={where}
       actions={
         <>
           {data.code === "KEY_FAILED" && <Btn primary onClick={() => onAction({ type: "open_settings", page: "keys" })}>fix key</Btn>}
           {data.code === "RULE_STOP" && <Btn onClick={() => onAction({ type: "open_settings", page: "rules" })}>open site rules</Btn>}
-          {runId && f?.paused && <Btn primary onClick={() => onAction({ type: "open_run", runId })}>open run to resume</Btn>}
+          {runId && f?.paused && <Btn primary={main === "open"} onClick={() => onAction({ type: "open_run", runId })}>open run to resume</Btn>}
           {runId && data.canRetry && !f?.paused && (
-            <Btn primary={data.code !== "KEY_FAILED"} onClick={() => onAction({ type: "run_retry", runId, fromStep: f?.stepNo ?? undefined })}>
+            <Btn primary={main === "retry"} onClick={() => onAction({ type: "run_retry", runId, fromStep: f?.stepNo ?? undefined })}>
               try again
             </Btn>
           )}
@@ -493,17 +374,11 @@ export function ErrorTemplate({ data, onAction }: RendererProps<ErrorData>) {
         </>
       }
     >
-      {f?.paused
-        ? <StateWord icon={CircleX} word={`paused${data.code === "UNKNOWN" ? "" : `, ${data.code.toLowerCase().replaceAll("_", " ")}`}`} tone="wait" />
-        : <StateWord icon={CircleX} word={`${TERMS.stateLabel.blocked}, ${data.code.toLowerCase().replaceAll("_", " ")}`} tone="err" />}
-      <p>{data.message}</p>
-      {f && (
-        <span className="readout">
-          {fmtDateTime(f.at)}
-          {f.retryCount > 0 && `, tried ${f.retryCount} times`}
-        </span>
-      )}
-    </Shell>
+      <p className="tpl-wrap">
+        <span className={f?.paused ? "tpl-lead is-wait" : "tpl-lead is-err"}>{lead}:</span> {data.message}
+        {f && f.retryCount > 0 && ` Tried ${f.retryCount} times.`}
+      </p>
+    </Say>
   );
 }
 
@@ -518,7 +393,7 @@ function check(type: z.infer<typeof MissingType>, v: string): string | null {
   if (!s) return "Enter a value.";
   const ok = (zs: { safeParse: (x: string) => { success: boolean } }) => zs.safeParse(s).success;
   switch (type) {
-    case "pan": return ok(zPan) ? null : "Use 10 characters, like ABCDE1234F.";
+    case "pan": return ok(zPan) ? null : "Use 10 characters, like ABCPE1234F.";
     case "gstin": return ok(zGstin) ? null : "Use the 15-character GSTIN.";
     case "ifsc": return ok(zIfsc) ? null : "Use 11 characters, like HDFC0001234.";
     case "tan": return zTan.test(s) ? null : "Use 10 characters, like ABCD12345E.";
@@ -537,6 +412,9 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
   const [values, setValues] = useState<Record<string, string>>({});
   const [files, setFiles] = useState<Record<string, File>>({});
   const [tried, setTried] = useState(false);
+  const [shown, setShown] = useState<Record<string, boolean>>({});
+  /** I4: what was just saved, kept on this screen only to show it back masked; gone on reload. */
+  const [sent, setSent] = useState<Record<string, string> | null>(null);
   const base = useId();
 
   // Site / option buttons: a card whose first item is a choice of at most 4 and whose other items are text ("another
@@ -572,13 +450,22 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
       },
       { files },
     );
+    // shortcut: "Saved" is shown when the save is sent; a server error shows under the input bar — upgrade: await the action result
+    const typed = formItems.filter((i) => MASKABLE.has(i.type) && (values[i.key] ?? "").trim());
+    if (!pick && typed.length) setSent(Object.fromEntries(typed.map((i) => [fieldName(i.label), (values[i.key] ?? "").trim()])));
   };
 
   const count = data.items.length;
+  const one = !pick && formItems.length === 1 ? formItems[0]! : null;
+  /** Inputs whose words show (eye toggle on); the others are hidden like a password field. */
+  const shownFor = (key: string) => !!shown[key];
+  // M10 I4: one sentence and a compact masked input in the bubble; the eye shows what you typed, [save] sends it to
+  // the session (never to the AI). After [save] the value is shown back masked ("ABC••••4F"), the eye shows it.
   return (
-    <Shell
-      title={pick ? pick.label : `I need ${count} ${count === 1 ? "value" : "values"} for this ${TERMS.session}${data.facts?.runLabel ? ` (${data.facts.runLabel})` : ""}`}
-    >
+    <Say label={pick ? pick.label : `I need ${count} ${count === 1 ? "value" : "values"}`}>
+      <p className="tpl-wrap">
+        {pick ? pick.label : one ? <>I need “{fieldName(one.label)}” to go on.</> : `I need ${count} values to go on.`}
+      </p>
       {pick && (
         <fieldset className="tpl-form">
           <legend className="tpl-sr-only">{pick.label}</legend>
@@ -591,21 +478,30 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
           </div>
         </fieldset>
       )}
-      {formItems.length > 0 && (
+      {sent ? (
+        <p className="tpl-fine" role="status">
+          Saved: {Object.entries(sent).map(([k, v], i) => (
+            <span key={k}>{i > 0 && ", "}{shownFor(`sent:${k}`) ? v : maskValue(v)}</span>
+          ))}
+          <EyeToggle on={Object.keys(sent).every((k) => shownFor(`sent:${k}`))} what="what you saved" onToggle={(on) => setShown((s) => ({ ...s, ...Object.fromEntries(Object.keys(sent).map((k) => [`sent:${k}`, on])) }))} />
+        </p>
+      ) : formItems.length > 0 && (
       <form noValidate onSubmit={submit} className="tpl-form">
-        <div className="formrow">
-          {formItems.map((it, i) => {
-            const id = `${base}-${i}`;
-            const errId = `${id}-err`;
-            const err = tried ? errors[it.key] : null;
-            const common = {
-              id,
-              "aria-invalid": err ? true : undefined,
-              "aria-describedby": err ? errId : undefined,
-            } as const;
-            return (
-              <div className="field" key={it.key}>
-                <label htmlFor={id}>{it.label}</label>
+        {formItems.map((it, i) => {
+          const id = `${base}-${i}`;
+          const errId = `${id}-err`;
+          const err = tried ? errors[it.key] : null;
+          const name = fieldName(it.label);
+          const common = {
+            id,
+            "aria-invalid": err ? true : undefined,
+            "aria-describedby": err ? errId : undefined,
+          } as const;
+          const masked = !pick && MASKABLE.has(it.type);
+          return (
+            <div className="tpl-ask" key={it.key}>
+              <label htmlFor={id} className={one || pick ? "tpl-sr-only" : "tpl-fine"}>{name}</label>
+              <div className="tpl-inline">
                 {it.type === "choice" ? (
                   <select
                     {...common}
@@ -639,35 +535,54 @@ export function MissingData({ data, onAction }: RendererProps<MissingDataData>) 
                   <input
                     {...common}
                     className="input"
-                    type={it.type === "date" ? "date" : it.type === "email" ? "email" : it.type === "phone" ? "tel" : "text"}
+                    type={masked ? (shownFor(it.key) ? "text" : "password") : it.type === "date" ? "date" : "text"}
+                    inputMode={it.type === "phone" ? "tel" : it.type === "email" ? "email" : undefined}
                     autoComplete="off"
+                    data-1p-ignore=""
+                    data-lpignore="true"
+                    placeholder={name}
                     maxLength={500}
                     value={values[it.key] ?? ""}
                     onChange={(e) => setValues((v) => ({ ...v, [it.key]: e.target.value }))}
                   />
                 )}
-                {err && (
-                  <p id={errId} className="errline">
-                    {err}
-                  </p>
-                )}
+                {masked && <EyeToggle on={shownFor(it.key)} what={`what you typed in ${name}`} onToggle={(on) => setShown((s) => ({ ...s, [it.key]: on }))} />}
+                {one && <Btn primary type="submit">save</Btn>}
               </div>
-            );
-          })}
-        </div>
-        {!pick && <p className="note">Saved in this {TERMS.session} only. The AI sees the field names, never the values.</p>}
-        {tried && !valid && (
+              {err && (
+                <p id={errId} className="errline">
+                  {err}
+                </p>
+              )}
+            </div>
+          );
+        })}
+        {tried && !valid && !one && (
           <p className="errline" role="alert">
             Some values need a fix.
           </p>
         )}
-        <div className="btns">
-          <Btn primary={!pick} type="submit">
-            {pick ? "use this site" : "save and continue"}
-          </Btn>
-        </div>
+        {!one && (
+          <div className="btns">
+            <Btn primary={!pick} type="submit">{pick ? "use this site" : "save"}</Btn>
+          </div>
+        )}
+        {!pick && <p className="tpl-fine">Only you see it. The AI never does.</p>}
       </form>
       )}
-    </Shell>
+    </Say>
+  );
+}
+
+/** Types typed as words: hidden while typed (like a password), shown with the eye. */
+const MASKABLE: ReadonlySet<string> = new Set(["text", "pan", "gstin", "ifsc", "tan", "cin", "din", "pincode", "email", "phone"]);
+
+/** I4: the eye button: shows or hides a value only on this screen (aria-pressed = shown). */
+function EyeToggle({ on, what, onToggle }: { on: boolean; what: string; onToggle: (on: boolean) => void }) {
+  const Icon = on ? EyeOff : Eye;
+  return (
+    <button type="button" className="tpl-eye" aria-pressed={on} aria-label={`${on ? "hide" : "show"} ${what}`} title={on ? "hide" : "show"} onClick={() => onToggle(!on)}>
+      <Icon aria-hidden="true" size={16} strokeWidth={1.75} />
+    </button>
   );
 }

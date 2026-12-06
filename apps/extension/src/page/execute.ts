@@ -8,7 +8,8 @@ import { gateOfControl } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
-import { pressEvents, typeSteps } from "./user-events.ts";
+import { type ClickWay, type PageMark, SELF_FOCUS, aimTarget, clickWays, mayRetry, pageReacted } from "./click-check.ts";
+import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, typeSteps, type PressEvent } from "./user-events.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
 
@@ -32,9 +33,13 @@ export const zExecFailure = z.enum([
   "human_step", // the user is doing the stuck step
   "paused", // the user pressed pause
   "taken_over", // the user took over the run by hand
+  // D-click2: a CLICK was dispatched in every allowed way (click-check.ts `clickWays`) and the page did not react.
+  // Same meaning as the server's D-121 "no effect" (`clickEffect` none): a failed try, the snapshot follows.
+  "no_effect",
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
-export type ExecReply = { ok: true } | { ok: false; failure: ExecFailure };
+/** `way`: how a CLICK took effect (F2, for logs only; the worker does not forward it). */
+export type ExecReply = { ok: true; way?: ClickWay | "late" } | { ok: false; failure: ExecFailure };
 
 /** Worker -> content script. `file.b64` because runtime messages are JSON (no ArrayBuffer). */
 export const zExecRequest = z.strictObject({
@@ -121,25 +126,21 @@ function looksLikeGate(el: Element): boolean {
 const INTERACTIVE = "a[href],button,input,select,textarea,summary,label,[role],[tabindex],[contenteditable]";
 
 /**
- * Where a user's click on `el` lands: the point at its centre and the element drawn there (an icon or a span inside
- * a button), as the browser would pick it. `el` itself when the point is not inside it (a styled input under its
- * label) or when another control sits at the point inside `el` (a button on a link card): the step means `el`.
+ * Where a user's click on `el` lands: the point at its centre and the element drawn there (F1, click-check.ts
+ * `aimTarget`): the deepest element at the point, so the events bubble through every handler between it and `el`.
  */
-function aim(el: Element): { target: Element; x: number; y: number } {
+function aim(el: Element): { target: Element; hit: Element | null; usedHit: boolean; x: number; y: number } {
   const r = el.getBoundingClientRect();
   const x = r.left + r.width / 2;
   const y = r.top + r.height / 2;
   const root = el.getRootNode();
   const hit = (root instanceof ShadowRoot ? root : document).elementFromPoint(x, y);
-  if (!hit || !el.contains(hit)) return { target: el, x, y };
-  for (let n: Element | null = hit; n && n !== el; n = n.parentElement) if (n.matches(INTERACTIVE)) return { target: el, x, y };
-  return { target: hit, x, y };
+  const { target, usedHit } = aimTarget<Element>(el, hit);
+  return { target, hit, usedHit, x, y };
 }
 
-/** One real-looking mouse click on `el` (plan: user-events.ts): pointer and mouse events with the point, then the click. */
-function press(el: Element): void {
-  const { target, x, y } = aim(el);
-  for (const e of pressEvents(x, y)) {
+function dispatchPress(target: Element, el: Element, events: PressEvent[]): void {
+  for (const e of events) {
     const init = { ...e.init, view: window };
     const went = target.dispatchEvent(e.pointer ? new PointerEvent(e.type, init) : new MouseEvent(e.type, init));
     // A page that cancels mousedown keeps the focus where it is (menus, suggestion lists): a real click does the same.
@@ -147,16 +148,176 @@ function press(el: Element): void {
   }
 }
 
-function click(el: Element): ExecReply {
-  if (looksLikeGate(el)) return fail("gate");
-  if ((el as HTMLButtonElement).disabled) return fail("no_match");
-  press(el);
-  return OK;
+/** One real-looking mouse click on `el` (plan: user-events.ts): pointer and mouse events with the point, then the click. */
+function press(el: Element): void {
+  const { target, x, y } = aim(el);
+  dispatchPress(target, el, pressEvents(x, y));
+}
+
+// ── F2: the click's effect check ────────────────────────────────────────────────────────────────────────────
+const HOVER_MS = 50; // a page's hover state (React onMouseEnter) is drawn before the "before" mark
+const EFFECT_MS = 400; // the look after each way
+const LATE_MS = 600; // one last look before `no_effect`: a slow page that reacted after all
+const STATE_SEL = '[aria-selected="true"],[aria-current]:not([aria-current="false"]),[aria-expanded],[aria-pressed],[aria-checked],input:checked,option:checked';
+const EDITABLE_SEL = '[contenteditable]:not([contenteditable="false"])';
+const TEXT_BOX_SEL = `input:not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=checkbox]):not([type=radio]),textarea,${EDITABLE_SEL},[role=textbox]`;
+
+const markIds = new WeakMap<Element, number>();
+let nextMarkId = 1;
+const markId = (e: Element): number => {
+  let id = markIds.get(e);
+  if (id === undefined) markIds.set(e, (id = nextMarkId++));
+  return id;
+};
+
+/** The focused element, inside open shadow roots too. */
+function deepActive(): Element | null {
+  let a: Element | null = document.activeElement;
+  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+  return a;
+}
+
+/** The page mark (click-check.ts `PageMark`): counts, ids and state flags only; no text, no value. */
+function markPage(self: Element[], root: Node): PageMark {
+  const scopes: (Document | ShadowRoot)[] = root instanceof ShadowRoot ? [document, root] : [document];
+  const all = (sel: string) => scopes.flatMap((s) => Array.from(s.querySelectorAll(sel)));
+  const act = deepActive();
+  const focus = !act || act === document.body ? 0 : self.some((s) => s === act || s.contains(act)) ? SELF_FOCUS : markId(act);
+  const states = all(STATE_SEL).map((e) => {
+    const a = (n: string) => e.getAttribute(n) ?? "";
+    const checked = e instanceof HTMLInputElement || e instanceof HTMLOptionElement ? String(e instanceof HTMLInputElement ? e.checked : e.selected) : "";
+    return `${markId(e)}:${a("aria-selected")}|${a("aria-current")}|${a("aria-expanded")}|${a("aria-pressed")}|${a("aria-checked")}|${checked}`;
+  });
+  return {
+    href: location.href,
+    focus,
+    controls: all(INTERACTIVE).length,
+    states: states.join(","),
+    editables: all(EDITABLE_SEL).length,
+    nodes: document.getElementsByTagName("*").length,
+    text: document.body?.textContent?.length ?? 0,
+    busy: all('[aria-busy="true"],:disabled,[aria-disabled="true"]').length,
+  };
+}
+
+/** Watches for the page starting to leave (a link, a form, `location =`): the click worked, reply before the unload. */
+function watchLeave(): { left: () => boolean; stop: () => void; wait: (ms: number) => Promise<void> } {
+  let gone = false;
+  let wake: (() => void) | undefined;
+  const on = () => {
+    gone = true;
+    wake?.();
+  };
+  const nav = (globalThis as { navigation?: EventTarget }).navigation;
+  nav?.addEventListener("navigate", on);
+  addEventListener("beforeunload", on);
+  addEventListener("pagehide", on);
+  return {
+    left: () => gone,
+    stop: () => {
+      nav?.removeEventListener("navigate", on);
+      removeEventListener("beforeunload", on);
+      removeEventListener("pagehide", on);
+    },
+    wait: (ms) => (gone ? Promise.resolve() : new Promise<void>((r) => {
+      const t = setTimeout(r, ms);
+      wake = () => {
+        clearTimeout(t);
+        r();
+      };
+    })),
+  };
+}
+
+/** The row the Enter goes to: the nearest [tabindex] from the point up to `el`, else `el`'s own or nearest one. */
+function keyRow(el: Element, hit: Element | null): HTMLElement | null {
+  for (let n = hit && el.contains(hit) ? hit : null; n; n = n === el ? null : n.parentElement)
+    if (n.hasAttribute("tabindex") && n instanceof HTMLElement) return n;
+  const near = el.closest("[tabindex]");
+  return near instanceof HTMLElement ? near : el instanceof HTMLElement ? el : null;
+}
+
+/** The label of `el` the point is on (a styled checkbox under its label), as the other target when F1 used `el`. */
+function labelAt(el: Element, hit: Element | null): Element | undefined {
+  if (!hit || el.contains(hit)) return undefined;
+  const labels = el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? el.labels : null;
+  return Array.from(labels ?? []).find((l) => l.contains(hit)) ? hit : undefined;
+}
+
+const GUARD_SEL = "form, dialog, [role=dialog], [role=alertdialog]";
+
+function retryInfo(el: Element, row: Element | null): Parameters<typeof mayRetry>[0] {
+  const rowName = row && row !== el ? `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}` : "";
+  const guarded = [el, row].some((n) => !!n && !!n.closest(GUARD_SEL)) || (!!row && row !== el && looksLikeGate(row));
+  const own = el instanceof HTMLInputElement ? (["submit", "button", "reset", "image"].includes(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
+  const isBox = (n: Element | null) => !!n && (n.matches(TEXT_BOX_SEL) || !!n.closest(TEXT_BOX_SEL) || !!n.querySelector(TEXT_BOX_SEL));
+  return {
+    tag: el.tagName,
+    type: el instanceof HTMLButtonElement || el instanceof HTMLInputElement ? el.type : null,
+    role: roleOf(el),
+    name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own} ${rowName}`,
+    inForm: el instanceof HTMLButtonElement && el.form !== null,
+    editable: isBox(el) || isBox(row),
+    guarded,
+  };
 }
 
 /**
- * TYPE into a rich text box (`contenteditable`, e.g. a mail body, role=textbox): replace its content through the
- * editing command, so the page's editor sees a real input (beforeinput / input); plain text fallback when refused.
+ * CLICK with an effect check (F2, D-click2). Each way: mark the page, act, look again after EFFECT_MS. The first
+ * way the page reacts to is the reply's `way`. No reaction to any way, nor in one last look: `no_effect`.
+ */
+async function click(el: Element): Promise<ExecReply> {
+  if (looksLikeGate(el)) return fail("gate");
+  if ((el as HTMLButtonElement).disabled) return fail("no_match");
+  const a = aim(el);
+  const row = keyRow(el, a.hit);
+  const other = a.usedHit ? el : labelAt(el, a.hit);
+  const space = [el, row].some((n) => n && (roleOf(n) === "button" || roleOf(n) === "checkbox"));
+  const ways = clickWays({ retry: mayRetry(retryInfo(el, row)), otherTarget: other !== undefined, space });
+  const self = [el, ...(row ? [row] : [])];
+  const root = el.getRootNode();
+  const leave = watchLeave();
+  try {
+    let first: PageMark | undefined;
+    for (const way of ways) {
+      let before: PageMark;
+      if (way === "pointer" || way === "other_target") {
+        const target = way === "pointer" ? a.target : other!;
+        const { hover, press: down } = splitPress(pressEvents(a.x, a.y));
+        dispatchPress(target, el, hover);
+        await leave.wait(HOVER_MS);
+        if (leave.left()) return { ok: true, way };
+        before = markPage(self, root);
+        dispatchPress(target, el, down);
+      } else {
+        before = markPage(self, root);
+        if (!row?.isConnected) continue;
+        row.focus();
+        // Never Enter in a message box: the focus went into one (the row put it there), so stop here.
+        const at = deepActive();
+        if (at && at.matches(TEXT_BOX_SEL)) break;
+        for (const k of keyEvents(way === "enter_key" ? "Enter" : " ")) row.dispatchEvent(new KeyboardEvent(k.type, k.init));
+      }
+      first ??= before;
+      // Review 6 Dec: the first way gets the long look (EFFECT_MS + LATE_MS), so a slow page that reacts after a
+      // network call is not pressed a second time.
+      await leave.wait(way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS);
+      if (leave.left() || pageReacted(before, markPage(self, root))) return { ok: true, way };
+      if (!el.isConnected) return { ok: true, way }; // the clicked element left the page: it did something
+    }
+    await leave.wait(LATE_MS);
+    if (leave.left() || (first && pageReacted(first, markPage(self, root)))) return { ok: true, way: "late" };
+    return fail("no_effect");
+  } finally {
+    leave.stop();
+  }
+}
+
+/**
+ * TYPE into a rich text box (`contenteditable`, role=textbox: a mail body, WhatsApp's Lexical message box). The caret
+ * goes into the box (all its text selected, so the value replaces it), then the value goes in by the ways of
+ * `nextEditableWay`: the editing command first, so the page's editor sees a real input. The DOM is not read back
+ * here: an editor such as Lexical shows the text only after its own update (a microtask later).
  */
 function typeEditable(el: HTMLElement, req: ExecRequest): ExecReply {
   if (el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") return fail("no_match");
@@ -165,16 +326,34 @@ function typeEditable(el: HTMLElement, req: ExecRequest): ExecReply {
   el.focus();
   const sel = getSelection();
   const range = document.createRange();
-  range.selectNodeContents(el);
+  if (editableCaret((el.textContent ?? "").trim().length > 0) === "select_all") range.selectNodeContents(el);
+  else {
+    // The empty line: the innermost last block (<p> of <p><br></p>), caret at its start.
+    let line: Element = el;
+    while (line.lastElementChild && line.lastElementChild.tagName !== "BR") line = line.lastElementChild;
+    range.setStart(line, 0);
+    range.collapse(true);
+  }
   sel?.removeAllRanges();
   sel?.addRange(range);
-  let done = false;
-  try { done = document.execCommand("insertText", false, v.value); } catch { done = false; }
-  if (!done || (el.textContent ?? "").length === 0) {
-    el.textContent = v.value;
-    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText" }));
+  const init = { bubbles: true, composed: true, inputType: "insertText", data: v.value };
+  for (let way = nextEditableWay(undefined, false); way; ) {
+    let took = false;
+    if (way === "exec_command") {
+      try { took = document.execCommand("insertText", false, v.value); } catch { took = false; }
+    } else if (way === "before_input") {
+      took = !el.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: true }));
+    } else {
+      const at = sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.getRangeAt(0) : range;
+      at.deleteContents();
+      at.insertNode(document.createTextNode(v.value));
+      el.dispatchEvent(new InputEvent("input", init));
+      took = true;
+    }
+    way = nextEditableWay(way, took);
   }
   v.value = "";
+  init.data = "";
   sel?.removeAllRanges();
   el.dispatchEvent(new Event("change", { bubbles: true }));
   el.blur();

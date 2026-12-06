@@ -21,3 +21,7 @@ export const zAgentPalette = z.enum(ENUMS.agentPalette);
 export const zGovAutomation = z.enum(ENUMS.govAutomation);
 export const zFeedbackVote = z.enum(ENUMS.feedbackVote);
 export const zFeedbackReason = z.enum(ENUMS.feedbackReason);
+export const zTaskStateStatus = z.enum(ENUMS.taskStateStatus);
+export const zMemoryScope = z.enum(ENUMS.memoryScope);
+export const zMemoryStatus = z.enum(ENUMS.memoryStatus);
+export const zMemorySource = z.enum(ENUMS.memorySource);

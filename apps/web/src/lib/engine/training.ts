@@ -22,14 +22,16 @@
  */
 import { AiError } from "@orchesh/ai-proxy";
 import {
-  and, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition, updateTraining, withUser,
+  and, bindHash, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, sessionValues, transition,
+  updateTraining, withUser, workSessions,
   type RunLoopState, type TrainingLoopState, type Tx,
+  sessionValueHashes,
 } from "@orchesh/db";
 import {
-  labelOfName, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
+  labelOfName, mayAutoContinue, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
 } from "@orchesh/shared";
-import { diffSnapshots, scanGates, urlPattern, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -45,9 +47,25 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { addAskedValue, sessionFileNames, sessionValueNames } from "../sessions";
 import {
-  actionStep, actKey, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, nameFrom, stepIdOf,
+  actionStep, actKey, checkSavedSteps, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
+  manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
+import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import "../task-end"; // M3 D1: a run that ends marks its chat's task done
+import {
+  cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, ruleAskDue, steerState, steerWay, takeHint,
+  type SteerState, type SteerWay,
+} from "./hints";
+import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
+import { autoGoOnWords, handoffChatLine, handoffWords } from "@/components/templates/handoff";
+import { afterGate } from "./gate-check";
+import type { TemplateCardValue } from "@/components/templates/parse";
+import { sessionValueCheck } from "../session-value-check";
+import { failureClass, snapFailStep } from "./snap-fail";
+import { keepRule } from "../memory/server";
+import { brainEventLater } from "../brain/events";
+import { ruleAskWords, siteKey } from "../memory/memory";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -105,8 +123,6 @@ interface Live {
   // shortcut: the extraction guard is per connection, in memory — upgrade: keep the tried names in loop_state.training
   /** Value names already looked for in the order on this connection (one extraction call per ASK batch, F cost guard). */
   orderTried?: Set<string>;
-  /** B1: loading waits done on the current page (in memory: a restart starts the wait again, still with no AI call). */
-  loadWaits?: number;
   /** Host of the run tab from the last snapshot (B2: an OPEN of the page the tab is already on is not sent). */
   host?: string;
 }
@@ -265,21 +281,24 @@ async function advance(l: Live): Promise<void> {
     // B1: a page that is still loading (fewer than 2 controls) gets no AI call. Code waits and looks again (back-off);
     // still nothing after ~40 s -> the user loads it. A page that stays the same with 1 control (a one-button page)
     // goes to the explorer once the wait is over (loadedSig), so it is never stuck.
+    // M3 C3: the wait count is in loop_state (durable): a socket reconnect used to restart it, so run …4642 looked
+    // again every 2 s / 4 s forever and stayed queued with no message. At its end, 0 controls -> the chat card.
     if (snap) {
       const controls = actionableCount(snap);
-      if (controls >= LOAD_MIN_CONTROLS) l.loadWaits = undefined;
-      else if (tr.loadedSig !== snap.page_sig) {
-        const n = l.loadWaits ?? 0;
-        if (n < LOAD_BACKOFF_MS.length) {
-          l.loadWaits = n + 1;
-          console.log(`training: run ${l.runId} page loading (${controls} controls), look again in ${LOAD_BACKOFF_MS[n]! / 1000} s`);
-          l.snap = undefined; // a failed look goes to the "page did not load" retries in onResult
-          return askSnapshot(l, LOAD_BACKOFF_MS[n]);
-        }
-        l.loadWaits = undefined;
-        if (!controls) return humanStep(l, "load the page: it did not load", { load: true });
-        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadedSig = snap.page_sig; }));
+      const n = tr.loadWaits ?? 0;
+      const d = loadDecision({ waits: n, controls, loadedSig: tr.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS });
+      if (d === "go" && n) await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadWaits = undefined; }));
+      if (d === "wait") {
+        await db(l, async (t) => {
+          await updateTraining(t, l.runId, (x) => { x.loadWaits = n + 1; });
+          await moveTo(l, t, S.running); // queued -> running: the run is working, not "not started"
+        });
+        console.log(`training: run ${l.runId} page loading (${controls} controls), look again in ${LOAD_BACKOFF_MS[n]! / 1000} s (${n + 1}/${LOAD_BACKOFF_MS.length})`);
+        l.snap = undefined; // a failed look goes to the "page did not load" retries in onResult
+        return askSnapshot(l, LOAD_BACKOFF_MS[n]);
       }
+      if (d === "cant_read") return humanStep(l, "load the page: I can't read it yet", { load: true });
+      if (d === "few_ok") await db(l, (t) => updateTraining(t, l.runId, (x) => { x.loadedSig = snap.page_sig; x.loadWaits = undefined; }));
     }
 
     // B3: progress cap. Explorer calls in a row on the same page with no new saved step (OPEN / WAIT / refused acts
@@ -299,7 +318,8 @@ async function advance(l: Live): Promise<void> {
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
-          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: tr.guide,
+          runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: l.goal, guide: guideWithHints(tr.guide, tr.hints),
+          site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
           note: tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
@@ -356,11 +376,20 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       await finish(l);
       return "done";
     }
-    case "STUCK":
+    case "STUCK": {
       // State, not text: no page and no site yet -> the site flow, not a human step (D-101).
-      if (!snap) await noSite(l, intent);
-      else await humanStep(l, intent);
+      if (!snap) { await noSite(l, intent); return "done"; }
+      // M3 C5: STUCK right after "your act WORKED, the page changed" gets one more step (once), then the human step.
+      const graced = await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+        if (!stuckGrace(tr)) return false;
+        tr.repeatWorkedAt = undefined;
+        tr.lastError = STUCK_GRACE_NOTE;
+        return true;
+      }));
+      if (graced) return "again";
+      await humanStep(l, intent);
       return "done";
+    }
     case "GATE":
       await openTrainingGate(l, act.gate!, { announce: true, intent });
       return "done";
@@ -436,13 +465,12 @@ async function repeatGuard(l: Live, snap: Snapshot | undefined, act: ExploreAct,
   const warned = cur.tr.repeatWarnedAt !== undefined && cur.tr.acts - cur.tr.repeatWarnedAt <= RECENT_KEEP;
   if (!warned) {
     const d = snap && l.changedFrom ? diffSnapshots(l.changedFrom, snap) : undefined;
-    const effect = !d ? "Look at the page table again"
-      : d.fresh.size && !d.newPage ? `It worked: ${d.fresh.size} new element(s) appeared on the page after it (marked "new" in the page table; an open dialog is listed first). Act on those`
-      : d.newPage ? "The page changed after it. Act on the page as it is now"
-      : "The page did not change after it, so doing it again will not help";
+    // M3 C5: an act that changed the page is reported as WORKED (run …cc9d went STUCK after "it was NOT done again").
+    const note = repeatNote(intent, same.length, d ? { fresh: d.fresh.size, newPage: d.newPage } : undefined);
     await db(l, (t) => updateTraining(t, l.runId, (tr) => {
       tr.repeatWarnedAt = tr.acts;
-      tr.lastError = `You already did "${intent.slice(0, 80)}" on this element${same.length > 1 ? ` ${same.length} times` : ""}; it was NOT done again. ${effect}. Do not repeat it: choose another action, or STUCK if nothing fits.`.slice(0, 300);
+      tr.repeatWorkedAt = note.worked ? tr.acts : undefined;
+      tr.lastError = note.text;
     }));
     return "again";
   }
@@ -466,7 +494,7 @@ async function reloads(l: Live, snap: Snapshot, url: string): Promise<boolean> {
 
 async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"again" | "done"> {
   const host = openHost(act.url ?? "");
-  if (!host) { await failTry(l, `"${intent}": ${String(act.url).slice(0, 80)} is not an https address Orchesh may open.`); return "again"; }
+  if (!host) { await failTry(l, `"${intent}": ${String(act.url).slice(0, 80)} is not an https address FINORCH may open.`); return "again"; }
   if (!trainingMay(host)) {
     await pauseWith(l, `Step ${plain(intent)}: ${host} is a government portal and automation is off. Use prepare mode for this task.`, "RULE_STOP");
     return "done";
@@ -474,8 +502,8 @@ async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"agai
   const allowed = await db(l, (t) => allowedHosts(t));
   if (!allowed.includes(host)) {
     const state = await db(l, (t) => hostState(t, host));
-    if (state === "stop") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is stop, so Orchesh does not open it. Change it in Settings → Site rules, then resume.`, "RULE_STOP");
-    else if (state === "human") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is “you do it”, so Orchesh does not work there. Change it in Settings → Site rules to let training open it, then resume.`, "RULE_STOP");
+    if (state === "stop") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is stop, so FINORCH does not open it. Change it in Settings → Site rules, then resume.`, "RULE_STOP");
+    else if (state === "human") await pauseWith(l, `Step ${plain(intent)}: your site rule for ${host} is “you do it”, so FINORCH does not work there. Change it in Settings → Site rules to let training open it, then resume.`, "RULE_STOP");
     else await ruleFlow(l, host, act.url!, intent);
     return "done";
   }
@@ -503,7 +531,7 @@ async function noSite(l: Live, intent: string) {
   const host = openHost(url) ?? url.slice(0, 80);
   if (cur.tr.tries >= MAX_TRIES) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.tries = 0; }));
-    return pauseWith(l, `Orchesh could not open ${host}. Open it in a tab yourself, then press resume: the run goes on from that page.`, "UNKNOWN");
+    return pauseWith(l, `FINORCH could not open ${host}. Open it in a tab yourself, then press resume: the run goes on from that page.`, "UNKNOWN");
   }
   await openStep(l, { op: "OPEN", url, reason: `open ${host}`.slice(0, 120) }, intent === "the next step" ? `open ${host}` : intent);
 }
@@ -595,6 +623,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   if (!msg.ok && msg.failure === "away") {
     // X13: the run tab is on a host outside the allow-list. Nothing ran there; not a failed try (D-99).
     l.sent.shift();
+    if ((await current(l))?.tr.stuck?.done) await doneChecked(l, undefined); // M8 F3: the step led off the site
     const inf = (await current(l))?.tr.inFlight;
     if (inf?.op === "OPEN") {
       // The OPEN did navigate: the site sent the tab on (Gmail -> accounts.google.com to sign in).
@@ -609,7 +638,13 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
     return enterAway(l, msg.host);
   }
   if (l.sent.shift() === "wait") {
-    if ((await current(l))?.tr.phase === "away") {
+    const was = await current(l);
+    if (!msg.ok && was?.tr.phase === "stuck" && was.tr.stuck?.done) {
+      // M8 F3: no page to compare (the tab is closed, loading or held): "done" still works; the step is saved as is.
+      if (await doneChecked(l, undefined)) setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
+      return;
+    }
+    if (was?.tr.phase === "away") {
       if (!msg.ok) pollAway(l); // the tab is closed or loading: look again (the snapshot, if any, ends the away)
       return;
     }
@@ -620,17 +655,21 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
       await advance(l);
       return;
     }
-    if (!msg.ok && !l.snap && msg.failure !== "no_page") {
+    if (!msg.ok && !l.snap) {
       // The tab has no readable page (an error page, a site that refuses the browser): look again a few times, then
-      // tell the user in plain words instead of waiting in "queued" with no message.
-      l.snapFails = (l.snapFails ?? 0) + 1;
-      if (l.snapFails < 4) {
+      // tell the user in plain words instead of waiting in "queued" with no message. M9 H2: a held tab (human step,
+      // paused, taken over) or a gate is looked at again after 1 s and not counted; the card only while exploring.
+      const cur = await current(l);
+      const next = snapFailStep(msg.failure, l.snapFails ?? 0, cur ? { status: cur.status, phase: cur.tr.phase } : undefined);
+      // Codes only (a known exec failure code or "unknown"), never page text or a value.
+      console.log(`training: run ${l.runId} start page ${failureClass(msg.failure)} (${zExecFailure.safeParse(msg.failure).data ?? "unknown"}) -> ${next.do} ${next.fails}`);
+      l.snapFails = next.fails;
+      if (next.do === "relook" || next.do === "retry") {
         clearTimeout(l.timer);
-        l.timer = setTimeout(() => void enqueue(l, "start page retry", async () => { if (!l.snap) askSnapshot(l); }), 3000);
+        l.timer = setTimeout(() => void enqueue(l, "start page retry", async () => { if (!l.snap) askSnapshot(l); }), next.ms);
         return;
       }
-      l.snapFails = 0;
-      const cur = await current(l);
+      if (next.do === "quiet") return;
       const host = (cur?.tr.startUrl ? openHost(cur.tr.startUrl) : null) ?? "the site";
       return pauseWith(l, `The page of ${host} did not load in the run tab (the site may be down, or it refuses this browser). Reload the tab or open the page yourself, then press resume.`, "UNKNOWN");
     }
@@ -653,7 +692,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   }
   if (failure === "open_not_granted") {
     await clearInFlight(l, undefined, false);
-    return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the Orchesh side panel, then resume.`, "RULE_STOP");
+    return pauseWith(l, `Step ${plain(inf.reason)}: press "allow" for ${openHost(inf.url ?? "") ?? "this site"} in the FINORCH side panel, then resume.`, "RULE_STOP");
   }
   await clearInFlight(l, `"${inf.reason}" did not work: ${failure.replace(/_/g, " ")}.`, true);
   setTimeout(() => void enqueue(l, "retry snapshot", async () => askSnapshot(l)), NO_PAGE_RETRY_MS);
@@ -681,6 +720,7 @@ async function settleAct(l: Live, after: Snapshot) {
   l.result = undefined;
   const before = l.before;
   l.changedFrom = before;
+  let ask: { hint: string; host: string } | undefined;
   // After a second look the extension's check is about the first one: the page facts come from this snapshot.
   if (r?.check && before && l.relooks) r.check = { ...r.check, page_changed: before.page_sig !== after.page_sig, url_changed: before.url_path !== after.url_path };
   await db(l, async (t) => {
@@ -692,7 +732,7 @@ async function settleAct(l: Live, after: Snapshot) {
       const verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
       // A click that ran but showed no effect is not saved (no proof it worked), and it is remembered like an act
       // that ran: the loop guard then stops the explorer from pressing the same control again and again.
-      const ran = !verdict.pass && (effect === "none" || effect === "unsettled");
+      const ran = !verdict.pass && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect");
       if (!verdict.pass) {
         tr.tries += 1;
         tr.lastError = `"${inf.reason}" did not work: ${verdict.why}.${ran ? " The click ran; clicking the same element again will not help. Check that what it needs is on the page, or choose another action." : ""}`.slice(0, 300);
@@ -720,7 +760,11 @@ async function settleAct(l: Live, after: Snapshot) {
         return;
       }
       if (inf.op !== "CLICK" && inf.op !== "TYPE" && inf.op !== "SELECT" && inf.op !== "UPLOAD") return; // SCROLL / WAIT: not saved
-      const el = before?.els.find((e) => e.id === inf.targetId);
+      const found = before?.els.find((e) => e.id === inf.targetId);
+      // R2: a label that is the text of a session value (the chat row "chinnu" found by searching the typed name) is
+      // never saved in the recipe; the step keeps its other labels (key / position).
+      const echo = found?.label !== undefined && (await sessionValueHashes(t, l.sessionId)).has(textHash(found.label));
+      const el = found && echo ? { ...found, label: undefined } : found;
       const id = stepIdOf(tr.nextNo);
       const step = actionStep({
         id, intent: inf.reason, page: inf.beforeSig ?? before?.page_sig ?? after.page_sig, role: el?.role ?? "button",
@@ -729,8 +773,23 @@ async function settleAct(l: Live, after: Snapshot) {
         expect: expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
       });
       await saveStep(t, l, tr, ls, step, "ai");
+      const hint = ruleAskDue(tr, Number(inf.id.slice(1)) || undefined); // I6: only an act sent after the hint
+      const host = siteKey(ls.site ?? tr.domains[0]);
+      if (hint && host) ask = { hint, host };
     });
+    if (ask) await askKeepRule(t, l, ask);
   });
+}
+
+/**
+ * M8 F5 (moved from the chat's hint reply, D-mem1): the hint led to a step that worked, so now the chat asks once
+ * "That worked. Keep your hint as a rule for <host>?" with [keep this] / [forget] (a PROPOSED site rule). keepRule
+ * refuses PII, a secret or a session value (nothing stored, no question).
+ */
+async function askKeepRule(t: Tx, l: Live, a: { hint: string; host: string }) {
+  const kept = await keepRule(t, { id: l.userId }, { text: a.hint, scope: "site", scopeKey: a.host, status: "proposed", source: "correction" }, a.hint);
+  if (!("id" in kept)) return;
+  await appendRunCard(t, l.userId, l.sessionId, { t: "text", v: 1, data: { markdown: ruleAskWords(a.host), memory: { memoryId: kept.id, ask: "keep" } } }, l.runId);
 }
 
 /**
@@ -756,14 +815,14 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
  * Values the order already gives ("order on myntra a pant" -> the search term "pant"): one extraction call for the
  * names not tried yet on this connection (lib/order-values.ts verifies every quote). Returns the items still missing.
  */
-async function fromOrder(l: Live, items: { name: string; label: string }[]) {
+async function fromOrder(l: Live, items: { name: string; label: string }[], why?: string) {
   const tried = (l.orderTried ??= new Set());
   const todo = items.filter((i) => i.name.startsWith("session.") && !tried.has(i.name));
   if (!todo.length || !l.goal.trim()) return items;
   for (const i of todo) tried.add(i.name);
   const got = await db(l, async (t) => {
-    const f = await fillFromOrder(t, { userId: l.userId, sessionId: l.sessionId, runId: l.runId, runTokenCap: await runTokenCap(t, l.userId) }, l.goal, todo);
-    for (const x of f) await appendRunCard(t, l.userId, l.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`));
+    const f = await fillFromOrder(t, { userId: l.userId, sessionId: l.sessionId, runId: l.runId, runTokenCap: await runTokenCap(t, l.userId) }, l.goal, todo.map((i) => ({ ...i, why })));
+    for (const x of f) await appendRunCard(t, l.userId, l.sessionId, textCard(`Used “${x.quote}” from your order as ${x.label}.`), l.runId);
     return f;
   });
   const done = new Set(got.map((x) => x.name));
@@ -777,8 +836,8 @@ const askLabel = (label: string, name: string) => {
 };
 
 /** ASK: values from the order first; the rest on a missing_data card (the run waits). True = the run waits. */
-async function askFor(l: Live, all: { name: string; label: string }[], _intent: string): Promise<boolean> {
-  const items = await fromOrder(l, all);
+async function askFor(l: Live, all: { name: string; label: string }[], intent: string): Promise<boolean> {
+  const items = await fromOrder(l, all, intent);
   if (!items.length) return false;
   await db(l, async (t) => {
     for (const it of items) if (it.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: it.name, label: it.label });
@@ -795,6 +854,7 @@ async function askFor(l: Live, all: { name: string; label: string }[], _intent: 
     });
   });
   await notify(l);
+  brainEventLater(l.userId, l.runId, "value", items.map((i) => i.name).join(",")); // M10 I8
   const cur = await current(l);
   if (cur) sendProgress(l, cur.tr); // side panel: "waiting for data in the chat" (no frame of its own, CONTRACT §8 c)
   return true;
@@ -833,13 +893,15 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       return;
     }
     await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null });
+    const site = cur.site ?? cur.training?.domains[0];
     await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, stepNo, kind, [
       `Your turn in the site tab: ${kind.toLowerCase().replace(/_/g, " ")}.`,
-      "Orchesh does not see or type this step.",
-      'Then press "i did it, continue" in the side panel.',
+      "FINORCH does not see or type this step.",
+      handoffChatLine(site, handoffWords(kind, site).button), // M8 F6: never "in the side panel"
     ]));
   });
   await notify(l);
+  brainEventLater(l.userId, l.runId, "gate", kind); // M10 I8
   if (!review && o.announce) {
     sendToRun(l.runId, { t: "gate", gate: kind });
     sendToRun(l.runId, { t: "focus_tab" });
@@ -865,8 +927,31 @@ async function onGateFrame(l: Live, kind: HandoverKind) {
   await openTrainingGate(l, kind, { announce: false });
 }
 
-async function onContinue(l: Live) {
+/**
+ * The user's "continue" (side panel or chat). M10 I5 (D-hands2): `auto` = the extension saw a LOGIN / OTP / CAPTCHA
+ * gate finished on the page and went on by itself: only an open gate of such a kind is closed (never a stuck step,
+ * never SUBMIT / PAYMENT: the user's own press is the signal there, D-108), and the chat says so in one line.
+ */
+async function onContinue(l: Live, auto?: boolean) {
   const cur = await current(l);
+  if (auto) {
+    if (!cur || cur.tr.phase !== "gate" || !mayAutoContinue(cur.openGate)) return;
+    const kind = cur.openGate!;
+    await db(l, async (t) => {
+      await closeGate(t, l.runId);
+      await appendRunCard(t, l.userId, l.sessionId, textCard(autoGoOnWords(kind)), l.runId);
+    });
+    // D-rev11: the ack. The extension keeps its gate (and the button) until this frame; an ignored auto continue
+    // gets no frame, so both sides keep the gate. Then it sends a fresh snapshot: gateChecked() checks the page.
+    sendToRun(l.runId, { t: "gate_closed" });
+    return;
+  }
+  if (cur?.tr.phase === "stuck" && !cur.tr.stuck?.load) {
+    // M8 F3: "i did it, continue" in the side panel with no recorded step: the same server path as "done" in the chat.
+    const run = await db(l, (t) => humanDone(t, l.runId));
+    if (run) runStatusChanged(run.id, run.status); // running: onRunning looks at the page (doneChecked)
+    return;
+  }
   if (!cur || cur.tr.phase !== "gate") return;
   await db(l, (t) => closeGate(t, l.runId));
   // The extension sends a fresh snapshot next: gateChecked() checks the page and saves the gate step.
@@ -877,10 +962,11 @@ async function gateChecked(l: Live, snap: Snapshot) {
   const cur = await current(l);
   if (!cur?.tr.gate || cur.openGate) return;
   const g0 = cur.tr.gate;
-  const scan = scanGates(snap);
-  const still = scan.gates.length && !scan.fillFirst ? scan.gates[0]!.kind : undefined;
-  if (still) logGate(l.runId, snap, scan.gates[0]!);
-  if (still && snap.page_sig === g0.sig) return openTrainingGate(l, still, { announce: false });
+  // D-rev11: the gate's own page again (also as fill-first after a failed sign-in) = not done: no step is saved.
+  const after = afterGate(g0, snap);
+  if (after.shown) logGate(l.runId, snap, after.shown);
+  if (after.t === "reopen") return openTrainingGate(l, after.kind, { announce: after.announce });
+  const still = after.next;
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       if (isStepGate(g0.kind)) await saveStep(t, l, tr, ls, gateStep(stepIdOf(tr.nextNo), g0.kind, g0.sig || snap.page_sig), "gate");
@@ -902,30 +988,34 @@ async function gateChecked(l: Live, snap: Snapshot) {
 async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
   const text = intent.slice(0, 120) || "the next step";
-  l.loadWaits = undefined;
   let tries = 0;
   let stepId = "";
+  let site: string | undefined;
+  // M8 F3: the page as it is now, so "done" with no recorded step can tell whether the user changed it.
+  const before = l.snap ? pageMark(l.snap) : undefined;
   await db(l, async (t) => {
-    await updateTraining(t, l.runId, (tr) => {
+    await updateTraining(t, l.runId, (tr, ls) => {
       tries = tr.tries;
       stepId = stepIdOf(tr.nextNo);
       tr.phase = "stuck";
-      tr.stuck = { intent: text, stepId, tries, ...(o.load ? { load: true as const } : {}) };
+      tr.stuck = { intent: text, stepId, tries, ...(o.load ? { load: true as const } : {}), ...(before ? { before } : {}) };
       tr.idle = undefined;
+      tr.loadWaits = undefined;
+      tr.ruleAsk = undefined; // M8 F5: the last hint did not lead to a working step: no rule question for it
+      site = ls.site ?? tr.domains[0];
     });
     await moveTo(l, t, S.waiting_human);
+    // M3 C3: the page shows nothing readable: plain words and two buttons in the chat (the side panel shows the stuck step too).
+    if (o.load) return appendRunCard(t, l.userId, l.sessionId, cantReadCard(l.runId));
     const cur = (await t.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)))[0]!.ls;
-    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, (cur.training?.steps.length ?? 0) + 1, "OTHER", o.load ? [
-      "The page did not load in the site tab.",
-      "Reload the tab, or wait until the page shows.",
-      'Then press "i did it, continue" in the side panel.',
-    ] : [
+    await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, (cur.training?.steps.length ?? 0) + 1, "OTHER", [
       `I could not do: ${text}.`,
       "Do this one step yourself in the site tab. I will save it.",
-      'Then press "i did it, continue" in the side panel.',
+      handoffChatLine(site, handoffWords("OTHER", site).button), // M8 F6: never "in the side panel"
     ]));
   });
   await notify(l);
+  if (!o.load) brainEventLater(l.userId, l.runId, "stuck", stepId); // M10 I8
   sendToRun(l.runId, { t: "stuck", intent: text, step_id: stepId, tries: Math.min(10, tries), ...(o.load ? { load: true } : {}) });
 }
 
@@ -936,7 +1026,10 @@ async function onManualStep(l: Live, step: ManualStep) {
   const recorded = zSnapshot.safeParse(step.snapshot);
   const on = recorded.success ? recorded.data : undefined;
   const el = on?.els.find((e) => e.id === step.target_id) ?? { id: step.target_id, role: "button" as const };
-  const labels = labelsOf(on, el, step.target.label);
+  // R4: a label that is the text of a session value (the chat row "chinnu" the user clicked) is never saved, as in
+  // settleAct; the intent then names the role only (manualIntent).
+  const held = await db(l, (t) => sessionValueHashes(t, l.sessionId));
+  const { labels, echo } = manualLabels(on, el, step.target.label, (s) => held.has(textHash(s)));
   let value: string | undefined;
   let file: string | undefined;
   const ask: { name: string; label: string }[] = [];
@@ -958,7 +1051,7 @@ async function onManualStep(l: Live, step: ManualStep) {
     for (const a of ask) if (a.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { sessionId: l.sessionId, name: a.name, label: a.label });
     await updateTraining(t, l.runId, (tr) => {
       tr.manual = {
-        op: step.op, role: step.target.role || el.role, label: labels, pageSig: step.page_sig,
+        op: step.op, role: step.target.role || el.role, label: labels, pageSig: step.page_sig, ...(echo ? { echo: true as const } : {}),
         ...(value ? { value } : {}), ...(step.option !== undefined ? { option: step.option } : {}), ...(file ? { file } : {}),
       };
     });
@@ -978,8 +1071,8 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
       const m = tr.manual;
       if (!m) return;
       const step = actionStep({
-        id: stepIdOf(tr.nextNo), // What the user did ("click New Registration"), not the AI's stuck reason, which often describes a failure.
-        intent: m.label[0] && !/^[a-z]+ \d+$/.test(m.label[0]) ? `${m.op.toLowerCase()} ${m.label[0]}`.slice(0, 120) : (tr.stuck?.intent ?? m.op.toLowerCase()), page: m.pageSig, role: m.role,
+        id: stepIdOf(tr.nextNo), // What the user did ("click New Registration"); never a session value (R4).
+        intent: manualIntent(m, tr.stuck?.intent), page: m.pageSig, role: m.role,
         labels: m.label.length ? m.label : [`${m.role} 1`], op: m.op, value: m.value, option: m.option, file: m.file,
         // No `after` (the tab left the allowed sites right after the step): saved without an expect.
         expect: !after ? {} : m.op === "CLICK" ? (after.page_sig !== m.pageSig ? { next_page: after.page_sig } : {}) : expectOf(m.op, m.pageSig, after, undefined),
@@ -1000,6 +1093,174 @@ async function manualChecked(l: Live, after: Snapshot | undefined) {
   if (cur) sendProgress(l, cur.tr);
 }
 
+/**
+ * M8 F3 ("done" always works): the user pressed the card's main button ("done" in the chat, a done word, "i did it,
+ * continue" in the side panel with no recorded step) on a stuck step. A step the recorder sent (`manual`) is saved
+ * as before (its after-snapshot comes). Else the step is marked `done` ("check", or "force" after "Continue anyway?")
+ * and the run goes running: the caller calls runStatusChanged after commit, the gateway closes the panel's human
+ * step (`gate_closed`) and onRunning asks for a snapshot, which doneChecked compares with the page before.
+ * null: not a stuck step of a training run (the caller closes a gate instead), or the page-load card's step.
+ */
+// shortcut: from the chat, a step the recorder saw but the panel did not send yet is dropped (gate_closed) and the page compare saves "you did: …" — upgrade: a server -> extension "send your recorded step" frame before the compare
+export async function humanDone(tx: Tx, runId: string, o: { force?: boolean; stepId?: string } = {}) {
+  const [r] = await tx.select({ mode: runs.mode, status: runs.status }).from(runs).where(eq(runs.id, runId));
+  if (!r || r.mode !== "training" || isTerminal(r.status)) return null;
+  const ok = await updateTraining(tx, runId, (tr) => {
+    if (tr.phase !== "stuck" || !tr.stuck || tr.stuck.load) return false;
+    if (tr.manual) return true; // the recorded step is saved when its snapshot arrives
+    // Review 6 Dec: "force" only answers the no-change question of THIS step; an old [yes] in the chat (another
+    // step) only gets the page check.
+    const forceOk = !!o.force && !!tr.stuck.noChange && !!o.stepId && o.stepId === tr.stuck.stepId;
+    tr.stuck.done = forceOk ? "force" : "check";
+    tr.stuck.noChange = undefined;
+    return true;
+  });
+  if (!ok) return null;
+  return r.status === S.waiting_human ? transition(tx, runId, S.running) : (await tx.select().from(runs).where(eq(runs.id, runId)))[0]!;
+}
+
+/** True when the run waits on a stuck step that "done" can end (humanDone takes it). Read-only. */
+export async function waitsOnHumanStep(tx: Tx, runId: string): Promise<{ noChange: boolean } | null> {
+  const [r] = await tx.select({ mode: runs.mode, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
+  const tr = r?.mode === "training" ? r.ls.training : undefined;
+  return tr?.phase === "stuck" && tr.stuck && !tr.stuck.load ? { noChange: !!tr.stuck.noChange } : null;
+}
+
+/** The no-change question: [yes] = continue anyway (humanDone force), [no] = keep waiting. */
+const noChangeCard = (runId: string, stepId: string): TemplateCardValue => ({ t: "text", v: 1, data: { markdown: NO_CHANGE_WORDS, doneAsk: { runId, stepId } } });
+
+/**
+ * M8 F3: the snapshot after "done" with no recorded step (`after` undefined: no page could be had). Page changed, no
+ * page, or "force": the step is saved as "you did: <intent>" (humanDoneStep: replay hands it to the user) and the AI
+ * goes on (true). Not changed: one question "I see no change on the page. Continue anyway?", the run waits again and
+ * the side panel shows the step again (false).
+ */
+async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolean> {
+  const cur = await current(l);
+  const st = cur?.tr.stuck;
+  if (!cur || cur.tr.phase !== "stuck" || !st?.done) return false;
+  if (st.done === "check" && after && !pageChanged(st.before, after)) {
+    await db(l, async (t) => {
+      await updateTraining(t, l.runId, (tr) => {
+        if (tr.stuck) {
+          tr.stuck.done = undefined;
+          tr.stuck.noChange = true;
+        }
+      });
+      await moveTo(l, t, S.waiting_human);
+      await appendRunCard(t, l.userId, l.sessionId, noChangeCard(l.runId, st.stepId), l.runId);
+    });
+    await notify(l);
+    sendToRun(l.runId, { t: "stuck", intent: st.intent, step_id: st.stepId, tries: Math.min(10, st.tries) });
+    return false;
+  }
+  await db(l, async (t) => {
+    const isValue = await sessionValueCheck(t, l.sessionId);
+    await updateTraining(t, l.runId, async (tr, ls) => {
+      const s = tr.stuck;
+      if (!s) return;
+      const step = humanDoneStep({
+        id: stepIdOf(tr.nextNo), intent: doneIntent(s.intent, (w) => hintHasValue(w, isValue)),
+        page: s.before?.sig ?? after?.page_sig ?? "", after,
+      });
+      await saveStep(t, l, tr, ls, step, "you");
+      tr.recent = [];
+      tr.repeatWarnedAt = undefined;
+      tr.manual = undefined;
+      tr.stuck = undefined;
+      tr.phase = "explore";
+      tr.tries = 0;
+      tr.lastError = undefined;
+    });
+    await moveTo(l, t, S.running);
+  });
+  const now = await current(l);
+  if (now) sendProgress(l, now.tr);
+  return true;
+}
+
+/**
+ * M10 I3 (D-hands1): what `steerRun` did with the user's words. `resumed`: a stuck step took them as a hint and goes
+ * on (`run` = the run after its hand-over closed). `kept`: kept for the rest of the run; the next explorer call uses
+ * them (`state`: the run works now, waits for the user, or is paused). `no`: not taken: `not_live` (ended, finishing,
+ * a replay run) or `refused` (empty, a secret, a session value, or too short on a page with a password field).
+ */
+export type SteerResult =
+  | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>> }
+  | { took: "kept"; state: SteerState }
+  | { took: "no"; why: "not_live" | "refused" };
+
+/**
+ * M3 C1 + M10 I3: chat words while a training run of the chat is live steer that run, in every live state (steerWay):
+ * a stuck step takes them as a hint and goes on (D-119: tries reset, the hand-over closed like "continue"); any other
+ * live state keeps them (keepHint). Privacy as before (the caller ran scanPii): hintHasSecret, no session value
+ * unless it is in the order, and on a page with a password field only a sentence (hintOkOnSecretPage). Never logs the
+ * words. The brain's `steer` tool calls this (or turnTraining).
+ */
+export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}): Promise<SteerResult> {
+  const hint = cleanHint(words);
+  if (!hint || hintHasSecret(hint)) return { took: "no", why: "refused" };
+  const [r] = await tx.select({ mode: runs.mode, status: runs.status, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
+  const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
+    .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+  if (!r || isTerminal(r.status)) return { took: "no", why: "not_live" };
+  const openGate = open?.kind ?? null;
+  const way = steerWay({ mode: r.mode, status: r.status, phase: r.ls.training?.phase, openGate });
+  if (way === "no" || (o.resumeOnly && way !== "resume")) return { took: "no", why: "not_live" };
+  if (pageHasSecret(lives.get(runId)?.snap) && !hintOkOnSecretPage(hint)) return { took: "no", why: "refused" };
+  const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, r.sessionId));
+  const held = new Set((await tx.select({ h: sessionValues.bindHash }).from(sessionValues)
+    .where(eq(sessionValues.sessionId, r.sessionId))).map((v) => v.h));
+  if (!s || hintHasValue(hint, (w) => held.has(bindHash(s.salt, w)), r.goal)) return { took: "no", why: "refused" };
+  // Re-checked under the run lock: the phase may have moved since the read above (takeHint: only on a stuck step;
+  // a pending user-recorded step is kept, R7).
+  const done = await updateTraining(tx, runId, (tr): SteerWay => {
+    const now = steerWay({ mode: r.mode, status: r.status, phase: tr.phase, openGate });
+    if (now === "resume") return takeHint(tr, hint) ? "resume" : "no";
+    if (now === "keep" && !o.resumeOnly) { keepHint(tr, hint); return "keep"; }
+    return "no";
+  });
+  if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId) };
+  if (done === "keep") return { took: "kept", state: steerState(r.status) };
+  return { took: "no", why: "not_live" };
+}
+
+/**
+ * M3 C1: a chat message while a training run of the chat is open is a TURN of that run, never a new order. Kept for
+ * callers (chat/actions.ts takeTurn, the brain's steer tool): `{ resumed }` (stuck step resumed), `{ noted: true }`
+ * (kept; M10 I3: in every live state, `state` says where it waits), null: not taken. `took` (optional) names the case.
+ * steerRun gives the reason for a null too.
+ */
+export async function turnTraining(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}) {
+  const s = await steerRun(tx, runId, words, o);
+  if (s.took === "resumed") return { resumed: s.run, took: s.took };
+  if (s.took === "kept") return { noted: true as const, took: s.took, state: s.state };
+  return null;
+}
+
+/**
+ * M3 C3: a button on the "I can't read this page yet" card ([I opened it] / [try again]). Only a run on that stuck
+ * load step: the load wait starts again and the run goes running (the caller calls runStatusChanged after commit:
+ * onRunning looks at the page again). Returns the run, or null (the run is not waiting for its page).
+ */
+export async function pageLoadAgain(tx: Tx, runId: string) {
+  const [r] = await tx.select({ mode: runs.mode, status: runs.status }).from(runs).where(eq(runs.id, runId));
+  if (!r || r.mode !== "training" || r.status !== S.waiting_human) return null;
+  const ok = await updateTraining(tx, runId, (tr) => {
+    if (tr.phase !== "stuck" || !tr.stuck?.load) return false;
+    tr.phase = "explore";
+    tr.stuck = undefined;
+    tr.manual = undefined;
+    tr.tries = 0;
+    tr.idle = undefined;
+    tr.loadWaits = undefined;
+    tr.loadedSig = undefined;
+    tr.lastError = undefined;
+    return true;
+  });
+  return ok ? transition(tx, runId, S.running) : null;
+}
+
 // ── Site rule (F-15) and pauses ────────────────────────────────────────────
 
 /**
@@ -1014,7 +1275,7 @@ async function ruleFlow(l: Live, host: string, url: string, intent: string) {
     await updateTraining(t, l.runId, (tr) => { tr.phase = "rule"; tr.rule = host; tr.ruleUrl = url.slice(0, 500); tr.lastError = undefined; });
     await moveTo(l, t, S.waiting_human);
     await appendRunCard(t, l.userId, l.sessionId, textCard(
-      `Orchesh wants to work on ${host} for this run (step ${plain(intent)}). I am checking its terms; choose on the ${host} card that follows. After you allow it, the run opens ${host} by itself.`.slice(0, 400)));
+      `FINORCH wants to work on ${host} for this run (step ${plain(intent)}). I am checking its terms; choose on the ${host} card that follows. After you allow it, the run opens ${host} by itself.`.slice(0, 400)), l.runId);
   });
   await notify(l);
   const cur = await current(l);
@@ -1094,11 +1355,12 @@ async function enterAway(l: Live, rawHost: string | undefined) {
     await moveTo(l, t, S.waiting_human);
     await appendRunCard(t, l.userId, l.sessionId, yourTurnCard(l.runId, stepNo, kind ?? "OTHER", [
       `The page moved to ${where} (sign-in or an outside page).`,
-      "Do what it asks there. Orchesh does not see or type on that page.",
+      "Do what it asks there. FINORCH does not see or type on that page.",
       `I continue by myself when the tab is back on ${site}.`,
     ]));
   });
   await notify(l);
+  brainEventLater(l.userId, l.runId, "gate", "away"); // M10 I8
   const now = await current(l);
   if (now) sendProgress(l, now.tr);
   l.snap = undefined;
@@ -1144,6 +1406,7 @@ async function pauseWith(l: Live, message: string, code: "LIMIT_REACHED" | "KEY_
     await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, message, code, true));
   });
   await notify(l);
+  brainEventLater(l.userId, l.runId, "failed", undefined, { pause: code }); // M10 I8; D-rev10: none for a limit / key pause
 }
 
 // ── Finish (FX5.6) ─────────────────────────────────────────────────────────
@@ -1160,6 +1423,7 @@ async function finish(l: Live, note?: string) {
       await transition(t, l.runId, S.failed);
       await appendRunCard(t, l.userId, l.sessionId, errorCard(l.runId, "Training ended before any step was saved, so there is no subagent to save.", "UNKNOWN", true));
     });
+    brainEventLater(l.userId, l.runId, "failed"); // M10 I8
     return void runStatusChanged(l.runId, S.failed);
   }
   // A step the explorer repeated on the same page is saved once (the loop guard stops repeats; this covers old runs).
@@ -1192,9 +1456,13 @@ async function finish(l: Live, note?: string) {
     });
     if (!steps.length) steps = all;
   } else notes.push("The step names were not tidied (the tidy call failed).");
+  // P3d (D-145): code check after tidy (no AI): gate controls become your turn, expects filled in, repeats dropped.
+  const checked = checkSavedSteps(steps);
+  steps = checked.steps;
+  notes.push(...checked.notes);
   if (!tr.domains.length) {
     await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
-    return pauseWith(l, "Orchesh does not know which site this training ran on (no start page and no OPEN step). Stop it and train again with a start page.", "UNKNOWN");
+    return pauseWith(l, "FINORCH does not know which site this training ran on (no start page and no OPEN step). Stop it and train again with a start page.", "UNKNOWN");
   }
   try {
     await db(l, async (t) => {
@@ -1212,6 +1480,7 @@ async function finish(l: Live, note?: string) {
   }
   lives.delete(l.runId);
   runStatusChanged(l.runId, S.done); // gateway closes the socket with 1000
+  brainEventLater(l.userId, l.runId, "done"); // M10 I8
 }
 
 // ── Controls (CONTRACT §8) ─────────────────────────────────────────────────
@@ -1301,6 +1570,11 @@ async function onOpen(runId: string) {
     if (cur.tr.inFlight) await clearInFlight(l, `"${cur.tr.inFlight.reason}": the connection dropped while it ran. Look at the page before acting again.`, false);
     const now = (await current(l))!;
     sendProgress(l, now.tr);
+    if (now.tr.phase === "stuck" && now.tr.stuck?.done) {
+      // M8 F3: "done" was pressed before the socket dropped: the panel leaves its human step, the page is checked.
+      sendToRun(runId, { t: "gate_closed" });
+      return askSnapshot(l);
+    }
     if (now.tr.phase === "stuck" && now.tr.stuck) {
       sendToRun(runId, { t: "stuck", intent: now.tr.stuck.intent, step_id: now.tr.stuck.stepId, tries: Math.min(10, now.tr.stuck.tries), ...(now.tr.stuck.load ? { load: true } : {}) });
       return;
@@ -1335,7 +1609,12 @@ async function askFromOrderAgain(l: Live, names: string[]) {
 
 async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   const p = zSnapshotFrame.safeParse(raw);
-  if (!p.success) return;
+  if (!p.success) {
+    // M3 C3: never silent. Path and code of the first issue only (never a label or value); the next look asks again.
+    const i = p.error.issues[0];
+    console.warn(`training: run ${l.runId} snapshot refused (${i?.code ?? "invalid"} at ${(i?.path ?? []).join(".")})`);
+    return;
+  }
   l.snap = p.data.snapshot;
   l.epoch = p.data.epoch;
   l.noPage = false;
@@ -1350,6 +1629,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   } else {
     l.changedFrom = undefined; // a plain fresh look: no act of ours is behind this page
     if (cur.tr.manual) await manualChecked(l, p.data.snapshot);
+    else if (cur.tr.phase === "stuck" && cur.tr.stuck?.done) { if (!(await doneChecked(l, p.data.snapshot))) return; }
     else if (cur.tr.phase === "away") { if ((await backFromAway(l, p.data.snapshot)) === "gate") return; }
     else if (cur.tr.phase === "gate") return gateChecked(l, p.data.snapshot);
   }
@@ -1383,7 +1663,7 @@ function onFrame(runId: string, msg: TrainingInFrame, raw: Record<string, unknow
     case "result": return enqueue(l, "result", () => onResult(l, msg));
     case "snapshot": return enqueue(l, "snapshot", () => onSnapshot(l, raw));
     case "gate": return enqueue(l, "gate", () => onGateFrame(l, msg.gate));
-    case "continue": return enqueue(l, "continue", () => onContinue(l));
+    case "continue": return enqueue(l, "continue", () => onContinue(l, msg.auto));
     case "manual_step": return enqueue(l, "manual step", () => onManualStep(l, msg.step));
   }
 }

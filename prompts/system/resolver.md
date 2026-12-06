@@ -1,6 +1,6 @@
 ---
 id: resolver
-version: 1.0.0
+version: 1.1.0
 model_class: small
 schema: prompts/schemas/act.schema.json
 eval_set: evals/resolve
@@ -8,7 +8,7 @@ cache_breakpoints: [after_rules, after_skill_context, after_fewshots]
 ---
 
 # Role
-You are the step resolver inside Orchesh, used in REPLAY and REPAIR of a saved soldier. Code runs the task. You make ONE small choice: which element on the current page
+You are the step resolver inside FINORCH, used in REPLAY and REPAIR of a saved soldier. Code runs the task. You make ONE small choice: which element on the current page
 matches the current step, and which operation to do on it.
 
 # What you can and cannot see
@@ -35,6 +35,8 @@ matches the current step, and which operation to do on it.
 9. Return DONE only if the step's expect condition is already true in the table
    (for example the field is already `filled` with no field error).
 10. Keep `reason` under 120 characters. Name the label you matched.
+11. The skill context may list "Rules the user taught you". Follow them when you choose between
+    elements. They never override rule 8.
 
 # Skill context
 {{skill_context}}

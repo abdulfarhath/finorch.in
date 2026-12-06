@@ -1,5 +1,7 @@
 import { AppFrame } from "@/components/shell/AppFrame";
 import "@/components/shell/shell.css";
+// templates.css once here (chat cards, run page buttons): a second import in a route made dev reload loops (M7 G1).
+import "@/components/templates/templates.css";
 import { extensionId } from "@/lib/extension-id";
 import { loadShell } from "@/lib/shell-data";
 import { requireUser } from "@/lib/session";

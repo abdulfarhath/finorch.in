@@ -6,12 +6,16 @@
  * Every function takes the tx from `withRequestUser`, so all reads are under RLS (own rows only).
  */
 import {
-  aiUsage, and, agents, apiKeys, asc, eq, extensionSessions, gateEvents, inArray, isNull, runSteps, runs, rules, skills, sql,
+  aiUsage, and, agents, apiKeys, asc, chatList, eq, extensionSessions, gateEvents, inArray, isNull, runSteps, runs, rules, skills, sql,
   subagents, users, workSessions, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type GateKind, type RunMode, type RunStatus, type StepMethod, TERMS } from "@orchesh/shared";
 import { AVATAR_WHO, avatarWhoFor, type AvatarState, type AvatarWho } from "../components/Avatar";
+import { runName } from "./list-format";
 import { requireUser, withRequestUser } from "./session";
+
+/** Menu plan: how many chats the menu lists before "all chats". */
+const MENU_CHATS = 5;
 
 const WAITING: RunStatus[] = ["waiting_human", "paused", "ready_to_submit"];
 const LIVE: RunStatus[] = ["queued", "running"];
@@ -32,12 +36,14 @@ export type ShellAgent = {
 export type YourTurnItem = {
   runId: string;
   /** Short run number for readouts ("run 0f3a"). */
-  runNo: string;
+  runName: string;
   subagentName: string;
   who: AvatarWho;
   status: RunStatus;
   /** A real gate (R4) when one is open; null when the run waits without one (stuck, paused, field review). */
   gate: GateKind | null;
+  /** M6 E4: the chat that runs it (its your_turn card is there); null: started outside a chat. */
+  chatId: string | null;
   /** True when the open hand-over is not a gate (BLOCKED / MISSING_DATA / PORTAL_DOWN, FIX_DECISIONS D-05). */
   handover: boolean;
   since: string;
@@ -54,7 +60,7 @@ export type PendingRule = { id: string; domain: string; action: string; proposed
 
 export type OnMissionItem = {
   runId: string;
-  runNo: string;
+  runName: string;
   subagentName: string;
   who: AvatarWho;
   status: RunStatus;
@@ -82,11 +88,12 @@ export type ShellData = {
   onMission: OnMissionItem[];
   tokensThisMonth: number;
   keyLimit: KeyLimit;
+  /** Menu plan: the newest chats, shown in the menu (one chat = one agent). */
+  chats: { id: string; name: string }[];
 };
 
 export type WelcomeStep = { key: "mfa" | "key" | "extension"; done: boolean };
 
-const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
 const isGate = (k: string | null): k is GateKind => !!k && (ENUMS.gateKind as readonly string[]).includes(k);
 const whoOf = (slug: string, index: number): AvatarWho =>
   (AVATAR_WHO as readonly string[]).includes(slug) ? (slug as AvatarWho) : avatarWhoFor(index);
@@ -126,9 +133,10 @@ const agentWho = (who: Map<string, AvatarWho>, agentId: string | null): AvatarWh
 export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<YourTurnItem[]> {
   const who = whoMap(agentList);
   const rows = await tx.select({
-    runId: runs.id, status: runs.status, updatedAt: runs.updatedAt, subagentName: subagents.name, agentId: subagents.agentId,
+    runId: runs.id, status: runs.status, updatedAt: runs.updatedAt, goal: runs.goal, subagentName: subagents.name, agentId: subagents.agentId,
     kind: gateEvents.kind, openedAt: gateEvents.openedAt, mode: runs.mode, sessionTitle: workSessions.title,
     sessionId: runs.sessionId, loopState: runs.loopState,
+    chatId: sql<string | null>`(select c.chat_id from chat_task_state c where c.run_id = ${runs.id} limit 1)`,
   })
     .from(runs)
     .innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
@@ -139,8 +147,8 @@ export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<You
     .where(inArray(runs.status, WAITING))
     .orderBy(asc(sql`coalesce(${gateEvents.openedAt}, ${runs.updatedAt})`));
   return rows.map((r) => ({
-    runId: r.runId, runNo: runNo(r.runId), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
-    gate: isGate(r.kind) ? r.kind : null, handover: !!r.kind && !isGate(r.kind),
+    runId: r.runId, runName: runName({ goal: r.goal, subagent: r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
+    gate: isGate(r.kind) ? r.kind : null, handover: !!r.kind && !isGate(r.kind), chatId: r.chatId ?? null,
     since: (r.openedAt ?? r.updatedAt).toISOString(),
     mode: r.mode, sessionTitle: r.sessionTitle, sessionId: r.sessionId,
     ask: r.kind === "MISSING_DATA" || (r.mode === "training" && r.loopState.training?.phase === "ask"),
@@ -160,7 +168,7 @@ export async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
 export async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<OnMissionItem[]> {
   const who = whoMap(agentList);
   const rows = await tx.select({
-    runId: runs.id, status: runs.status, tokens: runs.tokensTotal, subagentName: subagents.name, agentId: subagents.agentId,
+    runId: runs.id, status: runs.status, tokens: runs.tokensTotal, goal: runs.goal, subagentName: subagents.name, agentId: subagents.agentId,
     mode: runs.mode, sessionTitle: workSessions.title, skillId: runs.skillId, loopState: runs.loopState,
     stepsDone: sql<number>`(select count(*)::int from ${runSteps} where ${runSteps.runId} = ${runs.id} and ${runSteps.ok} = true)`,
     method: sql<StepMethod | null>`(select ${runSteps.method} from ${runSteps} where ${runSteps.runId} = ${runs.id} order by ${runSteps.updatedAt} desc limit 1)`,
@@ -172,7 +180,7 @@ export async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<On
     .where(inArray(runs.status, LIVE))
     .orderBy(asc(runs.createdAt));
   return rows.map((r) => ({
-    runId: r.runId, runNo: runNo(r.runId), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
+    runId: r.runId, runName: runName({ goal: r.goal, subagent: r.subagentName }), subagentName: r.subagentName ?? TERMS.training, who: agentWho(who, r.agentId), status: r.status,
     stepsDone: r.stepsDone, stepsTotal: r.skillId ? r.loopState.stepsTotal : undefined, method: r.method ?? undefined, tokens: r.tokens,
     mode: r.mode, sessionTitle: r.sessionTitle,
   }));
@@ -208,6 +216,7 @@ export async function loadShell(): Promise<ShellData> {
       user: { name: user.name, initials: initialsOf(user.name || user.email) },
       agents: agentList, yourTurn, pendingRules, onMission, tokensThisMonth,
       keyLimit: await loadKeyLimit(tx, user.id, tokensThisMonth),
+      chats: (await chatList(tx, MENU_CHATS)).map((c) => ({ id: c.id, name: c.name })),
     };
   });
 }

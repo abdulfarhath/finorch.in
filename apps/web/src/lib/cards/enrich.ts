@@ -7,9 +7,10 @@
  * Runs inside the caller's withRequestUser tx. Templates with no enrichment here keep no facts and the renderer
  * shows its "pending" line (see the shortcut below).
  */
+import { runName } from "../list-format";
 import {
   agents, and, asc, desc, eq, gateEvents, isNotNull, isNull, rules, runSteps, runs, sessionFiles, skills, sql, subagents,
-  workSessions, type Tx,
+  workSessions, type RunLoopState, type Tx,
 } from "@orchesh/db";
 import { ENUMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
@@ -18,6 +19,7 @@ import { isGovHost } from "../gov";
 import { extractHosts } from "../site-check";
 import { fieldReviewFacts, resultFacts, saveSubagentFacts } from "../engine/replay-cards";
 import { loadDraft } from "../save-subagent";
+import { stepNames } from "../run-view";
 
 /** The replay run whose repair notes made this draft (runs.loop_state.drafted), when no run has it as skill_id. */
 async function draftRun(tx: Tx, draftSkillId: string): Promise<string | null> {
@@ -29,9 +31,10 @@ async function draftRun(tx: Tx, draftSkillId: string): Promise<string | null> {
 type Palette = (typeof ENUMS.agentPalette)[number];
 type Facts<D> = D extends { facts?: infer F } ? NonNullable<F> : never;
 
-/** Short run number for readouts ("run 0f3a"), same as the shell. */
+/** Short run number for readouts ("run #0f3a"). */
 export const runNo = (id: string) => id.replace(/-/g, "").slice(-4);
-const runLabel = (id: string) => `run ${runNo(id)}`;
+// Named by the run's order, never its id letters: "run aeea, open whatsapp ..." read as if "aeea" were a saved skill.
+const runLabel = (r: { subagent: string | null; goal: string | null }) => `run ${runName(r)}`;
 /** Replay token range shown before a soldier exists (TEMPLATES.md 3.4 / 3.9 "about 0–2k tokens"). */
 // shortcut: replay token range is the plan's fixed estimate — upgrade: average of the officer's replay runs (ai_usage) once there are some
 const REPLAY_TOKENS = { min: 0, max: 2000 };
@@ -138,6 +141,22 @@ async function runHead(tx: Tx, runId: string | undefined) {
 
 const runTitle = (r: { subagent: string | null; goal: string | null }) => clip(r.subagent ?? r.goal ?? "training", 120);
 
+/**
+ * M5 C6: the intent of the step a run works on now: training = the act sent (`inFlight.reason`, the explorer's
+ * value-blind words), replay = the recipe intent of the step the loop looks at. null when none.
+ */
+function workingIntent(ls: RunLoopState | null | undefined, names: Map<string, string>): string | null {
+  const t = ls?.training?.inFlight?.reason ?? (ls?.current ? names.get(ls.current) : undefined);
+  return t ? clip(t, 120) : null;
+}
+
+/** M5 C4: the host the your_turn card names: the outside page while away (a Google sign-in), else the run's site. */
+function turnSite(ls: RunLoopState | null | undefined): string | null {
+  const tr = ls?.training;
+  const host = (tr?.phase === "away" ? tr.away?.host : undefined) || ls?.site || tr?.domains[0];
+  return host ? host.slice(0, 253) : null;
+}
+
 // ── per template ────────────────────────────────────────────────────────────
 
 type Enricher = (tx: Tx, data: never) => Promise<unknown>;
@@ -210,19 +229,20 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
 
   field_review: async (tx, d: S.FieldReviewData): Promise<Facts<S.FieldReviewData> | null> => {
     if (!isUuid(d.runId)) return null;
-    const [r] = await tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, d.runId)).limit(1);
-    return r ? fieldReviewFacts(tx, d.runId, r.sessionId, d.fields) : null;
+    const [r] = await tx.select({ sessionId: runs.sessionId, loopState: runs.loopState }).from(runs).where(eq(runs.id, d.runId)).limit(1);
+    // M10 I7: the site too (host only), so the review sentence says "Check it in WhatsApp, then press Send".
+    return r ? { ...(await fieldReviewFacts(tx, d.runId, r.sessionId, d.fields)), site: turnSite(r.loopState) } : null;
   },
 
   missing_data: async (tx, d: S.MissingDataData): Promise<Facts<S.MissingDataData>> => {
     const r = await runHead(tx, d.runId);
-    return { runLabel: r ? runLabel(r.id) : null };
+    return { runLabel: r ? runLabel(r) : null };
   },
 
   error: async (tx, d: S.ErrorData): Promise<Facts<S.ErrorData>> => {
     const r = await runHead(tx, d.runId);
     return {
-      runLabel: r ? runLabel(r.id) : null,
+      runLabel: r ? runLabel(r) : null,
       stepNo: null,
       stepTitle: null,
       at: new Date().toISOString(),
@@ -239,18 +259,21 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
     const steps = await tx.select({ stepId: runSteps.stepId, method: runSteps.method, ok: runSteps.ok })
       .from(runSteps).where(eq(runSteps.runId, r.id))
       .orderBy(sql`${runSteps.position} asc nulls last`, asc(runSteps.createdAt)).limit(200);
+    const [ls] = await tx.select({ skillId: runs.skillId, loopState: runs.loopState }).from(runs).where(eq(runs.id, r.id)).limit(1);
+    const names = ls ? await stepNames(tx, ls) : new Map<string, string>();
     const start = (r.startedAt ?? r.createdAt).getTime();
     const end = (r.endedAt ?? new Date()).getTime();
     return {
-      runLabel: runLabel(r.id),
+      runLabel: runLabel(r),
       title: runTitle(r),
       who: agentFacts(list, r.agentId)?.palette ?? ENUMS.agentPalette[0],
       mode: r.mode,
       status: r.status,
-      // shortcut: step titles are the step ids and tokens per step are not split out — upgrade: join the saved step intent and per-step ai_usage
+      // Step title = the saved step intent (training: the explorer's words; replay: the recipe), else the step id (as the run page).
+      // shortcut: tokens per step are not split out — upgrade: join per-step ai_usage
       steps: steps.map((s, i) => ({
         no: i + 1,
-        title: clip(s.stepId, 120),
+        title: clip(names.get(s.stepId) || s.stepId, 120),
         method: s.method,
         status: s.ok === true ? ("done" as const) : s.ok === false ? ("failed" as const) : ("running" as const),
         tokens: null,
@@ -258,6 +281,7 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
       totalSteps: steps.length,
       tokens: r.tokens,
       elapsedSec: Math.max(0, Math.round((end - start) / 1000)),
+      now: r.status === "running" ? workingIntent(ls?.loopState, names) : null,
     };
   },
 
@@ -266,12 +290,14 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
     if (!r) return null;
     const [g] = await tx.select({ openedAt: gateEvents.openedAt }).from(gateEvents)
       .where(and(eq(gateEvents.runId, r.id), isNull(gateEvents.closedAt))).orderBy(desc(gateEvents.openedAt)).limit(1);
+    const [ls] = await tx.select({ loopState: runs.loopState }).from(runs).where(eq(runs.id, r.id)).limit(1);
     return {
-      runLabel: runLabel(r.id),
+      runLabel: runLabel(r),
       title: runTitle(r),
       who: agentFacts(await agentList(tx), r.agentId)?.palette ?? ENUMS.agentPalette[0],
       openedAt: (g?.openedAt ?? new Date()).toISOString(),
       deadlineAt: null,
+      site: turnSite(ls?.loopState),
     };
   },
 
@@ -297,8 +323,11 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
 
 const TRAINING_LABEL = "training run";
 
-/** Templates whose facts change while the card is on screen; re-enriched when the thread is read. */
-export const LIVE_TEMPLATES: ReadonlySet<TemplateCardValue["t"]> = new Set(["run_progress", "your_turn"]);
+/**
+ * Templates whose facts change while the card is on screen; re-enriched when the thread is read. M10 I7: field_review
+ * too, so its sentence names the run's site (older cards were stored without it) and a field edit shows at once.
+ */
+export const LIVE_TEMPLATES: ReadonlySet<TemplateCardValue["t"]> = new Set(["run_progress", "your_turn", "field_review"]);
 
 /**
  * Adds DB facts to a checked card and checks the result with the stored schema. Any `facts` already on the card
