@@ -90,13 +90,29 @@ export function Chat({
   const [pending, start] = useTransition();
   // M10 I7: an order being sent from the input bar (OrderBox); with `pending` it shows the "thinking" line.
   const [sending, setSending] = useState(false);
+  // Owner 6 Dec: the order just sent, shown as your bubble until the thread holds it (the server answers 1-3 s later).
+  const [outgoing, setOutgoing] = useState<{ text: string; at: string; before: number } | null>(null);
+  // Same order text in the thread so far (a count, not a time: browser and server clocks differ).
+  const sameText = (text: string) => thread.filter((m) => m.role === "user"
+    && ((m.card.data as { markdown?: string }).markdown ?? "").trim() === text).length;
+  useEffect(() => {
+    if (outgoing && sameText(outgoing.text) > outgoing.before) setOutgoing(null);
+  }, [thread, outgoing]);
+  // Safety: once the send is over, the copy goes after 8 s even if the stored text differs (e.g. trimmed by the server).
+  useEffect(() => {
+    if (!outgoing || sending) return;
+    const t = setTimeout(() => setOutgoing(null), 8000);
+    return () => clearTimeout(t);
+  }, [outgoing, sending]);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  // Owner 6 Dec ("these buttons never work"): a card whose button worked shows the result under it, its buttons off.
+  const [answered, setAnswered] = useState<ReadonlyMap<string, string>>(new Map());
   const [dispatch, setDispatch] = useState<{ input: DispatchInput; key: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const { uploads, track, clear } = useUploads();
   const where = sessionId || chatId ? { ...(sessionId ? { sessionId } : {}), ...(chatId ? { chatId } : {}) } : undefined;
   // M6 E1: an empty chat (a new one) puts the cursor in the order box.
-  const empty = thread.length === 0;
+  const empty = thread.length === 0 && !outgoing;
   useEffect(() => {
     if (empty) orderRef.current?.focus();
   }, [empty, chatId]);
@@ -225,7 +241,9 @@ export function Chat({
           if (err) return setStatus(`${f.name}: ${err}`);
         }
       }
-      await after(await runAction(a, where));
+      const r = await runAction(a, where);
+      if (!r.error && !r.start && r.status) setAnswered((m) => new Map(m).set(id, r.status!));
+      await after(r);
     });
   };
 
@@ -251,7 +269,7 @@ export function Chat({
       <header className="chat-head">
         <h1 className="chat-head-name" title={title}>{title ?? T.chatTitle}</h1>
       </header>
-      {visible.length === 0 && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
+      {visible.length === 0 && !outgoing && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
       {/* M4 W1 (owner, 6 Dec 2026: "like WhatsApp"): your messages right in a tinted bubble, the agent's left in a neutral
           one; no header line or avatar per message (who and time stay for screen readers); same-side messages grouped. */}
       <div ref={logRef} role="log" aria-label={T.chatLog} aria-live="polite" aria-relevant="additions" className="chat-log">
@@ -279,8 +297,15 @@ export function Chat({
                     {quiet.has(m.id)
                       ? <span className="msg-quiet">{quietLine(m, quiet.get(m.id)!)}</span>
                       : (
-                        <PrimaryOk.Provider value={m.id === primaryId}>
-                          <TemplateCard card={m.card} onAction={onAction(m.id)} />
+                        <PrimaryOk.Provider value={m.id === primaryId && !answered.has(m.id)}>
+                          {answered.has(m.id)
+                            ? (
+                              <>
+                                <fieldset disabled className="msg-answered-card"><TemplateCard card={m.card} onAction={onAction(m.id)} /></fieldset>
+                                <p className="msg-answered"><span aria-hidden="true">✓ </span>{answered.get(m.id)}</p>
+                              </>
+                            )
+                            : <TemplateCard card={m.card} onAction={onAction(m.id)} />}
                         </PrimaryOk.Provider>
                       )}
                     <MsgTime at={m.at} extra={m.by === "code" ? T.code : T.tok(m.tok)} />
@@ -292,6 +317,17 @@ export function Chat({
         ))}
         {/* M10 I7: while a chat action or an order is on its way, one "thinking" line with three dots (screen readers
             hear the status line below instead). */}
+        {outgoing && (
+          <div className="msg-group is-you">
+            <div className="msg you">
+              <p className="bubble bubble--you tpl-pre">
+                <span className="tpl-sr-only">{T.you}: </span>
+                {outgoing.text}
+                <MsgTime at={outgoing.at} />
+              </p>
+            </div>
+          </div>
+        )}
         {(pending || sending) && (
           <div className="msg-group is-agent" aria-hidden="true">
             <p className="msg-thinking">thinking<span className="msg-dots"><span>.</span><span>.</span><span>.</span></span></p>
@@ -317,6 +353,10 @@ export function Chat({
           : empty ? T.newChatPlaceholder : T.replyPlaceholder}
         uploadRoute={uploadRoute}
         onPending={setSending}
+        onSent={(text) => {
+          setOutgoing(text ? { text, at: new Date().toISOString(), before: sameText(text) } : null);
+          if (text) requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: "end" }));
+        }}
         onDone={(r) => {
           // loop 7.2: each order shows the router's pick (or none) above the live line; a new key replays the animation.
           setDispatch(r.dispatch ? { input: r.dispatch, key: (dispatch?.key ?? 0) + 1 } : null);
@@ -327,7 +367,7 @@ export function Chat({
       <p role="status" aria-live="polite" className={statusErr && !pending ? "small muted" : "tpl-sr-only"} title={pending ? undefined : status || undefined}>
         {pending ? T.working : status}
       </p>
-      <div ref={endRef} />
+      <div ref={endRef} className="chat-end" />
     </div>
   );
 }

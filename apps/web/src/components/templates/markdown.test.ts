@@ -30,3 +30,26 @@ test("the text card renders markup as elements and escapes any HTML", () => {
   assert.doesNotMatch(html, /<script>|<a /);
   assert.match(html, /<ul class="tpl-list"><li>x \(javascript:alert\(1\)\)<\/li><\/ul>/);
 });
+
+test("tables: a small pipe table is a table; a big or broken one stays text (D-153)", () => {
+  const b = parseMarkdown("Here:\n| Site | Status |\n|---|---|\n| WhatsApp | **done** |\n| Gmail | open |\nEnd.");
+  assert.deepEqual(b.map((x) => x.t), ["p", "table", "p"]);
+  const t = b[1]!;
+  assert.ok(t.t === "table");
+  assert.equal(t.head.length, 2);
+  assert.equal(t.rows.length, 2);
+  assert.deepEqual(t.rows[0]![1], [{ t: "b", v: "done" }]);
+  // No rule row: plain text. Too many columns: plain text.
+  assert.deepEqual(parseMarkdown("| a | b |\n| c | d |").map((x) => x.t), ["p"]);
+  assert.deepEqual(parseMarkdown("|a|b|c|d|e|\n|-|-|-|-|-|\n|1|2|3|4|5|").map((x) => x.t), ["p"]);
+  // A short row is padded; a pipe inside a cell is kept with "\\|".
+  const p = parseMarkdown("| x | y |\n|---|---|\n| a \\| b |");
+  assert.ok(p[0]!.t === "table" && p[0]!.rows[0]![0]![0]!.v === "a | b" && p[0]!.rows[0]![1]!.length === 0);
+});
+
+test("tables render as a real table, text only", () => {
+  const html = renderToStaticMarkup(createElement(Text, { data: { markdown: "| A | B |\n|---|---|\n| <b>x</b> | y |" }, onAction: () => {} } as never));
+  assert.match(html, /<table class="tpl-table">/);
+  assert.match(html, /<th scope="col">A<\/th>/);
+  assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
+});

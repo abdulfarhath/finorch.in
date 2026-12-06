@@ -29,10 +29,12 @@ type Props = {
   onDone: (r: ChatResult) => void;
   /** M10 I7: told when an order starts and ends being sent (the chat shows a "thinking" line meanwhile). */
   onPending?: (pending: boolean) => void;
+  /** Owner 6 Dec: the order text the moment Enter is pressed (the chat shows it as a bubble at once); null = it failed. */
+  onSent?: (text: string | null) => void;
 };
 
 export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
-  { agents, sessionId, chatId, placeholder, uploadRoute, onDone, onPending },
+  { agents, sessionId, chatId, placeholder, uploadRoute, onDone, onPending, onSent },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -106,13 +108,17 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
       return;
     }
     setStatus("");
+    // Owner 6 Dec: the box empties at once and the order shows as sent; it comes back only if the server refuses it.
+    setText("");
+    onSent?.(t);
     start(async () => {
       const r = await giveOrder({ text: t, ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(chatId ? { chatId } : {}) });
       if (r.error) {
+        setText((now) => now || t);
+        onSent?.(null);
         setStatus(r.error);
         return;
       }
-      setText("");
       onDone(r);
     });
   }

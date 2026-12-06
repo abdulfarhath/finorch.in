@@ -148,6 +148,8 @@
 @media (max-width:40rem){.msg{max-width:85%}}
 /* W5: one input bar at the bottom of the chat column: [+] | text | send. Visually last (no focusable comes after it). */
 .order-bar{order:1;position:sticky;bottom:0;z-index:2;margin-top:auto;display:flex;flex-direction:column;gap:var(--space-2xs);padding-block:var(--space-xs) var(--space-md);background:var(--color-paper)}
+/* The scroll target sits after the sticky order bar (order:1), so "scroll to the end" never hides the newest message under the bar. */
+.chat-end{order:2;height:0}
 .order-bar__row{display:flex;align-items:flex-end;gap:var(--space-xs)}
 .order-input{flex:1;min-width:0;height:36px;min-height:36px;max-height:96px;resize:none;overflow-y:auto;margin:0;padding:var(--space-xs) var(--space-sm);border:var(--rule-hair) solid var(--color-rule-2);border-radius:12px;background:var(--color-paper-2);color:var(--color-ink);font:inherit;font-size:var(--text-md);line-height:20px}
 .order-input::placeholder{color:var(--color-muted)}
@@ -197,6 +199,10 @@
 @keyframes msg-show{from{opacity:0}to{opacity:1}}
 @keyframes msg-dot{0%,80%,100%{opacity:.25}40%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.msg-thinking,.msg-dots>span{animation:none}}
+/* Owner 6 Dec: a card whose button worked: its buttons off, one result line under it. */
+.msg-answered-card{border:0;margin:0;padding:0;min-inline-size:0}
+.msg-answered-card button{opacity:.55;cursor:default}
+.msg-answered{margin:var(--space-xs) 0 0;font-size:var(--text-sm);color:var(--color-live)}
 
 /* F-24: tagline under the wordmark, right-aligned to it; slanted like the letters, small and muted. */
 .brand-lockup{display:inline-flex;flex-direction:column;align-items:flex-end;gap:calc(var(--lockup-h,22px)*.14);line-height:1}

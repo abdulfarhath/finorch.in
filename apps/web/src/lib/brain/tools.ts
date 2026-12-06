@@ -26,7 +26,7 @@ export const brainTool: CodeTool = {
     additionalProperties: false,
     required: ["reply", "tools"],
     properties: {
-      reply: { type: "string", minLength: 1, maxLength: REPLY_MAX, description: "What you say to the user: 1-2 short, plain sentences (ASD-STE100)." },
+      reply: { type: "string", minLength: 1, maxLength: REPLY_MAX, description: "What you say to the user: 1-2 short, plain sentences (ASD-STE100); a small markdown table only to compare 2+ things." },
       steps: {
         type: "array",
         maxItems: STEPS_MAX,

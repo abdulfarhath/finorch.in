@@ -1127,6 +1127,22 @@ export async function humanDone(tx: Tx, runId: string, o: { force?: boolean; ste
   return r.status === S.waiting_human ? transition(tx, runId, S.running) : (await tx.select().from(runs).where(eq(runs.id, runId)))[0]!;
 }
 
+/**
+ * D-152: "I pressed Send" (field review) or a done word on a learning run that waits at "check, then submit": the user
+ * submitted already. The SUBMIT gate the review held is opened and closed at once, so the run goes on: gateChecked saves
+ * the "you submit" step and the explorer sees the result (DONE → the result card with the name field and Save).
+ * null: not a learning run at its field review (a saved run keeps the review page path).
+ */
+export async function userSubmitted(tx: Tx, runId: string) {
+  const [r] = await tx.select({ mode: runs.mode, status: runs.status, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).for("update");
+  const tr = r?.mode === "training" ? r.ls.training : undefined;
+  if (!r || r.status !== S.ready_to_submit || tr?.phase !== "review" || !tr.gate) return null;
+  const gate = tr.gate;
+  await updateTraining(tx, runId, (x) => { x.phase = "gate"; });
+  await openGate(tx, runId, { kind: gate.kind as HandoverKind, stepId: gate.stepId ?? null });
+  return closeGate(tx, runId);
+}
+
 /** True when the run waits on a stuck step that "done" can end (humanDone takes it). Read-only. */
 export async function waitsOnHumanStep(tx: Tx, runId: string): Promise<{ noChange: boolean } | null> {
   const [r] = await tx.select({ mode: runs.mode, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
