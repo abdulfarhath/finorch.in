@@ -21,6 +21,8 @@ Rules that hold everywhere:
   by build option `ORCHESH_EXT_SITE_ACCESS` (D-96): `ask` = optional, the user grants each host in the side panel
   (**allow**) and the extension also checks that grant; `all` (default for a localhost `APP_URL`) = granted at
   install, no Allow click, and the allow-list is the only limit.
+  **C3a (D-157)**: `http://localhost:9000/*` and `http://127.0.0.1:9000/*` (TallyPrime on the user's computer) are
+  optional host permissions in EVERY build (also `all`), asked only from the app's TallyPrime [connect] (§12).
 
 ## 1. Channels
 
@@ -59,6 +61,8 @@ WebSocket (`control`, §4). Keep the route if the app uses it.
 | `{ t: "teach", session_id }` / `{ t: "teach_stop", session_id }` (v2.1) | as above |
 | **D-96** `{ t: "status" }` | `{ paired: boolean, version: string, device?: string }` (device = its label; never the token). Idle-expired counts as not paired (and logs out) |
 | **D-96** `{ t: "pair", code: /^[A-Z0-9]{8}$/ }` | `{ ok: true, paired: true }` or `{ ok: false, error: "bad_code" \| "not_allowed" \| "too_old" \| "rate_limited" \| "network" }`. Same exchange as a code typed in the side panel (`POST /api/extension/pair`, token in `storage.session`, device label = the browser name). Already paired: the code is not used, reply `ok` |
+| **C3a** `{ t: "tally_test" }` | `{ ok: true, companies: 1–1000 }` (a count, never a name) or `{ ok: false, error }` (`zTallyError`, §12). Asks for the Tally permission first when it is missing. No pairing needed |
+| **C3a** `{ t: "tally_export", kind: "companies"\|"ledgers"\|"daybook", from?, to? }` (`YYYY-MM-DD`; day book only, both, ≤ 366 days) | `{ ok: true, file: { name: "file.tally_<kind>", file_name, csv, rows, columns } }` or `{ ok: false, error }`. Never asks for the permission (`no_permission`) |
 
 Automatic pairing (D-96): the app shell sends `status` on page load and before every `start`; when the extension
 answers `paired: false`, the app makes a one-time code for the signed-in user (server action `autoPairCode`: same
@@ -365,3 +369,22 @@ use, continue, recording events, two polls showing the user changed the page).
 | X12 | `snapshot.host`: `location.host` of the run tab's top frame. The server uses it for the new-site check in replay (a host outside the subagent's domains with no confirmed allow rule pauses the run with `rule_confirm`) and for the run page site; in training it names the site of a tab the run did not open itself | §4.2 |
 | X14 | `els[].layer: true` for elements inside `role=dialog` / `alertdialog` / `aria-modal` / `<dialog open>`; every snapshot is taken after a DOM-quiet wait in the page (400 ms without a structural change, 2.5 s ceiling, watched from the act); a `visibility:hidden` wrapper no longer hides its visible children; TYPE also works on `contenteditable` boxes; a button named "Send …" is a guarded SUBMIT control (`failure: gate`) | The explorer must see what a click opened (Gmail compose, B21); final send is the user's (R4) |
 | X15 | How the executor acts (D-120): CLICK dispatches the sequence of a real mouse click at the element's centre (pointerover, mouseover, pointermove, mousemove, pointerdown, mousedown, focus unless mousedown was cancelled, pointerup, mouseup, click with `detail: 1`), on the element drawn at that point when it is a plain part of the target. TYPE: focus, select, keydown, `beforeinput`, native value setter, `input` (InputEvent `insertText`), keyup, `change`, blur. Events are untrusted (`isTrusted: false`): a content script cannot make trusted ones | Pages that read the point, the click count or InputEvent data ignored `el.click()` / a bare `input` event |
+
+## 12. TallyPrime (C3a, D-157)
+
+TallyPrime serves XML over HTTP POST on `http://127.0.0.1:9000` when its HTTP server is on (F1 Help > Settings >
+Connectivity). The extension reads it for the app page; the server never talks to Tally.
+
+- **Schemas**: `zTallyTest`, `zTallyExport`, `zTallyTestReply`, `zTallyExportReply` in `packages/shared/src/ext-protocol.ts`,
+  checked in the worker (`zAppMessage`) and in the app (`apps/web/src/lib/tally-link.ts`). No frame carries a request body.
+- **Permission**: `tally_test` without the grant opens a small FINORCH window (`tally.html`, ONE button: allow), because
+  `chrome.permissions.request` needs a click in an extension page. The worker answers when the grant arrives, the window
+  closes or after 2 minutes. `dropUnlistedGrants` keeps the Tally origins.
+- **Whitelist** (`src/tally.ts`): three Export collections only (companies; ledgers: name, group, opening and closing
+  balance; day book vouchers between two dates). `postTally` re-checks the exact body before the fetch: an import,
+  TALLYMESSAGE or create request is never sent. 20 s timeout, 30 MB answer cap.
+- **Errors** (`zTallyError`): `no_permission`, `not_reachable` (Tally closed or its HTTP server off: they look the same),
+  `timeout`, `too_big`, `no_company`, `bad_reply`, `tally_error`. Words: `TALLY_TERMS` (`packages/shared/src/connectors.ts`).
+- **R2/R3**: the answer is a CSV (UTF-8 BOM, CRLF, formula guard) in the reply to the user's own app page, which uploads
+  it to `POST /api/sessions/:id/files` as `file.tally_<kind>`. The AI and the chat learn only the file name, the row
+  count and the column names (`tallySummaryLine`).

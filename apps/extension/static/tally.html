@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FINORCH</title>
+    <link rel="stylesheet" href="hallmark.css" />
+    <link rel="stylesheet" href="screens.css" />
+    <script src="tally-page.js" defer></script>
+  </head>
+  <body>
+    <!-- C3a (D-157): opened by the worker when the app's [connect] for TallyPrime needs the host permission.
+         chrome.permissions.request needs a click in an extension page. Words: TALLY_TERMS.ask (packages/shared). -->
+    <main class="xp">
+      <h1 id="title"></h1>
+      <p id="lead" class="note"></p>
+      <button id="allow" type="button" class="btn btn--primary"></button>
+      <p id="said" role="status" class="note"></p>
+    </main>
+  </body>
+</html>

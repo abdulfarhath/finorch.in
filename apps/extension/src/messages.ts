@@ -1,6 +1,6 @@
 // zod schemas for every message that crosses a boundary into the extension (docs/11 T3).
 // Server frames use zServerFrame / zClientFrame from @orchesh/shared (ext-protocol.ts); these are the extension's own messages and HTTP bodies.
-import { zBinds, zDispatchInput, zEvidenceKind, zFieldState, zAgentPalette, zRunMode } from "@orchesh/shared";
+import { zBinds, zDispatchInput, zEvidenceKind, zFieldState, zAgentPalette, zRunMode, zTallyExport, zTallyTest } from "@orchesh/shared";
 import { z } from "zod";
 
 /** One-time pairing code: 8 letters or digits, typed by the user (normalised to upper case, no spaces or dashes). */
@@ -61,6 +61,10 @@ export const zAppMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("pair"), code: z.string().regex(PAIR_CODE) }),
   /** D-96: is this browser paired? Reply `StatusReply`. */
   z.strictObject({ t: z.literal("status") }),
+  /** C3a (D-157): TallyPrime test (asks the permission first when it is missing). Reply `TallyTestReply`. */
+  zTallyTest,
+  /** C3a (D-157): one read-only TallyPrime export as CSV for the app page. Reply `TallyExportReply`. */
+  zTallyExport,
 ]);
 /** Reply to the app's `status`: no token, only whether a device is held and its label. */
 export type StatusReply = { paired: boolean; version: string; device?: string };

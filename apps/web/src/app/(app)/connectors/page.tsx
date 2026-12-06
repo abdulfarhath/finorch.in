@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { listConnectorInterest } from "@orchesh/db";
 import { CONNECTOR_TERMS as T } from "@orchesh/shared";
+import { extensionId } from "@/lib/extension-id";
 import { withRequestUser } from "@/lib/session";
 import { ConnectorsView } from "./ConnectorsView";
 
@@ -17,7 +18,7 @@ export default async function ConnectorsPage() {
     <>
       <div className="section-head"><h1>{T.title}</h1></div>
       <p className="note">{T.lead}</p>
-      <ConnectorsView interested={interested} />
+      <ConnectorsView interested={interested} extensionId={extensionId()} />
     </>
   );
 }

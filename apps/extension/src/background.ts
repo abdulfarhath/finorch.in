@@ -10,6 +10,8 @@ import {
   type RunAct,
   type RunMode,
   type ServerFrame,
+  type TallyExportReply,
+  type TallyTestReply,
   type TraceEvent,
   mayAutoContinue,
   zDoExtra,
@@ -55,6 +57,8 @@ import { scanGates } from "./page/gates.ts";
 import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
 import { approveTargetIn, secretBoxIn } from "./hands.ts";
 import { stepAbort } from "./page/abort.ts";
+import { TALLY_ORIGINS } from "./manifest.ts";
+import { tallyExport, tallyTest } from "./tally.ts";
 import { ensureConnected, send, sendDurable, setFrameHandler, setOpenHandler, startRun, stop } from "./socket.ts";
 
 /** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
@@ -80,7 +84,7 @@ function loadAllowlist(): Promise<string[]> {
 
 // Host permissions = allowlisted portal hosts only: drop grants the server no longer lists.
 async function dropUnlistedGrants(hosts: string[]): Promise<void> {
-  const keep = new Set([`${APP_ORIGIN}/*`, ...hosts.map(originPattern)]);
+  const keep = new Set([`${APP_ORIGIN}/*`, ...TALLY_ORIGINS, ...hosts.map(originPattern)]); // C3a: the Tally grant is not a site grant
   const { origins = [] } = await chrome.permissions.getAll();
   const drop = origins.filter((o) => !keep.has(o));
   if (drop.length > 0) await chrome.permissions.remove({ origins: drop }).catch(() => false);
@@ -427,13 +431,23 @@ async function onAppPair(m: { t: "status" } | { t: "pair"; code: string }): Prom
 // The app page starts a run (`start`, or the v2.1 `run`), starts / stops a Teach session, asks the pairing `status`
 // or pairs this browser (`pair`). externally_connectable, app origin only. Not user activity. A run and a recording
 // never overlap.
-chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: AppReply | StatusReply | PairReply) => void) => {
+chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: AppReply | StatusReply | PairReply | TallyTestReply | TallyExportReply) => void) => {
   if (sender.origin !== APP_ORIGIN) return false;
   const msg = zAppMessage.safeParse(raw);
   if (!msg.success) return false;
   const m = msg.data;
   if (m.t === "status" || m.t === "pair") {
     void onAppPair(m).then(reply);
+    return true;
+  }
+  // C3a: Tally is on this computer, not on the server: no pairing needed (only the app origin reaches this listener).
+  if (m.t === "tally_test") {
+    void (async (): Promise<TallyTestReply> => ((await askTallyGrant()) ? tallyTest(fetch) : { ok: false, error: "no_permission" }))().then(reply);
+    return true;
+  }
+  if (m.t === "tally_export") {
+    void (async (): Promise<TallyExportReply> =>
+      (await tallyGranted()) ? tallyExport(m, fetch, new Date().toISOString().slice(0, 10)) : { ok: false, error: "no_permission" })().then(reply);
     return true;
   }
   void (async (): Promise<AppReply> => {
@@ -454,6 +468,45 @@ chrome.runtime.onMessageExternal.addListener((raw: unknown, sender, reply: (r: A
   })().then(reply);
   return true;
 });
+
+// ── C3a TallyPrime (D-157): the optional host permission, asked only from the app's [connect] ─────────────────
+
+const tallyGranted = () => chrome.permissions.contains({ origins: [...TALLY_ORIGINS] });
+const TALLY_ASK_MS = 120_000;
+
+/**
+ * Granted, or ask now: permissions.request needs a click in an extension page, and an app message brings no click, so
+ * a small FINORCH window (tally.html) shows ONE button, allow. Resolves when the grant arrives, the window closes, or
+ * after 2 minutes. An export never asks: it answers `no_permission`.
+ */
+async function askTallyGrant(): Promise<boolean> {
+  if (await tallyGranted()) return true;
+  const win = await chrome.windows
+    .create({ url: chrome.runtime.getURL("tally.html"), type: "popup", width: 420, height: 320, focused: true })
+    .catch(() => undefined);
+  if (win?.id === undefined) return false;
+  return new Promise<boolean>((resolve) => {
+    let over = false;
+    const done = (ok: boolean) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      chrome.permissions.onAdded.removeListener(onAdded);
+      chrome.windows.onRemoved.removeListener(onRemoved);
+      resolve(ok);
+    };
+    const onAdded = () => void tallyGranted().then((ok) => ok && done(true));
+    const onRemoved = (id: number) => {
+      if (id === win.id) void tallyGranted().then(done);
+    };
+    const timer = setTimeout(() => {
+      void chrome.windows.remove(win.id!).catch(() => undefined);
+      done(false);
+    }, TALLY_ASK_MS);
+    chrome.permissions.onAdded.addListener(onAdded);
+    chrome.windows.onRemoved.addListener(onRemoved);
+  });
+}
 
 /** Make `runId` the active run with this view, connect, and ask for the capture grant. */
 async function beginRun(runId: string, view: RunView): Promise<void> {

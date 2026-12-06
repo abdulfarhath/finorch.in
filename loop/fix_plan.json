@@ -664,7 +664,7 @@
           "id": "C3",
           "item": "Local: TallyPrime through the extension (localhost:9000), Zoho Books India (zohoapis.in)",
           "passes": false,
-          "notes": ""
+          "notes": "C3a TallyPrime done in lane/tally (D-157): extension optional permission + read-only whitelist (companies, ledgers, day book), CSV into session files, AI sees name/rows/columns only, [connect] on /connectors. Open: export from chat waits for the C1 tool interface (seam: exportTallyToSession in apps/web/src/lib/tally-link.ts); not yet tried against a real TallyPrime. Zoho next (C3b)."
         },
         {
           "id": "C4",

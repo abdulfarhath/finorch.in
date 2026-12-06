@@ -1,7 +1,7 @@
 /** D-156: the connectors catalog is valid, unique, in known groups, and its words are plain screen words. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CONNECTOR_GROUPS, CONNECTOR_TERMS, CONNECTORS, canNotify, connectorById, zConnector } from "./connectors.ts";
+import { CONNECTOR_GROUPS, CONNECTOR_TERMS, CONNECTORS, TALLY_TERMS, canConnect, canNotify, connectorById, zConnector } from "./connectors.ts";
 
 // The same banned screen words as terms.test.ts (kept in step by hand: a short list).
 const BANNED = ["commander", "officer", "soldier", "skill", "skills", "session", "sessions", "gate", "gates", "sign", "signed",
@@ -41,6 +41,8 @@ test("connector words are plain screen words (no banned word)", () => {
     ...CONNECTORS.flatMap((x) => [x.name, x.how]),
     ...CONNECTOR_GROUPS.map((g) => g.name),
     ...Object.values(CONNECTOR_TERMS).flatMap((v) => (typeof v === "function" ? [v("x")] : typeof v === "string" ? [v] : Object.values(v))),
+    ...Object.values(TALLY_TERMS).flatMap((v) => (typeof v === "string" ? [v] : typeof v === "function" ? [] : Object.values(v))),
+    TALLY_TERMS.ok(2), TALLY_TERMS.saved("file.tally_ledgers", 3, ["name", "group"]),
   ];
   assert.deepEqual(words.flatMap((w) => bannedIn(w).map((b) => `"${b}" in "${w}"`)), []);
 });
@@ -58,4 +60,20 @@ test("notifiable: only a catalog id that does not work yet passes (input from th
   assert.equal(notifiable("Gmail"), undefined, "wrong shape");
   assert.equal(notifiable(42), undefined);
   assert.equal(notifiable({ id: "gmail" }), undefined);
+});
+
+test("C3a: TallyPrime is on your computer, has a [connect] and no notify me", () => {
+  const t = connectorById("tally")!;
+  assert.equal(t.state, "local");
+  assert.equal(canConnect(t), true);
+  assert.equal(canNotify(t), false);
+  assert.deepEqual(CONNECTORS.filter(canConnect).map((x) => x.id), ["tally"]);
+  assert.equal(CONNECTOR_TERMS.state.local, "on your computer");
+});
+
+test("C3a: Tally words name the way to turn on its HTTP server and say read only", () => {
+  assert.match(TALLY_TERMS.error.not_reachable, /Tally is not open/);
+  assert.match(TALLY_TERMS.error.not_reachable, /F1 Help > Settings > Connectivity/);
+  assert.match(TALLY_TERMS.ask.lead, /never changes/i);
+  assert.equal(TALLY_TERMS.saved("file.tally_ledgers", 3, ["name", "group"]), "Saved file.tally_ledgers: 3 rows. Columns: name, group.");
 });
