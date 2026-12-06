@@ -3,8 +3,9 @@
 The order box has a mic button left of send. Press it and talk. Your words appear in the box while you talk.
 Press again, or stay silent for about 1.5 s, and it stops. Then read the words, change them if needed, and send.
 
-**Status: built, OFF.** The button is hidden until the owner does the enable steps below.
-Nothing was downloaded or installed to build it.
+**Status: ON (D-171, owner 6 Dec: "yes, mic download").** `@huggingface/transformers` 4.3.2 is installed in apps/web and
+`NEXT_PUBLIC_VOICE=1` is set. Restart the app once; the first press downloads the model (then cached).
+Installed with pnpm build scripts not run (`onnxruntime-node`, `sharp`: server-side, not used in the browser).
 
 ## How it works
 
