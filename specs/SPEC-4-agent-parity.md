@@ -57,12 +57,12 @@ captcha and signing stay the user's; the saved script.
 | J2 | Live plan list: one plan card per run, updated in place, ticked from run events. | done | D-cc3 |
 | J3 | Ask, then click: SUBMIT/SEND gate becomes an approve gate [Yes] [No, do this instead]. Yes = the extension clicks the element saved at gate open (fingerprint check). Replay asks again. | done | D-cc2, D-rev12 |
 | J4 | Login fill: value kind `secret` (`isSecretName`), typed by the extension, never in a prompt, log or card. No saved password: ask once with a masked input. | done (not done: login fill on replay) | D-cc1, D-rev12 |
-| J5 | Hand-off words: one sentence + one button per kind (signed in / captcha done / OTP done). Auto-continue stays. | done | — |
+| J5 | Hand-off words: one sentence + one button per kind (signed in / captcha done / OTP done). Auto-continue stays. | done | D-cc10 |
 | J6 | Interrupt now: `abort_step` frame (zod + `apps/extension/CONTRACT.md`); guidance used on the next step. | done | D-cc7 |
 | J7 | Side task: start() with an open run parks it, runs the new task, then asks "Back to <goal>?" [resume]. | done (migration 0014) | D-cc4 |
 | J8 | `ask_choice(question, options[2-4])`: code-built buttons send the option text as a user message. | done | D-cc5 |
 | J9 | Memory: rolling summary of turns older than 12; "using your rule: ..." line. | done | D-cc6 |
-| J10 | What I see: grey line with page title + current field label (value-blind). | done | — |
+| J10 | What I see: grey line with page title + current field label (value-blind). | done | D-cc11 |
 | J11 | End summary: what was done + "Saved as <name>: next time about N tokens instead of M". | done | D-cc12 |
 
 ## Checks
