@@ -83,3 +83,14 @@ export function startTab(o: {
   const last = o.tabs.filter((t) => o.allowed(t.url)).sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
   return last ? { tab: last.id } : { none: true };
 }
+
+/**
+ * CORE2-5 phase 2: the chat's kept tab (hint) goes to the run's start page unless it shows that page already (same
+ * origin and path; a query or hash is the same page), so WhatsApp Web is never reloaded but a portal tab left on its
+ * result page goes back to the start page.
+ */
+export function needsNavigate(tabUrl: string | undefined, startUrl: string): boolean {
+  if (!tabUrl || !URL.canParse(tabUrl) || !URL.canParse(startUrl)) return true;
+  const a = new URL(tabUrl), b = new URL(startUrl);
+  return a.origin !== b.origin || a.pathname !== b.pathname;
+}

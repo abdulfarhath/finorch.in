@@ -2,7 +2,7 @@
 // last". Pure decisions of the worker (background.ts), tested without chrome.*.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { noTabFailure, pinnedTab, sameSite, startKind, startTab, type TabSeen } from "./tab-pin.ts";
+import { needsNavigate, noTabFailure, pinnedTab, sameSite, startKind, startTab, type TabSeen } from "./tab-pin.ts";
 
 const allowed = (u?: string) => !!u && /^https:\/\/(web\.whatsapp\.com|www\.youtube\.com)\//.test(u);
 const wa1: TabSeen = { id: 11, url: "https://web.whatsapp.com/", lastAccessed: 100 };
@@ -70,4 +70,12 @@ test("review 1 (busy rule): a new run's start always takes the browser; the same
   assert.equal(startKind(undefined, "run-a"), "new");
   assert.equal(startKind("run-a", "run-a"), "same");
   assert.equal(startKind("run-a", "run-b"), "take_over", "B takes over; the server holds A (waiting for the browser)");
+});
+
+test("phase 2: the chat's kept tab goes to the start page when it shows another page (same site, other path)", () => {
+  assert.equal(needsNavigate("https://portal.test/lite/result", "https://portal.test/lite/login"), true);
+  assert.equal(needsNavigate("https://web.whatsapp.com/", "https://web.whatsapp.com/"), false, "WhatsApp Web is not reloaded");
+  assert.equal(needsNavigate("https://web.whatsapp.com/?chat=1", "https://web.whatsapp.com/"), false, "a query is the same page");
+  assert.equal(needsNavigate("https://www.youtube.com/watch?v=1", "https://web.whatsapp.com/"), true);
+  assert.equal(needsNavigate(undefined, "https://web.whatsapp.com/"), true);
 });

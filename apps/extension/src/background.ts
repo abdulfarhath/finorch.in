@@ -52,7 +52,7 @@ import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
-import { noTabFailure, pinnedTab, startKind, startTab, type TabSeen } from "./tab-pin.ts";
+import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
@@ -635,7 +635,7 @@ async function startV3(m: StartMsg): Promise<AppReply> {
   const reuse = pinPick && "tab" in pinPick ? undefined : m.start_url && (await startOpened(m.run_id)) ? await pickTab(undefined) : undefined;
   if (pinPick && "tab" in pinPick) {
     tabId = pinPick.tab;
-    if (pinPick.navigate && m.start_url && !(await sameOrigin(tabId, m.start_url))) {
+    if (pinPick.navigate && m.start_url && !(await onStartPage(tabId, m.start_url))) {
       const c = await checkUrl(m.start_url);
       if (!c.ok) return { ok: false, error: START_ERROR[c.failure], ...(c.host ? { detail: c.host } : {}) };
       await markStartOpened(m.run_id);
@@ -673,11 +673,13 @@ async function tabsSeen(): Promise<TabSeen[]> {
     .map((t) => ({ id: t.id!, url: t.pendingUrl ?? t.url, lastAccessed: t.lastAccessed ?? 0 }));
 }
 
-/** True when the tab is already on the start page's origin (then it is not loaded again: WhatsApp keeps its state). */
-async function sameOrigin(tabId: number, url: string): Promise<boolean> {
+/**
+ * True when the tab already shows the start page (same origin and path, tab-pin.ts needsNavigate): it is not loaded
+ * again (WhatsApp keeps its state). CORE2-5 phase 2: a tab on another page of the same site goes to the start page.
+ */
+async function onStartPage(tabId: number, url: string): Promise<boolean> {
   const t = await chrome.tabs.get(tabId).catch(() => null);
-  const cur = t?.pendingUrl ?? t?.url;
-  return !!cur && URL.canParse(cur) && URL.canParse(url) && new URL(cur).origin === new URL(url).origin;
+  return !needsNavigate(t?.pendingUrl ?? t?.url, url);
 }
 
 /**

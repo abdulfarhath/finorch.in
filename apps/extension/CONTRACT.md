@@ -239,6 +239,7 @@ Suggested server rule: TYPE/SELECT/UPLOAD ok = `ok && state_after == "filled" &&
 | `no_effect` | (D-click2) A CLICK was sent in every allowed way (pointer at the point, the other target, Enter, Space) and the page did not react (no change of address, focus, controls, aria state, message box, element count, text length). A snapshot follows. The server does not know this code yet: it reads it as `exec_error` (a failed try), the same outcome as D-121 "no effect" |
 | `not_typed` | (D-147) A TYPE whose text is not in the box when the content script reads it back (a rich editor that took none of the ways). A snapshot follows. A failed try, never a saved step |
 | `no_page` | No run tab (closed, left the allowed sites), or the content script did not answer |
+| `tab_gone` | **D-rev20** a PINNED run has no usable tab: its pinned tab is closed, the tab id now shows another site (`tab_origin`), or an OPEN while the tab is on a sign-in page. Nothing ran, no other tab was used, no snapshot follows; the server holds the run ("the tab closed") |
 | `snapshot_failed` | The page did not settle in 15 s, left the allow-list, or the snapshot failed (the act may have run: do not retype blindly) |
 | `open_bad_url` | OPEN url is not http(s), http off localhost, or has credentials |
 | `open_not_allowed` | OPEN host has no confirmed site rule → `rule_confirm` |

@@ -31,7 +31,7 @@ import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
-  SKILL_MSG_TERMS
+  SKILL_MSG_TERMS, NEEDS_REPAIR_LINE,
 } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
@@ -363,7 +363,10 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     }
     const [prev] = await t.select({ kind: gateEvents.kind }).from(gateEvents)
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
-    const gate = await openGate(t, st.runId, { kind, stepId });
+    // CORE2-5 phase 2 (RN-5, A1): a saved replay step the run could not do is `needs_repair` ("needs repair: step n"),
+    // not "waiting for you". The gate row names the step; continue (done by hand) goes on.
+    const repair = st.mode === M.replay && kind === G.BLOCKED && !!stepId && !opts.ext;
+    const gate = await openGate(t, st.runId, { kind, stepId, ...(repair ? { hold: S.needs_repair } : {}) });
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
@@ -371,7 +374,9 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
     else if (prev?.kind !== kind) {
       const intent = st.recipe.steps.find((s) => s.id === stepId)?.intent;
-      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, stepNoOf(st, stepId), kind, intent, opts.why));
+      const n = stepNoOf(st, stepId);
+      const why = repair ? [`${NEEDS_REPAIR_LINE(n)}.`, opts.why].filter(Boolean).join(" ") : opts.why;
+      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, n, kind, intent, why));
     }
     const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
     return r!.status;

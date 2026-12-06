@@ -63,6 +63,7 @@ import {
 } from "./hints";
 import { doneIntent, humanDoneStep, NO_CHANGE_WORDS, pageChanged, pageMark } from "./human-done";
 import { autoGoOnWords, handoffChatLine, handoffWords } from "@/components/templates/handoff";
+import { waitingWhat } from "@/components/templates/waiting";
 import { afterGate } from "./gate-check";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { sessionValueCheck } from "../session-value-check";
@@ -978,6 +979,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
 
 /** The your_turn card of an open gate (one short line per kind, M8 F6: never "in the side panel"). */
 const gateTurnCard = (runId: string, stepNo: number, kind: string, site: string | null | undefined) => yourTurnCard(runId, stepNo, kind, [
+  // CORE2-5 RN-5: the chat says what the run waits for ("waiting for you: sign in to …"), never only "paused".
+  `Waiting for you: ${waitingWhat({ gate: checkpointOf(kind), site })}.`,
   `Your turn in the site tab: ${kind.toLowerCase().replace(/_/g, " ")}.`,
   "FINORCH does not see or type this step.",
   handoffChatLine(site, handoffWords(kind, site).button), // M8 F6: never "in the side panel"

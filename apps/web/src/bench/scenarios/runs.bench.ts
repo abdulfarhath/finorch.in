@@ -37,7 +37,7 @@ scenario("runs:paused-run-in-chat-a-does-not-block-chat-b", { knownRed: "CORE2-5
   void chatA;
 });
 
-scenario("runs:waiting-vs-needs-repair-shown-apart", { knownRed: "CORE2-5", world: { values: LITE_VALUES }, invariants: { secrets: [SIM.password] } }, async (w) => {
+scenario("runs:waiting-vs-needs-repair-shown-apart", { world: { values: LITE_VALUES }, invariants: { secrets: [SIM.password] } }, async (w) => {
   // A gate wait says "waiting for you"; a replay that cannot do a step says "needs repair: step n". Never only "paused".
   // The gate: the /lite portal's login (code fills the user name and the saved password; the captcha is the user's).
   await w.human.say("register my business on the portal");
@@ -89,7 +89,7 @@ scenario("runs:skill-saved-under-chat-agent", { knownRed: "CORE2-5" }, async (w)
   assert.ok(await hasColumn(w, "chats", "agent_id"), "the chat owns its agent (chats.agent_id)");
 });
 
-scenario("runs:known-skill-routed-first", { knownRed: "CORE2-5", world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+scenario("runs:known-skill-routed-first", { world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   // The same task in other words (the owner does not repeat the first order word for word).
   await waOrder(w, WA, { save: "message a contact" });
   await w.human.newChat();

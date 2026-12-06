@@ -19,6 +19,7 @@ import {
 import { ENUMS, type HandoverKind, type Recipe, type StepMethod, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
 import type * as T from "@/components/templates/schemas";
+import { waitingWhat } from "@/components/templates/waiting";
 import { KIND_LABEL } from "../evidence";
 import { doneSteps, replayEstimate } from "./end-summary";
 import { appendCard, chatOf } from "../orchestrator-chat";
@@ -96,8 +97,9 @@ const SAY: Partial<Record<HandoverKind, string>> = {
 /** your_turn for a gate, or for a step handed to you (`intent` = the step that could not be done; plain words). */
 export function yourTurnCard(runId: string, stepNo: number, kind: HandoverKind, intent?: string, why?: string): TemplateCardValue {
   const gate = CHECKPOINT[kind];
+  // CORE2-5 RN-5: a gate says what the run waits for ("waiting for you: sign in to …"), never only "paused".
   const lines = gate
-    ? [SAY[kind]!]
+    ? [`Waiting for you: ${waitingWhat({ gate, site: null })}.`, SAY[kind]!]
     : [clip(`I could not do step ${stepNo}${intent ? ` (${intent})` : ""}. Do this one step yourself on the portal tab.`, 120)];
   if (why) lines.push(clip(why, 120));
   lines.push("Then press the button here."); // M8 F6: the card's own button (handoffWords), never the side panel

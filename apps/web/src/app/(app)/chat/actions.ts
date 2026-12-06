@@ -409,13 +409,9 @@ async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { tex
   const session = sessionId ? { id: sessionId } : await userSession(tx, user.id);
   // CORE2-5 RN-1: known skill first (this chat's own skill, else a known skill of the user), then the router; a
   // learning start goes under the chat's agent (RN-2).
+  // CORE2-5 phase 2 (RN-1, runs:known-skill-routed-first): a new chat's order that clearly fits a known skill replays it
+  // (the D-rev20 "I know this one" card stays for a chat that already has its own task: nextRun).
   const routed = await routeChatOrder(tx, chatId, text);
-  // D-rev20: a skill found by intent only (not this chat's own) is offered, never replayed unasked ("I know this one").
-  if ("skillId" in routed && routed.via === "known") {
-    const learn = { taskText: text, ...(agentId ?? routed.chatAgentId ? { agentId: agentId ?? routed.chatAgentId! } : {}) };
-    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: routed.skillId, agentId: routed.agentId, name: routed.name ?? "a saved skill", score: 0 }, learn), { chatId });
-    return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: routed.skillId }) };
-  }
   const reply = "skillId" in routed
     ? { run: { subagentId: routed.skillId, agentId: routed.agentId }, by: "router" as const, tok: 0 }
     : await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? routed.agentId ?? undefined });
@@ -527,6 +523,16 @@ async function nextRun(
   }
   // CORE2-5 RN-3: the next order of this chat routes "known skill first": the chat's own skill (same intent, new
   // values) replays; never a new learning run for a task the chat already saved.
+  // CORE2-5 phase 2: a site the order names by its word ("on youtube", no dot; an allowed site) that is not the
+  // chat's site is a new site too: its start page opens in its own tab, never in the chat's tab.
+  if (!n.newSite) {
+    const guess = await guessStartUrl(tx, n.text);
+    const named = guess ? new URL(guess).hostname : null;
+    const cur = n.site ? siteStartUrl(n.site) : undefined;
+    const curHost = cur ? new URL(cur).hostname : null;
+    const same = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+    if (named && (!curHost || !same(named, curHost))) n = { ...n, site: named, newSite: true };
+  }
   // D-rev20: a site the chat did not work on (turn.newSite) skips the chat's own skill.
   const routed = await routeChatOrder(tx, chatId, n.text, { newSite: n.newSite });
   if ("skillId" in routed && routed.via === "known") {
@@ -754,7 +760,9 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   await nameChatOfRun(tx, created.id, s.name, { onlyEmpty: true }); // M6 E5: a chat that runs a saved subagent takes its name once
   // CORE2-5 R-6: a chat with no skill yet owns the skill it runs (and its agent), so its next order replays it (RN-3).
   if (!(await chatAgentSkill(tx, chatId))?.subagentId) await setChatAgentSkill(tx, chatId, { subagentId });
-  const hint = await chatTab(tx, chatId); // CORE2-5 A4: the chat's kept tab first
+  // CORE2-5 A4: the chat's kept tab first, only when the run has no start page (phase 2: a replay starts on its own
+  // start page, as it was recorded; the kept tab may be on another page of the site, e.g. a portal's result page).
+  const hint = startUrl ? null : await chatTab(tx, chatId);
   return {
     run_id: created.id, mode, title: clip(s.name, 80), who: await agentPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}),
     ...(hint !== null ? { tab_hint: hint } : {}),
@@ -1014,7 +1022,8 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
       // M3 C1: a follow-up works in the site's open tab (WhatsApp in a second tab says "open in another window").
       // CORE2-5 A4: the chat's kept tab (chat_task_state.tab_id, from its last run's pin) is the extension's first choice.
       ...(host && startUrl && !t.followUp ? { start_url: startUrl } : {}),
-      ...(hint !== null ? { tab_hint: hint } : {}),
+      // CORE2-5 phase 2: an order for another site (a start page is sent) opens its own tab; the chat's tab stays.
+      ...(hint !== null && !(host && startUrl && !t.followUp) ? { tab_hint: hint } : {}),
       ...(t.agentId ? { who: await agentPalette(tx, t.agentId) } : {}),
     },
   };
