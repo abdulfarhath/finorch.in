@@ -6,3 +6,4 @@ One line per finished turn: date, item, result, commit.
 |---|---|---|---|
 | 2026-12-06 | smoke | gate green after lint + PAN sample fix (546/546) | (this commit) |
 | 2026-12-06 | 11.1 synthetic Aadhaar Verhoeff digits | gate green (547/547) | (this commit) |
+| 2026-12-06 | 11.2 zAadhaar in FIELD_VALIDATORS | gate green (typecheck, lint, build) | (this commit) |

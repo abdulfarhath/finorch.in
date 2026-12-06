@@ -25,8 +25,8 @@
           "item": "Map zAadhaar in FIELD_VALIDATORS for session.*aadhaar* names",
           "done_means": "A wrong Aadhaar typed by the user is refused with a plain message; demo and simulator data still pass",
           "test": "apps/web/src/lib test for validatorOfName proves 'session.client_aadhaar' uses zAadhaar and a bad check digit fails",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "FIELD_VALIDATORS lives in packages/shared/src/skill-files.ts (spec named apps/web). validatorOfName maps session.*_aadhaar via the last word; checkValue strips spaces/hyphens and refuses with 'This is not a valid Aadhaar number.' Seed fieldmap left as is (name mapping covers it); missing_data card type stays text."
         },
         {
           "id": "11.3",
