@@ -222,4 +222,5 @@
 .conn-chip { align-self: flex-start; margin-top: var(--space-2xs); padding: 1px var(--space-xs); border-radius: var(--radius-pill); font-size: var(--text-xs); border: var(--rule-hair) solid var(--color-rule-2); color: var(--color-ink-2); }
 .conn-chip.is-connected { color: var(--color-live); border-color: var(--color-live); }
 .conn-chip.is-soon { color: var(--color-accent); border-color: var(--color-accent); }
+.conn-chip.is-account { color: var(--color-accent); border-color: var(--color-accent); }
 .conn-btn { grid-column: 2; justify-self: start; }

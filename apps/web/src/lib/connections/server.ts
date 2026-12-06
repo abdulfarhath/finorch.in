@@ -2,12 +2,14 @@
  * C1 (D-conn1): the real deps of the connector core, in the caller's RLS transaction. Values a tool reads go to the
  * chat's work session: a short one (<= 4096 chars) as a session value (vault, source `connector`), a longer text as a
  * session file `file.<name>`. A file a tool gets (D-160, `ctx.putFile`, checked in run-tool) goes to the same session
- * file store as the user's upload, audited `session.file.add`. The brain gets names only (R2/R3).
+ * file store as the user's upload, audited `session.file.add`. D-162: `fileOf` reads a session file back for an upload
+ * tool. The brain gets names only (R2/R3).
  */
 import {
-  claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, valueStamps,
+  claimConnectorCall, createConnectorCall, declineConnectorCall, finishConnectorCall, listConnections, putSessionValue, sessionFile, valueStamps,
   type ConnectorCall, type Tx,
 } from "@orchesh/db";
+import { blobStoreFromEnv } from "@orchesh/vault";
 import { connectorById, CONNECTOR_TERMS as T, isSecretName } from "@orchesh/shared";
 import { valueToType } from "../engine/swapin";
 import { auditAs } from "../audit";
@@ -82,6 +84,12 @@ function depsWith(run: TxRunner, store: ConnStore, userId: string, o: { chatId: 
       await auditAs(tx, { userId, actor: "system" }, "session.file.add", o.sessionId, name);
     }),
     valueOf: (name) => (isSecretName(name) ? Promise.resolve(null) : run((tx) => valueToType(tx, o.sessionId, name))), // never a secret (J4)
+    // D-162: a session file for an upload tool (the same row and blob store as the user's upload).
+    fileOf: (name) => run(async (tx) => {
+      const f = await sessionFile(tx, o.sessionId, name);
+      if (!f) return null;
+      return { fileName: f.fileName, mime: f.mime, bytes: await blobStoreFromEnv().get(f.s3Key) };
+    }),
     stamps: (names) => run((tx) => valueStamps(tx, o.sessionId, names)),
     createCall: (tool, input, stamps) => run((tx) => createConnectorCall(tx, { chatId: o.chatId, sessionId: o.sessionId, runId: o.runId ?? null, tool, input, valueStamps: stamps })),
   };

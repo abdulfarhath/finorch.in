@@ -113,7 +113,7 @@ export async function accessTokenIn(store: ConnStore, provider: string, o: Opts 
       await s.setStatus(provider, "expired");
       return { why: "expired" };
     }
-    const body = new URLSearchParams({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: clientId, client_secret: clientSecret });
+    const body = new URLSearchParams({ ...p.refreshParams, grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: clientId, client_secret: clientSecret });
     const ans = await tokenRequest(p, body, o.fetch ?? fetch);
     if (!ans.ok) {
       if (!ans.invalidGrant) return { why: "unavailable" };

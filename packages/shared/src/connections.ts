@@ -31,6 +31,11 @@ export interface OAuthProvider {
   name?: string;
   /** Optional: how the scope list is joined in the authorize URL (default " "). */
   scopeSeparator?: string;
+  /**
+   * Optional (D-162): extra form fields of the refresh_token request (Microsoft wants `scope` again there). Never a
+   * secret: the client id and secret are added by code from the env vars.
+   */
+  refreshParams?: Record<string, string>;
 }
 
 export type ToolKind = "read" | "prepare" | "send";
@@ -63,6 +68,11 @@ export interface ToolCtx {
    * use (like typing it on a page). null when there is none. Never put it in the summary. Secrets are never given.
    */
   valueOf?(name: string): Promise<string | null>;
+  /**
+   * Optional (D-162): a session file the brain named in the input (`file.x`), for code to send to the app (an upload).
+   * null when there is none. The content never goes in the summary (code checks it again) or to the AI.
+   */
+  fileOf?(name: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null>;
 }
 
 export interface ConnectorTool<I = unknown> {
