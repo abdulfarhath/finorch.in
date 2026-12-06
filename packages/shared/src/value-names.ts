@@ -119,6 +119,8 @@ export function mergeFactFlags(into: Map<string, boolean>, params: readonly { na
  */
 export function isProfileFact(name: string, declared?: FactFlags): boolean {
   if (!/^(session|profile)\./.test(name)) return false;
+  // A password never goes to the profile, whatever a recipe declares (an imported or hand-edited recipe can say `fact`).
+  if (isSecretName(name.replace(/^profile\./, "session."))) return false;
   const flag = declared?.get(name.replace(/^(session|profile)\./, "")) ?? declared?.get(factKeyOf(name));
   return flag ?? isProfileFactName(name);
 }

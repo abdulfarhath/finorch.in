@@ -50,3 +50,11 @@ test("shortcut 288: two recipes that disagree on a param: the task input wins (a
   mergeFactFlags(m, [{ name: "x", fact: true }]);
   assert.equal(m.get("x"), false);
 });
+
+test("review: a recipe flag never makes a password a profile fact", () => {
+  const m = new Map<string, boolean>();
+  mergeFactFlags(m, [{ name: "password", fact: true }, { name: "password_services_gst_gov_in", fact: true }]);
+  assert.equal(isProfileFact("session.password", m), false);
+  assert.equal(isProfileFact("profile.password", m), false);
+  assert.equal(isProfileFact("session.password_services_gst_gov_in", m), false);
+});

@@ -157,4 +157,6 @@ scenario("values:file-before-the-chat-has-an-id-waits-in-the-chat", { invariants
   // A session of the user's own and a chat that is not the user's: refused.
   const bad = await w.as(() => uploadSession({ chatId: "0190a000-0000-7000-8000-0000000000ff" }));
   assert.ok(bad.error && !bad.chatId, "a chat that is not the user's is refused");
+  const badSession = await w.as(() => uploadSession({ sessionId: "0190a000-0000-7000-8000-0000000000fe" }));
+  assert.ok(badSession.error && !badSession.chatId && !badSession.sessionId, "a session that is not the user's is refused, not a crash");
 });

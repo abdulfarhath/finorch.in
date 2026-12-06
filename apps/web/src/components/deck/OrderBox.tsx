@@ -102,7 +102,9 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
     clear();
     // Shortcut 287: the server makes (or finds) the chat before the upload and says which, so even the first file of a
     // brand-new chat is for that chat's order. The order that follows is pinned to the same chat (`reserved`).
-    const s = await uploadSession({ ...(sessionId ? { sessionId } : {}), ...(chatId ? { chatId } : {}) });
+    // A second file before the order goes to the chat the first one reserved (not whichever chat is newest by then).
+    const forChat = chatId ?? reserved.current;
+    const s = await uploadSession({ ...(sessionId ? { sessionId } : {}), ...(forChat ? { chatId: forChat } : {}) });
     if (!s.sessionId || !s.chatId) {
       setStatus(s.error ?? T.attachFailed);
       return;

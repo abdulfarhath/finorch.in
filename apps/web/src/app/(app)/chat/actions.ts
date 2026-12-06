@@ -1105,6 +1105,7 @@ export async function uploadSession(input: unknown): Promise<{ sessionId?: strin
       chatId = await chatFor(tx, user, { ...(p.data.chatId ? { chatId: p.data.chatId } : {}), ...(p.data.sessionId ? { sessionId: p.data.sessionId } : {}) });
     } catch (e) {
       if (e instanceof ChatNotFound) return { error: e.message };
+      if (e instanceof SessionError) return { error: "This session was not found." }; // a session that is not the caller's
       throw e;
     }
     if (p.data.sessionId) return { sessionId: p.data.sessionId, chatId };
