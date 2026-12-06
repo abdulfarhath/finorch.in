@@ -136,7 +136,7 @@ export function skillContext(recipe: Pick<Recipe, "name" | "steps">, rules: read
 // ── P3a (D-145): few-shots for the AI repair from the user's past successful repairs ────────────────────
 
 /** Few-shots sent to the resolver at most (docs/06 §5). */
-export const FEWSHOT_MAX = 3;
+const FEWSHOT_MAX = 3;
 
 /**
  * Up to FEWSHOT_MAX lines from past `target` repair notes (the AI repair found a step's target under a new label):
@@ -171,7 +171,7 @@ export function fewshotsFrom(
 // ── P3c (D-145): failure triage of a replay step (idea: Skyvern script-failure triage; our own code) ───────
 
 export const TRIAGE = ["label_renamed", "field_moved", "new_required_field", "page_gone", "unknown"] as const;
-export type Triage = (typeof TRIAGE)[number];
+type Triage = (typeof TRIAGE)[number];
 
 const words = (t: string | undefined) => new Set(norm(t).split(/[^a-z0-9]+/).filter((w) => w.length > 1));
 

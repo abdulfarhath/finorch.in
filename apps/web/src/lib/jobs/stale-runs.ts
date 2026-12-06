@@ -15,7 +15,7 @@ import { controlRun, runStatusChanged } from "../runs";
 import { hasSocket } from "../ws/gateway";
 
 const S = zRunStatus.enum;
-export const STALE_MS = 30 * 60_000;
+const STALE_MS = 30 * 60_000;
 const LIVE = [S.queued, S.running, S.waiting_human, S.paused, S.ready_to_submit];
 
 export async function staleRunsJob(jobs: Db): Promise<string> {

@@ -93,7 +93,7 @@ export function alignSteps(steps: RecipeStep[], events: TraceEvent[]): (number |
 // shortcut: submit/payment steps are spotted by words in the intent and target labels — upgrade: use the B5.5 gate detector result recorded on the trace event
 const SUBMIT_WORDS = /\b(submit|final submit|pay|payment|make payment|proceed to pay|e-?sign|file return)\b/i;
 
-export interface CheckResult {
+interface CheckResult {
   ok: boolean;
   recipe?: Recipe;
   fieldmap: Fieldmap;

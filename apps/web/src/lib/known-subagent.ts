@@ -14,7 +14,7 @@ const MAX_SAVED = 200;
 /** Candidates that share a word with the order whose sites are read (a signed skill is verified for each). */
 const MAX_NEAR = 5;
 
-export type KnownSubagent = { subagentId: string; agentId: string; name: string; score: number };
+type KnownSubagent = { subagentId: string; agentId: string; name: string; score: number };
 
 export async function knownSubagent(tx: Tx, order: string): Promise<KnownSubagent | null> {
   const saved = await tx.selectDistinct({

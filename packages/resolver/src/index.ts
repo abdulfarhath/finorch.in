@@ -130,7 +130,7 @@ export function findByFingerprint(s: Snapshot, fp: Fingerprint): SnapEl | undefi
 // ── T2 rule matcher: exact label -> fuzzy label -> near text ───────────────
 
 export type Match = "cache" | "exact" | "fuzzy" | "near" | "ai";
-export type RuleMatch = { el: SnapEl; match: Match } | { el?: undefined; failure: "no_match" | "ambiguous" };
+type RuleMatch = { el: SnapEl; match: Match } | { el?: undefined; failure: "no_match" | "ambiguous" };
 
 const FUZZY_MIN = 0.6;
 
@@ -226,7 +226,7 @@ export interface CacheStore {
 }
 
 /** Cache key for a step. Step id is in it so two steps with the same intent on one page never share a target. */
-export const cacheKey = (step: RecipeStep) => `${step.id}|${step.intent}`;
+const cacheKey = (step: RecipeStep) => `${step.id}|${step.intent}`;
 
 // ── resolve(): walk the tiers ──────────────────────────────────────────────
 
@@ -265,7 +265,7 @@ export async function aiTable(snap: Snapshot, deps: Pick<ResolveDeps, "sessionTa
 }
 
 interface Base { aiTurns: number; snapshot: Snapshot }
-export interface StepOk extends Base {
+interface StepOk extends Base {
   ok: true;
   method: StepMethod;
   match: Match;
@@ -273,16 +273,16 @@ export interface StepOk extends Base {
   /** false when the expect was already true and nothing was typed again (idempotent). */
   acted: boolean;
 }
-export interface StepFail extends Base {
+interface StepFail extends Base {
   ok: false;
   method: StepMethod;
   failure: Failure;
   gate: HandoverKind;
   detail: string;
 }
-export type StepResult = StepOk | StepFail;
+type StepResult = StepOk | StepFail;
 
-export const MAX_AI_TURNS = 3; // R4
+const MAX_AI_TURNS = 3; // R4
 
 const clip = (s: string) => (s.length > 120 ? `${s.slice(0, 119)}…` : s);
 const isFieldOp = (op: Act["op"]) => op === zActOp.enum.TYPE || op === zActOp.enum.SELECT || op === zActOp.enum.UPLOAD;

@@ -8,7 +8,7 @@ import { chromium, type BrowserContext, type CDPSession, type Page, type Worker 
 import { CANARY_CLIENTS, CANARY_VALUES } from "../../../../packages/shared/src/canary.ts";
 import { prefillAll } from "../clients.ts";
 
-export const HERE = import.meta.dirname;
+const HERE = import.meta.dirname;
 export const REPO = path.resolve(HERE, "../../../..");
 export const OUT = process.env.E2E_OUT ?? path.join(REPO, ".data/e2e");
 fs.mkdirSync(OUT, { recursive: true });
@@ -18,9 +18,9 @@ const env: Record<string, string> = Object.fromEntries(
 export const APP = process.env.E2E_APP ?? env.APP_URL ?? "http://localhost:3000";
 // SIM_PORT in the environment wins over .env, so a test can use its own simulator copy (SIM_PORT=4010 pnpm sim).
 export const SIM = `http://localhost:${process.env.SIM_PORT ?? env.SIM_PORT ?? "4000"}`;
-export const EXT_DIR = process.env.E2E_EXT_DIR ?? path.join(REPO, "apps/extension/dist");
+const EXT_DIR = process.env.E2E_EXT_DIR ?? path.join(REPO, "apps/extension/dist");
 export const EXT_ORIGIN = process.env.E2E_EXT_ORIGIN ?? env.EXTENSION_ORIGIN ?? "";
-export const LOG_FILE = path.join(REPO, "docs/e2e-log.txt");
+const LOG_FILE = path.join(REPO, "docs/e2e-log.txt");
 export { CANARY_CLIENTS, CANARY_VALUES };
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -316,7 +316,7 @@ export async function grantSiteAccess(rig: Rig, pattern: string): Promise<void> 
 }
 
 // ── Side panel state ───────────────────────────────────────────────────────
-export interface PanelState {
+interface PanelState {
   run: string; gate: string | null; gateText: string; evidence: string | null; missed: string; sheetVisible: boolean; progress: string;
   ticks: Record<string, string>;
 }
@@ -360,7 +360,7 @@ export function humanValues(clientIdx: number) {
     return "Synthetic";
   };
 }
-export type Val = ReturnType<typeof humanValues>;
+type Val = ReturnType<typeof humanValues>;
 
 interface Ctl { i: number; name: string; tag: string; type: string; value: string; checked: boolean; required: boolean; groupChecked: boolean; files: number; firstOption: string; label: string }
 const controls = (page: Page): Promise<Ctl[]> =>

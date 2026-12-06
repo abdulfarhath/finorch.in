@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX, Hand, OctagonX, ShieldCheck, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Hand, OctagonX, ShieldCheck, type LucideIcon } from "lucide-react";
 import type { RuleVerdict } from "@orchesh/shared";
 import { cn } from "@/lib/utils";
 
@@ -12,15 +12,8 @@ export function Status({ icon: Icon, word, tone }: { icon: LucideIcon; word: str
   );
 }
 
-export const KEY_STATUS: Record<string, React.ComponentProps<typeof Status>> = {
-  active: { icon: CircleCheck, word: "Working", tone: "green" },
-  invalid: { icon: CircleX, word: "Not accepted", tone: "red" },
-};
-
 export const VERDICT = {
   allow: { icon: ShieldCheck, word: "Allow", tone: "green" },
   human: { icon: Hand, word: "You do it", tone: "amber" },
   stop: { icon: OctagonX, word: "Stop", tone: "red" },
 } satisfies Record<RuleVerdict, React.ComponentProps<typeof Status>>;
-
-export const REVIEW_NEEDED: React.ComponentProps<typeof Status> = { icon: TriangleAlert, word: "Review needed", tone: "amber" };

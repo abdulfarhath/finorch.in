@@ -1,6 +1,6 @@
 "use client";
 /**
- * List states (FX8.6, archive/design-old/screens/States.html): loading, empty, error, offline, no api key.
+ * List states (FX8.6, pre-cleanup-2026-12-06:archive/design-old/screens/States.html): loading, empty, error, offline, no api key.
  * Reuse these on every list page. Server pages pass plain props (`action` with an href); client pages may
  * pass `onRetry`. Avatars per plan/UI.md §3: Orchesh (empty, no key), a subagent (error, offline).
  */
@@ -8,7 +8,7 @@ import Link from "next/link";
 import { STATE_TERMS as T } from "@orchesh/shared";
 import { Avatar, type AvatarWho } from "@/components/Avatar";
 
-export type StateAction = { label: string; href: string };
+type StateAction = { label: string; href: string };
 
 function ActionButton({ action, onClick, fallback }: { action?: StateAction; onClick?: () => void; fallback?: string }) {
   if (onClick) {
@@ -68,34 +68,6 @@ export function ListError({
         <Avatar role="subagent" palette={who} size={64} decorative />
         <p className="errline">{text ?? T.error(what)}</p>
         <ActionButton action={action} onClick={onRetry} fallback={T.retry} />
-      </div>
-    </div>
-  );
-}
-
-/** The browser is offline: data on screen may be old. */
-export function ListOffline({ text = T.offline, action, onRetry, who = "gst" }: {
-  text?: string; action?: StateAction; onRetry?: () => void; who?: AvatarWho;
-}) {
-  return (
-    <div className="well" role="status">
-      <div className="empty">
-        <Avatar role="subagent" palette={who} size={64} decorative />
-        <p className="muted">{text}</p>
-        <ActionButton action={action} onClick={onRetry} fallback={T.retry} />
-      </div>
-    </div>
-  );
-}
-
-/** No Anthropic key yet: orders need it, saved soldiers still replay. */
-export function ListNoKey({ href = "/settings", text = T.noKey }: { href?: string; text?: string }) {
-  return (
-    <div className="well">
-      <div className="empty">
-        <Avatar role="orchestrator" size={64} decorative />
-        <p className="muted">{text}</p>
-        <ActionButton action={{ label: T.addKey, href }} />
       </div>
     </div>
   );

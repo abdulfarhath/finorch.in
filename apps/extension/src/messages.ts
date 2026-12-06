@@ -4,7 +4,7 @@ import { zBinds, zDispatchInput, zEvidenceKind, zFieldState, zAgentPalette, zRun
 import { z } from "zod";
 
 /** One-time pairing code: 8 letters or digits, typed by the user (normalised to upper case, no spaces or dashes). */
-export const PAIR_CODE = /^[A-Z0-9]{8}$/;
+const PAIR_CODE = /^[A-Z0-9]{8}$/;
 
 // Side panel -> service worker (chrome.runtime.sendMessage).
 export const zPanelMessage = z.discriminatedUnion("t", [
@@ -29,7 +29,7 @@ export type PanelMessage = z.infer<typeof zPanelMessage>;
 export const zUserInputMessage = z.strictObject({ t: z.literal("user_input"), what: z.enum(["press", "secret", "submit"]) });
 
 /** Pairing errors, plus `not_seen` = "i did it, continue" before the recorder saw an action (FX5.5). */
-export const zPairError = z.enum(["bad_code", "not_allowed", "too_old", "rate_limited", "network", "not_seen"]);
+const zPairError = z.enum(["bad_code", "not_allowed", "too_old", "rate_limited", "network", "not_seen"]);
 export type PairError = z.infer<typeof zPairError>;
 
 // Service worker -> side panel (sendResponse).
@@ -119,7 +119,7 @@ export const zFrameSeq = z.object({ seq: z.int().min(1) });
 // Prepare + check (B5.7): run mode `prepare` (enums.ts runMode). The server's sheet route names the mode.
 export const PREPARE_CHECK = "prepare";
 /** Same pattern as `act.bind` in @orchesh/shared (`client.pan`). */
-export const BIND = /^[a-z_]+(\.[a-z0-9_]+)+$/;
+const BIND = /^[a-z_]+(\.[a-z0-9_]+)+$/;
 const zBind = z.string().max(120).regex(BIND);
 
 /** `GET /api/extension/runs/:runId/sheet`. Strict rows: a row that carries a value (or any extra key) fails closed. */

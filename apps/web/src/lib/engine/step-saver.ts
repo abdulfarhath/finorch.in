@@ -96,7 +96,7 @@ export function manualIntent(m: { op: string; role: string; label: string[]; ech
  * The page signature is not used alone: it also changes with the address, which is no proof of a new page.
  */
 // shortcut: "no effect" = the value-blind snapshot is the same before and after; a click whose effect the snapshot cannot show (a video starts, a canvas redraws) is counted as not working and goes to the user's step — upgrade: the extension reports a page-side effect signal (DOM mutation count, network request started) in `result.check`
-export type ClickEffect = "changed" | "none" | "unsettled";
+type ClickEffect = "changed" | "none" | "unsettled";
 export function clickEffect(before: Snapshot | undefined, after: Snapshot, check: Check | undefined): ClickEffect {
   if (!before) return "changed"; // nothing to compare with: no verdict against the click
   const d = diffSnapshots(before, after);

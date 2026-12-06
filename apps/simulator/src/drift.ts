@@ -3,7 +3,7 @@
 // Toggle with env `SIM_DRIFT=a,b` (default for new sessions) or `?drift=a,b` on any page (this session).
 import type { Field } from "./pages.ts";
 
-export const DRIFTS = [
+const DRIFTS = [
   "rename_label", // T2 exact label fails, fuzzy/AI must resolve (resolved_fuzzy)
   "move_field", // fields reordered: label-based resolve must not care
   "new_required_field", // field error after save -> missing_data card

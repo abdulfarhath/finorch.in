@@ -40,7 +40,7 @@ const runLabel = (r: { subagent: string | null; goal: string | null }) => `run $
 // shortcut: replay token range is the plan's fixed estimate — upgrade: average of the officer's replay runs (ai_usage) once there are some
 const REPLAY_TOKENS = { min: 0, max: 2000 };
 /** Upload types the guide upload accepts (chat `uploadGuide`). */
-export const GUIDE_UPLOAD_TYPES = ["txt", "md", "pdf"];
+const GUIDE_UPLOAD_TYPES = ["txt", "md", "pdf"];
 
 /** Ids in cards are plain strings (AI or stored); only a uuid is looked up, so a bad id never reaches SQL. */
 const isUuid = (s: string | null | undefined): s is string => !!s && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -76,12 +76,6 @@ export async function agentPalette(tx: Tx, agentId: string | null | undefined): 
 export async function agentPalettes(tx: Tx): Promise<{ id: string; name: string; palette: Palette }[]> {
   const list = await agentList(tx);
   return list.map((a, i) => ({ id: a.id, name: clip(a.name, 40), palette: paletteAt(list, i) }));
-}
-
-/** The palette the next new officer takes (`nextPalette` in save_subagent). */
-export async function nextAgentPalette(tx: Tx): Promise<{ palette: Palette; slugTaken: (slug: string) => boolean }> {
-  const list = await agentList(tx);
-  return { palette: paletteAt([], list.length), slugTaken: (slug) => list.some((a) => a.slug === slug) };
 }
 
 /** Soldier facts: latest version (signed one first), last run, average tokens of finished runs. */

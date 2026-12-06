@@ -45,8 +45,8 @@ export function pastLine(intent: string): string {
 }
 
 /** ok = ✓, fail = ×, work = spinner, none = a plain dot. */
-export type StepMark = "ok" | "fail" | "work" | "none";
-export type StepLine = { key: string; text: string; mark: StepMark };
+type StepMark = "ok" | "fail" | "work" | "none";
+type StepLine = { key: string; text: string; mark: StepMark };
 
 type StepFacts = {
   status: string;
@@ -177,7 +177,7 @@ const named = (s: string) => s.replace(HOST, (h) => siteName(h));
 /** "41,200" (Indian grouping for big numbers). */
 const count = (n: number) => Math.round(n).toLocaleString("en-IN");
 
-export type DoneStep = { text: string; by: "ai" | "you" | "gate"; gate?: string };
+type DoneStep = { text: string; by: "ai" | "you" | "gate"; gate?: string };
 
 /**
  * M12 J11 (owner: "our ONLY innovation: at the end we have a saved script that does the same run next time with far

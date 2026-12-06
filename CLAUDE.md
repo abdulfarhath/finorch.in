@@ -69,11 +69,13 @@ UI change: take a headless screenshot (light and dark) and read it (see `AGENTS.
 | `docs/log/` | `DECISIONS_LOG.md` (D-xx rows), `SHORTCUTS.md` (shortcut ledger) |
 | `specs/` | SPEC-1 flowprint (done), SPEC-2 UI (done), SPEC-3 M11-M14 (loop, current), SPEC-4 Part J (done except J1) |
 | `loop/` | Build loop: `loop.sh`, `gate.sh`, `PROMPT.*.md`, `fix_plan.json` (the ONE plan), PROGRESS, DECISIONS, LEARNINGS |
-| `archive/` | History only: `fix-kit-v3/`, `history/` (old reports, plan v2.1), `design-old/`, `loop-live/`, `loop-2026-12-01/` |
 
-Old citations in code comments: `docs/NN §x` = plan v2.1, now `archive/history/plan-v2.1/NN-*.md`.
+History (old fix kit, reports, plan v2.1, old designs, old loops) is no longer in the tree (D-cleanup1). It is in git tag
+`pre-cleanup-2026-12-06` (`git show pre-cleanup-2026-12-06:archive/<path>`) and on disk in
+`~/Documents/_archive/orchesh-repo-archive-2026-12-06/`. A path `pre-cleanup-2026-12-06:archive/...` in a comment means that.
+Old citations in code comments: `docs/NN §x` = plan v2.1 = `archive/history/plan-v2.1/NN-*.md` in that tag.
 `CARRY_OVER`, `FIX.md`, `FXn.m` items = `archive/fix-kit-v3/`. `SIMPLIFY_BRIEF`, `AUDIT`, `E2E_FINDINGS` and A-nn
-rows (`DECISIONS_TAKEN.md`, v1) = `archive/history/`.
+rows (`DECISIONS_TAKEN.md`, v1) = `archive/history/` (same tag).
 
 ## Product rules (full text: `docs/product/PLAN.md` §5)
 
@@ -120,7 +122,7 @@ rows (`DECISIONS_TAKEN.md`, v1) = `archive/history/`.
 | W6 | Never cut: input validation at trust boundaries, R2/R3, gates, RLS, data-loss handling, accessibility. |
 | W7 | No real personal data. Use the seeded demo data and the simulator. |
 | W8 | Third-party code: header note + row in `THIRD_PARTY_NOTICES.md`. AGPL/GPL = ideas only. |
-| W9 | Nothing personal is deleted. Move old files to `archive/` with `git mv`. |
+| W9 | Nothing personal is deleted. Old files leave the tree with `git rm` after a copy to `~/Documents/_archive/` (logged in `~/Documents/claude_help/CLEANUP-<date>.md`); git history keeps them too. |
 
 ## Words
 

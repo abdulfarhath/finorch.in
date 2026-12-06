@@ -19,7 +19,7 @@ const zAction = z.enum(["pause", "resume", "take_over", "stop", "continue", "con
 export type RunPageAction = z.infer<typeof zAction>;
 const zInput = z.strictObject({ runId: z.uuid(), action: zAction });
 
-export type RunActionResult = { error?: string; runId?: string };
+type RunActionResult = { error?: string; runId?: string };
 
 export async function runPageAction(input: unknown): Promise<RunActionResult> {
   const p = zInput.safeParse(input);

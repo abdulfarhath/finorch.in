@@ -3,7 +3,7 @@
  * Pure: callers pass the event fields, so it runs the same with React and plain DOM events.
  */
 
-export interface KeyLike {
+interface KeyLike {
   key: string;
   shiftKey?: boolean;
   ctrlKey?: boolean;
@@ -13,7 +13,7 @@ export interface KeyLike {
   isComposing?: boolean;
 }
 
-export interface FocusLike {
+interface FocusLike {
   tagName: string;
   isContentEditable?: boolean;
 }

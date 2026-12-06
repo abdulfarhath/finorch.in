@@ -17,7 +17,7 @@ const MAX_TOTAL_OUT = 32 * 1024 * 1024;
 const MAX_TEXT = 2 * 1024 * 1024;
 
 /** true when the bytes start like a PDF. */
-export const isPdf = (b: Buffer) => b.subarray(0, 5).toString("latin1") === "%PDF-";
+const isPdf = (b: Buffer) => b.subarray(0, 5).toString("latin1") === "%PDF-";
 
 /** Skip streams that never hold page text. */
 const NOT_TEXT = /\/Subtype\s*\/(Image|XML|Type1C|CIDFontType0C|OpenType)|\/Type\s*\/(XRef|ObjStm|Metadata|EmbeddedFile|XObject)|\/Length[123]\b|\/FontFile/;

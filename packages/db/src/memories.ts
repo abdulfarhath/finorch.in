@@ -14,7 +14,7 @@ export const MEMORY_CAPS: Record<MemoryScope, number> = { me: 15, site: 20, suba
 /** Characters per rule (the migration checks it too). */
 export const MEMORY_TEXT_MAX = 300;
 
-export type MemoryInput = {
+type MemoryInput = {
   userId: string; scope: MemoryScope; scopeKey: string | null; text: string; status: MemoryStatus; source: MemorySource;
 };
 

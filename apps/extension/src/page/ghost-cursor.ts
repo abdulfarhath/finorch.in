@@ -8,7 +8,7 @@ export const zGhostMessage = z.strictObject({
   type: z.literal("ghost"),
   rect: z.strictObject({ x: z.int(), y: z.int(), w: z.int().min(1), h: z.int().min(1) }),
 });
-export type GhostMessage = z.infer<typeof zGhostMessage>;
+type GhostMessage = z.infer<typeof zGhostMessage>;
 
 type Box = Pick<DOMRect, "left" | "top" | "width" | "height">;
 
@@ -59,7 +59,7 @@ export function hideGhost(): void {
 }
 
 /** Overlay: glide to the box centre, or hide when the plan says no cursor. */
-export function showGhost(msg: GhostMessage | null): void {
+function showGhost(msg: GhostMessage | null): void {
   if (!msg) return hideGhost();
   const c = mount();
   const x = msg.rect.x + msg.rect.w / 2;

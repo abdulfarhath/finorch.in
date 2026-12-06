@@ -1,7 +1,7 @@
 /* Hallmark · shape: app screen · genre: atmospheric · theme: Lumen · lumen: night
  * Source: the approved "Home · Hallmark (Lumen)" screen. This file is the BASE look of Orchesh.
  * signature: the route of the last order, commander to soldier, ruled in brass on the blueprint grid
- * avatars: commander (shield), officers (hexagon), soldiers (circle) — see archive/design-old/avatars */
+ * avatars: commander (shield), officers (hexagon), soldiers (circle) — see pre-cleanup-2026-12-06:archive/design-old/avatars */
 :root {
   --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
   --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem; --text-4xl: 2.488rem;

@@ -134,27 +134,6 @@ export const STATE_TERMS = {
   goHome: "go home",
 } as const;
 
-/** Welcome (Welcome.html): three steps, then the first order. */
-export const WELCOME_TERMS = {
-  pageTitle: "welcome",
-  title: (name: string) => `welcome, ${name}`,
-  lead: "Three steps, then give your first order.",
-  doneCount: (n: number, of: number) => `${n} of ${of} done`,
-  cols: { step: "step", why: "why", state: "state", action: "action" },
-  steps: {
-    mfa: { title: "Turn on MFA", why: "Your account holds work data", act: "turn on" },
-    key: { title: "Add your Anthropic API key", why: "The AI runs on your own key", act: "add key" },
-    extension: { title: "Install the browser extension", why: "Subagents work in your own browser", act: "install" },
-  },
-  view: "view",
-  state: { done: "done", next: TERMS.gate, todo: "not begun" },
-  agentsTitle: `meet your ${TERMS.agents}`,
-  agentSummary: (agents: number, subagents: number) =>
-    `${agents} ${agents === 1 ? TERMS.agent : TERMS.agents}, ${subagents} ${subagents === 1 ? TERMS.subagent : TERMS.subagents}`,
-  subagentCount: (n: number) => `${n} ${n === 1 ? TERMS.subagent : TERMS.subagents}`,
-  firstOrder: TERMS.giveOrder,
-} as const;
-
 /** Sign-in pages (SignIn.html). Field labels stay in the auth forms (their logic is kept as is). */
 export const AUTH_TERMS = {
   signIn: "sign in",
@@ -274,71 +253,6 @@ export const RULES_TERMS = {
   saved: "Rule saved.",
   removed: "Rule removed.",
   checkDone: "Proposal ready. It shows above under new site, confirm once.",
-} as const;
-
-/** Sessions (FX4.5, Session.html): list, new, session page, files, values. Counts and names only, never a value. */
-export const SESSION_TERMS = {
-  listTitle: "work",
-  pageTitle: TERMS.session,
-  newTitle: TERMS.newSession,
-  heading: (title: string) => `${TERMS.session}: ${title}`,
-  started: (time: string) => `started ${time}`,
-  runCount: (n: number) => `${n} ${n === 1 ? TERMS.run : TERMS.runs}`,
-  dataCount: (values: number, files: number) => `${values} ${values === 1 ? "value" : "values"}, ${files} ${files === 1 ? "file" : "files"}`,
-  valuesTitle: "values of this work",
-  filesTitle: "files of this work",
-  runsTitle: "runs of this work",
-  cols: {
-    field: "field", value: "value", from: "from", state: "state", file: "file", aiName: "name for the ai", size: "size",
-    added: "added", action: "action", run: TERMS.run, subagent: TERMS.subagent, mode: "mode", started: "started",
-    session: TERMS.session, files: "files", values: "values", runs: TERMS.runs, lastUsed: "last used",
-  },
-  source: { upload: (file: string | null) => (file ? `${file} upload` : "file upload"), you: "you", ai_ask: "asked by the ai" },
-  valueState: { filled: "filled", empty: "empty", invalid: "check failed" },
-  training: TERMS.training,
-  masked: "••••••",
-  show: "show",
-  hide: "hide",
-  showLabel: (name: string) => `show the value of ${name}`,
-  hideLabel: (name: string) => `hide the value of ${name}`,
-  revealNote: "Shown to you only. Each look is written to the audit log.",
-  addFile: "add file",
-  upload: "upload",
-  uploading: "uploading",
-  fileLabel: "file",
-  fileHint: "PDF, PNG or JPG, up to 10 MB.",
-  fileNameLabel: "name for the ai",
-  fileNameHint: "The AI sees this name only, never the file. Lowercase words, like pan_card.",
-  view: "view",
-  viewLabel: (file: string) => `view ${file}`,
-  remove: "remove",
-  removeLabel: (file: string) => `remove ${file}`,
-  confirmRemove: "yes, remove",
-  keep: "keep",
-  rename: "rename",
-  save: "save",
-  cancel: "cancel",
-  titleLabel: "work name",
-  titleOptional: "work name (optional)",
-  titleHint: (fallback: string) => `Leave it empty for "${fallback}".`,
-  create: "start new work",
-  newLead: "Work holds the files and values of one job. Open it again later to reuse them.",
-  deleteSession: "delete this work",
-  confirmDelete: "yes, delete it",
-  keepSession: "keep it",
-  deleteNote: "This deletes the work with every value, file, run and saved result in it. This cannot be undone.",
-  note: "Work keeps its values and files encrypted. Open it again to reuse them. The AI sees field names only.",
-  noValues: `No values yet. Add a file, or answer ${TERMS.orchestrator} when it asks.`,
-  noFiles: "No files yet.",
-  noRuns: "No runs in this work yet.",
-  noSessions: "No work yet.",
-  open: "open",
-  extract: {
-    found: (n: number) => `${n} ${n === 1 ? "value" : "values"} read from the file. No AI was used.`,
-    none: "No known values found in the file.",
-    noText: "No text found in this PDF. The AI will ask for the values it needs.",
-    image: "Images are not read. The AI will ask for the values it needs.",
-  },
 } as const;
 
 /** Extension start replies (FX4.4, apps/extension CONTRACT.md §3): what the chat says after a run starts. */
@@ -655,33 +569,6 @@ export const FILES_TERMS = {
   empty: "No files yet. Attach files on home.",
   emptyFilter: "No files in this filter.",
   evidenceName: (kind: string, run: string) => `${kind}, run ${run}`,
-} as const;
-
-/** Templates gallery (FX8.5, Templates.html). */
-export const TEMPLATE_GALLERY_TERMS = {
-  pageTitle: "answer templates",
-  summary: (n: number) => `${n} templates, ai sends json only`,
-  sampleNote: "Sample data only. Every name, number and id below is made up.",
-  sampleAction: (type: string) => `Sample only: "${type.replace(/_/g, " ")}" does nothing here.`,
-  describe: {
-    agent_suggest: `Which ${TERMS.agent} and ${TERMS.subagent} fit`,
-    agent_create: `Make a new ${TERMS.agent}`,
-    subagent_pick: `Pick from many ${TERMS.subagents}`,
-    teach: "Learn a new task",
-    run_progress: "Run steps live",
-    your_turn: "A step only you do",
-    field_review: "Check fields before submit",
-    rule_confirm: "Confirm a site rule once",
-    save_subagent: `Save and place a new ${TERMS.subagent}`,
-    result: "Run finished, proof",
-    error: "What failed, next action",
-    missing_data: "Ask for a missing value",
-    table: "Rows of data",
-    chart: "Numbers over time",
-    compare: "Two or more options",
-    file_card: "One file",
-    text: "Fallback only",
-  },
 } as const;
 
 /**

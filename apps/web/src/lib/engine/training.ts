@@ -74,7 +74,7 @@ import { progressFrame, type ProgressStep } from "./progress-frame";
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
-export const MAX_ACTS = 60;
+const MAX_ACTS = 60;
 /** Loop guard: acts remembered, and how long a "you already did this" note stays armed (in acts). */
 const RECENT_KEEP = 4;
 const MAX_TRIES = 3;
@@ -98,7 +98,7 @@ const LOAD_BACKOFF_MS = [2_000, 4_000, 8_000, 8_000, 8_000, 8_000];
 const MAX_IDLE_CALLS = 4;
 const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
 /** Elements the user (or the AI) could act on: the B1 loading test counts these, never page text. */
-export const actionableCount = (s: Snapshot) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) ? 1 : 0), 0);
+const actionableCount = (s: Snapshot) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) ? 1 : 0), 0);
 
 interface Live {
   runId: string;
@@ -197,7 +197,7 @@ const notify = (l: Live) => db(l, async (t) => (await t.select({ status: runs.st
 export { progressFrame };
 
 /** Side panel text for a run that waits for values in the chat (no gate frame: the tab is not the user's turn). */
-export const WAITING_FOR_DATA = "waiting for data in the chat";
+const WAITING_FOR_DATA = "waiting for data in the chat";
 
 function sendProgress(l: Live, tr: TrainingLoopState) {
   const current: ProgressStep | undefined = tr.inFlight ? { intent: tr.inFlight.reason, state: "working", method: "ai" }
@@ -1440,7 +1440,7 @@ async function doneChecked(l: Live, after: Snapshot | undefined): Promise<boolea
  * them (`state`: the run works now, waits for the user, or is paused). `no`: not taken: `not_live` (ended, finishing,
  * a replay run) or `refused` (empty, a secret, a session value, or too short on a page with a password field).
  */
-export type SteerResult =
+type SteerResult =
   | { took: "resumed"; run: Awaited<ReturnType<typeof closeGate>> }
   | { took: "reopened"; run: Awaited<ReturnType<typeof transition>> }
   | { took: "kept"; state: SteerState }

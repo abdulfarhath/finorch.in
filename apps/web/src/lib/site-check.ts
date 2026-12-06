@@ -78,7 +78,7 @@ const govText = (host: string) =>
   `${host} is a government portal. Government portals are never fetched. Their rule stays “You do it” (R11): you do those steps yourself.`;
 
 /** A rule row as a `rule_confirm` card (template 3.8). Only what the row holds: the first cited excerpt is the reason. */
-export function ruleConfirmCard(r: typeof rules.$inferSelect, runId?: string, held?: boolean): TemplateCardValue {
+function ruleConfirmCard(r: typeof rules.$inferSelect, runId?: string, held?: boolean): TemplateCardValue {
   const first = r.excerpts[0];
   const cut = first ? first.lastIndexOf(" — ") : -1;
   const reason = first ? (cut > 0 ? first.slice(0, cut) : first) : "No clear text in the terms. You decide.";
@@ -174,7 +174,7 @@ export async function autoCheckSite(tx: Tx, user: { id: string }, host: string, 
 }
 
 /** Words on a rule card whose proposal has no terms text behind it (D-98). */
-export const NO_TERMS_TEXT = "decided by the owner without a terms text";
+const NO_TERMS_TEXT = "decided by the owner without a terms text";
 
 /**
  * D-98: no terms text could be read. Instead of a dead end, an unconfirmed `human` proposal with no excerpts and no

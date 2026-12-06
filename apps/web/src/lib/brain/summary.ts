@@ -13,7 +13,7 @@ import { blind, BRAIN_TURNS, HIDDEN_SECRET, HIDDEN_VALUE, turnLine, type BrainTu
 /** New old turns that start one summary call. */
 export const SUMMARY_EVERY = 8;
 /** Max old turns one call reads (a long backlog: the newest of them). */
-export const SUMMARY_LINES_MAX = 40;
+const SUMMARY_LINES_MAX = 40;
 export const SUMMARY_MAX = 600;
 
 /**

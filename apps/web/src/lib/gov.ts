@@ -26,10 +26,10 @@ export const isGovHost = (host: string): boolean => {
   return GOV_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`));
 };
 
-export type GovMode = "off" | "fill";
+type GovMode = "off" | "fill";
 
 /** The one read of ORCHESH_GOV_AUTOMATION: `fill` (or the old `on`) = fill, anything else (unset included) = off. */
-export function govMode(): GovMode {
+function govMode(): GovMode {
   const v = process.env.ORCHESH_GOV_AUTOMATION?.trim().toLowerCase();
   return v === "fill" || v === "on" ? "fill" : "off";
 }

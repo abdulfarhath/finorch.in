@@ -7,7 +7,7 @@ import { z } from "zod";
 import { whenQuiet } from "./settle.ts";
 
 const zHash = z.string().regex(/^[0-9a-f]{16}$/); // fnv64() output
-export const zSnapshotRequest = z.object({
+const zSnapshotRequest = z.object({
   type: z.literal("snapshot"),
   /** Page signature the static set belongs to. When given, the set is used only if this page has that signature. */
   page_sig: zHash.optional(),
@@ -18,7 +18,7 @@ export const zSnapshotRequest = z.object({
 });
 export type SnapshotRequest = z.infer<typeof zSnapshotRequest>;
 
-export type SnapshotReply =
+type SnapshotReply =
   | { ok: true; snapshot: Snapshot; epoch: number; acted_id?: number }
   | { ok: false; error: "bad_request" | "snapshot_failed" };
 

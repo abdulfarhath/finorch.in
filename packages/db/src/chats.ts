@@ -51,7 +51,7 @@ export async function chatHead(tx: Tx, chatId: string): Promise<{ id: string; na
   return c ? { id: c.id, name: chatNameOf(c.title, c.first) } : null;
 }
 
-export type ChatListRow = { id: string; name: string; outcome: string | null; at: Date };
+type ChatListRow = { id: string; name: string; outcome: string | null; at: Date };
 
 /** M6 E5: the caller's chats that have a message, newest first: name and the last run's outcome line. */
 export async function chatList(tx: Tx, limit = 30): Promise<ChatListRow[]> {

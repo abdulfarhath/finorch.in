@@ -37,7 +37,7 @@ const zPairReply = z.union([
   z.object({ ok: z.literal(false), error: z.enum(["bad_code", "not_allowed", "too_old", "rate_limited", "network"]) }),
 ]);
 
-export type ExtStatus =
+type ExtStatus =
   | { kind: "no_id" } // EXTENSION_ORIGIN unset or not a chrome-extension:// origin
   | { kind: "absent" } // no extension of this app in this browser
   | { kind: "wrong_id" } // an extension serves this app origin, but not the id the app is set to
@@ -79,7 +79,7 @@ function runtime(): ExtRuntime | undefined {
  * fails = another extension id (or a build without `status`).
  */
 // shortcut: "different extension id" is inferred (a runtime exists but the configured id fails) — upgrade: the extension answers a public ping with its id
-export async function extStatus(extensionId: string | null): Promise<ExtStatus> {
+async function extStatus(extensionId: string | null): Promise<ExtStatus> {
   if (!extensionId) return { kind: "no_id" };
   const rt = runtime();
   if (!rt?.sendMessage) return { kind: "absent" };
@@ -95,7 +95,7 @@ export async function extStatus(extensionId: string | null): Promise<ExtStatus> 
  * One automatic pairing: a fresh one-time code for the signed-in user (server action, rate-limited), sent to the
  * extension. Returns the words for the status line. The code never leaves this function (not shown, not logged).
  */
-export async function autoPair(extensionId: string): Promise<{ ok: boolean; said: string }> {
+async function autoPair(extensionId: string): Promise<{ ok: boolean; said: string }> {
   let made: Awaited<ReturnType<typeof autoPairCode>>;
   try {
     made = await autoPairCode();

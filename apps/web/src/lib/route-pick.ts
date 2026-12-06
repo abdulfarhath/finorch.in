@@ -17,12 +17,12 @@ export interface RouteCatalog extends KeywordCatalog {
 }
 
 /** A learning start for an order no saved subagent does (loop 9.5): the chat starts training after the site check. */
-export type LearnStart = { taskText: string; agentId?: string; startUrl?: string };
+type LearnStart = { taskText: string; agentId?: string; startUrl?: string };
 
 /** Run this saved subagent now, start learning, or post this card. */
 export type RoutePick = { run: { subagentId: string; agentId: string } } | { learn: LearnStart } | { card: TemplateCardValue };
 
-export const learnStart = (taskText: string, agentId?: string | null, startUrl?: string): RoutePick => ({
+const learnStart = (taskText: string, agentId?: string | null, startUrl?: string): RoutePick => ({
   learn: { taskText: clip(taskText, 200), ...(agentId ? { agentId } : {}), ...(startUrl ? { startUrl } : {}) },
 });
 

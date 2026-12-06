@@ -3,52 +3,19 @@
  * skill files hold bind names, labels, roles and gate kinds, never a value (R2).
  */
 import { createHash } from "node:crypto";
-import {
-  Archive, Bot, CircleCheck, CircleDashed, FileChartColumn, Landmark, ShoppingCart, Users,
-  type LucideIcon,
-} from "lucide-react";
+import { type LucideIcon } from "lucide-react";
 import {
   type SkillContent, type SkillRow, type Tx, and, contentHash, desc, eq, inArray, loadVerifiedSkill, runs, skillFiles, skills,
 } from "@orchesh/db";
-import { type RecipeStep, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
+import { zFieldmap, zGates, zRecipe } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 
 type Tone = "green" | "amber" | "red" | "dim";
 export type StatusWord = { icon: LucideIcon; word: string; tone: Tone };
-
-const ICONS: Record<string, LucideIcon> = {
-  bot: Bot, landmark: Landmark, "shopping-cart": ShoppingCart, "file-bar-chart": FileChartColumn, users: Users,
-};
-const COLOURS: Record<string, string> = { teal: "#0F766E", amber: "#B45309", violet: "#7C3AED", rose: "#BE123C" };
-
-/** agents.icon / agents.colour names → AgentAvatar props (A-07). Unknown names fall back to the bot tile. */
-export const agentLook = (a: { icon: string; colour: string }) => ({
-  icon: ICONS[a.icon] ?? Bot,
-  color: COLOURS[a.colour] ?? "var(--color-accent)",
-});
-
-/** skills.status (draft | approved | retired). */
-export const VERSION_STATUS: Record<string, StatusWord> = {
-  approved: { icon: CircleCheck, word: "Live", tone: "green" },
-  retired: { icon: Archive, word: "Retired", tone: "dim" },
-  draft: { icon: CircleDashed, word: "Draft", tone: "dim" },
-};
-
-export const shortHash = (h: string) => h.slice(0, 12);
 export const fmtDate = (d: Date | null) => (d ? d.toISOString().slice(0, 16).replace("T", " ") : "—");
 
-/** Expect of a step in plain words (what code checks after the action, R5). */
-export const expectText = (s: RecipeStep) => {
-  const x = s.expect;
-  if (!x) return "—";
-  return [
-    x.state && `state ${x.state}`, x.no_field_error && "no field error",
-    x.next_page && `next page ${x.next_page}`, x.visible_label && `shows "${x.visible_label}"`,
-  ].filter(Boolean).join(", ") || "—";
-};
-
 /** The sub-agent's live (approved) skill row, if any. */
-export async function liveSkillRow(tx: Tx, subagentId: string): Promise<SkillRow | null> {
+async function liveSkillRow(tx: Tx, subagentId: string): Promise<SkillRow | null> {
   const [s] = await tx.select().from(skills).where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved")));
   return s ?? null;
 }

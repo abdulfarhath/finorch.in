@@ -7,14 +7,13 @@ import { putSessionFile, sessionFileKey, type Tx } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { saveMissingData, type MissingDataResult } from "./sessions";
 
-export type SessionsUser = { id: string };
+type SessionsUser = { id: string };
 
 /**
  * Upload route the order box "attach file" and the `missing_data` file inputs post to
  * (`POST /api/sessions/:id/files`, multipart `name` = `file.x` + `file`). `:id` is replaced with the session id.
  */
 export const SESSION_UPLOAD_ROUTE = "/api/sessions/:id/files";
-export const sessionUploadUrl = (sessionId: string) => SESSION_UPLOAD_ROUTE.replace(":id", encodeURIComponent(sessionId));
 
 /**
  * `missing_data` card → session: typed values checked and saved (source "you", or "ai_ask" for an AI ask); file keys must already be attached

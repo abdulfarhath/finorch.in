@@ -19,14 +19,14 @@ type Selectors = string[][];
  * import of an export gives the same steps back. Recorder ignores unknown keys. Value-blind like the rest.
  */
 type Meta = { finorch?: { id: string; intent: string; page: string; op?: RecipeStep["op"]; expect?: RecipeStep["expect"]; by?: RecipeStep["by"] } };
-export type RecorderStep =
+type RecorderStep =
   | { type: "navigate"; url: string }
   | ({ type: "click"; target: "main"; selectors: Selectors; offsetX: number; offsetY: number } & Meta)
   | ({ type: "change"; target: "main"; selectors: Selectors; value: string } & Meta)
   | ({ type: "scroll"; target: "main"; selectors: Selectors } & Meta)
   | ({ type: "waitForElement"; target: "main"; selectors: Selectors } & Meta)
   | ({ type: "customStep"; target: "main"; name: typeof YOUR_TURN; parameters: { gate: string; intent: string } } & Meta);
-export type RecorderFlow = { title: string; steps: RecorderStep[] };
+type RecorderFlow = { title: string; steps: RecorderStep[] };
 
 /** Custom step name of a your-turn (gate) step. */
 export const YOUR_TURN = "finorch.your_turn";
@@ -121,7 +121,7 @@ const zImportStep = z.discriminatedUnion("type", [
   }),
 ]);
 /** The file: a title and a list of steps. A step this importer does not know is skipped, not refused. */
-export const zRecorderImport = z.object({ title: z.string().max(500).optional(), steps: z.array(z.unknown()).min(1).max(MAX_STEPS) });
+const zRecorderImport = z.object({ title: z.string().max(500).optional(), steps: z.array(z.unknown()).min(1).max(MAX_STEPS) });
 
 /** Snapshot roles a saved step may target (zTraceRole). */
 const ROLES = new Set(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link", "heading", "error", "text"]);
@@ -165,7 +165,7 @@ function siteOf(url: string): string | null {
 // shortcut: a foreign recording's steps share one placeholder page signature (no page check at replay) — upgrade: learn the signatures on the first replay run and write them into a new version
 export const IMPORTED_PAGE = "imported";
 
-export type RecorderImport = { name?: string; steps: RecipeStep[]; domains: string[]; startUrl?: string; skipped: number };
+type RecorderImport = { name?: string; steps: RecipeStep[]; domains: string[]; startUrl?: string; skipped: number };
 
 /**
  * An untrusted Recorder flow -> saved steps (value-blind). Only steps with an `aria/` selector (and our your-turn

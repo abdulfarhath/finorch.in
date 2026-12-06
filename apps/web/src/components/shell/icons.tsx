@@ -1,4 +1,4 @@
-/** Hallmark line icons, copied from archive/design-old/screens/Main.html. Decorative: the link text names the target. */
+/** Hallmark line icons, copied from pre-cleanup-2026-12-06:archive/design-old/screens/Main.html. Decorative: the link text names the target. */
 const P = {
   width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5,
   strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,

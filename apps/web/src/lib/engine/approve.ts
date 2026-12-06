@@ -11,7 +11,7 @@ import { mayApprove, type ApproveTarget } from "@orchesh/shared";
 import { approveRunOk } from "./hands-rules";
 import { approveTargetOf } from "./step-saver";
 
-export type ApproveCheck =
+type ApproveCheck =
   | { ok: true; frame: { t: "approve_click"; page_sig: string; target: ApproveTarget } }
   | { ok: false; why: "closed" | "unknown" };
 

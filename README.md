@@ -122,7 +122,6 @@ Non-government sites work in training with either value.
 | `infra/`, `Dockerfile` | AWS CDK app (written, not deployed) |
 | `docs/` | `STATUS.md`, `product/` (plan), `design/` (logo, avatars), `log/` (decisions, shortcuts) |
 | `specs/`, `loop/` | Specs and the build loop (`loop/fix_plan.json` is the plan) |
-| `archive/` | Old kits, reports and designs. History only |
 
 ## Test
 

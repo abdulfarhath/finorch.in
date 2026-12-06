@@ -6,13 +6,13 @@
  * Every function takes the tx from `withRequestUser`, so all reads are under RLS (own rows only).
  */
 import {
-  aiUsage, and, agents, apiKeys, asc, chatList, eq, extensionSessions, gateEvents, inArray, isNull, runSteps, runs, rules, skills, sql,
+  aiUsage, and, agents, asc, chatList, eq, gateEvents, inArray, isNull, runSteps, runs, rules, skills, sql,
   subagents, users, workSessions, type Tx,
 } from "@orchesh/db";
 import { ENUMS, type GateKind, type RunMode, type RunStatus, type StepMethod, TERMS } from "@orchesh/shared";
 import { AVATAR_WHO, avatarWhoFor, type AvatarState, type AvatarWho } from "../components/Avatar";
 import { runName } from "./list-format";
-import { requireUser, withRequestUser } from "./session";
+import { withRequestUser } from "./session";
 
 /** Menu plan: how many chats the menu lists before "all chats". */
 const MENU_CHATS = 5;
@@ -78,7 +78,7 @@ export type OnMissionItem = {
   sessionTitle: string;
 };
 
-export type KeyLimit = { used: number; limit: number; pct: number };
+type KeyLimit = { used: number; limit: number; pct: number };
 
 export type ShellData = {
   user: { name: string; initials: string };
@@ -92,13 +92,11 @@ export type ShellData = {
   chats: { id: string; name: string }[];
 };
 
-export type WelcomeStep = { key: "mfa" | "key" | "extension"; done: boolean };
-
 const isGate = (k: string | null): k is GateKind => !!k && (ENUMS.gateKind as readonly string[]).includes(k);
 const whoOf = (slug: string, index: number): AvatarWho =>
   (AVATAR_WHO as readonly string[]).includes(slug) ? (slug as AvatarWho) : avatarWhoFor(index);
 
-export function initialsOf(name: string): string {
+function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")).toUpperCase() || "?";
 }
@@ -156,7 +154,7 @@ export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<You
 }
 
 /** Site rules the AI proposed and the user has not confirmed yet (R9 / F-15). */
-export async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
+async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
   const rows = await tx.select({ id: rules.id, domain: rules.domain, action: rules.action, verdict: rules.verdict })
     .from(rules)
     .where(and(isNull(rules.approvedAt), eq(rules.reviewNeeded, false)))
@@ -165,7 +163,7 @@ export async function loadPendingRules(tx: Tx): Promise<PendingRule[]> {
 }
 
 /** Live runs (queued, running) with steps done, last method and tokens. */
-export async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<OnMissionItem[]> {
+async function loadOnMission(tx: Tx, agentList: ShellAgent[]): Promise<OnMissionItem[]> {
   const who = whoMap(agentList);
   const rows = await tx.select({
     runId: runs.id, status: runs.status, tokens: runs.tokensTotal, goal: runs.goal, subagentName: subagents.name, agentId: subagents.agentId,
@@ -196,7 +194,7 @@ export async function loadTokensThisMonth(tx: Tx): Promise<number> {
 }
 
 /** Share of the monthly token limit (users.settings.monthlyTokenLimit) used this month. */
-export async function loadKeyLimit(tx: Tx, userId: string, used: number): Promise<KeyLimit> {
+async function loadKeyLimit(tx: Tx, userId: string, used: number): Promise<KeyLimit> {
   const [u] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, userId)).limit(1);
   const limit = u?.settings.monthlyTokenLimit || DEFAULT_LIMIT;
   return { used, limit, pct: Math.min(999, Math.round((used / limit) * 100)) };
@@ -217,26 +215,6 @@ export async function loadShell(): Promise<ShellData> {
       agents: agentList, yourTurn, pendingRules, onMission, tokensThisMonth,
       keyLimit: await loadKeyLimit(tx, user.id, tokensThisMonth),
       chats: (await chatList(tx, MENU_CHATS)).map((c) => ({ id: c.id, name: c.name })),
-    };
-  });
-}
-
-/** Welcome page: the three first-time steps (MFA, API key, extension paired). */
-export async function loadWelcome(): Promise<{ name: string; steps: WelcomeStep[]; agents: ShellAgent[] }> {
-  const user = await requireUser();
-  return withRequestUser(async (tx) => {
-    const [u] = await tx.select({ mfa: users.mfaEnabled }).from(users).where(eq(users.id, user.id)).limit(1);
-    const [key] = await tx.select({ id: apiKeys.id }).from(apiKeys).where(eq(apiKeys.status, "active")).limit(1);
-    const [ext] = await tx.select({ id: extensionSessions.id }).from(extensionSessions)
-      .where(eq(extensionSessions.status, "active")).limit(1);
-    return {
-      name: user.name,
-      steps: [
-        { key: "mfa", done: !!u?.mfa },
-        { key: "key", done: !!key },
-        { key: "extension", done: !!ext },
-      ],
-      agents: await loadAgents(tx),
     };
   });
 }

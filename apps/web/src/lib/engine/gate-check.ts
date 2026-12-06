@@ -5,7 +5,7 @@
 import type { GateKind } from "@orchesh/shared";
 import { scanGates, type DetectedGate, type Snapshot } from "@orchesh/snapshot";
 
-export type AfterGate =
+type AfterGate =
   /** Not done: open `kind` again. `announce` = tell the extension (its detector does not open a fill-first gate). */
   | { t: "reopen"; kind: GateKind; announce: boolean; shown: DetectedGate }
   /** Done: save the gate step; `next` = a new gate on the new page (OTP after login). */

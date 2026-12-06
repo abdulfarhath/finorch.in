@@ -17,13 +17,13 @@ export const FIELD_VALIDATORS = {
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "invalid date"),
 } as const;
 export type FieldValidator = keyof typeof FIELD_VALIDATORS;
-export const zFieldValidator = z.enum(Object.keys(FIELD_VALIDATORS) as [FieldValidator, ...FieldValidator[]]);
+const zFieldValidator = z.enum(Object.keys(FIELD_VALIDATORS) as [FieldValidator, ...FieldValidator[]]);
 
 /** Same bind-name shape the AI may return in act() (act.schema.json). */
 export const zBindName = z.string().regex(/^session\.[a-z0-9_]+$/);
 
 // fieldmap.json: bind name -> what the field is on the page
-export const zFieldmapEntry = z.strictObject({
+const zFieldmapEntry = z.strictObject({
   label: z.string().max(120),
   role: z.string().max(40),
   required: z.boolean(),
@@ -33,12 +33,11 @@ export const zFieldmap = z.record(zBindName, zFieldmapEntry);
 export type Fieldmap = z.infer<typeof zFieldmap>;
 
 // gates.json: every human gate in the recipe and where it happens (R1)
-export const zSkillGate = z.strictObject({
+const zSkillGate = z.strictObject({
   kind: zGateKind,
   where: z.strictObject({ step_id: z.string().regex(/^[a-zA-Z0-9_.-]+$/), page: z.string() }),
 });
 export const zGates = z.array(zSkillGate);
-export type SkillGate = z.infer<typeof zSkillGate>;
 export type Gates = z.infer<typeof zGates>;
 
 // ── recipe.branches[].when (docs/04 §6: steps that apply to some clients only) ──
@@ -48,7 +47,7 @@ export type Gates = z.infer<typeof zGates>;
 // Fail closed: a condition on a value that is missing is false, for `in` and `not in` alike, so the step is
 // skipped and the human sees the field (or the gate page) instead of code guessing.
 
-export interface WhenCondition { bind: string; not: boolean; values: string[] }
+interface WhenCondition { bind: string; not: boolean; values: string[] }
 
 const COND = /^(session\.[a-z0-9_]+) (not in|in) (\[.*\])$/;
 

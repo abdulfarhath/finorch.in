@@ -3,7 +3,7 @@
  * file the chat is sending, its bytes and its end state. Pure, so `UploadChips` and its test share it.
  * Only the file's own name and size are kept here (what the user picked); never its contents.
  */
-export type UploadStatus = "sending" | "done" | "failed";
+type UploadStatus = "sending" | "done" | "failed";
 export type Upload = { id: string; name: string; loaded: number; total: number; status: UploadStatus; error?: string };
 
 export type UploadEvent =

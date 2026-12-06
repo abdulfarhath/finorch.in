@@ -16,7 +16,7 @@ export const TEACH_STATUSES = [
 ] as const;
 export type TeachStatus = (typeof TEACH_STATUSES)[number];
 
-export type DryRunResult = "pass" | "fail" | "gate" | "not_checked";
+type DryRunResult = "pass" | "fail" | "gate" | "not_checked";
 
 export interface DryRunStep {
   stepId: string;

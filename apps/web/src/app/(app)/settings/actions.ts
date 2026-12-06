@@ -10,7 +10,7 @@ import { requireUser, withRequestUser } from "@/lib/session";
 const who = (userId: string) => ({ userId, actor: "user" });
 
 /** New one-time pairing code. Unused older codes of this user are deleted, so only one code is live. */
-export async function createPairCode(): Promise<{ code: string; expiresAt: string }> {
+async function createPairCode(): Promise<{ code: string; expiresAt: string }> {
   return withRequestUser(async (tx, user) => {
     await tx.delete(extensionPairCodes).where(and(eq(extensionPairCodes.userId, user.id), isNull(extensionPairCodes.usedAt)));
     const code = newPairCode();

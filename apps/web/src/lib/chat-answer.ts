@@ -14,7 +14,7 @@ import { appendCard, textCard } from "./orchestrator-chat";
 import { sessionValueRows } from "./sessions";
 import { submitMissingData } from "./sessions-api";
 
-export type WaitingAsk = {
+type WaitingAsk = {
   runId: string;
   runName: string;
   sessionId: string;

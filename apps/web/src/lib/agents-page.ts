@@ -25,7 +25,7 @@ export type AgentActivity = {
   at: Date | null;
 };
 
-export type AgentCard = {
+type AgentCard = {
   id: string;
   /** "A1", "A2"...: position by creation order, as on the design. */
   code: string;

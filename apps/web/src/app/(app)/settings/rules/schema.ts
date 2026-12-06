@@ -9,7 +9,7 @@ export const RULE_ACTIONS = {
   upload: "Upload files",
   api_call: "API-style calls",
 } as const;
-export type RuleAction = keyof typeof RULE_ACTIONS;
+type RuleAction = keyof typeof RULE_ACTIONS;
 
 export const HOST_RE = /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 

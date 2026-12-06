@@ -175,7 +175,7 @@ network data that Orchesh rule R2/R3 forbids.
    before the commit. The new test is seen to fail first, then pass.
 2. End of Milestone 1: `pnpm evals` (dry-run eval cases) gives the same result as before the
    branch. Then the real-browser run `pnpm --filter @orchesh/simulator run e2e`, compared
-   with the 9 passing scenarios in `archive/history/E2E_FINDINGS.md`. This run needs the local app and
+   with the 9 passing scenarios in `pre-cleanup-2026-12-06:archive/history/E2E_FINDINGS.md`. This run needs the local app and
    Postgres up; the owner starts them or approves the start.
 3. End of Milestone 2: the leak-canary and injection eval cases in `evals/cases` still pass.
 4. End of Milestone 3: train one soldier on the simulator, add a button before the target in

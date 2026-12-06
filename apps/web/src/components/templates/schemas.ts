@@ -427,7 +427,6 @@ export type ResultData = z.infer<typeof result.data>;
 export type ErrorData = z.infer<typeof error.data>;
 export type MissingDataData = z.infer<typeof missingData.data>;
 export type TableData = z.infer<typeof table.data>;
-export type ChartData = z.infer<typeof chart.data>;
 export type CompareData = z.infer<typeof compare.data>;
 export type FileCardData = z.infer<typeof fileCard.data>;
 export type TextData = z.infer<typeof text.data>;

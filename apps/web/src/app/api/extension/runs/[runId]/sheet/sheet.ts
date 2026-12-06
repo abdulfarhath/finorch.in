@@ -11,8 +11,8 @@ import { sessionValueMeta } from "@/lib/session-values";
 export const zRunId = z.uuid();
 
 /** `role` and `pages` (recipe page signatures where this run types the field) let the panel tick the right field: many labels (PAN, Email, First Name) belong to several binds. */
-export interface SheetRow { bind: string; label: string; role: string; pages: string[]; section: string; valid: boolean }
-export interface RunSheet { mode: RunMode; sessionId: string | null; status: RunStatus; fields: SheetRow[] }
+interface SheetRow { bind: string; label: string; role: string; pages: string[]; section: string; valid: boolean }
+interface RunSheet { mode: RunMode; sessionId: string | null; status: RunStatus; fields: SheetRow[] }
 
 /** The run (RLS: the device user's only) and its sheet, or null when the run is not found. Throws if the skill fails verification. */
 export async function loadRunSheet(tx: Tx, userId: string, runId: string): Promise<RunSheet | null> {

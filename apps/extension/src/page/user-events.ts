@@ -41,7 +41,7 @@ export function splitPress(events: PressEvent[]): { hover: PressEvent[]; press: 
   return at < 0 ? { hover: [], press: events } : { hover: events.slice(0, at), press: events.slice(at) };
 }
 
-export interface KeyPress {
+interface KeyPress {
   type: "keydown" | "keypress" | "keyup";
   init: { bubbles: true; cancelable: true; composed: true; key: "Enter" | " "; code: "Enter" | "Space"; keyCode: 13 | 32; which: 13 | 32 };
 }
@@ -55,7 +55,7 @@ export function keyEvents(key: "Enter" | " "): KeyPress[] {
   }));
 }
 
-export type TypeStep =
+type TypeStep =
   | { set: true } // put the value into the field here (native setter)
   | { kind: "key"; type: "keydown" | "keyup"; init: { bubbles: true; cancelable: true; composed: true; key: string } }
   | { kind: "input"; type: "beforeinput" | "input"; init: { bubbles: true; cancelable: boolean; composed: true; inputType: string; data: string | null } };

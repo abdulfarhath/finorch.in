@@ -21,7 +21,7 @@ export type StreamView = {
   yourTurn?: { runId: string; ask: boolean }[];
 };
 
-export type ChatStreamDeps = {
+type ChatStreamDeps = {
   /** The signed-in user's id, or null (no session). */
   userId: () => Promise<string | null>;
   /** The run view under RLS for this user; throws when the run is not theirs. */

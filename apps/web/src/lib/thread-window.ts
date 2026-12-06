@@ -9,7 +9,7 @@
 export const ORDER_MARK = "order";
 
 /** True when a stored card JSON is a marked order. */
-export function isOrder(card: unknown): boolean {
+function isOrder(card: unknown): boolean {
   return typeof card === "object" && card !== null && (card as Record<string, unknown>)[ORDER_MARK] === true;
 }
 

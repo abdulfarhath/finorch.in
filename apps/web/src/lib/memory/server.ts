@@ -20,7 +20,7 @@ export async function valueCheck(tx: Tx): Promise<IsValue> {
   return (w) => [...bySalt].some(([salt, hs]) => hs.has(bindHash(salt, w)));
 }
 
-export type KeptRule = { id: string } | { refused: true };
+type KeptRule = { id: string } | { refused: true };
 
 /**
  * D3 + D6: keeps one rule unless it looks like PII, a secret or a session value (then nothing is stored). Audits

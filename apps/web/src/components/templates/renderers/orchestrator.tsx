@@ -8,7 +8,7 @@ import type { RendererProps } from "../ui";
 type OldData = { taskText?: string; title?: string; name?: string; [k: string]: unknown };
 
 /** Words of an old card shown as text: its order, title or name (whatever the kind had), else a fixed line. */
-export const oldCardText = (d: OldData): string =>
+const oldCardText = (d: OldData): string =>
   d.taskText ?? d.title ?? d.name ?? "An older answer. Open the subagent page for details.";
 
 /**

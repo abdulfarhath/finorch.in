@@ -3,9 +3,9 @@
 import { type HandoverKind, zHandoverKind } from "@orchesh/shared";
 import { z } from "zod";
 
-export const GATE_KEY = "gate";
+const GATE_KEY = "gate";
 
-export const zGateView = z.strictObject({
+const zGateView = z.strictObject({
   kind: zHandoverKind,
   /** ms since epoch when the gate opened. */
   at: z.int().min(0),

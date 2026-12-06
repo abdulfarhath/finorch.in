@@ -38,7 +38,7 @@ export function siteKey(site: string | null | undefined): string | null {
   return URL.canParse(site) ? new URL(site).hostname : null;
 }
 
-export type Teaching = { text: string; scope: MemoryScope; scopeKey: string | null };
+type Teaching = { text: string; scope: MemoryScope; scopeKey: string | null };
 
 /**
  * A chat message that teaches a rule, or null. `site`: the host the chat's task works on (chat_task_state);
@@ -82,7 +82,7 @@ export function memoryRefused(text: string, isValue?: IsValue, order?: string | 
 
 export const RULES_HEADING = "Rules the user taught you:";
 /** The rules block is at most this long, so hints and the guide keep room in the 4000-char guide. */
-export const RULES_CHARS = 1500;
+const RULES_CHARS = 1500;
 
 /** "Rules the user taught you:" + one line per rule, cut at RULES_CHARS (whole lines). Empty when there is none. */
 export function rulesBlock(rules: readonly Pick<MemoryRow, "text">[]): string {
@@ -146,8 +146,8 @@ export function rollSummary(prev: string | null | undefined, line: string): stri
 
 // ── C2: the conversation in the prompt ─────────────────────────────────────
 
-export const RECENT_MESSAGES = 5;
-export const MESSAGE_CHARS = 200;
+const RECENT_MESSAGES = 5;
+const MESSAGE_CHARS = 200;
 
 /** One user message as the explorer may see it, or null (a placeholder line, PII, a secret or a session value). */
 function userLine(raw: string, isValue?: IsValue, order?: string | null): string | null {

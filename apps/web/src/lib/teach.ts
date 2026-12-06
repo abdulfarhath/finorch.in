@@ -15,7 +15,7 @@ import { auditAs } from "./audit";
 import { appDb } from "./db";
 import { alignSteps, checkRecipe, dryRun, fieldmapVar, keywordTokens, recipeTexts, traceVar } from "./teach-check";
 
-export class TeachError extends Error {}
+class TeachError extends Error {}
 
 export const traceBlobKey = (userId: string, sessionId: string) => `u/${userId}/teach/${sessionId}/trace.json`;
 
@@ -145,9 +145,6 @@ export async function suggestPlacement(tx: Tx, recipe: Recipe): Promise<TeachPla
   }
   return best;
 }
-
-/** Sub-agent keywords for a taught skill: tokens of the recipe name (orchestrator routing, B7). */
-export const subagentKeywords = (recipe: Recipe) => [...keywordTokens([recipe.name])].slice(0, 10);
 
 /** Extension id from EXTENSION_ORIGIN (`chrome-extension://<id>`), or null when unset / not an extension origin. */
 export function extensionId(): string | null {

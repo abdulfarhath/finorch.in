@@ -90,6 +90,3 @@ export function findValues(text: string): Found[] {
   }
   return out;
 }
-
-/** Kinds the extractor knows, for the UI note (labels only). */
-export const EXTRACTED_KINDS = KINDS.map((k) => k.label);

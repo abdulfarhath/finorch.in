@@ -21,7 +21,7 @@ const MAX_BATCHES = 50;
 /** Users are deleted only by account deletion (lib/account.ts). */
 const SKIP = new Set(["users"]);
 /** SQL (over the deleted row) for the blob key a row points to. Keys: evidence `u/<user>/r/…`, session files `u/<user>/s/…`. */
-export const BLOB_KEY: Record<string, string> = {
+const BLOB_KEY: Record<string, string> = {
   evidence: "s3_key",
   session_files: "s3_key",
   teach_sessions: "trace_key",

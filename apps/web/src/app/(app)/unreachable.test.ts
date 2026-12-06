@@ -1,7 +1,7 @@
 /**
  * loop 11.4 (SPEC-2 §2, brief 3.5): the pages from brief 2.10 (minus `/agents*`) are gone, and no
  * screen or action still sends the user to one of them. The old files are archived in
- * `archive/fix-kit-v3/reference/old-pages/` (listed in loop/PROGRESS.md).
+ * `pre-cleanup-2026-12-06:archive/fix-kit-v3/reference/old-pages/` (listed in loop/PROGRESS.md).
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";

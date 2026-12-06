@@ -20,7 +20,6 @@ export const zChatAction = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("confirm_rule"), ruleId: zUuid, verdict: z.enum(ENUMS.ruleVerdict) }),
   z.strictObject({ type: z.literal("check_site"), domain: z.string().regex(HOST_RE) }), // opens the Settings form
 ]);
-export type ChatAction = z.infer<typeof zChatAction>;
 
 /**
  * What a template button asks the page to do (T6: buttons send actions, never AI text).
@@ -30,7 +29,7 @@ export type ChatAction = z.infer<typeof zChatAction>;
  */
 const runId = { runId: Id };
 
-export const zTemplateOwnAction = [
+const zTemplateOwnAction = [
   // taskText: the order that names the soldier (its values are taken from it first, lib/order-values.ts).
   // loop 9.4: no agent choice in the chat; `open_officer`, `pick_another` and `agent_create` are gone.
   z.strictObject({ type: z.literal("run_start"), subagentId: Id, contextLabel: z.string().max(80).optional(), taskText: z.string().max(200).optional() }),

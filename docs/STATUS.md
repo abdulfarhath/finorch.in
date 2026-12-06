@@ -2,7 +2,8 @@
 
 Main tree: `orchesh-build-kit`, branch `loop/finorch-m11`, at 7ad94ae (M12 review fixes, D-rev12). App on :3100.
 Nothing is pushed or deployed. The plan is one list: `loop/fix_plan.json` (`MODE=status ./loop/loop.sh`).
-Older state (fix kit, round 3 tests, plan v2.1): `archive/`.
+Older state (fix kit, round 3 tests, plan v2.1): git tag `pre-cleanup-2026-12-06` (`archive/`), copy in
+`~/Documents/_archive/orchesh-repo-archive-2026-12-06/`.
 
 ## What works
 
@@ -30,6 +31,8 @@ Older state (fix kit, round 3 tests, plan v2.1): `archive/`.
 ```
 
 Gate on this tree: `pnpm typecheck` green, `pnpm test` 622 of 622 pass. Migrations 0000-0014.
+Cleanup (D-cleanup1, branch `chore/cleanup`): `archive/`, 7 dead files, 52 dead exports and 1 unused dependency removed;
+648 of 648 tests there. Not merged into main yet.
 Logo: final FINORCH logo in the app and the extension (F-23, `docs/design/logo/final/`).
 
 ## What is open

@@ -2,11 +2,11 @@ export * from "./gen/enums.ts";
 export * from "./schema.ts";
 export * from "./client.ts";
 export { uuidv7 } from "./uuidv7.ts";
-export { audit, type AuditEntry } from "./audit.ts";
+export { audit } from "./audit.ts";
 export {
-  PAUSE_REPAIR, RUN_TRANSITIONS, TERMINAL_RUN_STATUSES, RunError, isTerminal, createRun, latestSignedSkill, transition,
+  PAUSE_REPAIR, RUN_TRANSITIONS, RunError, isTerminal, createRun, transition,
   recordStep, confirmStep, resumePoint, openGate, closeGate, runDetail, type StepRecord,
-  newTrainingState, lockTraining, updateTraining, recordSavedStep,
+  newTrainingState, updateTraining, recordSavedStep,
 } from "./runs.ts";
 // Query operators from this package's drizzle-orm copy: apps/web resolves a second copy (better-auth peers)
 // whose SQL types do not match these tables (A-25). Import operators from "@orchesh/db", not "drizzle-orm".
@@ -17,9 +17,9 @@ export * from "./work-sessions.ts";
 export * from "./chats.ts";
 export { listRunFeedback, saveRunFeedback } from "./feedback.ts";
 export {
-  chatOfRun, chatTaskStateOf, markTaskDone, putBrainSummary, putTaskState, putTaskSummary, setParkedRun, taskSummaryOfRun, type TaskStateInput,
+  chatOfRun, chatTaskStateOf, markTaskDone, putBrainSummary, putTaskState, putTaskSummary, setParkedRun, taskSummaryOfRun,
 } from "./task-state.ts";
 export {
   MEMORY_CAPS, MEMORY_TEXT_MAX, approveMemory, forgetAllMemories, forgetMemory, listMemories, overCap, rulesFor, saveMemory,
-  type MemoryInput, type MemoryRow,
+  type MemoryRow,
 } from "./memories.ts";

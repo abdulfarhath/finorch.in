@@ -45,7 +45,7 @@ async function waitingFor(tx: Tx, run: { id: string; ls: RunLoopState }): Promis
   return stuck && !memoryRefused(stuck) ? `do the step "${stuck.slice(0, 60)}"` : undefined;
 }
 
-export async function taskEnded(runId: string, status: RunStatus = "done"): Promise<void> {
+async function taskEnded(runId: string, status: RunStatus = "done"): Promise<void> {
   const [r] = await dbFor("JOBS_DATABASE_URL").select({ userId: runs.userId, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
   if (!r) return;
   await withUser(appDb(), r.userId, async (tx) => {

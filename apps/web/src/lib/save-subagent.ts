@@ -30,7 +30,7 @@ export const zSave = z.strictObject({
     z.strictObject({ kind: z.literal("new"), name: z.string().trim().min(2).max(40) }),
   ]),
 });
-export type SaveInput = z.infer<typeof zSave>;
+type SaveInput = z.infer<typeof zSave>;
 
 /** A refusal the user can read (draft gone, already signed, agent gone, check failed). */
 export class SaveRefused extends Error {}
@@ -102,7 +102,7 @@ export async function saveDraft(
 export const saveCardResult = (saved: { version: number }, name: string): { status: string } =>
   ({ status: `Saved and signed: ${name} (v${saved.version}). Next time it runs by itself.` });
 
-export type PlacementOption = {
+type PlacementOption = {
   agentId: string;
   name: string;
   who: AvatarWho;
@@ -111,7 +111,7 @@ export type PlacementOption = {
   samePortal: boolean;
 };
 
-export type DraftView = {
+type DraftView = {
   skill: SkillRow;
   subagent: { id: string; name: string; agentId: string };
   files: SkillContent | null;
@@ -129,7 +129,7 @@ export type DraftView = {
  * agent instead of only the best. Percent = 60 % shared sites + 40 % shared words (5 words = full).
  */
 // shortcut: the percent is a heuristic over the teach-flow score parts, not a calibrated probability — upgrade: tune on real placements
-export async function rankPlacement(tx: Tx, recipe: Recipe, excludeSubagentId?: string): Promise<PlacementOption[]> {
+async function rankPlacement(tx: Tx, recipe: Recipe, excludeSubagentId?: string): Promise<PlacementOption[]> {
   const agentList = await loadAgents(tx);
   const words = keywordTokens(recipeTexts(recipe));
   const rows = await tx.select({ id: agents.id, name: agents.name, keywords: agents.keywords }).from(agents);

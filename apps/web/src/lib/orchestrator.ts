@@ -46,7 +46,7 @@ export const errorCard = (code: S.ErrorData["code"], message: string, opts: { ru
 const PII_MESSAGE = "This looks like personal data. Do not type PAN, Aadhaar, OTP, passwords or bank numbers here; they come from your session.";
 
 /** Error card for an AI failure. Plain words, no model text. */
-export function aiErrorCard(code: AiErrorCode): TemplateCardValue {
+function aiErrorCard(code: AiErrorCode): TemplateCardValue {
   const m: Record<AiErrorCode, [S.ErrorData["code"], string, boolean]> = {
     pii_blocked: ["UNKNOWN", PII_MESSAGE, false],
     no_key: ["KEY_FAILED", "Add your Anthropic API key in Settings so FINORCH can answer this.", false],
@@ -64,7 +64,7 @@ export function aiErrorCard(code: AiErrorCode): TemplateCardValue {
 // ── Route ──────────────────────────────────────────────────────────────────
 
 /** loop 9.4/9.5: a saved subagent to run now (`run`), a learning start (`learn`), or one reply card; never an agent choice or teach card. */
-export type Routed = RoutePick & { by: CardBy; tok: number };
+type Routed = RoutePick & { by: CardBy; tok: number };
 
 /** Tokens the route call just spent (ai_usage rows of this session since `since`). */
 async function tokensSince(tx: Tx, sessionId: string, since: string): Promise<number> {

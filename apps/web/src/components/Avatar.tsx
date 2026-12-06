@@ -17,32 +17,6 @@ export type HelperName = "explorer" | "resolver" | "recipe-tidy" | "router";
 export const AVATAR_WHO: readonly AgentPalette[] = ["gst", "shopping", "reports", "hr", "sand", "cyan"];
 const HELPERS: readonly HelperName[] = ["explorer", "resolver", "recipe-tidy", "router"];
 
-/** Map run/subagent status words to an avatar state (feeds the StatusChip). Unknown -> idle. */
-export function avatarStateFor(status: string | null | undefined): AvatarState {
-  switch (status) {
-    case "running":
-    case "training":
-    case "replay":
-    case "working":
-      return "working";
-    case "your_turn":
-    case "needs_you":
-    case "waiting":
-    case "paused":
-      return "waiting";
-    case "failed":
-    case "page_changed":
-    case "blocked":
-    case "error":
-      return "blocked";
-    case "done":
-    case "completed":
-      return "done";
-    default:
-      return "idle";
-  }
-}
-
 /** Pick a palette for an agent by position (new agents take the next palette). */
 export function avatarWhoFor(index: number): AgentPalette {
   return AVATAR_WHO[((index % AVATAR_WHO.length) + AVATAR_WHO.length) % AVATAR_WHO.length]!;
@@ -51,13 +25,13 @@ export function avatarWhoFor(index: number): AgentPalette {
 const helperOf = (glyph: string | undefined): HelperName =>
   (HELPERS as readonly string[]).includes(glyph ?? "") ? (glyph as HelperName) : "explorer";
 
-export function avatarSrc(role: Exclude<AvatarRole, "subagent">, palette: AgentPalette = "gst", glyph?: string): string {
+function avatarSrc(role: Exclude<AvatarRole, "subagent">, palette: AgentPalette = "gst", glyph?: string): string {
   if (role === "orchestrator") return "/avatars/orchestrator.svg";
   if (role === "helper") return `/avatars/helper-${helperOf(glyph)}.svg`;
   return `/avatars/agent-${palette}.svg`;
 }
 
-export type AvatarProps = {
+type AvatarProps = {
   role: AvatarRole;
   /** The agent's colour (agent badge, subagent circle). */
   palette?: AgentPalette;

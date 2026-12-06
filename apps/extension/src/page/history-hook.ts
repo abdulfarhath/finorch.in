@@ -11,7 +11,7 @@ export const isNavMessage = (data: unknown): boolean =>
 
 type StateFn = (this: unknown, ...args: never[]) => unknown;
 /** The two members of `History` this file wraps. Structural, so a test needs no DOM. */
-export interface HistoryLike {
+interface HistoryLike {
   pushState: StateFn;
   replaceState: StateFn;
 }

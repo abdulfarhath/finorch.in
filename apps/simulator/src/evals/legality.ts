@@ -9,7 +9,7 @@ import { call } from "./deps.ts";
 
 const V = zRuleVerdict.enum;
 /** Orchesh policy 1 (legality.md) and R11. */
-export const isGov = (domain: string) => /(^|\.)(gov|nic)\.in$/i.test(domain);
+const isGov = (domain: string) => /(^|\.)(gov|nic)\.in$/i.test(domain);
 
 const legalityVars = (i: LegalityInput) => ({ request: JSON.stringify(i.request), terms: i.terms });
 

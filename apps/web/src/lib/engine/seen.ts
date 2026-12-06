@@ -6,7 +6,7 @@
  */
 import type { Snapshot } from "@orchesh/snapshot";
 
-export type Seen = { page?: string; target?: { role: string; label: string } };
+type Seen = { page?: string; target?: { role: string; label: string } };
 
 const SESSION_TAG = /\[?\b(session|file)\.[a-z0-9_]+\]?/gi;
 const tidy = (s: string | undefined, max: number): string => {

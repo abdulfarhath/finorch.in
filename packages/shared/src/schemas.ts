@@ -46,7 +46,6 @@ export const zOrchestratorCard = z.discriminatedUnion("card", [
     text: z.string().max(400),
   }),
 ]);
-export type OrchestratorCard = z.infer<typeof zOrchestratorCard>;
 
 // recipe.schema.json
 const zStepGate = zGateKind;
@@ -126,7 +125,6 @@ export const zChangeSummary = z.strictObject({
   changes: z.array(z.string().max(160)),
   risk: level,
 });
-export type ChangeSummary = z.infer<typeof zChangeSummary>;
 
 // ext-messages.schema.json: the v3 frame validator is ext-protocol.ts (zClientFrame / zServerFrame).
 
@@ -205,4 +203,3 @@ export type Binds = z.infer<typeof zBinds>;
 export const zRunFeedback = z
   .strictObject({ runId: z.uuid(), vote: zFeedbackVote, reason: zFeedbackReason.optional() })
   .refine((f) => f.vote === "down" || f.reason === undefined, { message: "A reason goes only with a thumbs down." });
-export type RunFeedback = z.infer<typeof zRunFeedback>;

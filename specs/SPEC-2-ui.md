@@ -11,12 +11,12 @@ Decisions: `docs/log/DECISIONS_LOG.md` (next free id D-122; D-115 and D-116 rese
 
 | Doc | What it holds | How it applies |
 |---|---|---|
-| `archive/history/avatar-refactor/PLAN.md` | avatar system, names, files to change (§1, §3, §4) | in full, except §2 (done) and §5 order (replaced by `loop/fix_plan.md`) |
-| `archive/history/SIMPLIFY_BRIEF.md` | 3 stages of simplification, rules, checks | in full, **except where §2 below overrides it** |
-| `archive/history/avatar-refactor/design-canvas/Mascots.dc.html` | the mascot heads; **option b, tab head, is the chosen one** | the head for every avatar |
-| `archive/history/avatar-refactor/design-canvas/Dispatch.dc.html` | the dispatch animation, first cut | §3.2 below |
-| `archive/history/avatar-refactor/mascot-options/gen.py` | source of the head and badge SVG | `mascot.py` starts from `head_tab`, `round_badge`, `square_badge`, `GLYPHS`, `AGENTS` |
-| `archive/history/avatar-refactor/vcfo-export/` | VCFO design export: `Agents.dc.html` (agents page layout), `States.dc.html`, `SubAgents.dc.html`, `ds/vcfo-spectrum/tokens.json` | layout and token reference only; the visor head in it is NOT used |
+| `pre-cleanup-2026-12-06:archive/history/avatar-refactor/PLAN.md` | avatar system, names, files to change (§1, §3, §4) | in full, except §2 (done) and §5 order (replaced by `loop/fix_plan.md`) |
+| `pre-cleanup-2026-12-06:archive/history/SIMPLIFY_BRIEF.md` | 3 stages of simplification, rules, checks | in full, **except where §2 below overrides it** |
+| `pre-cleanup-2026-12-06:archive/history/avatar-refactor/design-canvas/Mascots.dc.html` | the mascot heads; **option b, tab head, is the chosen one** | the head for every avatar |
+| `pre-cleanup-2026-12-06:archive/history/avatar-refactor/design-canvas/Dispatch.dc.html` | the dispatch animation, first cut | §3.2 below |
+| `pre-cleanup-2026-12-06:archive/history/avatar-refactor/mascot-options/gen.py` | source of the head and badge SVG | `mascot.py` starts from `head_tab`, `round_badge`, `square_badge`, `GLYPHS`, `AGENTS` |
+| `pre-cleanup-2026-12-06:archive/history/avatar-refactor/vcfo-export/` | VCFO design export: `Agents.dc.html` (agents page layout), `States.dc.html`, `SubAgents.dc.html`, `ds/vcfo-spectrum/tokens.json` | layout and token reference only; the visor head in it is NOT used |
 | `~/Documents/vcfo-suite/.claude/worktrees/ask-memory` (read-only, never edit) | the "Ask VCFO" chatbot | §3.4 below |
 
 ## 1. Rules that win over everything
@@ -48,7 +48,7 @@ are NOT added.
 - `docs/design/avatars/mascot.py` replaces `avatar.py`; outputs `orchestrator.svg`, `agent-<palette>.svg`
   x6, `helper-<name>.svg` x4 (explorer, resolver, recipe-tidy, router), `index.json`, `avatar-sheet.png`
   (sheet optional if no image library is installed: then an `avatar-sheet.html`; shortcut row).
-- Old `avatar.py` and the 61 old SVGs move to `archive/fix-kit-v3/reference/old-avatars/` (move, never delete).
+- Old `avatar.py` and the 61 old SVGs move to `pre-cleanup-2026-12-06:archive/fix-kit-v3/reference/old-avatars/` (move, never delete).
 - Copies in `apps/web/public/avatars/` and `apps/extension/static/avatars/`.
 - Subagent circle is a React component (colour + acronym or glyph), not a file.
 - `Avatar` props `{ role, palette, glyph, acronym, working }`; `StatusChip`; blink only while working,

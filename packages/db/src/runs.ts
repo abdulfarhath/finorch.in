@@ -24,7 +24,7 @@ export const RUN_TRANSITIONS: Record<RunStatus, readonly RunStatus[]> = {
   [S.stopped]: [],
 };
 
-export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = [S.done, S.failed, S.stopped];
+const TERMINAL_RUN_STATUSES: readonly RunStatus[] = [S.done, S.failed, S.stopped];
 export const isTerminal = (s: RunStatus) => TERMINAL_RUN_STATUSES.includes(s);
 
 /** Expected refusals. Routes map `not_found` → 404 and `conflict` → 409. */
@@ -43,7 +43,7 @@ export const PAUSE_REPAIR = "Skill needs repair";
 // ── Runs ───────────────────────────────────────────────────────────────────
 
 /** The sub-agent's latest approved and signed skill version (R7, R8), or RunError("conflict"). */
-export async function latestSignedSkill(tx: Tx, subagentId: string) {
+async function latestSignedSkill(tx: Tx, subagentId: string) {
   // FK checks ignore RLS, so look the sub-agent up under RLS first: no run on another user's soldier.
   const [s] = await tx.select({ id: subagents.id }).from(subagents).where(eq(subagents.id, subagentId));
   if (!s) throw new RunError("not_found", "Subagent not found.");
@@ -221,7 +221,7 @@ export const newTrainingState = (t: { startUrl?: string; guide?: string; agentId
 });
 
 /** The run row (locked FOR UPDATE) and its training state. RunError when the run is not a training run. */
-export async function lockTraining(tx: Tx, runId: string) {
+async function lockTraining(tx: Tx, runId: string) {
   const run = await lockRun(tx, runId);
   const tr = run.loopState.training;
   if (run.mode !== "training" || !tr) throw new RunError("conflict", "This is not a training run.");

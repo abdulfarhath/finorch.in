@@ -63,7 +63,7 @@ export interface ChatDeps<R> {
   hands: BrainHands;
 }
 
-export type BrainChatResult<R> =
+type BrainChatResult<R> =
   | { via: "code"; result: R }
   | { via: "brain"; reply: string; tools: ToolResult[]; vars: Record<string, string>; gave: string[]; failed: boolean };
 

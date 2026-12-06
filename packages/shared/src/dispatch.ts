@@ -8,8 +8,8 @@ import { z } from "zod";
 import type { AgentPalette } from "./enums.ts";
 import { zAgentPalette } from "./gen/enums.zod.ts";
 
-export type DispatchAgent = { id: string; name: string; palette: AgentPalette };
-export type DispatchSubagent = { id: string; name: string; acronym?: string };
+type DispatchAgent = { id: string; name: string; palette: AgentPalette };
+type DispatchSubagent = { id: string; name: string; acronym?: string };
 
 export type DispatchInput = {
   agents: readonly DispatchAgent[];
@@ -20,8 +20,8 @@ export type DispatchInput = {
   subagentId: string;
 };
 
-export type DispatchNode = { id: string; x: number; y: number; picked: boolean };
-export type DispatchLayout = {
+type DispatchNode = { id: string; x: number; y: number; picked: boolean };
+type DispatchLayout = {
   width: number;
   height: number;
   orchestrator: { x: number; y: number };
@@ -31,8 +31,8 @@ export type DispatchLayout = {
   palette: AgentPalette;
 };
 
-export const DISPATCH_MAX_AGENTS = 8;
-export const DISPATCH_MAX_SUBAGENTS = 6;
+const DISPATCH_MAX_AGENTS = 8;
+const DISPATCH_MAX_SUBAGENTS = 6;
 const W = 620;
 const H = 430;
 const ORCH_Y = 70;
@@ -53,7 +53,7 @@ export function subagentText(s: DispatchSubagent): string {
   return (s.acronym ?? s.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3)).slice(0, 4).toUpperCase();
 }
 
-export function dispatchLayout(input: DispatchInput): DispatchLayout {
+function dispatchLayout(input: DispatchInput): DispatchLayout {
   const agents = keepPicked(input.agents, input.agentId, DISPATCH_MAX_AGENTS);
   const n = Math.max(agents.length, 1);
   const placed = agents.map((a, i) => ({
@@ -89,7 +89,7 @@ export function dispatchStatus(input: DispatchInput): string {
 }
 
 /** Curved line from (x1, y1) down to (x2, y2). */
-export function dispatchPath(x1: number, y1: number, x2: number, y2: number): string {
+function dispatchPath(x1: number, y1: number, x2: number, y2: number): string {
   const mid = (y1 + y2) / 2;
   return `M${x1} ${y1}C${x1} ${mid},${x2} ${mid},${x2} ${y2}`;
 }
@@ -110,7 +110,7 @@ export const zDispatchInput = z.strictObject({
 // ── SVG builder (loop 7.3): one tree of shapes, drawn by React on the web and by plain DOM in the side panel ──
 
 /** One SVG element. `attrs` use the SVG attribute names (`class`, `text-anchor`, `pathLength`, `href`). */
-export type DispatchShape = {
+type DispatchShape = {
   tag: "path" | "image" | "circle" | "text" | "g";
   key: string;
   attrs: Record<string, string | number>;
@@ -118,14 +118,14 @@ export type DispatchShape = {
   children?: DispatchShape[];
 };
 /** Where a mascot file lives in each app (`/avatars/...` on the web, `avatars/...` in the extension). */
-export type DispatchSrc = (role: "orchestrator" | "agent", palette?: AgentPalette) => string;
+type DispatchSrc = (role: "orchestrator" | "agent", palette?: AgentPalette) => string;
 
 const AGENT_PX = 52;
 const ORCH_PX = 68;
 const SUB_R = 20;
 
 /** The picked agent's colour token. */
-export function dispatchColour(palette: AgentPalette): string {
+function dispatchColour(palette: AgentPalette): string {
   return `var(--agent-${palette})`;
 }
 
@@ -192,9 +192,4 @@ export function dispatchShapes(input: DispatchInput, src: DispatchSrc): Dispatch
   }
   if (pick) out.push({ tag: "circle", key: "ring", attrs: { class: "dd-ring", cx: pick.x, cy: pick.y, r: SUB_R + 5, stroke: colour } });
   return out;
-}
-
-/** Every element in the tree, nested ones included. */
-export function countShapes(shapes: readonly DispatchShape[]): number {
-  return shapes.reduce((n, s) => n + 1 + countShapes(s.children ?? []), 0);
 }

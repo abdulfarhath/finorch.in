@@ -14,7 +14,7 @@ import { parseTemplate, textFallback, type TemplateCardValue } from "@/component
 import { enrichCard, LIVE_TEMPLATES } from "./cards/enrich";
 import { fromLastOrder, ORDER_MARK } from "./thread-window";
 
-export type ChatRole = "user" | "assistant";
+type ChatRole = "user" | "assistant";
 /** Who made a card: the 0-token router, the AI (`show_card`), or server code. */
 export type CardBy = "router" | "ai" | "code";
 export interface ThreadMessage {
@@ -33,7 +33,7 @@ const zMeta = z.object({ by: z.enum(["router", "ai", "code"]).catch("code"), tok
 const THREAD_LIMIT = 100;
 
 /** The current thread (loop 11.3: the newest order's chat), made when there is none yet. */
-export async function ensureChat(tx: Tx, userId: string): Promise<string> {
+async function ensureChat(tx: Tx, userId: string): Promise<string> {
   const id = await currentChatId(tx);
   if (id) return id;
   const [c] = await tx.insert(chats).values({ userId }).returning({ id: chats.id });

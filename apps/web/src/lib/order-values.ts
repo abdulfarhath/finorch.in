@@ -30,7 +30,7 @@ const DENY = new Set([
 ]);
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 // A label's bracketed note is a hint, not the value's kind: "Legal Name of the Business (As mentioned in PAN)" is a name.
-export const deniedName = (name: string, label: string) =>
+const deniedName = (name: string, label: string) =>
   [...words(name), ...words(label.replace(/\([^)]*\)/g, " "))].some((w) => DENY.has(w));
 
 const tool: CodeTool = {
@@ -59,7 +59,7 @@ const zOut = z.object({
 });
 
 /** The order's own characters for `quote`, or null when the quote is not a piece of the order. */
-export function verifyQuote(order: string, quote: string | null): string | null {
+function verifyQuote(order: string, quote: string | null): string | null {
   const q = (quote ?? "").trim();
   if (q.length < 1 || q.length > QUOTE_MAX) return null;
   let at = order.indexOf(q);
@@ -75,7 +75,7 @@ export function verifyQuote(order: string, quote: string | null): string | null 
  * The quote without the field name in front of it: "Legal Name Fakecorp Testing" for "Legal Name of the Business"
  * -> "Fakecorp Testing". Only when at least the first two words of the label lead the quote and something follows.
  */
-export function withoutLabel(quote: string | null, label: string): string | null {
+function withoutLabel(quote: string | null, label: string): string | null {
   if (!quote) return quote;
   const lw = label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const parts = quote.split(/\s+/);
@@ -145,7 +145,7 @@ const TO_VERB: ReadonlySet<string> = new Set([
   "remind", "reply", "share", "see", "be", "do", "make", "join", "wait", "stop", "start",
 ]);
 
-export type OrderFilled = { name: string; label: string; quote: string };
+type OrderFilled = { name: string; label: string; quote: string };
 
 /**
  * Tries to fill `items` (session value names + labels) from `order`. M9 H3: a message-like value is first taken by
