@@ -32,6 +32,8 @@ scenario("whatsapp:list-order-changes-opens-right-row", {}, async (w) => {
   const known = card?.data.known as { subagentId: string; taskText: string } | undefined;
   assert.ok(known, "the known skill is offered in the new chat");
   await w.human.action({ type: "run_start", subagentId: known.subagentId, taskText: known.taskText });
+  // Review (land13): [run it] must REPLAY the learned skill on the changed list (the scenario's point), not learn again.
+  assert.equal((await lastRun(w))?.mode, "replay", "[run it] replays the learned skill");
   await approveSend(w);
   assert.deepEqual(w.opened().slice(before), ["chinnu"], "the second run opened chinnu's chat");
   assert.equal((await lastRun(w))?.status, "done");
