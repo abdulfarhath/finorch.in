@@ -9,7 +9,7 @@
 | `finorch-logo-dark-bg.png` | Master with a transparent background, for dark surfaces |
 | `finorch-logo-light-bg.png` | Same, white letters and O ring made charcoal `#2B2E32`, for light surfaces |
 | `finorch-wordmark-on-{dark,light}.png` | The two above trimmed to the letters, 120 px tall (UI) |
-| `finorch-icon-{16,32,48,128,180,512}.png` | The O alone, on the master's black (favicon, app and extension icons) |
+| `finorch-icon-{16,32,48,128,180,512}.png` | The O on the master's black, in a rounded square tile that fills the icon (D-155, owner 6 Dec: bigger, best visible). Browser tab, extension toolbar and extensions page, phone-width menu |
 | `logo-sheet.html` | All of them on dark and light |
 
 Where it is used: web favicon (`apps/web/src/app/icon.png`, `apple-icon.png`), the menu icon

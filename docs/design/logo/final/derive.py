@@ -28,6 +28,7 @@ ICON_SIZES = [16, 32, 48, 128, 180, 512]
 UI_FILES = ["finorch-wordmark-on-dark.png", "finorch-wordmark-on-light.png", "finorch-icon-16.png",
             "finorch-icon-32.png", "finorch-icon-48.png", "finorch-icon-128.png", "finorch-icon-180.png"]
 COPIES = [ROOT / "apps/web/public/brand", ROOT / "apps/extension/static/brand"]  # served by the app and the extension
+TAB_ICON = ROOT / "apps/web/src/app/icon.png"  # the web app's browser tab icon
 
 
 def components(mask):
@@ -123,15 +124,15 @@ def main():
         side = int(max(ox.max() - ox.min(), oy.max() - oy.min()) * scale)
         return (int(mx - side / 2), int(my - side / 2), int(mx - side / 2) + side, int(my - side / 2) + side)
 
-    # tab / menu / extension icons: the O alone on a transparent background (owner, 6 Dec: "no background,
-    # like the ChatGPT tab icon"); the rim keeps its soft edge as alpha; tight crop so it reads at 16 px
-    icon_alpha = np.where(o_mask, alpha, 0)
-    icon_rgba = np.dstack([np.clip(dark_rgb, 0, 255), icon_alpha]).astype(np.uint8)
-    crop = Image.fromarray(icon_rgba, "RGBA").crop(square(1.02))
+    # tab / menu / extension icons (owner, 6 Dec 15:54, D-155: "bigger, best visible"): the O is a wide oval, so
+    # alone on a transparent square it filled only ~78% of the height. Now the O sits on the master's own black,
+    # cut almost to its width, in a rounded square tile that fills the whole icon. The O stays the master's pixels.
+    o_on_black = Image.fromarray(np.where(o_mask[..., None], rgb, bg_colour).astype(np.uint8))
+    tile_src = o_on_black.crop(square(1.06))
     for n in ICON_SIZES:
-        crop.resize((n, n), Image.LANCZOS).save(HERE / f"finorch-icon-{n}.png")
-    # iOS home screen fills a transparent icon with black anyway: keep the O on the master's own black
-    tile = Image.fromarray(np.where(o_mask[..., None], rgb, bg_colour).astype(np.uint8)).crop(square(1.1))
+        rounded(tile_src, n).save(HERE / f"finorch-icon-{n}.png")
+    # iOS home screen rounds the corners itself: a square tile with a little more room
+    tile = o_on_black.crop(square(1.1))
     tile.resize((180, 180), Image.LANCZOS).save(HERE / "finorch-apple-icon-180.png")
 
     sheet()
@@ -141,7 +142,20 @@ def main():
         dest.mkdir(parents=True)
         for f in UI_FILES:
             shutil.copyfile(HERE / f, dest / f)
-    print(f"wrote {len(files)} files and copied them to {len(COPIES)} app folders")
+    # the browser tab icon of the web app (Next.js serves app/icon.png as the favicon)
+    shutil.copyfile(HERE / "finorch-icon-32.png", TAB_ICON)
+    print(f"wrote {len(files)} files and copied them to {len(COPIES)} app folders and {TAB_ICON.name}")
+
+
+def rounded(src, n):
+    """`src` scaled to n x n with rounded corners (radius 22% of the side); outside the corners transparent.
+    The corner mask is drawn 4x larger and scaled down, so its edge is smooth even at 16 px."""
+    big = 4 * n
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, big - 1, big - 1), radius=round(0.22 * big), fill=255)
+    out = src.resize((n, n), Image.LANCZOS).convert("RGBA")
+    out.putalpha(mask.resize((n, n), Image.LANCZOS))
+    return out
 
 
 def save(rgb, alpha, name):
