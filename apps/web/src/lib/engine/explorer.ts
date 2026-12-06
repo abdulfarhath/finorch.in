@@ -130,43 +130,6 @@ export function explorerVars(
   };
 }
 
-/**
- * textHash -> value name (exact tags) and bindHash -> value name with the session's salt (H1 starts-with tags) of
- * every filled value of the session. Hashes taken at write time only, no decrypt.
- */
-async function sessionValueTags(tx: Tx, sessionId: string): Promise<{ exact: Map<string, string>; prefix: PrefixTags }> {
-  const rows = await tx.select({ name: sessionValues.name, h: sessionValues.textHash, b: sessionValues.bindHash })
-    .from(sessionValues).where(eq(sessionValues.sessionId, sessionId));
-  const filled = rows.filter((r) => r.h !== ASKED_HASH);
-  const [s] = await tx.select({ salt: workSessions.bindSalt }).from(workSessions).where(eq(workSessions.id, sessionId)).limit(1);
-  return {
-    exact: new Map(filled.map((r) => [r.h, r.name])),
-    prefix: { salt: s?.salt ?? "", hashes: s ? new Map(filled.map((r) => [r.b, r.name])) : new Map() },
-  };
-}
-
-/**
- * The explorer prompt vars from what explore() read (pure; tested). M5 D3: the user's approved rules (site + me) go
- * first in `guide` as "Rules the user taught you:" (lib/memory), before the hints and the guide.
- */
-export function explorerVars(
-  input: Pick<ExplorerInput, "goal" | "guide" | "done" | "lastError" | "note" | "snap">,
-  got: { values: { name: string; label: string; filled: boolean }[]; files: { name: string; label: string }[]; sites: string[]; rules: Pick<MemoryRow, "text">[]; table?: string },
-) {
-  return {
-    goal: input.goal.slice(0, 500),
-    guide: (guideWithRules(input.guide, got.rules) ?? "").slice(0, 4000),
-    // Names + labels + whether the session has the value yet; never the value (R2). Then what a "[session.x]" tag means.
-    value_names: valueNamesBlock(got.values),
-    file_names: list(got.files.map((f) => `${f.name}: ${f.label}`)),
-    // D-101: the kit prompt says "OPEN: only a URL on an allowed site"; code adds how a new site works (prompt text unchanged).
-    allowed_sites: `${list(got.sites)}\n${NEW_SITE_NOTE}`,
-    done_steps: doneList(input.done),
-    last_error: [input.lastError, input.note].filter(Boolean).join("\n").slice(0, 500),
-    snapshot: got.table ?? "(no page is open yet: use OPEN with the https address of the site for this task)",
-  };
-}
-
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: ExploreAct; turns: number }> {
   const values = await sessionValueNames(tx, input.sessionId);

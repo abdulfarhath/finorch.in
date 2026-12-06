@@ -434,6 +434,67 @@
           "passes": true
         }
       ]
+    },
+    {
+      "id": "M12",
+      "title": "Claude Code agent parity (owner 6 Dec, Part J)",
+      "items": [
+        {
+          "id": "J1",
+          "what": "Live test of the brain with the real model (owner runs it: no paid calls by the agent)",
+          "passes": false
+        },
+        {
+          "id": "J2",
+          "what": "Live plan list: brain tool plan(items), one plan card per run updated in place, ticked from run events",
+          "passes": false
+        },
+        {
+          "id": "J3",
+          "what": "Ask, then click: SUBMIT/SEND gate becomes approve gate [Yes] [No, do this instead]; Yes = extension clicks the saved element; PAYMENT/OTP/CAPTCHA/DSC/EVC stay user's (D-cc2)",
+          "passes": false
+        },
+        {
+          "id": "J4",
+          "what": "Login fill: code types user name + vault password (secret kind, AI-blind) before LOGIN gate; user types captcha, presses Login (D-cc1)",
+          "passes": false
+        },
+        {
+          "id": "J5",
+          "what": "Hand-off words: one sentence + one button per kind (signed in / captcha done / OTP done)",
+          "passes": false
+        },
+        {
+          "id": "J6",
+          "what": "Interrupt now: abort_step frame cuts the current step; guidance used on the next step",
+          "passes": false
+        },
+        {
+          "id": "J7",
+          "what": "Side task: start() with an open run parks it, runs the new task, then asks Back to <goal>? [resume]",
+          "passes": false
+        },
+        {
+          "id": "J8",
+          "what": "ask_choice tool: 2-4 code-built option buttons + other",
+          "passes": false
+        },
+        {
+          "id": "J9",
+          "what": "Memory: rolling summary of older turns; 'using your rule' line",
+          "passes": false
+        },
+        {
+          "id": "J10",
+          "what": "What I see: grey line with page title + current field label (value-blind)",
+          "passes": false
+        },
+        {
+          "id": "J11",
+          "what": "End summary + 'saved as <name>: next time about N tokens instead of M'",
+          "passes": false
+        }
+      ]
     }
   ],
   "owner_must": [
