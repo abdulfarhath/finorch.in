@@ -20,6 +20,9 @@ const SITE_NAMES: readonly [RegExp, string][] = [
 /** Mail and message sites: there the final submit is a "Send" button (D-108: the user presses it). */
 const SEND_SITES = /(^|\.)(whatsapp\.com|mail\.google\.com|outlook\.(live|office|office365)\.com|telegram\.org|slack\.com|messenger\.com|discord\.com|teams\.microsoft\.com|mail\.yahoo\.com|proton\.me)$/;
 
+/** A mail or message site: its final submit is "Send". */
+export const isSendSite = (host: string | null | undefined): boolean => SEND_SITES.test((host ?? "").toLowerCase());
+
 /** "WhatsApp" for web.whatsapp.com; "example.org" for www.example.org; "the site" when unknown. */
 export function siteName(host: string | null | undefined): string {
   const h = (host ?? "").trim().toLowerCase().replace(/\.$/, "");
@@ -33,32 +36,42 @@ export function siteName(host: string | null | undefined): string {
 /** Gate kinds (packages/shared gateKind, the your_turn Checkpoint, hand-over kinds) to one word set. */
 const KIND_ALIAS: Record<string, string> = { AADHAAR_OTP: "AADHAAR", GSK_VISIT: "GSK" };
 
+/** Sites whose sign-in is a QR code scanned with the phone: no login to fill, no captcha. */
+const QR_SITES = /(^|\.)(whatsapp\.com|telegram\.org)$/;
+
 export type HandoffWords = {
-  /** The ONE primary button: what the user did ("I signed in"). Pressing it = the existing `continue`. */
+  /** The ONE primary button: what the user did ("signed in"). Pressing it = the existing `continue`. */
   button: string;
-  /** One short line above it: what to do, where. */
+  /** ONE sentence: what to do, in the site (by its name). */
   line: string;
 };
 
-/** C4: the words of a hand-off card from its gate kind and the run's host. Unknown kinds (stuck, BLOCKED): "done". */
+/**
+ * M12 J5 (owner: "like a Claude Code agent: it fills the login, shows me one card [signed in]"): one sentence and one
+ * button per hand-off kind. LOGIN assumes the code filled the login (J4); a QR sign-in site gets its own words.
+ * SUBMIT keeps its D-108 words (field review uses them). Unknown kinds (stuck, BLOCKED): "done".
+ */
 export function handoffWords(kind: string, site: string | null | undefined): HandoffWords {
   const s = siteName(site);
-  const then = "in the tab, then press the button.";
+  const host = (site ?? "").toLowerCase();
   switch (KIND_ALIAS[kind] ?? kind) {
-    case "LOGIN": return { button: "I signed in", line: `Sign in to ${s} ${then}` };
-    case "OTP": return { button: "I entered the code", line: `Enter the code on ${s} ${then}` };
-    case "AADHAAR": return { button: "I entered the code", line: `Enter the Aadhaar OTP on ${s} ${then}` };
-    case "CAPTCHA": return { button: "captcha done", line: `Fill the captcha on ${s} ${then}` };
-    case "PAYMENT": return { button: "I paid", line: `Pay on ${s} ${then}` };
+    case "LOGIN":
+      return QR_SITES.test(host)
+        ? { button: "signed in", line: `Scan the QR code to sign in to ${s}.` }
+        : { button: "signed in", line: `I filled your login. Type the captcha and press Login in ${s}.` };
+    case "CAPTCHA": return { button: "captcha done", line: `Type the captcha in ${s}.` };
+    case "OTP": return { button: "OTP done", line: `Type the OTP you got in ${s}.` };
+    case "AADHAAR": return { button: "OTP done", line: `Type the Aadhaar OTP you got in ${s}.` };
+    case "PAYMENT": return { button: "paid", line: `Pay in ${s}. I never pay.` };
     case "SUBMIT":
-      return SEND_SITES.test((site ?? "").toLowerCase())
-        ? { button: "I pressed Send", line: `Press Send on ${s} ${then}` }
-        : { button: "I submitted", line: `Submit on ${s} ${then}` };
-    case "DSC": return { button: "done", line: `Sign with your DSC on ${s} ${then}` };
-    case "EVC": return { button: "done", line: `Verify with EVC on ${s} ${then}` };
-    case "GSK": return { button: "done", line: "Finish the GSK visit step, then press the button." };
-    case "REVIEW": return { button: "done", line: `Check the fields on ${s} ${then}` };
-    default: return { button: "done", line: `Do it on ${s} ${then}` };
+      return isSendSite(host)
+        ? { button: "I pressed Send", line: `Press Send in ${s}.` }
+        : { button: "I submitted", line: `Submit in ${s}.` };
+    case "DSC": return { button: "done", line: `Sign with your DSC in ${s}.` };
+    case "EVC": return { button: "done", line: `Verify with EVC in ${s}.` };
+    case "GSK": return { button: "done", line: "Finish the GSK visit step." };
+    case "REVIEW": return { button: "done", line: `Check the fields in ${s}.` };
+    default: return { button: "done", line: `Do this step in ${s}.` };
   }
 }
 

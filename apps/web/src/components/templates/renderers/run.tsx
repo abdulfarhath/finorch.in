@@ -10,7 +10,7 @@ import type {
   YourTurnData,
 } from "../schemas";
 import { handoffWords, workingWord } from "../handoff";
-import { collapseLines, fieldName, maskValue, reviewWords, stepLines } from "../say";
+import { collapseLines, fieldName, maskValue, resultWords, reviewWords, stepLines } from "../say";
 import { ENUMS, TERMS, type RuleVerdict, type StepMethod } from "../shared-shim";
 import {
   Btn, fmtBytes, fmtDuration, methodWord, Pending, RUN_STATE, Say, VERDICT, type RendererProps,
@@ -123,6 +123,7 @@ export function RunProgress({ data, onAction }: RendererProps<RunProgressData>) 
           </li>
         ))}
       </ol>
+      {live && f.seen && <p className="tpl-seen">{f.seen}</p>}
       {(open && lines.length > 4 || live) && (
         <div className="tpl-run__acts">
           {open && lines.length > 4 && <button type="button" className="tpl-tiny" aria-expanded={true} onClick={() => setOpen(false)}>show less</button>}
@@ -187,7 +188,7 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
     e.preventDefault();
     onAction({ type: "gate_input_save", runId: data.runId, stepNo: data.stepNo, value });
   };
-  // M10 I7: one sentence and the buttons inline. A private step says in the same sentence that nothing is seen.
+  // M10 I7 / M12 J5: ONE sentence (handoffWords, by kind) and the buttons inline.
   return (
     <div data-turn={data.runId}>
       <Say
@@ -202,7 +203,6 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
         <p className="tpl-wrap">
           {own && <>{own} </>}
           {words.line}
-          {PRIVATE_STEP.has(data.kind) && " I don’t see what you type."}
         </p>
         {data.needsInput && (
           <form className="tpl-inline" onSubmit={save}>
@@ -224,9 +224,6 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
     </div>
   );
 }
-
-/** Steps whose typing the user does alone: the sentence says the AI does not see it. */
-const PRIVATE_STEP: ReadonlySet<string> = new Set(["LOGIN", "OTP", "AADHAAR_OTP", "CAPTCHA", "PAYMENT", "DSC", "EVC"]);
 
 // ---- 3.7 field_review ----
 /**
@@ -318,9 +315,21 @@ export function RuleConfirm({ data, onAction }: RendererProps<RuleConfirmData>) 
 }
 
 // ---- 3.10 result ----
-/** M10 I7: the result as words: the summary, one small facts line, the [Save] box, evidence as a short list (no table). */
+/**
+ * M10 I7 / M12 J11: the end of a run as words: ONE sentence of what was done (resultWords: "Done: opened WhatsApp, …"),
+ * then a learning run's name field + [Save] (the one primary) and one small line "next time about N tokens instead of
+ * M"; after [Save] it says "Saved as <name>. …" and the field is gone. Old or unfinished runs keep their summary and
+ * the small facts line. Evidence is a short list (no table).
+ */
 export function Result({ data, onAction }: RendererProps<ResultData>) {
   const f = data.facts;
+  const w = resultWords({
+    summary: data.summary, status: f?.status ?? "", mode: f?.mode, did: f?.did, site: f?.site, tokens: f?.tokens ?? 0,
+    replayTokens: f?.replayTokens, savedAs: f?.savedAs,
+  });
+  const saving = !!data.save && !f?.savedAs;
+  // a replay that made a new draft (repair): its change summary under the sentence
+  const fine = w.next ?? (f?.mode === "replay" && data.save && w.line !== data.summary ? data.summary : null);
   const byMethod = f
     ? Object.entries(f.stepsByMethod)
         .filter(([, n]) => n > 0)
@@ -330,16 +339,16 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
   return (
     <Say
       label={f ? f.title : TERMS.run}
-      actions={
+      actions={saving ? undefined : (
         <>
           <Btn onClick={() => onAction({ type: "open_run", runId: data.runId })}>open {TERMS.run}</Btn>
           <Btn onClick={() => onAction({ type: "run_again", runId: data.runId })}>{TERMS.run} again</Btn>
         </>
-      }
+      )}
       foot={<RunThumbs runId={data.runId} onAction={onAction} />}
     >
-      <p className="tpl-wrap">{data.summary}</p>
-      {f && (
+      <p className="tpl-wrap">{w.line}</p>
+      {f && w.line === data.summary && (
         <p className="tpl-fine">
           {RUN_STATE[f.status].word} · {steps} {steps === 1 ? "step" : "steps"}
           {byMethod.length > 0 && ` (${byMethod.join(", ")})`} · {fmtDuration(f.durationSec)}
@@ -347,7 +356,8 @@ export function Result({ data, onAction }: RendererProps<ResultData>) {
           {f.agent && <> · {DECK_TERMS.savedUnder(f.agent)}</>}
         </p>
       )}
-      {data.save && <SaveBox save={data.save} onAction={onAction} />}
+      {saving && data.save && <SaveBox save={data.save} onAction={onAction} />}
+      {fine && <p className="tpl-fine">{fine}</p>}
       {f && f.evidence.length > 0 && (
         <ul className="tpl-vals" aria-label="evidence">
           {f.evidence.map((e) => (

@@ -14,8 +14,8 @@ test("the copy is the same code as the app's word table", () => {
 });
 
 test("the panel's one button says what the user did, as in the app", () => {
-  assert.equal(handoffWords("LOGIN", "web.whatsapp.com").button, "I signed in");
-  assert.equal(handoffWords("OTP", "services.gst.gov.in").button, "I entered the code");
+  assert.equal(handoffWords("LOGIN", "web.whatsapp.com").button, "signed in");
+  assert.equal(handoffWords("OTP", "services.gst.gov.in").button, "OTP done");
   assert.equal(handoffWords("SUBMIT", "web.whatsapp.com").button, "I pressed Send");
   assert.equal(handoffWords("BLOCKED", "example.org").button, "done");
   assert.equal(workingLine("open chinnu chat"), "opening chinnu chat…");

@@ -116,6 +116,11 @@ export interface TrainingLoopState {
     planStep?: number;
   };
   /**
+   * M12 J10: what the run looked at when it sent the last act (apps/web lib/engine/seen.ts): the page's first heading
+   * and the label + role of the control. Value-blind: labels only, a label equal to a session value is dropped.
+   */
+  seen?: { page?: string; target?: { role: string; label: string } };
+  /**
    * Loop guard: the last acts that ran (newest last, max 4), as value-blind keys (op, target role + label, value
    * NAME). `moved` = the act led to another URL path (paging: a repeat is then not a loop); B4: a path that is the
    * page it came from, or the page before that (a reload, a back-and-forth), is not "moved". `from` = the path it ran on.

@@ -14,6 +14,7 @@ import {
 } from "@orchesh/db";
 import { ENUMS } from "@orchesh/shared";
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
+import { seenLine } from "@/components/templates/say";
 import type * as S from "@/components/templates/schemas";
 import { isGovHost } from "../gov";
 import { extractHosts } from "../site-check";
@@ -138,6 +139,8 @@ async function runHead(tx: Tx, runId: string | undefined) {
     .where(eq(runs.id, runId)).limit(1);
   return r ?? null;
 }
+
+const ENDED_RUN: ReadonlySet<string> = new Set(["done", "failed", "stopped"]);
 
 const runTitle = (r: { subagent: string | null; goal: string | null }) => clip(r.subagent ?? r.goal ?? "training", 120);
 
@@ -301,6 +304,8 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
       elapsedSec: Math.max(0, Math.round((end - start) / 1000)),
       now: r.status === "running" ? workingIntent(ls?.loopState, names) : null,
       ...(ls?.loopState?.plan?.length ? { plan: planFacts(ls.loopState, r.status) } : {}),
+      // M12 J10: what the run looks at (value-blind), only while it is live.
+      seen: ENDED_RUN.has(r.status) ? null : seenLine(ls?.loopState.training?.seen ?? (ls?.loopState.site ? {} : null), ls?.loopState.site),
     };
   },
 
@@ -345,8 +350,9 @@ const TRAINING_LABEL = "training run";
 /**
  * Templates whose facts change while the card is on screen; re-enriched when the thread is read. M10 I7: field_review
  * too, so its sentence names the run's site (older cards were stored without it) and a field edit shows at once.
+ * M12 J11: result too, so after [Save] the card says "Saved as <name>" (and older cards get the end sentence).
  */
-export const LIVE_TEMPLATES: ReadonlySet<TemplateCardValue["t"]> = new Set(["run_progress", "your_turn", "field_review"]);
+export const LIVE_TEMPLATES: ReadonlySet<TemplateCardValue["t"]> = new Set(["run_progress", "your_turn", "field_review", "result"]);
 
 /**
  * Adds DB facts to a checked card and checks the result with the stored schema. Any `facts` already on the card

@@ -50,6 +50,7 @@ import {
   actionStep, actKey, checkSavedSteps, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
+import { seenOf } from "./seen";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
@@ -562,6 +563,9 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
       if (v === null) return "missing" as const;
       extra.value = v; // PRIVACY: in memory until the frame leaves, then dropped
     }
+    // M12 J10: the "what I see" line (page heading, the control's label); OPEN leaves the page, so nothing of it.
+    const held = snap && a.op !== "OPEN" ? await sessionValueHashes(t, l.sessionId) : undefined;
+    const seen = held ? seenOf(snap, a.target_id, (s) => held.has(textHash(s))) : {};
     return updateTraining(t, l.runId, (tr, ls) => {
       const id = `a${tr.acts + 1}`;
       tr.acts += 1;
@@ -572,6 +576,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
         ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
       };
       if (act.plan_step && ls.plan) ls.planAt = Math.min(act.plan_step, ls.plan.length);
+      tr.seen = seen;
       if (a.value) ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), a.value])].slice(0, 200);
       ls.stepsExpected = Math.max(ls.stepsExpected ?? 0, tr.steps.length + 3);
       extra.step_id = stepIdOf(tr.nextNo);

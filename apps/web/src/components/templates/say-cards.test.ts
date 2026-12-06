@@ -41,10 +41,10 @@ test("I7: field review is one sentence + ONE primary with the hand-off word + a 
   assert.doesNotMatch(h, /<h3/, "no title bar");
 });
 
-test("I7: your-turn: one sentence, buttons inline, no title bar, private step says nothing is seen", () => {
+test("I7 / J5: your-turn: one sentence, buttons inline, no title bar", () => {
   const h = html("your_turn", { runId: ID, stepNo: 1, kind: "LOGIN", instructions: ["x"], facts: {
     runLabel: "run 1", title: "t", who: "cyan", openedAt: "2026-12-06T10:00:00.000Z", deadlineAt: null, site: "web.whatsapp.com" } });
-  assert.match(h, /<p class="tpl-wrap">Sign in to WhatsApp in the tab, then press the button\. I don’t see what you type\.<\/p>/);
+  assert.match(h, /<p class="tpl-wrap">Scan the QR code to sign in to WhatsApp\.<\/p>/);
   assert.doesNotMatch(h, /<h3|class="note"/);
   assert.equal(primaries(h), 1);
 });
@@ -102,4 +102,108 @@ test("I7: a rule for the whole site says 'New site', not a star in quotes", () =
   const h = html("rule_confirm", { domain: "example.org", action: "*", proposal: "human", reason: "No terms found.", sources: [] });
   assert.match(h, /New site: example\.org\. I suggest: you do it\. No terms found\./);
   assert.doesNotMatch(h, /“\*”/);
+});
+
+// ---- M12 J10: "what I see" ----
+import { seenLine } from "./say";
+
+test("J10 seenLine: on <page> · <control>, value-blind, site name when no heading", () => {
+  assert.equal(seenLine({ page: "New GST registration", target: { role: "textbox", label: "Legal name" } }, "services.gst.gov.in"), "on New GST registration · Legal name box");
+  assert.equal(seenLine({ target: { role: "button", label: "Send" } }, "web.whatsapp.com"), "on WhatsApp · Send button");
+  assert.equal(seenLine({ target: { role: "button", label: "Send button" } }, "web.whatsapp.com"), "on WhatsApp · Send button");
+  assert.equal(seenLine({ target: { role: "row", label: "Family group" } }, "web.whatsapp.com"), "on WhatsApp · Family group");
+  assert.equal(seenLine({ target: { role: "combobox", label: "State" } }, null), "on the site · State list");
+  assert.equal(seenLine({}, "web.whatsapp.com"), "on WhatsApp");
+  assert.equal(seenLine(undefined, null), null);
+  assert.equal(seenLine({ page: "Results for [session.q]" }, null), "on Results for");
+});
+
+const runFacts = (status: string, seen: string | null) => ({
+  runLabel: "run 1", title: "t", who: "cyan", mode: "training", status,
+  steps: [{ no: 1, title: "open web.whatsapp.com", method: "ai", status: "done", tokens: null }],
+  totalSteps: 1, tokens: 10, elapsedSec: 5, now: status === "running" ? "search chinnu" : null, seen,
+});
+
+test("J10: a live run shows one grey 'what I see' line under its steps; an ended run does not", () => {
+  const live = html("run_progress", { runId: ID, facts: runFacts("running", "on WhatsApp · Search box") });
+  assert.match(live, /<p class="tpl-seen">on WhatsApp · Search box<\/p>/);
+  assert.ok(live.indexOf("tpl-seen") > live.indexOf("tpl-lines"), "under the step lines");
+  for (const st of ["done", "failed", "stopped"]) {
+    assert.doesNotMatch(html("run_progress", { runId: ID, facts: runFacts(st, "on WhatsApp · Search box") }), /tpl-seen/, st);
+  }
+  assert.doesNotMatch(html("run_progress", { runId: ID, facts: runFacts("running", null) }), /tpl-seen/);
+});
+
+// ---- M12 J11: end summary ----
+import { resultWords } from "./say";
+
+const WA_DID = [
+  { text: "open web.whatsapp.com", by: "ai" as const },
+  { text: "search chinnu", by: "ai" as const },
+  { text: "type [session.message] in the message box", by: "ai" as const },
+  { text: "you: submit", by: "gate" as const, gate: "SUBMIT" },
+];
+
+test("J11 resultWords: a learning run: one sentence of what was done, code-built from the steps", () => {
+  const w = resultWords({ summary: "4 steps saved.", status: "done", mode: "training", did: WA_DID, site: "web.whatsapp.com", tokens: 41200, replayTokens: 200, savedAs: null });
+  assert.equal(w.line, "Done: opened WhatsApp, searched chinnu, typed in the message box, you sent it.");
+  assert.equal(w.next, "Save it, and next time it runs from the script: about 200 tokens instead of 41,200.");
+  assert.doesNotMatch(w.line, /session|\[/);
+});
+
+test("J11 resultWords: once saved: Saved as <name>, with about N instead of M", () => {
+  const w = resultWords({ summary: "x", status: "done", mode: "training", did: WA_DID, site: "web.whatsapp.com", tokens: 41200, replayTokens: 200, savedAs: "Message chinnu" });
+  assert.equal(w.next, "Saved as Message chinnu. Next time it runs from the script: about 200 tokens instead of 41,200.");
+});
+
+test("J11 resultWords: gate and user steps say what the user did; long runs are cut", () => {
+  const did = [
+    { text: "open services.gst.gov.in", by: "ai" as const },
+    { text: "you: login", by: "gate" as const, gate: "LOGIN" },
+    { text: "you: captcha", by: "gate" as const, gate: "CAPTCHA" },
+    { text: "fill Legal name", by: "ai" as const },
+    { text: "fill PAN", by: "ai" as const },
+    { text: "click Next", by: "you" as const },
+    { text: "you: submit", by: "gate" as const, gate: "SUBMIT" },
+  ];
+  const w = resultWords({ summary: "x", status: "done", mode: "training", did, site: "services.gst.gov.in", tokens: 900, replayTokens: 3, savedAs: null });
+  assert.equal(w.line, "Done: opened the GST portal, you signed in, you typed the captcha, 3 more steps, you submitted it.");
+  assert.equal(w.next, "Save it, and next time it runs from the script: almost no tokens instead of 900.");
+});
+
+test("J11 resultWords: a replay run: done with the saved script in N tokens", () => {
+  const w = resultWords({ summary: "WhatsApp: all saved steps done.", status: "done", mode: "replay", tokens: 0, savedAs: null });
+  assert.equal(w.line, "Done with the saved script in 0 tokens.");
+  assert.equal(w.next, null);
+});
+
+test("J11 resultWords: a run that did not finish, or old facts: its own summary", () => {
+  assert.deepEqual(resultWords({ summary: "Stopped by you.", status: "stopped", mode: "training", did: WA_DID, tokens: 10 }), { line: "Stopped by you.", next: null });
+  assert.deepEqual(resultWords({ summary: "4 steps saved.", status: "done", tokens: 10 }), { line: "4 steps saved.", next: null });
+});
+
+const resultCard = (facts: Record<string, unknown>, save = true) => html("result", {
+  runId: ID, summary: "4 steps saved.",
+  ...(save ? { save: { draftSkillId: ID, name: "Message chinnu", agentId: ID } } : {}),
+  facts: {
+    runLabel: "run 1", title: "Message chinnu", who: "cyan", agent: null, status: "done", durationSec: 40, refValue: null,
+    stepsByMethod: { ai: 3 }, tokens: 41200, evidence: [], mode: "training", site: "web.whatsapp.com", did: WA_DID,
+    replayTokens: 200, savedAs: null, ...facts,
+  },
+});
+
+test("J11 result card: one sentence + name field + [Save] as the ONE primary", () => {
+  const h = resultCard({});
+  assert.match(h, /<p class="tpl-wrap">Done: opened WhatsApp, searched chinnu, typed in the message box, you sent it\.<\/p>/);
+  assert.match(h, /<input[^>]*value="Message chinnu"/);
+  assert.equal(primaries(h), 1);
+  assert.match(h, /about 200 tokens instead of 41,200/);
+  assert.doesNotMatch(h, /run again/);
+});
+
+test("J11 result card: after Save: no field, no primary, Saved as <name>", () => {
+  const h = resultCard({ savedAs: "Message chinnu" });
+  assert.doesNotMatch(h, /<input/);
+  assert.equal(primaries(h), 0);
+  assert.match(h, /Saved as Message chinnu\. Next time it runs from the script: about 200 tokens instead of 41,200\./);
 });

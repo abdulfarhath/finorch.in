@@ -128,6 +128,8 @@ export const runProgress = withFacts(
     now: Short.nullable().optional(),
     /** Owner 6 Dec 2026: the chat's plan as a live checklist. `you`: the user's step and the run waits for it. */
     plan: z.array(z.strictObject({ text: Short, state: z.enum(["todo", "now", "done", "you"]) })).max(8).optional(),
+    /** M12 J10: "on <page> · <control>" (say.ts seenLine) from the last act's value-blind facts; null once ended. */
+    seen: Short.nullable().optional(),
   }),
 );
 
@@ -250,6 +252,13 @@ export const result = withFacts(
         }),
       )
       .max(50),
+    /** M12 J11 (all optional: older cards): the run's mode and host, its saved steps (intents, value-blind), the
+     * estimate for a replay of the saved script (about N tokens), and the saved subagent's name once [Save] ran. */
+    mode: z.enum(ENUMS.runMode).optional(),
+    site: z.string().max(253).nullable().optional(),
+    did: z.array(z.strictObject({ text: Short, by: z.enum(["ai", "you", "gate"]), gate: Short.optional() })).max(200).optional(),
+    replayTokens: Tokens.nullable().optional(),
+    savedAs: Short.nullable().optional(),
   }),
 );
 

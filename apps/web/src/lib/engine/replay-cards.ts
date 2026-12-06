@@ -20,6 +20,7 @@ import { ENUMS, type HandoverKind, type Recipe, type StepMethod } from "@orchesh
 import { parseTemplate, type TemplateCardValue } from "@/components/templates/parse";
 import type * as T from "@/components/templates/schemas";
 import { KIND_LABEL } from "../evidence";
+import { doneSteps, replayEstimate } from "./end-summary";
 import { appendCard, chatOf } from "../orchestrator-chat";
 
 type Palette = (typeof ENUMS.agentPalette)[number];
@@ -159,10 +160,24 @@ export async function runTokens(tx: Tx, runId: string): Promise<number> {
   return u?.n ?? 0;
 }
 
+/** M12 J11: average tokens (ai_usage) of a subagent's finished replay runs; null when it has none yet. */
+async function replayAverage(tx: Tx, subagentId: string): Promise<number | null> {
+  const per = tx.select({
+    id: runs.id,
+    n: sql<number>`coalesce(sum(${aiUsage.inputT} + ${aiUsage.outputT} + ${aiUsage.cacheReadT} + ${aiUsage.cacheWriteT}), 0)`.as("n"),
+  }).from(runs).innerJoin(skills, eq(skills.id, runs.skillId)).leftJoin(aiUsage, eq(aiUsage.runId, runs.id))
+    .where(and(eq(skills.subagentId, subagentId), eq(runs.mode, "replay"), eq(runs.status, "done")))
+    .groupBy(runs.id).as("per");
+  const [a] = await tx.select({ avg: sql<number | null>`round(avg(${per.n}))::int` }).from(per);
+  return a?.avg ?? null;
+}
+
 export async function resultFacts(tx: Tx, runId: string): Promise<Facts<T.ResultData> | null> {
   const [r] = await tx.select({
     status: runs.status, createdAt: runs.createdAt, startedAt: runs.startedAt, endedAt: runs.endedAt,
     subagent: subagents.name, agentId: subagents.agentId, agent: agents.name,
+    mode: runs.mode, loopState: runs.loopState, subagentId: skills.subagentId,
+    saved: sql<boolean>`coalesce(${skills.status} = 'approved' and ${skills.kmsSignature} is not null, false)`,
   }).from(runs).leftJoin(skills, eq(skills.id, runs.skillId)).leftJoin(subagents, eq(subagents.id, skills.subagentId))
     .leftJoin(agents, eq(agents.id, subagents.agentId))
     .where(eq(runs.id, runId)).limit(1);
@@ -175,6 +190,9 @@ export async function resultFacts(tx: Tx, runId: string): Promise<Facts<T.Result
     .where(eq(evidence.runId, runId)).orderBy(asc(evidence.createdAt)).limit(50);
   const start = (r.startedAt ?? r.createdAt).getTime();
   const end = (r.endedAt ?? new Date()).getTime();
+  // M12 J11: a finished learning run says what it did and about how many tokens its saved script takes next time.
+  const saved = r.mode === "training" ? r.loopState?.training?.steps ?? [] : [];
+  const learned = r.mode === "training" && r.status === "done" && saved.length > 0;
   return {
     runLabel: await runLabel(tx, runId),
     title: clip(r.subagent ?? "training", 120),
@@ -187,6 +205,13 @@ export async function resultFacts(tx: Tx, runId: string): Promise<Facts<T.Result
     tokens: await runTokens(tx, runId),
     // shortcut: evidence sizeBytes is 0 (the evidence table stores no size) — upgrade: store the PNG byte count at upload
     evidence: ev.map((e) => ({ id: e.id, kind: e.kind, label: KIND_LABEL[e.kind] ?? e.kind, sizeBytes: 0 })),
+    mode: r.mode,
+    site: r.loopState?.site?.slice(0, 253) ?? r.loopState?.training?.domains[0]?.slice(0, 253) ?? null,
+    ...(learned ? {
+      did: doneSteps(saved),
+      replayTokens: replayEstimate(r.subagentId ? await replayAverage(tx, r.subagentId) : null, saved),
+      savedAs: r.saved && r.subagent ? clip(r.subagent, 120) : null,
+    } : {}),
   };
 }
 
