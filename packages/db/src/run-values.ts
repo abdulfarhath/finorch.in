@@ -377,10 +377,18 @@ export async function putProfileValue(
   const label = v.label?.trim() ? v.label.trim().slice(0, LABEL_MAX) : undefined;
   const where = and(eq(profileValues.userId, v.userId), eq(profileValues.name, name));
   const [old] = await tx.select({ token: profileValues.vaultToken }).from(profileValues).where(where).limit(1);
-  if (old) {
+  // Migration 0021 moved a profile value WITH its vault row: the old session_values row (history) still points at that
+  // token. Such a token is not sealed again in place (the history row would change); the profile value gets a new one.
+  const shared = old ? (await tx.select({ id: sessionValues.id }).from(sessionValues).where(eq(sessionValues.vaultToken, old.token)).limit(1)).length > 0 : false;
+  if (old && !shared) {
     const sealed = await encrypt(kp, value, old.token);
     await vaultSetCiphertext(tx, old.token, sealed.ciphertext, sealed.dataKeyId);
     await tx.update(profileValues).set({ source: v.source, valid, ...hashes, ...(label ? { label } : {}) }).where(where);
+  } else if (old) {
+    const token = uuidv7();
+    const sealed = await encrypt(kp, value, token);
+    await tx.insert(piiVault).values({ userId: v.userId, sessionId: ps.id, token, piiType: name, ...sealed });
+    await tx.update(profileValues).set({ vaultToken: token, source: v.source, valid, ...hashes, ...(label ? { label } : {}) }).where(where);
   } else {
     const token = uuidv7();
     const sealed = await encrypt(kp, value, token);
@@ -396,11 +404,16 @@ export async function profileValueRows(tx: Tx, userId: string): Promise<{ name: 
     .from(profileValues).where(eq(profileValues.userId, userId)).orderBy(asc(profileValues.name));
 }
 
-/** Removes one profile value and its vault row (the user's "forget" in settings). False when there was none. */
+/**
+ * Removes one profile value and its vault row (the user's "forget" in settings). False when there was none. A value
+ * migration 0021 moved shares its vault row with the old session_values row it came from: the user forgets the value,
+ * so that history row goes too (else the vault row could not be deleted: session_values.vault_token is NOT NULL).
+ */
 export async function forgetProfileValue(tx: Tx, userId: string, name: string): Promise<boolean> {
   const where = and(eq(profileValues.userId, userId), eq(profileValues.name, profileNameOf(name)));
   const [r] = await tx.delete(profileValues).where(where).returning({ token: profileValues.vaultToken });
   if (!r) return false;
+  await tx.delete(sessionValues).where(and(eq(sessionValues.userId, userId), eq(sessionValues.vaultToken, r.token)));
   await tx.delete(piiVault).where(eq(piiVault.token, r.token));
   return true;
 }

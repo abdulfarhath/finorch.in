@@ -15,7 +15,7 @@ import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Tx } from "./client.ts";
 import { audit } from "./audit.ts";
 import {
-  SESSION_RETENTION_DAYS, aiUsage, chatTaskState, evidence, gateEvents, messages, piiVault, runFeedback, runSteps, runs, sessionFiles, sessionValues,
+  SESSION_RETENTION_DAYS, aiUsage, chatTaskState, evidence, gateEvents, messages, piiVault, profileValues, runFeedback, runSteps, runs, sessionFiles, sessionValues,
   teachSessions, users, workSessions,
 } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
@@ -113,7 +113,16 @@ export async function putSessionValue(
 
   const [old] = await tx.select({ token: sessionValues.vaultToken }).from(sessionValues)
     .where(and(eq(sessionValues.sessionId, v.sessionId), eq(sessionValues.name, v.name))).limit(1);
-  if (old) {
+  // CORE2-1: migration 0021 moved a profile value WITH its vault row; this session row may still point at it. Such a
+  // token is never sealed again here (the user's profile value would change): the session row gets a new token.
+  const shared = old ? (await tx.select({ id: profileValues.id }).from(profileValues).where(eq(profileValues.vaultToken, old.token)).limit(1)).length > 0 : false;
+  if (old && shared) {
+    const token = uuidv7();
+    const sealed = await encrypt(kp, value, token);
+    await tx.insert(piiVault).values({ userId: v.userId, sessionId: v.sessionId, token, piiType: v.name, ...sealed });
+    await tx.update(sessionValues).set({ vaultToken: token, source: v.source, valid, ...hashes, ...(v.label ? { label: v.label } : {}) })
+      .where(and(eq(sessionValues.sessionId, v.sessionId), eq(sessionValues.name, v.name)));
+  } else if (old) {
     const sealed = await encrypt(kp, value, old.token);
     await vaultSetCiphertext(tx, old.token, sealed.ciphertext, sealed.dataKeyId);
     await tx.update(sessionValues).set({ source: v.source, valid, ...hashes, ...(v.label ? { label: v.label } : {}) })

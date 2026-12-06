@@ -719,7 +719,7 @@ async function unparkRun(tx: Tx, user: { id: string }, chatId: string, runId: st
  * text that started it (stored as runs.goal): the soldier's values are first taken from it (a new order wins over a
  * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
  */
-async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string): Promise<ExtStart> {
+async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string): Promise<ExtStart> {
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
   if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
   const session = await sessionHere(tx, user, chatId);
@@ -727,7 +727,8 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
   const created = await createRun(tx, { userId: user.id, sessionId: session.id, mode: zRunMode.enum.replay, subagentId, goal });
   // CORE2-1 (V-1, V-2): the run's values are its own: filled from this order below, else recipe default / profile / asked.
-  await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: null });
+  // V-4: "run again" (`keepRunId`) copies the source run's values (source `copied`), as retry does.
+  await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: keepRunId ?? null });
   const mode = await applyRunMode(tx, created);
   await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });
@@ -1149,7 +1150,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           const [r] = await tx.select({ subagentId: skills.subagentId }).from(runs)
             .innerJoin(skills, eq(skills.id, runs.skillId)).where(eq(runs.id, a.runId)).limit(1);
           if (!r) throw new RunError("not_found", SKILL_MSG_TERMS.noSavedToRunAgain);
-          return startSubagentRun(tx, user, c, r.subagentId);
+          return startSubagentRun(tx, user, c, r.subagentId, undefined, a.runId); // CORE2-1 V-4: the source run's values
         });
         return paths({ start });
       }
