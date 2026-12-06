@@ -10,6 +10,8 @@
  *   browser    no API: FINORCH does it in your browser tab today
  *   local      an app on your own computer: press "connect", the extension asks for its permission and tests the link
  *              (C3a TallyPrime, D-157)
+ *   account    a direct link with your own account of the app (C1 OAuth): [connect] when the owner set up its app
+ *              keys (env), else "not set up yet" (C3b Zoho Books, D-163)
  */
 import { z } from "zod";
 
@@ -21,7 +23,7 @@ export const CONNECTOR_GROUPS = [
   { id: "any", name: "Any other app" },
 ] as const;
 
-export const zConnectorState = z.enum(["connected", "soon", "partner", "browser", "local"]);
+export const zConnectorState = z.enum(["connected", "soon", "partner", "browser", "local", "account"]);
 export type ConnectorState = z.infer<typeof zConnectorState>;
 export type ConnectorGroup = (typeof CONNECTOR_GROUPS)[number]["id"];
 
@@ -49,7 +51,7 @@ export const CONNECTORS: readonly Connector[] = [
   c("mca", "MCA21", "finance", "browser", "Company master data and filings in your tab."),
   c("epfo", "EPFO and ESIC", "finance", "browser", "PF and ESI work in your tab."),
   c("tally", "TallyPrime", "finance", "local", "Read ledgers and vouchers from Tally on your computer. Read only."),
-  c("zoho-books", "Zoho Books", "finance", "soon", "Invoices, bills and contacts from Zoho Books (India)."),
+  c("zoho-books", "Zoho Books", "finance", "account", "Read invoices, bills and contacts from Zoho Books (India). Read only."),
   c("quickbooks", "QuickBooks", "finance", "soon", "Invoices and reports from QuickBooks."),
   c("xero", "Xero", "finance", "soon", "Invoices and reports from Xero."),
   c("busy-marg", "Busy and Marg", "finance", "browser", "No open link: FINORCH uses their screens or file exports."),
@@ -98,7 +100,7 @@ export const CONNECTOR_TERMS = {
   lead: "FINORCH works on any website through the extension. A connector is a direct link to an app, so a task needs fewer steps in your tab. FINORCH never sees your values in them.",
   search: "search connectors",
   noMatch: "No connector matches. Use the browser extension: it works on any website.",
-  state: { connected: "connected", soon: "coming soon", partner: "needs a partner", browser: "works in your tab", local: "on your computer" } satisfies Record<ConnectorState, string>,
+  state: { connected: "connected", soon: "coming soon", partner: "needs a partner", browser: "works in your tab", local: "on your computer", account: "link your account" } satisfies Record<ConnectorState, string>,
   notify: "notify me",
   notifyLabel: (name: string) => `notify me when ${name} is ready`,
   notified: "we tell you",
@@ -113,6 +115,8 @@ export const CONNECTOR_TERMS = {
   connectedNoLabel: "connected",
   expired: "the link ended: connect again",
   connectedNow: (name: string) => `${name} is connected.`,
+  /** D-163: an "account" app whose app keys the owner did not set yet (no [connect]). */
+  notSetUp: "not set up yet",
   connectFailed: "That did not connect. Try again.",
   disconnectFailed: "That did not disconnect. Try again.",
   /** The approve card of a connector "send" tool (D-cc2): "Send the mail with Gmail?" */

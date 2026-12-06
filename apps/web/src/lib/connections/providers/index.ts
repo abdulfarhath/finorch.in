@@ -3,3 +3,4 @@
  * Add a connector: providers/<id>.ts + one line here.
  */
 import "./demo";
+import "./zoho-books";

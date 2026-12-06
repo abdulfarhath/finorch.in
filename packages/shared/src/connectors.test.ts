@@ -77,3 +77,13 @@ test("C3a: Tally words name the way to turn on its HTTP server and say read only
   assert.match(TALLY_TERMS.ask.lead, /never changes/i);
   assert.equal(TALLY_TERMS.saved("file.tally_ledgers", 3, ["name", "group"]), "Saved file.tally_ledgers: 3 rows. Columns: name, group.");
 });
+
+test("D-163: Zoho Books is an account link: no notify me, no local connect, read only, its own chip words", () => {
+  const z = connectorById("zoho-books")!;
+  assert.equal(z.state, "account");
+  assert.equal(canNotify(z), false);
+  assert.equal(canConnect(z), false, "its [connect] is the OAuth link (env set), not the extension");
+  assert.match(z.how, /Read only/);
+  assert.equal(CONNECTOR_TERMS.state.account, "link your account");
+  assert.equal(CONNECTOR_TERMS.notSetUp, "not set up yet");
+});

@@ -64,7 +64,7 @@ export function ConnectorsGrid({ shown, on, pending, onToggle, links = {}, onDis
                           ? linked.status === "connected" ? (linked.label ? T.connectedAs(linked.label) : T.connectedNoLabel) : T.expired
                           : x.how}
                       </span>
-                      <span className={`conn-chip is-${state}`}>{live && !linked ? TT.connected : T.state[state]}</span>
+                      <span className={`conn-chip is-${state}`}>{live && !linked ? TT.connected : state === "account" && !link?.ready ? T.notSetUp : T.state[state]}</span>
                       {near && !linked && <span role="status" className={near.at === "error" ? "small conn-err" : "small muted"}>{near.at === "working" ? TT.wait : near.line ?? ""}</span>}
                     </span>
                     {linked ? (

@@ -75,3 +75,18 @@ test("C3a: TallyPrime has ONE button, connect; it shows working, connected or th
   const all = renderToStaticMarkup(createElement(ConnectorsGrid, { shown: CONNECTORS, on: new Set<string>(), pending: false, onToggle: () => {}, onConnectLocal: () => {} }));
   assert.equal((all.match(/<button/g) ?? []).length, CONNECTORS.filter((x) => canNotify(x) || canConnect(x)).length);
 });
+
+test("D-163: Zoho Books (an account link) says 'not set up yet' with no button until its keys are set, then [connect]", () => {
+  const zoho = CONNECTORS.filter((x) => x.id === "zoho-books");
+  const card = (links: Record<string, { ready?: boolean; connected?: { label: string | null; status: string } }>) =>
+    renderToStaticMarkup(createElement(ConnectorsGrid, { shown: zoho, on: new Set<string>(), pending: false, onToggle: () => {}, links }));
+  const off = card({});
+  assert.match(off, /<span class="conn-chip is-account">not set up yet<\/span>/);
+  assert.doesNotMatch(off, /<button|<a /, "no notify me and no connect");
+  const ready = card({ "zoho-books": { ready: true } });
+  assert.match(ready, /<span class="conn-chip is-account">link your account<\/span>/);
+  assert.match(ready, /<a class="btn btn--primary btn--sm conn-btn" href="\/api\/connect\/zoho-books\/start" aria-label="connect Zoho Books">connect<\/a>/);
+  const linked = card({ "zoho-books": { ready: true, connected: { label: null, status: "connected" } } });
+  assert.match(linked, /<span class="conn-chip is-connected">connected<\/span>/);
+  assert.match(linked, /aria-label="disconnect Zoho Books"/);
+});
