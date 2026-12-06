@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "3.1168.0",
+    "@huggingface/transformers": "4.3.2",
     "@orchesh/ai-proxy": "workspace:*",
     "@orchesh/db": "workspace:*",
     "@orchesh/resolver": "workspace:*",
