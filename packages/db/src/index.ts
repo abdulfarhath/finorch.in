@@ -16,6 +16,7 @@ export * from "./teach.ts";
 export * from "./work-sessions.ts";
 export * from "./chats.ts";
 export { listRunFeedback, saveRunFeedback } from "./feedback.ts";
+export { listConnectorInterest, toggleConnectorInterest } from "./connector-interest.ts";
 export {
   chatOfRun, chatTaskStateOf, markTaskDone, putBrainSummary, putTaskState, putTaskSummary, setParkedRun, taskSummaryOfRun,
 } from "./task-state.ts";

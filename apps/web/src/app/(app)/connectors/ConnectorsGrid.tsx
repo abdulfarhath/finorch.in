@@ -1,0 +1,68 @@
+/** @jsxRuntime automatic */
+import { CONNECTOR_GROUPS, CONNECTOR_TERMS as T, canNotify, type Connector } from "@orchesh/shared";
+
+/** Connectors whose name, line, group or state words hold every word of the search (case and spaces ignored). */
+export function matchConnectors(list: readonly Connector[], q: string): Connector[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [...list];
+  return list.filter((x) => {
+    const hay = `${x.name} ${x.how} ${CONNECTOR_GROUPS.find((g) => g.id === x.group)?.name ?? ""} ${T.state[x.state]}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+/** Up to 2 letters for the mark: first letters of the first two words of the name. */
+export const markOf = (name: string) => name.split(/[\s-]+/).slice(0, 2).map((w) => w[0] ?? "").join("").toUpperCase();
+
+/**
+ * D-156: the cards, one grid per group. One button per card at most ("notify me", only where the connector does not
+ * work yet); the state is a word in a chip, not only a colour. No server imports: the page test renders it.
+ */
+export function ConnectorsGrid({ shown, on, pending, onToggle }: {
+  shown: readonly Connector[];
+  on: ReadonlySet<string>;
+  pending: boolean;
+  onToggle: (x: Connector) => void;
+}) {
+  if (shown.length === 0) return <p className="note">{T.noMatch}</p>;
+  return (
+    <>
+      {CONNECTOR_GROUPS.map((g) => {
+        const items = shown.filter((x) => x.group === g.id);
+        if (!items.length) return null;
+        return (
+          <section key={g.id} className="conn-group" aria-labelledby={`conn-${g.id}`}>
+            <h2 id={`conn-${g.id}`} className="conn-group-name">{g.name}</h2>
+            <ul className="conn-grid">
+              {items.map((x) => {
+                const asked = on.has(x.id);
+                return (
+                  <li key={x.id} className="conn-card well" data-state={x.state}>
+                    <span className="conn-mark" aria-hidden="true">{markOf(x.name)}</span>
+                    <span className="conn-text">
+                      <span className="conn-name">{x.name}</span>
+                      <span className="small muted">{x.how}</span>
+                      <span className={`conn-chip is-${x.state}`}>{T.state[x.state]}</span>
+                    </span>
+                    {canNotify(x) && (
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm conn-btn"
+                        aria-pressed={asked}
+                        aria-label={asked ? T.notifiedLabel(x.name) : T.notifyLabel(x.name)}
+                        disabled={pending}
+                        onClick={() => onToggle(x)}
+                      >
+                        {asked ? <><span aria-hidden="true">✓ </span>{T.notified}</> : T.notify}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
+    </>
+  );
+}

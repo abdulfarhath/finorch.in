@@ -550,6 +550,15 @@ export const chatTaskState = pgTable("chat_task_state", {
 }, (t) => [index("chat_task_state_run_id_idx").on(t.runId)]);
 
 /**
+ * D-156 connectors: "notify me" on a connector that does not work yet (an id of packages/shared/src/connectors.ts).
+ * One row per user and connector; no values, no PII.
+ */
+export const connectorInterest = pgTable("connector_interest", {
+  ...owned(),
+  connector: text("connector").notNull(),
+}, (t) => [uniqueIndex("connector_interest_user_connector").on(t.userId, t.connector)]);
+
+/**
  * M5 D3: rules the user taught ("remember …", "always …", "never …", or a hint kept with [keep this]). `scope_key`:
  * the host for `site`, the subagent id for `subagent`, null for `me`. `text` <= 300 chars, refused before it gets here
  * when it looks like PII, a secret or a session value (lib/memory). Approved rules go into the explorer prompt.

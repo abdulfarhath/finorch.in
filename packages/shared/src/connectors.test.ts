@@ -48,3 +48,14 @@ test("connector words are plain screen words (no banned word)", () => {
 test("payment connectors never pay", () => {
   for (const id of ["razorpay", "cashfree"]) assert.match(connectorById(id)!.how, /never pays/);
 });
+
+test("notifiable: only a catalog id that does not work yet passes (input from the browser)", async () => {
+  const { notifiable } = await import("./connectors.ts");
+  assert.equal(notifiable("gmail")?.id, "gmail");
+  assert.equal(notifiable("browser"), undefined, "works already");
+  assert.equal(notifiable("traces"), undefined, "works in your tab");
+  assert.equal(notifiable("no-such-app"), undefined);
+  assert.equal(notifiable("Gmail"), undefined, "wrong shape");
+  assert.equal(notifiable(42), undefined);
+  assert.equal(notifiable({ id: "gmail" }), undefined);
+});

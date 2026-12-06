@@ -636,6 +636,49 @@
           "passes": true
         }
       ]
+    },
+    {
+      "id": "CONN",
+      "name": "Connectors (owner 6 Dec, D-156)",
+      "note": "List, sources and plan: docs/product/CONNECTORS.md.",
+      "items": [
+        {
+          "id": "C0",
+          "item": "Menu row 'connectors' + /connectors page: catalog (packages/shared/src/connectors.ts), search, state chip, 'notify me' (connector_interest, migration 0016, RLS)",
+          "passes": true,
+          "notes": "Done on lane/connectors (D-156)."
+        },
+        {
+          "id": "C1",
+          "item": "Connection core: connections table (encrypted token in the vault, scopes, status; RLS), OAuth start/callback, refresh, disconnect; brain tools return value names only (R2/R3)",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "C2",
+          "item": "First connectors from Activepieces (MIT, W8 notice): Google Drive/Sheets, Gmail (read + prepare reply; send = Click Submit? Yes), Microsoft 365",
+          "passes": false,
+          "notes": "Owner: Google OAuth app + security review, Microsoft Entra app."
+        },
+        {
+          "id": "C3",
+          "item": "Local: TallyPrime through the extension (localhost:9000), Zoho Books India (zohoapis.in)",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "C4",
+          "item": "Custom MCP server connector (paste a URL)",
+          "passes": false,
+          "notes": ""
+        },
+        {
+          "id": "C5",
+          "item": "Licensed India APIs after each partner exists: GSP (GST, e-invoice, e-way bill), ERI, Account Aggregator, DigiLocker",
+          "passes": false,
+          "notes": "Owner: partner and licence choices."
+        }
+      ]
     }
   ]
 }

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { connectorInterest } from "@orchesh/db";
+import { listConnectorInterest } from "@orchesh/db";
 import { CONNECTOR_TERMS as T } from "@orchesh/shared";
 import { withRequestUser } from "@/lib/session";
 import { ConnectorsView } from "./ConnectorsView";
@@ -12,12 +12,12 @@ export const metadata: Metadata = { title: T.title };
  * (packages/shared/src/connectors.ts); this page reads only which ones the user asked to hear about (RLS).
  */
 export default async function ConnectorsPage() {
-  const interested = await withRequestUser((tx) => tx.select({ connector: connectorInterest.connector }).from(connectorInterest));
+  const interested = await withRequestUser((tx) => listConnectorInterest(tx));
   return (
     <>
       <div className="section-head"><h1>{T.title}</h1></div>
       <p className="note">{T.lead}</p>
-      <ConnectorsView interested={interested.map((r) => r.connector)} />
+      <ConnectorsView interested={interested} />
     </>
   );
 }

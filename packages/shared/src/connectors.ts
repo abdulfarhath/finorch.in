@@ -108,3 +108,10 @@ export const connectorById = (id: string): Connector | undefined => CONNECTORS.f
 
 /** Connectors that can take a "notify me" (not working yet). */
 export const canNotify = (x: Connector): boolean => x.state === "soon" || x.state === "partner";
+
+/** The catalog entry for an id from the browser, when it can take a "notify me"; else undefined (a trust boundary). */
+export function notifiable(id: unknown): Connector | undefined {
+  if (!zConnectorId.safeParse(id).success) return undefined;
+  const x = connectorById(id as string);
+  return x && canNotify(x) ? x : undefined;
+}

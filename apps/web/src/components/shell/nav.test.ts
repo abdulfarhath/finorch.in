@@ -6,8 +6,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NAV, USER_LINKS } from "./nav";
 
-test("nav list has exactly the 5 hrefs of the menu plan", () => {
-  assert.deepEqual(NAV.map((n) => n.href), ["/", "/your-turn", "/agents", "/library", "/runs"]);
+// D-156 (owner, 6 Dec): connectors after library.
+test("nav list has exactly the 6 hrefs of the menu plan", () => {
+  assert.deepEqual(NAV.map((n) => n.href), ["/", "/your-turn", "/agents", "/library", "/connectors", "/runs"]);
 });
 
 test("the user menu links settings, files, usage, memory and help", () => {
