@@ -75,3 +75,20 @@ test("C3a: TallyPrime has ONE button, connect; it shows working, connected or th
   const all = renderToStaticMarkup(createElement(ConnectorsGrid, { shown: CONNECTORS, on: new Set<string>(), pending: false, onToggle: () => {}, onConnectLocal: () => {} }));
   assert.equal((all.match(/<button/g) ?? []).length, CONNECTORS.filter((x) => canNotify(x) || canConnect(x)).length);
 });
+
+test("C4: a custom MCP server shows its tools with allow / ask-first marks; server text is plain text", async () => {
+  const { McpServers } = await import("./McpServers");
+  const html = renderToStaticMarkup(createElement(McpServers, {
+    servers: [{ provider: "mcp:tools.example.com", host: "tools.example.com", status: "connected", tools: [
+      { name: "search_ledger", description: "Search <b>it</b>", allowed: true, ask: false },
+      { name: "post_entry", description: "", allowed: false, ask: true },
+    ] }],
+    pending: false, onMark: () => {}, onDisconnect: () => {},
+  }));
+  assert.match(html, /tools\.example\.com/);
+  assert.match(html, /aria-label="disconnect tools\.example\.com"/);
+  assert.match(html, /aria-label="allow search_ledger" checked=""/);
+  assert.match(html, /aria-label="ask me before it runs: post_entry" disabled="" checked=""/, "ask-first cannot change while the tool is not allowed");
+  assert.match(html, /Search &lt;b&gt;it&lt;\/b&gt;/, "server text is escaped");
+  assert.equal(renderToStaticMarkup(createElement(McpServers, { servers: [], pending: false, onMark: () => {}, onDisconnect: () => {} })), "");
+});

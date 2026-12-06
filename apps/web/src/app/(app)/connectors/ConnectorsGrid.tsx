@@ -18,7 +18,7 @@ export function matchConnectors(list: readonly Connector[], q: string): Connecto
 export const markOf = (name: string) => name.split(/[\s-]+/).slice(0, 2).map((w) => w[0] ?? "").join("").toUpperCase();
 
 /** C1 (D-conn1): a card's link state: connected (with the account label) or ready to connect (env set). */
-export type LinkState = { connected?: { label: string | null; status: string }; ready?: boolean };
+export type LinkState = { connected?: { label: string | null; status: string }; ready?: boolean; href?: string };
 
 /**
  * D-156: the cards, one grid per group. One button per card at most ("notify me", only where the connector does not
@@ -78,7 +78,7 @@ export function ConnectorsGrid({ shown, on, pending, onToggle, links = {}, onDis
                         {T.disconnect}
                       </button>
                     ) : link?.ready ? (
-                      <a className="btn btn--primary btn--sm conn-btn" href={`/api/connect/${x.id}/start`} aria-label={T.connectLabel(x.name)}>{T.connect}</a>
+                      <a className="btn btn--primary btn--sm conn-btn" href={link.href ?? `/api/connect/${x.id}/start`} aria-label={T.connectLabel(x.name)}>{T.connect}</a>
                     ) : near ? (
                       onConnectLocal && (
                         <button

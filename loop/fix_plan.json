@@ -669,8 +669,8 @@
         {
           "id": "C4",
           "item": "Custom MCP server connector (paste a URL)",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "lane/conn-core, D-conn4: lib/connections/mcp.ts (own Streamable HTTP client, provider mcp:<host>, allow / ask-first marks), McpPanel on /connectors. Test: lib/connections/mcp.test.ts (local fake MCP server). No MCP OAuth yet (bearer token only)."
         },
         {
           "id": "C5",

@@ -44,7 +44,7 @@ export interface ConnectorDeps {
   available(): Promise<AvailableTool[]>;
   /** Saves a value; returns the name it was saved as (`session.x`, or `file.x` for a long text). */
   putValue(name: string, label: string, value: string): Promise<string>;
-  valueOf?(name: string): Promise<string | null>;
+  getValue?(name: string): Promise<string | null>;
   /** D-rev13: label and stamp (stored hash) of each named value / file of the session; never a value. */
   stamps?(names: readonly string[]): Promise<Map<string, { label: string; stamp: string }>>;
   /** Keeps a "send" call until the user's Yes, with the stamps of the values it names; returns its one-time id. */
@@ -102,7 +102,7 @@ async function recipientOf(deps: ConnectorDeps, tool: ConnectorTool, input: unkn
   const r = tool.recipient?.(input);
   if (!r) return undefined;
   const n = sessionNameOf(r);
-  if (r.startsWith("session.") && n && !isSecretName(n)) return (await deps.valueOf?.(n)) ?? undefined;
+  if (r.startsWith("session.") && n && !isSecretName(n)) return (await deps.getValue?.(n)) ?? undefined;
   return r;
 }
 
@@ -172,11 +172,11 @@ async function runTool(deps: ConnectorDeps, a: AvailableTool, input: unknown): P
       const saved = await deps.putValue(n, unsafe(l) ? n : l, value);
       put.push({ name: saved, label: unsafe(l) ? saved : l, value });
     },
-    ...(deps.valueOf ? {
-      valueOf: async (name: string) => {
+    ...(deps.getValue ? {
+      getValue: async (name: string) => {
         const n = sessionNameOf(name);
         if (!n || isSecretName(n)) return null;
-        const v = await deps.valueOf!(n);
+        const v = await deps.getValue!(n);
         if (v) secrets.push(v);
         return v;
       },
