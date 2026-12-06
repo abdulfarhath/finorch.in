@@ -182,8 +182,13 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
   const [value, setValue] = useState("");
   const inputId = useId();
   const words = handoffWords(data.kind, f?.site);
-  // A step handed over (stuck, outside page) keeps its own first line: it says which step it is.
-  const own = data.kind === "OTHER" ? data.instructions[0] : undefined;
+  // A step handed over (stuck, outside page) keeps its own words: they say which step it is. CORE2-5 (RN-5, A1): all
+  // of them ("needs repair: step n", a setup wait's whole reason), less the button line the card shows itself.
+  const own = data.kind === "OTHER" ? data.instructions.filter((l) => l !== "Then press the button here.").join(" ") : undefined;
+  // CORE2-5 RN-5: a gate card says what the run waits for ("Waiting for you: sign in to WhatsApp.").
+  const waiting = data.kind !== "OTHER" ? data.instructions.find((l) => /^waiting for you:/i.test(l)) : undefined;
+  // Step 0 is not a step: a setup wait or a browser/tab hold. It has no "do this step" line.
+  const stepLine = data.kind !== "OTHER" || data.stepNo > 0;
   const save = (e: FormEvent) => {
     e.preventDefault();
     onAction({ type: "gate_input_save", runId: data.runId, stepNo: data.stepNo, value });
@@ -196,13 +201,16 @@ export function YourTurn({ data, onAction }: RendererProps<YourTurnData>) {
         actions={
           <>
             <Btn primary onClick={() => onAction({ type: "continue", runId: data.runId })}>{words.button}</Btn>
-            <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to tab</Btn>
+            {data.useTab
+              ? <Btn onClick={() => onAction({ type: "use_tab", runId: data.runId })}>use this tab</Btn>
+              : <Btn onClick={() => onAction({ type: "focus_tab", runId: data.runId })}>go to tab</Btn>}
           </>
         }
       >
         <p className="tpl-wrap">
+          {waiting && <>{waiting} </>}
           {own && <>{own} </>}
-          {words.line}
+          {stepLine && words.line}
         </p>
         {data.needsInput && (
           <form className="tpl-inline" onSubmit={save}>

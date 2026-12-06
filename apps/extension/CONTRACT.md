@@ -61,7 +61,7 @@ WebSocket (`control`, §4). Keep the route if the app uses it.
 
 | Message | Reply |
 |---|---|
-| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: agent palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId }, tab_id?: int ≥ 0, tab_hint?: int ≥ 0, tab_origin?: host }` (dispatch = the router's pick, ids and names only, loop 7.3; **CORE2-5** `tab_id` = the run's pin, `tab_hint` = the chat's kept tab, below) | `{ ok: true }` or `{ ok: false, error, detail? }` |
+| `{ t: "start", run_id: uuid, mode: "training"\|"replay"\|"demo"\|"prepare", start_url?: string ≤ 500, who?: agent palette, title?: string ≤ 80, dispatch?: { agents, agentId, subagents, subagentId }, tab_id?: int ≥ 0, tab_hint?: int ≥ 0, tab_origin?: host, use_tab?: true }` (dispatch = the router's pick, ids and names only, loop 7.3; **CORE2-5** `tab_id` = the run's pin, `tab_hint` = the chat's kept tab, below) | `{ ok: true }` or `{ ok: false, error, detail? }` |
 | `{ t: "run", run_id }` (v2.1) | as above; mode then comes from the sheet route (unknown mode → only `WAIT` runs) |
 | `{ t: "teach", session_id }` / `{ t: "teach_stop", session_id }` (v2.1) | as above |
 | **D-96** `{ t: "status" }` | `{ paired: boolean, version: string, device?: string }` (device = its label; never the token). Idle-expired counts as not paired (and logs out) |
@@ -106,7 +106,7 @@ host, a sub-host, or the same base domain), else `tab_gone`. A pinned run with n
 OPEN included (also an OPEN while its tab is on a sign-in page), with `result {ok:false, failure: "tab_gone"}` and
 never opens or picks another tab; a WS `start` of a pinned run whose tab is gone sends the same result. The server
 then holds the run ("the tab closed"; a snapshot from another tab is held the same way) and hands the act to the
-loop as held (`paused`: it did not run). Not built yet: a [use this tab] button that re-pins the run.
+loop as held (`paused`: it did not run). CORE2-5 phase 2: the hold card offers [use this tab]: the server clears the pin and the app sends `start` with `use_tab: true`; the worker pins the allowed tab in front (`useThisTab`: the allowed tab used last) and sends a fresh snapshot; the first snapshot from it pins it (`runs.tab_id`) and ends the hold. This is also how a run goes on after a browser restart (tab ids are new, so the old pin is `tab_gone`).
 
 | `error` | Plain meaning |
 |---|---|

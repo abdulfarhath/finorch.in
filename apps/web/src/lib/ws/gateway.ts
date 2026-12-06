@@ -133,6 +133,12 @@ export function setTrainingHandler(handler: RunHandler<TrainingInFrame>): void {
 }
 
 /** True when the run has an open socket in this process. */
+/** CORE2-5 phase 2 [use this tab]: the run's pin was cleared (unpinRun): its next snapshot pins the new tab. */
+export function forgetPin(runId: string): void {
+  const c = state.conns.get(runId);
+  if (c) c.pin = undefined;
+}
+
 export const hasSocket = (runId: string) => {
   const c = state.conns.get(runId);
   return !!c && c.ws.readyState === c.ws.OPEN;
@@ -215,7 +221,10 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
     const tab = m.tab_id;
     if (c.pin === undefined || c.pin === null) {
       // A DB error leaves the run unpinned for now (the next snapshot tries again); the frame still goes on.
-      c.pin = await withUser(appDb(), c.userId, (tx) => setRunTab(tx, c.runId, tab, m.host?.split(":")[0] ?? null)).then((p) => p.tabId, () => null);
+      const p = await withUser(appDb(), c.userId, (tx) => setRunTab(tx, c.runId, tab, m.host?.split(":")[0] ?? null)).catch(() => null);
+      c.pin = p?.tabId ?? null;
+      // CORE2-5 phase 2 [use this tab]: a held run re-pinned to the tab in front goes on (its hold gate closes).
+      if (p?.pinnedNow) await resumeFromHold(c.userId, c.runId).catch(() => undefined);
     }
     if (tabCheck(c.pin, tab) === "wrong_tab") {
       // D-rev20 (review 2): not dropped in silence: the run waits for the user ("the tab closed").

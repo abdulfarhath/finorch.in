@@ -22,7 +22,7 @@ export function holdsOnLoss(status: string, phase?: string): boolean {
 export function holdLine(why: HoldWhy): string {
   return why === "browser"
     ? "This task is waiting for the browser: another task uses it now. Write here or press continue to go on with this one."
-    : "the tab closed. This task works only in its own tab. Stop the task, then give the order again.";
+    : "the tab closed. This task works only in its own tab. Open the site in a tab, then press use this tab.";
 }
 
 /** True when input in the run's chat should send the run's `start` again (the run is open and has no socket). */

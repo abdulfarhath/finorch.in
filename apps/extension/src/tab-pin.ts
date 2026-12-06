@@ -94,3 +94,12 @@ export function needsNavigate(tabUrl: string | undefined, startUrl: string): boo
   const a = new URL(tabUrl), b = new URL(startUrl);
   return a.origin !== b.origin || a.pathname !== b.pathname;
 }
+
+/**
+ * CORE2-5 phase 2 [use this tab]: the tab a held run re-pins to: the allowed tab the user used last (the one in front),
+ * with its host for the pin's origin. undefined: no allowed tab is open.
+ */
+export function useThisTab(tabs: readonly TabSeen[], allowed: (url?: string) => boolean): { tab: number; origin: string } | undefined {
+  const t = tabs.filter((x) => allowed(x.url) && x.url && URL.canParse(x.url)).sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
+  return t ? { tab: t.id, origin: new URL(t.url!).host } : undefined;
+}

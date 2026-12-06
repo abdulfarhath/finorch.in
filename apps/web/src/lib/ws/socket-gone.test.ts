@@ -18,6 +18,7 @@ test("review 1: a short drop (worker restart, network) reconnects before the hol
 test("review 1 + 2: the chat line says why the run waits, in plain words", () => {
   assert.match(holdLine("browser"), /waiting for the browser/);
   assert.match(holdLine("tab"), /^the tab closed\./);
+  assert.match(holdLine("tab"), /use this tab/, "phase 2: the tab hold says how to go on: [use this tab]");
 });
 
 test("review 1 (busy rule): input in chat A sends A's start again only when A is open and has no socket", () => {

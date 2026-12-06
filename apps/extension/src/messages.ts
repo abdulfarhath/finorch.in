@@ -55,6 +55,8 @@ export const zAppMessage = z.discriminatedUnion("t", [
     tab_origin: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).optional(),
     /** CORE2-5 A4: the chat's kept tab for its next run (chat_task_state.tab_id): preferred over "the tab used last". */
     tab_hint: z.int().min(0).optional(),
+    /** CORE2-5 phase 2 [use this tab]: re-pin the held run to the allowed tab in front (the server cleared its pin). */
+    use_tab: z.literal(true).optional(),
   }),
   /** v2.1 start (mode learned from the sheet route). Kept until the app sends `start`. */
   z.strictObject({ t: z.literal("run"), run_id: z.uuid() }),

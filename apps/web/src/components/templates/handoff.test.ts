@@ -186,3 +186,30 @@ test("I5 autoGoOnWords: one line per gate kind the extension may finish by itsel
   assert.equal(autoGoOnWords("CAPTCHA"), "I see the captcha is done. Going on.");
   assert.equal(autoGoOnWords("SUBMIT"), "Going on.");
 });
+
+test("CORE2-5 RN-5: a gate card shows \"Waiting for you: <what>\" on screen, not only in its data", () => {
+  const data = { runId: ID, stepNo: 2, kind: "LOGIN", instructions: ["Waiting for you: sign in to WhatsApp.", "Your turn in the site tab: login."] };
+  const html = renderToStaticMarkup(REGISTRY.your_turn.versions[1]!.render(data, noop)!);
+  assert.match(html, /Waiting for you: sign in to WhatsApp\./);
+});
+
+test("CORE2-5 A1: a setup wait (step 0) shows its whole reason and no \"do this step\" line", () => {
+  const data = { runId: ID, stepNo: 0, kind: "OTHER", instructions: ["Waiting for you: fix this, then press the button here.", "your site rule for mail.example.com is stop,", "so FINORCH does not open it."] };
+  const html = renderToStaticMarkup(REGISTRY.your_turn.versions[1]!.render(data, noop)!);
+  assert.match(html, /your site rule for mail\.example\.com is stop, so FINORCH does not open it\./);
+  assert.doesNotMatch(html, /Do this step in/);
+});
+
+test("CORE2-5 RN-5: a step that needs repair shows \"needs repair: step n\" on screen", () => {
+  const data = { runId: ID, stepNo: 3, kind: "OTHER", instructions: ["I could not do step 3. Do this one step yourself on the portal tab.", "needs repair: step 3.", "Then press the button here."] };
+  const html = renderToStaticMarkup(REGISTRY.your_turn.versions[1]!.render(data, noop)!);
+  assert.match(html, /needs repair: step 3\./);
+});
+
+test("CORE2-5 phase 2: a run held for its tab offers [use this tab] instead of [go to tab]", () => {
+  const data = { runId: ID, stepNo: 0, kind: "OTHER", instructions: ["the tab closed. This task works only in its own tab. Open the site in a tab, then press use this tab."], useTab: true };
+  const node = REGISTRY.your_turn.versions[1]!.render(data, noop)!;
+  const b = buttons(renderToStaticMarkup(node)).map((x) => x.text);
+  assert.ok(b.includes("use this tab"), JSON.stringify(b));
+  assert.ok(!b.includes("go to tab"));
+});

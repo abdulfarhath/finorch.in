@@ -30,6 +30,8 @@ export type ExtStart = {
   tab_origin?: string;
   /** CORE2-5 A4: the chat's kept tab (chat_task_state.tab_id) for its next run: preferred, not binding. */
   tab_hint?: number;
+  /** CORE2-5 phase 2 [use this tab]: re-pin the held run to the allowed tab in front. */
+  use_tab?: true;
 };
 
 type ExtRuntime = { sendMessage?: (id: string, msg: unknown) => Promise<unknown> };

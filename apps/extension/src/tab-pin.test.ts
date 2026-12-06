@@ -2,7 +2,7 @@
 // last". Pure decisions of the worker (background.ts), tested without chrome.*.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { needsNavigate, noTabFailure, pinnedTab, sameSite, startKind, startTab, type TabSeen } from "./tab-pin.ts";
+import { needsNavigate, useThisTab, noTabFailure, pinnedTab, sameSite, startKind, startTab, type TabSeen } from "./tab-pin.ts";
 
 const allowed = (u?: string) => !!u && /^https:\/\/(web\.whatsapp\.com|www\.youtube\.com)\//.test(u);
 const wa1: TabSeen = { id: 11, url: "https://web.whatsapp.com/", lastAccessed: 100 };
@@ -78,4 +78,15 @@ test("phase 2: the chat's kept tab goes to the start page when it shows another 
   assert.equal(needsNavigate("https://web.whatsapp.com/?chat=1", "https://web.whatsapp.com/"), false, "a query is the same page");
   assert.equal(needsNavigate("https://www.youtube.com/watch?v=1", "https://web.whatsapp.com/"), true);
   assert.equal(needsNavigate(undefined, "https://web.whatsapp.com/"), true);
+});
+
+test("CORE2-5 phase 2 [use this tab]: the run re-pins to the allowed tab the user used last (the one in front)", () => {
+  const ok = (u?: string) => !!u && u.startsWith("https://web.whatsapp.com/");
+  const tabs: TabSeen[] = [
+    { id: 4, url: "https://web.whatsapp.com/", lastAccessed: 10 },
+    { id: 9, url: "https://web.whatsapp.com/", lastAccessed: 30 },
+    { id: 7, url: "https://news.example.com/", lastAccessed: 50 },
+  ];
+  assert.deepEqual(useThisTab(tabs, ok), { tab: 9, origin: "web.whatsapp.com" });
+  assert.equal(useThisTab([{ id: 7, url: "https://news.example.com/", lastAccessed: 5 }], ok), undefined, "no allowed tab: nothing to pin");
 });

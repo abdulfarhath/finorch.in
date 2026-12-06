@@ -52,7 +52,7 @@ import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
-import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, type TabSeen } from "./tab-pin.ts";
+import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
@@ -614,6 +614,20 @@ async function startV3(m: StartMsg): Promise<AppReply> {
       await waitLoaded(tabId);
     }
     return startTeach(m.run_id, teachPaths(m.run_id, true));
+  }
+  // CORE2-5 phase 2 [use this tab]: a run held for its closed tab (or after a browser restart: tab ids are new) re-pins
+  // to the allowed tab in front. The server cleared runs.tab_id; the first snapshot pins this tab and ends the hold.
+  if (m.use_tab) {
+    const pick = useThisTab(await tabsSeen(), (u) => isAllowedUrl(u, hosts));
+    if (!pick) return { ok: false, error: "no_tab", detail: hosts.join(", ").slice(0, 300) };
+    runTabId = pick.tab;
+    const view: RunView = { runId: m.run_id, mode: m.mode, phase: "running", tabId: pick.tab, pinned: true, pinOrigin: pick.origin };
+    if (m.who) view.who = m.who;
+    if (m.title) view.title = m.title;
+    await beginRun(m.run_id, view);
+    await chrome.tabs.update(pick.tab, { active: true }).catch(() => undefined);
+    await sendFresh(m.run_id).catch(() => undefined);
+    return { ok: true };
   }
   // D-rev20 busy rule (tab-pin.ts startKind): another run's start always takes the browser; the server holds the old
   // run ("waiting for the browser") when its socket closes. The same run's start only reconnects (retry, second click).

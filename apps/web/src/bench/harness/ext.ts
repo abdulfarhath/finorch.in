@@ -22,7 +22,7 @@ import { zClientFrame, zServerFrame, type ApproveTarget, type ClientFrame, type 
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
-import { needsNavigate, noTabFailure, pinnedTab, startTab } from "../../../../extension/src/tab-pin";
+import { needsNavigate, noTabFailure, pinnedTab, startTab, useThisTab } from "../../../../extension/src/tab-pin";
 
 /** Every `result.failure` this fake can send (contract.bench.ts checks them against CONTRACT.md §5.3). */
 export const FAILURE_CODES = [
@@ -32,7 +32,7 @@ export const FAILURE_CODES = [
 
 export type ExtStartMsg = {
   run_id: string; mode: "training" | "replay" | "demo" | "prepare"; start_url?: string; title?: string; who?: string;
-  tab_id?: number; tab_origin?: string; tab_hint?: number;
+  tab_id?: number; tab_origin?: string; tab_hint?: number; use_tab?: true;
 };
 type Phase = "running" | "stuck" | "paused";
 
@@ -105,8 +105,19 @@ export class FakeExtension {
   /** The app's `start` message. Returns the extension's reply. */
   async start(m: ExtStartMsg): Promise<{ ok: true } | { ok: false; error: string; detail?: string }> {
     return this.queued(async () => {
-      if (this.runId === m.run_id && this.socket?.readyState === 1) return { ok: true as const };
       const hosts = await this.allowed();
+      // CORE2-5 phase 2 [use this tab] (background.ts startV3): re-pin to the allowed tab in front, then a fresh snapshot.
+      if (m.use_tab) {
+        const p = useThisTab(this.browser.liveTabs().map((t) => ({ id: t.id, url: t.url, lastAccessed: t.lastAccessed })), (u) => this.isAllowed(u, hosts));
+        if (!p) return { ok: false as const, error: "no_tab", detail: hosts.join(", ") };
+        const open = this.runId === m.run_id && this.socket?.readyState === 1;
+        if (open) { this.runTab = p.tab; this.runTabs.set(m.run_id, p.tab); } else this.switchTo(m.run_id, m.mode, p.tab);
+        this.pinned = true;
+        this.pinOrigin = p.origin;
+        if (open) await this.sendFresh();
+        return { ok: true as const };
+      }
+      if (this.runId === m.run_id && this.socket?.readyState === 1) return { ok: true as const };
       let tab: number | undefined;
       // CORE2-5 A4 (background.ts startV3 + tab-pin.ts startTab): the pin (that tab only, else tab_gone), else the
       // chat's kept tab (hint), else the old way.

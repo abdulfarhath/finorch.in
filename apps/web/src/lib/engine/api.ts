@@ -5,7 +5,7 @@
  * (kickTraining re-reads a few times).
  */
 import {
-  and, createRun, eq, isTerminal, newTrainingState, putSessionValue, rules, isNotNull, RunError, runs, skills,
+  and, createRun, eq, gateEvents, isNull, isTerminal, unpinRun, newTrainingState, putSessionValue, rules, isNotNull, RunError, runs, skills,
   transition, updateTraining, type Tx,
 } from "@orchesh/db";
 import { zRunMode, SKILL_MSG_TERMS } from "@orchesh/shared";
@@ -13,7 +13,9 @@ import { auditAs } from "../audit";
 import { applyRunMode, modeForHosts } from "../gov";
 import { controlRun, runStatusChanged } from "../runs";
 import { sessionFileNames, sessionValueNames } from "../sessions";
-import { hasSocket, sendToRun } from "../ws/gateway";
+import { forgetPin, hasSocket, sendToRun } from "../ws/gateway";
+import { isHoldGate } from "../ws/socket-gone";
+import type { ExtStart } from "../tell-extension";
 import { appendRunCard } from "./replay-cards";
 import { kickTraining, openHost } from "./training";
 
@@ -163,6 +165,21 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
   await applyRunMode(tx, { id: run.id, skillId: run.skillId });
   await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
   return { runId: run.id };
+}
+
+/**
+ * CORE2-5 phase 2 [use this tab]: a run held for its tab or its browser (a closed tab, a browser restart: tab ids are
+ * new) re-pins to the allowed tab in front. Clears the pin (runs.tab_id) and returns the extension `start` with
+ * `use_tab`; the first snapshot from that tab pins it and ends the hold (gateway.ts).
+ */
+export async function useThisTabForRun(tx: Tx, _user: EngineUser, runId: string): Promise<ExtStart> {
+  const r = await runOf(tx, runId); // RLS: only the user's own run
+  const [open] = await tx.select({ kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
+    .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
+  if (isTerminal(r.status) || !isHoldGate(open?.kind, open?.stepId)) throw new TrainingRefusedError("This task does not wait for a tab.");
+  await unpinRun(tx, runId);
+  forgetPin(runId);
+  return { run_id: runId, mode: r.mode, use_tab: true };
 }
 
 /** `focus_tab`: bring the run's tab to the front (WS `focus_tab`). No socket: the extension is not connected. */

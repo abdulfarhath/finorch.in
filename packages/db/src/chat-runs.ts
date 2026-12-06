@@ -65,6 +65,17 @@ export async function setRunTab(
 }
 
 /**
+ * CORE2-5 phase 2 [use this tab]: clears an open run's pin (runs.tab_id, tab_origin), so the next snapshot pins the
+ * tab the user chose (setRunTab). The only way a pin changes; the user asks for it. RLS: only the caller's run.
+ * Returns false when the run is not found or has ended.
+ */
+export async function unpinRun(tx: Tx, runId: string): Promise<boolean> {
+  const rows = await tx.update(runs).set({ tabId: null, tabOrigin: null })
+    .where(and(eq(runs.id, runId), notInArray(runs.status, ["done", "failed", "stopped"]))).returning({ id: runs.id });
+  return rows.length > 0;
+}
+
+/**
  * D-rev20 (CORE2-2 idempotency): claims a user event id for this chat. INSERT … ON CONFLICT DO NOTHING on
  * (user_id, event_id): true only when the row is new, so one user event runs once. user_id = app_user_id() (RLS).
  * RunError not_found when the chat is not the caller's.

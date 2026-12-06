@@ -26,7 +26,7 @@ import type { MissingDataData } from "@/components/templates/schemas";
 import { auditAs } from "@/lib/audit";
 import { agentPalettes, agentPalette } from "@/lib/cards/enrich";
 import { dispatchPick } from "@/lib/dispatch-pick";
-import { focusRunTab, retryRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
+import { focusRunTab, retryRun, useThisTabForRun, saveGateInput, startDemoRun, startTrainingRun, takeOverRun, valuesProvided } from "@/lib/engine/api";
 import { missingDataSaved } from "@/lib/engine/loop";
 import { hintHasSecret, steerWords } from "@/lib/engine/hints";
 import { declineSubmit, fillLoginNow, humanDone, pageLoadAgain, secretsGiven, siteRuleDecided, turnTraining, userSubmitted, waitsOnHumanStep } from "@/lib/engine/training";
@@ -1263,6 +1263,11 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       case "focus_tab":
         await inChat((tx, user) => focusRunTab(tx, user, a.runId));
         return {};
+      case "use_tab": {
+        // CORE2-5 phase 2 (start path): [use this tab] re-pins a held run to the tab in front (its own `start`).
+        const start = await inChat((tx, user) => useThisTabForRun(tx, user, a.runId));
+        return paths({ start, status: "Using the tab in front." });
+      }
       case "say": {
         // M12 J8 (D-cc5): an ask_choice option = the user's own message, through the normal order path (same checks).
         const d = zOrder.safeParse({ text: a.text, ...(where.chatId ? { chatId: where.chatId } : {}), ...(where.sessionId ? { sessionId: where.sessionId } : {}) });

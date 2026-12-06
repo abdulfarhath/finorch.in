@@ -27,7 +27,7 @@ export async function holdRun(userId: string, runId: string, why: HoldWhy): Prom
     if (open?.kind === SETUP) return null; // held already: one card only
     await openGate(tx, runId, { kind: SETUP, stepId: holdStep(why) }); // marked: only this hold ends on reconnect
     await appendRunCard(tx, userId, r.sessionId, {
-      t: "your_turn", v: 1, data: { runId, stepNo: 0, kind: "OTHER", instructions: [holdLine(why)] },
+      t: "your_turn", v: 1, data: { runId, stepNo: 0, kind: "OTHER", instructions: [holdLine(why)], useTab: true },
     }, runId);
     return "held" as const;
   });
