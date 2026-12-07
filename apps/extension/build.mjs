@@ -1,5 +1,6 @@
 // Builds the unpacked extension into dist/ (A-10). APP_URL comes from the env or the repo .env.
-import { build, transform } from "esbuild";
+import { context, transform } from "esbuild";
+import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -28,10 +29,26 @@ const wsOrigin = app.origin.replace(/^http/, "ws");
 const siteAccess = process.env.ORCHESH_EXT_SITE_ACCESS?.trim() || (app.hostname === "localhost" ? "all" : "ask");
 if (siteAccess !== "all" && siteAccess !== "ask") throw new Error(`ORCHESH_EXT_SITE_ACCESS must be all or ask, got ${siteAccess}`);
 
+// A4: this build's id, `<short sha>[+dirty]@<MMDD-HHMMSS UTC>` (the shape of the app's build id, shared build-info.ts).
+// The wire protocol is PROTOCOL_VERSION of @orchesh/shared, bundled in: it always matches the code built.
+const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+let sha = "nogit";
+let dirty = "";
+try {
+  sha = git("rev-parse", "--short=7", "HEAD");
+  dirty = git("status", "--porcelain", "--", ".", ":(exclude)dist") ? "+dirty" : "";
+} catch {
+  // no git: the id says so
+}
+const t = new Date();
+const p2 = (n) => String(n).padStart(2, "0");
+const extBuild = `${sha}${dirty}@${p2(t.getUTCMonth() + 1)}${p2(t.getUTCDate())}-${p2(t.getUTCHours())}${p2(t.getUTCMinutes())}${p2(t.getUTCSeconds())}`;
+const watch = process.argv.includes("--watch");
+
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
 
-await build({
+const ctx = await context({
   entryPoints: ["background", "content", "hook", "sidepanel", "tally-page", "grant"].map((name) => join(root, "src", `${name}.ts`)),
   outdir: out,
   bundle: true,
@@ -39,10 +56,13 @@ await build({
   format: "iife",
   platform: "browser",
   target: "chrome116",
-  define: { __APP_URL__: JSON.stringify(app.origin), __SITE_ACCESS__: JSON.stringify(siteAccess) },
+  define: { __APP_URL__: JSON.stringify(app.origin), __SITE_ACCESS__: JSON.stringify(siteAccess), __EXT_BUILD__: JSON.stringify(extBuild) },
   legalComments: "none",
   logLevel: "warning",
 });
+
+await ctx.rebuild();
+if (!watch) await ctx.dispose();
 
 // Manifest (D-96 site access; C3a D-157: the Tally origins stay optional in every build): src/manifest.ts.
 const m = finalManifest(readFileSync(join(root, "static/manifest.json"), "utf8"), { appOrigin: app.origin, wsOrigin, siteAccess });
@@ -52,3 +72,9 @@ process.stdout.write(`extension built for ${app.origin}, site access: ${siteAcce
 // cannot load from the app origin; the CSP stays 'self' only).
 for (const file of ["sidepanel.html", "tally.html", "grant.html", "sidepanel.css", "hallmark.css", "screens.css", "avatars", "brand"])
   cpSync(join(root, "static", file), join(out, file), { recursive: true });
+// A4 (D-core3-a4-4): `--watch` keeps esbuild running: every source change rebuilds dist/ (reload the extension in the
+// browser after it; the app's dot and the side panel say when the build is out of date). Ctrl-C ends it.
+if (watch) {
+  await ctx.watch();
+  process.stdout.write(`extension watch build ${extBuild}: rebuilds on every change (the build id is the one at start)\n`);
+}

@@ -8,9 +8,11 @@
  * reconnect closes the SETUP gate and the run goes on. A pinned run whose tab is gone waits the same way ("the tab
  * closed"); it never moves to another tab.
  */
+import { EXT_OUTDATED_LINE } from "@orchesh/shared";
+
 export const BROWSER_GRACE_MS = 8_000;
 
-export type HoldWhy = "browser" | "tab";
+export type HoldWhy = "browser" | "tab" | "outdated";
 
 /** True when a run in `status` waits for the user once its socket is lost. `phase`: the training phase, if any. */
 export function holdsOnLoss(status: string, phase?: string): boolean {
@@ -20,6 +22,7 @@ export function holdsOnLoss(status: string, phase?: string): boolean {
 
 /** The chat line of a run held for its browser or tab. */
 export function holdLine(why: HoldWhy): string {
+  if (why === "outdated") return EXT_OUTDATED_LINE; // A4: the extension's protocol is not the server's
   return why === "browser"
     ? "This task is waiting for the browser: another task uses it now. Write here or press continue to go on with this one."
     : "the tab closed. This task works only in its own tab. Open the site in a tab, then press use this tab.";

@@ -215,6 +215,11 @@ const zControlAction = z.enum(["pause", "resume", "take_over", "skip", "stop"]);
 export type ControlAction = z.infer<typeof zControlAction>;
 
 export const zClientFrame = z.discriminatedUnion("t", [
+  /**
+   * A4 (D-core3-a4-1): the first frame of every socket. Which wire protocol (shared ext-build.ts PROTOCOL_VERSION) and
+   * which build (`<sha>[+dirty]@<MMDD-HHMMSS>`) this extension is. A different protocol = the server refuses the run.
+   */
+  z.object({ t: z.literal("hello"), run_id: z.string(), seq: zSeq, protocol: z.int().min(0).max(1000), build: z.string().max(80) }),
   z.object({
     t: z.literal("snapshot"), run_id: z.string(), seq: zSeq, snapshot: obj, epoch: z.int().min(0),
     /** EXTENSION X12: `location.host` of the run tab's top frame (lowercase, no port for 443), for new-site checks. */

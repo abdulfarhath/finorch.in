@@ -1,7 +1,8 @@
 // Device pairing and auth. The device token lives in chrome.storage.session only: memory, cleared when the
 // browser closes, kept across service-worker restarts, unreadable by content scripts (default TRUSTED_CONTEXTS).
 // Nothing else is stored: no field values, no run data beyond the run id and connection state.
-import { APP_ORIGIN, IDLE_MS } from "./config.ts";
+import { APP_ORIGIN } from "./config.ts";
+import { idleExpired as idleExpiredAt } from "./idle.ts";
 import { type PairError, zPairResponse } from "./messages.ts";
 
 export type Conn = "connecting" | "open" | "retrying";
@@ -28,8 +29,9 @@ export function drop(): Promise<void> {
   return chrome.storage.session.remove([...KEYS]);
 }
 
+/** T6 idle logout; A4: never while a run is live (idle.ts). */
 export function idleExpired(s: Session): boolean {
-  return s.device !== undefined && (s.lastActivity ?? 0) + IDLE_MS < Date.now();
+  return idleExpiredAt(s);
 }
 
 /**

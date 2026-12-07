@@ -4,7 +4,7 @@
  * and as the fallback when an older extension does not know `start`.
  */
 import { z } from "zod";
-import { EXT_START_TERMS, zDownloadsReply, type DispatchInput } from "@orchesh/shared";
+import { EXT_OUTDATED_LINE, EXT_START_TERMS, PROTOCOL_VERSION, zDownloadsReply, type DispatchInput } from "@orchesh/shared";
 import { autoPairCode } from "@/app/(app)/settings/actions";
 
 /** Extension reply (apps/extension CONTRACT.md §3). Untrusted: checked with zod. */
@@ -38,7 +38,7 @@ type ExtRuntime = { sendMessage?: (id: string, msg: unknown) => Promise<unknown>
 
 // ── D-96 automatic pairing ─────────────────────────────────────────────────────────────────────────────────
 /** Reply to `{t:"status"}` (CONTRACT.md §3). Untrusted: zod. */
-const zStatusReply = z.object({ paired: z.boolean(), version: z.string().max(40), device: z.string().max(60).optional() });
+const zStatusReply = z.object({ paired: z.boolean(), version: z.string().max(40), device: z.string().max(60).optional(), protocol: z.int().optional() });
 /** Reply to `{t:"pair", code}`. */
 const zPairReply = z.union([
   z.object({ ok: z.literal(true), paired: z.literal(true) }),
@@ -50,6 +50,7 @@ type ExtStatus =
   | { kind: "absent" } // no extension of this app in this browser
   | { kind: "wrong_id" } // an extension serves this app origin, but not the id the app is set to
   | { kind: "old" } // the extension did not answer `status` (a build from before D-96)
+  | { kind: "outdated" } // A4: the extension answered, but speaks another wire protocol than this app (or none: before A4)
   | { kind: "ok"; paired: boolean; device?: string };
 
 /** Plain words for the shell's status line and the start path. */
@@ -60,6 +61,7 @@ export const EXT_LINK_TERMS = {
   no_id: "The app has no extension id set (EXTENSION_ORIGIN in .env), so it cannot reach the extension.",
   absent: "Extension not found in this browser: install it (see the README), then reload this page.",
   wrong_id: "The extension did not answer: the app is set to a different extension id. Copy the id from brave://extensions into EXTENSION_ORIGIN and restart the app.",
+  outdated: EXT_OUTDATED_LINE,
   old: "The extension is an older build: rebuild it and reload it at brave://extensions.",
   pairFailed: (why: string) => `Could not connect the extension: ${why}.`,
   pairWhy: {
@@ -93,6 +95,7 @@ async function extStatus(extensionId: string | null): Promise<ExtStatus> {
   if (!rt?.sendMessage) return { kind: "absent" };
   try {
     const r = zStatusReply.safeParse(await rt.sendMessage(extensionId, { t: "status" }));
+    if (r.success && r.data.protocol !== PROTOCOL_VERSION) return { kind: "outdated" };
     return r.success ? { kind: "ok", paired: r.data.paired, ...(r.data.device ? { device: r.data.device } : {}) } : { kind: "old" };
   } catch (e) {
     return /port closed|no response/i.test(e instanceof Error ? e.message : "") ? { kind: "old" } : { kind: "wrong_id" };

@@ -17,3 +17,4 @@ export * from "./connectors.ts";
 export * from "./connections.ts";
 export * from "./downloads.ts";
 export * from "./build-info.ts";
+export * from "./ext-build.ts";

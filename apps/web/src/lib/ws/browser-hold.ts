@@ -21,7 +21,14 @@ export async function holdRun(userId: string, runId: string, why: HoldWhy): Prom
   const held = await withUser(appDb(), userId, async (tx) => {
     const [r] = await tx.select({ status: runs.status, ls: runs.loopState, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).for("update");
     if (!r || isTerminal(r.status)) return "ended" as const;
-    if (!holdsOnLoss(r.status, r.ls?.training?.phase)) return null;
+    if (!holdsOnLoss(r.status, r.ls?.training?.phase)) {
+      if (why !== "outdated" || r.status === "waiting_human") return null;
+      // A4: a queued run has no gate to hold, but the owner is still told why nothing starts.
+      await appendRunCard(tx, userId, r.sessionId, {
+        t: "your_turn", v: 1, data: { runId, stepNo: 0, kind: "OTHER", instructions: [holdLine(why)] },
+      }, runId);
+      return null;
+    }
     const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
       .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
     if (open?.kind === SETUP) return null; // held already: one card only
