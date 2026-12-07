@@ -297,19 +297,21 @@ scenario("a-retry-typed-on-the-wrong-page-is-saved-for-the-page-with-the-box", {
   assert.equal(type!.page, home, "the TYPE step keeps the page_sig of the page the box was found on");
 });
 
-scenario("a-login-gate-ends-the-search-retry", { invariants: false, world: { searchTemplates: [TPL], ...SONG } }, async (w) => {
-  // B5: the direct address lands on a sign-in page that also has a search box. The gate opens. After the user signs in and the page
-  // is the home page, code must NOT type the old retry on the first search box: the explorer is asked there (no stale note).
+scenario("a-wait-for-the-user-ends-the-search-retry", { invariants: false, world: { searchTemplates: [TPL], ...SONG } }, async (w) => {
+  // B5: the direct address lands on an empty page code cannot read. Code waits, then the user is asked to load the page (a human step).
+  // The user loads it and it shows a search box: code must NOT type the old retry there. The explorer is asked on that page.
   let first = true;
+  let loaded = false;
   w.browser.serve("youtube.test", ({ url }) => {
-    if (url.pathname === "/results" && first) { first = false; return { go: "/signin" }; }
-    if (url.pathname === "/signin") return { html: `<!doctype html><html><body><main><h1>Sign in</h1><input type="text" aria-label="Username"><input type="password" aria-label="Password"><a id="ok" href="/">Continue</a></main></body></html>` };
+    if (url.pathname === "/results" && first) { first = false; return { go: "/wall" }; }
+    if (url.pathname === "/wall") return loaded ? ytPage(w.yt, "/") : { html: `<!doctype html><html><body><main></main></body></html>` };
     return ytPage(w.yt, url.pathname + url.search);
   });
   await w.human.say(YT);
-  const gate = (await w.db.owner.execute(sql`select kind from gate_events where closed_at is null`)) as unknown as { rows: { kind: string }[] };
-  assert.ok(gate.rows.length > 0, "a wait for the user is open at the sign-in page");
-  await w.human.pressInPage("a#ok");
-  await w.human.pressContinue();
-  assert.equal(explorerCalls(w).filter((r) => viewOf(r).url === "/" && !viewOf(r).noPage).length >= 1, true, "the explorer was asked on the home page (no code retry)");
+  assert.equal((await lastRun(w))?.status, "waiting_human", "the user is asked to load the page");
+  loaded = true;
+  await w.browser.load(w.ext.tab!, "https://youtube.test/wall", "GET", new URLSearchParams()); // the user reloads the tab
+  await w.human.action({ type: "load_opened", runId: (await lastRun(w))!.id });
+  await w.idle();
+  assert.equal(explorerCalls(w).filter((r) => viewOf(r).url === "/wall" && !viewOf(r).noPage).length >= 1, true, "the explorer was asked on the loaded page (no code retry)");
 });

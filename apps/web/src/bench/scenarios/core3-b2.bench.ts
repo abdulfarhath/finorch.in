@@ -128,6 +128,7 @@ async function aRun(w: World) {
   await ytOrder(w, YT);
   const run = (await lastRun(w))!;
   ex.forgetRun(run.id);
+  ex.reviveRun(run.id); // D-core3-lows: the bench explores on a finished run as if it lived
   return { id: run.id, sessionId: run.sessionId! };
 }
 const lastModel = (w: World) => calls(w).at(-1)!.model;
@@ -296,7 +297,8 @@ scenario("run-end-clears-the-conversation", { invariants: false }, async (w) => 
   await w.human.say(WA);
   const run = (await lastRun(w))!;
   w.model.use({ explore_act: () => act("go on") });
-  await direct(w, run.id, run.sessionId!, snapOf("sigA", "/", 30));
+  // D-core3-lows (L-a): an own address, so the real page the run met at "/" is not compared with this synthetic one (that would be a new page type: a large call, no chat).
+  await direct(w, run.id, run.sessionId!, snapOf("sigA", "/b2-chat", 30));
   assert.equal(ex.openConvs(run.id), 1, "the long page keeps a chat while the run lives");
   await transition(w.db.owner as never, run.id, "stopped" as never);
   assert.equal(ex.openConvs(run.id), 0, "no conversation is kept for an ended run");

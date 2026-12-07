@@ -154,10 +154,13 @@ export function pickTier(f: { ladder: boolean; stuck: boolean; newPage: boolean;
  * changes: WhatsApp's search results, an open chat) are not new page types.
  */
 // shortcut: "new page type" = an unseen page_sig on an address already seen in this run that also shows a dialog or mostly new content (a first visit and a chat switch stay small) — upgrade: also treat a page_sig that earlier runs of the site never met as new (page_signatures is written by the jobs role, not readable per run yet)
-export function newPageType(paths: ReadonlyMap<string, ReadonlySet<string>>, snap: Pick<Snapshot, "page_sig" | "url_path" | "els">, delta?: Pick<PageDelta, "newPage">): boolean {
+export function newPageType(paths: ReadonlyMap<string, ReadonlySet<string>>, snap: Pick<Snapshot, "page_sig" | "url_path" | "els">, delta?: Pick<PageDelta, "newPage">, last?: Snapshot): boolean {
   const seen = paths.get(snap.url_path);
   if (!seen || seen.size === 0 || seen.has(snap.page_sig)) return false;
-  return snap.els.some((e) => e.layer) || delta?.newPage === true;
+  if (snap.els.some((e) => e.layer)) return true;
+  if (delta) return delta.newPage === true;
+  // D-core3-lows (B2 L-a): no delta (no page before the act): compare with the last page seen at this address in this run.
+  return !!last && last.url_path === snap.url_path && diffSnapshots(last, snap as Snapshot).newPage;
 }
 
 const ROW_LINE = /^\[(\d+)\] /;
@@ -208,7 +211,7 @@ interface Conv extends ConvState {
   prev?: ConvState;
   turnDone: number;
 }
-interface RunMem { convs: Map<string, Conv>; paths: Map<string, Set<string>>; schemaFailed: boolean; stuck: boolean; used: number }
+interface RunMem { convs: Map<string, Conv>; paths: Map<string, Set<string>>; lastAt: Map<string, Snapshot>; schemaFailed: boolean; stuck: boolean; used: number }
 // shortcut: the growing conversation of a run lives in this process's memory (LRU of 50 runs, 3 goals per run, 30 minutes idle, 12k tokens per chat); a restart starts a fresh chat (only the cache is lost) — upgrade: keep the history in the run row
 const memory = new Map<string, RunMem>();
 const MEMORY_RUNS = 50;
@@ -227,20 +230,33 @@ export const LATENCY_S = { small: 1.5, large: 4 } as const;
 
 export const overHistoryCap = (messages: readonly ConvMessage[]) => JSON.stringify(messages).length / 4 > MAX_HISTORY_TOKENS;
 
-const memOf = (runId: string): RunMem => {
+/** Ended run ids (bounded like the LRU): late writes of a call that was in flight when the run ended are dropped. */
+const ended = new Set<string>();
+/** Last snapshots kept per run, one per address (bounded). */
+const LAST_PER_RUN = 20;
+export const memOf = (runId: string): RunMem => {
   const now = Date.now();
+  // D-core3-lows (B2 L-c): an explore call that starts or runs after the run ended gets a memory nobody keeps.
+  if (ended.has(runId)) return { convs: new Map(), paths: new Map(), lastAt: new Map(), schemaFailed: false, stuck: false, used: now };
   for (const [id, m] of memory) if (now - m.used > IDLE_MS) memory.delete(id);
   let m = memory.get(runId);
   if (m) memory.delete(runId); // LRU: used now = newest
-  else m = { convs: new Map(), paths: new Map(), schemaFailed: false, stuck: false, used: now };
+  else m = { convs: new Map(), paths: new Map(), lastAt: new Map(), schemaFailed: false, stuck: false, used: now };
   m.used = now;
   memory.set(runId, m);
   while (memory.size > MEMORY_RUNS) memory.delete(memory.keys().next().value!);
   return m;
 };
 /** A run ended (done, failed, stopped): its chat is not needed any more. Also called by the run's end (packages/db onRunEnd). */
-export const forgetRun = (runId: string) => { memory.delete(runId); };
+export const forgetRun = (runId: string) => {
+  memory.delete(runId);
+  ended.delete(runId);
+  ended.add(runId);
+  while (ended.size > MEMORY_RUNS) ended.delete(ended.values().next().value!);
+};
 onRunEnd(forgetRun);
+/** Tests only: a run the bench finished is used as if it still lived (its explorer memory is kept again). */
+export const reviveRun = (runId: string) => { ended.delete(runId); };
 /** Tests: how many chats a run keeps; the stored messages of its newest chat. */
 export const openConvs = (runId: string) => memory.get(runId)?.convs.size ?? 0;
 export const peekConv = (runId: string) => [...(memory.get(runId)?.convs.values() ?? [])].at(-1)?.messages;
@@ -308,7 +324,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   const { tier, why } = pickTier({
     ladder: !!input.full || !!input.lastError,
     stuck: mem.stuck,
-    newPage: input.snap ? newPageType(mem.paths, input.snap, delta) : false,
+    newPage: input.snap ? newPageType(mem.paths, input.snap, delta, mem.lastAt.get(input.snap.url_path)) : false,
     schemaFailed: mem.schemaFailed,
   });
   const fullRows = table ? rowsOf(table.text) : new Map<number, string>();
@@ -366,6 +382,9 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
     const seen = mem.paths.get(input.snap.url_path) ?? new Set<string>();
     seen.add(input.snap.page_sig);
     mem.paths.set(input.snap.url_path, seen);
+    mem.lastAt.delete(input.snap.url_path);
+    mem.lastAt.set(input.snap.url_path, input.snap);
+    while (mem.lastAt.size > LAST_PER_RUN) mem.lastAt.delete(mem.lastAt.keys().next().value!);
   }
   // One line per explorer call (D-102): counts only, never page content or a value.
   const u = out.usage;

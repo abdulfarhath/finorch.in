@@ -1262,7 +1262,7 @@ async function settleAct(l: Live, after: Snapshot) {
       const el = found && (echo || label !== found.label) ? { ...found, label } : found;
       const id = stepIdOf(tr.nextNo);
       const step = actionStep({
-        id, intent: inf.reason, page: inf.beforeSig ?? before?.page_sig ?? after.page_sig, role: el?.role ?? "button",
+        id, intent: inf.reason, page: retryPage ?? inf.beforeSig ?? before?.page_sig ?? after.page_sig, role: el?.role ?? "button",
         labels: labelsOf(before, el ?? (inf.targetId !== undefined ? { id: inf.targetId, role: "button" } : undefined)),
         op: inf.op, value: inf.value, option: inf.option, file: inf.file,
         expect: expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",

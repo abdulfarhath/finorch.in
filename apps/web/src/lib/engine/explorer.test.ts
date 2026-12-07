@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
 import { bindHash } from "@orchesh/db";
-import { DIFF_MARK, MAX_HISTORY_TOKENS, diffTable, explorerVars, newPageType, overHistoryCap, pickTier, SESSION_TAG_NOTE, startsWithTags, valueNamesBlock, withoutSessionText } from "./explorer";
+import { DIFF_MARK, MAX_HISTORY_TOKENS, diffTable, explorerVars, forgetRun, memOf, newPageType, overHistoryCap, pickTier, SESSION_TAG_NOTE, startsWithTags, valueNamesBlock, withoutSessionText } from "./explorer";
 import { RULES_HEADING } from "../memory/memory";
 
 test("the value names block explains the [session.x] tag and never holds a value", () => {
@@ -132,6 +132,35 @@ test("B2b: a new page type is a new page_sig on a known address with a dialog or
   assert.equal(newPageType(seen, snap("a", "/", true)), false, "a known page type");
   assert.equal(newPageType(seen, snap("c", "/results", true)), false, "a first visit of an address is plain navigation");
   assert.equal(newPageType(new Map(), snap("a", "/", true)), false);
+});
+
+test("D-core3-lows (B2 L-a): with no delta, a new page_sig mostly unlike the last page at that address is a new page type", () => {
+  const el = (id: number, label: string) => ({ id, role: "button" as const, label });
+  const mk = (sig: string, labels: string[]) => ({ page_sig: sig, url_path: "/", els: labels.map((l, i) => el(i, l)), text_hashes: [] });
+  const seen = new Map([["/", new Set(["a"])]]);
+  const last = mk("a", ["Home", "Inbox", "Sent", "Drafts", "Spam"]);
+  assert.equal(newPageType(seen, mk("b", ["Pay", "Cancel", "Amount", "Bank", "Review"]), undefined, last), true, "most of the page is new");
+  assert.equal(newPageType(seen, mk("b", ["Home", "Inbox", "Sent", "Drafts", "Trash"]), undefined, last), false, "only one row changed");
+  assert.equal(newPageType(seen, mk("b", ["Pay", "Cancel", "Amount", "Bank", "Review"])), false, "nothing to compare with");
+  assert.equal(newPageType(seen, mk("a", ["Pay", "Cancel", "Amount", "Bank", "Review"]), undefined, last), false, "a page_sig seen before");
+  assert.equal(newPageType(seen, mk("b", ["Pay", "Cancel", "Amount", "Bank", "Review"]), { newPage: false }, last), false, "a delta, when there is one, decides");
+});
+
+test("D-core3-lows (B2 L-c): a call that reaches the memory after the run ended writes nothing that is kept", () => {
+  const id = "late-run-1";
+  memOf(id).stuck = true;
+  assert.equal(memOf(id).stuck, true, "a live run keeps its memory");
+  forgetRun(id);
+  const late = memOf(id);
+  late.stuck = true;
+  late.convs.set("goal", {} as never);
+  assert.equal(memOf(id).stuck, false, "the late write was not kept");
+  assert.equal(memOf(id).convs.size, 0);
+  // The set of ended runs is bounded (like the LRU of runs): after many ends the oldest id is forgotten, memory stays small.
+  for (let i = 0; i < 60; i++) forgetRun(`late-run-x${i}`);
+  memOf(id).stuck = true;
+  assert.equal(memOf(id).stuck, true, "the oldest ended id fell out of the bounded set");
+  forgetRun(id);
 });
 
 test("B2b: the history is capped in tokens, not in messages", () => {
