@@ -831,7 +831,9 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   if (exec === "gate") {
     // The extension refused the act: a gate is open on the page (R1). The act did not run.
     await noteChange(st, gateNote(step, snap.page_sig, st.extGate));
-    await handToHuman(st, st.extGate ?? G.BLOCKED, step.id, { announce: false, ext: true });
+    // D-core3-a1-4: the extension opens no gate of its own when its scan names none (st.extGate unset): the BLOCKED gate
+    // opened here is then announced, so the side panel shows the same gate and Continue as the server holds.
+    await handToHuman(st, st.extGate ?? G.BLOCKED, step.id, { announce: st.extGate === undefined, ext: true });
     return true;
   }
   const cap = (st.aiError as AiError | undefined)?.code; // set inside resolve() by aiResolve
@@ -1232,6 +1234,9 @@ async function onOpen(runId: string) {
   // R1: the extension shows the open gate again; v3 (CONTRACT §8 h): nothing else while a gate is open, Continue polls.
   // A MISSING_DATA hold is answered in the chat, not in the tab (the loop polls on, D-61).
   if (rp.openGate && rp.openGate.kind !== G.MISSING_DATA) { sendToRun(runId, { t: "gate", gate: rp.openGate.kind }); return; }
+  // D-core3-a1-2: no gate is open on the server, so a gate the panel still shows is stale (the extension no longer
+  // re-announces a stored gate): close it.
+  sendToRun(runId, { t: "gate_closed" }); // also for a MISSING_DATA hold: that one is answered in the chat
   poll(st, 0); // CONTRACT: `do` WAIT 0 at start and after every reconnect
 }
 
