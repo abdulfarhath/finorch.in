@@ -8,10 +8,14 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { aiUsage, approveAndSign, eq, loadVerifiedSkill, messages, skills, subagents, sql, withUser, writeSkillVersion } from "@orchesh/db";
+import { aiUsage, and, approveAndSign, eq, runValues, loadVerifiedSkill, messages, skills, subagents, sql, withUser, writeSkillVersion } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { catchUpExtendCards, extendResultCard, postExtendResult } from "@/lib/extend-end";
 import { world } from "../harness/world";
+import { brainPolicy, intentReply } from "../harness/brain-policy";
+import { tagOf } from "../harness/model";
+import { grantCover } from "@/lib/engine/cover";
+import { finishExtendFlow } from "@/lib/extend-flow";
 import { waOrder, savedSubagent } from "../harness/flows";
 import { routeSkillPolicy } from "../harness/brain-policy";
 import { tick } from "../harness/browser";
@@ -33,6 +37,7 @@ const extendCardOf = async (w: World) => [...(await w.human.cards())].reverse().
 const modelCalls = (w: World) => w.model.log.length;
 const usageRows = async (w: World) => (await w.db.owner.select({ id: aiUsage.id }).from(aiUsage).where(eq(aiUsage.userId, w.user.id))).length;
 const sentCount = (w: World) => w.sent().length;
+const bindOf = async (w: World, runId: string) => (await w.db.owner.select({ b: runValues.bindHash }).from(runValues).where(and(eq(runValues.runId, runId), eq(runValues.name, "session.repeat_count"))))[0]?.b;
 
 /** The whole flow as the owner does it: the order, [Use skill + learn the extra], the values are right. Returns the run id. */
 async function extendViaCard(w: World, sub: { id: string }, count?: number): Promise<string> {
@@ -167,7 +172,7 @@ scenario("no-cover-flag-asks-each-send", {}, async (w) => {
   await w.human.say("yes");
   const one = (await w.human.button("one at a time"))!;
   const bad = await w.human.action({ type: "approve_click", runId: id, gateId: `${String(one.action.gateId)}~all`, cover: false });
-  assert.ok(bad.error, "L-2: a marked gate id with cover: false is refused, never turned into a cover");
+  assert.ok(bad.error, "an old marked gate id is no gate of this run: refused, never a cover");
   assert.equal(sentCount(w) - sent0, 0, "nothing was sent");
   w.human.goAheads.push(tick());
   await w.human.action({ type: "approve_click", runId: id, gateId: String(one.action.gateId) });
@@ -373,4 +378,44 @@ scenario("an-end-card-that-cannot-be-made-says-so-and-keeps-the-draft", {}, asyn
   assert.ok(run.loopState.training!.extend!.draft, "the draft is kept");
   await catchUpExtendCards();
   assert.equal((await w.human.cards()).filter((c) => /could not show/i.test(String(c.data.markdown))).length, 1, "the catch-up does not post it again");
+});
+
+scenario("stop-after-5-sets-the-count-and-ends-the-cover", {}, async (w) => {
+  const sub = await learn(w);
+  const said = (n: unknown) => (req: ModelRequest) => (/stop after/.test(tagOf(req.text, "message")) ? intentReply(req, { intent: "steer", hint: "stop after", repeat_count: n }) : (brainPolicy()(req) as object));
+  w.model.use({ ...asks({ fit: "extends", extra: ["repeat"], repeat_count: 8 }), brain_reply: said(5) });
+  await w.human.say(WA);
+  await w.human.action({ type: "extend_start", subagentId: sub.id });
+  const id = (await w.allRuns()).at(-1)!.id;
+  await w.human.say("yes"); // the loop card is asked (8 sends)
+  const loop = async () => (await w.allRuns()).find((r) => r.id === id)!.loopState;
+  assert.equal((await loop()).training!.extend!.repeat!.count, 8);
+  await w.as(() => withUser(appDb(), w.user.id, (tx) => grantCover(tx, id, { stepId: "s04", count: 8, names: ["session.repeat_count"] }))); // a cover is live
+  assert.ok((await loop()).cover, "a cover is live");
+  const bind8 = await bindOf(w, id);
+  await w.human.say("stop after 5");
+  assert.equal((await loop()).training!.extend!.repeat!.count, 5, "the loop count is 5");
+  assert.equal((await loop()).cover, undefined, "the cover ended: the next Send asks again");
+  const bind5 = await bindOf(w, id);
+  assert.ok(bind5 && bind5 !== bind8, "the run's own count value changed (it is 5 now)");
+  // A number over the cap is dropped (never clamped): the count stays.
+  w.model.use({ brain_reply: said(25) });
+  await w.human.say("stop after 25");
+  assert.equal((await loop()).training!.extend!.repeat!.count, 5);
+  assert.equal(await bindOf(w, id), bind5, "and its value too");
+});
+
+scenario("the-owner-check-refuses-a-run-that-is-not-the-callers", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await extendViaCard(w, sub, 3);
+  const b = await world();
+  try {
+    // With the database's own row security out of the way (the owner role), finishExtend itself must refuse the other user.
+    const r = await w.db.owner.transaction((tx) => finishExtendFlow(tx as never, id, "update", undefined, b.user.id));
+    assert.equal(r.ok, false, "not the caller's run");
+    assert.equal(await versions(w, sub.id), 1);
+    assert.equal(((await endCardOf(w))!.data.extendResult as { decided?: unknown }).decided, undefined);
+  } finally {
+    await b.close();
+  }
 });

@@ -8,13 +8,13 @@
  *
  * Names, counts and ids only (R2).
  */
-import { and, desc, eq, isNotNull, loadVerifiedSkill, messages, RunError, skills, sql, subagents, type Tx } from "@orchesh/db";
+import { and, desc, eq, isNotNull, messages, RunError, skills, sql, subagents, type Tx } from "@orchesh/db";
 import { EXTEND_TERMS, CONTROL_TERMS } from "@orchesh/shared";
 import type { TextData } from "../components/templates/schemas";
 import { REPEAT_MAX, type FinishExtendChoice } from "./engine/extend-types";
 import { finishExtend } from "./engine/finish";
 import { repeatCountOf } from "./engine/repeat";
-import { planExtend } from "./engine/extend";
+import { canExtend } from "./engine/extend";
 
 type ExtendOffer = NonNullable<TextData["extend"]>;
 
@@ -32,31 +32,11 @@ export async function readExtendOffer(tx: Tx, chatId: string, subagentId: string
   return c.ok ? { ok: true, offer, repeatCount: c.count } : { ok: false, why: EXTEND_TERMS.askCount(REPEAT_MAX) };
 }
 
-/** The live version of a skill (newest approved and signed): its id and, when it verifies, its recipe. */
-async function liveRecipe(tx: Tx, subagentId: string) {
+/** The id of the skill's live version (newest approved and signed), or undefined (the extend card keeps it; the press compares). */
+export async function liveSkillId(tx: Tx, subagentId: string): Promise<string | undefined> {
   const [live] = await tx.select({ id: skills.id }).from(skills)
     .where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature))).orderBy(desc(skills.version)).limit(1);
-  if (!live) return undefined;
-  const recipe = await tx.transaction(async (sp) => (await loadVerifiedSkill(sp, live.id)).recipe).catch(() => undefined);
-  return recipe ? { id: live.id, recipe } : undefined;
-}
-
-/** The id of the skill's live version, or undefined (the extend card keeps it; the press compares). */
-export const liveSkillId = async (tx: Tx, subagentId: string) => (await liveRecipe(tx, subagentId))?.id;
-
-/**
- * Read-only: can this skill be extended now? The same rules as engine/extend.ts beginExtend, which refuses AFTER the order's values
- * were read by the model (the refusal then rolls back that ai_usage row, I10). So the press asks here first, before any model call.
- * shortcut: local copy of beginExtend's checks — upgrade: call Y's canExtend when it lands
- */
-export async function extendPrecheck(tx: Tx, subagentId: string, count?: number): Promise<{ ok: true; skillId: string } | { ok: false; why: string }> {
-  const live = await liveRecipe(tx, subagentId);
-  if (!live) return { ok: false, why: "I cannot use that skill: it has no saved version that checks out. Learn the task from scratch." };
-  const r = live.recipe;
-  if (r.format !== 4) return { ok: false, why: "That skill is saved in an old format. Learn the task from scratch, or just replay it." };
-  if (r.repeat) return { ok: false, why: "That skill already repeats. Replay it with the number of times you want." };
-  if (count && count > 1 && !planExtend(r.steps, count).body.length) return { ok: false, why: "That skill has no send to repeat. Learn the task from scratch." };
-  return { ok: true, skillId: live.id };
+  return live?.id;
 }
 
 /** The offer is over: its buttons are hidden (a refusal, or a run started). */
@@ -72,9 +52,10 @@ export async function prepareExtendStart(tx: Tx, chatId: string, subagentId: str
   const read = await readExtendOffer(tx, chatId, subagentId);
   const refuse = async (why: string): Promise<OfferRead> => { await closeExtendCard(tx, chatId, subagentId); return { ok: false, why }; };
   if (!read.ok) return read.why === CONTROL_TERMS.oldQuestion ? read : refuse(read.why);
-  const pre = await extendPrecheck(tx, read.offer.subagentId, read.repeatCount);
-  if (!pre.ok) return refuse(pre.why);
-  if (read.offer.skillId && read.offer.skillId !== pre.skillId) return refuse(EXTEND_TERMS.changed);
+  // Read-only, before any model call: a refusal after the order's values were read would roll back that ai_usage row (I10).
+  const can = await canExtend(tx, read.offer.subagentId, read.repeatCount);
+  if (!can.ok) return refuse(can.reason);
+  if (read.offer.skillId && read.offer.skillId !== (await liveSkillId(tx, read.offer.subagentId))) return refuse(EXTEND_TERMS.changed);
   return read;
 }
 
@@ -82,10 +63,8 @@ export type FinishFlow = { ok: true; status: string } | { ok: false; error: stri
 
 export async function finishExtendFlow(tx: Tx, runId: string, choice: FinishExtendChoice, name: string | undefined, userId: string): Promise<FinishFlow> {
   try {
-    // `userId` = the request user (the server session, never the client). Lane Y's finishExtend checks it once it takes it; a variable, not a
-    // fresh literal, so this compiles against today's type too (upgrade: none, it already passes it).
-    const o = { ...(name ? { name } : {}), userId };
-    const r = await tx.transaction((sp) => finishExtend(sp, runId, choice, o));
+    // `userId` = the request user (the server session, never the client): finishExtend refuses a run that is not theirs.
+    const r = await tx.transaction((sp) => finishExtend(sp, runId, choice, { userId, ...(name ? { name } : {}) }));
     const said = r.written ? { choice, name: (await nameOf(tx, r.subagentId)).slice(0, 120), version: r.version } : { choice };
     await tx.update(messages).set({ card: sql`jsonb_set(${messages.card}, '{data,extendResult,decided}', ${JSON.stringify(said)}::jsonb)` })
       .where(sql`${messages.card}->'data'->'extendResult'->>'runId' = ${runId}`);

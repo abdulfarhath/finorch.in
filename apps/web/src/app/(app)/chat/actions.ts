@@ -47,10 +47,9 @@ import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder, proposeFromOrder } from "@/lib/order-values";
 import { extendCard, knownCard } from "@/lib/known-subagent";
-import { beginExtend } from "@/lib/engine/extend";
+import { beginExtend, setRepeatCount } from "@/lib/engine/extend";
 import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
-import { gateWithCover, splitCover } from "@/lib/controller/cover-flag";
 import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { errorCard, route } from "@/lib/orchestrator";
@@ -539,22 +538,27 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       out.start = await startFrame(runId); // the same run id: the extension reconnects, no second tab
       return ok();
     },
-    // EXT: `repeatCount` (a checked 1..REPEAT_MAX number from the brain's steer, "stop after 5") reaches this hand; the engine has no call to
-    // change a live run's count yet (lane Y), so it is NOT applied here and the words go on as a plain hint. Hook needed: setRepeatCount(tx, runId, count).
-    steerRun: async (runId, words, _repeatCount) => {
+    steerRun: async (runId, words, repeatCount) => {
+      // EXT: a checked count from the brain's steer ("stop after 5") changes the run's loop; the cover ends (setRepeatCount), the next Send asks again.
+      // A refusal (no loop, fewer than already done) is said in plain words; the words still go on as a hint.
+      let refused: string | undefined;
+      if (repeatCount !== undefined) {
+        try { await tx.transaction((sp) => setRepeatCount(sp, runId, repeatCount)); } catch (e) { if (e instanceof RunError) refused = e.message; else throw e; }
+      }
       const t = await turnTraining(tx, runId, words);
       if (!t) return fail();
       if (t.resumed) moved({ id: t.resumed.id, status: t.resumed.status });
       // Owner 2026-12-06: the run waits for the user (or is paused): the hands do nothing now. Code says so.
-      if (t.noted && t.state === "waiting") return ok(`${steerWords("waiting")} ${STEER_WAITS_FOR_YOU}`);
-      if (t.noted && t.state === "paused") return ok(steerWords("paused"));
-      return ok();
+      const pre = refused ? `${refused} ` : "";
+      if (t.noted && t.state === "waiting") return ok(`${pre}${steerWords("waiting")} ${STEER_WAITS_FOR_YOU}`);
+      if (t.noted && t.state === "paused") return ok(`${pre}${steerWords("paused")}`);
+      return ok(refused);
     },
     abortCurrentStep: (runId) => abortCurrentStep(tx, runId),
     approveClick: async (runId, gateId, cover) => {
       // D-cc2: only the open SUBMIT gate this card names; the extension clicks the saved control only if it still matches.
-      // EXT: `cover` = [Yes, N] (the count is the run's own); gateWithCover is the shortcut to the engine's mark (controller/cover-flag.ts).
-      const c = await approveCheck(tx, runId, gateWithCover(gateId, cover));
+      // EXT: `cover` = [Yes, N]: one Yes for the N sends of the run's loop (the count is the run's own, never the click's).
+      const c = await approveCheck(tx, runId, gateId, { cover: cover === true });
       if (!c.ok) return fail(c.why === "closed" ? CONTROL_TERMS.oldQuestion : "I don't know which button to press here. Press it yourself in the tab.");
       await auditAs(tx, who(user), "run.approve_click", runId, gateId);
       if (!hasSocket(runId)) return fail("The FINORCH extension is not connected. Open the run's tab, or press the button yourself.");
@@ -1945,14 +1949,10 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       }
 
       // ── M12 hands lane (J3, D-cc2): the approve gate ──
-      case "approve_click": {
+      case "approve_click":
         // D-cc2: [Yes] = approve with its gate id, through the controller (an old card's gate is refused there).
-        // EXT: `cover` is a boolean (an old card's marked gate id is split by splitCover); it goes on as a boolean.
-        const y = splitCover(a.gateId, a.cover);
-        if (!y) return { error: CONTROL_TERMS.oldQuestion }; // a marked gate id with cover: false: never turned into a cover
-        // One dedupe id per gate for [Yes] and [Yes, N]: the first press of either wins, the other is the same question answered.
-        return runButton(a.runId, where, { intent: "approve", gateId: y.gateId, ...(y.cover ? { cover: true as const } : {}) }, { id: `approve:${y.gateId}` });
-      }
+        // EXT: `cover` (a boolean) = [Yes, N]. One dedupe id per gate: the first press of [Yes] or [Yes, N] wins.
+        return runButton(a.runId, where, { intent: "approve", gateId: a.gateId, ...(a.cover === true ? { cover: true as const } : {}) }, { id: `approve:${a.gateId}` });
       case "reject_click":
         // No, do this instead: decline with the words (checked like any guidance); the gate closes unclicked.
         return runButton(a.runId, where, { intent: "decline", gateId: a.gateId, ...(a.words?.trim() ? { instead: a.words.trim().slice(0, 200) } : {}) }, { id: `decline:${a.gateId}` });

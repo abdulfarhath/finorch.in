@@ -1066,6 +1066,6 @@ export const EXTEND_TERMS = {
       none: "OK, I saved nothing.",
     },
     refused: "I could not save it. Try again.",
-    failed: "I could not show the result. Your draft is kept.",
+    failed: "I could not show the result. What I learned is kept.",
   },
 } as const;
