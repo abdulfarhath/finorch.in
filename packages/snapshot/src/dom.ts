@@ -227,15 +227,16 @@ export function dirOfRects(item: Box, box: Box, rtl = false): "in" | "out" | und
 }
 
 /**
- * D-rev36: the box that is judged for a list / log item: its ROW (the region's direct child), not the innermost text (a
- * timestamp at the right edge of an incoming bubble must not make it "out"). A row that spans the region (WhatsApp's
- * full-width row around a bubble) is followed down while it has one child, to the first box narrower than 90% of the
- * region: that is the bubble. `chain` = the row's box, then each single child's box.
+ * D-rev37: the box that is judged for a list / log item: its BUBBLE, the highest box on the way up from the text to the
+ * region that is still narrower than 90% of the region. A timestamp inside an incoming bubble is lower, a full-width row
+ * (WhatsApp nests several of them) is higher: neither is judged. `chainUp` = the boxes from the text element up to the
+ * region's child. None narrow = the item spans the region: no side.
  */
-export function itemBox(chain: readonly Box[], region: Box): Box | undefined {
+export function bubbleBox(chainUp: readonly Box[], region: Box): Box | undefined {
   const w = region.right - region.left;
-  for (const b of chain) if (b.right - b.left <= w * 0.9) return b;
-  return undefined; // spans the region all the way down: centered / full width, no side
+  let best: Box | undefined;
+  for (const b of chainUp) if (b.right > b.left && b.right - b.left <= w * 0.9) best = b;
+  return best;
 }
 
 /**
@@ -251,7 +252,7 @@ export function fromDom(
   isHidden?: (el: DomLike) => boolean | "self",
   isPointer?: (el: DomLike) => boolean,
   /** D-rev35: the side of an element that holds its own text in a list / log / scrolling region (geometry, see dirOfRects). */
-  dirOf?: (el: DomLike) => { dir?: "in" | "out"; reg: number } | undefined,
+  dirOf?: (el: DomLike) => { dir?: "in" | "out"; reg: string } | undefined,
 ): SnapNode<DomLike> {
   const tag = (el.tagName ?? "").toLowerCase();
   const attrs: Record<string, string | undefined> = {};

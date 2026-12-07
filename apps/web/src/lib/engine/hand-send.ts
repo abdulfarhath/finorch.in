@@ -4,7 +4,7 @@
  * step filled had text when the gate opened and is empty now, AND new items were added at the END of a list region and
  * the LAST item of that region sits on the right (`dir: "out"`, geometry). A count is not enough (an older own bubble
  * loaded at the top, a timestamp, a chat-list badge): the items before the new ones must be the ones seen at the gate.
- * Items are the text items of a region (`reg`); digits-only shapes (times, badges, counts) are ignored.
+ * Items are the text items of a region (`reg`); number-only shapes (times, badges, counts) are ignored.
  */
 import type { RecipeStep } from "@orchesh/shared";
 import type { Snapshot } from "@orchesh/snapshot";
@@ -13,7 +13,7 @@ import type { Snapshot } from "@orchesh/snapshot";
 export interface HandSeen {
   filled: boolean; regs: Record<string, string[]>;
   /** The message list: the region with the most sided items when the gate opened (none yet in an empty chat). */
-  msg?: number;
+  msg?: string;
 }
 
 /** Items kept per region (the end of the list is what the proof needs). */
@@ -23,15 +23,14 @@ const NEW_MAX = 5;
 
 const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 
-/** The text items per region, in page order: `<side or ->:<length>`. Digits-only shapes are ignored. */
-export function regionItems(snap: Snapshot): Map<number, { tokens: string[]; lastOut: boolean }> {
-  const out = new Map<number, { tokens: string[]; lastOut: boolean }>();
+/** The text items per region, in page order: `<side or ->:<length>`. Number-only shapes are ignored. */
+export function regionItems(snap: Snapshot): Map<string, string[]> {
+  const out = new Map<string, string[]>();
   for (const e of snap.els) {
     if (e.role !== "text" || e.reg === undefined) continue;
-    if (e.shape?.digits && e.shape.len <= 8) continue;
-    const r = out.get(e.reg) ?? { tokens: [], lastOut: false };
-    r.tokens.push(`${e.dir ?? "-"}:${e.shape?.len ?? norm(e.label).length}`);
-    r.lastOut = e.dir === "out";
+    if (e.shape?.num && e.shape.len <= 12) continue; // a time, a badge, a count: only digits and number marks
+    const r = out.get(e.reg) ?? [];
+    r.push(`${e.dir ?? "-"}:${e.shape?.len ?? norm(e.label).length}`);
     out.set(e.reg, r);
   }
   return out;
@@ -55,11 +54,11 @@ export function handSeenOf(steps: readonly Pick<RecipeStep, "op" | "target">[], 
   const filled = snap && box ? boxFilled(snap, box) : undefined;
   if (!snap || filled === undefined) return undefined;
   const regs: Record<string, string[]> = {};
-  let msg: number | undefined;
+  let msg: string | undefined;
   let most = 0;
-  for (const [n, r] of regionItems(snap)) {
-    regs[String(n)] = r.tokens.slice(-KEEP);
-    const sided = r.tokens.filter((t) => !t.startsWith("-")).length;
+  for (const [n, tokens] of regionItems(snap)) {
+    regs[n] = tokens.slice(-KEEP);
+    const sided = tokens.filter((t) => !t.startsWith("-")).length;
     if (sided > most) { most = sided; msg = n; }
   }
   return { filled, regs, ...(msg !== undefined ? { msg } : {}) };
@@ -72,18 +71,21 @@ export function refreshSeen(old: HandSeen | undefined, now: HandSeen | undefined
 
 const sameTail = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((t, i) => t === b[i]);
 
-/** All hold: filled at the gate, empty now, new items at the END of a region whose LAST item is on the right. */
+/**
+ * All hold: filled at the gate, empty now, and in the message region the items before the new ones are the ones seen
+ * (so the new ones are at the END) and AT LEAST ONE new item is on the right (the other side may have replied since).
+ */
 export function handSent(steps: readonly Pick<RecipeStep, "op" | "target">[], seen: HandSeen | undefined, now: Snapshot): boolean {
   const box = typedBox(steps);
   if (!seen || !seen.filled || !box || boxFilled(now, box) !== false) return false;
-  for (const [n, r] of regionItems(now)) {
-    if (!r.lastOut || (seen.msg !== undefined && n !== seen.msg)) continue;
-    const before = seen.regs[String(n)] ?? [];
-    for (let k = 1; k <= NEW_MAX && k <= r.tokens.length; k++) {
-      const kept = r.tokens.slice(0, r.tokens.length - k).slice(-KEEP);
-      if (sameTail(kept, before.slice(-kept.length))) {
-        if (kept.length === before.length || before.length >= KEEP) return true;
-      }
+  for (const [n, tokens] of regionItems(now)) {
+    if (seen.msg !== undefined && n !== seen.msg) continue;
+    const before = seen.regs[n] ?? [];
+    for (let k = 1; k <= NEW_MAX && k <= tokens.length; k++) {
+      const kept = tokens.slice(0, tokens.length - k).slice(-KEEP);
+      if (!sameTail(kept, before.slice(-kept.length))) continue;
+      if (kept.length !== before.length && before.length < KEEP) continue; // the old items are not all there
+      if (tokens.slice(-k).some((t) => t.startsWith("out:"))) return true;
     }
   }
   return false;

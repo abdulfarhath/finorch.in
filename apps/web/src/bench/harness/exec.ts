@@ -44,7 +44,6 @@ export function look(tab: Tab, staticSet?: ReadonlySet<string>): Look {
   // D-rev35/36: jsdom has no layout. An item's ROW (the region's direct child) is laid out from its CSS: `margin-left:auto`
   // = pushed to the right edge, else the left edge; dirOfRects judges it as in the extension. A region is a log / list /
   // feed or a box with overflow-y auto / scroll; its number is the order of first use.
-  const regions = new Map<Element, number>();
   const regionOf = (e: Element): Element | null => {
     const p = e.parentElement;
     if (!p || p === w.document.body || p === w.document.documentElement) return null;
@@ -55,17 +54,18 @@ export function look(tab: Tab, staticSet?: ReadonlySet<string>): Look {
     if (!(e instanceof w.Element)) return undefined;
     const region = regionOf(e);
     if (!region) return undefined;
-    if (!regions.has(region)) regions.set(region, regions.size);
-    const reg = regions.get(region)!;
-    let row: Element = e;
-    while (row.parentElement && row.parentElement !== region) row = row.parentElement;
-    const st = w.getComputedStyle(row);
-    const rtl = w.getComputedStyle(region).direction === "rtl";
-
-
-    const right = st.marginLeft === "auto";
+    const reg = `${region.getAttribute("role") || "scroll"}.${region.id}`;
+    // The bubble: the highest ancestor below the region that is narrower than the region (it sets a max-width);
+    // the full-width wrappers and rows around it set none. Its side: `margin-left:auto` = pushed to the right edge.
+    let bubble: Element | null = null;
+    for (let x: Element | null = e; x && x !== region; x = x.parentElement) {
+      const mw = w.getComputedStyle(x).maxWidth;
+      if (mw && mw !== "none") bubble = x;
+    }
     // Only a message log has bubbles; a chat list's rows span the region (no side), as in the real browser.
-    if (region.getAttribute("role") !== "log") return { reg };
+    if (!bubble || region.getAttribute("role") !== "log") return { reg };
+    const right = w.getComputedStyle(bubble).marginLeft === "auto";
+    const rtl = w.getComputedStyle(region).direction === "rtl";
     const dir = dirOfRects(right ? { left: 400, right: 790 } : { left: 10, right: 400 }, { left: 0, right: 800 }, rtl);
     return dir ? { dir, reg } : { reg };
   };

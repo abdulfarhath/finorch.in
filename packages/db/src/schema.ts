@@ -216,7 +216,7 @@ export interface TrainingLoopState {
     /** M12 J4 (D-cc1): the saved password was sent to this page's password box (once per gate: never twice). */
     filled?: "sent" | "ok" | "failed";
     /** D-rev35: what the page showed when a SUBMIT gate opened (flags and a count, no text): the hand-send proof. */
-    seen?: { filled: boolean; regs: Record<string, string[]>; msg?: number };
+    seen?: { filled: boolean; regs: Record<string, string[]>; msg?: string };
     /** M12 J4: the login page also shows a captcha (the card says "type the captcha"). */
     captcha?: true;
   };

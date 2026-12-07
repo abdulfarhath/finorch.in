@@ -517,14 +517,8 @@ async function keepsTheWait(w: W, change: (tab: NonNullable<W["ext"]["tab"]>) =>
   // The box is empty, so Send is hidden: the reply says to send it in the tab (a [Yes] could not click it).
   assert.match((await w.human.cards()).slice(from).map(textOf).join(" "), /Send it in the tab, then say done/i);
 }
-const addMsg = (tab: NonNullable<W["ext"]["tab"]>, cls: string, text: string, top = false) => {
-  const log = tab.document.getElementById("log")!;
-  const b = tab.document.createElement("div");
-  b.className = `msg ${cls}`;
-  b.textContent = text;
-  if (top) log.insertBefore(b, log.firstChild); else log.appendChild(b);
-  return b;
-};
+const addMsg = (tab: NonNullable<W["ext"]["tab"]>, cls: string, text: string, top = false) =>
+  (tab.window as unknown as { __bubble(c: string, t: string, top: boolean): HTMLElement }).__bubble(cls, text, top);
 
 scenario("training:approve-box-cleared-incoming-message-done-keeps-the-wait", { invariants: false, timeout: 120_000, world: HIST }, (w) =>
   keepsTheWait(w, (tab) => (tab.window as unknown as { __receive(t: string): void }).__receive("hello from the other side")));
@@ -541,13 +535,26 @@ scenario("training:approve-box-cleared-incoming-with-right-timestamp-keeps-the-w
     b.appendChild(t);
   }));
 
-scenario("training:approve-box-cleared-unread-badge-in-chat-list-keeps-the-wait", { invariants: false, timeout: 120_000, world: HIST }, (w) =>
+// A right-aligned "3" (an unread badge / a count) INSIDE the message list, and one in the chat list: number-only text is no message.
+scenario("training:approve-box-cleared-unread-badge-keeps-the-wait", { invariants: false, timeout: 120_000, world: HIST }, (w) =>
   keepsTheWait(w, (tab) => {
+    addMsg(tab, "out", "3");
     const badge = tab.document.createElement("span");
     badge.style.marginLeft = "auto";
     badge.textContent = "3";
     tab.document.querySelector(".row")!.appendChild(badge);
   }));
+
+// The user sends by hand and the other side replies before "its done": the step is still saved (one new item is out).
+scenario("training:approve-hand-send-reply-before-done-saves-the-submit-step", { invariants: false, timeout: 120_000, world: HIST }, async (w) => {
+  const run = await handTyped(w);
+  const sent = w.sent().length;
+  await w.human.pressInPage('button[aria-label="Send"]');
+  (w.ext.tab!.window as unknown as { __receive(t: string): void }).__receive("sure, see you then");
+  await w.human.say("its done");
+  assert.equal(w.sent().length, sent + 1, "sent exactly once");
+  assert.ok(await submitSaved(w, run.id), "the SUBMIT step is saved");
+});
 
 // D-rev31 (D-rev35: the page must not show the send): the same hand-typed gate, the user DID send it by hand, but the
 // page shows no new outgoing bubble (the chat list scrolled it away): nothing on the page can prove it here, so the reply

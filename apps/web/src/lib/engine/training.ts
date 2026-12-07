@@ -1102,7 +1102,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
         kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}),
         ...(same?.filled ? { filled: same.filled } : {}), ...(same?.captcha ? { captcha: true as const } : {}),
         // D-rev35: the page as the SUBMIT gate first opened (kept when the same gate is asked again).
-        ...(kind === "SUBMIT" ? (() => { const seen = refreshSeen(same?.seen, handSeenOf(tr.steps, snap)); return seen ? { seen } : {}; })() : {}),
+        ...(kind === "SUBMIT" ? (() => { const seen = refreshSeen(same?.seen ?? (tr.gate?.kind === "SUBMIT" ? tr.gate.seen : undefined), handSeenOf(tr.steps, snap)); return seen ? { seen } : {}; })() : {}),
       };
       if (kind === "SUBMIT") tr.declinedSig = undefined;
       review = kind === "SUBMIT" && !o.reviewed && !tr.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0;

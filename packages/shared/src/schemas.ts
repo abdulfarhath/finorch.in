@@ -216,7 +216,7 @@ const zTraceSnapshot = z.strictObject({
         id: z.int().min(0),
         role: zTraceRole,
         label: zShortText.optional(),
-        shape: z.strictObject({ len: z.int().min(0), digits: z.boolean() }).optional(),
+        shape: z.strictObject({ len: z.int().min(0), digits: z.boolean(), num: z.literal(true).optional() }).optional(),
         state: zFieldState.optional(),
         secret: z.literal(true).optional(),
         opts: z.int().min(0).optional(),
@@ -227,7 +227,7 @@ const zTraceSnapshot = z.strictObject({
         /** A list / grid row shown as a button (@orchesh/snapshot `SnapEl.row`), same as engine/frames.ts (M3 C3). */
         row: z.literal(true).optional(),
         dir: z.enum(["in", "out"]).optional(),
-        reg: z.int().min(0).max(1000).optional(),
+        reg: z.string().max(32).optional(),
       }),
     )
     .max(5000),

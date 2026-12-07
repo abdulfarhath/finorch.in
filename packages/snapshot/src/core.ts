@@ -42,7 +42,7 @@ export interface SnapNode<R = unknown> {
   children: readonly SnapNode<R>[];
   /** D-rev35: the place of this node's own text in a list / log / feed / scrolling region (adapter geometry). */
   dir?: "in" | "out";
-  reg?: number;
+  reg?: string;
   /** Back-reference for the executor (e.g. the DOM element). Never serialised. */
   ref?: R;
 }
@@ -57,7 +57,7 @@ export interface SnapEl {
   /** Kept text: a label, an error, a heading or static text. */
   label?: string;
   /** Shape of text that is not kept (V2). */
-  shape?: { len: number; digits: boolean };
+  shape?: { len: number; digits: boolean; /** D-rev37: only digits, spaces and number marks (a time, a badge, a count). */ num?: true };
   state?: FieldState;
   /** Password / OTP / captcha input: role + label only (V6). */
   secret?: true;
@@ -88,7 +88,7 @@ export interface SnapEl {
    */
   dir?: "in" | "out";
   /** D-rev36: the list / log / scrolling region (a small number, in order of first use) this text item sits in. */
-  reg?: number;
+  reg?: string;
 }
 
 export interface Snapshot {
@@ -251,7 +251,7 @@ interface Raw<R> {
   row?: boolean;
   key?: string;
   dir?: "in" | "out";
-  reg?: number;
+  reg?: string;
   ref?: R;
 }
 
@@ -318,7 +318,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
   const keep = (raw: string, always: boolean): Pick<SnapEl, "label" | "shape"> => {
     const t = norm(raw);
     if (!t) return {};
-    const shapeOf = { shape: { len: t.length, digits: /\d/.test(t) } };
+    const shapeOf = { shape: { len: t.length, digits: /\d/.test(t), ...(/^[\d\s:.,+\-/]+$/.test(t) ? { num: true as const } : {}) } };
     if (looksLikeValue(t)) return shapeOf;
     if (always) return { label: clip(t) };
     const h = fnv64(t);

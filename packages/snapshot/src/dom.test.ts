@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { snapshot, textHash, toBudgetTable, toTable } from "./core.ts";
-import { dirOfRects, fromDom, itemBox, type DomLike } from "./dom.ts";
+import { dirOfRects, fromDom, bubbleBox, type DomLike } from "./dom.ts";
 import { scanGates } from "./gates.ts";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
@@ -280,29 +280,41 @@ test("D-rev36: rtl swaps the sides; a wide bubble at 360px still has a side", ()
   assert.equal(dirOfRects({ left: 8, right: 288 }, narrow), "in", "wide incoming bubble at 360px");
 });
 
-test("D-rev36: the ROW is judged, not the innermost text (a timestamp at the right edge of an incoming bubble)", () => {
+test("D-rev37: the BUBBLE is judged: the highest ancestor still narrower than 90% of the region", () => {
   const region = { left: 0, right: 800 };
-  // The incoming bubble row is on the left; its timestamp box sits at the bubble's right edge, which is past mid-line only for the text.
-  const row = { left: 10, right: 400 };
-  assert.equal(dirOfRects(itemBox([row], region)!, region), "in");
-  assert.equal(dirOfRects({ left: 360, right: 395 }, region), "in", "(the timestamp alone is left of the mid-line here)");
-  assert.equal(dirOfRects({ left: 410, right: 450 }, region), "out", "...but a timestamp box past the mid-line would read out if it were judged alone");
-  // A full-width row around the bubble: followed down its single children to the bubble.
-  assert.deepEqual(itemBox([{ left: 0, right: 800 }, { left: 400, right: 790 }], region), { left: 400, right: 790 });
-  assert.equal(itemBox([{ left: 0, right: 800 }, { left: 5, right: 795 }], region), undefined, "spans the region: no side");
+  const timestamp = { left: 560, right: 600 }; // inside an incoming bubble: lower
+  const bubbleIn = { left: 10, right: 620 };
+  const full = { left: 0, right: 800 }; // full-width rows / wrappers
+  // A timestamp at the right edge of an incoming bubble: the bubble (left) is judged, never the timestamp.
+  assert.equal(dirOfRects(bubbleBox([timestamp, bubbleIn, full, full], region)!, region), "in");
+  assert.equal(dirOfRects(timestamp, region), "out", "(judged alone the timestamp would read out)");
+  // WhatsApp-like nesting: scroller > div > div[role=application] > row > bubble > text: the wrappers span the region.
+  const own = { left: 300, right: 790 };
+  assert.deepEqual(bubbleBox([{ left: 320, right: 780 }, own, full, full, full], region), own);
+  assert.equal(dirOfRects(bubbleBox([{ left: 320, right: 780 }, own, full, full, full], region)!, region), "out");
+  assert.equal(bubbleBox([full, { left: 5, right: 795 }], region), undefined, "spans the region all the way: no side");
 });
 
 test("fromDom + snapshot: dir rides on the text element of a log item; an item outside a list gets none", () => {
   const bubble = el("div", {}, [txt("hello there")]);
   const other = el("div", {}, [txt("a heading line")]);
   const root = el("div", {}, [el("div", { role: "log" }, [bubble]), other]);
-  const inLog = (n: DomLike) => (n === bubble ? { dir: "out" as const, reg: 0 } : undefined);
+  const inLog = (n: DomLike) => (n === bubble ? { dir: "out" as const, reg: "log.0.12" } : undefined);
   const { snapshot: s } = snapshot(fromDom(root, undefined, undefined, inLog), { url: "https://x.test/a" });
   const texts = s.els.filter((e) => e.role === "text");
   assert.equal(texts.length, 2);
   assert.deepEqual(texts.map((e) => e.dir), ["out", undefined]);
-  assert.deepEqual(texts.map((e) => e.reg), [0, undefined], "the region number rides on the item");
+  assert.deepEqual(texts.map((e) => e.reg), ["log.0.12", undefined], "the region number rides on the item");
   assert.ok(!JSON.stringify(s).includes("hello there"), "value-blind: no text kept");
   const plain = snapshot(fromDom(root), { url: "https://x.test/a" }).snapshot;
   assert.equal(plain.page_sig, s.page_sig, "dir is not in the page signature");
+});
+
+// D-rev37: shape.num marks a text of only digits and number marks (a time, a badge, a count); "ok at 5" is not one.
+test("snapshot: shape.num is set for number-only text, not for a short message with a digit", () => {
+  const els = (t: string) => snapshot(fromDom(el("div", {}, [el("div", {}, [txt(t)])])), { url: "https://x.test/a" }).snapshot.els.filter((e) => e.role === "text");
+  assert.equal(els("10:32")[0]?.shape?.num, true);
+  assert.equal(els("2 mins")[0]?.shape?.num, undefined);
+  assert.equal(els("ok at 5")[0]?.shape?.num, undefined);
+  assert.equal(els("ok at 5")[0]?.shape?.digits, true);
 });

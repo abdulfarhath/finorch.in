@@ -2,7 +2,7 @@
 // keeps the live element refs in memory for the executor (B5.4). Nothing here is stored or logged;
 // field values never leave fromDom() (it reads only "filled?"), non-static text leaves only as a hash.
 import type { GateKind } from "@orchesh/shared";
-import { dirOfRects, fromDom, itemBox, scanGates, snapshot, type DomLike, type Snapshot } from "@orchesh/snapshot";
+import { dirOfRects, fromDom, bubbleBox, scanGates, snapshot, type DomLike, type Snapshot } from "@orchesh/snapshot";
 import { z } from "zod";
 import { whenQuiet } from "./settle.ts";
 
@@ -68,15 +68,17 @@ function isPointer(n: DomLike): boolean {
 }
 
 /**
- * D-rev35/36: the side of a text item in a list / log / feed / scrolling region, by geometry only (dirOfRects, itemBox).
- * The ROW (the region's direct child) is judged, not the innermost text: a timestamp at the right edge of an incoming
- * bubble stays "in". A region that reads right to left swaps the sides. The region number (`reg`) lets the server look
- * at the message list only. An item outside such a region gets nothing. Direction and a number: no text is read.
+ * D-rev35/36/37: the side of a text item in a list / log / feed / scrolling region, by geometry only (dirOfRects,
+ * bubbleBox). The BUBBLE is judged: the highest ancestor below the region that is still narrower than 90% of it (sites
+ * nest several full-width wrappers and rows around a bubble; a timestamp inside an incoming bubble is lower). A region
+ * that reads right to left swaps the sides. `reg` names the region by its role and a coarse place (stable between
+ * snapshots), so the server can look at the message list only. An item outside a region gets nothing. Direction and a
+ * name: no text is read.
  */
 const REGION_ROLES = new Set(["log", "list", "feed"]);
 let regionMemo = new WeakMap<Element, Element | null>();
-let regionInfo = new Map<Element, { n: number; box: { left: number; right: number }; rtl: boolean }>();
-let rowMemo = new WeakMap<Element, "in" | "out" | null>();
+let regionInfo = new Map<Element, { key: string; box: { left: number; right: number }; rtl: boolean }>();
+let rectMemo = new WeakMap<Element, { left: number; right: number }>();
 function regionOf(n: Element): Element | null {
   const memo = regionMemo.get(n);
   if (memo !== undefined) return memo;
@@ -89,30 +91,27 @@ function regionOf(n: Element): Element | null {
   regionMemo.set(n, r);
   return r;
 }
-function dirOf(n: DomLike): { dir?: "in" | "out"; reg: number } | undefined {
+const rectOf = (e: Element) => {
+  let r = rectMemo.get(e);
+  if (!r) { const b = e.getBoundingClientRect(); r = { left: b.left, right: b.right }; rectMemo.set(e, r); }
+  return r;
+};
+function dirOf(n: DomLike): { dir?: "in" | "out"; reg: string } | undefined {
   if (!(n instanceof Element)) return undefined;
   const region = regionOf(n);
   if (!region) return undefined;
   let info = regionInfo.get(region);
   if (!info) {
-    const c = region.getBoundingClientRect();
-    info = { n: regionInfo.size, box: { left: c.left, right: c.right }, rtl: getComputedStyle(region).direction === "rtl" };
+    const c = rectOf(region);
+    const role = (region.getAttribute("role") ?? "").trim().split(/\s+/)[0] || "scroll";
+    info = { key: `${role}.${Math.round(c.left / 64)}.${Math.round((c.right - c.left) / 64)}`, box: c, rtl: getComputedStyle(region).direction === "rtl" };
     regionInfo.set(region, info);
   }
-  let row: Element = n;
-  while (row.parentElement && row.parentElement !== region) row = row.parentElement;
-  let side = rowMemo.get(row);
-  if (side === undefined) {
-    const chain: { left: number; right: number }[] = [];
-    for (let e: Element | undefined = row; e && chain.length < 6; e = e.children.length === 1 ? e.children[0] : undefined) {
-      const r = e.getBoundingClientRect();
-      chain.push({ left: r.left, right: r.right });
-    }
-    const box = itemBox(chain, info.box);
-    side = box ? dirOfRects(box, info.box, info.rtl) ?? null : null;
-    rowMemo.set(row, side);
-  }
-  return side ? { dir: side, reg: info.n } : { reg: info.n };
+  const chain: { left: number; right: number }[] = [];
+  for (let e: Element | null = n; e && e !== region && chain.length < 12; e = e.parentElement) chain.push(rectOf(e));
+  const box = bubbleBox(chain, info.box);
+  const dir = box ? dirOfRects(box, info.box, info.rtl) : undefined;
+  return dir ? { dir, reg: info.key } : { reg: info.key };
 }
 
 // Per snapshot: is this element inside a part that a visibility:hidden wrapper shows again by its own style?
@@ -155,7 +154,7 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
     reshownMemo = new WeakMap();
     regionMemo = new WeakMap();
     regionInfo = new Map();
-    rowMemo = new WeakMap();
+    rectMemo = new WeakMap();
     const res = snapshot(fromDom(document.body, isHidden, isPointer, dirOf), {
       url: location.href,
       staticSet: (sig) => (req.page_sig === undefined || req.page_sig === sig ? set : undefined),

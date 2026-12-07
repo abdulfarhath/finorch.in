@@ -86,6 +86,7 @@ body{font:14px system-ui;margin:0;display:flex;height:100vh}
 #main{flex:1;display:flex;flex-direction:column}
 #main header{padding:12px;border-bottom:1px solid #ccc;min-height:20px}
 #log{flex:1;overflow-y:auto;display:flex;flex-direction:column}
+.mrow{display:flex;width:100%}
 .msg{max-width:60%;width:fit-content;margin:4px 8px;padding:6px 10px;border-radius:8px;background:#fff}
 .msg.out{margin-left:auto;background:#d9fdd3}
 footer{display:flex;gap:8px;padding:8px;border-top:1px solid #ccc}
@@ -120,45 +121,44 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     const r = sel.getRangeAt(0);
     return !r.collapsed && box.contains(r.commonAncestorContainer) && r.toString().length >= (box.textContent || "").length;
   };
+  // A bubble the way WhatsApp nests it: log > scroller > div[role=application] > full-width row > bubble (D-rev37).
+  const addBubble = (cls, text, top) => {
+    const t = document.getElementById("thread");
+    if (!t) return null;
+    const row = document.createElement("div");
+    row.className = "mrow";
+    row.setAttribute("role", "row");
+    const b = document.createElement("div");
+    b.className = "msg " + cls;
+    if (cls === "out") b.setAttribute("data-out", "1");
+    b.textContent = text;
+    row.appendChild(b);
+    if (top) t.insertBefore(row, t.firstChild); else t.appendChild(row);
+    return b;
+  };
+  window.__bubble = addBubble;
   const send = () => {
     const text = model.trim();
     if (!text || !current) return;
-    const b = document.createElement("div");
-    b.className = "msg out";
-    b.setAttribute("data-out", "1");
-    b.textContent = text;
-    document.getElementById("log").appendChild(b);
+    addBubble("out", text, false);
     log("sent", { contact: current, text });
     model = "";
     render();
   };
   // An incoming message (a test hook: the other side writes). Left-aligned, never a data-out bubble.
-  window.__receive = (text) => {
-    const l = document.getElementById("log");
-    if (!l) return;
-    const b = document.createElement("div");
-    b.className = "msg in";
-    b.textContent = text;
-    l.appendChild(b);
-  };
+  window.__receive = (text) => addBubble("in", text, false);
   const openChat = (name, row) => {
     document.querySelectorAll(".row").forEach((r) => r.setAttribute("aria-selected", "false"));
     if (row) row.setAttribute("aria-selected", "true");
     current = name;
     model = "";
     const main = document.getElementById("main");
-    main.innerHTML = '<header><h2 id="title"></h2></header><div id="log" role="log" aria-label="Messages"></div>'
+    main.innerHTML = '<header><h2 id="title"></h2></header><div id="log" role="log" aria-label="Messages"><div class="scroller"><div id="thread" role="application"></div></div></div>'
       + '<footer><div contenteditable="true" role="textbox" aria-label="Type a message" data-lexical-editor="true"></div>'
       + '<button type="button" aria-label="Send">Send</button></footer>';
     document.getElementById("title").textContent = name;
     box = main.querySelector("[contenteditable]");
-    for (const h of cfg.history || []) {
-      const hb = document.createElement("div");
-      hb.className = "msg " + h[0];
-      if (h[0] === "out") hb.setAttribute("data-out", "1");
-      hb.textContent = h[1];
-      document.getElementById("log").appendChild(hb);
-    }
+    for (const h of cfg.history || []) addBubble(h[0], h[1], false);
     render();
     box.addEventListener("beforeinput", (e) => {
       e.preventDefault();
