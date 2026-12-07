@@ -28,7 +28,7 @@ import {
 import { z } from "zod";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
-import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
+import { authFetch, browserLabel, endRunSession, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
 import { EVIDENCE_KEY, addMissed, dropStaleGrant, hasGrant, originOf, setEvidenceState, setGrant } from "./evidence-ui.ts";
 import {
   type AppReply,
@@ -170,8 +170,7 @@ async function endRunLocal(): Promise<void> {
   gateOpen = false;
   resetEvidence();
   stop();
-  await chrome.storage.session.remove(["runId", "conn", STUCK_STEP_KEY]);
-  await setSession({ lastActivity: Date.now() }); // A4: the idle clock starts when the run ends, not before it
+  await endRunSession([STUCK_STEP_KEY]); // A4: forgets the run and starts the idle clock now
   await clearRunView();
   await clearGate();
 }

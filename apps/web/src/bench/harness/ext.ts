@@ -480,6 +480,11 @@ export class FakeExtension {
     return this.queued(async () => { this.socket?.close(4001); });
   }
 
+  /** The worker's 30 s tick alarm: its socket is gone (closed by the server, 4400) and it opens one again for its run. */
+  reattach(): Promise<void> {
+    return this.queued(async () => { if (this.runId && !this.socket) this.connect(); });
+  }
+
   resendLastPress(): Promise<void> {
     return this.queued(async () => { if (this.lastPress) this.send(this.lastPress); });
   }

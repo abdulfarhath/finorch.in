@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EXT_BUILD_DIFFERS_LINE, EXT_OUTDATED_LINE, PROTOCOL_VERSION } from "@orchesh/shared";
 import { buildLine } from "../../../../extension/src/build-line";
-import { IDLE_MS, idleExpired } from "../../../../extension/src/idle";
+import { IDLE_MS } from "../../../../extension/src/idle";
+import { holdRun } from "@/lib/ws/browser-hold";
+import { hasSocket } from "@/lib/ws/gateway";
 import { approveSend, lastCard, lastRun } from "../harness/flows";
 import { q } from "../harness/checks";
 import { scenario } from "../harness/scenario";
@@ -63,10 +65,64 @@ scenario("ext-build:extension-same-protocol-new-build-soft-warning", {}, async (
   assert.ok(!line.text.includes(EXT_OUTDATED_LINE), "not the out-of-date line");
 });
 
-test("ext-build:no-idle-logout-during-run", () => {
+const outdatedCards = (w: Parameters<typeof q>[0], runId: string) =>
+  q<{ n: number }>(w, `select count(*)::int n from messages where card->>'t' = 'your_turn' and card->'data'->>'runId' = '${runId}' and card::text like '%rebuild and reload it%'`);
+
+scenario("ext-build:outdated-extension-reconnects-one-card", {}, async (w) => {
+  w.ext.helloAs = { protocol: PROTOCOL_VERSION - 1, build: "abcdef1@1201-100000" };
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  assert.equal((await outdatedCards(w, run.id))[0]!.n, 1, "one out-of-date card at first");
+  // The worker sleeps; its tick alarm opens a socket again, twice; the same verdict each time.
+  for (let i = 0; i < 2; i++) {
+    assert.equal(hasSocket(run.id), false, "the refused socket was closed by the server");
+    await w.ext.reattach();
+    await w.idle();
+  }
+  assert.equal((await outdatedCards(w, run.id))[0]!.n, 1, "the same cause is told once, not on every reconnect");
+  assert.equal(w.ext.acts.length, 0, "still nothing acted");
+});
+
+scenario("ext-build:outdated-over-browser-hold-tells-the-owner", {}, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  // The run already waits for its browser (socket dropped >8 s): a SETUP gate marked ~hold:browser, then the old extension comes back.
+  await q(w, `update runs set status = 'waiting_human' where id = '${run.id}'`);
+  await q(w, `update gate_events set closed_at = now() where run_id = '${run.id}' and closed_at is null`);
+  assert.equal(await holdRun(w.user.id, run.id, "browser"), "held");
+  assert.equal((await outdatedCards(w, run.id))[0]!.n, 0, "the browser hold does not say out of date");
+  await holdRun(w.user.id, run.id, "outdated");
+  const [g] = await q<{ step_id: string }>(w, `select step_id from gate_events where run_id = '${run.id}' and closed_at is null`);
+  assert.equal(g!.step_id, "~hold:outdated", "the hold is re-marked with the real cause");
+  assert.equal((await outdatedCards(w, run.id))[0]!.n, 1, "the owner sees the out-of-date line");
+  await holdRun(w.user.id, run.id, "outdated");
+  assert.equal((await outdatedCards(w, run.id))[0]!.n, 1, "and only once");
+});
+
+test("ext-build:no-idle-logout-during-run", async () => {
+  // Through the wiring the extension really uses (device.ts), with an in-memory chrome.storage.session.
+  const g = globalThis as Record<string, unknown>;
+  Object.assign(g, { __APP_URL__: "http://localhost:3100", __SITE_ACCESS__: "all", __EXT_BUILD__: "test@0101-000000" });
+  const store: Record<string, unknown> = {};
+  g.chrome = {
+    storage: {
+      session: {
+        get: async (keys: string[]) => Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]])),
+        set: async (patch: Record<string, unknown>) => void Object.assign(store, patch),
+        remove: async (keys: string | string[]) => void [keys].flat().forEach((k) => delete store[k]),
+      },
+    },
+  };
+  const { endRunSession, getSession, idleExpired } = await import("../../../../extension/src/device");
   const device = { token: "t", label: "b" };
   const stale = Date.now() - IDLE_MS - 60_000; // 31 minutes of the user's silence
   assert.equal(idleExpired({ device, lastActivity: stale }), true, "an idle device with no run is logged out");
   assert.equal(idleExpired({ device, lastActivity: stale, runId: "run-1" }), false, "a live run pauses the idle timer");
-  assert.equal(idleExpired({ device, lastActivity: Date.now(), runId: undefined }), false, "the clock restarts when the run ends");
+  // A run longer than 30 minutes ends (socket.ts endRun / background.ts endRunLocal call endRunSession).
+  Object.assign(store, { device, lastActivity: stale, runId: "run-1", conn: "open", extra: 1 });
+  await endRunSession(["extra"]);
+  const s = await getSession();
+  assert.equal(s.runId, undefined, "the run is forgotten");
+  assert.equal("extra" in store, false, "the caller's own keys go too");
+  assert.equal(idleExpired(s), false, "right after a long run the owner is not logged out: the clock restarted");
 });

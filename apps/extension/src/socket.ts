@@ -7,7 +7,7 @@
 import { withPressId } from "./press-id.ts";
 import { z } from "zod";
 import { EXT_BUILD, WS_ORIGIN } from "./config.ts";
-import { type Conn, authFetch, drop, getSession, setSession } from "./device.ts";
+import { type Conn, authFetch, drop, endRunSession, getSession, setSession } from "./device.ts";
 import { zFrameSeq, zRunToken } from "./messages.ts";
 import { type OutFrame, PROTOCOL_VERSION, type ServerFrame, zClientFrame, zServerFrame } from "@orchesh/shared";
 
@@ -60,8 +60,7 @@ export function stop(): void {
 /** The run is over or no longer this device's: forget it. */
 async function endRun(): Promise<void> {
   stop();
-  await chrome.storage.session.remove(["runId", "conn", OUTBOX_KEY]);
-  await setSession({ lastActivity: Date.now() }); // A4: the idle clock starts when the run ends, not before it
+  await endRunSession([OUTBOX_KEY]); // A4: forgets the run and starts the idle clock now
 }
 
 function scheduleRetry(): void {

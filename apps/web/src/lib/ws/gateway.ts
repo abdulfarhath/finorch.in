@@ -412,6 +412,9 @@ export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): v
       // A4: refused: the run waits ("rebuild and reload the extension"); the loop is never opened, nothing acts.
       c.outdated = true;
       await holdRun(c.userId, c.runId, "outdated").catch(() => undefined);
+      // Close it: the owner's "continue" must not leave a run "running" on a socket whose loop never opened. With no
+      // socket the run falls back to the normal hold and reconnect path (the next hello is judged again, once-card).
+      if (state.conns.get(c.runId) === c) c.ws.close(CLOSE.protocol, "outdated");
       return;
     }
     // D-rev20 (review 1): the browser is back: a "waiting for the browser" hold ends and the run goes on.

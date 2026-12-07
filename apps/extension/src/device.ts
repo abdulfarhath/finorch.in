@@ -29,6 +29,15 @@ export function drop(): Promise<void> {
   return chrome.storage.session.remove([...KEYS]);
 }
 
+/**
+ * A4: a run is over (or no longer this device's): forget it and restart the idle clock from now. Both ends of a run
+ * (socket.ts endRun, background.ts endRunLocal) call this, so a run longer than IDLE_MS never logs the owner out after it.
+ */
+export async function endRunSession(extraKeys: string[] = []): Promise<void> {
+  await chrome.storage.session.remove(["runId", "conn", ...extraKeys]);
+  await setSession({ lastActivity: Date.now() });
+}
+
 /** T6 idle logout; A4: never while a run is live (idle.ts). */
 export function idleExpired(s: Session): boolean {
   return idleExpiredAt(s);
