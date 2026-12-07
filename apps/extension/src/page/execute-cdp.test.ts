@@ -300,3 +300,36 @@ test("a text ask that errored (it may land late): no synthetic set, the box stay
   assert.deepEqual(await type(el, treq("husn")), { ok: false, failure: "not_typed" });
   assert.equal(el.value, "");
 });
+
+test("a press that errored on a retry-eligible div role=button: the ways stop (asks move, press only; no synthetic pointer, other_target, Enter or Space)", async () => {
+  const { el, log } = page('<div id="b" role="button" tabindex="0">Details</div>', "b");
+  let keys = 0;
+  el.addEventListener("keydown", () => keys++);
+  const asks: string[] = [];
+  setCdpSender(async (a) => { asks.push(a.op); return a.op === "move" ? { ok: true } : { ok: false, reason: "error" }; });
+  const r = await click(el);
+  assert.deepEqual(asks, ["move", "press"]);
+  assert.deepEqual(r, { ok: true, way: "pointer", cdp: "error:press" });
+  assert.equal(log.clicks + log.untrusted, 0, "no synthetic pointer or click");
+  assert.equal(keys, 0, "no Enter or Space keydown");
+});
+
+test("TYPE into a contenteditable when the trusted text ask errored: no execCommand, no inserted node", async () => {
+  document.body.innerHTML = '<div id="e" contenteditable="true" role="textbox"></div>';
+  const el = document.getElementById("e") as HTMLElement;
+  Object.defineProperty(el, "isContentEditable", { value: true, configurable: true });
+  Object.defineProperty(globalThis, "getSelection", { value: () => (w.getSelection as () => Selection)(), configurable: true, writable: true });
+  let exec = 0;
+  (document as unknown as { execCommand: () => boolean }).execCommand = () => { exec++; return true; };
+  let nodes = 0;
+  new MutationObserver(() => nodes++).observe(el, { childList: true, subtree: true, characterData: true });
+  const asks: string[] = [];
+  setCdpSender(async (a) => { asks.push(a.op); return { ok: false, reason: "error" }; });
+  const r = await type(el, treq("husn"));
+  await new Promise((x) => setTimeout(x, 0));
+  assert.deepEqual(asks, ["text"]);
+  assert.equal(exec, 0, "execCommand never called");
+  assert.equal(nodes, 0, "no node inserted");
+  assert.equal(el.textContent, "");
+  assert.ok(r.ok || (r as { failure?: string }).failure === "not_typed");
+});

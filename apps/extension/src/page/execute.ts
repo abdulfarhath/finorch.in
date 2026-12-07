@@ -354,7 +354,11 @@ async function clickWays_(el: Element): Promise<ExecReply> {
             if (noCommandSent(p)) {
               cdpNote = `fallback:${p.reason}`;
               dispatchPress(target, el, down);
-            } else cdpNote = "error:press"; // the press may have landed: no synthetic click; the effect look below decides
+            } else {
+              // The press may have landed: STOP the ways (no other_target, no Enter / Space either); the next snapshot decides.
+              cdpNote = "error:press";
+              return { ok: true, way };
+            }
           }
         } else dispatchPress(target, el, down);
       } else {
