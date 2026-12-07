@@ -95,6 +95,8 @@ const zTemplateOwnAction = [
       z.strictObject({ kind: z.literal("new"), name: z.string().trim().min(2).max(40) }),
     ]),
   }),
+  // D-fixg: the result card's [Update <skill>]: the draft becomes the next version of that saved skill (never a second skill).
+  z.strictObject({ type: z.literal("subagent_update"), draftSkillId: Id, subagentId: Id }),
   z.strictObject({ type: z.literal("open_draft"), draftSkillId: Id }),
   z.strictObject({ type: z.literal("draft_discard"), draftSkillId: Id }),
   // result / error

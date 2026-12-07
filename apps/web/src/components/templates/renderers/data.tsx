@@ -101,7 +101,8 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           </Btn>
           <Btn
             onClick={() => onAction({
-              type: "teach_start", mode: "training", taskText: data.known!.taskText,
+              // D-fixg: [learn again] on a known card relearns THAT skill (the next version of it), never a new skill.
+              type: "teach_start", mode: "training", taskText: data.known!.taskText, relearn: data.known!.subagentId,
               ...(data.known!.agentId ? { agentId: data.known!.agentId } : {}),
               ...(data.known!.startUrl ? { startUrl: data.known!.startUrl } : {}),
               ...(data.known!.orderAction ? { orderAction: data.known!.orderAction } : {}),

@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 import {
-  agents, and, approveAndSign, desc, eq, inArray, ne, runs, skills, subagents, type SkillContent, type SkillRow, type Tx,
+  agents, and, approveAndSign, desc, eq, inArray, ne, runs, skills, subagents, writeSkillVersion, type SkillContent, type SkillRow, type Tx,
 } from "@orchesh/db";
 import { ENUMS, SAVE_SUBAGENT_TERMS as T, type Recipe } from "@orchesh/shared";
 // Relative import (not "@/"): the node test runner does not resolve the app alias.
@@ -20,6 +20,8 @@ import { auditAs } from "./audit";
 import { loadAgents } from "./shell-data";
 import { liveFiles, versionFiles } from "./skill-pages";
 import { keywordTokens, recipeTexts } from "./teach-check";
+import { sameHost } from "./route-skill-check";
+import { savedSkillHosts } from "./site-check";
 
 /** Same shape as the `subagent_save` template action (components/templates/actions.ts). */
 export const zSave = z.strictObject({
@@ -96,6 +98,36 @@ export async function saveDraft(
   const signed = await deps.sign(tx, { skillId: skill.id, userId });
   await auditAs(tx, who, "skill.approve", signed.id, `v${signed.version} · ${signed.contentHash.slice(0, 12)}`);
   return { subagentId: sub.id, skillId: signed.id, version: signed.version, status: signed.status };
+}
+
+/**
+ * D-fixg: [Update <skill>] on a learning run's result card: the draft becomes the NEXT version of the saved skill of the same site
+ * (its name and agent stay; the old version is kept as retired), signed here (the press is the owner's approval, R8). The draft's
+ * own skill row is retired, so the run points at the new version. Refused when the skill does not work on the draft's site.
+ */
+export async function updateFromDraft(
+  tx: Tx, userId: string, input: { draftSkillId: string; subagentId: string }, deps: SaveDeps = realDeps,
+): Promise<{ subagentId: string; skillId: string; version: number; name: string }> {
+  const who = { userId, actor: "user" };
+  const [draft] = await tx.select().from(skills).where(eq(skills.id, input.draftSkillId)).for("update");
+  if (!draft) throw new SaveRefused(T.notFound);
+  if (draft.status !== "draft") throw new SaveRefused(T.notDraft);
+  if (draft.subagentId === input.subagentId) throw new SaveRefused(T.notFound);
+  const [target] = await tx.select({ id: subagents.id, name: subagents.name }).from(subagents).where(eq(subagents.id, input.subagentId));
+  if (!target) throw new SaveRefused(T.notFound);
+  const files = await deps.files(tx, draft);
+  if (!files) throw new SaveRefused(T.checkFailed);
+  const hosts = await savedSkillHosts(tx, target.id);
+  if (!hosts.some((h) => files.recipe.domains.some((d) => sameHost(h, d)))) throw new SaveRefused(T.notSimilar);
+  const next = await writeSkillVersion(tx, {
+    userId, subagentId: target.id,
+    files: { "recipe.json": { ...files.recipe, name: target.name.slice(0, 40) }, "fieldmap.json": files.fieldmap, "gates.json": files.gates },
+  });
+  const signed = await deps.sign(tx, { skillId: next.id, userId });
+  await tx.update(runs).set({ skillId: signed.id }).where(eq(runs.skillId, draft.id));
+  await tx.update(skills).set({ status: "retired" }).where(eq(skills.id, draft.id));
+  await auditAs(tx, who, "skill.update", signed.id, `v${signed.version} · ${signed.contentHash.slice(0, 12)}`);
+  return { subagentId: target.id, skillId: signed.id, version: signed.version, name: target.name };
 }
 
 /** What the chat card shows after a save: one status line, no redirect (the user stays in the chat). */

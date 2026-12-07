@@ -39,9 +39,9 @@ const INTENT_HELP: Record<IntentName, string> = {
   steer: "advice or a correction for the task (`hint`: a short instruction, no values)",
   confirm_done: "the user says they did the step or it is done (\"its done\", \"ok sorted\", \"I pressed Send\")",
   retry_step: "do the last step again (\"type it again\", \"try again\")",
-  approve: "yes to the click on the approve card (\"yes\", \"send it\")",
+  approve: "yes to the click on the approve card (\"yes\", \"send it\", \"go ahead\"); only while the approve card is open",
   decline: "no to the click (`instead`: what to do instead, if said)",
-  new_order: "a new task unrelated to this one (`order`: the task in the user's own words)",
+  new_order: "a new task unrelated to this one, or the same task again or many times (\"do it 9 more times\"); `order`: the task in the user's own words, with any number",
   side_task: "a different task to do first, then come back (\"first check my email\"; `order`)",
   stop: "stop the task", pause: "pause the task", resume: "go on with the paused task",
   rule: "a rule for next time (\"always …\", \"never …\"; `rule`: one plain sentence, no values)",
@@ -49,10 +49,37 @@ const INTENT_HELP: Record<IntentName, string> = {
   question: "a question or talk: answer in words, nothing changes",
 };
 
+/** D-fixg: the card with buttons that is open in the chat now. The brain may name only this one. */
+export const CARD_KINDS = ["approve", "your_turn", "field_review", "question", "extend", "none"] as const;
+export type CardKind = (typeof CARD_KINDS)[number];
+
+const CARD_WORDS: Record<CardKind, string> = {
+  approve: "approve (the \"Click Send?\" card with [Yes] and [No]).",
+  your_turn: "your_turn (the card that says what the user does in the site tab; it has no Yes button).",
+  field_review: "field_review (the card to check the filled values; no click comes from it).",
+  question: "question (a card that asks for a value, a choice or a site rule).",
+  extend: "extend (the card that offers to use the saved skill and learn the extra, or just replay it).",
+  none: "none. No card with buttons is open: never say a card or a button is shown.",
+};
+
+/** D-fixg: which card is open, from the derived state only (code, not words). A wait names its own card; else an open extend card. */
+export function openCardKind(s: ControllerState): CardKind {
+  if (s.name === "waiting_user") {
+    switch (s.wait) {
+      case "approve": return "approve";
+      case "review": return "field_review";
+      case "answer": return "question";
+      default: return "your_turn";
+    }
+  }
+  if (s.name === "needs_repair") return "your_turn";
+  return s.extendOpen ? "extend" : "none";
+}
+
 /** The `<controller>` block: state, mode, what the task waits for, and the allowed intents with their meaning. */
 export function controllerText(s: ControllerState, allowed: readonly IntentName[]): string {
   const key = stateKey(s);
-  const lines = [`State: ${key}. ${STATE_WORDS[key]}`];
+  const lines = [`State: ${key}. ${STATE_WORDS[key]}`, `Card open now: ${CARD_WORDS[openCardKind(s)]}`];
   if (s.mode) lines.push(`Run mode: ${s.mode} (${MODE_WORDS[s.mode] ?? s.mode}).`);
   if (s.parkedRunId) lines.push("Another task of this chat is parked; it goes on when this one ends.");
   lines.push("Pick exactly one intent from this list (nothing else can happen now):");

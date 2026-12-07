@@ -19,7 +19,7 @@ import {
   saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, EXTEND_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -47,7 +47,9 @@ import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder, proposeFromOrder } from "@/lib/order-values";
 import { extendCard, knownCard } from "@/lib/known-subagent";
-import { beginExtend, setRepeatCount } from "@/lib/engine/extend";
+import { beginExtend, canExtend, setRepeatCount } from "@/lib/engine/extend";
+import { REPEAT_MAX } from "@/lib/engine/extend-types";
+import { freeMode } from "@/lib/policy";
 import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra } from "@/lib/route-skill-check";
@@ -69,7 +71,7 @@ import { loadControllerFacts } from "@/lib/controller/load";
 import { loadReview, ReviewError } from "@/lib/review";
 import { confirmRule, RuleError } from "@/lib/rules";
 import { controlRun, runStatusChanged } from "@/lib/runs";
-import { saveCardResult, saveDraft, SaveRefused, zSave } from "@/lib/save-subagent";
+import { saveCardResult, saveDraft, SaveRefused, updateFromDraft, zSave } from "@/lib/save-subagent";
 import { withRequestUser } from "@/lib/session";
 import { chatContext, siteKey } from "@/lib/memory/memory";
 import { keepRule, userTextsOf, valueCheck } from "@/lib/memory/server";
@@ -830,8 +832,8 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   }
   if (pick.skill && pick.fit === "extends" && !pick.skill.repeats) {
     // EXT: the order asks for more than the skill does: the extend card (never a run by itself).
-    await offerExtend(tx, user, chatId, pick, { taskText: text, agentId: agentId ?? chatAgent ?? undefined });
-    return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: pick.skill.id }) };
+    const started = await offerExtend(tx, user, chatId, pick, { taskText: text, agentId: agentId ?? chatAgent ?? undefined });
+    return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: pick.skill.id }), ...(started ? { site: started } : {}) };
   }
   if (pick.skill) {
     const k = { subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 };
@@ -945,8 +947,8 @@ async function nextRunRouted(
   }
   if (pick.skill && pick.fit === "extends" && !pick.skill.repeats) {
     // EXT: more than the skill does ("ten times"): the extend card first, even for the chat's own skill; no run before the press.
-    await offerExtend(tx, user, chatId, pick, { taskText: n.text, agentId: n.agentId ?? chat?.agentId ?? undefined });
-    return { chatId, checking: [] as string[] };
+    const started = await offerExtend(tx, user, chatId, pick, { taskText: n.text, agentId: n.agentId ?? chat?.agentId ?? undefined });
+    return { chatId, checking: [] as string[], ...(started ? { site: started } : {}) };
   }
   if (pick.skill && pick.skill.id === chat?.subagentId && !n.newSite) {
     // RN-3: the chat's own skill (same task, new values) replays; never a new learning run for it.
@@ -1266,13 +1268,28 @@ async function offerExtend(
   tx: Tx, user: { id: string }, chatId: string,
   pick: { skill: { id: string; agentId: string; name: string; repeats?: boolean } | null; action?: RouteAction; extra?: RouteExtra[]; repeatCount?: number },
   o: { taskText: string; agentId?: string },
-): Promise<void> {
+): Promise<Awaited<ReturnType<typeof startTraining>> | null> {
   const k = { subagentId: pick.skill!.id, agentId: pick.skill!.agentId, name: pick.skill!.name, score: 0 };
+  // D-fixg: "do it more times" with no count the code can read: ask for the number. A card whose main button can only refuse
+  // (and whose [Just replay] ran the order once) lost the count the owner said.
+  if (pick.extra?.includes("repeat") && pick.repeatCount === undefined) {
+    await appendCard(tx, user.id, "assistant", textCard(EXTEND_TERMS.askCount(REPEAT_MAX)), { chatId });
+    return null;
+  }
+  const start = await startOf(tx, k.subagentId);
+  // D-fixg: free mode starts the extend run at once, with no card (the same start the card's [Use skill + learn the extra] does).
+  if (await freeMode(tx, user.id) && (await canExtend(tx, k.subagentId, pick.repeatCount)).ok) {
+    return startTraining(tx, user, chatId, {
+      taskText: o.taskText, agentId: o.agentId, startUrl: start.startUrl, ...(pick.action ? { orderAction: pick.action } : {}),
+      extend: { extendOf: k.subagentId, ...(pick.repeatCount !== undefined ? { repeatCount: pick.repeatCount } : {}) },
+    });
+  }
   await appendCard(tx, user.id, "assistant", extendCard(k, {
-    taskText: o.taskText, ...(o.agentId ? { agentId: o.agentId } : {}), ...(await startOf(tx, k.subagentId)),
+    taskText: o.taskText, ...(o.agentId ? { agentId: o.agentId } : {}), ...start,
     ...(pick.action ? { orderAction: pick.action } : {}), extra: pick.extra ?? [], ...(pick.repeatCount !== undefined ? { repeatCount: pick.repeatCount } : {}),
     ...(await liveSkillId(tx, k.subagentId).then((id) => (id ? { skillId: id } : {}))),
   }), { chatId });
+  return null;
 }
 
 /** CORE3-VALS: the skill's own start page, for the known card's [learn again] (learning starts on the skill's site and page). */
@@ -1732,6 +1749,27 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           revalidate("/agents");
           revalidate("/runs");
           return paths(saveCardResult(saved, input.data.name));
+        } catch (e) {
+          if (e instanceof SaveRefused) return { error: e.message };
+          if (e instanceof SkillIntegrityError) return { error: SAVE_SUBAGENT_TERMS.checkFailed };
+          throw e;
+        }
+      }
+
+      case "subagent_update": {
+        // D-fixg: [Update <skill>]: the learning run's draft is the next version of the saved skill of the same site and action.
+        try {
+          const saved = await withRequestUser(async (tx, user) => {
+            const r = await updateFromDraft(tx, user.id, { draftSkillId: a.draftSkillId, subagentId: a.subagentId });
+            const [run] = await tx.select({ id: runs.id }).from(runs).where(eq(runs.skillId, r.skillId)).orderBy(desc(runs.createdAt)).limit(1);
+            if (run) await nameChatOfRun(tx, run.id, r.name);
+            const chat = run ? await chatOfRun(tx, run.id) : null;
+            if (chat) await setChatAgentSkill(tx, chat, { subagentId: r.subagentId });
+            return r;
+          });
+          revalidate("/agents");
+          revalidate("/runs");
+          return paths({ status: SAVE_SUBAGENT_TERMS.updated(saved.name, saved.version) });
         } catch (e) {
           if (e instanceof SaveRefused) return { error: e.message };
           if (e instanceof SkillIntegrityError) return { error: SAVE_SUBAGENT_TERMS.checkFailed };

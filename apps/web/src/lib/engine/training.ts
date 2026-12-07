@@ -57,7 +57,7 @@ import {
 } from "./step-saver";
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
-import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { actionableCount, cantReadCard, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH } from "./explore-schema";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
@@ -109,22 +109,8 @@ const NO_PAGE_RETRY_MS = 3_000;
 /** D-99: while the run tab is on an outside page (sign-in, payment), a `do WAIT` this often; no AI call. */
 // shortcut: the server polls with do WAIT every 3 s while the tab is away — upgrade: the extension sends a `back` frame from tabs.onUpdated when the run tab returns to an allowed host
 const AWAY_POLL_MS = 3_000;
-/**
- * B1 loading wait (code only, value-blind): a page with fewer actionable elements than this is taken as still
- * loading (WhatsApp's "End-to-end encrypted" screen has none). No AI call: a fresh settled snapshot after each wait.
- */
-const LOAD_MIN_CONTROLS = 2;
-/**
- * B1: the waits between those snapshots (ms, ~40 s in all; each is one `do WAIT`, max 10 s per frame). B3: the
- * extension now waits for the page to be ready itself, so the first looks come sooner (a page that loads in under a
- * second is not left waiting 2 s) while the total stays.
- */
-const LOAD_BACKOFF_MS = [500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000, 8_000];
 /** B3: explorer calls in a row on the same page with no saved step; then the human step, no more AI calls. */
 const MAX_IDLE_CALLS = 4;
-const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
-/** Elements the user (or the AI) could act on: the B1 loading test counts these, never page text. */
-const actionableCount = (s: Snapshot) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) ? 1 : 0), 0);
 
 interface Live {
   runId: string;

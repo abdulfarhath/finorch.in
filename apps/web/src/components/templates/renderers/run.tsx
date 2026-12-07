@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { ChevronRight, Eye, EyeOff, ThumbsDown, ThumbsUp } from "lucide-react";
-import { DECK_TERMS, FEEDBACK_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
+import { DECK_TERMS, FEEDBACK_TERMS, SAVE_SUBAGENT_TERMS, zEmail, zGstin, zIfsc, zMobile, zPan, zPin, type FeedbackReason, type FeedbackVote } from "@orchesh/shared";
 import type { z } from "zod";
 import type {
   Checkpoint, ErrorData, FieldReviewData, MissingDataData, MissingType, ResultData, RuleConfirmData, RunProgressData,
@@ -406,8 +406,14 @@ function SaveBox({ save, onAction }: { save: NonNullable<ResultData["save"]>; on
           </select>
         </>
       )}
+      {save.similar && (
+        // D-fixg: a saved skill of the same site and action: update it (the main button), or keep this as a new skill.
+        <Btn primary onClick={() => onAction({ type: "subagent_update", draftSkillId: save.draftSkillId, subagentId: save.similar!.subagentId })}>
+          {SAVE_SUBAGENT_TERMS.update(save.similar.name)}
+        </Btn>
+      )}
       <Btn
-        primary
+        primary={!save.similar}
         disabled={!ok}
         onClick={() =>
           onAction({
@@ -416,7 +422,7 @@ function SaveBox({ save, onAction }: { save: NonNullable<ResultData["save"]>; on
           })
         }
       >
-        {TERMS.saveSubagent}
+        {save.similar ? SAVE_SUBAGENT_TERMS.saveNew : TERMS.saveSubagent}
       </Btn>
     </div>
   );

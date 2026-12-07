@@ -20,6 +20,7 @@ import {
 } from "@orchesh/resolver";
 import { zActOp, type Act, type Recipe, type RecipePage, type RecipeParam, type RecipeStart, type RecipeStep } from "@orchesh/shared";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
+import { actionableCount, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS } from "./guard";
 import { explore } from "./explorer";
 import { savedLabel, tagsOfRun } from "./learn-v4";
 import { appDb } from "../db";
@@ -155,7 +156,16 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
     aiResolve: async (input) => {
       if (!c.sessionId || !input.snapshot) return { op: zActOp.enum.BLOCKED, reason: "no page to look at" };
       const sessionId = c.sessionId;
-      const snap = input.snapshot;
+      // D-fixg: the self-heal never looks at a page that is still loading (0 controls: WhatsApp's splash). It looks again with
+      // training's back-off (guard.ts), then hands the step to the user. No model call on an empty page.
+      let snap = input.snapshot;
+      for (let n = 0; ; n++) {
+        const d = loadDecision({ waits: n, controls: actionableCount(snap), sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS });
+        if (d === "go" || d === "few_ok") break;
+        const next = d === "wait" && c.look ? await c.look(LOAD_BACKOFF_MS[n]!) : undefined;
+        if (!next) return { op: zActOp.enum.BLOCKED, reason: "the page did not load" };
+        snap = next;
+      }
       const out = await withUser(appDb(), c.userId, async (t) => {
         try {
           return await explore(t, {

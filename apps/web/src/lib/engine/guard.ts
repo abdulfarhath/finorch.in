@@ -6,6 +6,7 @@
  * after that note is sent back once before the human step.
  * PRIVACY: counts, intents and fixed words only; no page text, no value.
  */
+import type { Snapshot } from "@orchesh/snapshot";
 import type { TemplateCardValue } from "@/components/templates/parse";
 
 /**
@@ -19,6 +20,22 @@ export function loadDecision(x: { waits: number | undefined; controls: number; l
   if ((x.waits ?? 0) < x.max) return "wait";
   return x.controls ? "few_ok" : "cant_read";
 }
+
+/**
+ * B1 loading wait (code only, value-blind): a page with fewer actionable elements than this is taken as still
+ * loading (WhatsApp's "End-to-end encrypted" screen has none). No AI call: a fresh settled snapshot after each wait.
+ * D-fixg: replay and the self-heal use the same numbers as training (they used to act on the empty page).
+ */
+export const LOAD_MIN_CONTROLS = 2;
+/**
+ * B1: the waits between those snapshots (ms, ~40 s in all; each is one `do WAIT`, max 10 s per frame). B3: the
+ * extension now waits for the page to be ready itself, so the first looks come sooner (a page that loads in under a
+ * second is not left waiting 2 s) while the total stays.
+ */
+export const LOAD_BACKOFF_MS = [500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000, 8_000];
+const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);
+/** Elements the user (or the AI) could act on: the B1 loading test counts these, never page text. */
+export const actionableCount = (s: Pick<Snapshot, "els">) => s.els.reduce((n, e) => n + (ACTIONABLE.has(e.role) ? 1 : 0), 0);
 
 export const CANT_READ = "I can't read this page yet.";
 

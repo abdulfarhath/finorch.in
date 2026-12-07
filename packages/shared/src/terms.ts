@@ -496,6 +496,11 @@ export const SAVE_SUBAGENT_TERMS = {
   checkFailed: "The saved steps failed their check. Teach the task again.",
   agentGone: `That ${TERMS.agent} is gone. Pick another one.`,
   invalid: "Check the form and try again.",
+  /** D-fixg: the result card of a learning run when a saved skill of the same site and action exists. */
+  update: (name: string) => `Update ${name}`,
+  saveNew: "Save as new",
+  notSimilar: "That skill does not work on this site. Save it as a new skill.",
+  updated: (name: string, version: number) => `Updated: ${name} (v${version}). The old version is kept.`,
 } as const;
 
 /** Files page (FX8.5, Files.html). Files only; work values are never listed here (R2, R3). */

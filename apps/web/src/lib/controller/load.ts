@@ -3,7 +3,7 @@
  * state is derived from these on every read (state.ts deriveState), never stored. Value-blind: run status, mode, phase,
  * the open gate's id and kind, and flags only.
  */
-import { and, chatAgentSkill, chatTaskStateOf, eq, gateEvents, isNull, isTerminal, runs, type Tx } from "@orchesh/db";
+import { and, chatAgentSkill, chatTaskStateOf, eq, gateEvents, isNull, isTerminal, messages, runs, sql, type Tx } from "@orchesh/db";
 import { pageHasSecret } from "../engine/hints";
 import type { ControllerFacts, PauseReason } from "./state";
 
@@ -38,7 +38,10 @@ export async function loadControllerFacts(tx: Tx, chatId: string, o: { startAsk?
     const [p] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, task.parkedRunId)).limit(1);
     if (p && !isTerminal(p.status)) parkedRunId = task.parkedRunId;
   }
-  const base = { parkedRunId, ...(o.startAsk ? { startAsk: true } : {}), ...(chatSkill ? { chatSkill } : {}) };
+  // D-fixg: an extend card with its buttons still showing (not closed by a press or a started run).
+  const [ext] = await tx.select({ id: messages.id }).from(messages)
+    .where(and(eq(messages.chatId, chatId), sql`${messages.card}->'data'->'extend' is not null and ${messages.card}->'data'->'extend'->'closed' is null`)).limit(1);
+  const base = { parkedRunId, ...(o.startAsk ? { startAsk: true } : {}), ...(chatSkill ? { chatSkill } : {}), ...(ext ? { extendOpen: true } : {}) };
   if (!r) return { run: null, ...base };
   const [g] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind }).from(gateEvents)
     .where(and(eq(gateEvents.runId, r.id), isNull(gateEvents.closedAt))).limit(1);

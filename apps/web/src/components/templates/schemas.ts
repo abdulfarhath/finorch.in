@@ -236,6 +236,8 @@ export const result = withFacts(
       draftSkillId: Id, name: z.string().min(2).max(40), agentId: Id,
       /** D-rev20 (review 8): no chat agent and not one site agent: the user picks the agent once ([Save] places it). */
       choices: z.array(z.strictObject({ agentId: Id, name: z.string().min(1).max(60) })).min(1).max(6).optional(),
+      /** D-fixg: a saved skill of the same site and action: [Update <name>] (this draft = its next version) or [Save as new]. */
+      similar: z.strictObject({ subagentId: Id, name: z.string().min(1).max(40) }).optional(),
     }).optional(),
   }),
   z.strictObject({

@@ -67,6 +67,7 @@ import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, ina
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
+import { actionableCount, CANT_READ, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS } from "./guard";
 import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { brainEventLater } from "../brain/events";
 
@@ -151,6 +152,9 @@ interface RunState {
   extGate?: HandoverKind;
   /** Autofill: polls spent waiting for this step's page (OFF_PAGE_POLLS). */
   offPage?: { stepId: string; polls: number };
+  /** D-fixg: loading waits spent on a page with too few controls (the training back-off, guard.ts); the page whose wait is over. */
+  loadWaits?: number;
+  loadedSig?: string;
   noted: Set<string>;
   /** Static text sets by page signature, as last read (sent with WAIT frames). */
   staticSets: Map<string, string[]>;
@@ -627,6 +631,13 @@ async function steps(st: RunState): Promise<void> {
     // CORE2-3 (RC-4): a format 4 replay begins at the recipe's start page, reloaded, whatever the tab showed.
     if (st.v4 && !st.reset && !rp.confirmedStepId) return resetToStart(st);
 
+    // D-fixg: the same loading wait as training (guard.ts). A page with fewer than 2 controls is still loading (WhatsApp's
+    // splash has none): no act, no self-heal; look again with the back-off, then the user. Gate and WAIT steps look only.
+    if (isAction(step) && !gateOf(st, step) && step.op !== zActOp.enum.WAIT && st.mode !== M.prepare) {
+      const w = await loadWait(st, step, snap);
+      if (w === "stop") return;
+    }
+
     // CORE2-3 (RC-5): format 4 pages are known by URL pattern + landmarks (a page can be two recipe pages at once);
     // format 3 by the page signature.
     const at = st.v4 ? v4Pages(st.v4, st.host, snap) : undefined;
@@ -726,6 +737,27 @@ async function steps(st: RunState): Promise<void> {
     const stop = await runStep(st, step, snap);
     if (stop) return;
   }
+}
+
+/**
+ * D-fixg: replay's loading wait, the same decision as training (loadDecision, LOAD_BACKOFF_MS). "go": act on this page.
+ * "stop": a new look is asked after the next wait, or the user has the step (the wait is over and the page shows nothing).
+ */
+async function loadWait(st: RunState, step: RecipeStep, snap: Snapshot): Promise<"go" | "stop"> {
+  const controls = actionableCount(snap);
+  const n = st.loadWaits ?? 0;
+  const d = loadDecision({ waits: n, controls, loadedSig: st.loadedSig, sig: snap.page_sig, max: LOAD_BACKOFF_MS.length, min: LOAD_MIN_CONTROLS });
+  if (d === "go") { st.loadWaits = undefined; return "go"; }
+  if (d === "few_ok") { st.loadedSig = snap.page_sig; st.loadWaits = undefined; return "go"; }
+  if (d === "wait") {
+    st.loadWaits = n + 1;
+    console.log(`replay: run ${st.runId} page loading (${controls} controls), look again in ${LOAD_BACKOFF_MS[n]! / 1000} s (${n + 1}/${LOAD_BACKOFF_MS.length})`);
+    poll(st, LOAD_BACKOFF_MS[n]!);
+    return "stop";
+  }
+  st.loadWaits = undefined;
+  await handToHuman(st, G.BLOCKED, step.id, { row: { ...HUMAN_OK(snap.page_sig), ok: false, failureClass: "page_left" }, why: CANT_READ });
+  return "stop";
 }
 
 /**

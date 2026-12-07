@@ -54,6 +54,8 @@ export type ControllerFacts = {
   startAsk?: boolean;
   /** CORE2-5: the chat owns a saved skill (chats.subagent_id). */
   chatSkill?: boolean;
+  /** D-fixg: an extend card of this chat is open (its buttons show): the brain may name it, never a card that is not there. */
+  extendOpen?: boolean;
 };
 
 export type ControllerState = {
@@ -78,6 +80,8 @@ export type ControllerState = {
   /** A parked run of the chat that is not `runId` (a side task runs now). */
   parkedRunId: string | null;
   chatSkill: boolean;
+  /** D-fixg: an extend card is open in this chat (loadControllerFacts). */
+  extendOpen?: boolean;
 };
 
 /** Gate kinds the user ends with a code or a typed secret (R4): words in the chat never end them. */
@@ -102,6 +106,11 @@ const TERMINAL: ReadonlySet<string> = new Set(["done", "failed", "stopped"]);
 
 /** SPEC-5 §6.1 + A1: the state of a chat. Derived on read; never stored. */
 export function deriveState(f: ControllerFacts): ControllerState {
+  const s = deriveBase(f);
+  return f.extendOpen ? { ...s, extendOpen: true } : s;
+}
+
+function deriveBase(f: ControllerFacts): ControllerState {
   const r = f.run;
   const base = { wait: null, gateId: null, gateKind: null, stuckLoad: false, secretField: false, parkKind: null, chatSkill: !!f.chatSkill };
   const parked = f.parkedRunId && f.parkedRunId !== r?.id ? f.parkedRunId : null;
