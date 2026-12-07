@@ -300,6 +300,8 @@ scenario("values:wait-answer-order-is-not-the-answer", { invariants: false }, as
   assert.ok(!after.some((v) => v.text_hash === textHash("message chinnu saying hi")), "the order is no value of the run");
   assert.ok(!typedOn(w, HOSTS.yt).some((t) => /chinnu|^hi$/i.test(t)), "nothing of it typed on YouTube");
   assert.equal((await w.chats()).length, 2, "a new order: its own chat (A7)");
+  const still = (await w.allRuns()).find((r) => r.id === yt.id)!;
+  assert.equal((still.loopState as { training?: { phase?: string } }).training?.phase, "ask", "the YouTube question is still open (not consumed)");
 });
 
 scenario("values:run-it-run-keeps-order-action", { invariants: false }, async (w) => {
