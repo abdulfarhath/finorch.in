@@ -228,6 +228,101 @@ scenario("values:yt-run-live-message-is-not-a-steer", { invariants: false }, asy
   assert.equal((await w.chats()).length, 2, "a new order: its own chat (A7)");
 });
 
+// D-rev28: words for a live run go to it only when the brain's task action and site match the run's stored ones.
+// A YouTube run that waits for the user (stuck), then words the brain reads as a steer of it.
+async function liveYt(w: Parameters<Parameters<typeof scenario>[2]>[0], ask = false) {
+  const good = w.model.policy("explore_act")!;
+  w.model.use({ explore_act: () => (ask ? { op: "ASK", ask: { name: "session.song", label: "Song" }, reason: "which song?" } : { op: "STUCK", reason: "two videos could fit" }) });
+  await w.human.say(YT);
+  const yt = (await lastRun(w))!;
+  assert.ok(["waiting_human", "running"].includes(yt.status), `the YouTube run is live: ${yt.status}`);
+  return { yt, good };
+}
+const hintsOf = async (w: Parameters<Parameters<typeof scenario>[2]>[0], id: string) =>
+  JSON.stringify(((await w.allRuns()).find((r) => r.id === id)!.loopState as { training?: { hints?: unknown } }).training?.hints ?? []);
+const whichTask = async (w: Parameters<Parameters<typeof scenario>[2]>[0]) =>
+  [...(await w.human.cards())].reverse().find((c) => /^Is this for the running .* task, or a new task\?$/.test(String((c.data as { markdown?: string }).markdown ?? "")));
+
+scenario("values:live-run-no-stored-action-asks-which-task", { invariants: false }, async (w) => {
+  const { yt, good } = await liveYt(w);
+  await w.db.owner.execute(`update runs set loop_state = loop_state - 'orderAction' where id = '${yt.id}'` as never);
+  w.model.use({ explore_act: good, brain_reply: (req) => intentReply(req, { intent: "steer", hint: "message chinnu saying hi" }) });
+  const hints = await hintsOf(w, yt.id);
+  await w.human.say("message chinnu saying hi");
+  const ask = await whichTask(w);
+  assert.ok(ask, "one question: this task or a new task");
+  assert.deepEqual(((ask!.data as { buttons?: { label: string }[] }).buttons ?? []).map((b) => b.label), ["for this task", "new task"]);
+  assert.equal(await hintsOf(w, yt.id), hints, "no hint given to the YouTube run");
+  assert.ok(!typedOn(w, HOSTS.yt).some((t) => /chinnu|^hi$/i.test(t)), "nothing of it typed on YouTube");
+  assert.equal((await w.chats()).length, 1, "no new chat before the user chooses");
+  // [new task]: the words as a new order (A7: its own chat).
+  const btn = ((ask!.data as { buttons?: { label: string; action: Record<string, unknown> }[] }).buttons ?? []).find((b) => b.label === "new task")!;
+  await w.human.action(btn.action as never);
+  assert.equal((await w.chats()).length, 2, "[new task]: its own chat");
+  assert.equal(await hintsOf(w, yt.id), hints);
+});
+
+scenario("values:live-run-brain-fails-asks-which-task", { invariants: false }, async (w) => {
+  const { yt, good } = await liveYt(w);
+  w.model.use({ explore_act: good, brain_reply: () => { throw new Error("bench: brain down"); } });
+  const hints = await hintsOf(w, yt.id);
+  await w.human.say("message chinnu saying hi");
+  assert.ok(await whichTask(w), "the same question");
+  assert.equal(await hintsOf(w, yt.id), hints, "no hint given to the YouTube run");
+  assert.ok(!typedOn(w, HOSTS.yt).some((t) => /chinnu|^hi$/i.test(t)), "nothing of it typed on YouTube");
+});
+
+scenario("values:live-yt-search-on-whatsapp-is-a-new-chat", { invariants: false }, async (w) => {
+  // Finding 3: search is a follow-up action of play, but the named site differs: always another task (site first).
+  const { yt, good } = await liveYt(w);
+  w.model.use({ explore_act: good, brain_reply: (req) => intentReply(req, { intent: "steer", hint: "search ravi on whatsapp" }) });
+  const hints = await hintsOf(w, yt.id);
+  await w.human.say("search ravi on whatsapp");
+  assert.equal(await hintsOf(w, yt.id), hints, "no hint given to the YouTube run");
+  assert.ok(!typedOn(w, HOSTS.yt).some((t) => /ravi/i.test(t)), "nothing of it typed on YouTube");
+  assert.equal((await w.chats()).length, 2, "a new order: its own chat (A7)");
+});
+
+scenario("values:wait-answer-order-is-not-the-answer", { invariants: false }, async (w) => {
+  const { yt, good } = await liveYt(w, true);
+  const at = (await w.allRuns()).find((r) => r.id === yt.id)!;
+  assert.equal((at.loopState as { training?: { phase?: string } }).training?.phase, "ask", "the run asks which song");
+  w.model.use({ explore_act: good, brain_reply: (req) => {
+    const msg = req.text.slice(req.text.lastIndexOf("<message>"));
+    return /message chinnu saying hi/.test(msg) ? intentReply(req, { intent: "answer" }) : intentReply(req, { intent: "question" });
+  } });
+  // session.song was filled from the order itself ("play husn song"): the message must change nothing of the run's.
+  const valsOf = () => q<{ name: string; text_hash: string | null; source: string }>(w, `select name, text_hash, source from run_values where run_id = '${yt.id}' order by name`);
+  const before = await valsOf();
+  await w.human.say("message chinnu saying hi");
+  const after = await valsOf();
+  assert.deepEqual(after, before, "not stored as the answer");
+  assert.ok(!after.some((v) => v.text_hash === textHash("message chinnu saying hi")), "the order is no value of the run");
+  assert.ok(!typedOn(w, HOSTS.yt).some((t) => /chinnu|^hi$/i.test(t)), "nothing of it typed on YouTube");
+  assert.equal((await w.chats()).length, 2, "a new order: its own chat (A7)");
+});
+
+scenario("values:run-it-run-keeps-order-action", { invariants: false }, async (w) => {
+  // D-rev28 (2): a run started by [run it] stores its order action at creation (the skill's own), so a site-less
+  // message of another action is never typed on its site.
+  await ytOrder(w, YT, { save: "play a song" });
+  await w.human.newChat();
+  const before = (await w.allRuns()).length;
+  await w.human.say(YT);
+  assert.equal((await w.allRuns()).length, before, "offered, not run unasked");
+  const offer = [...(await w.human.cards())].reverse().find((c) => (c.data as { known?: unknown }).known);
+  const known = (offer?.data as { known?: { subagentId: string; taskText: string; orderAction?: string } } | undefined)?.known;
+  assert.ok(known, "I know this one");
+  assert.equal(known.orderAction, "play", "the router's action rides on the card");
+  // [run it], as the card's button sends it (renderers/data.tsx).
+  await w.human.action({ type: "run_start", subagentId: known.subagentId, taskText: known.taskText, orderAction: "play" });
+  const run = (await lastRun(w))!;
+  assert.equal((run.loopState as { orderAction?: string }).orderAction, "play", "stored at creation");
+  await w.human.say("message chinnu saying hi");
+  assert.deepEqual(typedOn(w, HOSTS.yt).filter((t) => /chinnu|^hi$/i.test(t)), [], "nothing of it typed on YouTube");
+  assert.deepEqual(w.sent(), []);
+});
+
 scenario("values:api-runs-start-same-path", { world: STABLE }, async (w) => {
   await waOrder(w, WA, { save: "message a contact" });
   const saved = (await lastCard(w, "result"))!.data.save as { draftSkillId: string };

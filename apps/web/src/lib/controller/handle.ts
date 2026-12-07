@@ -54,11 +54,15 @@ export type ButtonExtra = {
   /** D-core2-2d (A1): "take over" = `pause` with the reason take_over (the AI is off, the user works by hand). */
   takeOver?: true;
   /** D-rev24 (3, A10): [run it] on "I know this one" = `new_order` for that saved skill (its id; the order's words). */
-  skill?: { subagentId: string; order?: string };
+  skill?: { subagentId: string; order?: string; orderAction?: string };
 };
 
 /** A button under the controller's own reply (phase 2 maps it to a card action that sends this intent back). */
-export type ReplyButton = { label: string; intent: Intent };
+/**
+ * A reply button: an intent the user presses. D-rev28: `words` = the user's message again, as words for the run
+ * (`as` steer / answer) or as a new order (`new`): the "for this task" / "new task" question.
+ */
+export type ReplyButton = { label: string; intent: Intent; words?: { as: "steer" | "answer" | "new"; text: string } };
 
 /** What one effect did. `say`: a code line that replaces the brain's words (a fact the user must read). */
 export type EffectOut = { ok: boolean; say?: string };
@@ -81,7 +85,8 @@ export interface Effects {
   /** D-core2-2d: engine/api.ts takeOverRun (pause, held = take_over for a learning run). */
   takeOver(runId: string): Promise<EffectOut>;
   /** D-rev24 (3): a replay of this saved skill in the chat (chat/actions.ts startSubagentRun), for [run it]. */
-  runSkill(chatId: string, subagentId: string, order: string | undefined): Promise<EffectOut>;
+  /** D-rev28: `orderAction` = the router's reading carried by the "I know this one" card, stored on the run. */
+  runSkill(chatId: string, subagentId: string, order: string | undefined, orderAction?: string): Promise<EffectOut>;
   /** A start with no run yet (site question, held start) is dropped: the part of chat/actions.ts newChat:639 that drops them. */
   dropStart(chatId: string): Promise<EffectOut>;
   /**
@@ -169,10 +174,14 @@ export interface HandleDeps {
   /** ORCHESH_BRAIN (brain.ts brainOn). Off: buttons and "/" commands only. */
   brainOn: boolean;
   /**
-   * D-rev27 (F): is this steer really a new order with another action than the live run's (the run's stored order
-   * action vs route_skill's reading of the words)? Then it is `new_order`, never handed to that run. Absent: no check.
+   * D-rev28: are words for the live run (steer; an answer at wait:answer) the same task? The brain's reading of the
+   * message (`task_action` from ROUTE_ACTIONS, `site`) against the run's stored order action and site: `order`
+   * (another task or another site: a new order), `same_task` (the words go to the run), `unknown` (no stored action, no
+   * action from the brain: ask). Absent (tests of other rows): same_task.
    */
-  steerIsOrder?(chatId: string, text: string): Promise<boolean>;
+  sameTask?(chatId: string, said: { action?: string; site?: string }): Promise<"order" | "same_task" | "unknown">;
+  /** D-rev28: the live run's short name for the question ("Is this for the running <name> task …?"). */
+  runName?(chatId: string): Promise<string | null>;
   /** check-wait.ts `checkWait` (default). CORE2-4 extends that function; a test may pass its own. */
   checkWait?: CheckWait;
   /**
@@ -187,7 +196,8 @@ export interface HandleDeps {
    * The brain (phase 2: brainChat with brain-context.ts intentTool(allowed)). It stores the user's message (I4: typed
    * values saved and masked) and returns its pick: an intent from `allowed` and its words. null: no answer.
    */
-  classify(chatId: string, text: string, view: { state: ControllerState; allowed: IntentName[] }): Promise<{ intent: unknown; reply: string; tools?: readonly unknown[] } | null>;
+  /** D-rev28: + the brain's reading of the message as a task: `action` (ROUTE_ACTIONS) and the `site` it names. */
+  classify(chatId: string, text: string, view: { state: ControllerState; allowed: IntentName[] }): Promise<{ intent: unknown; reply: string; tools?: readonly unknown[]; action?: string; site?: string } | null>;
   /** Stores the user's words when no model call does it ("/" command, brain off, a secret not kept). */
   appendUser(chatId: string, text: string): Promise<void>;
   /** The one reply to a chat message (with the controller's own buttons, when it gives some). */
@@ -251,6 +261,22 @@ export function secretGuard(s: ControllerState, text: string): boolean {
   return looksLikeSecretReply(text) || namesSecret(text);
 }
 
+/** D-rev28: states where a run is live: words may be for it. */
+const LIVE: ReadonlySet<string> = new Set(["running", "waiting_user", "needs_repair"]);
+
+/** "Is this for the running <name> task, or a new task?" with [for this task] [new task] (the words carried again). */
+async function whichTask(chatId: string, text: string, as: "steer" | "answer", deps: HandleDeps): Promise<{ reply: string; buttons: ReplyButton[] }> {
+  const name = (await deps.runName?.(chatId).catch(() => null)) ?? "open";
+  const t = text.trim().slice(0, 400);
+  return {
+    reply: CONTROL_TERMS.whichTask(name),
+    buttons: [
+      { label: CONTROL_TERMS.forThisTask, intent: as === "answer" ? { intent: "answer" } : { intent: "steer", hint: t.slice(0, 200) || "-" }, words: { as, text: t } },
+      { label: CONTROL_TERMS.newTask, intent: { intent: "new_order", order: t || "-" }, words: { as: "new", text: t } },
+    ],
+  };
+}
+
 const SKILL_WAITS = "A task is open in this chat. Finish or stop it first, then run the saved task.";
 
 const DONE_BUTTON = (): ReplyButton => ({ label: CONTROL_TERMS.buttons.done, intent: bare("confirm_done") });
@@ -299,7 +325,7 @@ const NO_ACTIVE_RUN: ReadonlySet<string> = new Set(["idle", "done", "failed", "p
 
 const notNow = (allowed: readonly IntentName[]) => CONTROL_TERMS.notNow(allowed.map((i) => CONTROL_TERMS.intent[i]).join(", "));
 
-type Picked = { intent: Intent; words?: string; tools?: readonly unknown[] } | { reply: string; buttons?: ReplyButton[] };
+type Picked = { intent: Intent; words?: string; tools?: readonly unknown[]; action?: string; site?: string } | { reply: string; buttons?: ReplyButton[]; thinkFailed?: true };
 
 /** The one intent of this event, or the one reply when there is none. Words: guard, "/" command, then the brain. */
 async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: IntentName[], deps: HandleDeps): Promise<Picked> {
@@ -329,11 +355,14 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
     return NO_ACTIVE_RUN.has(s.name) && order.success ? { intent: order.data } : { reply: CONTROL_TERMS.useButtons };
   }
   const out = await deps.classify(chatId, text, { state: s, allowed });
-  if (!out) return { reply: CONTROL_TERMS.noThink };
+  if (!out) return { reply: CONTROL_TERMS.noThink, thinkFailed: true };
   const p = zIntent.safeParse(out.intent);
   // The tool enum holds only `allowed`; a pick outside it (or a broken one) runs nothing (I8: never a false promise).
   if (!p.success || !allowed.includes(p.data.intent)) return { reply: notNow(allowed) };
-  return { intent: p.data, words: out.reply.trim() || undefined, ...(out.tools?.length ? { tools: out.tools } : {}) };
+  return {
+    intent: p.data, words: out.reply.trim() || undefined, ...(out.tools?.length ? { tools: out.tools } : {}),
+    ...(out.action ? { action: out.action } : {}), ...(out.site ? { site: out.site } : {}),
+  };
 }
 
 /** Runs one decided action through the effects. Pure dispatch: the table decided; this only composes calls. */
@@ -343,7 +372,7 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
   const order = intent.intent === "new_order" || intent.intent === "side_task" ? intent.order : text;
   const hint = intent.intent === "steer" ? intent.hint : text;
   switch (kind) {
-    case "start": return extra.skill ? fx.runSkill(chatId, extra.skill.subagentId, extra.skill.order) : fx.start(chatId, order);
+    case "start": return extra.skill ? (extra.skill.orderAction ? fx.runSkill(chatId, extra.skill.subagentId, extra.skill.order, extra.skill.orderAction) : fx.runSkill(chatId, extra.skill.subagentId, extra.skill.order)) : fx.start(chatId, order);
     // [run it] while a task is open here: the open task first (one reply), never a second run of the chat.
     case "new_chat": return extra.skill ? { ok: false, say: SKILL_WAITS } : fx.newChat(order);
     case "park_and_start": {
@@ -466,12 +495,25 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   };
 
   const picked = await pick(chatId, event, view, allowed, deps);
+  // D-rev28: the brain call failed while a run is live: its words never go to the run on a guess; one question.
+  if ("reply" in picked && picked.thinkFailed && words && LIVE.has(view.name) && deps.sameTask) {
+    return done(view, { intent: null, action: null, ok: false, ...(await whichTask(chatId, event.text, view.wait === "answer" ? "answer" : "steer", deps)) });
+  }
   if ("reply" in picked) return done(view, { intent: null, action: null, ok: false, reply: picked.reply, ...(picked.buttons ? { buttons: picked.buttons } : {}) });
-  // D-rev27 (F): words read as a steer of the live run that are an order of another action ("message chinnu saying hi"
-  // while a YouTube run plays) are a new order: never typed into that run's site.
-  const steerOrder = event.via === "words" && picked.intent.intent === "steer" && deps.steerIsOrder
-    && allowed.includes("new_order") && (await deps.steerIsOrder(chatId, event.text));
-  const intent: Intent = steerOrder && event.via === "words" ? { intent: "new_order", order: event.text } : picked.intent;
+  // D-rev28: words for the live run (a steer; an answer at wait:answer, not a site or rule card's) go to it only when
+  // they are the same task. Another task or another named site: a new order (A7: its own chat). Not known: ask.
+  let toNew = false;
+  const forRun = words && !!view.runId && view.name !== "starting" && (picked.intent.intent === "steer" || (picked.intent.intent === "answer" && view.wait === "answer"));
+  if (forRun && deps.sameTask) {
+    const v = await deps.sameTask(chatId, { ...(picked.action ? { action: picked.action } : {}), ...(picked.site ? { site: picked.site } : {}) });
+    if (v === "unknown") {
+      return done(view, { intent: null, action: null, ok: false, ...(await whichTask(chatId, event.text, picked.intent.intent === "answer" ? "answer" : "steer", deps)) });
+    }
+    toNew = v === "order" && allowed.includes("new_order");
+    if (v === "order" && !toNew) return done(view, { intent: null, action: null, ok: false, reply: notNow(allowed) });
+  }
+  const intent: Intent = toNew && event.via === "words" ? { intent: "new_order", order: event.text } : picked.intent;
+  const steerOrder = toNew;
 
   // CORE2-2f: [done], the panel's continue and a typed done all decide to check_wait: look at the page first, here,
   // outside the transaction. A throw in the look is "unknown" (today's path).

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ENUMS } from "./shared-shim";
 import { zTemplateAction } from "./actions";
+import { ROUTE_ACTIONS } from "../../lib/route-skill-check";
 
 /**
  * The 17 answer templates (docs/product/TEMPLATES.md §3), v1.
@@ -406,6 +407,8 @@ const textBase = withFacts(
       taskText: z.string().min(1).max(200),
       agentId: Id.optional(),
       startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+      /** D-rev28: the router's reading of the order's action (ROUTE_ACTIONS), stored on the run [run it] starts. */
+      orderAction: z.enum(ROUTE_ACTIONS).optional(),
     }).optional(),
   }),
   z.strictObject({}),

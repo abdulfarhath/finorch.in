@@ -13,6 +13,7 @@ import type { TemplateCardValue } from "../../components/templates/parse";
 import { intentProperty } from "../controller/brain-context";
 import { INTENT_NAMES, type IntentName } from "../controller/intent";
 import { hintHasSecret } from "../engine/hints";
+import { ROUTE_ACTIONS } from "../route-skill-check";
 import { asksForSecret } from "./context";
 
 /** CORE2-2: the card tools only. Start, steer, stop, pause, resume and rules are intents now (the controller acts). */
@@ -41,6 +42,8 @@ export const brainToolFor = (allowed: readonly IntentName[]): CodeTool => ({
     required: ["reply", "intent", "tools"],
     properties: {
       intent: intentProperty(allowed),
+      task_action: { type: "string", enum: [...ROUTE_ACTIONS], description: "The action of the task this message is about (D-rev28)." },
+      site: { type: "string", maxLength: 253, description: "The site the message names as where it is done, as a host; none: leave out." },
       reply: { type: "string", minLength: 1, maxLength: REPLY_MAX, description: "What you say to the user: 1-2 short, plain sentences (ASD-STE100); a small markdown table only to compare 2+ things." },
       steps: {
         type: "array",
@@ -98,6 +101,9 @@ export const zBrainOut = z.object({
   intent: z.record(z.string(), z.unknown()).optional(),
   tools: z.array(zCall).max(TOOLS_MAX),
   steps: z.array(z.string().max(STEP_MAX * 2)).max(STEPS_MAX).optional(),
+  /** D-rev28: the brain's reading of the message as a task (compared by code with the open run's stored action). */
+  task_action: z.enum(ROUTE_ACTIONS).optional(),
+  site: z.string().max(253).optional(),
 });
 export type BrainOut = z.infer<typeof zBrainOut>;
 

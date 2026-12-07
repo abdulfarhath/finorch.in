@@ -48,7 +48,7 @@ import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
 import { knownCard } from "@/lib/known-subagent";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
-import { orderHost, ROUTE_ACTIONS, sameHost, type RouteAction } from "@/lib/route-skill-check";
+import { orderHost, ROUTE_ACTIONS, sameHost, sameTaskOf, type RouteAction } from "@/lib/route-skill-check";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -240,6 +240,8 @@ async function controlChat(
 /** A controller reply button as the card action it sends back (the same path again: runAction -> the controller). */
 function replyAction(b: ReplyButton, runId: string | null): BrainButton | null {
   if (!runId) return null;
+  // D-rev28: [for this task] / [new task]: the user's words again, with the choice (task_words: the controller again).
+  if (b.words) return { label: b.label, action: { type: "task_words", runId, as: b.words.as, text: b.words.text } };
   if (b.intent.intent === "confirm_done") return { label: b.label, action: { type: "continue", runId } };
   if (b.intent.intent === "stop") return { label: b.label, action: { type: "run_stop", runId } };
   return null;
@@ -308,19 +310,26 @@ function liveDeps(out: ControlOut): HandleDeps {
       if (!pick) return null;
       out.plan = pick.steps;
       out.tok = pick.tok;
-      return { intent: pick.intent, reply: pick.reply, tools: pick.tools };
+      return { intent: pick.intent, reply: pick.reply, tools: pick.tools, ...(pick.action ? { action: pick.action } : {}), ...(pick.site ? { site: pick.site } : {}) };
     }),
     appendUser: (chatId, text) => withRequestUser((tx, user) => appendCard(tx, user.id, "user", textCard(text), { chatId, ...(out.msgId ? { id: out.msgId } : {}) })),
-    // D-rev27 (F): a steer that is an order of another task action than the live run's stored one (send, pay, play,
-    // fill a form; never "search ..." or an unclear hint) or of a skill on another site is a new order.
-    steerIsOrder: (chatId, text) => withRequestUser(async (tx, user) => {
-      const prev = await chatOrderAction(tx, chatId);
-      if (!prev) return false;
+    // D-rev28: the brain's task_action / site of words for the live run vs the run's stored order action and site.
+    // The site check comes first ("search ravi on whatsapp" while YouTube plays is another task). Actions are
+    // ROUTE_ACTIONS (route-skill-check.ts), compared by code; no second model call.
+    sameTask: (chatId, said) => withRequestUser(async (tx) => {
       const task = await chatTaskStateOf(tx, chatId);
-      const pick = await routeSkill(tx, { userId: user.id }, text, { needSite: true, chatSite: task?.site ?? null, prev });
-      if (pick.failed || !pick.action || pick.action === "other" || pick.action === "search") return false;
       const here = task?.site ? orderHost(siteStartUrl(task.site) ?? task.site) : null;
-      return pick.action !== prev || (pick.site !== null && !(here && sameHost(pick.site, here)));
+      const named = orderHost(said.site);
+      if (named && here && !sameHost(named, here)) return "order";
+      const prev = await chatOrderAction(tx, chatId);
+      const now = said.action && (ROUTE_ACTIONS as readonly string[]).includes(said.action) ? (said.action as RouteAction) : null;
+      return sameTaskOf(prev, now);
+    }),
+    runName: (chatId) => withRequestUser(async (tx) => {
+      const runId = (await chatTaskStateOf(tx, chatId))?.runId;
+      if (!runId) return null;
+      const [r] = await tx.select({ goal: runs.goal }).from(runs).where(eq(runs.id, runId)).limit(1);
+      return r ? runName({ goal: r.goal }) : null;
     }),
     reply: (chatId, text, buttons) => withRequestUser(async (tx, user) => {
       const bs = (buttons ?? []).map((b) => replyAction(b, out.runId)).filter((b): b is BrainButton => !!b);
@@ -485,9 +494,9 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       moved(r);
       return ok();
     },
-    runSkill: async (c, subagentId, order) => {
+    runSkill: async (c, subagentId, order, orderAction) => {
       // D-rev24 (3): [run it] on "I know this one" (the router's offer): this saved skill, in this chat.
-      const r = await savepoint((sp) => startSubagentRun(sp, user, c, subagentId, order));
+      const r = await savepoint((sp) => startSubagentRun(sp, user, c, subagentId, order, undefined, orderAction));
       if (r instanceof RunError) return fail(r.message);
       if (r) out.start = r; // null: the skill needs re-learning; its [learn again] card is in the chat (D-rev25)
       return ok();
@@ -744,12 +753,31 @@ async function answerValue(tx: Tx, user: { id: string }, w: NonNullable<Awaited<
 /**
  * D-rev27 (B): the order's action (route_skill's reading) is kept with the run it starts (runs.loop_state.orderAction,
  * no migration): the chat's next site-less order is compared with it in code (checkRoutePick `prev`), never with a
- * second model guess, and a steer of a live run is checked against it (handle.ts `steerIsOrder`).
+ * second model guess, and words for a live run are checked against it (handle.ts `sameTask`, D-rev28).
  */
 async function noteOrderAction(tx: Tx, out: { start?: { run_id?: string }; site?: ChatResult }, action: RouteAction | undefined) {
   const runId = out.start?.run_id ?? out.site?.start?.run_id;
-  if (!runId || !action) return;
+  if (runId && action) await setOrderAction(tx, runId, action);
+}
+
+/** D-rev28: store the order action on a run (loop_state.orderAction, jsonb; no migration). */
+async function setOrderAction(tx: Tx, runId: string, action: string | null | undefined) {
+  if (!action || !(ROUTE_ACTIONS as readonly string[]).includes(action)) return;
   await tx.update(runs).set({ loopState: sql`coalesce(${runs.loopState}, '{}'::jsonb) || ${JSON.stringify({ orderAction: action })}::jsonb` }).where(eq(runs.id, runId));
+}
+
+/**
+ * D-rev28: the action a replay of this skill does: the source run's ([run again]), else the newest run of the skill
+ * (its learning run or an earlier replay) that has one. A skill does one task, so its runs share the action.
+ */
+async function skillOrderAction(tx: Tx, subagentId: string, sourceRunId?: string): Promise<string | null> {
+  const ofRun = async (id: string) => ((await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, id)).limit(1))[0]?.ls as { orderAction?: string } | null)?.orderAction ?? null;
+  const own = sourceRunId ? await ofRun(sourceRunId) : null;
+  if (own) return own;
+  const [r] = await tx.select({ a: sql<string | null>`${runs.loopState}->>'orderAction'` }).from(runs)
+    .innerJoin(skills, eq(skills.id, runs.skillId))
+    .where(and(eq(skills.subagentId, subagentId), sql`${runs.loopState} ? 'orderAction'`)).orderBy(desc(runs.createdAt)).limit(1);
+  return r?.a ?? null;
 }
 
 /** The chat's stored order action (its current run's), or null. */
@@ -793,7 +821,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   }
   if (pick.skill) {
     const k = { subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 };
-    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }, pick.site ?? pick.skill.sites[0]), { chatId });
+    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(pick.action ? { orderAction: pick.action } : {}) }, pick.site ?? pick.skill.sites[0]), { chatId });
     return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: k.subagentId }) };
   }
   const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? chatAgent ?? undefined });
@@ -807,7 +835,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   const checking = await siteCards(tx, user.id, hosts, chatId, { ask });
   const dispatch = await dispatchFor(tx, "run" in reply ? reply.run : "learn" in reply ? reply : reply.card);
   if ("learn" in reply) {
-    const learn = { ...reply.learn, taskText: reply.learn.taskText || text };
+    const learn = { ...reply.learn, taskText: reply.learn.taskText || text, ...(pick.action ? { orderAction: pick.action } : {}) };
     // D-rev21: a saved skill that does this was already asked for above (route_skill); no word-overlap guess here.
     const r = await startTraining(tx, user, chatId, learn);
     return { chatId, checking: [] as string[], dispatch, site: { ...r, checking: [...checking, ...(r.checking ?? [])] } };
@@ -820,7 +848,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   if (due) return { chatId, checking, dispatch, site: due };
   const [sub] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, reply.run.subagentId)).limit(1);
   const k = { subagentId: reply.run.subagentId, agentId: reply.run.agentId, name: sub?.name ?? "a saved skill", score: 0 };
-  await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}) }, (await savedSkillHosts(tx, k.subagentId))[0]), { chatId });
+  await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(pick.action ? { orderAction: pick.action } : {}) }, (await savedSkillHosts(tx, k.subagentId))[0]), { chatId });
   return { chatId, checking, dispatch };
 }
 
@@ -907,12 +935,12 @@ async function nextRunRouted(
       await appendCard(tx, user.id, "assistant", textCard(DECK_TERMS.allowSiteFirst), { chatId });
       return { chatId, checking: [] as string[] };
     }
-    const start = await startSubagentRun(tx, user, chatId, pick.skill.id, n.text);
+    const start = await startSubagentRun(tx, user, chatId, pick.skill.id, n.text, undefined, pick.action);
     return { chatId, checking: [] as string[], ...(start ? { start } : {}) };
   }
   if (pick.skill) {
     // D-rev20: a skill this chat does not own is offered ("I know this one"), never replayed unasked.
-    const learn = { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}) };
+    const learn = { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}), ...(pick.action ? { orderAction: pick.action } : {}) };
     await appendCard(tx, user.id, "assistant", knownCard({ subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 }, learn, pick.site ?? pick.skill.sites[0]), { chatId });
     return { chatId, checking: [] as string[] };
   }
@@ -922,7 +950,7 @@ async function nextRunRouted(
   const startUrl = n.site ? siteStartUrl(n.site) : undefined;
   const context = chatContext({ prevGoal: n.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: n.text });
   // The task's own site: the open tab is used (no start_url). A newly named host: its start page opens.
-  const r = await startTraining(tx, user, chatId, { taskText: n.text, agentId: n.agentId ?? routed.agentId ?? undefined, startUrl, context, followUp: !!startUrl && !n.newSite });
+  const r = await startTraining(tx, user, chatId, { taskText: n.text, agentId: n.agentId ?? routed.agentId ?? undefined, startUrl, context, followUp: !!startUrl && !n.newSite, ...(pick.action ? { orderAction: pick.action } : {}) });
   return { chatId, checking: [] as string[], site: r };
 }
 
@@ -1094,7 +1122,7 @@ async function relearnStart(
  * text that started it (stored as runs.goal): the soldier's values are first taken from it (a new order wins over a
  * value an earlier order gave; a value the user typed is kept), one extraction call (lib/order-values.ts).
  */
-async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string): Promise<ExtStart | null> {
+async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string, action?: string): Promise<ExtStart | null> {
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
   if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
   // D-rev25 (2, RC-9): [run it], the skill page's [Run], [run again]: a skill whose last 2 replays needed repair is not
@@ -1108,6 +1136,8 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   // The order is checked again here (a card button sends it back): one that looks like PII is not kept or used.
   const goal = order && !scanPii([order]).length ? order.replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
   const created = await createRun(tx, { userId: user.id, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId, goal });
+  // D-rev28: the run's order action from creation: the router's reading, else the source run's or the skill's own.
+  await setOrderAction(tx, created.id, action ?? (await skillOrderAction(tx, subagentId, keepRunId)));
   // CORE2-1 (V-1, V-2): the run's values are its own: filled from this order below, else recipe default / profile / asked.
   // V-4: "run again" (`keepRunId`) copies the source run's values (source `copied`), as retry does.
   await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: keepRunId ?? null, chatId }); // CORE2-1b: + the chat's waiting values
@@ -1175,6 +1205,8 @@ type TrainInput = {
   followUp?: boolean;
   /** D-core2-2e: a re-learn of this skill (subagent id): its old steps become the run's guide (relearnGuideOf). */
   relearn?: string;
+  /** D-rev28: the order's action (ROUTE_ACTIONS), stored on the run at creation; carried by a held start. */
+  orderAction?: string;
 };
 
 /**
@@ -1373,6 +1405,8 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   const guideText = [t.context, t.guide?.text].filter(Boolean).join("\n\n") || undefined;
   const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText });
   await rememberTask(tx, user, chatId, runId, t.taskText, local && startUrl ? new URL(startUrl).origin : host);
+  // D-rev28: every run keeps its order's action from creation (a re-learn: the skill's own action).
+  await setOrderAction(tx, runId, t.orderAction ?? (t.relearn ? await skillOrderAction(tx, t.relearn) : null));
   // CORE2-5 R-6: the chat's first learning run sets the chat's agent when the order named one.
   if (t.agentId && !(await chatAgentSkill(tx, chatId))?.agentId) await setChatAgentSkill(tx, chatId, { agentId: t.agentId });
   // CORE2-1 (V-1, V-2): the run's values are its own. Training reads them from this order or asks; another order's
@@ -1492,7 +1526,7 @@ export async function uploadSession(input: unknown): Promise<{ sessionId?: strin
  * CORE2-2 (A10): a card button of `runId` through the controller, in the run's own chat. The button names its run;
  * when that is not the chat's run now (`other`, else an old card) the controller does not act on another run.
  */
-async function runButton(runId: string, where: Where, intent: Intent, o: { id?: string; other?: () => Promise<ChatResult>; force?: string; takeOver?: true } = {}): Promise<ChatResult> {
+async function runButton(runId: string, where: Where, intent: Intent, o: { id?: string; other?: () => Promise<ChatResult>; force?: string; takeOver?: true; text?: string } = {}): Promise<ChatResult> {
   const at = await withRequestUser(async (tx) => {
     const chatId = await chatOfRun(tx, runId);
     const [r] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).limit(1);
@@ -1503,7 +1537,7 @@ async function runButton(runId: string, where: Where, intent: Intent, o: { id?: 
   if (at.run !== runId) return o.other ? o.other() : { error: CONTROL_TERMS.oldQuestion };
   // D-rev24 (4): take over on a run paused already: no new pause, only its reason (held = take_over), as before.
   if (o.takeOver && at.status === zRunStatus.enum.paused && o.other) return o.other();
-  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent, ...(o.force ? { force: o.force } : {}), ...(o.takeOver ? { takeOver: true as const } : {}) }));
+  return controlChat({ ...where, chatId: at.chatId }, () => ({ via: "button", id: o.id ?? pressId(where.messageId, `${runId}:${intent.intent}`), intent, ...(o.force ? { force: o.force } : {}), ...(o.takeOver ? { takeOver: true as const } : {}), ...(o.text ? { text: o.text } : {}) }));
 }
 
 /**
@@ -1613,7 +1647,8 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         const order = a.type === "run_start" ? a.taskText : undefined;
         return controlChat(where, () => ({
           via: "button", id: pressId(where.messageId, `${a.type}:${a.subagentId}`),
-          intent: { intent: "new_order", order: (order ?? "").trim() || RUN_SAVED }, skill: { subagentId: a.subagentId, ...(order ? { order } : {}) },
+          intent: { intent: "new_order", order: (order ?? "").trim() || RUN_SAVED },
+          skill: { subagentId: a.subagentId, ...(order ? { order } : {}), ...(a.type === "run_start" && a.orderAction ? { orderAction: a.orderAction } : {}) },
         }));
       }
 
@@ -1712,6 +1747,13 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         const start = await inChat((tx, user) => useThisTabForRun(tx, user, a.runId));
         return paths({ start, status: "Using the tab in front." });
       }
+      case "task_words": {
+        // D-rev28: the user chose: a new task (new_order, A7) or words for the running task (steer / answer), as a press.
+        const intent: Intent = a.as === "new" ? { intent: "new_order", order: a.text }
+          : a.as === "answer" ? { intent: "answer" } : { intent: "steer", hint: a.text.slice(0, 200) };
+        return runButton(a.runId, where, intent, { text: a.text });
+      }
+
       case "say": {
         // M12 J8 (D-cc5): an ask_choice option = the user's own message, through the controller (same checks).
         const d = zOrder.safeParse({ text: a.text, ...(where.chatId ? { chatId: where.chatId } : {}), ...(where.sessionId ? { sessionId: where.sessionId } : {}) });

@@ -1,6 +1,6 @@
 ---
 id: brain
-version: 1.7.0
+version: 1.8.0
 model_class: small
 schema: code-built tool brain_reply (apps/web/src/lib/brain/tools.ts)
 note: M10 I1, CORE2-2. The chat's brain. Called once per user chat message (after the code checks: personal data, the R2 secret guard); it picks ONE intent from the allowed list the controller gives, and once per run event that needs words (stuck, needs a value, hand-off, done, failed). Value-blind (R2/R3): it sees words, labels, step names and value NAMES only.
@@ -83,6 +83,15 @@ does what the intent says; your `reply` only says it in words. Promise only what
   site works. One plain sentence, no values.
 - `save` {name}: save the ended task as a skill.
 - `question`: a question or talk. Answer in words; nothing changes.
+
+# The task the message is about (`task_action`, `site`)
+- `task_action`: the action of the task this message is about, one of: send_message (a chat message to a person),
+  send_email, pay, play (a video or song), search, fill_form, download, other. For a new order: its own action. For
+  advice, a correction or an answer to the open task: the action of the open task it helps ("search the name first"
+  while a message is sent: send_message). Not clear: other.
+- `site`: the website the message names as where it is done ("on WhatsApp": whatsapp.com), as a host name; none named:
+  leave it out. Words inside a message to send are not a site.
+- The app compares both with the open task: another task or another site is never given to the open task.
 
 # Card tools (0, 1 or 2 per reply, in the `tools` list; usually with `question`)
 - `ask_value` {value_name, label, why}: ask the user for one value the task needs (it shows a safe input box).

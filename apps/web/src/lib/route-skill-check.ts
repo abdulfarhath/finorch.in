@@ -46,8 +46,20 @@ export function checkRoutePick(
   const acts = !!s && action !== "other" && action === out.skill_action;
   if (site) return { skill: acts && s!.sites.some((h) => sameHost(h, site)) ? s! : null, site, action, askApp: false };
   if (acts && chat && s!.sites.some((h) => sameHost(h, chat))) return { skill: s!, site: null, action, askApp: false };
+  const same = !!prev && prev !== "other" && action !== "other" && (action === prev || (FOLLOWS[prev] ?? []).includes(action));
+  // D-rev28: the chat's own action with no site named ("play the next one" in a YouTube chat) stays on the chat's
+  // site, before a skill of another site that does the same action (a Spotify skill) is considered.
+  if (chat && same) return { skill: null, site: null, action, askApp: false };
   const other = acts ? orderHost(s!.sites[0]) : null;
   if (acts && other) return { skill: s!, site: other, action, askApp: false };
-  const same = !!prev && prev !== "other" && action !== "other" && (action === prev || (FOLLOWS[prev] ?? []).includes(action));
-  return { skill: null, site: null, action, askApp: !!chat && !same };
+  return { skill: null, site: null, action, askApp: !!chat };
+}
+
+/**
+ * D-rev28: words for a live run, read by the brain as a task (`now`), against the run's stored order action (`prev`):
+ * the same task (or search after play), another task (an order), or unknown (no stored action, or an unclear one).
+ */
+export function sameTaskOf(prev: RouteAction | null, now: RouteAction | null): "same_task" | "order" | "unknown" {
+  if (!prev || prev === "other" || !now || now === "other") return "unknown";
+  return now === prev || (FOLLOWS[prev] ?? []).includes(now) ? "same_task" : "order";
 }

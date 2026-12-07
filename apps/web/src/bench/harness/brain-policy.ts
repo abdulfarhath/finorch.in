@@ -80,11 +80,46 @@ const REPLIES: Record<string, string> = {
   resume: "I go on.", side_task: "OK, I do that first.", question: "I am on your task. Here is where it is.",
 };
 
+/**
+ * An order's site and action as a careful model reads them: the site is named before the message body, or as the
+ * order's last words after it ("... saying hi on whatsapp"); a site word inside the body ("saying check amazon") is not.
+ */
+export function readOrderText(text: string): { site: string; action: string } {
+  const order = text.toLowerCase().trim();
+  const head = order.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!;
+  const where = `${head} ${/\s(?:on|in|via|using)\s+([\w.]+)\s*$/.exec(order)?.[1] ?? ""}`;
+  const site = /\bwhatsapp\b/.test(where) ? "whatsapp.test" : /\byoutube\b/.test(where) ? "youtube.test"
+    : /\b(portal|lite)\b/.test(where) ? "portal.test" : /\bsignal\b/.test(where) ? "signal.org" : "none";
+  const action = /\b(e-?mail|mail)\b/.test(head) ? "send_email"
+    : /\b(money|rupees|rs\.?|pay)\b/.test(head) ? "pay"
+    : /^(play|watch|listen)\b/.test(head) ? "play"
+    : /^(search|find|look up)\b/.test(head) ? "search"
+    : /^(register|apply|file)\b/.test(head) ? "fill_form"
+    : /\bsms\b/.test(head) ? "other"
+    : /^(message|send|text|write|tell|ping)\b/.test(head) ? "send_message" : "other";
+  return { site, action };
+}
+
+/**
+ * D-rev28: `task_action` / `site` of the brain's tool, as a careful model fills them: an order gives its own action and
+ * the site it names; advice or an answer for the open task ("search the name first", "the first one") gives the open
+ * task's action (the <state>'s "Task of this chat") and no site.
+ */
+export function taskRead(msg: string, state: string): { task_action?: string; site?: string } {
+  const own = readOrderText(msg);
+  const advice = /\b(first|then|instead|before|after)\b/i.test(msg) && own.site === "none";
+  if (own.action !== "other" && !advice) return { task_action: own.action, ...(own.site !== "none" ? { site: own.site } : {}) };
+  const goal = /Task of this chat: (.*)/.exec(state)?.[1];
+  const of = goal ? readOrderText(goal).action : "other";
+  return { task_action: of, ...(own.site !== "none" ? { site: own.site } : {}) };
+}
+
 /** A brain_reply with this intent, or `question` when the tool's list does not allow it. */
 export function intentReply(req: ModelRequest, intent: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
   const allowed = intentsOf(req);
   const pick = allowed.length && !allowed.includes(String(intent.intent)) ? { intent: "question" } : intent;
-  return { reply: REPLIES[String(pick.intent)] ?? "OK.", intent: pick, tools: [], ...extra };
+  const task = /task_action/.test(JSON.stringify(req.toolSchema ?? {})) ? taskRead(tagOf(req.text, "message"), tagOf(req.text, "state")) : {};
+  return { reply: REPLIES[String(pick.intent)] ?? "OK.", intent: pick, tools: [], ...task, ...extra };
 }
 
 /** The default brain. `words` (scenario) may answer a message first. */
@@ -187,21 +222,8 @@ export const resolverPolicy: Policy = (req) => {
  * the same site. "send money to ravi", "write an email to ravi" and "send hi to ravi on signal" pick no skill.
  */
 export const routeSkillPolicy: Policy = (req) => {
-  const order = tagOf(req.text, "order").toLowerCase().trim();
-  const head = order.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!;
-  // D-core2-2g: the site is named before the message body, or as the order's last words after it ("... saying hi
-  // on whatsapp"), as a careful model reads it; a site word inside the body ("saying check amazon") is not.
-  const where = `${head} ${/\s(?:on|in|via|using)\s+([\w.]+)\s*$/.exec(order)?.[1] ?? ""}`;
-  const site = /\bwhatsapp\b/.test(where) ? "whatsapp.test" : /\byoutube\b/.test(where) ? "youtube.test"
-    : /\b(portal|lite)\b/.test(where) ? "portal.test" : /\bsignal\b/.test(where) ? "signal.org" : "none";
-  const actionOf = (head: string) => /\b(e-?mail|mail)\b/.test(head) ? "send_email"
-    : /\b(money|rupees|rs\.?|pay)\b/.test(head) ? "pay"
-    : /^(play|watch|listen)\b/.test(head) ? "play"
-    : /^(search|find|look up)\b/.test(head) ? "search"
-    : /^(register|apply|file)\b/.test(head) ? "fill_form"
-    : /\bsms\b/.test(head) ? "other"
-    : /^(message|send|text|write|tell|ping)\b/.test(head) ? "send_message" : "other";
-  const action = actionOf(head);
+  // D-core2-2g: the order's site and action as a careful model reads them (readOrderText).
+  const { site, action } = readOrderText(tagOf(req.text, "order"));
   const skills = tagOf(req.text, "skills").split("\n").map((l) => /^- id=(\S+) .* sites: ([^;]*); params: (.*)$/.exec(l.trim()))
     .filter((m): m is RegExpExecArray => !!m)
     .map((m) => {

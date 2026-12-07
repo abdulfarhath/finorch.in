@@ -716,16 +716,53 @@ test("D-rev30: the controller answers itself when the engine is not live in this
   assert.equal(w.replies.length, 1, "one reply from the controller (the brain words or the done line), never silence");
 });
 
-test("D-rev27 (F): an order with another action than the live run's is never a steer of that run", async () => {
-  const steerBrain = () => ({ intent: "steer", hint: "message chinnu saying hi" }) as Intent;
-  const live = world(ROWS.running!, steerBrain);
-  live.deps.steerIsOrder = async (_c, text) => text === "message chinnu saying hi";
-  await handleUserEvent("chat-1", say("message chinnu saying hi"), live.deps);
-  assert.ok(!names(live.calls).includes("steerRun"), "not handed to the running run");
-  assert.deepEqual(names(live.calls), ["newChat"], "a new order: its own chat (A7)");
-  // A real steer of the same task stays a steer.
-  const same = world(ROWS.running!, steerBrain);
-  same.deps.steerIsOrder = async () => false;
+test("D-rev28: words for a live run go to it only when they are the same task (brain's action + site vs the run's)", async () => {
+  const steer = () => ({ intent: "steer", hint: "message chinnu saying hi" }) as Intent;
+  // order: another task (or another site) -> a new order (A7: its own chat), never a hint of this run.
+  const o = world(ROWS.running!, steer);
+  o.deps.sameTask = async () => "order";
+  await handleUserEvent("chat-1", say("message chinnu saying hi"), o.deps);
+  assert.deepEqual(names(o.calls), ["newChat"]);
+  // same_task: the words go to the run.
+  const same = world(ROWS.running!, () => ({ intent: "steer", hint: "search the name first" }) as Intent);
+  same.deps.sameTask = async () => "same_task";
   await handleUserEvent("chat-1", say("search the name first"), same.deps);
   assert.deepEqual(names(same.calls), ["steerRun"]);
+  // unknown: nothing goes to the run; one code question with [for this task] [new task].
+  const u = world(ROWS.running!, steer);
+  u.deps.sameTask = async () => "unknown";
+  const h = await handleUserEvent("chat-1", say("message chinnu saying hi"), u.deps);
+  assert.deepEqual(names(u.calls), []);
+  assert.equal(h.ok, false);
+  assert.match(u.replies.at(-1) ?? "", /^Is this for the running .* task, or a new task\?$/);
+  assert.deepEqual((u.buttons.at(-1) ?? []).map((b) => b.label), ["for this task", "new task"]);
+});
+
+test("D-rev28: an answer at wait:answer is checked too; a site or rule card answer is not", async () => {
+  const ans = () => ({ intent: "answer" }) as Intent;
+  const w = world(ROWS["wait:answer"]!, ans);
+  w.deps.sameTask = async () => "order";
+  await handleUserEvent("chat-1", say("message chinnu saying hi"), w.deps);
+  assert.ok(!names(w.calls).includes("answer"), "not stored as the answer");
+  assert.deepEqual(names(w.calls), ["newChat"]);
+  // starting (the site question): the answer is for the card, not words for a run: no check.
+  const st = world(ROWS.starting!, ans);
+  let asked = 0;
+  st.deps.sameTask = async () => (asked++, "order");
+  await handleUserEvent("chat-1", say("whatsapp"), st.deps);
+  assert.equal(asked, 0);
+});
+
+test("D-rev28: the brain call fails while a run is live: the same question, nothing reaches the run", async () => {
+  const w = world(ROWS.running!, () => null);
+  w.deps.sameTask = async () => "same_task";
+  await handleUserEvent("chat-1", say("message chinnu saying hi"), w.deps);
+  assert.deepEqual(names(w.calls), []);
+  assert.match(w.replies.at(-1) ?? "", /^Is this for the running/);
+});
+
+test("D-rev28: [run it] carries the router's order action from the card to the run it starts", async () => {
+  const idle = world(ROWS.idle!, ownerBrain);
+  await handleUserEvent("chat-1", { via: "button", id: "c:m1:run_start", intent: { intent: "new_order", order: "play husn song" }, skill: { subagentId: "s-1", order: "play husn song", orderAction: "play" } }, idle.deps);
+  assert.deepEqual(idle.calls, [["runSkill", "chat-1", "s-1", "play husn song", "play"]]);
 });

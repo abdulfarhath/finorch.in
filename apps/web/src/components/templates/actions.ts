@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { HOST_RE } from "../../app/(app)/settings/rules/schema"; // relative: node:test (tsx from the repo root) has no "@/" alias
 import { ENUMS } from "./shared-shim";
+import { ROUTE_ACTIONS } from "../../lib/route-skill-check";
 
 const zUuid = z.uuid();
 /** Same as schemas.ts `Id` (kept here: schemas.ts imports this file for the text card's `buttons`, M10 I2). */
@@ -32,7 +33,11 @@ const runId = { runId: Id };
 const zTemplateOwnAction = [
   // taskText: the order that names the soldier (its values are taken from it first, lib/order-values.ts).
   // loop 9.4: no agent choice in the chat; `open_officer`, `pick_another` and `agent_create` are gone.
-  z.strictObject({ type: z.literal("run_start"), subagentId: Id, contextLabel: z.string().max(80).optional(), taskText: z.string().max(200).optional() }),
+  z.strictObject({
+    type: z.literal("run_start"), subagentId: Id, contextLabel: z.string().max(80).optional(), taskText: z.string().max(200).optional(),
+    /** D-rev28: the order's action the router read ("I know this one"), stored on the run at creation. */
+    orderAction: z.enum(ROUTE_ACTIONS).optional(),
+  }),
   // teach (start training = main path, F-02; demo = "i will show you" fallback, F-03)
   z.strictObject({
     type: z.literal("teach_start"),
@@ -111,6 +116,8 @@ const zTemplateOwnAction = [
   // M12 J8: an ask_choice option: its text goes as the user's message through the normal order path (same checks
   // as a typed message: 1-400 chars, PII scan, the brain). Code builds it from the checked options.
   z.strictObject({ type: z.literal("say"), text: z.string().trim().min(1).max(400) }),
+  /** D-rev28: "Is this for the running … task, or a new task?": the user's words again, for the run or as a new order. */
+  z.strictObject({ type: z.literal("task_words"), runId: Id, as: z.enum(["steer", "answer", "new"]), text: z.string().trim().min(1).max(400) }),
   // ── M12 hands lane (J3, D-cc2): the approve gate "Click <label> on <site>?" (code-built buttons only) ──
   // Yes: the server checks the gate is still open and SUBMIT, then the extension clicks the recorded element.
   z.strictObject({ type: z.literal("approve_click"), ...runId, gateId: Id }),

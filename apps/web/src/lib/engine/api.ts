@@ -162,6 +162,7 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
           ...(old?.relearnOf ? { relearnOf: old.relearnOf } : {}),
         },
         ...(host ? { site: host } : {}),
+        ...(r.loopState.orderAction ? { orderAction: r.loopState.orderAction } : {}), // D-rev28: the same order
       },
     });
     await scopeRunValues(tx, { sessionId: r.sessionId, runId: run.id, keepRunId: r.id }); // CORE2-1 V-4: the retried run's own values
@@ -172,7 +173,10 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
   const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId));
   // D-rev25 (2, RC-9): a skill due a re-learn is not replayed a third time (the chat offers [learn again]).
   if (sk && (await relearnDue(tx, sk.subagentId))) throw new TrainingRefusedError(RELEARN_TERMS.refused);
-  const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: "prepare", subagentId: sk!.subagentId });
+  const run = await createRun(tx, {
+    userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: "prepare", subagentId: sk!.subagentId,
+    ...(r.loopState.orderAction ? { loopState: { orderAction: r.loopState.orderAction } } : {}), // D-rev28: the same order
+  });
   await scopeRunValues(tx, { sessionId: r.sessionId, runId: run.id, keepRunId: r.id }); // CORE2-1 V-4: the retried run's own values
   await applyRunMode(tx, { id: run.id, skillId: run.skillId });
   await appendRunCard(tx, user.id, r.sessionId, { t: "run_progress", v: 1, data: { runId: run.id } });
