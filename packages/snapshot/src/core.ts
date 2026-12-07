@@ -40,6 +40,8 @@ export interface SnapNode<R = unknown> {
   /** Text of the shown option. Kept only if it is in the static set (V4). */
   selected?: string;
   children: readonly SnapNode<R>[];
+  /** D-rev35: the place of this node's own text in a list / log / feed / scrolling region (adapter geometry). */
+  dir?: "in" | "out";
   /** Back-reference for the executor (e.g. the DOM element). Never serialised. */
   ref?: R;
 }
@@ -78,6 +80,12 @@ export interface SnapEl {
    * so replay does not depend on position. Never in the page signature, never in the AI's tables (D-150).
    */
   key?: string;
+  /**
+   * D-rev35: a text item of a list / log / feed / scrolling region by its place in it (adapter geometry, no word list):
+   * "out" = right-aligned (the user's own message bubble), "in" = left-aligned. Absent: not in such a region, or centered
+   * / full width. Direction only, never text.
+   */
+  dir?: "in" | "out";
 }
 
 export interface Snapshot {
@@ -239,6 +247,7 @@ interface Raw<R> {
   icon?: boolean;
   row?: boolean;
   key?: string;
+  dir?: "in" | "out";
   ref?: R;
 }
 
@@ -275,7 +284,7 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
     for (const c of n.children) walk(c, out, true, layer);
     return;
   }
-  if (!quiet && norm(n.text)) out.push({ role: "text", name: n.text, isLabel: false, secret: false, layer, ref: n.ref });
+  if (!quiet && norm(n.text)) out.push({ role: "text", name: n.text, isLabel: false, secret: false, layer, ...(n.dir ? { dir: n.dir } : {}), ref: n.ref });
   for (const c of n.children) walk(c, out, quiet, layer);
 }
 
@@ -319,6 +328,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     if (r.layer) el.layer = true;
     if (r.icon && el.label !== undefined) el.icon = true;
     if (r.row) el.row = true;
+    if (r.dir && el.role === "text") el.dir = r.dir;
     if (r.secret) return { ...el, secret: true };
     if (r.key && el.label === undefined && CONTROL_ROLES.has(r.role) && !looksLikeValue(r.key)) el.key = r.key;
     if (r.state) el.state = r.state;

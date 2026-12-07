@@ -226,6 +226,7 @@ const zTraceSnapshot = z.strictObject({
         key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
         /** A list / grid row shown as a button (@orchesh/snapshot `SnapEl.row`), same as engine/frames.ts (M3 C3). */
         row: z.literal(true).optional(),
+        dir: z.enum(["in", "out"]).optional(),
       }),
     )
     .max(5000),

@@ -75,6 +75,7 @@ import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { progressFrame, type ProgressStep } from "./progress-frame";
+import { handSeenOf, handSent } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
 import { asPost, checkPost, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
 import { paramHashes } from "./replay-v4";
@@ -1100,6 +1101,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       tr.gate = {
         kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}),
         ...(same?.filled ? { filled: same.filled } : {}), ...(same?.captcha ? { captcha: true as const } : {}),
+        // D-rev35: the page as the SUBMIT gate first opened (kept when the same gate is asked again).
+        ...(kind === "SUBMIT" ? (() => { const seen = same?.seen ?? handSeenOf(tr.steps, snap); return seen ? { seen } : {}; })() : {}),
       };
       if (kind === "SUBMIT") tr.declinedSig = undefined;
       review = kind === "SUBMIT" && !o.reviewed && !tr.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0;
@@ -1404,7 +1407,9 @@ async function gateChecked(l: Live, snap: Snapshot) {
   // D-rev30: a SUBMIT with no postcondition (the message was typed by hand: no value of the run to look for) is never
   // saved on words. D-rev33: a changed page signature alone is no proof either (a list reorder, a notification). Only the
   // user's Yes (the extension clicked, `clicked`) or a real send postcondition counts; else it is asked again.
-  if (g0.kind === "SUBMIT" && !post && !g0.clicked) return notSent(l, "unknown", g0);
+  // D-rev35: unless the page proves a hand send, value-blind: the box was filled at the gate, is empty now, and the
+  // count of outgoing items (geometry) grew.
+  if (g0.kind === "SUBMIT" && !post && !g0.clicked && !handSent(cur.tr.steps, g0.seen, snap)) return notSent(l, "unknown", g0);
   if (post) {
     const v = await db(l, async (t) => post.kind === "submit"
       ? (snap.page_sig !== g0.sig ? { pass: true as const } : checkPost(post, await postPage(l, t, snap)))

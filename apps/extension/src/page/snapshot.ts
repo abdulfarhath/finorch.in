@@ -2,7 +2,7 @@
 // keeps the live element refs in memory for the executor (B5.4). Nothing here is stored or logged;
 // field values never leave fromDom() (it reads only "filled?"), non-static text leaves only as a hash.
 import type { GateKind } from "@orchesh/shared";
-import { fromDom, scanGates, snapshot, type DomLike, type Snapshot } from "@orchesh/snapshot";
+import { dirOfRects, fromDom, scanGates, snapshot, type DomLike, type Snapshot } from "@orchesh/snapshot";
 import { z } from "zod";
 import { whenQuiet } from "./settle.ts";
 
@@ -67,6 +67,34 @@ function isPointer(n: DomLike): boolean {
   return !p || getComputedStyle(p).cursor !== "pointer";
 }
 
+/**
+ * D-rev35: the side of a text item in a list / log / feed / scrolling region, by geometry only (dirOfRects: right-aligned
+ * = the user's own bubble). No role words and no site rule beyond "a log, list or feed, or a scrolling box". An item
+ * outside such a region gets none. Direction only: no text is read.
+ */
+const REGION_ROLES = new Set(["log", "list", "feed"]);
+let regionMemo = new WeakMap<Element, Element | null>();
+function regionOf(n: Element): Element | null {
+  const memo = regionMemo.get(n);
+  if (memo !== undefined) return memo;
+  const p = n.parentElement;
+  let r: Element | null = null;
+  if (p && p !== document.body && p !== document.documentElement) {
+    const role = (p.getAttribute("role") ?? "").trim().split(/\s+/)[0] ?? "";
+    r = REGION_ROLES.has(role) || /auto|scroll|overlay/.test(getComputedStyle(p).overflowY) ? p : regionOf(p);
+  }
+  regionMemo.set(n, r);
+  return r;
+}
+function dirOf(n: DomLike): "in" | "out" | undefined {
+  if (!(n instanceof Element)) return undefined;
+  const region = regionOf(n);
+  if (!region) return undefined;
+  const i = n.getBoundingClientRect();
+  const c = region.getBoundingClientRect();
+  return dirOfRects({ left: i.left, right: i.right }, { left: c.left, right: c.right });
+}
+
 // Per snapshot: is this element inside a part that a visibility:hidden wrapper shows again by its own style?
 let reshownMemo = new WeakMap<Element, boolean>();
 const isVisHidden = (v: string) => v === "hidden" || v === "collapse";
@@ -105,7 +133,8 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
   const set = new Set(req.staticSet);
   try {
     reshownMemo = new WeakMap();
-    const res = snapshot(fromDom(document.body, isHidden, isPointer), {
+    regionMemo = new WeakMap();
+    const res = snapshot(fromDom(document.body, isHidden, isPointer, dirOf), {
       url: location.href,
       staticSet: (sig) => (req.page_sig === undefined || req.page_sig === sig ? set : undefined),
     });

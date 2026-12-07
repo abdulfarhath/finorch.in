@@ -203,6 +203,25 @@ function isFilled(el: DomLike, tag: string): boolean {
   return (el.value ?? "").length > 0;
 }
 
+export interface Box { left: number; right: number }
+
+/**
+ * D-rev35: the side of a list / log item by geometry only: "out" when it is right-aligned in its container (its left
+ * edge is past the container's mid-line, or its right gap is much smaller than its left gap), "in" when left-aligned
+ * (the mirror), else undefined (centered, full width, or no width). No text, no word list, no site rule.
+ */
+export function dirOfRects(item: Box, box: Box): "in" | "out" | undefined {
+  const w = box.right - box.left;
+  if (!(w > 0) || !(item.right > item.left)) return undefined;
+  const leftGap = item.left - box.left;
+  const rightGap = box.right - item.right;
+  const mid = box.left + w / 2;
+  const skew = (leftGap - rightGap) / w;
+  if (item.left >= mid || skew > 0.25) return "out";
+  if (item.right <= mid || skew < -0.25) return "in";
+  return undefined;
+}
+
 /**
  * Converts a DOM-like tree for `snapshot()`. `isHidden` lets the content script pass a
  * computed-style check: `true` = not rendered (the whole subtree is skipped), `"self"` = this element is not shown
@@ -215,6 +234,8 @@ export function fromDom(
   el: DomLike,
   isHidden?: (el: DomLike) => boolean | "self",
   isPointer?: (el: DomLike) => boolean,
+  /** D-rev35: the side of an element that holds its own text in a list / log / scrolling region (geometry, see dirOfRects). */
+  dirOf?: (el: DomLike) => "in" | "out" | undefined,
 ): SnapNode<DomLike> {
   const tag = (el.tagName ?? "").toLowerCase();
   const attrs: Record<string, string | undefined> = {};
@@ -231,7 +252,7 @@ export function fromDom(
   if (!valueBearing) {
     for (const c of kids(el)) {
       if (c.nodeType === TEXT) text += ` ${c.nodeValue ?? ""}`;
-      else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden, isPointer));
+      else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden, isPointer, dirOf));
     }
   }
   let label = labelOf(el, tag);
@@ -259,6 +280,7 @@ export function fromDom(
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
   if (row) node.row = true;
   if (hid === "self") node.hiddenSelf = true;
+  if (dirOf && !valueBearing && squash(text)) { const d = dirOf(el); if (d) node.dir = d; }
   if (iconName) node.iconName = true;
   if (!label) {
     const key = stableKey(el);

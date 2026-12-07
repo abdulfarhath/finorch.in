@@ -83,7 +83,9 @@ body{font:14px system-ui;margin:0;display:flex;height:100vh}
 .avatar{width:32px;height:32px;border-radius:50%;background:#bbb;flex:none}
 #main{flex:1;display:flex;flex-direction:column}
 #main header{padding:12px;border-bottom:1px solid #ccc;min-height:20px}
-#log{flex:1}
+#log{flex:1;overflow-y:auto;display:flex;flex-direction:column}
+.msg{max-width:60%;width:fit-content;margin:4px 8px;padding:6px 10px;border-radius:8px;background:#fff}
+.msg.out{margin-left:auto;background:#d9fdd3}
 footer{display:flex;gap:8px;padding:8px;border-top:1px solid #ccc}
 footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4px}
 </style></head><body>
@@ -127,6 +129,15 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     log("sent", { contact: current, text });
     model = "";
     render();
+  };
+  // An incoming message (a test hook: the other side writes). Left-aligned, never a data-out bubble.
+  window.__receive = (text) => {
+    const l = document.getElementById("log");
+    if (!l) return;
+    const b = document.createElement("div");
+    b.className = "msg in";
+    b.textContent = text;
+    l.appendChild(b);
   };
   const openChat = (name, row) => {
     document.querySelectorAll(".row").forEach((r) => r.setAttribute("aria-selected", "false"));

@@ -12,7 +12,7 @@
  * Drift guard: contract.bench.ts checks every frame this fake sends against `zClientFrame` and the failure codes
  * against CONTRACT.md §5.3.
  */
-import { gateOfControl, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
+import { dirOfRects, gateOfControl, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
 import type { ApproveTarget, Check } from "@orchesh/shared";
 import { aimTarget, clickWays, mayApprovedClick, mayRetry, pageReacted, SELF_FOCUS, type PageMark } from "../../../../extension/src/page/click-check";
 import { approveTargetIn, secretBoxIn } from "../../../../extension/src/hands";
@@ -41,7 +41,15 @@ export function look(tab: Tab, staticSet?: ReadonlySet<string>): Look {
     const e = n as unknown as Element;
     return e instanceof w.Element && inlinePointer(e) && !inlinePointer(e.parentElement);
   };
-  const r = snapshot(fromDom(w.document.body as unknown as DomLike, undefined, pointer), {
+  // D-rev35: jsdom has no layout. A text item in a log / list / feed is laid out from its CSS: `margin-left:auto` =
+  // pushed to the right edge (the same side the real browser's geometry gives), else the left edge. dirOfRects judges.
+  const dirOf = (n: DomLike) => {
+    const e = n as unknown as Element;
+    if (!(e instanceof w.Element) || !e.parentElement?.closest('[role="log"],[role="list"],[role="feed"]')) return undefined;
+    const right = w.getComputedStyle(e).marginLeft === "auto";
+    return dirOfRects(right ? { left: 400, right: 790 } : { left: 10, right: 400 }, { left: 0, right: 800 });
+  };
+  const r = snapshot(fromDom(w.document.body as unknown as DomLike, undefined, pointer, dirOf), {
     url: tab.url,
     ...(staticSet ? { staticSet: () => staticSet } : {}),
   });

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { snapshot, textHash, toBudgetTable, toTable } from "./core.ts";
-import { fromDom, type DomLike } from "./dom.ts";
+import { dirOfRects, fromDom, type DomLike } from "./dom.ts";
 import { scanGates } from "./gates.ts";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
@@ -258,4 +258,29 @@ test("a send button named only by its inner icon (span[data-icon=send]) is a but
   const send = el("div", { role: "button", tabindex: "0" }, [el("span", { "data-icon": "send" })]);
   const { snapshot: s } = snapshot(footer("hi", [send]), { url: "https://web.whatsapp.com/" });
   assert.ok(s.els.some((e) => e.role === "button" && e.label === "send"), JSON.stringify(s.els));
+});
+
+// D-rev35: the side of a list / log item comes from geometry only.
+test("dirOfRects: right-aligned is out, left-aligned is in, full width and centered are neither", () => {
+  const box = { left: 0, right: 800 };
+  assert.equal(dirOfRects({ left: 500, right: 790 }, box), "out");
+  assert.equal(dirOfRects({ left: 10, right: 300 }, box), "in");
+  assert.equal(dirOfRects({ left: 10, right: 790 }, box), undefined, "full width");
+  assert.equal(dirOfRects({ left: 250, right: 550 }, box), undefined, "centered");
+  assert.equal(dirOfRects({ left: 350, right: 790 }, box), "out", "right gap much smaller than the left gap");
+  assert.equal(dirOfRects({ left: 5, right: 0 }, box), undefined, "no width");
+});
+
+test("fromDom + snapshot: dir rides on the text element of a log item; an item outside a list gets none", () => {
+  const bubble = el("div", {}, [txt("hello there")]);
+  const other = el("div", {}, [txt("a heading line")]);
+  const root = el("div", {}, [el("div", { role: "log" }, [bubble]), other]);
+  const inLog = (n: DomLike) => (n === bubble ? "out" as const : undefined);
+  const { snapshot: s } = snapshot(fromDom(root, undefined, undefined, inLog), { url: "https://x.test/a" });
+  const texts = s.els.filter((e) => e.role === "text");
+  assert.equal(texts.length, 2);
+  assert.deepEqual(texts.map((e) => e.dir), ["out", undefined]);
+  assert.ok(!JSON.stringify(s).includes("hello there"), "value-blind: no text kept");
+  const plain = snapshot(fromDom(root), { url: "https://x.test/a" }).snapshot;
+  assert.equal(plain.page_sig, s.page_sig, "dir is not in the page signature");
 });
