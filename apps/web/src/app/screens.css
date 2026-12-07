@@ -106,7 +106,7 @@
 .codegrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2xs);border:var(--rule-hair) solid var(--color-rule);border-radius:var(--radius-card);background:var(--color-paper);padding:var(--space-sm);font:400 var(--text-sm)/1.5 var(--font-outlier)}
 /* chat thread (Chat.tsx). M4 (owner, 6 Dec 2026: "small, neat and simple, like WhatsApp"): the messaging-app layout in
  * Orchesh colours. The column is at least one screen tall so the input bar sits at the bottom. */
-.chat-col{display:flex;flex-direction:column;gap:var(--space-md);min-height:calc(100dvh - var(--space-xl) - var(--space-2xl))}
+.chat-col{display:flex;flex-direction:column;gap:var(--space-md);flex:1;min-height:0}
 /* M6 E5: thin header with the agent this chat builds (one line, cut with an ellipsis; 15px, 8px under it) */
 .chat-head{display:flex;align-items:center;gap:var(--space-sm);padding-bottom:var(--space-xs);border-bottom:var(--rule-hair) solid var(--color-rule)}
 .chat-head-name{flex:1;min-width:0}
@@ -132,7 +132,10 @@
 .chat-list-name{font-size:0.875rem;line-height:20px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-list-outcome{font-size:var(--text-sm);line-height:18px;color:var(--color-ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* W1 bubbles: you right (accent tint), the agent left (neutral); 4px inside a group, 12px between groups */
-.chat-log{display:flex;flex-direction:column;gap:var(--space-sm)}
+/* Only the message list scrolls: header and input bar are flex:none, the shell is exactly one viewport tall (shell.css). */
+.chat-log{position:relative;display:flex;flex-direction:column;gap:var(--space-sm);flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.chat-col>*{flex:none}
+.chat-col>.chat-log{flex:1}
 .msg-group{display:flex;flex-direction:column;gap:var(--space-2xs)}
 .msg-group.is-you{align-items:flex-end}
 .msg-group.is-agent{align-items:flex-start}
@@ -162,9 +165,9 @@
 .bubble--agent .tablebox th,.bubble--agent .tablebox td{height:var(--control-sm);padding:0 var(--space-xs)}
 @media (max-width:40rem){.msg{max-width:85%}}
 /* W5: one input bar at the bottom of the chat column: [+] | text | send. Visually last (no focusable comes after it). */
-.order-bar{order:1;position:sticky;bottom:0;z-index:2;margin-top:auto;display:flex;flex-direction:column;gap:var(--space-2xs);padding-block:var(--space-xs) var(--space-md);background:var(--color-paper)}
-/* The scroll target sits after the sticky order bar (order:1), so "scroll to the end" never hides the newest message under the bar. */
-.chat-end{order:2;height:0}
+.order-bar{order:1;z-index:2;display:flex;flex-direction:column;gap:var(--space-2xs);padding-block:var(--space-xs) var(--space-xs);background:var(--color-paper)}
+/* The scroll target is the last child of the scrolling message list. */
+.chat-end{height:0;flex:none}
 .order-bar__row{display:flex;align-items:flex-end;gap:var(--space-xs)}
 .order-input{flex:1;min-width:0;height:36px;min-height:36px;max-height:96px;resize:none;overflow-y:auto;margin:0;padding:var(--space-xs) var(--space-sm);border:var(--rule-hair) solid var(--color-rule-2);border-radius:12px;background:var(--color-paper-2);color:var(--color-ink);font:inherit;font-size:var(--text-md);line-height:20px}
 .order-input::placeholder{color:var(--color-muted)}
@@ -192,7 +195,6 @@
 .order-menu__label{font-size:var(--text-sm);color:var(--color-ink-2)}
 .order-agent{align-self:flex-start;font-size:var(--text-sm);color:var(--color-ink-2)}
 @media (max-width:40rem){.order-input,.order-menu .select{font-size:1rem}}
-@media (max-width:60rem){.chat-col{min-height:calc(100dvh - 2 * var(--space-lg))}}
 /* subagent diff (SkillDiff.tsx) */
 .diff-rows>li{align-items:flex-start}
 .diff-mark{width:6rem;flex:none}

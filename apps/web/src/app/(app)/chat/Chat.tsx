@@ -331,6 +331,7 @@ export function Chat({
             <p className="msg-thinking">thinking<span className="msg-dots"><span>.</span><span>.</span><span>.</span></span></p>
           </div>
         )}
+        <div ref={endRef} className="chat-end" />
       </div>
 
       {/* U9 (D-165): no right panel; the newest live line of this chat's run shows here, above the order box. */}
@@ -360,7 +361,6 @@ export function Chat({
       <p role="status" aria-live="polite" className={statusErr && !pending ? "small muted" : "tpl-sr-only"} title={pending ? undefined : status || undefined}>
         {pending ? T.working : status}
       </p>
-      <div ref={endRef} className="chat-end" />
     </div>
   );
 }
