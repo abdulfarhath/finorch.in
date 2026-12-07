@@ -543,7 +543,7 @@ const dropBatch = (tr: TrainingLoopState) => { tr.batch = undefined; };
 export const directBoxOk = (e: Pick<SnapEl, "role" | "search" | "secret" | "enter" | "action"> | undefined, tplPath?: string): boolean =>
   !!e && e.search === true && !e.secret && (e.role === "textbox" || e.role === "combobox") && e.enter === true
   // CORE3-B5 (3): a search box whose form sends somewhere else than the template's own path (an orders search, a comment search) is typed.
-  && (e.action === undefined || tplPath === undefined || e.action === tplPath || e.action.startsWith(`${tplPath.replace(/\/$/, "")}/`));
+  && (e.action === undefined || tplPath === undefined || e.action === tplPath || (tplPath !== "/" && e.action.startsWith(`${tplPath.replace(/\/$/, "")}/`)));
 
 /** CORE3-B5 (7): the newest saved step is a TYPE (with Enter) into a search box of the page `sig`. */
 const oneSearchButton = (snap: Snapshot): boolean => snap.els.filter((e) => isSearchSubmit(e) && !e.secret).length === 1;
