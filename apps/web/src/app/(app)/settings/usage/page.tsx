@@ -64,9 +64,9 @@ export default async function SettingsUsagePage({ searchParams }: { searchParams
     subagents: by === "subagent" ? await perSubagent(tx) : [],
   }));
   const { month } = data;
-  const share = month.limit > 0 ? month.total / month.limit : 0;
+  const share = month.limit > 0 ? month.counted / month.limit : 0;
   const pct = Math.round(share * 100);
-  const over = month.total >= month.limit;
+  const over = month.counted >= month.limit;
   const warn = pct >= month.warnPct;
   const rowsCount = by === "session" ? data.sessions.length : by === "run" ? data.runs.length : data.subagents.length;
 
@@ -82,7 +82,8 @@ export default async function SettingsUsagePage({ searchParams }: { searchParams
             {over ? T.overLimit : warn ? T.overWarn(month.warnPct) : T.underWarn(month.warnPct)}
           </span>
         </div>
-        <p className="readout">{T.monthLine(n(month.total), n(month.limit), pct)}</p>
+        <p className="readout">{T.monthLine(n(month.counted), n(month.limit), pct)}</p>
+        <p className="readout">{T.rawLine(n(month.total))}</p>
         <div
           className="track"
           role="progressbar"
@@ -90,7 +91,7 @@ export default async function SettingsUsagePage({ searchParams }: { searchParams
           aria-valuenow={Math.min(100, pct)}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuetext={T.monthLine(n(month.total), n(month.limit), pct)}
+          aria-valuetext={T.monthLine(n(month.counted), n(month.limit), pct)}
         >
           <div className={warn || over ? "fill wait" : "fill"} style={{ width: `${Math.min(100, share * 100)}%` }} />
         </div>

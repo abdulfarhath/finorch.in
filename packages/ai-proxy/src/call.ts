@@ -96,6 +96,11 @@ export const runCapUsed = (rows: readonly { purpose: string; inputT: number; out
  * weighted tokens per user per UTC day. When it is spent the brain says so in plain words (cap_brain).
  */
 export const BRAIN_DAY_CAP = 400_000;
+/** CORE3 A3c: the setting: env BRAIN_DAY_TOKEN_CAP (a positive whole number), else BRAIN_DAY_CAP. Read at each call. */
+export const brainDayCapFromEnv = (raw: string | undefined = process.env.BRAIN_DAY_TOKEN_CAP): number => {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : BRAIN_DAY_CAP;
+};
 
 const sumColumns = { inputT: true, outputT: true, cacheReadT: true, cacheWriteT: true } as const;
 const sumWithPurpose = { ...sumColumns, purpose: true } as const;
@@ -112,7 +117,7 @@ const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCt
       where: (t, { and, eq, gte }) => and(eq(t.userId, userId), eq(t.purpose, "chat"), gte(t.createdAt, dayStart)),
     });
     const used = rows.reduce((n, r) => n + tokens(r), 0);
-    const cap = brainDayCap ?? BRAIN_DAY_CAP;
+    const cap = brainDayCap ?? brainDayCapFromEnv();
     if (used >= cap) {
       console.warn(`ai-proxy: brain day budget reached (${used}/${cap})`);
       throw new AiError("cap_brain", `brain daily budget reached (${used}/${cap})`);

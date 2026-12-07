@@ -119,7 +119,7 @@ export async function saveLimit(input: unknown): Promise<KeyResult> {
     const { monthlyTokenLimit, alertPct } = parsed.data;
     await auditAs(tx, who(user.id), "settings.limits", user.id, `limit ${monthlyTokenLimit} · warn ${alertPct}%`);
     // D-core2-5g / D-rev23: the runs that waited for the limit go on only when it is above this month's use.
-    const used = (await monthSummary(tx, user.id)).total;
+    const used = (await monthSummary(tx, user.id)).counted;
     const fixes = limitFixes(monthlyTokenLimit, used);
     if (fixes) resumed = await resumeFixed(tx, user.id, "limit");
     revalidate("/settings", "layout");

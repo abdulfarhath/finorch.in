@@ -133,7 +133,7 @@ export async function loadYourTurn(tx: Tx, agentList: ShellAgent[]): Promise<You
 /** Tokens the user spent this month (input + output + cache, as the ai-proxy cap counts them). */
 export async function loadTokensThisMonth(tx: Tx): Promise<number> {
   const [s] = await tx.select({
-    used: sql<number>`coalesce(sum(${aiUsage.inputT} + ${aiUsage.outputT} + ${aiUsage.cacheReadT} + ${aiUsage.cacheWriteT}), 0)::bigint`
+    used: sql<number>`coalesce(sum(${aiUsage.inputT} + ${aiUsage.outputT} + round(${aiUsage.cacheReadT} * 0.1) + round(${aiUsage.cacheWriteT} * 1.25)), 0)::bigint`
       .mapWith(Number),
   }).from(aiUsage).where(sql`${aiUsage.createdAt} >= ${MONTH_START}`);
   return s?.used ?? 0;
