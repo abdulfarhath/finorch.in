@@ -12,7 +12,7 @@ import type { AgentPalette, AvatarState } from "@orchesh/shared";
 import { Avatar, SubagentCircle, type HelperName } from "@/components/Avatar";
 import type { RunView } from "@/lib/run-view";
 import {
-  HELPER_KEYS, acronymOf, elapsedText, flowNodes, helperStates, progressOf, pulsesBetween, recording,
+  HELPER_KEYS, acronymOf, elapsedText, flowNodes, helperStates, jobState, label as stepLabel, progressOf, pulsesBetween, recording,
   type EdgeId, type FlowNode, type HelperKey, type NodeState,
 } from "@/lib/live-panel";
 
@@ -29,6 +29,7 @@ const CHIP: Record<AvatarState, string> = { idle: "idle", working: "running", wa
 function useRunView(runId: string | null, routedKey: number) {
   const [view, setView] = useState<RunView | null>(null);
   const [pulses, setPulses] = useState<Record<string, number>>({});
+  const [gone, setGone] = useState(false);
   const prev = useRef<RunView | null>(null);
   const tick = useRef(0);
   const routed = useRef(routedKey);
@@ -43,6 +44,7 @@ function useRunView(runId: string | null, routedKey: number) {
   useEffect(() => {
     prev.current = null;
     setView(null);
+    setGone(false);
     if (!runId) return;
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,7 +52,7 @@ function useRunView(runId: string | null, routedKey: number) {
       if (document.hidden) return again(true);
       try {
         const res = await fetch(`/api/runs/${encodeURIComponent(runId!)}/view`, { cache: "no-store", redirect: "error", signal: ac.signal });
-        if (!res.ok) return;
+        if (!res.ok) { if (!ac.signal.aborted) setGone(true); return; }
         const next = (await res.json()) as RunView;
         const edges = pulsesBetween(prev.current, next);
         prev.current = next;
@@ -70,22 +72,22 @@ function useRunView(runId: string | null, routedKey: number) {
     void read();
     return () => { ac.abort(); clearTimeout(timer); };
   }, [runId]);
-  return { view, pulses };
+  return { view, pulses, gone };
 }
 
 export function LivePanel({ runId, title, skills, routedKey, open, id }: {
   runId: string | null; title?: string; skills: PanelSkill[]; routedKey: number; open: boolean; id: string;
 }) {
-  const { view, pulses } = useRunView(runId, routedKey);
+  const { view, pulses, gone } = useRunView(runId, routedKey);
   return (
-    <aside id={id} className={`live-panel${open ? " is-open" : ""}`} aria-label="Live run">
-      <RunFlow view={runId ? view : null} loading={!!runId && !view} />
+    <aside id={id} tabIndex={-1} className={`live-panel${open ? " is-open" : ""}`} aria-label="Live run">
+      <RunFlow view={runId ? view : null} loading={!!runId && !view && !gone} gone={!!runId && gone} skills={skills} title={title} />
       <AgentGraph view={runId ? view : null} title={title} skills={skills} pulses={pulses} />
     </aside>
   );
 }
 
-function RunFlow({ view, loading }: { view: RunView | null; loading: boolean }) {
+function RunFlow({ view, loading, gone, skills, title }: { view: RunView | null; loading: boolean; gone: boolean; skills: PanelSkill[]; title?: string }) {
   const [now, setNow] = useState(() => Date.now());
   const live = !!view?.run.live;
   useEffect(() => {
@@ -93,11 +95,21 @@ function RunFlow({ view, loading }: { view: RunView | null; loading: boolean }) 
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [live]);
+  if (!view && !loading) {
+    return gone
+      ? (
+        <section className="lp-sec" aria-label="Run flow">
+          <h2 className="lp-h">Run</h2>
+          <p className="lp-quiet">This run has ended. Its steps are not available here.</p>
+        </section>
+      )
+      : <SavedSkills skills={skills} title={title} />;
+  }
   if (!view) {
     return (
       <section className="lp-sec" aria-label="Run flow">
         <h2 className="lp-h">Run</h2>
-        <p className="lp-quiet">{loading ? "Reading the run…" : "No run in this chat yet. Send an order and the steps show here."}</p>
+        <p className="lp-quiet">Reading the run…</p>
       </section>
     );
   }
@@ -119,21 +131,22 @@ function RunFlow({ view, loading }: { view: RunView | null; loading: boolean }) 
       </div>
       <div className="lp-bar" role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={pr.n ?? undefined} aria-valuenow={pr.n ? Math.min(view.stepsDone, pr.n) : undefined}
         aria-valuetext={pr.n ? `Step ${pr.x} of ${pr.n}` : `Step ${pr.x}`}>
-        <span className={`lp-bar-fill${pr.pct === null ? " is-open" : ""}`} style={pr.pct === null ? undefined : { width: `${pr.pct}%` }} />
+        <span className={`lp-bar-fill${pr.pct === null ? " is-open" : ""}`} style={pr.pct === null ? undefined : { transform: `scaleX(${pr.pct / 100})` }} />
       </div>
       <p className="lp-count">{pr.n ? `Step ${pr.x} of ${pr.n}` : `Step ${pr.x}`}</p>
       {hiddenBefore > 0 && <p className="lp-more">{hiddenBefore} earlier</p>}
       <ol className="lp-steps">
         {nodes.map((n) => <FlowRow key={n.id} n={n} />)}
       </ol>
-      {hiddenAfter > 0 && <p className="lp-more">{hiddenAfter} more</p>}
+      {hiddenAfter > 0 && <p className="lp-more">{hiddenAfter} {hiddenAfter === 1 ? "step" : "steps"} left</p>}
       {recent.length > 0 && (
         <div className="lp-feed" aria-live="polite" aria-relevant="additions">
           <h3 className="lp-h2">Just done</h3>
           <ul>
             {recent.map((s) => {
               const Icon = /\b(type|enter|fill|write)\b/i.test(s.intent) ? Type : MousePointerClick;
-              return <li key={s.stepId}><Icon aria-hidden="true" /><span className="one-line" title={s.intent}>{s.intent}</span></li>;
+              const words = stepLabel(s.intent, s.stepId, view.steps.indexOf(s) + 1);
+              return <li key={s.stepId}><Icon aria-hidden="true" /><span className="one-line" title={words}>{words}</span></li>;
             })}
           </ul>
         </div>
@@ -148,6 +161,30 @@ function RunFlow({ view, loading }: { view: RunView | null; loading: boolean }) 
           </ul>
         </div>
       )}
+    </section>
+  );
+}
+
+/** Idle chat: the saved skills, grouped by agent (names only). */
+function SavedSkills({ skills, title }: { skills: PanelSkill[]; title?: string }) {
+  const groups = [...skills.reduce((m, s) => m.set(s.agentName, [...(m.get(s.agentName) ?? []), s]), new Map<string, PanelSkill[]>())];
+  groups.sort((a, b) => Number(b[0] === title) - Number(a[0] === title));
+  return (
+    <section className="lp-sec" aria-label="Saved skills">
+      <h2 className="lp-h">Saved skills</h2>
+      {groups.length === 0
+        ? <p className="lp-quiet">No saved skills yet. The first run you teach becomes one. Its steps show here while it runs.</p>
+        : groups.map(([agent, list]) => (
+          <div key={agent} className="lp-group">
+            <h3 className="lp-h2">{agent}</h3>
+            <ul className="lp-skills">
+              {list.map((k) => (
+                <li key={k.subagentId}><SubagentCircle palette={k.palette} acronym={acronymOf(k.name)} size={24} decorative /><span className="one-line" title={k.name}>{k.name}</span></li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      <p className="lp-quiet">Send an order and the steps show here while it runs.</p>
     </section>
   );
 }
@@ -173,33 +210,43 @@ function FlowRow({ n }: { n: FlowNode }) {
   );
 }
 
-/** Node centres in a 0-100 box (x, y). The box is 100 wide by a fixed height, so lines scale with the panel. */
-function layout(count: number, run: boolean) {
+/** Node tops in a 0-100 box (x centre, y top). The box grows with the panel; the lines start below a node's chip. */
+function layout(count: number, run: boolean, rows: number) {
   const xs = (n: number) => Array.from({ length: n }, (_, i) => ((i + 0.5) / n) * 100);
-  const y = run ? { f: 6, a: 30, s: 55, h: 80 } : { f: 9, a: 40, s: 72, h: 0 };
+  const y = run ? { f: 2, a: 27, s: 52, h: 79 } : rows === 3 ? { f: 3, a: 36, s: 69, h: 0 } : { f: 3, a: 52, s: 0, h: 0 };
   return { y, skillX: xs(count), helperX: xs(4) };
 }
+/** Height of a node (avatar, label, chip) as a share of the box, so a line leaves from under it. */
+const BELOW = { chip: 17, plain: 13 };
 
 function AgentGraph({ view, title, skills, pulses }: { view: RunView | null; title?: string; skills: PanelSkill[]; pulses: Record<string, number> }) {
   const run = !!view;
-  const palette = view?.who ?? skills[0]?.palette ?? "gst";
-  const agentName = view ? (view.subagent?.agent ?? "Agent") : (skills.find((s) => s.agentName === title)?.agentName ?? skills[0]?.agentName ?? title ?? "Agent");
-  const mine = skills.filter((s) => s.agentName === agentName);
+  const mineName = view ? (view.subagent?.agent ?? "Agent") : skills.find((s) => s.agentName === title)?.agentName ?? null;
+  const palette: AgentPalette = view?.who ?? skills.find((s) => s.agentName === mineName)?.palette ?? "gst";
+  const mine = skills.filter((s) => s.agentName === mineName);
+  // Idle with no agent of this chat: FINORCH and the agents that have saved skills.
+  const agents = [...new Map(skills.map((s) => [s.agentName, s.palette])).entries()].slice(0, 4);
   const shown: { key: string; name: string; palette: AgentPalette }[] = run
     ? [{ key: "run", name: view!.subagent?.name ?? "new skill", palette }]
     : mine.slice(0, 4).map((s) => ({ key: s.subagentId, name: s.name, palette: s.palette }));
-  const L = layout(Math.max(1, shown.length), run);
+  const noAgent = !run && !mineName;
+  const L = layout(Math.max(1, noAgent ? agents.length : shown.length), run, noAgent ? 2 : 3);
   const hs = view ? helperStates(view) : null;
-  const agentState: AvatarState = !view ? "idle" : !view.run.live ? "done" : view.steps.some((s) => s.state === "your_turn") || view.run.status === "waiting_human" ? "waiting" : "working";
-  const skillState: AvatarState = !view ? "idle" : !view.run.live ? "done" : "working";
+  const job = jobState(view);
   const edges: { id: EdgeId; d: string }[] = [];
-  const curve = (x1: number, y1: number, x2: number, y2: number) => `M${x1} ${y1 + 5.5} C${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2 - 5.5}`;
-  edges.push({ id: "f-a", d: curve(50, L.y.f, 50, L.y.a) });
-  edges.push({ id: "a-s", d: shown.length === 1 ? curve(50, L.y.a, L.skillX[0]!, L.y.s) : L.skillX.map((x) => curve(50, L.y.a, x, L.y.s)).join(" ") });
-  if (run) HELPER_KEYS.forEach((k, i) => edges.push({ id: `s-${k}`, d: curve(L.skillX[0]!, L.y.s, L.helperX[i]!, L.y.h) }));
+  const curve = (x1: number, y1: number, x2: number, y2: number, below: number) => `M${x1} ${y1 + below} C${x1} ${(y1 + below + y2) / 2}, ${x2} ${(y1 + below + y2) / 2}, ${x2} ${y2 - 1}`;
+  if (noAgent) {
+    if (agents.length) edges.push({ id: "f-a", d: agents.map((_, i) => curve(50, L.y.f, L.skillX[i]!, L.y.a, BELOW.plain)).join(" ") });
+  } else {
+    edges.push({ id: "f-a", d: curve(50, L.y.f, 50, L.y.a, BELOW.plain) });
+    const aBelow = run ? BELOW.chip : BELOW.plain;
+    edges.push({ id: "a-s", d: L.skillX.slice(0, shown.length).map((x) => curve(50, L.y.a, x, L.y.s, aBelow)).join(" ") });
+    if (run) HELPER_KEYS.forEach((k, i) => edges.push({ id: `s-${k}`, d: curve(L.skillX[0]!, L.y.s, L.helperX[i]!, L.y.h, BELOW.chip) }));
+  }
+  const nodeSmall = (n: number) => n > 3;
   return (
     <section className={`lp-sec lp-graph${run ? "" : " is-idle"}`} aria-label="Agent graph" style={{ "--pulse": `var(--agent-${palette})` } as React.CSSProperties}>
-      <h2 className="lp-h">{run ? "Who is working" : "Your agent"}</h2>
+      <h2 className="lp-h">{run ? "Who is working" : noAgent ? "Your agents" : "Your agent"}</h2>
       <div className="lg-box">
         <svg className="lg-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {edges.map((e) => (
@@ -210,9 +257,13 @@ function AgentGraph({ view, title, skills, pulses }: { view: RunView | null; tit
           ))}
         </svg>
         <Node x={50} y={L.y.f} label="FINORCH"><Avatar role="orchestrator" size={36} decorative /></Node>
-        <Node x={50} y={L.y.a} label={agentName} chip={run ? agentState : undefined}><Avatar role="agent" palette={palette} size={36} working={agentState === "working"} agent={agentName} decorative /></Node>
-        {shown.map((s, i) => (
-          <Node key={s.key} x={L.skillX[i]!} y={L.y.s} label={s.name} chip={run ? skillState : undefined}>
+        {noAgent
+          ? agents.map(([name, pal], i) => (
+            <Node key={name} x={L.skillX[i]!} y={L.y.a} label={name} small={nodeSmall(agents.length)}><Avatar role="agent" palette={pal} size={36} agent={name} decorative /></Node>
+          ))
+          : <Node x={50} y={L.y.a} label={mineName ?? "Agent"} chip={run ? job : undefined}><Avatar role="agent" palette={palette} size={36} working={job === "working"} agent={mineName ?? "Agent"} decorative /></Node>}
+        {!noAgent && shown.map((s, i) => (
+          <Node key={s.key} x={L.skillX[i]!} y={L.y.s} label={s.name} chip={run ? job : undefined} small={nodeSmall(shown.length)}>
             <SubagentCircle palette={s.palette} acronym={acronymOf(s.name)} size={32} decorative />
           </Node>
         ))}
@@ -222,7 +273,7 @@ function AgentGraph({ view, title, skills, pulses }: { view: RunView | null; tit
           </Node>
         ))}
       </div>
-      {!run && skills.length === 0 && <p className="lp-quiet">No saved skills yet. The first run you teach becomes one.</p>}
+      {noAgent && agents.length === 0 && <p className="lp-quiet">No agent on this chat yet.</p>}
     </section>
   );
 }

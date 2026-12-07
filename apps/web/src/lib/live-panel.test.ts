@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acronymOf, elapsedText, flowNodes, helperStates, progressOf, pulsesBetween, recording } from "./live-panel.ts";
+import { acronymOf, elapsedText, flowNodes, helperStates, jobState, plain, progressOf, pulsesBetween, recording } from "./live-panel.ts";
 import type { RunView } from "./run-view.ts";
 
 type Step = RunView["steps"][number];
@@ -27,7 +27,10 @@ test("flow nodes map step states, gates and later steps", () => {
   const { nodes } = flowNodes(v);
   assert.deepEqual(nodes.map((n) => n.state), ["done", "running", "you", "yes", "failed"]);
   assert.deepEqual(nodes.map((n) => n.kind).slice(0, 2), ["click", "type"]);
-  assert.equal(flowNodes(view({ expected: 4, steps: [step({ stepId: "a" })] })).nodes.filter((n) => n.state === "later").length, 3);
+  const early = flowNodes(view({ expected: 4, steps: [step({ stepId: "a" })] }));
+  assert.equal(early.nodes.length, 1);
+  assert.equal(early.hiddenAfter, 3);
+  assert.equal(nodes[0]!.label, "Click search");
 });
 
 test("ready to submit waits for your Yes", () => {
@@ -57,4 +60,22 @@ test("pulses follow events between two reads", () => {
 test("acronym", () => {
   assert.equal(acronymOf("Search YouTube"), "SY");
   assert.equal(acronymOf("GST"), "GST");
+});
+
+test("tags in a step become plain words and a bare step id becomes Step N", () => {
+  assert.equal(plain("Type [session.search_query]"), "Type search query");
+  const { nodes } = flowNodes(view({ steps: [step({ stepId: "s01" }), step({ stepId: "s02", intent: "Type [session.search_query]" })] }));
+  assert.deepEqual(nodes.map((n) => n.label), ["Step 1", "Type search query"]);
+});
+
+test("chips tell the truth: no done for a failed run, router has no signal", () => {
+  assert.equal(jobState(null), "idle");
+  assert.equal(jobState(view({ status: "done", live: false })), "done");
+  assert.equal(jobState(view({ status: "failed", live: false })), "blocked");
+  assert.equal(jobState(view({ status: "stopped", live: false })), "blocked");
+  assert.equal(jobState(view({ status: "needs_repair", live: false })), "blocked");
+  assert.equal(jobState(view({ status: "running" })), "working");
+  assert.equal(jobState(view({ status: "waiting_human" })), "waiting");
+  assert.equal(helperStates(view({ live: false, status: "done" })).router, "idle");
+  assert.equal(helperStates(view({ live: true })).router, "idle");
 });

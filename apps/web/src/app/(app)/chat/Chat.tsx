@@ -265,8 +265,26 @@ export function Chat({
       turnAnchor.set(m.id, runId);
     }
   }
-  // The live panel (right side) shows this chat's newest run: a live one first, else the last run card.
-  const panelRunId = liveRunIds ? liveRunIds.split(",").at(-1)! : (thread.flatMap((m) => (m.card.t === "run_progress" ? [(m.card.data as { runId?: string }).runId ?? ""] : [])).filter(Boolean).at(-1) ?? null);
+  // The live panel (right side) shows this chat's newest run: by message order, a live run first, else the last card
+  // of any run (run card, your-turn, stopped, paused), else a run the page loaded a status for.
+  const cardRun = (m: (typeof thread)[number]) => { const r = (m.card.data as { runId?: unknown } | null)?.runId; return typeof r === "string" && r ? r : null; };
+  const liveSet = new Set(liveRunIds ? liveRunIds.split(",") : []);
+  const ordered = thread.flatMap((m) => { const r = cardRun(m); return r ? [r] : []; });
+  const panelRunId = (waiting?.runId && liveSet.has(waiting.runId) ? waiting.runId : null)
+    ?? ordered.findLast((r) => liveSet.has(r)) ?? ordered.at(-1) ?? Object.keys(runStatus).at(-1) ?? null;
+  // Under 1280 px the panel is an overlay: Escape or a click outside closes it, focus goes in on open and back to the toggle.
+  useEffect(() => {
+    if (!panelOpen) return;
+    const panel = document.getElementById("live-panel");
+    const toggle = document.getElementById("live-panel-toggle");
+    panel?.focus();
+    const close = (back: boolean) => { setPanelOpen(false); if (back) toggle?.focus(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(true); };
+    const onDown = (e: MouseEvent) => { const t = e.target as Node; if (!panel?.contains(t) && !toggle?.contains(t)) close(false); };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onDown); };
+  }, [panelOpen]);
   return (
     <div className="chat-wrap">
     <div className="chat-col">
@@ -275,7 +293,7 @@ export function Chat({
         <h1 className="chat-head-name" title={title}>{title ?? T.chatTitle}</h1>
         {/* D-165 / U4: new chat + previous chats, icons only, top right (like Claude Code in VS Code). */}
         {/* Under 1280 px the live panel hides; this icon opens it over the chat. */}
-        <button type="button" className="chat-head-icon chat-panel-toggle" aria-label="Live run" title="Live run" aria-expanded={panelOpen} aria-controls="live-panel" onClick={() => setPanelOpen((o) => !o)}>
+        <button type="button" id="live-panel-toggle" className="chat-head-icon chat-panel-toggle" aria-label="Live run" title="Live run" aria-expanded={panelOpen} aria-controls="live-panel" onClick={() => setPanelOpen((o) => !o)}>
           <PanelRight aria-hidden="true" />
         </button>
         <ChatHeaderIcons chatId={chatId} />

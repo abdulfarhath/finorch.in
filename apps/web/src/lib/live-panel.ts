@@ -26,9 +26,16 @@ const MARK: Record<StepState, NodeState> = {
   saved: "done", done: "done", working: "running", your_turn: "you", next: "later", failed: "failed", unfinished: "later",
 };
 
+/** Same rule as plain() in app/(app)/runs/[id]/run-card.ts (not imported: that module pulls in the bundler-only chain). */
+const TAG = /\[?\b(session|file)\.([a-z0-9_]+)\]?/gi;
+export function plain(text: string): string {
+  return text.replace(TAG, (_m, _k, n: string) => n.replace(/_/g, " ")).replace(/\s+/g, " ").trim();
+}
+
 /** Plain step label: the explorer's words with run tags removed, cut to one line. */
-function label(text: string): string {
-  const raw = text.replace(/\s+/g, " ").trim();
+export function label(text: string, stepId?: string, n?: number): string {
+  const raw = plain(text);
+  if (n && (raw === "" || raw === stepId)) return `Step ${n}`;
   // A gate kind with no words of its own (SETUP, LOGIN, CAPTCHA): say it is your part.
   const t = /^[A-Z_]{3,}$/.test(raw) ? `Your part: ${raw.toLowerCase().replace(/_/g, " ")}` : raw;
   return t.length > 56 ? `${t.slice(0, 55).trimEnd()}…` : t;
@@ -41,23 +48,23 @@ function kindOf(text: string): FlowNode["kind"] {
 
 /** The plan as nodes: the steps so far, then dim "later" nodes up to the expected count (at most 8 nodes show). */
 export function flowNodes(v: RunView): { nodes: FlowNode[]; hiddenBefore: number; hiddenAfter: number } {
-  const nodes: FlowNode[] = v.steps.map((s) => {
+  const nodes: FlowNode[] = v.steps.map((s, i) => {
     let state = MARK[s.state];
     if (s.state === "your_turn" && s.gate && YES_GATES.has(s.gate)) state = "yes";
-    return { id: s.stepId, label: label(s.intent), state, word: NODE_WORD[state], kind: kindOf(s.intent) };
+    return { id: s.stepId, label: label(s.intent, s.stepId, i + 1), state, word: NODE_WORD[state], kind: kindOf(s.intent) };
   });
   // Ready to submit: the run waits for your Yes on its last step.
   if (v.run.status === "ready_to_submit" && !nodes.some((n) => n.state === "you" || n.state === "yes")) {
     nodes.push({ id: "yes", label: "Check the fields, then say Yes", state: "yes", word: NODE_WORD.yes, kind: "step" });
   }
-  const total = v.stepsExpected ?? 0;
-  if (v.run.live) for (let i = nodes.length; i < total && i < nodes.length + 3; i++) nodes.push({ id: `later-${i}`, label: "Next step", state: "later", word: NODE_WORD.later, kind: "step" });
-  if (nodes.length <= MAX_SHOWN) return { nodes, hiddenBefore: 0, hiddenAfter: 0 };
+  // Steps not seen yet are one count, not a row each.
+  const left = v.run.live ? Math.max(0, (v.stepsExpected ?? 0) - nodes.length) : 0;
+  if (nodes.length <= MAX_SHOWN) return { nodes, hiddenBefore: 0, hiddenAfter: left };
   // Keep the newest: the running node stays in view.
   const first = nodes.findIndex((n) => n.state === "running" || n.state === "you" || n.state === "yes");
   const anchor = first < 0 ? nodes.length - 1 : first;
   const from = Math.max(0, Math.min(anchor - 3, nodes.length - MAX_SHOWN));
-  return { nodes: nodes.slice(from, from + MAX_SHOWN), hiddenBefore: from, hiddenAfter: nodes.length - from - MAX_SHOWN };
+  return { nodes: nodes.slice(from, from + MAX_SHOWN), hiddenBefore: from, hiddenAfter: nodes.length - from - MAX_SHOWN + left };
 }
 
 export interface Progress { x: number; n: number | null; pct: number | null }
@@ -73,7 +80,7 @@ export function progressOf(v: RunView): Progress {
 /** "1:05" / "12:40": elapsed time of the run (to its end, or to `nowMs` while live). */
 export function elapsedText(v: RunView, nowMs: number): string {
   const from = Date.parse(v.run.startedAt ?? v.run.createdAt);
-  const to = v.run.endedAt ? Date.parse(v.run.endedAt) : nowMs;
+  const to = v.run.endedAt ? Date.parse(v.run.endedAt) : v.run.live ? nowMs : Date.parse(v.now); // an ended run stops counting
   const s = Math.max(0, Math.round((to - from) / 1000));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -91,7 +98,7 @@ export function helperStates(v: RunView): Record<HelperKey, AvatarState> {
   return {
     explorer: !training ? "idle" : live ? (working && !waiting ? "working" : waiting ? "waiting" : "idle") : "done",
     resolver: repairing ? (live && v.run.status === "needs_repair" ? "working" : v.steps.some((s) => s.state === "failed") && live ? "blocked" : "done") : "idle",
-    router: live ? "idle" : "done",
+    router: "idle", // no signal of its own in a run view: never claim "done"
     tidy: v.stepsSaved > 0 ? (live ? "working" : "done") : "idle",
   };
 }
@@ -120,4 +127,14 @@ export function acronymOf(name: string): string {
   const w = name.replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter(Boolean);
   const a = w.length > 1 ? w.slice(0, 3).map((x) => x[0]).join("") : (w[0] ?? "").slice(0, 3);
   return a.toUpperCase();
+}
+
+/** The agent's and the skill's chip: "done" only when the run is done; a failed, stopped or broken run is "stuck". */
+export function jobState(v: RunView | null): AvatarState {
+  if (!v) return "idle";
+  const st = v.run.status;
+  if (v.run.live) return v.steps.some((s) => s.state === "your_turn") || st === "waiting_human" || st === "ready_to_submit" ? "waiting" : st === "paused" ? "waiting" : "working";
+  if (st === "done") return "done";
+  if (st === "failed" || st === "stopped" || st === "needs_repair" || v.steps.some((s) => s.state === "failed")) return "blocked";
+  return "idle";
 }
