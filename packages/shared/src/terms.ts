@@ -973,9 +973,11 @@ export const CONTROL_TERMS = {
    * line by the wait kind; value-blind (never a value, a name or a code). Nothing closes; the user may press again.
    * `gate` = the open gate's kind (SUBMIT, LOGIN, OTP, CAPTCHA, PAYMENT ...) or null.
    */
-  waitNotDone: (gate: string | null, wait: string | null, label?: string): string => {
+  waitNotDone: (gate: string | null, wait: string | null, label?: string, noCheck?: boolean): string => {
     if (wait === "review") return "I do not see it sent yet. Press \"I pressed Send\" on the card after you send it.";
     // `label` = the button the Yes card names (Send, Submit ...); none = no [Yes] to press.
+    // `noCheck` = the page can show nothing about this step (no postcondition): sending by hand cannot be told, so only [Yes].
+    if ((gate === "SUBMIT" || wait === "approve") && noCheck && label) return `I cannot see from the page whether it was sent. Press Yes and I click ${label}.`;
     if (gate === "SUBMIT" || wait === "approve") return label ? `I do not see it done yet. Press Yes and I click ${label}. Or do it yourself in the tab, then say done.` : "I do not see it sent yet. Send it in the tab, then say done.";
     if (gate === "LOGIN" || wait === "login") return "I still see the login on the page. Please finish the login in the tab, then say done.";
     if (gate === "OTP" || gate === "CAPTCHA" || wait === "code") return "I still see the code step on the page. Please finish it in the tab, then say done.";
@@ -983,6 +985,8 @@ export const CONTROL_TERMS = {
     if (wait === "answer") return "I still need your answer. Please give it, then say done.";
     return "I do not see that step done on the page yet. Please finish it in the tab, then say done.";
   },
+  /** D-rev31: a done at an approve wait while this process does not hold the run: nothing can check the page, nothing closes. */
+  engineAway: "I check the page when the run is back. Press Yes and I click Send.",
   /** D-rev19: a [Yes] / [No] of an older card (another question, another tab). */
   oldQuestion: "This question is old. Use the newest card.",
   /** D-rev19: the task changed while I read your message (checked again under the lock): nothing was done. */

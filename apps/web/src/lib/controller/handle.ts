@@ -366,7 +366,7 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
 }
 
 /** Runs one decided action through the effects. Pure dispatch: the table decided; this only composes calls. */
-async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, chatId: string, text: string, fx: Effects, extra: ButtonExtra & { pressed?: boolean } = {}, check: CheckWait = checkWait, waitFailed = false): Promise<EffectOut> {
+async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, chatId: string, text: string, fx: Effects, extra: ButtonExtra & { pressed?: boolean } = {}, check: CheckWait = checkWait, waitFailed: false | "fail" | "away" = false): Promise<EffectOut> {
   const id = s.runId;
   const no: EffectOut = { ok: false };
   const order = intent.intent === "new_order" || intent.intent === "side_task" ? intent.order : text;
@@ -389,7 +389,9 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       // postcondition registry gates them alike when it replaces checkPost.
       if (!id) return no;
       // CORE2-2f: the page does not show the wait done (checked before the lock): one line, nothing closes.
-      if (waitFailed) return { ok: false, say: CONTROL_TERMS.waitNotDone(s.gateKind, s.wait) };
+      if (waitFailed === "fail") return { ok: false, say: CONTROL_TERMS.waitNotDone(s.gateKind, s.wait) };
+      // D-rev31: at an approve wait with no live engine here nothing can check the page: the gate is not closed unverified.
+      if (waitFailed === "away") return { ok: false, say: CONTROL_TERMS.engineAway };
       // D-core2-2d (step 4): check-wait.ts `checkWait` first: ok | not_yet(reason). not_yet = one reply, nothing closes.
       const f = waitFacts(s);
       const c = f ? await check(f) : { ok: true as const };
@@ -517,10 +519,11 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
 
   // CORE2-2f: [done], the panel's continue and a typed done all decide to check_wait: look at the page first, here,
   // outside the transaction. A throw in the look is "unknown" (today's path).
-  let waitFailed = false;
+  let waitFailed: false | "fail" | "away" = false;
   if (view.runId && decide(view, intent).kind === "check_wait" && deps.waitPost && LOOKABLE_WAITS.has(view.wait ?? "")) {
-    try { waitFailed = (await deps.waitPost(view.runId)).state === "fail"; } catch { waitFailed = false; }
+    try { waitFailed = (await deps.waitPost(view.runId)).state === "fail" ? "fail" : false; } catch { waitFailed = false; }
   }
+  if (view.runId && view.wait === "approve" && decide(view, intent).kind === "check_wait" && deps.engineLive && !deps.engineLive(view.runId)) waitFailed = "away";
 
   type Locked = { state: ControllerState; action: Action | null; ok: boolean; reply: string };
   let locked: Locked;
@@ -540,7 +543,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
           ...(event.skill ? { skill: event.skill } : {}), pressed: true,
         }
         : {};
-      const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra, deps.checkWait, waitFailed && sameView(view, state));
+      const out = await runAction(action.kind, intent, state, chatId, said, t.effects, extra, deps.checkWait, sameView(view, state) ? waitFailed : false);
       // D-rev22 (5): the event is claimed only when its effect worked: a failed effect rolls back (the claim too), so
       // the same press or message may be tried again; the reply says what went wrong in plain words.
       if (!out.ok) throw new Rollback(out);
