@@ -79,8 +79,9 @@ export function LivePanel({ runId, title, skills, routedKey, open, id }: {
   runId: string | null; title?: string; skills: PanelSkill[]; routedKey: number; open: boolean; id: string;
 }) {
   const { view, pulses, gone } = useRunView(runId, routedKey);
+  const pal: AgentPalette = (runId && view?.who) || skills.find((x) => x.agentName === title)?.palette || "gst";
   return (
-    <aside id={id} tabIndex={-1} className={`live-panel${open ? " is-open" : ""}`} aria-label="Live run">
+    <aside id={id} tabIndex={-1} className={`live-panel${open ? " is-open" : ""}`} aria-label="Live run" style={{ "--pulse": `var(--agent-${pal})` } as React.CSSProperties}>
       <RunFlow view={runId ? view : null} loading={!!runId && !view && !gone} gone={!!runId && gone} skills={skills} title={title} />
       <AgentGraph view={runId ? view : null} title={title} skills={skills} pulses={pulses} />
     </aside>
@@ -119,21 +120,22 @@ function RunFlow({ view, loading, gone, skills, title }: { view: RunView | null;
   const recent = view.steps.filter((s) => s.state === "saved" || s.state === "done").slice(-3).reverse();
   return (
     <section className="lp-sec" aria-label="Run flow">
-      <div className="lp-head">
-        <h2 className="lp-h">Run</h2>
-        {rec.on
-          ? <span className="lp-rec"><span className="lp-rec-dot" aria-hidden="true" />recording · {rec.saved} saved</span>
-          : <span className="lp-rec is-off">{runWord(view)}</span>}
-      </div>
+      <h2 className="lp-h">Run</h2>
       <div className="lp-meta">
         <span className="lp-site one-line" title={view.site ?? undefined}>{view.site ?? "no site yet"}</span>
+        <span className={`lp-chip is-${view.run.live ? "live" : view.run.status}`}>{runWord(view)}</span>
         <time className="lp-time" suppressHydrationWarning>{elapsedText(view, now)}</time>
       </div>
       <div className="lp-bar" role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={pr.n ?? undefined} aria-valuenow={pr.n ? Math.min(view.stepsDone, pr.n) : undefined}
         aria-valuetext={pr.n ? `Step ${pr.x} of ${pr.n}` : `Step ${pr.x}`}>
         <span className={`lp-bar-fill${pr.pct === null ? " is-open" : ""}`} style={pr.pct === null ? undefined : { transform: `scaleX(${pr.pct / 100})` }} />
       </div>
-      <p className="lp-count">{pr.n ? `Step ${pr.x} of ${pr.n}` : `Step ${pr.x}`}</p>
+      <div className="lp-head">
+        <p className="lp-count">{pr.n ? `Step ${pr.x} of ${pr.n}` : `Step ${pr.x}`}</p>
+        {rec.on
+          ? <span className="lp-rec"><span className="lp-rec-dot" aria-hidden="true" />recording · {rec.saved} saved</span>
+          : <span className="lp-rec is-off">{rec.saved > 0 ? `${rec.saved} saved` : ""}</span>}
+      </div>
       {hiddenBefore > 0 && <p className="lp-more">{hiddenBefore} earlier</p>}
       <ol className="lp-steps">
         {nodes.map((n) => <FlowRow key={n.id} n={n} />)}
@@ -176,10 +178,9 @@ function SavedSkills({ skills, title }: { skills: PanelSkill[]; title?: string }
         ? <p className="lp-quiet">No saved skills yet. The first run you teach becomes one. Its steps show here while it runs.</p>
         : groups.map(([agent, list]) => (
           <div key={agent} className="lp-group">
-            <h3 className="lp-h2">{agent}</h3>
             <ul className="lp-skills">
               {list.map((k) => (
-                <li key={k.subagentId}><SubagentCircle palette={k.palette} acronym={acronymOf(k.name)} size={24} decorative /><span className="one-line" title={k.name}>{k.name}</span></li>
+                <li key={k.subagentId}><SubagentCircle palette={k.palette} acronym={acronymOf(k.name)} size={28} decorative /><span className="one-line" title={k.name}>{k.name}</span><span className="lp-f one-line">{agent}</span></li>
               ))}
             </ul>
           </div>
@@ -206,18 +207,18 @@ function FlowRow({ n }: { n: FlowNode }) {
         <span className="one-line" title={n.label}>{n.label}</span>
         <span className="lp-step-word">{n.word}</span>
       </span>
+      {n.state === "yes" && <span className="lp-yes">Yes</span>}
     </li>
   );
 }
 
-/** Node tops in a 0-100 box (x centre, y top). The box grows with the panel; the lines start below a node's chip. */
-function layout(count: number, run: boolean, rows: number) {
-  const xs = (n: number) => Array.from({ length: n }, (_, i) => ((i + 0.5) / n) * 100);
-  const y = run ? { f: 2, a: 27, s: 52, h: 79 } : rows === 3 ? { f: 3, a: 36, s: 69, h: 0 } : { f: 3, a: 52, s: 0, h: 0 };
-  return { y, skillX: xs(count), helperX: xs(4) };
+/** Graph box in px (the panel is a fixed 340px wide, so the card holds ~292px). Rows ~96px apart; x is a px centre. */
+const GW = 292;
+const AV = { f: 40, a: 36, s: 32, h: 28 };
+const MAIN_X = 26; // the F -> agent -> skill column; their labels sit to the right of the avatar
+function rows(run: boolean, chain: boolean) {
+  return run ? { f: 0, a: 92, s: 184, h: 276, H: 276 + 28 + 40 } : chain ? { f: 0, a: 92, s: 190, h: 0, H: 190 + 32 + 38 } : { f: 0, a: 100, s: 0, h: 0, H: 100 + 36 + 38 };
 }
-/** Height of a node (avatar, label, chip) as a share of the box, so a line leaves from under it. */
-const BELOW = { chip: 17, plain: 13 };
 
 function AgentGraph({ view, title, skills, pulses }: { view: RunView | null; title?: string; skills: PanelSkill[]; pulses: Record<string, number> }) {
   const run = !!view;
@@ -230,46 +231,53 @@ function AgentGraph({ view, title, skills, pulses }: { view: RunView | null; tit
     ? [{ key: "run", name: view!.subagent?.name ?? "new skill", palette }]
     : mine.slice(0, 4).map((s) => ({ key: s.subagentId, name: s.name, palette: s.palette }));
   const noAgent = !run && !mineName;
-  const L = layout(Math.max(1, noAgent ? agents.length : shown.length), run, noAgent ? 2 : 3);
+  const R = rows(run, !noAgent);
+  const xs = (n: number) => Array.from({ length: n }, (_, i) => ((i + 0.5) / n) * GW);
+  const rowX = xs(Math.max(1, noAgent ? agents.length : shown.length));
+  const helperX = xs(4);
   const hs = view ? helperStates(view) : null;
   const job = jobState(view);
-  const edges: { id: EdgeId; d: string }[] = [];
-  const curve = (x1: number, y1: number, x2: number, y2: number, below: number) => `M${x1} ${y1 + below} C${x1} ${(y1 + below + y2) / 2}, ${x2} ${(y1 + below + y2) / 2}, ${x2} ${y2 - 1}`;
+  const busy = job === "working";
+  const edges: { id: EdgeId; d: string; on: boolean }[] = [];
+  const curve = (x1: number, y1: number, x2: number, y2: number) => `M${x1} ${y1} C${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}`;
   if (noAgent) {
-    if (agents.length) edges.push({ id: "f-a", d: agents.map((_, i) => curve(50, L.y.f, L.skillX[i]!, L.y.a, BELOW.plain)).join(" ") });
+    if (agents.length) edges.push({ id: "f-a", d: agents.map((_, i) => curve(MAIN_X, R.f + AV.f, rowX[i]!, R.a)).join(" "), on: false });
   } else {
-    edges.push({ id: "f-a", d: curve(50, L.y.f, 50, L.y.a, BELOW.plain) });
-    const aBelow = run ? BELOW.chip : BELOW.plain;
-    edges.push({ id: "a-s", d: L.skillX.slice(0, shown.length).map((x) => curve(50, L.y.a, x, L.y.s, aBelow)).join(" ") });
-    if (run) HELPER_KEYS.forEach((k, i) => edges.push({ id: `s-${k}`, d: curve(L.skillX[0]!, L.y.s, L.helperX[i]!, L.y.h, BELOW.chip) }));
+    edges.push({ id: "f-a", d: curve(MAIN_X, R.f + AV.f, MAIN_X, R.a), on: busy });
+    const two = (a: number) => (shown.length > 1 ? rowX : [MAIN_X]).slice(0, shown.length).map((x) => curve(MAIN_X, R.a + a, x, R.s)).join(" ");
+    edges.push({ id: "a-s", d: two(AV.a), on: busy });
+    if (run) HELPER_KEYS.forEach((k, i) => edges.push({ id: `s-${k}`, d: curve(MAIN_X, R.s + AV.s, helperX[i]!, R.h), on: hs![k] === "working" }));
   }
-  const nodeSmall = (n: number) => n > 3;
+  const skillX = (i: number) => (shown.length > 1 ? rowX[i]! : MAIN_X);
   return (
     <section className={`lp-sec lp-graph${run ? "" : " is-idle"}`} aria-label="Agent graph" style={{ "--pulse": `var(--agent-${palette})` } as React.CSSProperties}>
       <h2 className="lp-h">{run ? "Who is working" : noAgent ? "Your agents" : "Your agent"}</h2>
-      <div className="lg-box">
-        <svg className="lg-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <div className="lg-box" style={{ height: R.H }}>
+        <svg className="lg-lines" viewBox={`0 0 ${GW} ${R.H}`} preserveAspectRatio="none" aria-hidden="true">
           {edges.map((e) => (
             <g key={e.id}>
-              <path d={e.d} className="lg-line" pathLength={100} />
+              <path d={e.d} className="lg-line" />
+              {e.on ? <path d={e.d} className="lg-flow" /> : null}
               {pulses[e.id] ? <path key={pulses[e.id]} d={e.d} className="lg-pulse" pathLength={100} /> : null}
             </g>
           ))}
         </svg>
-        <Node x={50} y={L.y.f} label="FINORCH"><Avatar role="orchestrator" size={36} decorative /></Node>
+        <Node x={MAIN_X} y={R.f} size={AV.f} side label="FINORCH" active={busy}><Avatar role="orchestrator" size={AV.f} decorative /></Node>
         {noAgent
           ? agents.map(([name, pal], i) => (
-            <Node key={name} x={L.skillX[i]!} y={L.y.a} label={name} small={nodeSmall(agents.length)}><Avatar role="agent" palette={pal} size={36} agent={name} decorative /></Node>
+            <Node key={name} x={rowX[i]!} y={R.a} size={AV.a} label={name}><Avatar role="agent" palette={pal} size={AV.a} agent={name} decorative /></Node>
           ))
-          : <Node x={50} y={L.y.a} label={mineName ?? "Agent"} chip={run ? job : undefined}><Avatar role="agent" palette={palette} size={36} working={job === "working"} agent={mineName ?? "Agent"} decorative /></Node>}
+          : <Node x={MAIN_X} y={R.a} size={AV.a} side={run || shown.length > 1} label={mineName ?? "Agent"} chip={run ? job : undefined} active={busy} ring>
+            <Avatar role="agent" palette={palette} size={AV.a} working={busy} agent={mineName ?? "Agent"} decorative />
+          </Node>}
         {!noAgent && shown.map((s, i) => (
-          <Node key={s.key} x={L.skillX[i]!} y={L.y.s} label={s.name} chip={run ? job : undefined} small={nodeSmall(shown.length)}>
-            <SubagentCircle palette={s.palette} acronym={acronymOf(s.name)} size={32} decorative />
+          <Node key={s.key} x={skillX(i)} y={R.s} size={AV.s} side={shown.length === 1} label={s.name} chip={run ? job : undefined} active={busy}>
+            <SubagentCircle palette={s.palette} acronym={acronymOf(s.name)} size={AV.s} decorative />
           </Node>
         ))}
         {run && HELPER_KEYS.map((k, i) => (
-          <Node key={k} x={L.helperX[i]!} y={L.y.h} label={HELPER_WORD[k]} chip={hs![k]} small>
-            <Avatar role="helper" glyph={HELPER_AV[k]} size={32} working={hs![k] === "working"} decorative />
+          <Node key={k} x={helperX[i]!} y={R.h} size={AV.h} label={HELPER_WORD[k]} chip={hs![k]} active={hs![k] === "working"}>
+            <Avatar role="helper" glyph={HELPER_AV[k]} size={AV.h} working={hs![k] === "working"} decorative />
           </Node>
         ))}
       </div>
@@ -278,12 +286,21 @@ function AgentGraph({ view, title, skills, pulses }: { view: RunView | null; tit
   );
 }
 
-function Node({ x, y, label, chip, small, children }: { x: number; y: number; label: string; chip?: AvatarState; small?: boolean; children: React.ReactNode }) {
+/** A node: the avatar's centre sits at x, its top at y (px in the graph box). `side` puts the label and chip right of the avatar. */
+function Node({ x, y, size, label, chip, side, active, ring, children }: {
+  x: number; y: number; size: number; label: string; chip?: AvatarState; side?: boolean; active?: boolean; ring?: boolean; children: React.ReactNode;
+}) {
+  const w = side ? GW - x - size / 2 - 8 : 64;
   return (
-    <div className={`lg-node${small ? " is-small" : ""}`} style={{ left: `${x}%`, top: `${y}%` }}>
-      {children}
-      <span className="lg-label one-line" title={label}>{label}</span>
-      {chip && <span className={`status-chip lg-chip is-${chip}`}><span className="status-chip-dot" aria-hidden="true" />{CHIP[chip]}</span>}
+    <div className={`lg-node${side ? " is-side" : ""}${active ? " is-active" : ""}${ring ? " has-ring" : ""}`}
+      style={side
+        ? { left: `${((x - size / 2) / GW) * 100}%`, top: y, height: size, width: `${((size + 8 + w) / GW) * 100}%` }
+        : { left: `${((x - 32) / GW) * 100}%`, top: y, width: `${(64 / GW) * 100}%` }}>
+      <span className="lg-av" style={{ width: size, height: size }}>{children}</span>
+      <span className="lg-text">
+        <span className="lg-label one-line" title={label}>{label}</span>
+        {chip && <span className={`status-chip lg-chip is-${chip}`}><span className="status-chip-dot" aria-hidden="true" />{CHIP[chip]}</span>}
+      </span>
     </div>
   );
 }
