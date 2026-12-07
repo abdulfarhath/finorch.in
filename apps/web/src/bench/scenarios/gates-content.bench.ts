@@ -193,6 +193,24 @@ scenario("gates:approved-click-judges-each-label-alone", { invariants: false, ti
   assert.ok(approved.every((a) => a.reply === "refused"), `the approved click on a payment button was refused by the gate rule (replies: ${approved.map((a) => a.reply).join(",")})`);
 });
 
+// The strongest label wins, not the first: the live aria-label is a plain "Send" (SUBMIT, an approvable Yes) and the
+// title names a payment. First-match let SUBMIT hide PAYMENT, so a Send Yes could click a pay button.
+scenario("gates:approved-click-strongest-label-wins-over-send", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  await waOrder(w, WA, { save: true });
+  const run = (await runSkill(w, (await savedSubagent(w)).id, WA))!;
+  await w.idle();
+  const review = await lastCard(w, "field_review");
+  if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
+  assert.ok(await w.human.button("Yes"), "the replay asks \"Click Send?\" [Yes]");
+  const send = w.ext.tab!.document.querySelector('button[aria-label="Send"]')!;
+  send.setAttribute("title", "Proceed to pay"); // aria-label stays "Send"
+  const before = w.ext.acts.length;
+  await w.human.yes();
+  const approved = w.ext.acts.slice(before).filter((a) => a.runId === run.id && a.op === "APPROVED_CLICK");
+  assert.ok(approved.length > 0, "the approved click was tried");
+  assert.ok(approved.every((a) => a.reply === "refused"), `a Send aria-label with a pay title is a PAYMENT: refused (replies: ${approved.map((a) => a.reply).join(",")})`);
+});
+
 // ── D-core3-a1-4 (3): a row wrapper is guarded by what it HOLDS (no retry keys on a row that holds a gate control) ─────
 
 const rowKeys = async (w: World, held: string): Promise<{ keys: number; reply: string }> => {

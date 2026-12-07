@@ -134,3 +134,10 @@ test("D-core3-a1-6 a label that comes from content (icon name, row title, wrappe
   assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Pay now"], nested: true })?.kind, "PAYMENT", "a short name still is a name");
   assert.equal(gateOfFacts({ tag: "BUTTON", labels: [long, "Play"] })?.kind, "PAYMENT", "aria-label is the control's own name");
 });
+
+test("the strongest label wins over SUBMIT, whichever label holds it (never first-match)", () => {
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Send", "Pay now"] })?.kind, "PAYMENT", "aria Send + title Pay now");
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Pay now", "Send"] })?.kind, "PAYMENT", "order does not matter");
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Submit", "Sign with DSC"] })?.kind, "DSC", "aria Submit + text Sign with DSC");
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: [null, "Submit", "", "Send"] })?.kind, "SUBMIT", "SUBMIT alone stays SUBMIT");
+});

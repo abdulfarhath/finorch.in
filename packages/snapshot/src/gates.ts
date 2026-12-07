@@ -249,11 +249,16 @@ export function controlRoleOf(f: Pick<ControlFacts, "tag" | "type" | "role">): R
 export function gateOfFacts(f: ControlFacts): { kind: GateKind; opens: boolean } | undefined {
   const role = controlRoleOf(f);
   if (!role) return undefined;
+  // Every label is judged alone and the STRONGEST gate wins (RULES order: SUBMIT is the weakest), never the first
+  // match: aria "Send" + title "Pay now" is PAYMENT, aria "Submit" + text "Sign with DSC" is DSC.
+  let best: { kind: GateKind; opens: boolean } | undefined;
+  const rank = (k: GateKind) => RULES.findIndex((r) => r.kind === k);
   for (const l of f.labels) {
     const label = (l ?? "").replace(/\s+/g, " ").trim();
     if (!label) continue;
     const g = gateOfControl(role, label, false, f.nested === true);
-    if (g) return g;
+    if (!g) continue;
+    if (!best || rank(g.kind) < rank(best.kind) || (rank(g.kind) === rank(best.kind) && g.opens && !best.opens)) best = g;
   }
-  return undefined;
+  return best;
 }

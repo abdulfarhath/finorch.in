@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { EXT_OUTDATED_LINE, EXT_START_TERMS, PROTOCOL_VERSION, zDownloadsReply, type DispatchInput } from "@orchesh/shared";
-import { autoPairCode } from "@/app/(app)/settings/actions";
+import type { autoPairCode as AutoPairCode } from "../app/(app)/settings/actions";
 
 /** Extension reply (apps/extension CONTRACT.md §3). Untrusted: checked with zod. */
 const zExtError = z.enum([
@@ -107,9 +107,10 @@ async function extStatus(extensionId: string | null): Promise<ExtStatus> {
  * extension. Returns the words for the status line. The code never leaves this function (not shown, not logged).
  */
 async function autoPair(extensionId: string): Promise<{ ok: boolean; said: string }> {
-  let made: Awaited<ReturnType<typeof autoPairCode>>;
+  let made: Awaited<ReturnType<typeof AutoPairCode>>;
   try {
-    made = await autoPairCode();
+    // Loaded when a pairing is made (relative path: the plain unit run has no "@/" alias, and this server action pulls @/lib in).
+    made = await (await import("../app/(app)/settings/actions")).autoPairCode();
   } catch {
     made = { error: "the app could not make a pairing code" };
   }
