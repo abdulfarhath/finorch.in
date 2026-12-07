@@ -76,6 +76,8 @@ export class FakeExtension {
   helloAs: ExtHello | null = { protocol: PROTOCOL_VERSION, build: "nogit@1207-000000" };
   readonly framesOut: { runId: string; frame: ClientFrame; ok: boolean }[] = [];
   readonly acts: ActLog[] = [];
+  /** L2: every WAIT the server sent (the learned wait is one long WAIT, a probe is a ladder of short ones). */
+  readonly waits: { runId: string; ms: number }[] = [];
   /** Bench hook (D-core3-b5b): every OPEN `do` is answered with this failure (e.g. open_not_granted). */
   refuseOpen?: { failure: "open_not_granted" | "open_not_allowed" | "invalid_act" | "aborted"; match: RegExp };
   readonly progress: ProgressLog[] = [];
@@ -406,6 +408,11 @@ export class FakeExtension {
     } else if (!tab) {
       return this.send({ t: "result", ok: false, failure: "no_page" });
     } else if (act.op === "WAIT") {
+      // L2: the bench's slow page (WaOptions.slowMs) learns how long it was waited for; it never really sleeps.
+      const wake = (tab.window as unknown as { __wake?: (ms: number) => void }).__wake;
+      const ms = typeof raw.wait_ms === "number" ? raw.wait_ms : 0;
+      this.waits.push({ runId, ms });
+      if (wake && ms > 0) wake(ms);
       await tab.settle();
     } else {
       const at = this.lastLook;

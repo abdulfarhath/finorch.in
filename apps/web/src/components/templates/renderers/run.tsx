@@ -418,6 +418,14 @@ function SaveBox({ save, onAction }: { save: NonNullable<ResultData["save"]>; on
       >
         {TERMS.saveSubagent}
       </Btn>
+      {save.similar && (
+        <Btn
+          disabled={!ok}
+          onClick={() => onAction({ type: "subagent_save", draftSkillId: save.draftSkillId, name: save.similar!.name, place: { kind: "update", subagentId: save.similar!.subagentId } })}
+        >
+          {`update ${save.similar.name}`}
+        </Btn>
+      )}
     </div>
   );
 }

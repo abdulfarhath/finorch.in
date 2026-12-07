@@ -8,7 +8,7 @@ import { REPEAT_MAX } from "./engine/extend-types";
 export const ROUTE_ACTIONS = ["send_message", "send_email", "pay", "play", "search", "fill_form", "download", "other"] as const;
 export type RouteAction = (typeof ROUTE_ACTIONS)[number];
 
-export type RouteSkillEntry = { id: string; agentId: string; name: string; agent: string; sites: string[]; params: string[]; /** EXT: the skill already declares a loop (it cannot be extended again; code reads it from the recipe). */ repeats?: boolean };
+export type RouteSkillEntry = { id: string; agentId: string; name: string; agent: string; sites: string[]; params: string[]; /** EXT: the skill already declares a loop (it cannot be extended again; code reads it from the recipe). */ repeats?: boolean; /** L1: the version row and the labels text its meaning vector is made from (lib/skills/similar.ts). */ skillId?: string; doc?: string };
 /** EXT (lane X): how the order sits next to the picked skill: the same task, the skill plus more, or another task. */
 export const ROUTE_FITS = ["same", "extends", "unrelated"] as const;
 export type RouteFit = (typeof ROUTE_FITS)[number];

@@ -788,6 +788,48 @@ export const runJwtUses = pgTable("run_jwt_uses", {
   jti: uuid("jti").notNull().unique(),
 });
 
+// ── Learning from runs (L1 / L2, 8 Dec 2026) ───────────────────────────────
+
+/**
+ * L1: the meaning vector of one saved skill version (name, sites, step LABELS: never a value, R2/R3), computed in our
+ * server (lib/skills/similar-core.ts). `doc_hash` says which text it was made from, so a stale row is rebuilt.
+ */
+export const skillVectors = pgTable("skill_vectors", {
+  ...owned(),
+  skillId: uuid("skill_id").notNull().references(() => skills.id, { onDelete: "cascade" }),
+  subagentId: uuid("subagent_id").notNull(),
+  method: text("method").notNull(),
+  docHash: text("doc_hash").notNull(),
+  vec: jsonb("vec").$type<number[]>().notNull(),
+}, (t) => [unique().on(t.skillId), index("skill_vectors_user_idx").on(t.userId)]);
+
+/**
+ * L2: what worked on a site, per step (labels only, never a value). `step_key` = op + the step's saved label
+ * (`click:send`); one row per element that was tried for it (role + label). `role = ''` is the step's "page ready"
+ * row: it carries only `wait_ms`. A row that failed 3 times in a row is deleted by code (lib/skills/step-memory.ts).
+ */
+export const siteStepMemory = pgTable("site_step_memory", {
+  ...owned(),
+  site: text("site").notNull(),
+  stepKey: text("step_key").notNull(),
+  role: text("role").notNull(),
+  label: text("label").notNull(),
+  pageSig: text("page_sig"),
+  /** Decayed count of runs where this element worked (newer runs weigh more). */
+  score: real("score").notNull().default(0),
+  okRuns: integer("ok_runs").notNull().default(0),
+  /** Failures in a row since it last worked; 3 drops the row. */
+  fails: integer("fails").notNull().default(0),
+  /** Tries the last run needed on this element (1 = first act worked). */
+  tries: integer("tries").notNull().default(1),
+  /** How long the page was waited for before the step could act (smoothed over runs). */
+  waitMs: integer("wait_ms").notNull().default(0),
+  /** The saved label this element replaced when a heal found it (labels only). */
+  healedFrom: text("healed_from"),
+  lastOkAt: ts("last_ok_at"),
+  lastFailAt: ts("last_fail_at"),
+}, (t) => [unique().on(t.userId, t.site, t.stepKey, t.role, t.label), index("site_step_memory_user_idx").on(t.userId, t.site)]);
+
 // ── Resolver cache (per user, structure only) ──────────────────────────────
 
 export const resolverCache = pgTable("resolver_cache", {

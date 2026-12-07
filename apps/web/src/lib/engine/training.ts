@@ -89,6 +89,7 @@ import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { endExtend } from "./finish";
 import { approveCheck } from "./approve";
 import { approveTargetOf } from "./step-saver";
+import { learnSaved } from "../skills/step-learn";
 import { zRecipe } from "@orchesh/shared";
 import { loadVerifiedSkill } from "@orchesh/db";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
@@ -1394,6 +1395,7 @@ async function settleAct(l: Live, after: Snapshot) {
       // CORE2-4 (PC-4): the checked postcondition goes with the step (templates only), so the replay checks the same.
       if (post) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");
+      await learnSaved(t, l.userId, tr.domains[0], step, after.page_sig); // L2: site step memory
       // D-core3-b5: a verified CLICK on a plain element is remembered for this page_sig + plan item (target only, never a value or a gate).
       // CORE3-B5 (7): the search-submit key is for the click that came right after the TYPE into THIS page's search box and moved the address.
       // Two search-flagged buttons on the page (Search and Clear) are ambiguous: not stored, not served.

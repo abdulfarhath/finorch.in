@@ -12,6 +12,7 @@ import { z } from "zod";
 import { checkRoutePick, ROUTE_ACTIONS, ROUTE_EXTRAS, ROUTE_FITS, type RouteAction, type RouteExtra, type RouteFit, type RouteSkillEntry } from "./route-skill-check";
 import { REPEAT_MAX } from "./engine/extend-types";
 import { cleanHost } from "./site-check";
+import { likelyFor, skillDoc, textsOf } from "./skills/similar";
 
 /** Saved skills listed at most (the newest first). */
 const MAX_SKILLS = 30;
@@ -53,7 +54,7 @@ export async function savedSkillList(tx: Tx): Promise<RouteSkillEntry[]> {
       const recipe = await tx.transaction(async (sp) => (await loadVerifiedSkill(sp, r.skillId)).recipe);
       const sites = recipe.domains.map(cleanHost).filter((h): h is string => h !== null);
       const params = [...new Set(recipe.steps.map((s) => ("value" in s ? s.value : undefined)).filter((v): v is string => !!v && v !== "UNBOUND"))];
-      out.push({ id: r.id, agentId: r.agentId, name: r.name, agent: r.agent, sites, params, ...(recipe.repeat ? { repeats: true } : {}) });
+      out.push({ id: r.id, agentId: r.agentId, name: r.name, agent: r.agent, sites, params, ...(recipe.repeat ? { repeats: true } : {}), skillId: r.skillId, doc: skillDoc({ name: r.name, sites, steps: recipe.steps }) });
     } catch { /* a skill that does not verify is not offered */ }
   }
   return out;
@@ -75,7 +76,8 @@ export async function routeSkill(
   if (!text || (!list.length && !o.needSite)) return { skill: null, site: null };
   const allowed = await tx.selectDistinct({ domain: rules.domain }).from(rules).where(and(eq(rules.verdict, "allow"), isNotNull(rules.approvedAt)));
   const q = (s: string) => JSON.stringify(s.slice(0, 80));
-  const skillsVar = list.map((s) => `- id=${s.id} name=${q(s.name)} agent=${q(s.agent)} sites: ${s.sites.join(", ") || "-"}; params: ${s.params.join(", ") || "-"}`).join("\n") || "(none)";
+  const near = new Map((await likelyFor(tx, ctx.userId, text, textsOf(list))).map((n) => [n.id, n.score])); // L1: by meaning
+  const skillsVar = list.map((s) => `- id=${s.id} name=${q(s.name)} agent=${q(s.agent)} sites: ${s.sites.join(", ") || "-"}; params: ${s.params.join(", ") || "-"}${near.has(s.id) ? "; likely-same-meaning: yes" : ""}`).join("\n") || "(none)";
   try {
     const { output } = await call(
       { purpose: zAiPurpose.enum.route, prompt: "route-skill", schema: zOut, tool: tool(list.map((s) => s.id)), vars: {
