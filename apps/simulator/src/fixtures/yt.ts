@@ -10,17 +10,24 @@ export interface YtOptions {
   sponsored?: boolean;
   /** Extra seeded titles per query (lower case query). */
   titles?: Record<string, readonly string[]>;
+  /**
+   * CORE3-A2: like the real site, a suggestion list opens while the search box is typed in, and the first press on the
+   * Search button only closes it (the page changes, the search does not run). Enter in the box searches.
+   */
+  suggest?: boolean;
+  /** CORE3-A2: the page ignores Enter in the box (a form submit with no pressed button is cancelled); the Search button works. */
+  enterIgnored?: boolean;
 }
 
 export interface YtState {
-  readonly opts: { sponsored: boolean; titles: Record<string, readonly string[]> };
+  readonly opts: { sponsored: boolean; titles: Record<string, readonly string[]>; suggest: boolean; enterIgnored: boolean };
   loads: number;
   /** Video id -> title of every result row shown so far (the watch page reads it). */
   readonly videos: Map<string, string>;
 }
 
 export function ytWorld(o: YtOptions = {}): YtState {
-  return { opts: { sponsored: o.sponsored ?? false, titles: o.titles ?? {} }, loads: 0, videos: new Map() };
+  return { opts: { sponsored: o.sponsored ?? false, titles: o.titles ?? {}, suggest: o.suggest ?? false, enterIgnored: o.enterIgnored ?? false }, loads: 0, videos: new Map() };
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -34,7 +41,7 @@ export function ytResults(s: YtState, q: string): { id: string; title: string; s
   return s.opts.sponsored ? [{ id: idOf(`ad ${query}`), title: `${query} remix (ad)`, sponsored: true }, ...rows] : rows;
 }
 
-const shell = (title: string, main: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>
+const shell = (title: string, main: string, suggest = false, enterIgnored = false) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>
 <style>body{font:14px system-ui;margin:0}header{padding:8px;border-bottom:1px solid #ccc}main{padding:12px}li{margin:6px 0}</style></head><body>
 <header><form action="/results" method="get" role="search"><input type="text" name="search_query" aria-label="Search" autocomplete="off">
 <button type="submit">Search</button></form></header><main>${main}</main>
@@ -42,6 +49,15 @@ const shell = (title: string, main: string) => `<!doctype html><html lang="en"><
 (() => {
   const box = document.querySelector('input[name="search_query"]');
   box.addEventListener("change", () => { try { window.__fixture && window.__fixture.log("typed", { box: "search", text: box.value }); } catch (e) { /* host hook */ } });
+  ${enterIgnored ? `document.querySelector("form").addEventListener("submit", (e) => { if (!e.submitter) e.preventDefault(); });` : ""}
+  ${suggest ? `
+  const list = document.createElement("ul");
+  list.setAttribute("aria-label", "Suggestions");
+  list.innerHTML = '<li role="option">suggestion one</li><li role="option">suggestion two</li>';
+  box.addEventListener("input", () => { if (!list.isConnected) box.after(list); });
+  document.querySelector('button[type="submit"]').addEventListener("click", (e) => {
+    if (list.isConnected) { e.preventDefault(); list.remove(); }
+  });` : ""}
 })();
 </script></body></html>`;
 
@@ -49,7 +65,7 @@ const shell = (title: string, main: string) => `<!doctype html><html lang="en"><
 export function ytPage(s: YtState, pathAndQuery: string): { html: string; status: number } {
   s.loads += 1;
   const u = new URL(pathAndQuery, "https://youtube.test");
-  if (u.pathname === "/") return { html: shell("YouTube test", `<h1>YouTube test</h1><p>Search for a video.</p>`), status: 200 };
+  if (u.pathname === "/") return { html: shell("YouTube test", `<h1>YouTube test</h1><p>Search for a video.</p>`, s.opts.suggest, s.opts.enterIgnored), status: 200 };
   if (u.pathname === "/results") {
     const q = u.searchParams.get("search_query") ?? "";
     const found = ytResults(s, q);

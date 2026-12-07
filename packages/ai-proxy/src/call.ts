@@ -9,7 +9,7 @@ import type { AiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { openApiKey } from "./keys.ts";
 import { loadPrompt, render, type CodeTool, type PromptName } from "./prompts.ts";
-import { scanPii, strings } from "./scan.ts";
+import { maskRequest, scanPii, strings } from "./scan.ts";
 
 /** R4 / L2. */
 const MAX_TURNS_PER_STEP = 3;
@@ -244,10 +244,13 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
       throw new AiError("cap_turns", `step used ${MAX_TURNS_PER_STEP} AI turns`);
     await checkCaps(ctx);
     const effort = effortRejected ? undefined : EFFORT[req.prompt];
-    const params: MessageCreateParamsNonStreaming = {
+    // CORE3-A2 (plan row 9): PII shapes are masked ("[number]"), not refused; a canary (a real value) still blocks below.
+    const built: MessageCreateParamsNonStreaming = {
       model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages,
       ...(effort ? { output_config: { effort } } : {}),
     };
+    const { params, masked } = maskRequest(built);
+    if (masked) console.log(`ai-proxy: ${req.prompt} masked ${masked} personal-data shape(s) in the request`); // a count only
     const hits = scanPii(strings(params));
     if (hits.length) throw new AiError("pii_blocked", `AI request blocked: looks like ${hits.join(", ")}`);
 

@@ -169,7 +169,7 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
       });
       if (out instanceof AiError) { c.aiError(out); throw out; }
       c.turns(out.turns);
-      const act = healAct(out.act);
+      const act = healAct(out.acts[0]!); // CORE3-A2: a self-heal takes the first act of the list only
       // RC-6: the explorer's table cuts repeated rows, so it may see one of two equal rows: a self-heal never picks
       // one of the elements the strict match found ambiguous (the user picks).
       const el = act.target_id === undefined ? undefined : snap.els.find((e) => e.id === act.target_id);

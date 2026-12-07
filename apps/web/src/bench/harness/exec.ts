@@ -193,7 +193,7 @@ async function typeEditable(tab: Tab, el: HTMLElement, value: string): Promise<E
   return el.isConnected && holds(el.textContent ?? "", value) ? { ok: true } : { ok: false, failure: "not_typed" };
 }
 
-async function type(tab: Tab, el: Element, value: string | undefined): Promise<ExecReply> {
+async function type(tab: Tab, el: Element, value: string | undefined, submit = false): Promise<ExecReply> {
   const w = tab.window;
   if (value === undefined) return { ok: false, failure: "invalid_act" };
   if (el instanceof w.HTMLInputElement && el.type === "password") return { ok: false, failure: "gate" };
@@ -208,6 +208,19 @@ async function type(tab: Tab, el: Element, value: string | undefined): Promise<E
   await tab.settle();
   if (!el.isConnected || !holds(el.value, value)) return { ok: false, failure: "not_typed" };
   el.dispatchEvent(new w.Event("change", { bubbles: true }));
+  // CORE3-A2: as the extension's pressEnter: only a text <input> and never in a form with a password box; the key goes
+  // to the page first, and a key it did not handle submits the form (jsdom's synthetic Enter does not).
+  if (submit && el instanceof w.HTMLInputElement && !el.form?.querySelector('input[type="password"]')) {
+    let handled = false;
+    for (const t of ["keydown", "keypress", "keyup"]) {
+      const ev = new w.KeyboardEvent(t, { key: "Enter", code: "Enter", bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      if (ev.defaultPrevented) handled = true;
+    }
+    if (!handled && el.form?.isConnected) el.form.requestSubmit();
+    await tab.settle();
+    return { ok: true };
+  }
   el.blur();
   await tab.settle();
   return { ok: true };
@@ -229,6 +242,7 @@ export interface ActIn {
   op: string;
   target_id?: number;
   option?: string;
+  submit?: boolean;
 }
 
 /** One act on the look it was resolved on (`epoch` checked by the caller). */
@@ -244,7 +258,7 @@ export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | un
     if (looksLikeGate(tab, el)) return { reply: { ok: false, failure: "gate" }, el };
     return { reply: await click(tab, el), el };
   }
-  if (act.op === "TYPE") return { reply: await type(tab, el, value), el };
+  if (act.op === "TYPE") return { reply: await type(tab, el, value, act.submit === true), el };
   if (act.op === "SELECT") return { reply: select(tab, el, value, act.option), el };
   return { reply: { ok: false, failure: "invalid_act" }, el };
 }

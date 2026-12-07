@@ -97,13 +97,21 @@ export function manualIntent(m: { op: string; role: string; label: string[]; ech
  */
 // shortcut: "no effect" = the value-blind snapshot is the same before and after; a click whose effect the snapshot cannot show (a video starts, a canvas redraws) is counted as not working and goes to the user's step — upgrade: the extension reports a page-side effect signal (DOM mutation count, network request started) in `result.check`
 type ClickEffect = "changed" | "none" | "unsettled";
-export function clickEffect(before: Snapshot | undefined, after: Snapshot, check: Check | undefined): ClickEffect {
+export function clickEffect(before: Snapshot | undefined, after: Snapshot, check: Check | undefined, o: { search?: boolean } = {}): ClickEffect {
   if (!before) return "changed"; // nothing to compare with: no verdict against the click
   const d = diffSnapshots(before, after);
   if (before.url_path !== after.url_path) return d.fresh.size === 0 && d.gone === 0 ? "unsettled" : "changed";
+  // CORE3-A2 (plan row 2): a search control counts as done only on real evidence: the address changed (above) or a
+  // results list appeared (2 or more new links / rows). Closing the suggestion list changes the page but is not a search.
+  if (o.search) return resultsAppeared(after, d.fresh) ? "changed" : "none";
   if (check && (check.target_after === null || check.state_before !== check.state_after)) return "changed";
   const view = (s: Snapshot) => JSON.stringify([s.page_sig, s.els.map((e) => ({ ...e, id: 0 })), s.text_hashes]);
   return view(before) === view(after) ? "none" : "changed";
+}
+
+/** CORE3-A2: two or more new links or list rows = a results region appeared (structure, no words). */
+function resultsAppeared(after: Snapshot, fresh: ReadonlySet<number>): boolean {
+  return after.els.filter((e) => fresh.has(e.id) && (e.role === "link" || e.row === true)).length >= 2;
 }
 
 /**

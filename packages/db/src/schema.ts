@@ -141,7 +141,25 @@ export interface TrainingLoopState {
     post?: { kind: string; [k: string]: unknown };
     /** CORE2-4: this act is the code's one self-heal of a failed postcondition (no second heal for it). */
     heal?: true;
+    /** CORE3-A2: a TYPE into a search box that code follows with Enter (the saved step then carries `submit`). */
+    submit?: true;
+    /** CORE3-A2: the act is a click on / a type into a search control (its done needs real evidence, not any page change). */
+    search?: true;
+    /** CORE3-A2: this act is a rung of the code's retry ladder (a failure of it does not count as a model try). */
+    ladder?: true;
   };
+  /**
+   * CORE3-A2: the retry ladder of the failure being worked on (code, before any human step). `key` = page signature
+   * + the failed element; `used` = rungs done ("other_way", "elsewhere", "look", "reask"); `tried` = element ids
+   * already pressed on this page. Cleared when a step is saved.
+   */
+  ladder?: { key: string; used: string[]; tried: number[]; kind: "click" | "stuck"; /** a failure waits for its next rung */ go?: true };
+  /**
+   * CORE3-A2 (owner decision, R7 changed): the rest of a list of safe acts the explorer sent in ONE call. Entries
+   * name their element by role + label (ids shift between acts); `expect` = the saved-step count the next entry
+   * needs (anything else that happened in between ends the batch), `path` = the page it was planned on.
+   */
+  batch?: { acts: { op: "CLICK" | "TYPE" | "SELECT"; role: string; label?: string; value?: string; option?: string; reason: string; plan_step?: number }[]; expect: number; path: string };
   /**
    * CORE2-4 (PC-3): a postcondition failed after the explorer's act; code heals it once before the explorer goes on:
    * `name` = the value name the item is for (session.contact), `intent` = the step's words, `kind` = open_item / play.

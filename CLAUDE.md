@@ -89,7 +89,7 @@ rows (`DECISIONS_TAKEN.md`, v1) = `archive/history/` (same tag).
 | D-cc2 | Next / Continue / Save: the agent clicks. Submit / Send / File: the agent asks "Click Submit?" and clicks on Yes. Payment / OTP / captcha / DSC / EVC: always the user's. |
 | R5 | New site action: AI proposes a rule, user confirms once. Unsure = human. |
 | R6 | Step order: replay (cache), label rules, AI, user. |
-| R7 | Code owns the loop. One AI action per turn. Max 3 tries per step, then the user. |
+| R7 | Code owns the loop. One AI call per turn returns a LIST of up to 8 safe acts (CLICK / TYPE / SELECT on the same page); code does each in order, checks and saves each as its own step, and stops the list at the first page change, gate, Send / Submit (D-cc2) or failed check. Max 3 model tries per step; a failure first goes down the code's retry ladder (look, other way, same label elsewhere, re-ask), then the user (D-core3-a2-6). |
 | R8 | Each saved subagent version is hashed and signed; the run checks it first. |
 | R9 | Stored data in AWS Mumbai, encrypted. |
 | R10 | AI answers are templates `{t, v, data}`; facts come from the database. |

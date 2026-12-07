@@ -17,7 +17,7 @@ import { sayRulesUsed } from "../brain/rule-use-post";
 import { and, audit, eq, isNotNull, rules, rulesFor, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
 import { isSecretName, zAiPurpose } from "@orchesh/shared";
 import { diffSnapshots, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
-import { zExploreAct, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
+import { zExploreActs, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { runValueNames, sessionFileNames } from "../sessions";
 import { guideWithRules } from "../memory/memory";
 
@@ -56,7 +56,12 @@ export interface ExplorerInput {
   note?: string;
   /** M5 D3: host the run works on: the user's approved rules for it (and the `me` rules) go into the guide. */
   site?: string;
+  /** CORE3-A2: the retry ladder's re-ask: the full table (a larger budget), not the trimmed one. */
+  full?: boolean;
 }
+
+/** CORE3-A2: the re-ask's table budget (the normal budget is EXPLORER_TABLE_CHARS, ~7k). */
+const FULL_TABLE_CHARS = 24_000;
 
 const list = (rows: string[]) => (rows.length ? rows.join("\n") : "(none)");
 /** Done steps sent to the explorer: the last ones, numbered as saved, after a count of the earlier ones. */
@@ -125,7 +130,7 @@ export function explorerVars(
 }
 
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
-export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: ExploreAct; turns: number }> {
+export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: ExploreAct[]; turns: number }> {
   // M12 J4 (D-cc1): a secret (password) is not even named to the AI: code fills it at the login gate.
   const values = (await runValueNames(tx, input.runId)).filter((v) => !isSecretName(v.name));
   const files = await sessionFileNames(tx, input.sessionId);
@@ -133,7 +138,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;
   // P2 (D-144): page text aimed at the agent is hidden first, then session values are masked (R2), then the budget table
   // (@orchesh/ai-proxy explorerTable, shared with the simulator's explorer evals; SPEC-3 M11.3).
-  const table = input.snap ? explorerTable(input.snap, await sessionValueTags(tx, input.runId), delta) : undefined;
+  const table = input.snap ? explorerTable(input.snap, await sessionValueTags(tx, input.runId), delta, input.full ? FULL_TABLE_CHARS : undefined) : undefined;
   if (table?.reasons.length) {
     // The run's note: one audit row per call that hid something (counts and code words only, never page text).
     await audit(tx, { userId: input.userId, actor: "system", action: "run.page_text_hidden", target: input.runId, detail: injectionNote(table.reasons) });
@@ -145,13 +150,13 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ act: Expl
   await sayRulesUsed(tx, input, taught); // M12 J9: "using your rule: …" once per rule per run (savepoint, never throws)
   const vars = explorerVars(input, { values, files, sites, rules: taught, table: table?.text });
   const out = await call(
-    { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreAct },
+    { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreActs },
     { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },
   );
   // One line per explorer call (D-102): counts only, never page content or a value.
   const u = out.usage;
   console.log(`explore: run ${input.runId} step ${input.done.length + 1} in ${u.input} cache_read ${u.cacheRead} cache_write ${u.cacheWrite} out ${u.output} els ${table ? `${table.sent}/${table.total}` : "no page"}`);
-  return { act: out.output, turns: out.turns };
+  return { acts: out.output.acts, turns: out.turns };
 }
 
 /** FX5.6 tidy call (small model, forced tool): step names, focus/scroll noise to merge, idempotent flags, keywords. */

@@ -184,6 +184,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `option` | string ≤ 120 | SELECT by the option label the AI saw in the snapshot (static text). No `value` extra needed |
 | `file` | `file.x` (or v2.1 `docs.x`) | UPLOAD |
 | `url` | string ≤ 500 | OPEN |
+| `submit` | `true` | CORE3-A2: TYPE only. After the text is in a search box the executor presses Enter (key events, then the form's submit when the page did not handle the key). Code sets it from the snapshot's `search` flag; the AI never does. Not a Send: no Yes. The text is still typed but Enter is NOT pressed in a textarea, a rich message box, or a form with a password field (D-108) |
 | `reason` | string ≤ 120 | Required (both kit schemas) |
 
 Extras are top-level keys of the `do` frame, never inside `act` (so `act` is value-free and loggable):

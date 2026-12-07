@@ -141,3 +141,15 @@ test("checkSavedSteps: an AI repeat is dropped, the user's repeat is only noted"
   // A repeat that left the page first is a real second step.
   assert.equal(checkSavedSteps([st("s01", "CLICK", "button", "Next", { expect: { next_page: "p2" } }), st("s02", "CLICK", "button", "Next")]).steps.length, 2);
 });
+
+// CORE3-A2 (plan row 2): a click on a search control is done only on real evidence.
+test("a search click that only closed the suggestions (the page changed, no results) is not done", () => {
+  const withList = snap("aaaa", "/", [...HOME, { role: "text", label: "suggestion one" }, { role: "text", label: "suggestion two" }]);
+  assert.equal(clickEffect(withList, snap("bbbb", "/", HOME), check({ page_changed: true }), { search: true }), "none");
+  assert.equal(clickEffect(withList, snap("bbbb", "/", HOME), check({ page_changed: true })), "changed", "any control: the old rule");
+});
+
+test("a search click that showed two new result links is done, with no new address", () => {
+  const results = snap("cccc", "/", [...HOME, { role: "link", label: "first video" }, { role: "link", label: "second video" }]);
+  assert.equal(clickEffect(home, results, check({ page_changed: true }), { search: true }), "changed");
+});

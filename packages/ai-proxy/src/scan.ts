@@ -123,3 +123,39 @@ export function maskPii(text: string, mask: (kind: string) => string): string {
   }
   return out + text.slice(at);
 }
+
+/** CORE3-A2: the plain word a masked PII shape becomes in an outgoing request ("[number]", "[email]"). */
+export const MASK_WORD: Record<string, string> = {
+  account: "[number]", aadhaar: "[number]", mobile: "[number]", email: "[email]", pan: "[tax id]", gstin: "[tax id]", ifsc: "[bank code]",
+};
+
+/**
+ * CORE3-A2 (plan row 9): an outgoing request is MASKED, not refused. Every PII shape in the texts the model reads (the
+ * system prompt, user turns, tool results) becomes `[number]` / `[email]` / ..., so a page with a long number (an
+ * order id, a phone) no longer ends the call and sends the run to the user. R2 stays: the AI still never sees the
+ * shape, and a canary (a real session value) is NOT masked here: the scan after it still refuses the call.
+ * Assistant turns are left as they are (thinking blocks carry signatures that must come back unchanged).
+ * Returns a new params object (the input is not changed) and how many shapes were masked (a count, never the text).
+ */
+export function maskRequest<P extends { system?: unknown; messages: unknown[] }>(params: P): { params: P; masked: number } {
+  let masked = 0;
+  const mask = (t: string) => maskPii(t, (k) => { masked++; return MASK_WORD[k] ?? "[number]"; });
+  const text = (v: unknown): unknown => {
+    if (typeof v === "string") return mask(v);
+    if (Array.isArray(v)) return v.map(text);
+    if (v && typeof v === "object") {
+      const b = v as Record<string, unknown>;
+      if (b.type === "text" && typeof b.text === "string") return { ...b, text: mask(b.text) };
+      if (b.type === "tool_result") return { ...b, content: text(b.content) };
+    }
+    return v;
+  };
+  return {
+    params: {
+      ...params,
+      ...(params.system !== undefined ? { system: text(params.system) } : {}),
+      messages: params.messages.map((m) => (m && typeof m === "object" && (m as { role?: string }).role === "user" ? { ...(m as object), content: text((m as { content?: unknown }).content) } : m)),
+    },
+    masked,
+  };
+}

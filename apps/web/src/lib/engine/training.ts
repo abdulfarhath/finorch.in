@@ -56,6 +56,8 @@ import {
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
+import { ladderKey, nextClickRung, nextStuckRung, reaskNote, STUCK_REASK_NOTE, type Failed } from "./ladder";
+import { MAX_BATCH } from "./explore-schema";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
   cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, reopenHint, ruleAskDue, steerState, steerWay, takeHint,
@@ -141,6 +143,8 @@ interface Live {
   polls?: number;
   /** CORE2-4: the in-flight act's postcondition on the last look (settleAct reads it). */
   postVerdict?: PostResult;
+  /** CORE3-A2: the act decide() is about to send is a rung of the retry ladder. */
+  rung?: boolean;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -333,12 +337,33 @@ async function advance(l: Live): Promise<void> {
       await db(l, (t) => updateTraining(t, l.runId, (x) => { x.idle = { n: idle + 1, sig, saved: x.steps.length }; }));
     }
 
+    // CORE3-A2 (owner decision, R7 changed): the rest of a list of safe acts the explorer sent in one call. Each entry is
+    // resolved on the page as it is NOW (by role + label), checked like any act, and saved as its own step.
+    if (snap && tr.batch) {
+      const next = await takeBatched(l, snap, tr);
+      if (next) {
+        const decided = await decide(l, snap, next);
+        if (decided === "again") continue;
+        return;
+      }
+    }
+
+    // CORE3-A2 (plan row 3): a failed click goes down the retry ladder in code before the model is asked again.
+    let full = false;
+    if (snap && tr.ladder?.go) {
+      const r = await ladderStep(l, snap, tr);
+      if (r === "sent" || r === "human") return;
+      if (r === "again") continue;
+      full = true; // "reask": the model gets the full table and the failure fact
+    }
+
     // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
     const res = await db(l, async (t) => {
       try {
         return await explore(t, {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
+          ...(full ? { full: true } : {}),
           done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
           note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
@@ -358,10 +383,87 @@ async function advance(l: Live): Promise<void> {
       await failTry(l, `The AI answer could not be used (${res.code}).`);
       continue;
     }
-    const decided = await decide(l, snap, res.act);
+    const first = await planBatch(l, snap, res.acts);
+    const decided = await decide(l, snap, first);
     if (decided === "again") continue;
     return;
   }
+}
+
+/** Ops a list of acts may continue with after the first one: plain page acts, never a gate, a page open or a question. */
+const BATCH_OPS = new Set<string>(["CLICK", "TYPE", "SELECT"]);
+
+/**
+ * CORE3-A2: the first act of the explorer's list is done now; the others are kept (durable) as role + label entries
+ * for the next turns. Only CLICK / TYPE / SELECT of a labelled, non-secret element; the list ends at the first act that
+ * is anything else. No snapshot, or a first act that is not a page act: no list.
+ */
+async function planBatch(l: Live, snap: Snapshot | undefined, acts: ExploreAct[]): Promise<ExploreAct> {
+  const [first, ...rest] = acts as [ExploreAct, ...ExploreAct[]];
+  const keep: NonNullable<TrainingLoopState["batch"]>["acts"] = [];
+  if (snap && BATCH_OPS.has(first.op)) {
+    for (const a of rest.slice(0, MAX_BATCH - 1)) {
+      const el = a.target_id !== undefined ? snap.els.find((e) => e.id === a.target_id) : undefined;
+      if (!BATCH_OPS.has(a.op) || !el || el.secret || el.label === undefined) break;
+      keep.push({ op: a.op as "CLICK" | "TYPE" | "SELECT", role: el.role, label: el.label, ...(a.value ? { value: a.value } : {}), ...(a.option ? { option: a.option } : {}), reason: a.reason, ...(a.plan_step ? { plan_step: a.plan_step } : {}) });
+    }
+  }
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.batch = keep.length && snap ? { acts: keep, expect: tr.steps.length + 1, path: snap.url_path } : undefined; }));
+  return first;
+}
+
+/**
+ * CORE3-A2: the next entry of the kept list, as an act on THIS page, or undefined (the list is dropped) when anything
+ * changed in between: a failed try, a retry in progress, another saved-step count (a human step, a gate), another
+ * address, or the entry's element is not found exactly once.
+ */
+async function takeBatched(l: Live, snap: Snapshot, tr: TrainingLoopState): Promise<ExploreAct | undefined> {
+  const b = tr.batch;
+  if (!b) return undefined;
+  const next = b.acts[0];
+  const ids = next ? snap.els.filter((e) => e.role === next.role && e.label === next.label && !e.secret).map((e) => e.id) : [];
+  const ok = !!next && tr.tries === 0 && !tr.ladder?.go && !tr.lastError && b.expect === tr.steps.length && b.path === snap.url_path && ids.length === 1;
+  await db(l, (t) => updateTraining(t, l.runId, (x) => {
+    if (!ok || !x.batch) { x.batch = undefined; return; }
+    x.batch.acts.shift();
+    x.batch.expect += 1;
+    if (!x.batch.acts.length) x.batch = undefined;
+  }));
+  if (!ok || !next) return undefined;
+  return { op: next.op, target_id: ids[0]!, ...(next.value ? { value: next.value } : {}), ...(next.option ? { option: next.option } : {}), reason: next.reason, ...(next.plan_step ? { plan_step: next.plan_step } : {}) };
+}
+
+const dropBatch = (tr: TrainingLoopState) => { tr.batch = undefined; };
+
+/**
+ * CORE3-A2 (plan row 3): the next rung after a failed click: other way to press it, the same label elsewhere, then the
+ * model again with the full table. "sent" = a code act left; "again" = a rung was not usable, look again; "reask" = go on to
+ * the explorer; "human" = every rung is used (the human step was opened).
+ */
+async function ladderStep(l: Live, snap: Snapshot, tr: TrainingLoopState): Promise<"sent" | "again" | "reask" | "human"> {
+  const st = tr.ladder!;
+  const m = /^[^|]*\|([^:]*):([\s\S]*)$/.exec(st.key);
+  const role = m?.[1] ?? "";
+  const label = m && m[2] !== "" ? m[2] : undefined;
+  const on = label === undefined ? undefined : snap.els.find((e) => e.role === role && e.label === label);
+  const failed: Failed = { id: on?.id ?? -1, role, ...(label !== undefined ? { label } : {}), ...(on?.search ? { search: true } : {}) };
+  const typed = [...tr.steps].reverse().find((s) => s.op === "TYPE" && s.value && (s.target?.role === "textbox" || s.target?.role === "combobox"));
+  const intent = lastIntent(tr);
+  const rung = nextClickRung({ snap, state: st, failed, searchValue: typed?.value, note: reaskNote(intent, (tr.lastError ?? "it had no effect").slice(0, 100)) });
+  if (rung.do === "human") {
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { x.ladder = undefined; dropBatch(x); }));
+    await humanStep(l, intent);
+    return "human";
+  }
+  if (rung.do === "reask") {
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { if (x.ladder) { x.ladder.used.push("reask"); x.ladder.go = undefined; } x.lastError = rung.note; }));
+    return "reask";
+  }
+  await db(l, (t) => updateTraining(t, l.runId, (x) => { if (x.ladder) { x.ladder.used.push(rung.rung); x.ladder.tried.push(rung.tried); x.ladder.go = undefined; } }));
+  l.rung = true;
+  const out = await decide(l, snap, rung.act);
+  l.rung = undefined;
+  return out === "again" ? "again" : "sent";
 }
 
 const lastIntent = (tr: TrainingLoopState) => (tr.lastError?.match(/^"([^"]+)"/)?.[1] ?? "the next step");
@@ -407,6 +509,20 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
         return true;
       }));
       if (graced) return "again";
+      // CORE3-A2 (plan row 3): STUCK enters the ladder, not the human: one fresh look and a re-ask (full table, the
+      // note that several fitting elements are not a reason to stop), then the human.
+      const stuckState = (await current(l))?.tr.ladder;
+      if (nextStuckRung(stuckState?.kind === "stuck" && stuckState.key === ladderKey(snap.page_sig) ? stuckState : undefined) === "look_and_reask") {
+        await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+          tr.ladder = { key: ladderKey(snap.page_sig), kind: "stuck", used: ["look"], tried: [] };
+          tr.lastError = STUCK_REASK_NOTE;
+          dropBatch(tr);
+        }));
+        l.snap = undefined; // the look rung: a fresh snapshot, then the explorer is asked again with the note
+        askSnapshot(l);
+        return "done";
+      }
+      await db(l, (t) => updateTraining(t, l.runId, (tr) => { tr.ladder = undefined; }));
       await humanStep(l, intent);
       return "done";
     }
@@ -604,7 +720,13 @@ async function noSite(l: Live, intent: string) {
  * Sends one act. The act is written as in flight (durable) in the same tx that checks the run is running with no gate
  * open (R4); the value (TYPE / SELECT by name) is read there too and leaves once in the `do` frame's `value` extra.
  */
-async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string, o: { post?: Post; heal?: boolean } = {}): Promise<"again" | "done"> {
+async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent: string, o: { post?: Post; heal?: boolean; ladder?: boolean } = {}): Promise<"again" | "done"> {
+  if (l.rung) { o = { ...o, ladder: true }; l.rung = undefined; }
+  // CORE3-A2 (plan row 2): a TYPE into a search box (by the page's markup) is followed by Enter, owned by code. Not a
+  // Send: no Yes. The AI never names it.
+  const tgt = act.target_id !== undefined ? snap?.els.find((e) => e.id === act.target_id) : undefined;
+  const search = tgt?.search === true && !tgt.secret;
+  const submit = act.op === "TYPE" && search && (tgt?.role === "textbox" || tgt?.role === "combobox");
   const clean = zRunAct.safeParse({
     op: act.op, reason: intent.slice(0, 120),
     ...(act.target_id !== undefined ? { target_id: act.target_id } : {}),
@@ -612,6 +734,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     ...(act.option !== undefined && act.value === undefined ? { option: act.option } : {}),
     ...(act.file !== undefined ? { file: act.file } : {}),
     ...(act.url !== undefined ? { url: act.url } : {}),
+    ...(submit ? { submit: true } : {}),
   });
   if (!clean.success) { await failTry(l, `"${intent}": the action was not complete (${clean.error.issues[0]?.message ?? "invalid"}).`); return "again"; }
   const a = clean.data;
@@ -640,6 +763,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
         ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
         ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
         ...(post ? { post: post as { kind: string } } : {}), ...(o.heal ? { heal: true as const } : {}),
+        ...(a.submit ? { submit: true as const } : {}), ...(search ? { search: true as const } : {}), ...(o.ladder ? { ladder: true as const } : {}),
       };
       if (act.plan_step && ls.plan) ls.planAt = Math.min(act.plan_step, ls.plan.length);
       tr.seen = seen;
@@ -865,7 +989,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
  */
 function lookAgain(l: Live, inf: NonNullable<TrainingLoopState["inFlight"]>, after: Snapshot): boolean {
   if (inf.op !== "CLICK" || !l.result?.ok || (l.relooks ?? 0) >= MAX_RELOOKS) return false;
-  if (clickEffect(l.before, after, l.result.check) !== "unsettled") return false;
+  if (clickEffect(l.before, after, l.result.check, { search: l.before?.els.find((e) => e.id === inf.targetId)?.search === true }) !== "unsettled") return false;
   l.relooks = (l.relooks ?? 0) + 1;
   clearTimeout(l.timer);
   l.timer = setTimeout(() => void enqueue(l, "reply timeout", () => lostReply(l, inf.id)), REPLY_MS);
@@ -890,7 +1014,8 @@ async function settleAct(l: Live, after: Snapshot) {
       const inf = tr.inFlight;
       if (!inf) return;
       tr.inFlight = undefined;
-      const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check) : undefined;
+      const clicked = before?.els.find((e) => e.id === inf.targetId);
+      const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check, { search: clicked?.search === true }) : undefined;
       let verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
       // CORE2-4 (PC-1, PC-3): the act ran but the page does not show its postcondition: the step is NOT done (not
       // saved, no tick). An open_item that failed gets code's one self-heal next (healStep), once per step.
@@ -905,14 +1030,30 @@ async function settleAct(l: Live, after: Snapshot) {
       // that ran: the loop guard then stops the explorer from pressing the same control again and again.
       const ran = !verdict.pass && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect" || postFailed);
       if (!verdict.pass) {
-        tr.tries += 1;
-        tr.lastError = `"${inf.reason}" did not work: ${verdict.why}.${ran ? " The click ran; clicking the same element again will not help. Check that what it needs is on the page, or choose another action." : ""}`.slice(0, 300);
+        // CORE3-A2: a failed act ends any batch; a rung of the ladder that failed is not a model try (the ladder counts it).
+        tr.batch = undefined;
+        if (!inf.ladder) tr.tries += 1;
+        const search = inf.search === true && effect === "none";
+        tr.lastError = `"${inf.reason}" did not work: ${verdict.why}.${search ? " The search has not run: no results appeared and the address did not change. Code will try another way." : ran ? " The click ran. Check that what it needs is on the page, or choose another action." : ""}`.slice(0, 300);
+        // CORE3-A2 (plan row 3): a click that did nothing enters the code's retry ladder, not the human step.
+        if (inf.op === "CLICK" && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect" || r?.failure === "no_match") && before) {
+          const f = before.els.find((e) => e.id === inf.targetId);
+          const key = ladderKey(before.page_sig, f);
+          const sameKey = tr.ladder?.key === key;
+          tr.ladder = { key, kind: "click", go: true, used: sameKey ? tr.ladder!.used : [], tried: [...new Set([...(sameKey ? tr.ladder!.tried : []), ...(inf.targetId !== undefined ? [inf.targetId] : [])])] };
+        }
         if (!ran) return;
       } else {
         tr.tries = 0;
         tr.lastError = undefined;
+        if (!inf.ladder) tr.ladder = undefined; // a rung that worked keeps the ladder's memory (no second Enter rung)
+        else if (tr.ladder) tr.ladder.go = undefined;
+        // CORE3-A2: a list of acts goes on only while the page stays the same; a new address ends it.
+        if (tr.batch && (after.url_path !== tr.batch.path || (inf.op === "CLICK" && before && after.page_sig !== before.page_sig))) tr.batch = undefined;
       }
-      if (inf.op !== "SCROLL" && inf.op !== "WAIT") {
+      // CORE3-A2 (plan row 2): the loop guard remembers only an act with a VERIFIED effect, so a retry of an act that
+      // did nothing (the first click only closed the suggestions) is never blocked as "repeating".
+      if (verdict.pass && inf.op !== "SCROLL" && inf.op !== "WAIT") {
         // Loop guard memory: the act that ran, as a value-blind key (the same key decide() builds for the next proposal).
         const on = before?.els.find((e) => e.id === inf.targetId);
         const key = actKey({ op: inf.op, value: inf.value, option: inf.option, file: inf.file, url: inf.url, target_id: inf.targetId }, on);
@@ -950,6 +1091,7 @@ async function settleAct(l: Live, after: Snapshot) {
         op: inf.op, value: inf.value, option: inf.option, file: inf.file,
         expect: expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
       });
+      if (inf.submit) step.submit = true; // CORE3-A2: the replay presses Enter after typing, as this run did
       // CORE2-4 (PC-4): the checked postcondition goes with the step (templates only), so the replay checks the same.
       if (post) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");
@@ -1047,6 +1189,7 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
     for (const it of items) if (it.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { runId: l.runId, name: it.name, label: it.label });
     await updateTraining(t, l.runId, (tr, ls) => {
       tr.phase = "ask";
+      dropBatch(tr);
       tr.ask = items.map((i) => i.name);
       tr.lastError = undefined;
       ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), ...items.filter((i) => i.name.startsWith("session.")).map((i) => i.name)])].slice(0, 200);
@@ -1077,6 +1220,7 @@ const withPlan = (goal: string, plan: readonly string[] | undefined) =>
  */
 async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: boolean; intent?: string; reviewed?: boolean; target?: SnapEl }) {
   await clearInFlight(l, undefined, false);
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { dropBatch(tr); tr.ladder = undefined; })); // CORE3-A2: a gate ends any list
   if (!isStepGate(kind)) return humanStep(l, o.intent ?? "the next step"); // BLOCKED / MISSING_DATA / PORTAL_DOWN: not a gate
   const snap = l.snap;
   const scan = snap ? scanGates(snap) : undefined;
@@ -1512,6 +1656,7 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
 
 async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
+  await db(l, (t) => updateTraining(t, l.runId, (tr) => { dropBatch(tr); tr.ladder = undefined; }));
   const text = intent.slice(0, 120) || "the next step";
   let tries = 0;
   let stepId = "";
