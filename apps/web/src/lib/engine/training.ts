@@ -34,6 +34,7 @@ import {
 } from "@orchesh/shared";
 import { diffSnapshots, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
+import { auditAs } from "../audit";
 import { later } from "../later";
 import { modeForHosts } from "../gov";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -52,7 +53,7 @@ import { stepLabel } from "../step-label";
 import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, isSearchSubmit, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
-  approveTargetFor, manualLabels, nameFrom, stepIdOf,
+  approveTargetFor, manualLabels, nameFrom, stepIdOf, skillFilesOf,
 } from "./step-saver";
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
@@ -82,6 +83,14 @@ import { handSeenOf, handSent, refreshSeen } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
 import { asPost, checkPost, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
 import { paramHashes } from "./replay-v4";
+import { strictMatch } from "@orchesh/resolver";
+import { mergeExtend, nextExtendStep, extendSaved } from "./extend";
+import { coverNames, coverWords, takeCover } from "./cover";
+import { endExtend } from "./finish";
+import { approveCheck } from "./approve";
+import { approveTargetOf } from "./step-saver";
+import { zRecipe } from "@orchesh/shared";
+import { loadVerifiedSkill } from "@orchesh/db";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
 import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
 
@@ -179,6 +188,8 @@ interface Live {
   directFailed?: boolean;
   /** The user's hints when the cache rows were stored: a new hint empties the cache. */
   locHints?: string;
+  /** EXT: the act decide() is about to send is a saved step of the skill an extend run plays (code's own act: no loop guard). */
+  prefix?: boolean;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -365,7 +376,7 @@ async function advance(l: Live): Promise<void> {
       const sig = snap.page_sig;
       const idle = tr.idle && tr.idle.sig === sig && tr.idle.saved === tr.steps.length ? tr.idle.n : 0;
       if (idle >= MAX_IDLE_CALLS) {
-        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.steps = collapseRepeats(x.steps); x.recent = []; x.repeatWarnedAt = undefined; }));
+        await db(l, (t) => updateTraining(t, l.runId, (x) => { x.steps = collapseRepeats(x.steps, protectOf(x)); x.recent = []; x.repeatWarnedAt = undefined; }));
         return humanStep(l, `the next step (the AI tried ${MAX_IDLE_CALLS} times and the page did not move on)`);
       }
     }
@@ -413,6 +424,14 @@ async function advance(l: Live): Promise<void> {
         return;
       }
       dropDirectRetry(l);
+    }
+
+    // EXT: an extend run plays the saved skill's steps first, as code acts (decide() -> send -> settleAct -> saveStep: the same
+    // checks, gates, postconditions, records and labels). When they are done the explorer takes over with the same state.
+    if (tr.extend?.keep) {
+      const r = await extendTurn(l, snap, tr);
+      if (r === "again") continue;
+      if (r === "done") return;
     }
 
     // D-core3-b5: the plan's next item is "Search the <noun>", the site has a search template, the page has a search box and the
@@ -491,6 +510,59 @@ async function advance(l: Live): Promise<void> {
     return;
   }
 }
+
+/**
+ * EXT: one turn of an extend run's own steps. "handover" = the saved steps are done: the explorer goes on; "again" = look again
+ * (a step was skipped or not sent); "done" = an act left, or the run waits (a gate, a value, the owner).
+ */
+async function extendTurn(l: Live, snap: Snapshot | undefined, tr: TrainingLoopState): Promise<"handover" | "again" | "done"> {
+  const ex = tr.extend!;
+  const next = nextExtendStep(ex);
+  if (!next) {
+    if (ex.carried === undefined) await db(l, (t) => updateTraining(t, l.runId, (x) => { if (x.extend && x.extend.carried === undefined) x.extend.carried = x.steps.length; }));
+    return "handover";
+  }
+  const st = next.step;
+  if (!snap) {
+    // No page yet: code opens the run's start page itself (the site flow), no model call.
+    if (l.noPage && tr.startUrl && tr.tries < MAX_TRIES) { await noSite(l, "open the start page"); return "done"; }
+    return "handover";
+  }
+  // A failed saved step has been through the code's ladder and heal already (above). A plain miss (a stale target, a page still
+  // moving) is tried again on the fresh page, like the explorer's own tries; after MAX_TRIES the owner is asked, never a new rule.
+  if (tr.tries >= MAX_TRIES) { await humanStep(l, st.intent); return "done"; }
+  if (next.phase === "body" && ex.iter === undefined) await db(l, (t) => updateTraining(t, l.runId, (x) => { if (x.extend) { x.extend.iter = 1; x.extend.bodyAt = 0; } }));
+  // A saved gate step the page does not show now (already signed in): nothing to wait for. The detector opened every gate it saw.
+  if (st.gate && st.gate !== "SUBMIT") {
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { extendSaved(x.extend, { gate: null, by: "gate" }); }));
+    return "again";
+  }
+  const hashes = await db(l, (t) => paramHashes(t, l.runId, []));
+  const asked = st.gate ? approveTargetOf(st) : undefined;
+  const m = st.gate
+    ? (asked ? snap.els.filter((e) => e.role === asked.role && !e.secret && (asked.label !== undefined ? e.label === asked.label : e.key === asked.key)) : [])
+    : (() => { const r = strictMatch(st, snap, hashes); return r.el ? [r.el] : []; })();
+  if (m.length !== 1) { await failTry(l, `"${st.intent.slice(0, 80)}": its control is not on this page exactly once.`); return "again"; }
+  const op = st.gate ? "CLICK" : st.op;
+  if (op !== "CLICK" && op !== "TYPE" && op !== "SELECT" && op !== "UPLOAD") {
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { extendSaved(x.extend, { gate: null, by: "ai" }); }));
+    return "again";
+  }
+  // R2: the intent that goes into the act (and from there into the explorer's "done" list) is masked like a save does it.
+  const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
+  const reason = (normaliseSteps([st], tagOf)[0]?.intent ?? st.intent).slice(0, 120);
+  const act: ExploreAct = {
+    op, target_id: m[0]!.id, reason,
+    ...(op === "TYPE" || op === "SELECT" ? (st.value && st.value !== "UNBOUND" ? { value: st.value } : st.option !== undefined ? { option: st.option } : {}) : {}),
+    ...(op === "UPLOAD" && st.file ? { file: st.file } : {}),
+  };
+  l.prefix = true;
+  try { return (await decide(l, snap, act)) === "again" ? "again" : "done"; } finally { l.prefix = undefined; }
+}
+
+/** EXT: the steps an extend run plays are never folded as repeats (the loop's iterations are the same step on purpose). */
+const protectOf = (tr: TrainingLoopState): ReadonlySet<string> | undefined =>
+  tr.extend ? new Set(tr.steps.slice(0, tr.extend.carried ?? tr.steps.length).map((s) => s.id)) : undefined;
 
 /** Ops a list of acts may continue with after the first one: plain page acts, never a gate, a page open or a question. */
 const BATCH_OPS = new Set<string>(["CLICK", "TYPE", "SELECT"]);
@@ -722,7 +794,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     const name = nameFrom("session", act.value!);
     if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: never typed by the AI
     // CORE3-VALS: the run id is a built-in for code-written recipe steps; an AI act never types it into a page (code fact).
-    if (name === RUN_ID_NAME) { await failTry(l, RUN_ID_NOTE(intent)); return "again"; }
+    if (name === RUN_ID_NAME && !l.prefix) { await failTry(l, RUN_ID_NOTE(intent)); return "again"; }
     const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
     const label = known?.label ?? el?.label ?? labelOfName(name);
     const usable = !!known?.filled && known.valid;
@@ -745,7 +817,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   }
   // CORE3-A2: a rung of the retry ladder is code's own act (its other way is the same TYPE as the one just before), so the
   // loop guard, which stops the MODEL repeating itself, does not apply to it.
-  if (act.op !== "SCROLL" && act.op !== "WAIT" && !l.rung) {
+  if (act.op !== "SCROLL" && act.op !== "WAIT" && !l.rung && !l.prefix) {
     const guard = await repeatGuard(l, snap, act, el, intent);
     if (guard !== "go") return guard;
   }
@@ -810,7 +882,7 @@ async function repeatGuard(l: Live, snap: Snapshot | undefined, act: ExploreAct,
     return "again";
   }
   await db(l, (t) => updateTraining(t, l.runId, (tr) => {
-    tr.steps = collapseRepeats(tr.steps);
+    tr.steps = collapseRepeats(tr.steps, protectOf(tr));
     tr.recent = [];
     tr.repeatWarnedAt = undefined;
     tr.lastError = `"${intent.slice(0, 80)}" was repeated with no progress.`;
@@ -1383,6 +1455,7 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
     position: tr.steps.length - 1, savedStepId: step.id,
   });
   if (by !== "ai" && ls.plan) ls.planDone = planDoneAfter(ls.plan, ls.planDone ?? 0, step.intent); // M12 J2: a gate / user step ticks the checklist too
+  extendSaved(tr.extend, step); // EXT: an extend run's plan moves on (the prefix, then each send of the loop)
 }
 
 // ── ASK (missing_data) ─────────────────────────────────────────────────────
@@ -1463,6 +1536,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   let review = false;
   let secret: string | null = null; // M12 J4: in memory only until the one secret_fill frame leaves
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
+  let coverGate: string | undefined; // EXT: this Send is covered by the owner's one Yes for the loop
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
     const held = kind === "SUBMIT" && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
@@ -1501,8 +1575,18 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     // M12 J3 (D-cc2): SUBMIT asks "Click <label> on <site>?" [Yes] [No, do this instead]. The user may still press it
     // in the site and say so (the continue / done words): the gate stays an ordinary SUBMIT gate on the server.
     if (mayApprove(kind) && g?.target) {
-      await appendRunCard(t, l.userId, l.sessionId, approveCard(l.runId, gate.id, g.target, site), l.runId);
+      // EXT / D-cc2 (7 Dec): a Send inside the loop an extend run plays. The first asks once for all N; a later one is approved by
+      // the cover while it still holds (same run, step, count and values), else it is asked as usual.
+      const ex = cur.training?.extend;
+      const rp = ex?.repeat && ex.iter ? ex.repeat : undefined;
+      const body = rp ? (ex!.keep ?? []).filter((s) => rp.stepIds.includes(s.id)) : [];
+      const sendId = rp?.stepIds.at(-1);
+      const taken = rp && sendId && ex!.iter! > 1 ? await takeCover(t, l.runId, { stepId: sendId, count: rp.count, names: coverNames(body) }) : "none";
+      const fm = Object.fromEntries((await runValueNames(t, l.runId)).map((v) => [v.name, { label: v.label }]));
+      const words = rp && rp.count > 1 && ex!.iter === 1 ? coverWords({ steps: ex!.keep ?? [], repeat: { from: rp.stepIds[0]!, to: sendId!, count: rp.countName } }, fm as never) : undefined;
+      await appendRunCard(t, l.userId, l.sessionId, approveCard(l.runId, gate.id, g.target, site, words && rp ? { count: rp.count, ...words } : undefined), l.runId);
       approveGate = gate.id;
+      if (taken === "covered") coverGate = gate.id;
       return;
     }
     if (pw && host && g && !g.filled) {
@@ -1534,6 +1618,16 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     sendToRun(l.runId, approveGate ? { t: "gate", gate: kind, gate_id: approveGate, approve: true } : { t: "gate", gate: kind });
     sendToRun(l.runId, { t: "focus_tab" });
   } else if (approveGate) sendToRun(l.runId, { t: "gate", gate: kind, gate_id: approveGate, approve: true }); // D-core2-2d
+  if (coverGate) {
+    // EXT: the same check and the same frame as the owner's Yes, with its own audit row (every send is its own row).
+    const frame = await db(l, async (t) => {
+      const c = await approveCheck(t, l.runId, coverGate!);
+      if (!c.ok) return null;
+      await auditAs(t, { userId: l.userId, actor: "system" }, "run.approve_click", l.runId, `covered by the owner's Yes for the loop: gate ${coverGate}`.slice(0, 200));
+      return c.frame;
+    });
+    if (frame) sendToRun(l.runId, frame);
+  }
   if (secret !== null && snap && host) {
     const value = secret;
     secret = null;
@@ -2383,6 +2477,8 @@ async function finish(l: Live, note?: string) {
     brainEventLater(l.userId, l.runId, "failed"); // M10 I8
     return void runStatusChanged(l.runId, S.failed);
   }
+  // EXT: an extend run keeps the skill's own steps byte for byte and tidies only the new ones (finishExtendRun).
+  if (tr.extend?.keep && tr.extend.carried !== undefined) return finishExtendRun(l, tr, note);
   // A step the explorer repeated on the same page is saved once (the loop guard stops repeats; this covers old runs).
   // CORE2-3 (RC-3, RC-10): labels and intents that hold a value become {param} first, so the tidy model never sees one.
   const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
@@ -2445,6 +2541,62 @@ async function finish(l: Live, note?: string) {
   lives.delete(l.runId);
   runStatusChanged(l.runId, S.done); // gateway closes the socket with 1000
   brainEventLater(l.userId, l.runId, "done"); // M10 I8
+}
+
+/**
+ * EXT: the end of an extend run. The skill's own steps (the prefix, and the loop body once) are kept byte for byte; the steps the
+ * explorer learned after them are normalised, tidied and checked like any learning run's; the recipe declares the loop. Nothing is
+ * written as a skill yet: the owner chooses on the end card (finishExtend: update / new / none), so the run ends `done` with both
+ * drafts' common content in `loopState.training.extend.draft`.
+ */
+async function finishExtendRun(l: Live, tr: TrainingLoopState, note?: string) {
+  const ex = tr.extend!;
+  const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
+  const all = normaliseSteps(collapseRepeats(tr.steps.slice(ex.carried)), tagOf);
+  let steps = all;
+  let tidied: Awaited<ReturnType<typeof tidy>> | null = null;
+  if (all.length) {
+    tidied = await db(l, async (t) => {
+      try {
+        return await tidy(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, all.map((s) => ({ id: s.id, intent: s.intent, op: s.op, target: s.target, value: s.value, gate: s.gate ?? null, by: s.by })));
+      } catch (e) {
+        if (e instanceof AiError) return null;
+        throw e;
+      }
+    });
+    if (tidied) {
+      const by = new Map(tidied.steps.map((s) => [s.id, s]));
+      steps = all.map((s) => {
+        const t = by.get(s.id);
+        return t ? { ...s, intent: (t.intent.trim() || s.intent).slice(0, 80), ...(s.gate ? {} : { idempotent: t.idempotent }) } : s;
+      });
+    }
+    steps = checkSavedSteps(steps).steps;
+  }
+  try {
+    await db(l, async (t) => {
+      const old = await t.transaction(async (sp) => (await loadVerifiedSkill(sp, ex.skillId)).recipe);
+      const fresh = steps.length ? toFormat4({ steps, startUrl: tr.startUrl, host: tr.domains[0], pageOf: tr.pageOf ?? {}, tagOf }) : null;
+      const recipe = mergeExtend(old, ex.keep!, { steps: fresh?.steps ?? steps, ...(fresh?.pages ? { pages: fresh.pages } : {}), ...(fresh?.params ? { params: markFacts(fresh.params, steps, tidied?.facts) } : {}) },
+        { ...(ex.repeat ? { repeat: ex.repeat } : {}), domains: tr.domains, name: old.name });
+      const checked = zRecipe.safeParse(recipe);
+      if (!checked.success) throw new Error(`extend recipe: ${checked.error.issues[0]?.message ?? "invalid"}`);
+      const labels = new Map((await runValueNames(t, l.runId)).map((v) => [v.name, v.label]));
+      const files = skillFilesOf(recipe.steps, labels);
+      await endExtend(t, { userId: l.userId, runId: l.runId }, {
+        recipe, fieldmap: files.fieldmap, gates: files.gates, oldSteps: ex.keep!, newSteps: recipe.steps.slice(ex.keep!.length),
+        name: old.name, ...(note ?? tr.note ? { note: (note ?? tr.note)! } : {}),
+      });
+    });
+  } catch (e) {
+    logErr("extend draft", l.runId, e);
+    await pauseWith(l, SKILL_MSG_TERMS.notTurned, "UNKNOWN");
+    await db(l, (t) => updateTraining(t, l.runId, (x) => { x.phase = "explore"; }));
+    return;
+  }
+  lives.delete(l.runId);
+  runStatusChanged(l.runId, S.done);
+  brainEventLater(l.userId, l.runId, "done");
 }
 
 // ── Controls (CONTRACT §8) ─────────────────────────────────────────────────

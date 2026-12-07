@@ -4,6 +4,7 @@
  * words); no card ever holds a value or a secret. Pure: unit-tested in hands-cards.test.ts.
  */
 import type { TemplateCardValue } from "../../components/templates/parse";
+import { COVER_MARK } from "./cover";
 import { handoffWords, siteName } from "../../components/templates/handoff"; // relative: node:test has no "@/" alias
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -11,7 +12,26 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 export const controlWords = (t: { label?: string }) => clip((t.label ?? "").replace(/\s+/g, " ").trim(), 40) || "the submit button";
 
 /** J3: "Click Submit on <site>?" [Yes] [No, do this instead]. Yes / No are `approve_click` / `reject_click`. */
-export function approveCard(runId: string, gateId: string, target: { label?: string }, site: string | null | undefined): TemplateCardValue {
+export function approveCard(
+  runId: string, gateId: string, target: { label?: string }, site: string | null | undefined,
+  /** EXT / D-cc2 (7 Dec): the first Send of a declared loop asks once for all `count` sends (labels only, never values). */
+  loop?: { count: number; message?: string; contact?: string },
+): TemplateCardValue {
+  if (loop && loop.count > 1) {
+    const what = [loop.message ? `**${clip(loop.message, 40)}**` : "the message", loop.contact ? `to **${clip(loop.contact, 40)}**` : ""].filter(Boolean).join(" ");
+    return {
+      t: "text", v: 1,
+      data: {
+        markdown: `Send ${what}, ${loop.count} times?`,
+        buttons: [
+          // [Yes, N]: the same approve_click with the gate id marked (engine/cover.ts COVER_MARK); the count is the run's own.
+          { label: `Yes, ${loop.count}`, action: { type: "approve_click", runId, gateId: `${gateId}${COVER_MARK}` } },
+          { label: "one at a time", action: { type: "approve_click", runId, gateId } },
+          { label: "No", action: { type: "reject_click", runId, gateId } },
+        ],
+      },
+    };
+  }
   return {
     t: "text", v: 1,
     data: {

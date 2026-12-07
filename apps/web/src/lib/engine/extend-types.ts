@@ -6,7 +6,7 @@
  * then hands over to the explorer for the extra part of the order, optionally with a loop ("send it N times").
  */
 import type { RecipeStep } from "@orchesh/shared";
-import type { Tx } from "@orchesh/db";
+import type { TrainingExtend, Tx } from "@orchesh/db";
 
 /** The most times one declared loop may run. Over it, or no valid count, FINORCH asks (never clamps). */
 export const REPEAT_MAX = 20;
@@ -14,18 +14,11 @@ export const REPEAT_MAX = 20;
 /** The name of the loop's count param (a `number` param of the recipe; the run holds it as a session value). */
 export const REPEAT_COUNT_NAME = "session.repeat_count" as const;
 
-/** `loopState.training.extend` of an extend run. */
-export type ExtendState = {
-  /** The saved subagent the run extends (the `skills` row id lane X routed to; `skillId` is the version used). */
-  subagentId: string;
-  skillId: string;
-  /** Step ids of the saved skill that run first, as code acts (the steps before its first Send / Submit). */
-  prefixSteps: string[];
-  /** How many prefix steps are played so far (the prefix is done when played === prefixSteps.length). */
-  played: number;
-  /** A declared loop over the skill's own steps: `count` times (1..REPEAT_MAX), by code. */
-  repeat?: { stepIds: string[]; countName: typeof REPEAT_COUNT_NAME; count: number };
-};
+/**
+ * `loopState.training.extend` of an extend run: {subagentId, skillId, prefixSteps, played, repeat?: {stepIds, countName,
+ * count}} plus the engine's own bookkeeping (keep, carried, iterations, draft, decided). Defined in @orchesh/db.
+ */
+export type ExtendState = TrainingExtend;
 
 /** What lane X passes to `startTrainingRun` to start an extend run (the order's values are filled as for any run). */
 export type StartTrainingExtend = { extendOf: string; repeatCount?: number };
@@ -43,10 +36,10 @@ export type FinishExtendResult =
   | { choice: "update" | "new"; written: true; subagentId: string; skillId: string; version: number };
 
 /**
- * lane X's end-card handler calls this inside its own `withRequestUser` tx. Throws a RunError when the run is not an extend
+ * lane X's end-card handler calls this inside its own `withRequestUser` tx (`o.name` = the new skill's name for "new"). Throws a RunError when the run is not an extend
  * run or its drafts are not ready (the run has not finished). Defined in `engine/finish.ts`.
  */
-export type FinishExtend = (tx: Tx, runId: string, choice: FinishExtendChoice) => Promise<FinishExtendResult>;
+export type FinishExtend = (tx: Tx, runId: string, choice: FinishExtendChoice, o?: { name?: string }) => Promise<FinishExtendResult>;
 
 /**
  * The prefix of a saved skill: its steps before the first Send / Submit step (a SUBMIT gate step, or a step whose kind or

@@ -10,13 +10,19 @@ import { and, eq, gateEvents, isNull, loadVerifiedSkill, runs, type Tx } from "@
 import { mayApprove, type ApproveTarget } from "@orchesh/shared";
 import { approveRunOk } from "./hands-rules";
 import { approveTargetOf } from "./step-saver";
+import { baseId, loopIds } from "./repeat";
+import { COVER_MARK, coverNames, grantCover } from "./cover";
+import { recipeDefaults, runRepeatCount } from "./swapin";
 
 type ApproveCheck =
   | { ok: true; frame: { t: "approve_click"; page_sig: string; target: ApproveTarget } }
   | { ok: false; why: "closed" | "unknown" };
 
 /** The open SUBMIT gate `gateId` of `runId` and the control it asks about; `closed` when the question is over. */
-export async function approveCheck(tx: Tx, runId: string, gateId: string): Promise<ApproveCheck> {
+export async function approveCheck(tx: Tx, runId: string, gateIdRaw: string): Promise<ApproveCheck> {
+  // EXT / D-cc2 (7 Dec): the loop card's [Yes, N] is this Yes with the gate id marked `~all` (COVER_MARK): one Yes for the N sends.
+  const all = gateIdRaw.endsWith(COVER_MARK);
+  const gateId = all ? gateIdRaw.slice(0, -COVER_MARK.length) : gateIdRaw;
   const [r] = await tx.select({ status: runs.status, mode: runs.mode, skillId: runs.skillId, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
   // D-rev12 (R4): only while the run runs or waits for the user: never paused (also parked for a side task), taken
   // over, queued, at review or ended.
@@ -27,13 +33,27 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string): Promi
   if (r.mode === "training") {
     const tg = r.ls.training?.gate;
     if (r.ls.training?.phase !== "gate" || tg?.kind !== g.kind || !tg.target || !/^[0-9a-f]{16}$/.test(tg.sig)) return { ok: false, why: "unknown" };
+    // EXT / D-cc2 (7 Dec): [Yes, N] on the first Send of a declared loop: one Yes covers the N sends (engine/cover.ts).
+    const ext = r.ls.training?.extend;
+    if (all && ext?.repeat && ext.iter === 1 && ext.repeat.count > 1 && ext.repeat.stepIds.length) {
+      const body = ext.keep?.filter((s) => ext.repeat!.stepIds.includes(s.id)) ?? [];
+      await grantCover(tx, runId, { stepId: ext.repeat.stepIds.at(-1)!, count: ext.repeat.count, names: coverNames(body) });
+    }
     return { ok: true, frame: { t: "approve_click", page_sig: tg.sig, target: tg.target } };
   }
   if (!r.skillId) return { ok: false, why: "unknown" };
-  const step = (await loadVerifiedSkill(tx, r.skillId)).recipe.steps.find((s) => s.id === g.stepId);
+  const recipe = (await loadVerifiedSkill(tx, r.skillId)).recipe;
+  // EXT: a loop's later iterations are `<id>.r<n>`: the saved step is the recipe's own.
+  const step = recipe.steps.find((s) => s.id === g.stepId) ?? recipe.steps.find((s) => !!recipe.repeat && s.id === baseId(g.stepId ?? ""));
   const target = approveTargetOf(step);
   // CORE2-3 (RC-5): a format 4 step names a page id, not a signature: the page the gate opened on (loop_state) is it.
   const sig = step && /^[0-9a-f]{16}$/.test(step.page) ? step.page : r.ls.approveSig;
   if (!step || !target || !sig || !/^[0-9a-f]{16}$/.test(sig)) return { ok: false, why: "unknown" };
+  if (all && recipe.repeat && g.stepId === baseId(g.stepId ?? "") && loopIds(recipe).includes(g.stepId ?? "")) {
+    const n = await runRepeatCount(tx, runId, recipeDefaults(recipe));
+    if (n.ok && n.count > 1) {
+      await grantCover(tx, runId, { stepId: g.stepId!, count: n.count, names: coverNames(recipe.steps.filter((x) => loopIds(recipe).includes(x.id))) });
+    }
+  }
   return { ok: true, frame: { t: "approve_click", page_sig: sig, target } };
 }

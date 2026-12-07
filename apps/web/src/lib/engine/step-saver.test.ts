@@ -5,7 +5,7 @@ import type { Check } from "@orchesh/shared";
 import type { SnapEl, Snapshot } from "@orchesh/snapshot";
 import { textHash } from "@orchesh/snapshot";
 import type { RecipeStep } from "@orchesh/shared";
-import { checkSavedSteps, clickEffect, expectPasses, labelsOf, manualIntent, manualLabels, isSearchSubmit } from "./step-saver";
+import { collapseRepeats, checkSavedSteps, clickEffect, expectPasses, labelsOf, manualIntent, manualLabels, isSearchSubmit } from "./step-saver";
 
 const snap = (page_sig: string, url_path: string, els: Omit<SnapEl, "id">[], text_hashes: string[] = []): Snapshot =>
   ({ page_sig, url_path, els: els.map((e, id) => ({ id, ...e })), text_hashes });
@@ -164,4 +164,11 @@ test("only the submit button of a search carries the search evidence rule, never
   const closed = snap("aaaa", "/", HOME);
   const open = snap("bbbb", "/", [...HOME, { role: "text", label: "suggestion one" }, { role: "text", label: "suggestion two" }]);
   assert.equal(clickEffect(closed, open, check({ page_changed: true }), { search: isSearchSubmit({ role: "textbox", search: true }) }), "changed");
+});
+
+test("EXT: collapseRepeats folds a repeated click but never a step in the keep set (a loop iteration, a played saved step)", () => {
+  const st = (id: string) => ({ id, intent: "click send", op: "CLICK", gate: null, by: "ai", target: { role: "button", label: ["Send"] } }) as unknown as RecipeStep;
+  const run = [st("s01"), st("s02"), st("s03")];
+  assert.deepEqual(collapseRepeats(run).map((x) => x.id), ["s01"], "an explorer repeat folds, as before");
+  assert.deepEqual(collapseRepeats(run, new Set(["s02", "s03"])).map((x) => x.id), ["s01", "s02", "s03"], "kept steps are never folded");
 });

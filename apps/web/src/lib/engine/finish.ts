@@ -8,12 +8,13 @@
  * `subagents` row placed under the chat's agent, else the agent of the site (CORE2-5 RN-2, `suggestPlacement`), and
  * `runs.skill_id` = the draft (written in the same tx that ends the run, so the replay loop never loads it).
  */
-import { agents, chatAgentSkill, eq, runs, setChatAgentSkill, subagents, transition, writeSkillVersion, type Tx } from "@orchesh/db";
+import { agents, approveAndSign, audit, chatAgentSkill, eq, RunError, runs, setChatAgentSkill, subagents, transition, writeSkillVersion, type Tx } from "@orchesh/db";
 import { ENUMS, type Recipe, type RecipeStep, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { keywordTokens } from "../teach-check";
 import { draftPlace } from "../teach";
 import { appendRunCard, resultCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
+import type { FinishExtend, FinishExtendResult } from "./extend-types";
 import { draftSteps, tagsOfRun, type PageSeen } from "./learn-v4";
 
 const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "subagent";
@@ -135,3 +136,63 @@ async function endWithDraft(
   await appendRunCard(tx, d.userId, d.sessionId, { ...card, data: { ...(card.data as object), save } });
   return skill.id;
 }
+
+// ── EXT: the end of an extend run ──────────────────────────────────────────
+
+/**
+ * The extend run ends `done` with its draft kept in its loop state (names and steps only): the skill's own steps byte for byte,
+ * the tidied new ones, the declared loop. No skill row is written until the owner chooses (finishExtend). In the caller's tx.
+ */
+export async function endExtend(
+  tx: Tx, d: { userId: string; runId: string },
+  draft: { recipe: unknown; fieldmap: unknown; gates: unknown; oldSteps: RecipeStep[]; newSteps: RecipeStep[]; name: string; note?: string },
+): Promise<void> {
+  const [run] = await tx.select({ status: runs.status, loopState: runs.loopState }).from(runs).where(eq(runs.id, d.runId)).for("update");
+  if (!run?.loopState.training?.extend) throw new RunError("conflict", "This is not an extend run.");
+  if (run.status !== "running" && run.status !== "ready_to_submit") await transition(tx, d.runId, "running");
+  const training = { ...run.loopState.training, phase: "done" as const, extend: { ...run.loopState.training.extend, draft } };
+  await tx.update(runs).set({ loopState: { ...run.loopState, stepsExpected: draft.oldSteps.length + draft.newSteps.length, training } }).where(eq(runs.id, d.runId));
+  await transition(tx, d.runId, "done");
+}
+
+/**
+ * The owner's choice on the extend_result end card (lane X's handler calls it in its own tx):
+ *   update: the draft becomes the NEXT version of the same subagent (the relearnDraft path); the old version stays as it was.
+ *   new:    a new subagent copied from the old one (agent, keywords, examples) and extended; the old subagent is unchanged.
+ *   none:   nothing is written.
+ * The click is the owner's approval (R8), so a written version is signed here. Once only: a second call is refused.
+ */
+export const finishExtend: FinishExtend = async (tx, runId, choice, o = {}) => {
+  const [run] = await tx.select({ userId: runs.userId, goal: runs.goal, loopState: runs.loopState }).from(runs).where(eq(runs.id, runId)).for("update");
+  const ex = run?.loopState.training?.extend;
+  if (!run || !ex) throw new RunError("not_found", "This is not an extend run.");
+  if (!ex.draft) throw new RunError("conflict", "This run has not finished yet.");
+  if (ex.decided) throw new RunError("conflict", "You already chose for this run.");
+  const decide = (decided: "update" | "new" | "none") =>
+    tx.update(runs).set({ loopState: { ...run.loopState, training: { ...run.loopState.training!, extend: { ...ex, decided } } } }).where(eq(runs.id, runId));
+  if (choice === "none") {
+    await decide("none");
+    await audit(tx, { userId: run.userId, actor: "user", action: "run.extend.none", target: runId });
+    return { choice: "none", written: false } satisfies FinishExtendResult;
+  }
+  const [old] = await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name, keywords: subagents.keywords, examples: subagents.examples })
+    .from(subagents).where(eq(subagents.id, ex.subagentId)).limit(1);
+  if (!old) throw new RunError("not_found", "The skill this run extended is gone.");
+  let target = old.id;
+  let name = old.name;
+  if (choice === "new") {
+    name = (o.name?.trim() || `${old.name} extended`).slice(0, 40);
+    const taken = (await tx.select({ slug: subagents.slug }).from(subagents).where(eq(subagents.agentId, old.agentId))).map((x) => x.slug);
+    const [sub] = await tx.insert(subagents).values({
+      userId: run.userId, agentId: old.agentId, name, slug: freeSlug(name, taken), keywords: old.keywords,
+      examples: [...old.examples, (run.goal ?? "").replace(/\s+/g, " ").trim().slice(0, 200)].filter(Boolean).slice(-10),
+    }).returning({ id: subagents.id });
+    target = sub!.id;
+  }
+  const d = ex.draft;
+  const skill = await writeSkillVersion(tx, { userId: run.userId, subagentId: target, files: { "recipe.json": { ...(d.recipe as object), name }, "fieldmap.json": d.fieldmap, "gates.json": d.gates } as never });
+  const signed = await approveAndSign(tx, { skillId: skill.id, userId: run.userId });
+  await tx.update(runs).set({ skillId: signed.id, loopState: { ...run.loopState, draftSkillId: signed.id, training: { ...run.loopState.training!, extend: { ...ex, decided: choice } } } }).where(eq(runs.id, runId));
+  await audit(tx, { userId: run.userId, actor: "user", action: choice === "update" ? "run.extend.update" : "run.extend.new", target: runId, detail: `${name} v${signed.version}`.slice(0, 200) });
+  return { choice, written: true, subagentId: target, skillId: signed.id, version: signed.version } satisfies FinishExtendResult;
+};

@@ -11,6 +11,8 @@ import {
 } from "@orchesh/db";
 import { FIELD_VALIDATORS, evalWhen, isSecretName, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import type { OutFrame } from "../ws/gateway";
+import { REPEAT_COUNT_NAME } from "./extend-types";
+import { repeatCountOf } from "./repeat";
 
 export const VALUE_TTL_MS = 30_000;
 
@@ -90,6 +92,12 @@ interface DoContext {
   epoch?: number;
   /** Page the snapshot after this act is expected on (its static text set travels with the frame). */
   pageSig?: string;
+}
+
+/** EXT: the loop's count, read here (the one file that decrypts for replay) and for no other name: a whole number or a refusal (repeat.ts). */
+export async function runRepeatCount(tx: Tx, runId: string, defaults?: ReadonlyMap<string, string>) {
+  const v = await readValueForTyping(tx, { runId, ...(defaults ? { defaults } : {}) }, REPEAT_COUNT_NAME).catch(() => null);
+  return repeatCountOf(v && v.valid ? v.value : null);
 }
 
 /** THE decrypt-at-typing-time functions live in @orchesh/db (run-values.ts, work-sessions.ts); nothing else decrypts (FX1.3). */

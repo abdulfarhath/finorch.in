@@ -100,6 +100,38 @@ export interface RunLoopState {
   stepInfo?: Record<string, { intent?: string; label?: string; tokens?: number; by?: "ai" | "you" | "gate" }>;
   /** The training loop's own durable state (engine/training.ts). */
   training?: TrainingLoopState;
+  /**
+   * EXT / D-cc2 (7 Dec 2026): the one Yes that covers N sends of a declared loop (engine/cover.ts). Ids, counts and hashes
+   * only: `stepId` = the loop's Send step (recipe id), `bind` = hash of run + step + count + the values' bind hashes,
+   * `used` = sends covered so far.
+   */
+  cover?: { stepId: string; count: number; bind: string; used: number };
+}
+
+/**
+ * EXT: an extend run (a training run that first plays a saved skill's steps, then learns the extra part of the order).
+ * Structure only (ids, counts, names), never a value. Engine type: `ExtendState` in engine/extend-types.ts.
+ */
+export interface TrainingExtend {
+  /** The saved subagent the run extends, and the skill version whose steps it plays. */
+  subagentId: string;
+  skillId: string;
+  /** Step ids of that skill that code plays first (the prefix, then the loop body once a loop is declared), in order. */
+  prefixSteps: string[];
+  /** Saved steps taken from the plan so far (a played step, a gate or a step the owner did). */
+  played: number;
+  /** A declared loop over the skill's own steps (count 1..20), played by code `count` times after the prefix. */
+  repeat?: { stepIds: string[]; countName: "session.repeat_count"; count: number };
+  /** Steps of the old recipe kept byte for byte, in order, and how many `tr.steps` entries they became (the new steps are the rest). */
+  keep?: RecipeStep[];
+  carried?: number;
+  /** The loop iteration (1-based) the body is on while code plays it; absent outside the loop. Each send is its own step. */
+  iter?: number;
+  /** Index in the loop body of the next step code plays in this iteration. */
+  bodyAt?: number;
+  /** The two drafts finish() built for the end card, and the owner's choice once made. Recipe, fieldmap, gates: names only. */
+  draft?: { recipe: unknown; fieldmap: unknown; gates: unknown; oldSteps: RecipeStep[]; newSteps: RecipeStep[]; name: string; note?: string };
+  decided?: "update" | "new" | "none";
 }
 
 /** Durable state of a training run (FX5.2): survives a server restart and a service-worker restart. Never a value. */
@@ -117,6 +149,8 @@ export interface TrainingLoopState {
   searched?: string[];
   /** D-rev25 (3): this learning run re-learns that saved skill (subagent id): a save is its next version. */
   relearnOf?: string;
+  /** EXT: this run first plays a saved skill's steps, then learns only the extra part (engine/extend-types.ts). */
+  extend?: TrainingExtend;
   /** Hosts the run opened (start URL, OPEN acts): the recipe's domains. */
   domains: string[];
   startUrl?: string;

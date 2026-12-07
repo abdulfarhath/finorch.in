@@ -172,6 +172,27 @@
           }
         }
       }
+    },
+    "repeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "count"
+      ],
+      "description": "EXT: a loop only code runs: steps from..to run session.repeat_count times (a number param, 1..20).",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "count": {
+          "const": "session.repeat_count"
+        }
+      }
     }
   },
   "definitions": {

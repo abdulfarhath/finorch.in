@@ -193,11 +193,12 @@ const sameStep = (a: RecipeStep, b: RecipeStep) =>
  * the explorer repeated because it did not see the effect. One is kept. Gate steps and steps the user did are never
  * dropped; a repeat that moved to another page (`next_page` on the kept one) is a real second step and stays.
  */
-export function collapseRepeats(steps: RecipeStep[]): RecipeStep[] {
+export function collapseRepeats(steps: RecipeStep[], keep?: ReadonlySet<string>): RecipeStep[] {
   const out: RecipeStep[] = [];
   for (const s of steps) {
     const prev = out[out.length - 1];
-    if (prev && sameStep(prev, s) && !prev.expect?.next_page) continue;
+    // EXT: the steps of a saved skill an extend run plays, and the iterations of a declared loop, are never folded.
+    if (prev && !keep?.has(s.id) && !keep?.has(prev.id) && sameStep(prev, s) && !prev.expect?.next_page) continue;
     out.push(s);
   }
   return out;

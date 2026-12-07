@@ -133,6 +133,13 @@ export const zRecipeStep = z
   });
 export type RecipeStep = z.infer<typeof zRecipeStep>;
 
+export const zRecipeRepeat = z.strictObject({
+  from: z.string().regex(/^[a-zA-Z0-9_.-]+$/),
+  to: z.string().regex(/^[a-zA-Z0-9_.-]+$/),
+  count: z.literal("session.repeat_count"),
+});
+export type RecipeRepeat = z.infer<typeof zRecipeRepeat>;
+
 export const zRecipe = z
   .strictObject({
     /** 4 = recipe v2 (SPEC-5 §5.2). Absent = format 3 (still read and replayed as before). */
@@ -144,6 +151,11 @@ export const zRecipe = z
     pages: z.record(z.string().regex(/^[a-zA-Z0-9_.-]{1,40}$/), zRecipePage).optional(),
     steps: z.array(zRecipeStep).min(1),
     branches: z.array(z.strictObject({ when: z.string(), steps: z.array(z.string()) })).optional(),
+    /**
+     * EXT: an optional loop only code runs. The steps `from`..`to` (by id, in recipe order) run `session.repeat_count` times
+     * (a `number` param, 1..20: replay refuses another count). Absent in every old recipe (they parse and sign as before).
+     */
+    repeat: zRecipeRepeat.optional(),
     questions: z.array(z.strictObject({ step_id: z.string(), question: z.string().max(200) })),
   })
   .superRefine((r, ctx) => {
@@ -160,6 +172,16 @@ export const zRecipe = z
         }
         if (r.pages && !s.gate && !Object.hasOwn(r.pages, s.page)) ctx.addIssue({ code: "custom", path: ["steps", i, "page"], message: `${s.page} is not a page` });
       });
+    }
+    // EXT: a loop names two steps of the recipe in order, and its count is a declared `number` param (format 4 only).
+    if (r.repeat) {
+      const at = (id: string) => r.steps.findIndex((s) => s.id === id);
+      const a = at(r.repeat.from), b = at(r.repeat.to);
+      if (a < 0 || b < 0 || a > b) ctx.addIssue({ code: "custom", path: ["repeat"], message: "repeat.from and repeat.to must be steps of the recipe, in order" });
+      if (r.format !== 4) ctx.addIssue({ code: "custom", path: ["repeat"], message: "repeat needs format 4" });
+      else if (!(r.params ?? []).some((p) => `session.${p.name}` === r.repeat!.count && p.type === "number")) {
+        ctx.addIssue({ code: "custom", path: ["repeat", "count"], message: "repeat.count must be a declared number param" });
+      }
     }
     // Code-side checks beyond recipe.schema.json: `when` follows the grammar code evaluates (skill-files.ts),
     // and every branch step is a step of the recipe, in one branch only.

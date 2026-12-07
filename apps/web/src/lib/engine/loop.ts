@@ -63,7 +63,11 @@ import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./repl
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { injectionNote, withoutInjection } from "./page-guard";
-import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo } from "./swapin";
+import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
+import { baseId, expandRepeat, loopStepOf, repeatAskLabel } from "./repeat";
+import { REPEAT_COUNT_NAME } from "./extend-types";
+import { approveCheck } from "./approve";
+import { coverNames, coverWords, takeCover } from "./cover";
 import { brainEventLater } from "../brain/events";
 
 const S = zRunStatus.enum;
@@ -106,6 +110,10 @@ interface RunState {
   /** M10 I6: the saved subagent this skill belongs to: its approved rules reach the AI repair. */
   subagentId: string;
   recipe: Recipe;
+  /** EXT: the recipe as saved when `recipe` is the loop expanded into plain steps (drafts and upgrades start from this one). */
+  base?: Recipe;
+  /** EXT: the loop's count is missing, not a whole number or over the cap: nothing runs until the owner gives a good one. */
+  repeatAsk?: "missing" | "invalid" | "over_cap";
   fieldmap: Fieldmap;
   /** gates.json: gate kind by step id (R1). */
   gateAt: Map<string, HandoverKind>;
@@ -218,7 +226,8 @@ const saveState = (t: Tx, st: RunState) => {
   };
   // CORE3 A3b: the whole state is rebuilt from memory, so a key the chat sets meanwhile (`sameTaskOk`, [for this task])
   // is merged from the stored row, not from memory: it is never erased by the next step's save.
-  const merged = sql`${JSON.stringify(loopState)}::jsonb || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'sameTaskOk' then '{"sameTaskOk":true}'::jsonb else '{}'::jsonb end`;
+  // EXT: the D-cc2 cover (engine/cover.ts) is written by the Yes handler, not by this loop: it is kept the same way.
+  const merged = sql`${JSON.stringify(loopState)}::jsonb || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'sameTaskOk' then '{"sameTaskOk":true}'::jsonb else '{}'::jsonb end || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'cover' then jsonb_build_object('cover', ${runs.loopState}->'cover') else '{}'::jsonb end`;
   return t.update(runs).set({ loopState: merged }).where(eq(runs.id, st.runId));
 };
 /** `session.x` names the steps that apply to this session type (names only, never a value). */
@@ -425,6 +434,7 @@ async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promis
  */
 async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean; why?: string } = {}) {
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
+  let covered: { gateId: string; used: number } | undefined; // EXT: this Send is covered by the owner's one Yes for N
   const status = await tx(st, async (t) => {
     if (opts.row && stepId) {
       await rec(t, st, stepId, opts.row);
@@ -453,8 +463,16 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     if (label !== st.approveLabel) { st.approveLabel = label; await saveState(t, st); }
     if (approve && st.v4 && st.snap) { st.approveSig = st.snap.page_sig; await saveState(t, st); }
     if (prev?.kind !== kind && approve) {
-      await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0]));
+      // EXT / D-cc2 (7 Dec): a Send inside a declared loop. The first one asks once for all N ([Yes, N] [one at a time] [No]);
+      // a later one is approved by the cover while it still holds (same run, step, count and values), else asked as usual.
+      const lp = stepId && st.base?.repeat ? loopStepOf(st.base, stepId) : undefined;
+      const n = lp ? (st.recipe.steps.filter((s) => baseId(s.id) === lp.base).length) : 0;
+      const names = lp && st.base ? coverNames(st.base.steps.filter((s) => loopStepOf(st.base!, s.id))) : [];
+      const taken = lp && lp.n > 1 ? await takeCover(t, st.runId, { stepId: lp.base, count: n, names }) : "none";
+      const words = lp && n > 1 && lp.n === 1 && st.base ? coverWords(st.base, st.fieldmap) : undefined;
+      await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0], words ? { count: n, ...words } : undefined));
       approveGate = gate.id;
+      if (taken === "covered") covered = { gateId: gate.id, used: n };
     }
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
     else if (prev?.kind !== kind) {
@@ -473,6 +491,18 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   // side panel's main button is the chat's [Yes] for that gate.
   if (approveGate) sendToRun(st.runId, { t: "gate", gate: kind, gate_id: approveGate, approve: true });
   else if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
+  if (covered) await coverClick(st, covered.gateId);
+}
+
+/** EXT: the covered Send's own approval: the same check and the same frame as the owner's Yes, with its own audit row. */
+async function coverClick(st: RunState, gateId: string) {
+  const frame = await tx(st, async (t) => {
+    const c = await approveCheck(t, st.runId, gateId);
+    if (!c.ok) return null;
+    await audit(t, { userId: st.userId, actor: "system", action: "run.approve_click", target: st.runId, detail: `covered by the owner's Yes for the loop: gate ${gateId}`.slice(0, 200) });
+    return c.frame;
+  });
+  if (frame) sendToRun(st.runId, frame);
 }
 
 /**
@@ -563,6 +593,7 @@ async function steps(st: RunState): Promise<void> {
     const { rp, i, step } = v;
     if (isTerminal(rp.status) || rp.openGate || rp.status === S.paused || rp.status === S.ready_to_submit || rp.status === S.needs_repair) return;
     if (rp.confirmedStepId && v.start === 0) return pauseRun(st, "confirmed step is not in this skill version");
+    if (st.repeatAsk) { if (await askRepeat(st)) return; continue; } // EXT: a good count now: the loop is walked from the top
     // The human did a branch gate (DSC or EVC) and the page moved on before Continue: the step was passed over as
     // "past" without a row. Its closed gate says the human did it, so it gets its row like any other gate step.
     const signed = v.passed.find((s) => v.lastGate?.stepId === s.id && v.lastGate.closedAt);
@@ -633,7 +664,7 @@ async function steps(st: RunState): Promise<void> {
       // The gate's page is not up yet (the human is still on an earlier page): ask there, not here.
       if (behind) return poll(st, WATCH_POLL_MS);
       // F-09: the user checks the fields (field_review) once before final submit. Resume → the SUBMIT gate.
-      if (gk === G.SUBMIT && (await reviewStop(st, step.id))) return;
+      if (gk === G.SUBMIT && (await reviewStop(st, baseId(step.id)))) return;
       if (st.stale) return poll(st, 0); // Continue came in meanwhile: look at the page again first
       // D-rev30: a Send / Submit gate the user closed with no [Yes] and no send the page shows (format 3, or no `post`):
       // one reply (waitNotDone), then [Yes] is asked again. Never silent.
@@ -884,7 +915,7 @@ async function noteChange(st: RunState, n: RepairNote | undefined) {
  * never fails the run: the skill stays format 3 and the next replay tries again.
  */
 async function upgradeVersion(st: RunState) {
-  const before: SkillContent = { recipe: st.recipe, fieldmap: st.fieldmap, gates: st.gates };
+  const before: SkillContent = { recipe: st.base ?? st.recipe, fieldmap: st.fieldmap, gates: st.gates };
   const seen = st.seen!;
   st.seen = undefined;
   try {
@@ -895,13 +926,15 @@ async function upgradeVersion(st: RunState) {
 }
 
 async function draftVersion(st: RunState) {
-  const before: SkillContent = { recipe: st.recipe, fieldmap: st.fieldmap, gates: st.gates };
+  const before: SkillContent = { recipe: st.base ?? st.recipe, fieldmap: st.fieldmap, gates: st.gates };
+  // EXT: notes name a step of an expanded loop (`s03.r2`): the draft is of the recipe as saved, so they name its own step.
+  const notes = st.repairs.map((n) => (n.kind === "gate" || n.kind === "field" || n.kind === "target" ? { ...n, before: baseId(n.before) } : n));
   try {
     await tx(st, async (t) => {
       // CORE2-3 (RC-8): a format 4 run that ended after self-heals only (new target labels) saves them as the next
       // version, hashed and signed; any other change stays a draft the user saves and signs.
       const healed = !!st.v4 && st.repairs.every((n) => n.kind === "target");
-      const id = await draftFromNotes(t, { userId: st.userId, runId: st.runId, sessionId: st.sessionId, skillId: st.skillId, before, notes: st.repairs, sign: healed });
+      const id = await draftFromNotes(t, { userId: st.userId, runId: st.runId, sessionId: st.sessionId, skillId: st.skillId, before, notes, sign: healed });
       st.drafted = id ?? "none";
       await saveState(t, st);
     });
@@ -1175,7 +1208,11 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
       const skill = await t.transaction((sp) => loadVerifiedSkill(sp, skillId)); // savepoint: a failure keeps the tx usable
       const valueHashes = old?.valueHashes ?? (await runValueHashes(t, runId));
       const off = await inactiveSteps(t, runId, skill.recipe);
-      const total = stepsTotal(skill.recipe, off);
+      // EXT: a recipe with a loop is walked as plain steps: the body `count` times (engine/repeat.ts). A count that is
+      // missing, not a whole number or over REPEAT_MAX walks nothing: the owner is asked (steps()).
+      const rep = skill.recipe.repeat ? await repeatOf(t, runId, skill.recipe) : undefined;
+      const walked = rep?.ok ? { ...skill.recipe, steps: expandRepeat(skill.recipe, rep.count) } : skill.recipe;
+      const total = stepsTotal(walked, off);
       // The run_progress card is written once per run (FX6.1), with the loop state that says so.
       const announce = !run.loopState.announced;
       if (run.loopState.stepsTotal !== total || announce) {
@@ -1183,7 +1220,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
         await t.update(runs).set({ loopState: sql`coalesce(${runs.loopState}, '{}'::jsonb) || ${JSON.stringify({ stepsTotal: total, announced: true })}::jsonb` }).where(eq(runs.id, runId));
       }
       if (announce) await writeReplayCard(t, userId, sessionId, progressCard(runId));
-      return { rp, skillId, sessionId, skill, valueHashes, off, ls: { ...run.loopState, announced: true } };
+      return { rp, skillId, sessionId, skill, valueHashes, off, walked, rep, ls: { ...run.loopState, announced: true } };
     } catch (e) {
       if (!(e instanceof SkillIntegrityError)) throw e;
       // R8 / docs/11 T4: a skill that does not verify never runs.
@@ -1196,17 +1233,19 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
   });
   if (!res) return null;
   if ("failed" in res) { if (res.failed) notify(runId, res.failed); return null; }
-  const { rp, skillId, sessionId, skill, valueHashes, off, ls } = res;
+  const { rp, skillId, sessionId, skill, valueHashes, off, walked, rep, ls } = res;
   return {
     runId, userId, sessionId, skillId, subagentId: skill.skill.subagentId,
-    recipe: skill.recipe, fieldmap: skill.fieldmap, gates: skill.gates, defaults: recipeDefaults(skill.recipe),
-    gateAt: new Map(skill.gates.map((x) => [x.where.step_id, x.kind])),
+    recipe: walked, ...(walked !== skill.recipe || skill.recipe.repeat ? { base: skill.recipe } : {}),
+    ...(rep && !rep.ok ? { repeatAsk: rep.why } : {}),
+    fieldmap: skill.fieldmap, gates: skill.gates, defaults: recipeDefaults(skill.recipe),
+    gateAt: gatesOf(walked, skill.gates),
     branchOf: new Map((skill.recipe.branches ?? []).flatMap((b, n) => b.steps.map((id) => [id, n] as const))),
     off,
-    pages: new Set(skill.recipe.steps.map((s) => s.page)),
+    pages: new Set(walked.steps.map((s) => s.page)),
     mode: rp.mode, valueHashes,
     queue: [], driving: false, again: false, stepTurns: ls.turns?.n ?? 0,
-    current: skill.recipe.steps.find((s) => s.id === ls.current), offPage: ls.offPage,
+    current: walked.steps.find((s) => s.id === ls.current), offPage: ls.offPage,
     inFlight: ls.inFlight, turnsOf: ls.turns?.stepId,
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
@@ -1215,6 +1254,48 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     seen: old?.skillId === skillId ? old.seen : undefined,
     ...(ls.plan ? { plan: ls.plan, planDone: ls.planDone ?? 0 } : {}),
   };
+}
+
+/** EXT: the loop's count of this run (`session.repeat_count`: the run's value, else the recipe's default / the profile's). */
+async function repeatOf(t: Tx, runId: string, recipe: Recipe) {
+  return runRepeatCount(t, runId, recipeDefaults(recipe));
+}
+
+/** gates.json by step id; a loop's later iterations (`s05.r2`) are gates of the same kind as their recipe step. */
+function gatesOf(recipe: Recipe, gates: Gates): Map<string, HandoverKind> {
+  const by = new Map(gates.map((x) => [x.where.step_id, x.kind] as const));
+  return new Map(recipe.steps.flatMap((s) => { const k = by.get(s.id) ?? by.get(baseId(s.id)); return k ? [[s.id, k] as const] : []; }));
+}
+
+/**
+ * EXT: the loop's count is bad: ask the owner (the missing_data card, one question) and hold the run. Once the owner has
+ * given a good count the loop is walked from the saved recipe as usual. True = the run waits.
+ */
+async function askRepeat(st: RunState): Promise<boolean> {
+  const base = st.base;
+  if (!base?.repeat || !st.repeatAsk) return false;
+  const now = await tx(st, (t) => repeatOf(t, st.runId, base));
+  if (now.ok) {
+    st.recipe = { ...base, steps: expandRepeat(base, now.count) };
+    st.repeatAsk = undefined;
+    st.pages = new Set(st.recipe.steps.map((s) => s.page));
+    st.gateAt = gatesOf(st.recipe, st.gates);
+    return false;
+  }
+  st.repeatAsk = now.why;
+  const first = st.recipe.steps[0]!;
+  const status = await tx(st, async (t) => {
+    const [prev] = await t.select({ kind: gateEvents.kind }).from(gateEvents).where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
+    await openGate(t, st.runId, { kind: G.MISSING_DATA, stepId: first.id });
+    if (prev?.kind !== G.MISSING_DATA) {
+      await audit(t, { userId: st.userId, actor: "system", action: "run.repeat_refused", target: st.runId, detail: now.why });
+      await writeReplayCard(t, st.userId, st.sessionId, missingDataCard(st.runId, [{ key: REPEAT_COUNT_NAME, label: repeatAskLabel(now.why), type: "text" }]));
+    }
+    const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
+    return r!.status;
+  });
+  notify(st.runId, status);
+  return true;
 }
 
 async function onOpen(runId: string) {
