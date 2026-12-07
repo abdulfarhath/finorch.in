@@ -190,3 +190,9 @@ test("B2: the page change lists only rows that are new or differ, the ids that w
   assert.doesNotMatch(d, /Clip number 5 /, "an unchanged row is not sent again");
   assert.equal(diffTable(prev, ["page_sig: s  url_path: /", '[0] link "x"'].join("\n")), undefined, "a diff that is not smaller is not used");
 });
+
+test("B2 L-d: a host that escalated twice starts large (why host); a ladder, STUCK or schema reason keeps its own name", () => {
+  assert.deepEqual(pickTier({ ...none, hostLarge: true }), { tier: "large", why: "host" });
+  assert.deepEqual(pickTier({ ...none, hostLarge: false }), { tier: "small", why: "default" });
+  assert.deepEqual(pickTier({ ...none, hostLarge: true, stuck: true }), { tier: "large", why: "stuck" });
+});

@@ -34,6 +34,8 @@ export class Tab {
   /** Pending page timers of the current window. */
   timers = 0;
   closed = false;
+  /** HTTP status of the page's main document (what the real extension reads as `responseStatus`). */
+  status: number | undefined;
   /** Per-tab session object for origins that keep state per visitor (the /lite flow keys its state by it). */
   readonly visitor: object = {};
 
@@ -124,6 +126,7 @@ export class Browser {
         body = new URLSearchParams();
         continue;
       }
+      tab.status = reply.status;
       this.mount(tab, target.toString(), reply.html);
       return;
     }

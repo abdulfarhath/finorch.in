@@ -335,3 +335,13 @@ test("input type=search and role=searchbox are search boxes anywhere", () => {
   const snap = snapshot(fromDom(el("div", {}, [el("input", { type: "search", "aria-label": "q" }), el("div", { role: "searchbox", "aria-label": "q2" })])), { url: "https://x.test/" });
   assert.deepEqual(snap.snapshot.els.map((e) => e.search === true), [true, true]);
 });
+
+test("CORE3-B5: a search box says whether the shared Enter rule allows Enter in it (input type, form with a password box)", () => {
+  const box = (tag: string, type: string, pw: boolean): DomLike => ({
+    ...el(tag, { type, role: "searchbox" }), type, form: { querySelector: () => (pw ? {} : null) },
+  });
+  assert.equal(fromDom(box("input", "text", false)).enter, true);
+  assert.equal(fromDom(box("input", "text", true)).enter, false, "a form with a password box");
+  assert.equal(fromDom(box("textarea", "textarea", false)).enter, false, "not an input");
+  assert.equal(fromDom(el("input", { type: "text" })).enter, undefined, "no search flag: not asked");
+});

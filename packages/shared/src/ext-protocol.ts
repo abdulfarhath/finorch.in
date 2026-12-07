@@ -231,6 +231,8 @@ export const zClientFrame = z.discriminatedUnion("t", [
     host: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).optional(),
     /** CORE2-5 A4: the browser tab the snapshot was taken in. The server pins the run to the first one (runs.tab_id). */
     tab_id: z.int().min(0).optional(),
+    /** CORE3-B5: HTTP status of the tab's main document (`responseStatus`), when the browser gives one. Additive: absent = unknown. */
+    status: z.int().min(100).max(599).optional(),
   }),
   z.object({
     t: z.literal("result"),

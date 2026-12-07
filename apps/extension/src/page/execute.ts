@@ -3,7 +3,7 @@
 // The real value (TYPE / SELECT) and file bytes (UPLOAD) are used once and dropped: taken out of the request
 // into a local variable at typing time, overwritten right after, never stored or logged (R2, docs/11 §2).
 import { z } from "zod";
-import { zRunAct } from "@orchesh/shared";
+import { INPUT_TEXT_TYPES, mayPressEnterOn, zRunAct } from "@orchesh/shared";
 import { gateOfControl, gateOfFacts } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle, noteChange } from "./settle.ts";
@@ -95,7 +95,7 @@ export const quickReacted = (before: { href: string; nodes: number }) => () => l
 const OK: ExecReply = { ok: true };
 const fail = (failure: ExecFailure): ExecReply => ({ ok: false, failure });
 
-const TEXT_TYPES = new Set(["text", "email", "tel", "number", "search", "url", "date", "month", "time", "datetime-local"]);
+const TEXT_TYPES = INPUT_TEXT_TYPES; // one list with the server's Enter check (@orchesh/shared page-rules)
 const BUTTON_TYPES = new Set(["submit", "button", "reset", "image"]);
 
 /** SELECT by `option`: the option label the AI saw in the snapshot (static text, not a session value). */
@@ -487,8 +487,8 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
  * their own handler, YouTube); when the page did not take it, the form is submitted the way Enter in a field does.
  */
 export function mayPressEnter(el: Element): boolean {
-  if (!(el instanceof HTMLInputElement) || !TEXT_TYPES.has(el.type)) return false;
-  return !el.form?.querySelector('input[type="password"]');
+  const input = el instanceof HTMLInputElement;
+  return mayPressEnterOn({ isInput: input, type: input ? el.type : "", formHasPassword: input && !!el.form?.querySelector('input[type="password"]') });
 }
 
 async function pressEnter(el: HTMLInputElement): Promise<"done" | "gate"> {

@@ -1,6 +1,7 @@
 // Thin adapter: DOM-like node -> SnapNode. Structural types only, so a real DOM Element fits
 // without this package importing DOM types. Field values are read only as "non-empty?" (R3).
 import type { SnapNode } from "./core.ts";
+import { mayPressEnterOn } from "@orchesh/shared";
 import { isStableKey } from "./stable.ts";
 
 export interface DomLike {
@@ -14,6 +15,8 @@ export interface DomLike {
   ownerDocument?: { getElementById(id: string): DomLike | null } | null;
   labels?: ArrayLike<DomLike> | null;
   value?: string;
+  type?: string;
+  form?: { querySelector?(selector: string): unknown } | null;
   checked?: boolean;
   disabled?: boolean;
   files?: { length: number } | null;
@@ -298,6 +301,8 @@ export function fromDom(
   if (row) node.row = true;
   // CORE3-A2: a search control by markup: input[type=search], role=searchbox, or inside a role=search landmark.
   if ((tag === "input" && (attrs.type ?? "").toLowerCase() === "search") || role === "searchbox" || el.closest?.('[role="search"]')) node.search = true;
+  // CORE3-B5: the shared Enter rule, asked of this box now (the server's direct search reads the answer from the snapshot).
+  if (node.search) node.enter = mayPressEnterOn({ isInput: tag === "input", type: el.type ?? (attrs.type ?? "text").toLowerCase(), formHasPassword: !!el.form?.querySelector?.('input[type="password"]') });
   if (hid === "self") node.hiddenSelf = true;
   if (dirOf && !valueBearing && squash(text)) { const d = dirOf(el); if (d) { if (d.dir) node.dir = d.dir; node.reg = d.reg; } }
   if (iconName) node.iconName = true;

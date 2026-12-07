@@ -19,3 +19,4 @@ export * from "./downloads.ts";
 export * from "./build-info.ts";
 export * from "./ext-build.ts";
 export * from "./same-site.ts";
+export * from "./page-rules.ts";

@@ -33,6 +33,8 @@ export interface SnapNode<R = unknown> {
    * `role=search` landmark. Page markup only (no label word decides it). Not part of the page signature.
    */
   search?: boolean;
+  /** CORE3-B5: Enter may be pressed in this box (shared `mayPressEnterOn` on the live element; adapter, search boxes only). */
+  enter?: boolean;
   /**
    * First stable one of `data-testid`, `id`, `name` (stable.ts), set by the adapter only when the control has no label
    * of its own. Page markup, not a user value; the value guard still runs on it. Not part of the page signature.
@@ -86,6 +88,11 @@ export interface SnapEl {
    * Enter (submit) and counts a click on it as done only when the address or the results changed.
    */
   search?: true;
+  /**
+   * CORE3-B5: on a search box: the extension's own rule (`mayPressEnterOn`) allows Enter here (a text `<input>` in a form with no
+   * password box). The server's direct search types only into a box that says so; absent = no (typed the normal way).
+   */
+  enter?: true;
   /**
    * A control with no kept label: its stable site-written id (`SnapNode.key`). The step saver stores it as `#<key>`
    * so replay does not depend on position. Never in the page signature, never in the AI's tables (D-150).
@@ -260,6 +267,7 @@ interface Raw<R> {
   icon?: boolean;
   row?: boolean;
   search?: boolean;
+  enter?: boolean;
   key?: string;
   dir?: "in" | "out";
   reg?: string;
@@ -286,7 +294,7 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
     const icon = n.iconName === true && !!n.label && name === n.label;
     const row = n.row === true && role === "button";
     const search = n.search === true && !secret && (role === "textbox" || role === "combobox" || role === "button");
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, search, key: n.key, ref: n.ref });
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, search, enter: search && n.enter === true, key: n.key, ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
     if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet, layer);
     return;
@@ -346,6 +354,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     if (r.row) el.row = true;
     if (el.role === "text") { if (r.dir) el.dir = r.dir; if (r.reg !== undefined) el.reg = r.reg; }
     if (r.search) el.search = true;
+    if (r.search && r.enter) el.enter = true;
     if (r.secret) return { ...el, secret: true };
     if (r.key && el.label === undefined && CONTROL_ROLES.has(r.role) && !looksLikeValue(r.key)) el.key = r.key;
     if (r.state) el.state = r.state;

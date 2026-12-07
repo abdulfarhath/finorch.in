@@ -19,8 +19,19 @@ const zSnapshotRequest = z.object({
 export type SnapshotRequest = z.infer<typeof zSnapshotRequest>;
 
 type SnapshotReply =
-  | { ok: true; snapshot: Snapshot; epoch: number; acted_id?: number }
+  | { ok: true; snapshot: Snapshot; epoch: number; acted_id?: number; status?: number }
   | { ok: false; error: "bad_request" | "snapshot_failed" };
+
+/**
+ * CORE3-B5: the HTTP status of this frame's main document (`responseStatus` of the navigation entry), or undefined when the
+ * browser does not give one (older browsers, a page restored from cache, an in-page change). A number only, never content.
+ */
+export function navStatus(perf: Pick<Performance, "getEntriesByType"> = performance): number | undefined {
+  try {
+    const s = (perf.getEntriesByType("navigation")[0] as { responseStatus?: number } | undefined)?.responseStatus;
+    return Number.isInteger(s) && s! >= 100 && s! <= 599 ? s : undefined;
+  } catch { return undefined; }
+}
 
 /** Freshness token: bumped on every snapshot. B5.4 acts only on refs from the epoch the server acted on. */
 export let epoch = 0;
@@ -164,7 +175,8 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
     gated = scanGates(res.snapshot).controls;
     const id = acted ? refs.indexOf(acted) : -1;
     acted = undefined;
-    return id >= 0 ? { ok: true, snapshot: res.snapshot, epoch, acted_id: id } : { ok: true, snapshot: res.snapshot, epoch };
+    const status = navStatus();
+    return { ok: true, snapshot: res.snapshot, epoch, ...(id >= 0 ? { acted_id: id } : {}), ...(status !== undefined ? { status } : {}) };
   } catch {
     acted = undefined;
     refs = [];

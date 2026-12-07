@@ -14,6 +14,12 @@ export interface Located { op: string; role: string; label: string; reason: stri
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 const keyOf = (pageSig: string, intent: string) => `${pageSig}|${norm(intent)}`;
 
+/**
+ * CORE3-B5 (7): the key of a click on a search-submit button (the markup flag `SnapEl.search` on a button) when the run has no
+ * plan item to key on. A fixed token, not words: nothing is decided by what it says.
+ */
+export const SEARCH_INTENT = "\u0001search";
+
 /** A remembered element is served at most this often (a cached loop between two pages ends; the model is asked again). */
 export const MAX_REUSE = 1;
 

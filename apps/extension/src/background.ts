@@ -839,6 +839,7 @@ const zSnapshotReply = z.object({
   }),
   epoch: z.int().min(0),
   acted_id: z.int().min(0).optional(),
+  status: z.int().min(100).max(599).optional(),
 });
 
 /** `prefer` when it is still an allowlisted tab, else the allowlisted tab used last (the active one). */
@@ -984,14 +985,14 @@ async function performOpen(runId: string, act: RunAct, tabId: number | undefined
 
 /** One frame's part of a merged snapshot: its ids are `start .. start + count - 1`, valid for its own `epoch`. */
 interface Part { frameId: number; epoch: number; start: number; count: number }
-interface Taken { snapshot: Snapshot; epoch: number; parts: Part[]; acted: number | undefined }
-type FrameShot = { frameId: number; snapshot: Snapshot; epoch: number; acted?: number };
+interface Taken { snapshot: Snapshot; epoch: number; parts: Part[]; acted: number | undefined; status?: number }
+type FrameShot = { frameId: number; snapshot: Snapshot; epoch: number; acted?: number; status?: number };
 
 async function frameShot(tabId: number, frameId: number, staticSet: string[], pageSig: string | undefined): Promise<FrameShot | null> {
   try {
     const msg = { type: "snapshot", staticSet, page_sig: pageSig, settle: true };
     const r = zSnapshotReply.safeParse(await chrome.tabs.sendMessage(tabId, msg, { frameId }));
-    return r.success ? { frameId, snapshot: r.data.snapshot as unknown as Snapshot, epoch: r.data.epoch, acted: r.data.acted_id } : null;
+    return r.success ? { frameId, snapshot: r.data.snapshot as unknown as Snapshot, epoch: r.data.epoch, acted: r.data.acted_id, ...(r.data.status !== undefined ? { status: r.data.status } : {}) } : null;
   } catch {
     return null; // a child frame that navigated away or never answered is left out
   }
@@ -1053,7 +1054,8 @@ async function snapshotTab(tabId: number, x: DoExtra | null): Promise<Taken | nu
     const start = merged.starts[k];
     return start === undefined ? [] : [{ frameId: g.frameId, epoch: g.epoch, start, count: g.snapshot.els.length }];
   });
-  return { snapshot: merged.snapshot, epoch: shots[0]!.epoch, parts, acted };
+  const status = shots[0]!.status; // the top frame (frames[0] is 0): the main document
+return { snapshot: merged.snapshot, epoch: shots[0]!.epoch, parts, acted, ...(status !== undefined ? { status } : {}) };
 }
 
 /** FX5.3 expect-check data from the before snapshot (the one the act ran on) and the after snapshot. Value-free. */
@@ -1163,7 +1165,7 @@ async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExt
   const url = (await chrome.tabs.get(tabId).catch(() => null))?.url;
   const host = url && URL.canParse(url) ? new URL(url).host.toLowerCase() : undefined;
   // CORE2-5 A4: the tab id too: the server pins the run to the tab of its first snapshot (runs.tab_id).
-  send({ t: "snapshot", snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}) });
+  send({ t: "snapshot", snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(snap.status !== undefined ? { status: snap.status } : {}), ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}) });
   const shown = snap.snapshot;
   // Gate rules over the merged snapshot (all frames): an OTP box in an iframe is a gate of the page.
   const scan = scanGates(shown);

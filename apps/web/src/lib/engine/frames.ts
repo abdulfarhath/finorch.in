@@ -31,6 +31,8 @@ const zEl = z.strictObject({
   row: z.literal(true).optional(),
   /** CORE3-A2: a search box / search-form button by markup (@orchesh/snapshot `SnapEl.search`). Missing here = snapshots dropped (M3 C3). */
   search: z.literal(true).optional(),
+  /** CORE3-B5: on a search box: Enter may be pressed here (@orchesh/snapshot `SnapEl.enter`, the shared `mayPressEnterOn`). */
+  enter: z.literal(true).optional(),
   /** Stable site-written id of a control with no label (@orchesh/snapshot `SnapEl.key`, D-150). */
   key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
 }).transform((el) => {
@@ -58,6 +60,8 @@ export const zSnapshotFrame = z.object({
   epoch: z.int().min(0),
   /** X12: host of the run tab's top frame, port dropped (new-site checks, run page site). */
   host: z.string().max(253).regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/).transform((h) => h.replace(/:\d+$/, "")).optional(),
+  /** CORE3-B5: HTTP status of the tab's main document, when the extension sent one (additive; a bad value parses to absent). */
+  status: z.int().min(100).max(599).optional().catch(undefined),
 });
 
 /** `result.failure` values from the extension executor. */

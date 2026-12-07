@@ -437,7 +437,7 @@ export class FakeExtension {
 
   private afterSnapshot(tab: Tab, at: Look): void {
     this.lastLook = at;
-    this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, host: tab.host, tab_id: tab.id });
+    this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, host: tab.host, tab_id: tab.id, ...(tab.status !== undefined ? { status: tab.status } : {}) });
     const gates = this.mode === "training" ? at.scan.gates.filter((g) => g.kind !== "SUBMIT") : at.scan.gates;
     if (gates[0] && !this.gate && !at.scan.fillFirst) {
       this.gate = gates[0].kind;

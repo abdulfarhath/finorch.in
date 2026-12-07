@@ -28,7 +28,7 @@ import {
   runValueHashes,
 } from "@orchesh/db";
 import {
-  isSecretName, labelOfName, sameSite, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
+  isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS
 } from "@orchesh/shared";
@@ -56,7 +56,7 @@ import {
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
-import { ladderKey, nextClickRung, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
+import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH } from "./explore-schema";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
@@ -82,7 +82,7 @@ import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts,
 import { asPost, checkPost, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
 import { paramHashes } from "./replay-v4";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
-import { LocatorCache } from "./locator-cache"; // D-core3-b5
+import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -161,6 +161,10 @@ interface Live {
   directTried?: boolean;
   /** D-core3-b5b: the act decide() is about to send is the direct search code made (the only act that may go as a direct OPEN). */
   directAct?: boolean;
+  /** CORE3-B5 (7): the act decide() is about to send is the explorer's own (a run with no plan can still go direct on a search box). */
+  ownAct?: boolean;
+  /** CORE3-B5 (8): HTTP status of the tab's main document in the newest snapshot (absent: the extension did not send one). */
+  status?: number;
   /** The template's host while a direct OPEN is in flight (names the site in messages; never the filled address). */
   directSent?: { id: string; host: string; path: string; sig: string };
   /** The tag of a direct search that did not land on the site's own results address: code types it itself (see advance). */
@@ -430,7 +434,7 @@ async function advance(l: Live): Promise<void> {
     // D-core3-b5: the same-run locator cache. A hit is only a proposal: it goes through decide() (gate, loop guard, R1) like the
     // explorer's own act, on the element found in THIS snapshot. No model call. A refused hit is dropped, the explorer is asked.
     if (snap && !full && !tr.batch && !tr.ladder && !tr.lastError && tr.tries === 0 && l.locate) {
-      const hit = cacheHit(l, snap, cur.ls.plan?.[cur.ls.planDone ?? 0]);
+      const hit = cacheHit(l, snap, cur.ls.plan?.[cur.ls.planDone ?? 0] ?? SEARCH_INTENT); // no plan item: the search-submit key (CORE3-B5 (7))
       if (hit) {
         l.fromCache = true;
         const decided = await decide(l, snap, hit.act);
@@ -477,7 +481,9 @@ async function advance(l: Live): Promise<void> {
       continue;
     }
     const first = await planBatch(l, snap, res.acts);
+    l.ownAct = true; // CORE3-B5 (7): send() may turn the explorer's own search into the site's direct address
     const decided = await decide(l, snap, first);
+    l.ownAct = undefined;
     if (decided === "again") continue;
     return;
   }
@@ -528,14 +534,21 @@ async function takeBatched(l: Live, snap: Snapshot, tr: TrainingLoopState): Prom
 
 const dropBatch = (tr: TrainingLoopState) => { tr.batch = undefined; };
 
+/**
+ * CORE3-B5 (6): the box the server may type a direct search into: a search box by markup, and the extension's own Enter rule
+ * (shared `mayPressEnterOn`, sent as `SnapEl.enter`) allows Enter in it. Else the search is typed the normal way.
+ */
+export const directBoxOk = (e: Pick<SnapEl, "role" | "search" | "secret" | "enter"> | undefined): boolean =>
+  !!e && e.search === true && !e.secret && (e.role === "textbox" || e.role === "combobox") && e.enter === true;
+
 /** D-core3-b5: the TYPE of the plan's search item into the page's search box, when the site has a search template (else undefined). */
 async function directSearchAct(l: Live, snap: Snapshot, undone: readonly string[], tr: TrainingLoopState): Promise<ExploreAct | undefined> {
   // The first plan item still open that is not an "Open ..." item must be the search (the page is already open when the run starts).
   const item = undone.find((x) => !/^open\b/i.test(x.trim()));
   const name = item ? searchItemName([item]) : undefined;
   if (!name || !l.host || !searchTemplateFor(l.host).ok || tr.steps.some((x) => x.op === "TYPE" && x.value === name)) return undefined;
-  const box = searchBoxOf(snap);
-  if (!box || box.search !== true || (box.role !== "textbox" && box.role !== "combobox")) return undefined;
+  const box = searchBox(snap); // by markup (SnapEl.search), no label word
+  if (!box || !directBoxOk(box)) return undefined;
   const had = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
   // Not in the run yet: look in the order once (the same extraction decide() would do); a value that is not there is the explorer's to ask.
   if (!had?.filled && (await fromOrder(l, [{ name, label: labelOfName(name) }])).length) return undefined;
@@ -867,8 +880,13 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   // template (data: search-template.ts) for the host the run is on. The AI named only the tag; the filled address lives in
   // this function (the frame) and nowhere else. The step stays the TYPE (the replay types), so inFlight has no url.
   // Only the act the direct search made (l.directAct) may go as an OPEN; the explorer's own TYPEs, ladder steps and retries are typed.
-  const tpl = l.directAct && !l.directFailed && a.op === "TYPE" && a.submit && a.value && l.host ? searchTemplateFor(l.host) : undefined;
+  // CORE3-B5 (7): the explorer's own TYPE into a search box (markup flag, a session tag as value) goes the same way when no direct search
+  // was tried in this run: a run with no plan gets it too. (6): and only into a box the shared Enter rule allows.
+  const own = l.ownAct === true && !l.directAct && !l.fromCache && !o.heal && !o.ladder && !l.directTried;
+  const tpl = (l.directAct || own) && !l.directFailed && a.op === "TYPE" && a.submit && a.value && l.host && directBoxOk(tgt) ? searchTemplateFor(l.host) : undefined;
+  if (own && tpl?.ok) l.directTried = true;
   l.directAct = undefined;
+  l.ownAct = undefined;
   const direct: { url?: string } = {};
   const post = o.post ?? (await learnPost(l, snap, a)); // the direct path keeps the typed path's postcondition (and settleAct checks it shows the search, M1)
   let planItem: string | undefined;
@@ -911,7 +929,9 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   if (sent === "missing") { await askFor(l, [{ name: a.value!, label: labelOfName(a.value!) }], intent); return "done"; }
   if (!sent) return "done";
   if (a.target_id !== undefined && l.epoch !== undefined && !direct.url) extra.epoch = l.epoch;
-  l.loc = planItem && snap && !o.heal && !o.ladder ? { sig: snap.page_sig, intent: planItem, ...(l.fromCache ? { cached: true } : {}) } : undefined;
+  // CORE3-B5 (7): no plan item: a click on a search-submit button (markup flag) is remembered under the search key.
+  const locIntent = planItem ?? (a.op === "CLICK" && isSearchSubmit(tgt) ? SEARCH_INTENT : undefined);
+  l.loc = locIntent && snap && !o.heal && !o.ladder ? { sig: snap.page_sig, intent: locIntent, ...(l.fromCache ? { cached: true } : {}) } : undefined;
   if (a.op === "WAIT") extra.wait_ms = 1000;
   l.before = snap;
   l.result = undefined;
@@ -1194,7 +1214,8 @@ async function settleAct(l: Live, after: Snapshot) {
       // not saved; code types the same search (same box tag) next. The page's result titles are not looked at.
       if (direct && verdict.pass) {
         const landed = !!l.host && sameSite(l.host, direct.host) && after.url_path === direct.path
-          && !after.els.some((e) => e.role === "error") && !r?.check?.new_error;
+          && !after.els.some((e) => e.role === "error") && !r?.check?.new_error
+          && !statusNotLanded(l.status); // CORE3-B5 (8): a 401 / 403 / 3xx main document is a sign-in wall, not the results page
         if (!landed) {
           verdict = { pass: false, why: "the page after the search address is not the site's results page" };
           l.directFailed = true;
@@ -2532,6 +2553,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   l.epoch = p.data.epoch;
   l.noPage = false;
   l.host = p.data.host;
+  l.status = p.data.status;
   const cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;
   if (p.data.host) await siteOf(l, cur.ls, cur.tr, p.data.host);

@@ -133,17 +133,21 @@ export function explorerVars(
 // ── CORE3 B2: small model by default, one growing conversation, page changes as diffs ────────────────────────────
 
 export type Tier = "small" | "large";
-export type TierWhy = "default" | "ladder" | "stuck" | "new_page" | "schema";
+export type TierWhy = "default" | "ladder" | "stuck" | "new_page" | "schema" | "host";
+
+/** B2 L-d: after this many small-to-large escalations on one host in a run, later steps on that host start on the large model. */
+export const HOST_ESCALATIONS = 2;
 
 /**
  * CODE decides the model class, never the model. Large only on: a retry-ladder rung (the re-ask carries `full` or a
  * failed-try note), a STUCK answer last turn, a page type new in this run, or a schema failure of the last answer.
  */
-export function pickTier(f: { ladder: boolean; stuck: boolean; newPage: boolean; schemaFailed: boolean }): { tier: Tier; why: TierWhy } {
+export function pickTier(f: { ladder: boolean; stuck: boolean; newPage: boolean; schemaFailed: boolean; hostLarge?: boolean }): { tier: Tier; why: TierWhy } {
   if (f.ladder) return { tier: "large", why: "ladder" };
   if (f.stuck) return { tier: "large", why: "stuck" };
   if (f.schemaFailed) return { tier: "large", why: "schema" };
   if (f.newPage) return { tier: "large", why: "new_page" };
+  if (f.hostLarge) return { tier: "large", why: "host" };
   return { tier: "small", why: "default" };
 }
 
@@ -211,7 +215,9 @@ interface Conv extends ConvState {
   prev?: ConvState;
   turnDone: number;
 }
-interface RunMem { convs: Map<string, Conv>; paths: Map<string, Set<string>>; lastAt: Map<string, Snapshot>; schemaFailed: boolean; stuck: boolean; used: number }
+/** B2 L-d: per host, in one run: the tier of its last call and how often a small start had to go large. Gone with the run (forgetRun). */
+interface HostMem { last: Tier; escalations: number }
+interface RunMem { convs: Map<string, Conv>; paths: Map<string, Set<string>>; lastAt: Map<string, Snapshot>; schemaFailed: boolean; stuck: boolean; used: number; hosts: Map<string, HostMem> }
 // shortcut: the growing conversation of a run lives in this process's memory (LRU of 50 runs, 3 goals per run, 30 minutes idle, 12k tokens per chat); a restart starts a fresh chat (only the cache is lost) — upgrade: keep the history in the run row
 const memory = new Map<string, RunMem>();
 const MEMORY_RUNS = 50;
@@ -237,11 +243,11 @@ const LAST_PER_RUN = 20;
 export const memOf = (runId: string): RunMem => {
   const now = Date.now();
   // D-core3-lows (B2 L-c): an explore call that starts or runs after the run ended gets a memory nobody keeps.
-  if (ended.has(runId)) return { convs: new Map(), paths: new Map(), lastAt: new Map(), schemaFailed: false, stuck: false, used: now };
+  if (ended.has(runId)) return { convs: new Map(), paths: new Map(), lastAt: new Map(), schemaFailed: false, stuck: false, used: now, hosts: new Map() };
   for (const [id, m] of memory) if (now - m.used > IDLE_MS) memory.delete(id);
   let m = memory.get(runId);
   if (m) memory.delete(runId); // LRU: used now = newest
-  else m = { convs: new Map(), paths: new Map(), lastAt: new Map(), schemaFailed: false, stuck: false, used: now };
+  else m = { convs: new Map(), paths: new Map(), lastAt: new Map(), schemaFailed: false, stuck: false, used: now, hosts: new Map() };
   m.used = now;
   memory.set(runId, m);
   while (memory.size > MEMORY_RUNS) memory.delete(memory.keys().next().value!);
@@ -321,11 +327,13 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   if (conv && (restarted || input.done.length < conv.doneCount)) conv = undefined;
   if (conv) mem.convs.set(goalKey, conv); else mem.convs.delete(goalKey);
 
+  const hostKey = input.site || undefined;
   const { tier, why } = pickTier({
     ladder: !!input.full || !!input.lastError,
     stuck: mem.stuck,
     newPage: input.snap ? newPageType(mem.paths, input.snap, delta, mem.lastAt.get(input.snap.url_path)) : false,
     schemaFailed: mem.schemaFailed,
+    hostLarge: hostKey !== undefined && (mem.hosts.get(hostKey)?.escalations ?? 0) >= HOST_ESCALATIONS,
   });
   const fullRows = table ? rowsOf(table.text) : new Map<number, string>();
   // A chat pays only where several acts follow on ONE long page (a form: two or more fields); its first turn costs a 1.25x write.
@@ -365,6 +373,15 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
     throw e;
   }
   mem.schemaFailed = false;
+  if (hostKey !== undefined) {
+    // B2 L-d: a small start that ended on the large model (a retry inside call(), or a large call right after a small one) is one escalation.
+    const h = mem.hosts.get(hostKey) ?? { last: "large" as Tier, escalations: 0 };
+    const largeModel = process.env.MODEL_LARGE;
+    const wentLarge = tier === "large" || (!!largeModel && out.model === largeModel && out.model !== process.env.MODEL_SMALL);
+    if (wentLarge && (h.last === "small" || tier === "small")) h.escalations += 1;
+    h.last = wentLarge ? "large" : "small";
+    mem.hosts.set(hostKey, h);
+  }
   mem.stuck = out.output.acts[0]?.op === "STUCK"; // code remembers it: the next call is large
   if (chat && out.conv) {
     const prev: ConvState | undefined = reuse && conv ? { messages: conv.messages, toolUseId: conv.toolUseId, lastSig: conv.lastSig, lastRows: conv.lastRows, doneCount: conv.doneCount } : undefined;
