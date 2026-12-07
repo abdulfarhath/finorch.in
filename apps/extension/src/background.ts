@@ -26,6 +26,7 @@ import {
   PROTOCOL_VERSION,
 } from "@orchesh/shared";
 import { z } from "zod";
+import { createCdpInput, type CdpAsk, type CdpReply, type DebuggerApi } from "./cdp-input.ts";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
 import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
@@ -47,6 +48,7 @@ import {
   zSheet,
   zTeachBinds,
   zUserInputMessage,
+  zCdpMessage,
 } from "./messages.ts";
 import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
 import { ruleMatch } from "@orchesh/resolver";
@@ -166,6 +168,7 @@ async function wake(): Promise<void> {
 
 /** Forget the active run locally (stop, run over). */
 async function endRunLocal(): Promise<void> {
+  void cdp.release(); // B1: the yellow bar goes with the run
   stopAutoWatch();
   autoSent = undefined;
   gateOpen = false;
@@ -246,6 +249,24 @@ function startAutoWatch(runId: string, kind: HandoverKind): void {
     if (autoWatch?.runId === runId) autoWatch.timer = setTimeout(() => void tick(), AUTO_LOOK_MS);
   };
   autoWatch = { runId, timer: setTimeout(() => void tick(), AUTO_LOOK_MS), w: { kind } };
+}
+
+// ── CORE3-B1 trusted input (cdp-input.ts) ──────────────────────────────────────────────────────────────────────
+const cdp = createCdpInput(chrome.debugger as unknown as DebuggerApi);
+chrome.debugger.onDetach.addListener((src) => {
+  if (src.tabId !== undefined) cdp.forget(src.tabId); // the user cancelled the bar, or the tab went
+});
+/** True only while the worker itself runs the user-approved click (D-cc2): it alone may use CDP while the SUBMIT gate is held. */
+let approvingClick = false;
+
+/** One trusted input from the run tab's top frame. R1 again here: while a gate / pause / human step is held, no CDP at all. */
+async function onCdp(m: z.infer<typeof zCdpMessage>, sender: chrome.runtime.MessageSender): Promise<CdpReply> {
+  const tabId = sender.tab?.id;
+  if (tabId === undefined || sender.frameId !== 0 || tabId !== (await findRunTab())) return { ok: false, reason: "refused" };
+  const held = (await heldBy(await getRunView())) !== undefined;
+  const { t: _t, ...ask } = m;
+  void _t;
+  return cdp.run(tabId, ask as CdpAsk, { held, approving: approvingClick });
 }
 
 /** D-rev11: the content script saw the user's own input (isTrusted) in `tabId`. Counts only in the watched run tab. */
@@ -414,6 +435,11 @@ chrome.storage.session.onChanged.addListener((changes) => {
 // Side panel, plus `record_events` from a content script (Teach / demo tab, or the run tab during a human step).
 chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
   if (sender.id === chrome.runtime.id && sender.tab) {
+    const ask = zCdpMessage.safeParse(raw);
+    if (ask.success) {
+      void onCdp(ask.data, sender).then(reply);
+      return true;
+    }
     const input = zUserInputMessage.safeParse(raw);
     if (input.success) void onUserInput(input.data.what, sender.tab.id);
     else void onRecordEvents(raw, sender);
@@ -1225,6 +1251,7 @@ async function openGate(runId: string, kinds: HandoverKind[], stepId: string | u
     if (gateStep) finalStep = gateStep;
   }
   gateOpen = true;
+  void cdp.release(); // B1: a gate is held: no trusted input, and the bar goes
   if (announce) send({ t: "gate", gate: kind });
   await onGate(kind, p ? handOver(kind, p.snapshot, p.scan) : undefined);
   startAutoWatch(runId, kind); // M10 I5: LOGIN / OTP / CAPTCHA only; a no-op for other kinds
@@ -1647,11 +1674,15 @@ async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): 
   const part = "id" in m ? partOf(look.snap, m.id) : undefined;
   if (!("id" in m) || !part) return void send({ t: "approved", ok: false, failure: "id" in m ? "not_found" : m.failure });
   let failure: string | undefined;
+  approvingClick = true;
   try {
     const r = zExecReply.safeParse(await chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch }, { frameId: part.frameId }));
     failure = !r.success ? "no_page" : r.data.ok ? undefined : r.data.failure;
   } catch {
     failure = "no_page";
+  } finally {
+    approvingClick = false;
+    void cdp.release(); // the one approved click is done: the bar goes
   }
   if (failure) return void send({ t: "approved", ok: false, failure });
   // D-rev24 (2): approved and the click's own continue (after_click) both durable; then a fresh snapshot.

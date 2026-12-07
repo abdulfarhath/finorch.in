@@ -10,6 +10,7 @@ import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
 import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
 import { stepAbort } from "./abort.ts";
+import { cdpAsk, cdpAvailable } from "./cdp-client.ts";
 import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textHas, typeSteps, type PressEvent } from "./user-events.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
@@ -47,7 +48,7 @@ export const zExecFailure = z.enum([
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 /** `way`: how a CLICK took effect (F2, for logs only; the worker does not forward it). */
-type ExecReply = { ok: true; way?: ClickWay | "late" } | { ok: false; failure: ExecFailure };
+type ExecReply = { ok: true; way?: ClickWay | "late"; cdp?: string } | { ok: false; failure: ExecFailure };
 
 /** Worker -> content script. `file.b64` because runtime messages are JSON (no ArrayBuffer). */
 const zExecRequest = z.strictObject({
@@ -295,7 +296,19 @@ function retryInfo(el: Element, row: Element | null): Parameters<typeof mayRetry
  * CLICK with an effect check (F2, D-click2). Each way: mark the page, act, look again after EFFECT_MS. The first
  * way the page reacts to is the reply's `way`. No reaction to any way, nor in one last look: `no_effect`.
  */
-async function click(el: Element): Promise<ExecReply> {
+export async function click(el: Element): Promise<ExecReply> {
+  cdpNote = undefined;
+  const r = await clickWays_(el);
+  return r.ok && cdpNote ? { ...r, cdp: cdpNote } : r;
+}
+
+/** CORE3-B1: how the last click's trusted input went ("used", or "fallback:<reason>"), for the reply's logs only. */
+let cdpNote: string | undefined;
+
+/** B1: the element at the point is the target or inside it, so a real click lands on it (else synthetic, reported). */
+const landsOn = (el: Element, hit: Element | null): boolean => !!hit && (hit === el || el.contains(hit));
+
+async function clickWays_(el: Element): Promise<ExecReply> {
   if (looksLikeGate(el)) return fail("gate");
   if ((el as HTMLButtonElement).disabled) return fail("no_match");
   const a = aim(el);
@@ -314,12 +327,31 @@ async function click(el: Element): Promise<ExecReply> {
       if (way === "pointer" || way === "other_target") {
         const target = way === "pointer" ? a.target : other!;
         const { hover, press: down } = splitPress(pressEvents(a.x, a.y));
-        dispatchPress(target, el, hover);
+        // B1: the pointer way goes through CDP (trusted) when the point is on the target; else synthetic, noted.
+        let trusted = false;
+        if (way === "pointer" && cdpAvailable()) {
+          if (!landsOn(el, a.hit)) cdpNote = "fallback:target_mismatch";
+          else {
+            const m = await cdpAsk({ op: "move", x: a.x, y: a.y });
+            if (!m.ok && m.reason === "held") return fail("gate"); // R1: never fall back to synthetic while a gate is held
+            trusted = m.ok;
+            if (!m.ok) cdpNote = `fallback:${m.reason}`;
+          }
+        }
+        if (!trusted) dispatchPress(target, el, hover);
         await waitOr(leave, HOVER_MS);
         if (inFlight.aborted) return abortedClick(pressed);
         if (leave.left()) return { ok: true, way };
         before = markPage(self, root);
-        dispatchPress(target, el, down);
+        if (trusted) {
+          const p = await cdpAsk({ op: "press", x: a.x, y: a.y });
+          if (p.ok) cdpNote = "used";
+          else {
+            if (p.reason === "held") return fail("gate");
+            cdpNote = `fallback:${p.reason}`;
+            dispatchPress(target, el, down);
+          }
+        } else dispatchPress(target, el, down);
       } else {
         before = markPage(self, root);
         if (!row?.isConnected) continue;
@@ -383,7 +415,15 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
   const init = { bubbles: true, composed: true, inputType: "insertText", data: v.value };
   let took = false;
   try {
-    for (let way = nextEditableWay(undefined, false, editor); way; way = nextEditableWay(way, took, editor)) {
+    // B1: trusted text first (the worker's Input.insertText), read back like every other way.
+    if (cdpAvailable()) {
+      caret();
+      const r = await cdpAsk({ op: "text", text: v.value });
+      if (!r.ok && r.reason === "held") return fail("gate");
+      await settleText();
+      took = r.ok && el.isConnected && textHas(el.innerText ?? el.textContent ?? "", v.value);
+    }
+    for (let way = took ? undefined : nextEditableWay(undefined, false, editor); way; way = nextEditableWay(way, took, editor)) {
       const range = caret();
       if (way === "exec_command") {
         try { document.execCommand("insertText", false, v.value); } catch { /* next way */ }
@@ -423,6 +463,12 @@ export function mayPressEnter(el: Element): boolean {
 
 async function pressEnter(el: HTMLInputElement): Promise<void> {
   el.focus();
+  // B1: a trusted Enter submits the form natively (implicit submission): no requestSubmit after it.
+  const key = cdpAvailable() ? await cdpAsk({ op: "enter" }) : undefined;
+  if (key && (key.ok || key.reason === "held")) {
+    await new Promise<void>((r) => setTimeout(r, 120));
+    return;
+  }
   let handled = false;
   for (const k of keyEvents("Enter")) {
     const ev = new KeyboardEvent(k.type, k.init);
@@ -443,13 +489,34 @@ export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecRep
   if ("failure" in v) return fail(v.failure);
   el.focus();
   el.select(); // the new text replaces what is there, as when a user selects all and types
+  if (cdpAvailable()) return typeTrusted(el, req, v);
+  return finishType(el, req, v, typeSynthetic(el, v));
+}
+
+const readBack = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean =>
+  textHas(el.value, value) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
+
+function typeSynthetic(el: HTMLInputElement | HTMLTextAreaElement, v: { value: string }): boolean {
   for (const s of typeSteps(v.value)) {
     if ("set" in s) setNativeValue(el, v.value);
     else el.dispatchEvent(s.kind === "key" ? new KeyboardEvent(s.type, s.init) : new InputEvent(s.type, s.init));
   }
   // Owner 6 Dec 2026: read back (a controlled field can put its old value back); the value stays in this script.
-  const shown = el.value;
-  const took = textHas(shown, v.value) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
+  return readBack(el, v.value);
+}
+
+/** B1: Input.insertText through the worker (trusted), read back; a refusal or a miss falls back to the synthetic way. */
+async function typeTrusted(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }): Promise<ExecReply> {
+  const r = await cdpAsk({ op: "text", text: v.value });
+  if (!r.ok && r.reason === "held") {
+    v.value = "";
+    return fail("gate");
+  }
+  const took = r.ok && readBack(el, v.value);
+  return finishType(el, req, v, took || typeSynthetic(el, v));
+}
+
+function finishType(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }, took: boolean): ExecReply | Promise<ExecReply> {
   v.value = "";
   if (!took) return fail("not_typed");
   el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -620,7 +687,7 @@ const zSecretFill = z.strictObject({
  * plain button by its own label (never PAYMENT / OTP / LOGIN / signing, never a password box), the pointer way only:
  * no second way, no Enter (a repeat could send twice, D-108).
  */
-function approvedClick(req: z.infer<typeof zApprovedClick>): ExecReply {
+async function approvedClick(req: z.infer<typeof zApprovedClick>): Promise<ExecReply> {
   if (req.epoch !== epoch) return fail("stale_target");
   const el = refs[req.target_id];
   if (!el?.isConnected) return fail("stale_target");
@@ -636,6 +703,11 @@ function approvedClick(req: z.infer<typeof zApprovedClick>): ExecReply {
   if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return fail("no_match");
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   if (isOccluded(el)) return fail("occluded");
+  // B1: the one approved click is a trusted click when the point is on the button; else the synthetic pointer way.
+  if (cdpAvailable()) {
+    const a = aim(el);
+    if (landsOn(el, a.hit) && (await cdpAsk({ op: "move", x: a.x, y: a.y, approved: true })).ok && (await cdpAsk({ op: "press", x: a.x, y: a.y, approved: true })).ok) return OK;
+  }
   press(el);
   return OK;
 }
@@ -675,7 +747,7 @@ function onHandsMessage(msg: { type?: unknown }, sendResponse: (r: ExecReply) =>
   }
   if (msg.type === "approved_click") {
     const p = zApprovedClick.safeParse(msg);
-    try { sendResponse(p.success ? approvedClick(p.data) : fail("invalid_act")); } catch { sendResponse(fail("exec_error")); }
+    void (p.success ? approvedClick(p.data) : Promise.resolve(fail("invalid_act"))).catch(() => fail("exec_error")).then(sendResponse);
     return true;
   }
   if (msg.type === "secret") {
@@ -696,7 +768,7 @@ export function onExecuteMessage(
 ): boolean {
   if (sender.id !== chrome.runtime.id || sender.tab) return false; // only our own service worker
   if (typeof msg !== "object" || msg === null) return false;
-  if (onHandsMessage(msg as { type?: unknown }, sendResponse)) return false;
+  if (onHandsMessage(msg as { type?: unknown }, sendResponse)) return true; // the approved click answers after its CDP calls
   if ((msg as { type?: unknown }).type !== "do") return false;
   const parsed = zExecRequest.safeParse(msg);
   // Drop the value and bytes from the incoming message: from here on only `req` holds them, until use.
