@@ -26,7 +26,10 @@ export async function userOfRequest(req: IncomingMessage): Promise<string | null
 
 export async function handleStreamUpgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duplex, head: Buffer, host?: HostClient): Promise<void> {
   const cfg = hostConfig();
-  const refuse = (code: number) => (socket.write(`HTTP/1.1 ${code} Refused\r\nConnection: close\r\n\r\n`), socket.destroy());
+  const refuse = (code: number): void => {
+    socket.write(`HTTP/1.1 ${code} Refused\r\nConnection: close\r\n\r\n`);
+    socket.destroy();
+  };
   if (!cfg) return refuse(503);
   const client = host ?? httpHostClient(cfg);
   const u = new URL(req.url ?? "/", "http://x");

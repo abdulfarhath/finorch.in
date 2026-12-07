@@ -71,3 +71,25 @@
   .run-card { padding: var(--space-sm); }
   .run-details__body { padding-left: 0; }
 }
+
+/* D-srv: the server browser. The run page becomes: browser (centre) | run card (right); the app nav is the left column.
+ * Same hallmark variables; no new colours. Under 1000px wide the pane stacks above the card. */
+.run-page.has-pane { max-width: 1280px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: var(--space-sm) var(--space-md); align-items: start; }
+.run-page.has-pane > .run-head { grid-column: 1 / -1; }
+.run-page.has-pane > .bpane { grid-column: 1; grid-row: 2 / span 3; }
+.run-page.has-pane > :not(.run-head):not(.bpane) { grid-column: 2; }
+@media (max-width: 1000px) {
+  .run-page.has-pane { display: flex; }
+}
+.bpane { display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-xs); border-radius: 12px; background: var(--color-paper-3); min-width: 0; }
+.bpane.is-quiet { min-height: 0; padding: 0; }
+.bpane__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); margin: 0; font-size: var(--text-sm); line-height: 20px; color: var(--color-ink-2); }
+.hm .bpane .btn { text-transform: none; }
+.bpane__err { margin: 0; font-size: var(--text-sm); color: var(--color-error); }
+.bpane__canvas { width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: 8px; background: var(--color-paper); outline: none; }
+.bpane__canvas.is-mine { outline: 2px solid var(--color-focus); outline-offset: 2px; cursor: default; }
+.bpane__canvas:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.bpane__shot { width: 100%; height: auto; border-radius: 8px; }
+.run-where { display: inline-flex; align-items: center; gap: var(--space-2xs); flex: none; font-size: var(--text-sm); color: var(--color-ink-2); }
+.run-where select { min-height: var(--control-xs); border-radius: 8px; border: 0; background: var(--color-paper-3); color: var(--color-ink); padding: 0 var(--space-xs); font: inherit; }
+.run-where select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

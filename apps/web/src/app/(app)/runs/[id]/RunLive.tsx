@@ -13,7 +13,10 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Hand, Loader, Minus, X, type LucideIcon,
 } from "lucide-react";
-import { RUN_CARD_TERMS as W, RUN_TERMS as T } from "@orchesh/shared";
+import { BROWSER_TERMS as BT, RUN_CARD_TERMS as W, RUN_TERMS as T } from "@orchesh/shared";
+import { BrowserPane } from "@/components/browser/BrowserPane";
+import { WhereChoice } from "@/components/browser/WhereChoice";
+import { getWhere, startServerRun, type Where } from "@/lib/browser/where";
 import { useLiveExt } from "@/components/shell/ExtensionLink";
 import { tellExtension } from "@/lib/tell-extension";
 import type { FieldState, RunView, StepState } from "@/lib/run-view";
@@ -101,6 +104,10 @@ export function RunLive({ initial, extensionId }: { initial: RunView; extensionI
   const [said, setSaid] = useState("");
   const [announce, setAnnounce] = useState("");
   const [pending, start] = useTransition();
+  const [paneMode, setPaneMode] = useState<"checking" | "local" | "server">("checking");
+  const [recheck, setRecheck] = useState(0);
+  const [where, setWhereState] = useState<Where>("local");
+  useEffect(() => { setWhereState(getWhere()); }, []);
   const heading = useRef<HTMLHeadingElement>(null);
   const viewRef = useRef(v);
   const screenRef = useRef(v.screen);
@@ -202,8 +209,23 @@ export function RunLive({ initial, extensionId }: { initial: RunView; extensionI
   const d = c.details;
   const busy = (b: CardButton): CardButton => (pending && b.do.kind !== "link" ? { ...b, disabled: true } : b);
 
+  // D-srv: nav | browser (centre) | this card (right). Local mode: the pane shows the last step screenshot, or stays closed.
+  const lastShot = [...d.steps].reverse().find((x) => x.thumb)?.thumb ?? null;
+  const hasPane = paneMode === "server" || (paneMode === "local" && lastShot !== null);
+  const moveHere = () => {
+    setSaid("");
+    start(async () => {
+      const r = await startServerRun({ run_id: v.run.id, mode: v.run.mode });
+      if (!r.ok) setSaid(r.error ?? BT.unavailable);
+      else {
+        setPaneMode("checking");
+        setRecheck((n) => n + 1);
+      }
+    });
+  };
+
   return (
-    <div className="run-page">
+    <div className={`run-page${hasPane ? " has-pane" : ""}`}>
       <header className="run-head">
         <Link className="run-back" href="/">
           <ArrowLeft aria-hidden size={14} />
@@ -214,7 +236,12 @@ export function RunLive({ initial, extensionId }: { initial: RunView; extensionI
           <span className="run-dot" aria-hidden />
           {c.head.status}
         </span>
+        {v.run.live && <WhereChoice onChange={setWhereState} />}
       </header>
+      <BrowserPane key={recheck} runId={v.run.id} live={v.run.live} lastShot={lastShot} onMode={setPaneMode} />
+      {v.run.live && where === "server" && paneMode === "local" && (
+        <button type="button" className="btn btn--ghost tpl-btn run-here" disabled={pending} onClick={moveHere}>{BT.runHere}</button>
+      )}
 
       <section className={`run-card is-${c.head.tone}`} aria-labelledby="run-title">
         <h1 id="run-title" ref={heading} tabIndex={-1}>{c.title}</h1>
