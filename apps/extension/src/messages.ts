@@ -78,7 +78,7 @@ export const zAppMessage = z.discriminatedUnion("t", [
   ...zAppDownloadsMessage.options,
 ]);
 /** Reply to the app's `status`: no token, only whether a device is held and its label. */
-export type StatusReply = { paired: boolean; version: string; device?: string };
+export type StatusReply = { paired: boolean; version: string; device?: string; protocol?: number; build?: string };
 /** Reply to the app's `pair`: paired, or the same pairing errors the side panel shows. */
 export type PairReply = { ok: true; paired: true } | { ok: false; error: Exclude<PairError, "not_seen"> };
 /**

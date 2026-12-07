@@ -5,7 +5,7 @@
 // "ask": chrome.permissions.request needs a click in an extension page), and the Prepare + check copy sheet (B5.7).
 // Reads state from chrome.storage.session (never the token, never a value); every action goes to the worker.
 import { fetchAllowlist, originPattern } from "./allowlist.ts";
-import { APP_ORIGIN, SITE_ACCESS_ALL } from "./config.ts";
+import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
 import { type FieldState, boxKey, slashFocuses, zFieldState } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
@@ -368,7 +368,7 @@ openApp.addEventListener("click", (e) => {
 async function renderBuild(): Promise<void> {
   const res = await fetch(`${APP_ORIGIN}/api/build`, { cache: "no-store", signal: AbortSignal.timeout(5000) }).catch(() => null);
   const raw: unknown = res?.ok ? await res.json().catch(() => null) : null;
-  const line = buildLine(chrome.runtime.getManifest().version, parseBuild(raw));
+  const line = buildLine(chrome.runtime.getManifest().version, parseBuild(raw), EXT_BUILD);
   buildEl.textContent = line.text;
   buildEl.title = line.title;
   buildEl.classList.toggle("is-warn", line.warn);

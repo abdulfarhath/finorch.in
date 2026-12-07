@@ -19,7 +19,7 @@
 import { withPressId } from "../../../../extension/src/press-id";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import { zClientFrame, zServerFrame, type ApproveTarget, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
+import { PROTOCOL_VERSION, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
@@ -69,6 +69,11 @@ class FakeSocket extends EventEmitter {
 
 export class FakeExtension {
   readonly framesIn: { runId: string; frame: ServerFrame; raw: Record<string, unknown> }[] = [];
+  /**
+   * A4: what this extension says in its `hello` (the first frame of every socket). Default: this repo's protocol, an
+   * unknown commit. A scenario sets another protocol / build, or null = no hello at all (a build from before A4).
+   */
+  helloAs: ExtHello | null = { protocol: PROTOCOL_VERSION, build: "nogit@1207-000000" };
   readonly framesOut: { runId: string; frame: ClientFrame; ok: boolean }[] = [];
   readonly acts: ActLog[] = [];
   readonly progress: ProgressLog[] = [];
@@ -191,6 +196,7 @@ export class FakeExtension {
     );
     this.socket = sock;
     attachSocket(sock as unknown as WebSocket, { run_id: runId, user_id: this.who.userId, ext_session_id: this.who.deviceId, jti: crypto.randomUUID(), exp: 0 }, this.mode === "demo" ? "demo" : this.mode!);
+    if (this.helloAs) this.send({ t: "hello", ...this.helloAs });
   }
 
   private closed(runId: string, code: number): void {
@@ -474,6 +480,11 @@ export class FakeExtension {
    */
   reconnect(): Promise<void> {
     return this.queued(async () => { this.socket?.close(4001); });
+  }
+
+  /** The worker's 30 s tick alarm: its socket is gone (closed by the server, 4400) and it opens one again for its run. */
+  reattach(): Promise<void> {
+    return this.queued(async () => { if (this.runId && !this.socket) this.connect(); });
   }
 
   resendLastPress(): Promise<void> {

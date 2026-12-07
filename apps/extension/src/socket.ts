@@ -6,10 +6,10 @@
 // shortcut: no heartbeat frame (the kit schema has none), so in a silent wait the worker may sleep and the 30 s tick alarm reconnects — upgrade: add a `ping` frame to ext-messages.schema.json and send it every 20 s while a run is open
 import { withPressId } from "./press-id.ts";
 import { z } from "zod";
-import { WS_ORIGIN } from "./config.ts";
-import { type Conn, authFetch, drop, getSession, setSession } from "./device.ts";
+import { EXT_BUILD, WS_ORIGIN } from "./config.ts";
+import { type Conn, authFetch, drop, endRunSession, getSession, setSession } from "./device.ts";
 import { zFrameSeq, zRunToken } from "./messages.ts";
-import { type OutFrame, type ServerFrame, zClientFrame, zServerFrame } from "@orchesh/shared";
+import { type OutFrame, PROTOCOL_VERSION, type ServerFrame, zClientFrame, zServerFrame } from "@orchesh/shared";
 
 /** Close codes. Server: 1000 run over, 4001 JWT bad/expired (retry), 4003 device revoked, 4004 run not active. */
 const CLOSE = { done: 1000, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
@@ -60,7 +60,7 @@ export function stop(): void {
 /** The run is over or no longer this device's: forget it. */
 async function endRun(): Promise<void> {
   stop();
-  await chrome.storage.session.remove(["runId", "conn", OUTBOX_KEY]);
+  await endRunSession([OUTBOX_KEY]); // A4: forgets the run and starts the idle clock now
 }
 
 function scheduleRetry(): void {
@@ -104,6 +104,8 @@ function open(id: string, jwt: string): void {
     if (sock !== ws) return;
     failures = 0;
     void setConn("open");
+    // A4: the first frame says which protocol and build this is; the server refuses runs of another protocol.
+    send({ t: "hello", protocol: PROTOCOL_VERSION, build: EXT_BUILD });
     void flushOutbox(id).then(() => (sock === ws ? onOpen(id) : undefined));
   };
   sock.onmessage = (ev: MessageEvent) => {

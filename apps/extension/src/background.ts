@@ -23,11 +23,12 @@ import {
   zRunAct,
   zTrace,
   zTraceEvent,
+  PROTOCOL_VERSION,
 } from "@orchesh/shared";
 import { z } from "zod";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
-import { APP_ORIGIN, SITE_ACCESS_ALL } from "./config.ts";
-import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
+import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
+import { authFetch, browserLabel, endRunSession, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
 import { EVIDENCE_KEY, addMissed, dropStaleGrant, hasGrant, originOf, setEvidenceState, setGrant } from "./evidence-ui.ts";
 import {
   type AppReply,
@@ -169,7 +170,7 @@ async function endRunLocal(): Promise<void> {
   gateOpen = false;
   resetEvidence();
   stop();
-  await chrome.storage.session.remove(["runId", "conn", STUCK_STEP_KEY]);
+  await endRunSession([STUCK_STEP_KEY]); // A4: forgets the run and starts the idle clock now
   await clearRunView();
   await clearGate();
 }
@@ -437,7 +438,8 @@ async function onAppPair(m: { t: "status" } | { t: "pair"; code: string }): Prom
   if (s.device && !live) await logout("idle");
   if (m.t === "status") {
     const version = chrome.runtime.getManifest().version;
-    return live && s.device ? { paired: true, version, device: s.device.label } : { paired: false, version };
+    const ext = { protocol: PROTOCOL_VERSION, build: EXT_BUILD }; // A4: the app's dot compares the protocol
+    return live && s.device ? { paired: true, version, device: s.device.label, ...ext } : { paired: false, version, ...ext };
   }
   if (live) return { ok: true, paired: true };
   const r = await pairDevice(m.code, browserLabel());

@@ -31,6 +31,8 @@ export const zBuildInfo = z.object({
   /** MIN_EXTENSION_VERSION of the server (null = no minimum). */
   min_ext_version: z.string().max(40).nullable(),
   head_moved: z.boolean().optional(),
+  /** A4: the wire protocol this server speaks (ext-build.ts PROTOCOL_VERSION). Absent from an older server. */
+  protocol: z.int().optional(),
 });
 export type BuildInfo = z.infer<typeof zBuildInfo>;
 

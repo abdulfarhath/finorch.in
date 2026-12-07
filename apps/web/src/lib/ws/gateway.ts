@@ -36,9 +36,10 @@ import {
   agents, eq, isTerminal, runs, setRunTab, skills, subagents, withUser, type Db,
 } from "@orchesh/db";
 import {
-  ENUMS, zClientFrame, zServerFrame, type ClientFrame, type ControlAction, type RunMode, type ServerFrame,
+  ENUMS, helloVerdict, PROTOCOL_VERSION, zClientFrame, zServerFrame, type ClientFrame, type ExtHello, type HelloVerdict, type ControlAction, type RunMode, type ServerFrame,
 } from "@orchesh/shared";
 import { appDb, dbFor } from "../db";
+import { getBuild } from "../build-info";
 import { isDeviceActive, onDeviceRevoked } from "../device";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { subagentStartUrl, trainingStartUrl } from "../start-url";
@@ -54,7 +55,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 /** Extension -> server frames the replay loop handles. */
 export type InFrame = Extract<ClientFrame, { t: "snapshot" | "result" | "gate" | "continue" | "approved" }>;
 /** Extension -> server frames the training loop handles (control goes to onControl). */
-export type TrainingInFrame = Exclude<ClientFrame, { t: "control" | "approve" }>;
+export type TrainingInFrame = Exclude<ClientFrame, { t: "control" | "approve" | "hello" }>;
 /** Server -> extension frames; the gateway adds `run_id` and `seq`. */
 export type OutFrame = DistributiveOmit<ServerFrame, "run_id" | "seq">;
 
@@ -83,7 +84,17 @@ type Conn = {
   pin?: number | null;
   /** D-rev20 (review 6): this connection's frames, handled one after another in arrival order. */
   queue: FrameQueue;
+  /** A4: the extension's `hello` (protocol + build), or null when none came in time (a build from before A4). */
+  hello: Promise<ExtHello | null>;
+  gotHello: (h: ExtHello | null) => void;
+  /** A4: the protocols differ: no act-bearing frame goes out on this socket (sendToRun), the run is held. */
+  outdated?: boolean;
 };
+
+/** A4: how long a new socket waits for the extension's `hello` before it counts as a build without one. */
+export const HELLO_WAIT_MS = 3000;
+/** Frames that make the extension touch the page (R1/R2: never to an extension the server cannot vouch for). */
+const ACT_FRAMES: readonly string[] = ["do", "approve_click", "secret_fill"];
 
 // shortcut: connections live in this process only (one app process in v1; a second one is refused per run by the advisory lock below) — upgrade: sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket.
 type GatewayState = {
@@ -175,6 +186,7 @@ export const hasSocket = (runId: string) => {
 export function sendToRun(runId: string, frame: OutFrame, extra: Record<string, unknown> = {}): boolean {
   const c = state.conns.get(runId);
   if (!c || c.ws.readyState !== c.ws.OPEN) return false;
+  if (c.outdated && ACT_FRAMES.includes(frame.t)) return false; // A4: an out-of-date extension acts on nothing
   const seq = c.outSeq + 1;
   const msg = zServerFrame.safeParse({ ...frame, run_id: runId, seq });
   if (!msg.success) return false;
@@ -235,6 +247,7 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
   const m = msg.data;
   if (m.seq <= c.inSeq) return c.ws.close(CLOSE.protocol, "seq");
   c.inSeq = m.seq;
+  if (m.t === "hello") return c.gotHello({ protocol: m.protocol, build: m.build }); // A4: read at once, not queued
   const r = raw as Record<string, unknown>;
   // D-rev20 (review 6): queued, so a frame handled at once (a gate) never overtakes the first snapshot's pin write.
   void c.queue(() => handle(c, m, r));
@@ -242,6 +255,7 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
 
 /** One checked frame, in arrival order: the tab pin (A4), the held tab (D-rev20), then the run's loop. */
 async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Promise<void> {
+  if (m.t === "hello") return; // A4: read in `receive`, never a loop frame
   // CORE2-5 A4: the first snapshot pins the run to its tab (runs.tab_id + its host, runs.tab_origin, written once); a
   // snapshot from another tab is dropped, so the loop never acts on a page the run does not own.
   if (m.t === "snapshot" && m.tab_id !== undefined) {
@@ -289,7 +303,7 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
 
 /** Hands a checked frame to the run's loop (training or replay) or applies a side panel control. */
 function dispatch(c: Conn, m: ClientFrame, r: Record<string, unknown>): void {
-  if (m.t === "approve") return; // D-core2-2d: the controller's (approve_click); never a loop frame
+  if (m.t === "approve" || m.t === "hello") return; // D-core2-2d: the controller's (approve_click); A4: read in `receive`; never a loop frame
   if (c.training) {
     const h = state.training;
     if (!h) return;
@@ -337,6 +351,21 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
   }).catch((): OutFrame => ({ t: "start", mode }));
 }
 
+/** A4: the verdict on the socket's `hello`. A same-protocol other build is a soft line in the server log only. */
+async function judgeHello(c: Conn): Promise<HelloVerdict> {
+  const hello = await c.hello;
+  let sha: string | null = null;
+  try {
+    sha = getBuild().sha;
+  } catch {
+    sha = null;
+  }
+  const v = helloVerdict(hello, { protocol: PROTOCOL_VERSION, sha });
+  if (v === "outdated") console.warn(`ws: run ${c.runId}: extension protocol ${hello?.protocol ?? "none"} is not ${PROTOCOL_VERSION}: refused`);
+  else if (v === "soft") console.warn(`ws: run ${c.runId}: extension build ${hello?.build ?? "?"} is not this app's commit (same protocol): soft warning`);
+  return v;
+}
+
 /**
  * S4 (SPEC-5 §7, CORE2-0 bench): attaches an already admitted socket. The upgrade path below calls it after the
  * Origin, JWT, device and advisory-lock checks; the bench calls it with a fake socket (`ws`-like: on, send, close,
@@ -344,7 +373,13 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
  * `startFrame`.
  */
 export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): void {
+  let gotHello: (h: ExtHello | null) => void = () => undefined;
+  const hello = new Promise<ExtHello | null>((res) => {
+    gotHello = res;
+    setTimeout(() => res(null), HELLO_WAIT_MS).unref?.();
+  });
   const c: Conn = {
+    hello, gotHello,
     ws, runId: claims.run_id, userId: claims.user_id, deviceId: claims.ext_session_id, training: mode === "training", inSeq: 0, outSeq: 0,
     connId: randomUUID(),
     queue: frameQueue((e: unknown) => console.error(`ws: frame failed for run ${claims.run_id}:`, e instanceof Error ? e.name : "error")),
@@ -369,8 +404,19 @@ export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): v
   });
   // shortcut: no server ping; a dead TCP socket stays in the map until the extension reconnects and replaces it — upgrade: ws.ping() every 30 s and terminate on a missed pong.
   call(c.runId, async () => {
+    // A4: who is on the other end? The extension's first frame says its protocol and build.
+    const verdict = await judgeHello(c);
     // CONTRACT X2: `start` is the first frame after every (re)connect, then the handler's frames.
     sendToRun(c.runId, await startFrame(c, mode));
+    if (verdict === "outdated") {
+      // A4: refused: the run waits ("rebuild and reload the extension"); the loop is never opened, nothing acts.
+      c.outdated = true;
+      await holdRun(c.userId, c.runId, "outdated").catch(() => undefined);
+      // Close it: the owner's "continue" must not leave a run "running" on a socket whose loop never opened. With no
+      // socket the run falls back to the normal hold and reconnect path (the next hello is judged again, once-card).
+      if (state.conns.get(c.runId) === c) c.ws.close(CLOSE.protocol, "outdated");
+      return;
+    }
     // D-rev20 (review 1): the browser is back: a "waiting for the browser" hold ends and the run goes on.
     await resumeFromHold(c.userId, c.runId).catch(() => undefined);
     const handler = c.training ? state.training : state.handler;
