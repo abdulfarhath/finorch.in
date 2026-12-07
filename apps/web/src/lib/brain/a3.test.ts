@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { weightedTokens } from "@orchesh/ai-proxy";
+import { runCapUsed, weightedTokens } from "@orchesh/ai-proxy";
 import { CONTROL_TERMS } from "@orchesh/shared";
 import { stopFact } from "./context";
 import { zBrainOut } from "./tools";
@@ -41,4 +41,25 @@ test("stop facts come from code and never say the page did not respond", () => {
   assert.match(stopFact("something odd")!, /not known/);
   assert.equal(stopFact(undefined), null);
   assert.ok(!/respond/i.test(stopFact("x")!));
+});
+
+test("CORE3 A3b: null fields, an unknown task_action, extra steps and a full-length reply pass at once (no retry)", () => {
+  const r = zBrainOut.parse({
+    reply: "x".repeat(600), intent: { intent: "steer", hint: "h" }, tools: [{ name: "none", value_name: null, label: null, options: null, input: null }],
+    steps: Array.from({ length: 10 }, (_, i) => `step ${i}`), task_action: "browse", site: null,
+  });
+  assert.equal(r.task_action, "other");
+  assert.equal(r.site, undefined);
+  assert.equal(r.steps!.length, 8);
+  assert.equal(r.tools[0]!.value_name, undefined);
+  const n = zBrainOut.parse({ reply: "Hi.", intent: null, tools: null, steps: null, task_action: null });
+  assert.deepEqual(n.tools, []);
+  assert.equal(n.steps, undefined);
+  assert.equal(zBrainOut.safeParse({ reply: "", tools: [] }).success, false, "an empty reply still fails");
+});
+
+test("CORE3 A3b: the run cap counts explorer rows and never the brain's chat rows", () => {
+  const row = (purpose: string, inputT: number) => ({ purpose, inputT, outputT: 0, cacheReadT: 0, cacheWriteT: 0 });
+  assert.equal(runCapUsed([row("chat", 900_000), row("explore", 1200)]), 1200);
+  assert.equal(runCapUsed([row("explore", 20_000), row("explore", 11_000)]) >= 30_000, true, "explorer usage still reaches the cap");
 });

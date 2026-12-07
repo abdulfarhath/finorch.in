@@ -328,10 +328,10 @@ function liveDeps(out: ControlOut): HandleDeps {
       if (site === "other") return "order";
       if (site === "unknown") return "unknown";
       const prev = await chatOrderAction(tx, chatId);
-      // CORE3 A3: the user pressed [for this task] once: the rest of that run, words are the same task (no question).
-      if (await runSameTaskOk(tx, chatId)) return "same_task";
       const now = said.action && (ROUTE_ACTIONS as readonly string[]).includes(said.action) ? (said.action as RouteAction) : null;
-      return sameTaskOf(prev, now);
+      // CORE3 A3b: [for this task] only answers the question; another action still starts a new order (D-rev28).
+      const v = sameTaskOf(prev, now);
+      return v === "unknown" && (await runSameTaskOk(tx, chatId)) ? "same_task" : v;
     }),
     runName: (chatId) => withRequestUser(async (tx) => {
       const runId = (await chatTaskStateOf(tx, chatId))?.runId;

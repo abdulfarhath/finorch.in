@@ -80,32 +80,40 @@ export const brainToolFor = (allowed: readonly IntentName[]): CodeTool => ({
 /** Every intent allowed: the run events (brainSentence) and the schema tests. */
 export const brainTool: CodeTool = brainToolFor(INTENT_NAMES);
 
+/**
+ * CORE3 A3b: a chat turn fills more optional fields than a run event (task_action, site, steps, card tool fields), and a
+ * model often sends `null` for one it does not use, an enum word of its own, or one step too many. Each of those used to
+ * fail the schema and cost a second model call. Code now reads them as "not given" (null), `other` (an unknown
+ * task_action), or cuts them to the limit; nothing a user sees or a value passes through here (R2/R3 checks stay in
+ * runBrainTools / safeSteps).
+ */
+const nn = (v: unknown) => (v === null ? undefined : v);
+const opt = <T extends z.ZodType>(t: T) => z.preprocess(nn, t.optional());
+
 const zCall = z.object({
   name: z.enum(BRAIN_TOOLS),
-  value_name: z.string().max(68).optional(),
-  label: z.string().max(60).optional(),
-  why: z.string().max(80).optional(),
+  value_name: opt(z.string().max(68)),
+  label: opt(z.string().max(60)),
+  why: opt(z.string().max(80)),
   // M12 J8: lengths are checked by code again (cleanList); the schema only bounds the size.
-  question: z.string().max(QUESTION_MAX).optional(),
-  options: z.array(z.string().max(120)).max(6).optional(),
+  question: opt(z.string().max(QUESTION_MAX)),
+  options: opt(z.array(z.string().max(120)).max(6)),
   // C1 (D-conn1): a connector tool by name; its input is checked by the tool's own zod schema in code.
-  tool: z.string().max(320).optional(),
-  input: z.record(z.string(), z.unknown()).optional(),
+  tool: opt(z.string().max(320)),
+  input: opt(z.record(z.string(), z.unknown())),
 });
 export type BrainCall = z.infer<typeof zCall>;
 
 /** zod mirror of `brain_reply` (call() sends a failing answer back once). */
 export const zBrainOut = z.object({
   reply: z.string().trim().min(1).max(REPLY_MAX),
-  /** Checked by the controller (zIntent + the allowed list); a missing one is `question` (words only). */
-  // CORE3 A3: a bare word ("question") is read as { intent: "question" }; the retry on every turn came from this
-  // field and from `tools` being required (the prompt says "usually no tool", so the model left it out).
-  intent: z.preprocess((v) => (typeof v === "string" ? { intent: v } : v), z.record(z.string(), z.unknown())).optional(),
-  tools: z.array(zCall).max(TOOLS_MAX).default([]),
-  steps: z.array(z.string().max(STEP_MAX * 2)).max(STEPS_MAX).optional(),
-  /** D-rev28: the brain's reading of the message as a task (compared by code with the open run's stored action). */
-  task_action: z.enum(ROUTE_ACTIONS).optional(),
-  site: z.string().max(253).optional(),
+  /** Checked by the controller (zIntent + the allowed list); a missing one is `question` (words only). A bare word is `{ intent }`. */
+  intent: z.preprocess((v) => (typeof v === "string" ? { intent: v } : nn(v)), z.record(z.string(), z.unknown()).optional()),
+  tools: z.preprocess(nn, z.array(zCall).max(TOOLS_MAX).default([])),
+  steps: z.preprocess((v) => (Array.isArray(v) ? v.slice(0, STEPS_MAX).map((x) => (typeof x === "string" ? x.slice(0, STEP_MAX * 2) : x)) : nn(v)), z.array(z.string()).max(STEPS_MAX).optional()),
+  /** D-rev28: the brain's reading of the message as a task (compared by code with the open run's stored action). A word of its own is `other`. */
+  task_action: z.preprocess((v) => (v === null || v === undefined ? undefined : (ROUTE_ACTIONS as readonly unknown[]).includes(v) ? v : "other"), z.enum(ROUTE_ACTIONS).optional()),
+  site: z.preprocess((v) => (typeof v === "string" ? v.slice(0, 253) : undefined), z.string().optional()),
 });
 export type BrainOut = z.infer<typeof zBrainOut>;
 

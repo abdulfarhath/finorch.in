@@ -183,8 +183,6 @@ interface RunState {
   approveSig?: string;
   /** D-rev28: the order's action, stored at the run's creation; kept by every save of the loop state. */
   orderAction?: string;
-  /** CORE3 A3: kept by every save (set by [for this task]). */
-  sameTaskOk?: boolean;
   /** CORE2-3 follow-up: what a format 3 replay saw (pages, acted labels), for its upgrade to format 4 at the end. */
   seen?: Seen;
   /** Durable: the chat's plan (the run card's checklist) and the items done (CORE2-4: a step whose check passed). */
@@ -215,9 +213,11 @@ const saveState = (t: Tx, st: RunState) => {
     reset: st.reset, needsRepair: st.needsRepair, approveSig: st.approveSig,
     ...(st.plan ? { plan: st.plan, planDone: st.planDone ?? 0 } : {}),
     ...(st.orderAction ? { orderAction: st.orderAction } : {}),
-    ...(st.sameTaskOk ? { sameTaskOk: true } : {}),
   };
-  return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
+  // CORE3 A3b: the whole state is rebuilt from memory, so a key the chat sets meanwhile (`sameTaskOk`, [for this task])
+  // is merged from the stored row, not from memory: it is never erased by the next step's save.
+  const merged = sql`${JSON.stringify(loopState)}::jsonb || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'sameTaskOk' then '{"sameTaskOk":true}'::jsonb else '{}'::jsonb end`;
+  return t.update(runs).set({ loopState: merged }).where(eq(runs.id, st.runId));
 };
 /** `session.x` names the steps that apply to this session type (names only, never a value). */
 const valuesUsed = (recipe: Recipe, off: Set<string>) =>
@@ -1203,7 +1203,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
-    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig, orderAction: ls.orderAction, sameTaskOk: ls.sameTaskOk,
+    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig, orderAction: ls.orderAction,
     seen: old?.skillId === skillId ? old.seen : undefined,
     ...(ls.plan ? { plan: ls.plan, planDone: ls.planDone ?? 0 } : {}),
   };

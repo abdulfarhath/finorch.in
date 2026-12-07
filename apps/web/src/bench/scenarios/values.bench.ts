@@ -308,20 +308,30 @@ scenario("values:brain-one-call-per-reply", { invariants: false }, async (w) => 
 });
 
 scenario("values:same-task-answer-remembered", { invariants: false }, async (w) => {
-  const { yt, good } = await liveYt(w);
-  await w.db.owner.execute(`update runs set loop_state = loop_state - 'orderAction' where id = '${yt.id}'` as never);
-  w.model.use({ explore_act: good, brain_reply: (req) => intentReply(req, { intent: "steer", hint: "message chinnu saying hi" }) });
-  await w.human.say("message chinnu saying hi");
-  const ask = await whichTask(w);
+  // The YouTube run stays live (the explorer keeps saying STUCK), so every later message meets a LIVE run (CORE3 A3b).
+  const { yt } = await liveYt(w);
+  const asks = async () => (await w.human.cards()).filter((c) => /^Is this for the running .* task, or a new task\?$/.test(String((c.data as { markdown?: string }).markdown ?? ""))).length;
+  const live = async () => ["waiting_human", "running"].includes((await w.allRuns()).find((r) => r.id === yt.id)!.status);
+  // An unclear action ("other") is asked about once.
+  w.model.use({ brain_reply: (req) => intentReply(req, { intent: "steer", hint: "message chinnu saying hi" }, { task_action: "other" }) });
+  await w.human.say("do it like this");
+  const ask = [...(await w.human.cards())].reverse().find((c) => /^Is this for the running .* task, or a new task\?$/.test(String((c.data as { markdown?: string }).markdown ?? "")));
   assert.ok(ask, "asked once");
   const btn = ((ask!.data as { buttons?: { label: string; action: Record<string, unknown> }[] }).buttons ?? []).find((b) => b.label === "for this task")!;
   await w.human.action(btn.action as never);
-  const ls = (await w.allRuns()).find((r) => r.id === yt.id)!.loopState as { sameTaskOk?: boolean };
-  assert.equal(ls.sameTaskOk, true, "[for this task] is remembered on the run");
-  const asks = async () => (await w.human.cards()).filter((c) => /^Is this for the running .* task, or a new task\?$/.test(String((c.data as { markdown?: string }).markdown ?? ""))).length;
+  assert.equal(((await w.allRuns()).find((r) => r.id === yt.id)!.loopState as { sameTaskOk?: boolean }).sameTaskOk, true, "[for this task] is remembered on the run");
+  assert.ok(await live(), "the run is still live");
   const n = await asks();
-  await w.human.say("message chinnu saying hello");
+  // Another unclear message: not asked again (same task).
+  await w.human.say("and keep it short");
   assert.equal(await asks(), n, "not asked again for this run");
+  assert.ok(await live(), "the run is still live");
+  // Another task action is still a new order, never a steer of the run (D-rev28).
+  w.model.use({ brain_reply: (req) => intentReply(req, { intent: "steer", hint: "email ravi" }, { task_action: "send_email" }) });
+  const hints = await hintsOf(w, yt.id);
+  await w.human.say("send an email to ravi");
+  assert.equal(await hintsOf(w, yt.id), hints, "no hint given to the YouTube run");
+  assert.equal((await w.chats()).length, 2, "a new order: its own chat (A7)");
 });
 
 scenario("values:live-yt-search-on-whatsapp-is-a-new-chat", { invariants: false }, async (w) => {

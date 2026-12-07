@@ -87,6 +87,10 @@ export const CACHE_WRITE_WEIGHT = 1.25;
 export const tokens = (r: { inputT: number; outputT: number; cacheReadT: number; cacheWriteT: number }) =>
   r.inputT + r.outputT + Math.round(r.cacheReadT * CACHE_READ_WEIGHT) + Math.round(r.cacheWriteT * CACHE_WRITE_WEIGHT);
 
+/** CORE3 A3b: the weighted tokens a RUN's cap counts: every purpose except the brain's `chat` (own daily budget). */
+export const runCapUsed = (rows: readonly { purpose: string; inputT: number; outputT: number; cacheReadT: number; cacheWriteT: number }[]) =>
+  rows.filter((r) => r.purpose !== "chat").reduce((n, r) => n + tokens(r), 0);
+
 /**
  * CORE3 A3: the brain's chat calls (purpose `chat`) never charge a run's token cap. They have their own budget:
  * weighted tokens per user per UTC day. When it is spent the brain says so in plain words (cap_brain).
@@ -117,7 +121,7 @@ const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCt
   if (runId && !brain) {
     const cap = runTokenCap ?? RUN_TOKEN_CAP;
     const rows = await tx.query.aiUsage.findMany({ columns: sumWithPurpose, where: (t, { eq }) => eq(t.runId, runId) });
-    const used = rows.filter((r) => r.purpose !== "chat").reduce((n, r) => n + tokens(r), 0);
+    const used = runCapUsed(rows);
     if (used >= cap) throw new AiError("cap_run", `run token cap reached (${used}/${cap})`);
   }
   const user = await tx.query.users.findFirst({ columns: { settings: true }, where: (t, { eq }) => eq(t.id, userId) });
@@ -310,6 +314,8 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     const parsed = block ? req.schema.safeParse(block.input) : undefined;
     if (parsed?.success) return { output: parsed.data, turns: turn, usage };
     issues = parsed ? z.prettifyError(parsed.error) : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`;
+    // CORE3 A3b: say WHY an answer failed its schema: field paths and issue codes only, never a value (R2/R3).
+    console.warn(`ai-proxy: ${req.prompt} try ${turn} failed its schema:`, parsed ? parsed.error.issues.slice(0, 8).map((i) => `${i.path.join(".") || "(root)"}:${i.code}`).join(", ") : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`);
     // The whole answer goes back unchanged (thinking blocks included), then the fix request.
     if (res.content.length) messages.push({ role: "assistant", content: res.content });
     messages.push(block
