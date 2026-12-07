@@ -5,6 +5,15 @@ Nothing is pushed or deployed. The plan is one list: `loop/fix_plan.json` (`MODE
 Older state (fix kit, round 3 tests, plan v2.1): git tag `pre-cleanup-2026-12-06` (`archive/`), copy in
 `~/Documents/_archive/orchesh-repo-archive-2026-12-06/`.
 
+## Server browser (D-srv, lane/srvbrowser, 8 Dec) - built, not merged, not deployed
+
+Run a task in a Chrome on OUR server and watch it in the run page (browser centre, run card right). `apps/browser-host`
+loads the built extension worker in a Node vm with a chrome.* shim on CDP, so every gate is the extension's own code.
+Local: `docker compose --profile browser up -d browser-host` (needs `BROWSER_HOST_SECRET` and `EXTENSION_ORIGIN` in `.env`,
+and `BROWSER_HOST_SECRET` for the app too). AWS: `infra/src/browser-host-stack.ts` + `infra/README-browser-host.md` (not deployed).
+Open: the chat's start path must call `POST /api/browser/start` when "FINORCH browser" is chosen (hook in `chat/actions.ts`,
+lane/fixg's file); runs-in-server memory registry (shortcut 311); iframes (shortcut 310).
+
 ## How to see what runs
 
 Build id (CORE2-6, D-live1) = `<git sha>[+dirty]@<MMDD-HHMMSS UTC server start>`: small under the user name in the side
