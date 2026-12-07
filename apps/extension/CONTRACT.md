@@ -157,6 +157,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 
 | `t` | Fields | When |
 |---|---|---|
+| **EXT A4** `hello` | `protocol` (int, shared `PROTOCOL_VERSION`), `build` (`<sha>[+dirty]@<MMDD-HHMMSS>`, set by build.mjs) | The first frame (seq 1) of every socket, before the outbox. Another `protocol` than the server's, or no `hello` within 3 s (a build from before A4): the server sends `start`, holds the run with "Your FINORCH extension is out of date: rebuild and reload it." and sends **no** `do` / `approve_click` / `secret_fill`. Same protocol, another build: a server log line and the side panel's soft line only. Bump `PROTOCOL_VERSION` whenever a frame changes in a way an older extension cannot follow |
 | `snapshot` | `snapshot` (value-blind: `page_sig`, `url_path`, `els`, `text_hashes`; an element inside an open dialog has `layer: true`, **X14**), `epoch` (int), **EXT X12** `host?` (`location.host` of the run tab's top frame), **CORE2-5** `tab_id?` (the tab it was taken in: the first one pins the run, `runs.tab_id`; a snapshot from another tab is dropped) | After every act; after continue, a manual step, resume, skip; after a WS `start` opened the tab |
 | `result` | `ok`, `failure?` (§5.3; **D-rev20** `tab_gone`: a pinned run's tab is gone, nothing ran, no snapshot), **EXT** `check?` (§5.2), **EXT X13** `host?` (with `away` only) | Answer to each `do` (also when refused) |
 | `gate` | `gate` | The extension's gate detector fired, or an act hit a gate control, or the user's manual step hit one; also re-sent after every reconnect while a gate is open |
@@ -184,6 +185,7 @@ increasing). The extension drops invalid JSON, schema failures and frames of ano
 | `option` | string ≤ 120 | SELECT by the option label the AI saw in the snapshot (static text). No `value` extra needed |
 | `file` | `file.x` (or v2.1 `docs.x`) | UPLOAD |
 | `url` | string ≤ 500 | OPEN |
+| `submit` | `true` | CORE3-A2: TYPE only. After the text is in a search box the executor presses Enter (key events, then the form's submit when the page did not handle the key). Code sets it from the snapshot's `search` flag; the AI never does. Not a Send: no Yes. The text is still typed but Enter is NOT pressed in a textarea, a rich message box, or a form with a password field (D-108) |
 | `reason` | string ≤ 120 | Required (both kit schemas) |
 
 Extras are top-level keys of the `do` frame, never inside `act` (so `act` is value-free and loggable):
@@ -375,6 +377,8 @@ with `GET /runs/:runId/binds`; no WebSocket. Stop from the side panel (**stop re
 A recording and a run never overlap (`busy`). v2.1 `{t:"teach", session_id}` keeps the `/teach/:sessionId/…` routes.
 
 ## 10. Evidence, prepare, idle logout
+
+Idle logout (T6, A4): 30 minutes without user activity drops the device token, but never while the extension holds a live run (`runId` in the session); the clock restarts when the run ends.
 
 Evidence (FX7.4, F-18): exactly two captures per run: ONE masked screenshot just before the first final-submit gate
 (SUBMIT / DSC / EVC) opens, and ONE receipt (the result page after Continue on that gate); nothing else, and

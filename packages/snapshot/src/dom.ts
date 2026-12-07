@@ -296,6 +296,8 @@ export function fromDom(
   const hid = isHidden?.(el);
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
   if (row) node.row = true;
+  // CORE3-A2: a search control by markup: input[type=search], role=searchbox, or inside a role=search landmark.
+  if ((tag === "input" && (attrs.type ?? "").toLowerCase() === "search") || role === "searchbox" || el.closest?.('[role="search"]')) node.search = true;
   if (hid === "self") node.hiddenSelf = true;
   if (dirOf && !valueBearing && squash(text)) { const d = dirOf(el); if (d) { if (d.dir) node.dir = d.dir; node.reg = d.reg; } }
   if (iconName) node.iconName = true;

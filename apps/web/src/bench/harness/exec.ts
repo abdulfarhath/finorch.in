@@ -12,7 +12,7 @@
  * Drift guard: contract.bench.ts checks every frame this fake sends against `zClientFrame` and the failure codes
  * against CONTRACT.md §5.3.
  */
-import { dirOfRects, gateOfControl, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
+import { dirOfRects, gateOfControl, gateOfFacts, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
 import type { ApproveTarget, Check } from "@orchesh/shared";
 import { aimTarget, clickWays, mayApprovedClick, mayRetry, pageReacted, SELF_FOCUS, type PageMark } from "../../../../extension/src/page/click-check";
 import { approveTargetIn, secretBoxIn } from "../../../../extension/src/hands";
@@ -150,11 +150,36 @@ function pressOn(tab: Tab, target: Element): void {
   }
 }
 
+const NESTED_SEL = "h1,h2,h3,h4,h5,h6,img,picture,video,li";
+const CONTROL_SEL = "button,input[type=submit],input[type=button],input[type=image],[role=button],[role=tab],[role=link],a[href]";
+const GUARD_SEL = "form, dialog, [role=dialog], [role=alertdialog]";
+
+/** Mirror of execute.ts rowHoldsGate. */
+function rowHoldsGate(tab: Tab, row: Element): boolean {
+  if (gateOfControl("button", `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}`.trim(), false, true) !== undefined) return true;
+  return Array.from(row.querySelectorAll(CONTROL_SEL)).slice(0, 30).some((c) => looksLikeGate(tab, c));
+}
+
 function looksLikeGate(tab: Tab, el: Element): boolean {
   const w = tab.window;
-  const role = el instanceof w.HTMLAnchorElement ? "link" : el instanceof w.HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.type : "button";
-  const own = el instanceof w.HTMLInputElement ? el.value : (el.textContent ?? "").slice(0, 200);
-  return !!gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`);
+  const input = el instanceof w.HTMLInputElement;
+  const own = input ? (["submit", "button", "reset", "image"].includes(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
+  return gateOfFacts({
+    tag: el.tagName, type: input ? el.type : null, role: el.getAttribute("role"),
+    labels: [el.getAttribute("aria-label"), el.getAttribute("title"), own],
+    nested: !input && el.querySelector(NESTED_SEL) !== null,
+  }) !== undefined;
+}
+
+/** Mirror of execute.ts retryInfo: a row wrapper is guarded when it holds a real gate control (rowHoldsGate). */
+function retryInfo(tab: Tab, el: Element, row: Element | null, editable: boolean): Parameters<typeof mayRetry>[0] {
+  const rowName = row && row !== el ? `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}` : "";
+  const guarded = [el, row].some((n) => !!n && !!n.closest(GUARD_SEL)) || (!!row && row !== el && rowHoldsGate(tab, row));
+  return {
+    tag: el.tagName, type: el.getAttribute("type"), role: roleOf(el),
+    name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${(el.textContent ?? "").slice(0, 200)} ${rowName}`.trim(),
+    inForm: !!el.closest("form"), editable, guarded,
+  };
 }
 
 async function click(tab: Tab, el: Element): Promise<ExecReply> {
@@ -163,11 +188,7 @@ async function click(tab: Tab, el: Element): Promise<ExecReply> {
   const a = aimTarget(el, hitOf(el));
   const row = (el.closest("[tabindex]") as HTMLElement | null) ?? null;
   const editable = !!el.closest('[contenteditable="true"]') || !!el.querySelector('input,textarea,[contenteditable="true"]');
-  const retry = mayRetry({
-    tag: el.tagName, type: el.getAttribute("type"), role: roleOf(el),
-    name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${(el.textContent ?? "").slice(0, 200)}`.trim(),
-    inForm: !!el.closest("form"), editable, guarded: !!el.closest("form,[role=dialog],[role=alertdialog]") || looksLikeGate(tab, el),
-  });
+  const retry = mayRetry(retryInfo(tab, el, row, editable));
   const ways = clickWays({ retry, otherTarget: a.usedHit, space: [el, row].some((n) => n && (roleOf(n) === "button" || roleOf(n) === "checkbox")) });
   const self = [el, ...(row ? [row] : [])];
   const startUrl = tab.url;
@@ -221,7 +242,7 @@ async function typeEditable(tab: Tab, el: HTMLElement, value: string): Promise<E
   return el.isConnected && holds(el.textContent ?? "", value) ? { ok: true } : { ok: false, failure: "not_typed" };
 }
 
-async function type(tab: Tab, el: Element, value: string | undefined): Promise<ExecReply> {
+async function type(tab: Tab, el: Element, value: string | undefined, submit = false): Promise<ExecReply> {
   const w = tab.window;
   if (value === undefined) return { ok: false, failure: "invalid_act" };
   if (el instanceof w.HTMLInputElement && el.type === "password") return { ok: false, failure: "gate" };
@@ -236,6 +257,19 @@ async function type(tab: Tab, el: Element, value: string | undefined): Promise<E
   await tab.settle();
   if (!el.isConnected || !holds(el.value, value)) return { ok: false, failure: "not_typed" };
   el.dispatchEvent(new w.Event("change", { bubbles: true }));
+  // CORE3-A2: as the extension's pressEnter: only a text <input> and never in a form with a password box; the key goes
+  // to the page first, and a key it did not handle submits the form (jsdom's synthetic Enter does not).
+  if (submit && el instanceof w.HTMLInputElement && !el.form?.querySelector('input[type="password"]')) {
+    let handled = false;
+    for (const t of ["keydown", "keypress", "keyup"]) {
+      const ev = new w.KeyboardEvent(t, { key: "Enter", code: "Enter", bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      if (ev.defaultPrevented) handled = true;
+    }
+    if (!handled && el.form?.isConnected) el.form.requestSubmit();
+    await tab.settle();
+    return { ok: true };
+  }
   el.blur();
   await tab.settle();
   return { ok: true };
@@ -257,6 +291,7 @@ export interface ActIn {
   op: string;
   target_id?: number;
   option?: string;
+  submit?: boolean;
 }
 
 /** One act on the look it was resolved on (`epoch` checked by the caller). */
@@ -272,7 +307,7 @@ export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | un
     if (looksLikeGate(tab, el)) return { reply: { ok: false, failure: "gate" }, el };
     return { reply: await click(tab, el), el };
   }
-  if (act.op === "TYPE") return { reply: await type(tab, el, value), el };
+  if (act.op === "TYPE") return { reply: await type(tab, el, value, act.submit === true), el };
   if (act.op === "SELECT") return { reply: select(tab, el, value, act.option), el };
   return { reply: { ok: false, failure: "invalid_act" }, el };
 }
@@ -285,9 +320,14 @@ export async function approvedClick(tab: Tab, target: ApproveTarget, pageSig: st
   const el = at.refs[m.id];
   if (!el) return { ok: false, failure: "not_found" };
   const w = tab.window;
-  const own = el instanceof w.HTMLInputElement ? el.value : (el.textContent ?? "").slice(0, 200);
-  const role = el instanceof w.HTMLAnchorElement ? "link" : "button";
-  const kind = gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`)?.kind;
+  const input = el instanceof w.HTMLInputElement;
+  if (input && !["submit", "button", "reset", "image"].includes(el.type)) return { ok: false, failure: "gate" };
+  // Same call as the extension's approvedClick (execute.ts): each own label judged alone, an approved target is a button.
+  const kind = gateOfFacts({
+    tag: el.tagName, type: input ? el.type : null, role: input || el instanceof w.HTMLAnchorElement ? null : "button",
+    labels: [el.getAttribute("aria-label"), el.getAttribute("title"), input ? el.value : (el.textContent ?? "").slice(0, 200)],
+    nested: !input && el.querySelector(NESTED_SEL) !== null,
+  })?.kind;
   if (!mayApprovedClick(kind)) return { ok: false, failure: "refused" };
   pressOn(tab, el);
   await tab.settle();

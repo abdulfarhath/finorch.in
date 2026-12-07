@@ -9,7 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { type BuildInfo, formatBuildId } from "@orchesh/shared";
+import { type BuildInfo, formatBuildId, PROTOCOL_VERSION } from "@orchesh/shared";
 
 export interface Git {
   sha(): string | null;
@@ -135,6 +135,7 @@ export function buildBody(b: Build, o: { dev: boolean; head: string | null; minE
     dirty: b.dirty,
     started_at: b.startedAt,
     min_ext_version: o.minExt?.trim() || null,
+    protocol: PROTOCOL_VERSION,
   };
   if (o.dev) body.head_moved = b.sha !== null && o.head !== null && o.head !== b.sha;
   return body;

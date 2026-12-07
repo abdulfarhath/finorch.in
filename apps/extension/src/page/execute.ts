@@ -4,7 +4,7 @@
 // into a local variable at typing time, overwritten right after, never stored or logged (R2, docs/11 §2).
 import { z } from "zod";
 import { zRunAct } from "@orchesh/shared";
-import { gateOfControl } from "./gates.ts";
+import { gateOfControl, gateOfFacts } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
@@ -128,12 +128,28 @@ function isOccluded(el: Element): boolean {
  */
 // shortcut: this live-text backstop applies the shared label rule without page context, so a generic "Proceed" whose label the snapshot hid is not caught by it — upgrade: keep link text of gate pages in the static set, or scan the live DOM with the page rule
 function looksLikeGate(el: Element): boolean {
-  // Only button text is read; a text input's value is user data and is never looked at.
-  const own = el instanceof HTMLInputElement ? (BUTTON_TYPES.has(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
-  const role = el instanceof HTMLAnchorElement ? "link"
-    : el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.type
-    : "button";
-  return gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`) !== undefined;
+  // D-core3-a1-1: the shared structural rule (packages/snapshot gateOfFacts, the same as the server scan). Only a real
+  // control (button, submit input, role button / menuitem / tab, a link) is judged, by each OWN short label alone:
+  // aria-label, title, a button input's value, a button's own text. A heading, list row, card or media title never is.
+  // A text input's value is user data and is never looked at.
+  const input = el instanceof HTMLInputElement;
+  const own = input ? (BUTTON_TYPES.has(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
+  return gateOfFacts({
+    tag: el.tagName, type: input ? el.type : null, role: el.getAttribute("role"),
+    labels: [el.getAttribute("aria-label"), el.getAttribute("title"), own],
+    nested: !input && el.querySelector(NESTED_SEL) !== null, // text that comes from a wrapped heading / image is content
+  }) !== undefined;
+}
+
+const NESTED_SEL = "h1,h2,h3,h4,h5,h6,img,picture,video,li";
+const CONTROL_SEL = "button,input[type=submit],input[type=button],input[type=image],[role=button],[role=tab],[role=link],a[href]";
+/**
+ * A row wrapper (list item, card, div) around a gate control: judged by what it holds, never by its own text. The row's
+ * own aria-label / title count only as a control name (a row named like a button).
+ */
+function rowHoldsGate(row: Element): boolean {
+  if (gateOfControl("button", `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}`.trim(), false, true) !== undefined) return true;
+  return Array.from(row.querySelectorAll(CONTROL_SEL)).slice(0, 30).some((c) => looksLikeGate(c));
 }
 
 const INTERACTIVE = "a[href],button,input,select,textarea,summary,label,[role],[tabindex],[contenteditable]";
@@ -261,7 +277,7 @@ const GUARD_SEL = "form, dialog, [role=dialog], [role=alertdialog]";
 
 function retryInfo(el: Element, row: Element | null): Parameters<typeof mayRetry>[0] {
   const rowName = row && row !== el ? `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}` : "";
-  const guarded = [el, row].some((n) => !!n && !!n.closest(GUARD_SEL)) || (!!row && row !== el && looksLikeGate(row));
+  const guarded = [el, row].some((n) => !!n && !!n.closest(GUARD_SEL)) || (!!row && row !== el && rowHoldsGate(row));
   const own = el instanceof HTMLInputElement ? (["submit", "button", "reset", "image"].includes(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
   const isBox = (n: Element | null) => !!n && (n.matches(TEXT_BOX_SEL) || !!n.closest(TEXT_BOX_SEL) || !!n.querySelector(TEXT_BOX_SEL));
   return {
@@ -395,7 +411,30 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
   return OK;
 }
 
-function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
+/**
+ * CORE3-A2: Enter after a typed search. Never in a message box, a textarea or a rich editor (Enter there sends, D-108)
+ * and never in a form that holds a password box (a login form: R4 / D-cc1). The key goes to the box first (pages with
+ * their own handler, YouTube); when the page did not take it, the form is submitted the way Enter in a field does.
+ */
+export function mayPressEnter(el: Element): boolean {
+  if (!(el instanceof HTMLInputElement) || !TEXT_TYPES.has(el.type)) return false;
+  return !el.form?.querySelector('input[type="password"]');
+}
+
+async function pressEnter(el: HTMLInputElement): Promise<void> {
+  el.focus();
+  let handled = false;
+  for (const k of keyEvents("Enter")) {
+    const ev = new KeyboardEvent(k.type, k.init);
+    el.dispatchEvent(ev);
+    if (ev.defaultPrevented) handled = true;
+  }
+  if (!handled && el.form?.isConnected) el.form.requestSubmit();
+  await new Promise<void>((r) => setTimeout(r, 120));
+}
+
+/** Exported for the unit test of the Enter path (execute-enter.test.ts). */
+export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
   if (el instanceof HTMLInputElement && el.type === "password") return fail("gate");
   if (el instanceof HTMLElement && el.isContentEditable && !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return typeEditable(el, req);
   if (!(el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type)))) return fail("no_match");
@@ -414,6 +453,7 @@ function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
   v.value = "";
   if (!took) return fail("not_typed");
   el.dispatchEvent(new Event("change", { bubbles: true }));
+  if (req.act.submit && el instanceof HTMLInputElement && mayPressEnter(el)) return pressEnter(el).then(() => OK); // CORE3-A2: no blur: the page reads the box
   el.blur(); // portals often validate on blur
   return OK;
 }
@@ -585,9 +625,13 @@ function approvedClick(req: z.infer<typeof zApprovedClick>): ExecReply {
   const el = refs[req.target_id];
   if (!el?.isConnected) return fail("stale_target");
   if (el instanceof HTMLInputElement && !BUTTON_TYPES.has(el.type)) return fail("gate");
-  const own = el instanceof HTMLInputElement ? el.value : (el.textContent ?? "").slice(0, 200);
-  const role = el instanceof HTMLAnchorElement ? "link" : "button";
-  const kind = gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`)?.kind;
+  const input = el instanceof HTMLInputElement;
+  // Same rule as looksLikeGate: each own label judged alone (a joined label would pass the length cap and hide the gate).
+  const kind = gateOfFacts({
+    tag: el.tagName, type: input ? el.type : null, role: input || el instanceof HTMLAnchorElement ? null : "button", // an approved target is a button whatever its markup
+    labels: [el.getAttribute("aria-label"), el.getAttribute("title"), input ? el.value : (el.textContent ?? "").slice(0, 200)],
+    nested: !input && el.querySelector(NESTED_SEL) !== null,
+  })?.kind;
   if (!mayApprovedClick(kind)) return fail("gate");
   if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return fail("no_match");
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });

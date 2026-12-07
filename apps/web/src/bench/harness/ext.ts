@@ -19,7 +19,7 @@
 import { withPressId } from "../../../../extension/src/press-id";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import { zClientFrame, zServerFrame, type ApproveTarget, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
+import { PROTOCOL_VERSION, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
@@ -69,6 +69,11 @@ class FakeSocket extends EventEmitter {
 
 export class FakeExtension {
   readonly framesIn: { runId: string; frame: ServerFrame; raw: Record<string, unknown> }[] = [];
+  /**
+   * A4: what this extension says in its `hello` (the first frame of every socket). Default: this repo's protocol, an
+   * unknown commit. A scenario sets another protocol / build, or null = no hello at all (a build from before A4).
+   */
+  helloAs: ExtHello | null = { protocol: PROTOCOL_VERSION, build: "nogit@1207-000000" };
   readonly framesOut: { runId: string; frame: ClientFrame; ok: boolean }[] = [];
   readonly acts: ActLog[] = [];
   readonly progress: ProgressLog[] = [];
@@ -191,6 +196,7 @@ export class FakeExtension {
     );
     this.socket = sock;
     attachSocket(sock as unknown as WebSocket, { run_id: runId, user_id: this.who.userId, ext_session_id: this.who.deviceId, jti: crypto.randomUUID(), exp: 0 }, this.mode === "demo" ? "demo" : this.mode!);
+    if (this.helloAs) this.send({ t: "hello", ...this.helloAs });
   }
 
   private closed(runId: string, code: number): void {
@@ -368,7 +374,7 @@ export class FakeExtension {
     const held = this.held();
     if (held) return this.send({ t: "result", ok: false, failure: held });
     // `act` is a loose object in zServerFrame (CONTRACT §5.1 checks it in the page); the executor checks its fields.
-    const act = f.act as { op: string; target_id?: number; url?: string; option?: string };
+    const act = f.act as { op: string; target_id?: number; url?: string; option?: string; submit?: boolean };
     const prepare = this.mode === "prepare" || this.mode === "demo";
     if (prepare && act.op !== "WAIT") return this.send({ t: "result", ok: false, failure: "invalid_act" });
     let tab = await this.findRunTab();
@@ -408,10 +414,12 @@ export class FakeExtension {
         failure = r.reply.ok ? undefined : r.reply.failure;
         this.acts.push({ runId, tabId: tab.id, url: at.url, op: act.op, label: el?.label, role: el?.role, reply: failure ?? "ok", at: started });
         if (failure === "gate") {
-          const kind = (act.target_id === undefined ? undefined : at.scan.controls.get(act.target_id)) ?? at.scan.gates[0]?.kind ?? "BLOCKED";
+          // D-core3-a1-2 (background.ts): no matched kind = no local gate; the refusal is reported and the server decides.
+          const kind = (act.target_id === undefined ? undefined : at.scan.controls.get(act.target_id)) ?? at.scan.gates[0]?.kind;
+          if (kind === undefined) return this.send({ t: "result", ok: false, failure });
           this.gate = kind;
           this.send({ t: "gate", gate: kind });
-          return this.send({ t: "result", ok: false, failure });
+          return this.send({ t: "result", ok: false, failure, gate_kind: kind });
         }
       }
     }
@@ -472,6 +480,11 @@ export class FakeExtension {
    */
   reconnect(): Promise<void> {
     return this.queued(async () => { this.socket?.close(4001); });
+  }
+
+  /** The worker's 30 s tick alarm: its socket is gone (closed by the server, 4400) and it opens one again for its run. */
+  reattach(): Promise<void> {
+    return this.queued(async () => { if (this.runId && !this.socket) this.connect(); });
   }
 
   resendLastPress(): Promise<void> {

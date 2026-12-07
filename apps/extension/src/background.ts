@@ -23,10 +23,11 @@ import {
   zRunAct,
   zTrace,
   zTraceEvent,
+  PROTOCOL_VERSION,
 } from "@orchesh/shared";
 import { z } from "zod";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
-import { APP_ORIGIN, SITE_ACCESS_ALL } from "./config.ts";
+import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
 import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
 import { EVIDENCE_KEY, addMissed, dropStaleGrant, hasGrant, originOf, setEvidenceState, setGrant } from "./evidence-ui.ts";
 import {
@@ -66,6 +67,7 @@ import {
 import { stepAbort } from "./page/abort.ts";
 import { TALLY_ORIGINS } from "./manifest.ts";
 import { tallyExport, tallyTest } from "./tally.ts";
+import { forgetRunLocally, STUCK_STEP_KEY } from "./run-end.ts";
 import { ensureConnected, send, sendDurable, setFrameHandler, setOpenHandler, startRun, stop } from "./socket.ts";
 
 /** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
@@ -168,8 +170,7 @@ async function endRunLocal(): Promise<void> {
   autoSent = undefined;
   gateOpen = false;
   resetEvidence();
-  stop();
-  await chrome.storage.session.remove(["runId", "conn", STUCK_STEP_KEY]);
+  await forgetRunLocally(); // A4: closes the socket, forgets the run and starts the idle clock now
   await clearRunView();
   await clearGate();
 }
@@ -437,7 +438,8 @@ async function onAppPair(m: { t: "status" } | { t: "pair"; code: string }): Prom
   if (s.device && !live) await logout("idle");
   if (m.t === "status") {
     const version = chrome.runtime.getManifest().version;
-    return live && s.device ? { paired: true, version, device: s.device.label } : { paired: false, version };
+    const ext = { protocol: PROTOCOL_VERSION, build: EXT_BUILD }; // A4: the app's dot compares the protocol
+    return live && s.device ? { paired: true, version, device: s.device.label, ...ext } : { paired: false, version, ...ext };
   }
   if (live) return { ok: true, paired: true };
   const r = await pairDevice(m.code, browserLabel());
@@ -1097,9 +1099,12 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     // The gate kind is the refused control's own (a declaration page's Save is SUBMIT), else the page's first gate.
     if (failure === "gate") {
       const id = act.data.target_id;
-      const kind = (id === undefined ? undefined : page?.scan.controls.get(id)) ?? page?.scan.gates[0]?.kind ?? zHandoverKind.enum.BLOCKED;
+      const kind = (id === undefined ? undefined : page?.scan.controls.get(id)) ?? page?.scan.gates[0]?.kind;
+      // D-core3-a1-2: the worker's scan knows no gate behind this refusal: never invent a local BLOCKED gate (a
+      // refusal on a content element once held the whole run). Report the refusal and let the server decide.
+      if (kind === undefined) return void send({ t: "result", ok: false, failure });
       await openGate(frame.run_id, [kind], lastStep, true);
-      send({ t: "result", ok: false, failure }); // FX7.1: the gate is open, no snapshot
+      send({ t: "result", ok: false, failure, gate_kind: kind }); // FX7.1: the gate is open, no snapshot
       return;
     }
   }
@@ -1694,7 +1699,8 @@ async function onSecretFill(f: Extract<ServerFrame, { t: "secret_fill" }>, box: 
 setOpenHandler((runId) => {
   void getGate().then((g) => {
     if (!g) return;
-    send({ t: "gate", gate: g.kind });
+    // D-core3-a1-2: the stored gate is NOT announced again. The server keeps its gate rows; one it no longer has is
+    // closed here by its `gate_closed` on open. Re-announcing a stale (local, BLOCKED) gate used to open it anew.
     if (autoWatch?.runId !== runId) startAutoWatch(runId, g.kind); // M10 I5: the watch is lost on a worker restart
   });
   void getRunView().then((v) => {
@@ -1707,7 +1713,6 @@ setOpenHandler((runId) => {
 // value-blind. A typed value is hashed in the page against the run's session value hashes and dropped; only the
 // matching value name, or `unmatched`, leaves the page. The recorded step waits in storage.session until the user
 // presses "i did it, continue". Salt and hashes stay in memory (page + this call), never in storage.
-const STUCK_STEP_KEY = "stuckStep";
 const zStuckStep = z.object({ runId: z.string(), step: zManualStep });
 
 async function getStuckStep(runId: string): Promise<ManualStep | undefined> {

@@ -318,3 +318,20 @@ test("snapshot: shape.num is set for number-only text, not for a short message w
   assert.equal(els("ok at 5")[0]?.shape?.num, undefined);
   assert.equal(els("ok at 5")[0]?.shape?.digits, true);
 });
+
+// CORE3-A2: a search control is read from markup (landmark, type, role), never from a label word.
+test("a text box and a button inside a role=search landmark are search controls; one outside is not", () => {
+  const input = el("input", { type: "text", "aria-label": "Find" });
+  const button = el("button", {}, [txt("Go")]);
+  const other = el("input", { type: "text", "aria-label": "Find" });
+  const landmark = el("form", { role: "search" }, [input, button]);
+  const insideOf = (c: DomLike) => { c.closest = (sel) => (sel === '[role="search"]' ? landmark : null); return c; };
+  insideOf(input); insideOf(button);
+  const snap = snapshot(fromDom(el("div", {}, [landmark, other])), { url: "https://x.test/" });
+  assert.deepEqual(snap.snapshot.els.map((e) => [e.role, e.search === true]), [["textbox", true], ["button", true], ["textbox", false]]);
+});
+
+test("input type=search and role=searchbox are search boxes anywhere", () => {
+  const snap = snapshot(fromDom(el("div", {}, [el("input", { type: "search", "aria-label": "q" }), el("div", { role: "searchbox", "aria-label": "q2" })])), { url: "https://x.test/" });
+  assert.deepEqual(snap.snapshot.els.map((e) => e.search === true), [true, true]);
+});

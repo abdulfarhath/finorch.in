@@ -8,7 +8,7 @@
 import { and, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, runs, users, withUser } from "@orchesh/db";
 import { appDb } from "../db";
 import { runStatusChanged } from "../runs";
-import { appendRunCard } from "../engine/replay-cards";
+import { appendRunCard, sameTurnCard } from "../engine/replay-cards";
 import { BROWSER_FREE_LINE, holdLine, holdStep, holdsOnLoss, isHoldGate, lateStep, nextInQueue, TOLD_TURN_MS, toldStep, type HoldWhy } from "./socket-gone";
 
 const SETUP = "SETUP" as const;
@@ -21,10 +21,28 @@ export async function holdRun(userId: string, runId: string, why: HoldWhy): Prom
   const held = await withUser(appDb(), userId, async (tx) => {
     const [r] = await tx.select({ status: runs.status, ls: runs.loopState, sessionId: runs.sessionId }).from(runs).where(eq(runs.id, runId)).for("update");
     if (!r || isTerminal(r.status)) return "ended" as const;
-    if (!holdsOnLoss(r.status, r.ls?.training?.phase)) return null;
-    const [open] = await tx.select({ kind: gateEvents.kind }).from(gateEvents)
+    if (!holdsOnLoss(r.status, r.ls?.training?.phase)) {
+      if (why !== "outdated" || r.status === "waiting_human") return null;
+      // A4: a queued run has no gate to hold, but the owner is still told why nothing starts: once per cause (the
+      // outdated extension's socket reconnects on every tick; the same verdict must not pile up cards).
+      if (await sameTurnCard(tx, runId, [holdLine(why)])) return null;
+      await appendRunCard(tx, userId, r.sessionId, {
+        t: "your_turn", v: 1, data: { runId, stepNo: 0, kind: "OTHER", instructions: [holdLine(why)] },
+      }, runId);
+      return null;
+    }
+    const [open] = await tx.select({ kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
       .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
-    if (open?.kind === SETUP) return null; // held already: one card only
+    if (open?.kind === SETUP) {
+      // Held already: one card only. But an out-of-date extension is the real cause over a "waiting for the browser"
+      // or tab hold: that hold is re-marked and the owner is told (once: the marker is the memory).
+      if (why !== "outdated" || !isHoldGate(open.kind, open.stepId) || open.stepId === holdStep(why)) return null;
+      await tx.update(gateEvents).set({ stepId: holdStep(why) }).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt)));
+      await appendRunCard(tx, userId, r.sessionId, {
+        t: "your_turn", v: 1, data: { runId, stepNo: 0, kind: "OTHER", instructions: [holdLine(why)] },
+      }, runId);
+      return null;
+    }
     await openGate(tx, runId, { kind: SETUP, stepId: holdStep(why) }); // marked: only this hold ends on reconnect
     await appendRunCard(tx, userId, r.sessionId, {
       t: "your_turn", v: 1, data: { runId, stepNo: 0, kind: "OTHER", instructions: [holdLine(why)], ...(why === "tab" ? { useTab: true as const } : {}) },

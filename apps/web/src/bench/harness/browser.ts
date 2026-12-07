@@ -176,6 +176,7 @@ export class Browser {
       void load(a.href, "GET", new URLSearchParams());
     });
     w.addEventListener("submit", (e) => {
+      if (e.defaultPrevented) return; // a page that cancelled the submit (its own handler) is not navigated, as in a browser
       e.preventDefault();
       const form = e.target as HTMLFormElement;
       const data = new URLSearchParams();

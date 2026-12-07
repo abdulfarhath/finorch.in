@@ -47,8 +47,10 @@ export function explorerTable(
   snap: Snapshot,
   tags: { exact: ReadonlyMap<string, string>; prefix?: PrefixTags },
   delta?: PageDelta,
+  /** CORE3-A2: a larger budget (the retry ladder's re-ask sends the full table). */
+  maxChars: number = EXPLORER_TABLE_CHARS,
 ): { text: string; sent: number; total: number; reasons: string[] } {
   const guarded = withoutInjection(snap);
-  const table = toBudgetTable(withoutSessionText(guarded.snap, tags.exact, tags.prefix), EXPLORER_TABLE_CHARS, delta);
+  const table = toBudgetTable(withoutSessionText(guarded.snap, tags.exact, tags.prefix), maxChars, delta);
   return { ...table, reasons: guarded.reasons };
 }

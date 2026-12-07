@@ -5,7 +5,7 @@ import type { Check } from "@orchesh/shared";
 import type { SnapEl, Snapshot } from "@orchesh/snapshot";
 import { textHash } from "@orchesh/snapshot";
 import type { RecipeStep } from "@orchesh/shared";
-import { checkSavedSteps, clickEffect, expectPasses, labelsOf, manualIntent, manualLabels } from "./step-saver";
+import { checkSavedSteps, clickEffect, expectPasses, labelsOf, manualIntent, manualLabels, isSearchSubmit } from "./step-saver";
 
 const snap = (page_sig: string, url_path: string, els: Omit<SnapEl, "id">[], text_hashes: string[] = []): Snapshot =>
   ({ page_sig, url_path, els: els.map((e, id) => ({ id, ...e })), text_hashes });
@@ -140,4 +140,28 @@ test("checkSavedSteps: an AI repeat is dropped, the user's repeat is only noted"
   assert.equal(you.notes.length, 1);
   // A repeat that left the page first is a real second step.
   assert.equal(checkSavedSteps([st("s01", "CLICK", "button", "Next", { expect: { next_page: "p2" } }), st("s02", "CLICK", "button", "Next")]).steps.length, 2);
+});
+
+// CORE3-A2 (plan row 2): a click on a search control is done only on real evidence.
+test("a search click that only closed the suggestions (the page changed, no results) is not done", () => {
+  const withList = snap("aaaa", "/", [...HOME, { role: "text", label: "suggestion one" }, { role: "text", label: "suggestion two" }]);
+  assert.equal(clickEffect(withList, snap("bbbb", "/", HOME), check({ page_changed: true }), { search: true }), "none");
+  assert.equal(clickEffect(withList, snap("bbbb", "/", HOME), check({ page_changed: true })), "changed", "any control: the old rule");
+});
+
+test("a search click that showed two new result links is done, with no new address", () => {
+  const results = snap("cccc", "/", [...HOME, { role: "link", label: "first video" }, { role: "link", label: "second video" }]);
+  assert.equal(clickEffect(home, results, check({ page_changed: true }), { search: true }), "changed");
+});
+
+test("only the submit button of a search carries the search evidence rule, never the search box", () => {
+  assert.equal(isSearchSubmit({ role: "button", search: true }), true);
+  assert.equal(isSearchSubmit({ role: "textbox", search: true }), false, "clicking the box opens its suggestions: a normal click");
+  assert.equal(isSearchSubmit({ role: "combobox", search: true }), false);
+  assert.equal(isSearchSubmit({ role: "button" }), false);
+  assert.equal(isSearchSubmit(undefined), false);
+  // What a caller passing the flag for the box (the old rule) got: the suggestions opened, and the click counted as "none".
+  const closed = snap("aaaa", "/", HOME);
+  const open = snap("bbbb", "/", [...HOME, { role: "text", label: "suggestion one" }, { role: "text", label: "suggestion two" }]);
+  assert.equal(clickEffect(closed, open, check({ page_changed: true }), { search: isSearchSubmit({ role: "textbox", search: true }) }), "changed");
 });

@@ -5,7 +5,7 @@
   "packageManager": "pnpm@10.34.5",
   "engines": { "node": ">=22" },
   "scripts": {
-    "dev": "pnpm --filter @orchesh/web run dev",
+    "dev": "pnpm --parallel --filter @orchesh/web --filter @orchesh/extension run dev",
     "build": "pnpm -r --if-present run build",
     "typecheck": "pnpm -r --if-present run typecheck",
     "lint": "eslint .",

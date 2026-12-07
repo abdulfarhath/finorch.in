@@ -42,6 +42,8 @@ export const zRunAct = z
     option: z.string().min(1).max(120).optional(),
     file: zFileName.optional(),
     url: z.string().min(1).max(500).optional(),
+    /** CORE3-A2: TYPE into a search box, then Enter (the executor refuses it in message boxes, textareas and forms with a password). */
+    submit: z.literal(true).optional(),
     reason: z.string().max(120),
   })
   .superRefine((a, ctx) => {
@@ -215,6 +217,11 @@ const zControlAction = z.enum(["pause", "resume", "take_over", "skip", "stop"]);
 export type ControlAction = z.infer<typeof zControlAction>;
 
 export const zClientFrame = z.discriminatedUnion("t", [
+  /**
+   * A4 (D-core3-a4-1): the first frame of every socket. Which wire protocol (shared ext-build.ts PROTOCOL_VERSION) and
+   * which build (`<sha>[+dirty]@<MMDD-HHMMSS>`) this extension is. A different protocol = the server refuses the run.
+   */
+  z.object({ t: z.literal("hello"), run_id: z.string(), seq: zSeq, protocol: z.int().min(0).max(1000), build: z.string().max(80) }),
   z.object({
     t: z.literal("snapshot"), run_id: z.string(), seq: zSeq, snapshot: obj, epoch: z.int().min(0),
     /** EXTENSION X12: `location.host` of the run tab's top frame (lowercase, no port for 443), for new-site checks. */
@@ -228,6 +235,8 @@ export const zClientFrame = z.discriminatedUnion("t", [
     seq: zSeq,
     ok: z.boolean(),
     failure: z.string().regex(/^[a-z_]{1,40}$/).optional(),
+    /** D-core3-a1-2: with failure `gate`: the gate kind the refused control matched (absent: none matched; the server decides). */
+    gate_kind: zHandoverKind.optional(),
     check: zCheck.optional(),
     /**
      * EXTENSION X13: with failure `away` only: the host the run tab is on, outside the allow-list (sign-in or an

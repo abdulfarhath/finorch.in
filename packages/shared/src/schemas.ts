@@ -19,6 +19,8 @@ export const zAct = z
     target_id: z.int().min(0).optional(),
     bind: z.string().regex(/^session\.[a-z0-9_]+$/).optional(),
     file: z.string().regex(/^file\.[a-z0-9_]+$/).optional(),
+    /** CORE3-A2: TYPE into a search box, then Enter (code decides from the snapshot's `search` flag; never the AI). */
+    submit: z.literal(true).optional(),
     reason: z.string().max(120),
   })
   .superRefine((a, ctx) => {
@@ -119,6 +121,8 @@ export const zRecipeStep = z
     kind: zStepKind.optional(),
     selectors: z.array(z.array(z.string().min(1).max(200)).min(1).max(3)).max(4).optional(),
     post: z.looseObject({ kind: z.string().max(40) }).optional(),
+    /** CORE3-A2: a TYPE into a search box that is followed by Enter (replay sends the same). */
+    submit: z.literal(true).optional(),
   })
   .superRefine((s, ctx) => {
     // oneOf: exactly one of (gate step) or (action step with op + target + expect)
@@ -228,6 +232,8 @@ const zTraceSnapshot = z.strictObject({
         row: z.literal(true).optional(),
         dir: z.enum(["in", "out"]).optional(),
         reg: z.string().max(32).optional(),
+        /** CORE3-A2: a search box / search-form button by markup (@orchesh/snapshot `SnapEl.search`). */
+        search: z.literal(true).optional(),
       }),
     )
     .max(5000),
