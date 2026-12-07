@@ -122,7 +122,7 @@ const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("task_words"), runId: Id, as: z.enum(["steer", "answer", "new"]), text: z.string().trim().min(1).max(400) }),
   // ── M12 hands lane (J3, D-cc2): the approve gate "Click <label> on <site>?" (code-built buttons only) ──
   // Yes: the server checks the gate is still open and SUBMIT, then the extension clicks the recorded element.
-  z.strictObject({ type: z.literal("approve_click"), ...runId, gateId: Id }),
+  z.strictObject({ type: z.literal("approve_click"), ...runId, gateId: Id, cover: z.boolean().optional() }),
   // No, do this instead: the card shows a small text box; `words` (optional) go to steer; the gate closes unclicked.
   z.strictObject({ type: z.literal("reject_click"), ...runId, gateId: Id, words: z.string().trim().max(400).optional() }),
   // ── C1 connectors (D-conn1, D-cc2): "Send <what> with <app>?" for a connector "send" tool (code-built buttons) ──
