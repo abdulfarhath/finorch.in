@@ -124,7 +124,8 @@ scenario("batch-type-and-enter-one-call", { world: { yt: { enterIgnored: true } 
   assert.match(watching(w), /^Now playing/);
 });
 
-scenario("batch-stops-at-submit-gate", {}, async (w) => {
+scenario("batch-stops-at-submit-gate", { world: { wa: { sendAlways: true } } }, async (w) => {
+  // Send is visible on the empty box here (sendAlways: like Teams or Slack), so the model can name it before typing.
   // [type the message, click Send] in one answer: the message is typed, Send is a gate (D-cc2): nothing is sent before
   // the owner's Yes.
   let batched = 0;
