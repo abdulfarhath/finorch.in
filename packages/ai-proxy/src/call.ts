@@ -3,7 +3,7 @@
  * caps -> PII + canary scan (fail closed) -> forced tool use -> zod check (one bounded retry) -> ai_usage row per API call.
  */
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
-import type { Message, MessageCreateParamsNonStreaming, MessageParam, ToolUseBlock, Usage } from "@anthropic-ai/sdk/resources/messages";
+import type { ContentBlockParam, Message, MessageCreateParamsNonStreaming, MessageParam, ToolUseBlock, Usage } from "@anthropic-ai/sdk/resources/messages";
 import { aiUsage, sql, type Tx } from "@orchesh/db";
 import type { AiPurpose } from "@orchesh/shared";
 import { z } from "zod";
@@ -33,7 +33,7 @@ const MAX_TOKENS: Record<PromptName, number> = {
  * (D-102). An API that rejects the option (HTTP 400 naming it) gets the request again without it, once per process.
  */
 const EFFORT: Partial<Record<PromptName, "low" | "medium">> = { explorer: "low" };
-let effortRejected = false;
+const effortRejected = new Set<string>(); // by model: one model refusing the option does not take it from the others
 /** L10: backoff on 429/5xx, max 2 retries. */
 const HTTP_RETRIES = 2;
 /** One retry when the tool input fails its schema. */
@@ -76,7 +76,38 @@ interface CallReq<S extends z.ZodType> {
    * AUDIT X6). `schema` still checks every answer; on failure the error goes back once (T2).
    */
   tool?: CodeTool;
+  /**
+   * CORE3 B2: the model class CODE chose for this call (the explorer: small by default, large on a retry rung, a STUCK, a
+   * new page type, a failed schema). Replaces the prompt's `model_class` and the ai_models row. Never the model's choice.
+   */
+  tier?: "small" | "large";
+  /** CORE3 B2: with `tier: "small"`, a schema failure sends the one fix retry to the large model. */
+  escalateOnInvalid?: boolean;
+  /**
+   * CORE3 B2: one growing conversation. `history` = the messages so far (ending with the model's last answer); `follow` =
+   * the next user content (a tool_result for that answer, then the page change). Empty history = a fresh start from the
+   * rendered prompt. Cache breakpoints: the first message's own, and the end of the last message.
+   */
+  conv?: { history: MessageParam[]; follow?: ContentBlockParam[] };
 }
+
+export type ConvMessage = MessageParam;
+export type ConvBlock = ContentBlockParam;
+
+/** The message list with the cache breakpoint at the END (older history breakpoints moved: at most 3 in all). */
+const withTail = (messages: MessageParam[]): MessageParam[] =>
+  messages.map((m, i) => {
+    if (!Array.isArray(m.content)) return m;
+    const last = i === messages.length - 1;
+    const blocks = (m.content as (ContentBlockParam & { cache_control?: unknown })[]).map((b, j, all) => {
+      const tail = last && j === all.length - 1;
+      if (i === 0) return tail ? { ...b, cache_control: EPHEMERAL } as ContentBlockParam : b; // the rendered first message keeps its own breakpoint
+      const { cache_control: _c, ...rest } = b;
+      return tail ? { ...rest, cache_control: EPHEMERAL } as ContentBlockParam : rest as ContentBlockParam;
+    });
+    return { ...m, content: blocks } as MessageParam;
+  });
+const EPHEMERAL = { type: "ephemeral" } as const;
 
 /**
  * CORE3 A3: what a request COSTS for the caps: a cache read about 0.1x, a cache write about 1.25x (the API prices).
@@ -143,9 +174,14 @@ const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCt
 };
 
 /** ai_models row for the purpose, else env by the prompt's model class (A-08). */
-const pickModel = async (tx: Tx, purpose: AiPurpose, modelClass: "small" | "large") => {
+const pickModel = async (tx: Tx, purpose: AiPurpose, modelClass: "small" | "large", forced = false) => {
   const row = await tx.query.aiModels.findFirst({ columns: { modelId: true }, where: (t, { eq }) => eq(t.purpose, purpose) });
-  const model = row?.modelId ?? process.env[modelClass === "large" ? "MODEL_LARGE" : "MODEL_SMALL"];
+  const env = process.env;
+  // `forced`: code chose the tier (CORE3 B2b). The owner's purpose row (Settings) is the LARGE choice; the small tier is
+  // MODEL_SMALL. Whatever is set is used: an unset small falls back to the row, then to the large one.
+  const model = !forced ? row?.modelId ?? env[modelClass === "large" ? "MODEL_LARGE" : "MODEL_SMALL"]
+    : modelClass === "large" ? row?.modelId ?? env.MODEL_LARGE ?? env.MODEL_SMALL
+    : env.MODEL_SMALL ?? row?.modelId ?? env.MODEL_LARGE;
   if (!model) throw new AiError("api", `no model for ${purpose}: set MODEL_SMALL / MODEL_LARGE`);
   return model;
 };
@@ -261,18 +297,22 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
 /** Tokens of one call(), summed over its requests (for the caller's one-line log; ai_usage has the rows). */
 type CallUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
-export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage }> {
+export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage; model: string; conv?: { messages: MessageParam[]; toolUseId: string } }> {
   const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
-  const model = await pickModel(ctx.tx, req.purpose, p.modelClass);
-  const messages: MessageParam[] = [{ role: "user", content: user }];
+  let tierNow: "small" | "large" = req.tier ?? p.modelClass;
+  let model = await pickModel(ctx.tx, req.purpose, tierNow, req.tier !== undefined);
+  const messages: MessageParam[] = req.conv?.history.length && req.conv.follow
+    ? [...req.conv.history, { role: "user", content: req.conv.follow }]
+    : [{ role: "user", content: user }];
   // Large-model prompts (explorer, recipe-writer, legality) and prompts with extended thinking use tool_choice auto:
   // the large models (Sonnet 5.5+) reject a forced tool (HTTP 400), and thinking needs auto. The switch is the
   // model class, not only `extended_thinking`, because explorer.md is large without thinking. An answer without
   // the tool call is retried once below (A-87). Small-model prompts keep the forced tool.
-  const tool_choice = p.thinking || p.modelClass === "large"
+  const choiceFor = (cls: "small" | "large") => p.thinking || cls === "large"
     ? { type: "auto", disable_parallel_tool_use: true } as const
     : { type: "tool", name: p.tool.name, disable_parallel_tool_use: true } as const;
+  let tool_choice = choiceFor(tierNow);
   let client: Anthropic | undefined;
   let spareTried = false; // the spare key was already tried in this call
   let issues = "";
@@ -282,10 +322,16 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     if (ctx.stepTurns !== undefined && ctx.stepTurns + turn > MAX_TURNS_PER_STEP)
       throw new AiError("cap_turns", `step used ${MAX_TURNS_PER_STEP} AI turns`);
     await checkCaps(ctx, req.purpose);
-    const effort = effortRejected ? undefined : EFFORT[req.prompt];
+    if (turn > 1 && req.escalateOnInvalid && tierNow === "small") {
+      // B2: the small model's answer failed its schema: the fix retry goes to the large model (code decides).
+      tierNow = "large";
+      model = await pickModel(ctx.tx, req.purpose, tierNow, true);
+      tool_choice = choiceFor(tierNow);
+    }
+    const effort = effortRejected.has(model) ? undefined : EFFORT[req.prompt];
     // CORE3-A2 (plan row 9): PII shapes are masked ("[number]"), not refused; a canary (a real value) still blocks below.
     const built: MessageCreateParamsNonStreaming = {
-      model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages,
+      model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages: req.conv ? withTail(messages) : messages,
       ...(effort ? { output_config: { effort } } : {}),
     };
     const { params, masked } = maskRequest(built);
@@ -299,7 +345,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
       res = await send(client, params, ctx, req.purpose);
     } catch (e) {
       if (effort && rejectsEffort(e)) {
-        effortRejected = true; // this model / API does not take the option: send the same request without it
+        effortRejected.add(model); // this model / API does not take the option: send the same request without it
         delete params.output_config;
         res = await send(client, params, ctx, req.purpose);
       } else {
@@ -320,7 +366,10 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
 
     const block = res.content.find((b): b is ToolUseBlock => b.type === "tool_use" && b.name === p.tool.name);
     const parsed = block ? req.schema.safeParse(block.input) : undefined;
-    if (parsed?.success) return { output: parsed.data, turns: turn, usage };
+    if (parsed?.success) {
+      return { output: parsed.data, turns: turn, usage, model,
+        ...(req.conv && block ? { conv: { messages: maskRequest({ messages: [...messages, { role: "assistant" as const, content: res.content }] }).params.messages as MessageParam[], toolUseId: block.id } } : {}) };
+    }
     issues = parsed ? z.prettifyError(parsed.error) : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`;
     // CORE3 A3b: say WHY an answer failed its schema: field paths and issue codes only, never a value (R2/R3).
     console.warn(`ai-proxy: ${req.prompt} try ${turn} failed its schema:`, parsed ? parsed.error.issues.slice(0, 8).map((i) => `${i.path.join(".") || "(root)"}:${i.code}`).join(", ") : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`);

@@ -12,11 +12,12 @@
  * PRIVACY (R2, R3): inputs are names, labels, intents and the snapshot table (no text_hashes, no values). The guide
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
  */
-import { call, explorerTable, injectionNote } from "@orchesh/ai-proxy";
+import { AiError, call, explorerTable, injectionNote, weightedTokens, type ConvBlock, type ConvMessage } from "@orchesh/ai-proxy";
 import { sayRulesUsed } from "../brain/rule-use-post";
-import { and, audit, eq, isNotNull, rules, rulesFor, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
+import { aiUsage, and, audit, onRunEnd, eq, isNotNull, rules, rulesFor, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
 import { isSecretName, zAiPurpose } from "@orchesh/shared";
-import { diffSnapshots, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
+import { createHash } from "node:crypto";
+import { diffSnapshots, type PageDelta, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
 import { zExploreActs, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { runValueNames, sessionFileNames } from "../sessions";
 import { guideWithRules } from "../memory/memory";
@@ -129,6 +130,142 @@ export function explorerVars(
   };
 }
 
+// ── CORE3 B2: small model by default, one growing conversation, page changes as diffs ────────────────────────────
+
+export type Tier = "small" | "large";
+export type TierWhy = "default" | "ladder" | "stuck" | "new_page" | "schema";
+
+/**
+ * CODE decides the model class, never the model. Large only on: a retry-ladder rung (the re-ask carries `full` or a
+ * failed-try note), a STUCK answer last turn, a page type new in this run, or a schema failure of the last answer.
+ */
+export function pickTier(f: { ladder: boolean; stuck: boolean; newPage: boolean; schemaFailed: boolean }): { tier: Tier; why: TierWhy } {
+  if (f.ladder) return { tier: "large", why: "ladder" };
+  if (f.stuck) return { tier: "large", why: "stuck" };
+  if (f.schemaFailed) return { tier: "large", why: "schema" };
+  if (f.newPage) return { tier: "large", why: "new_page" };
+  return { tier: "small", why: "default" };
+}
+
+/**
+ * A page type new in this run: this page_sig was not seen yet, its URL path already had another page_sig in this run,
+ * AND the page is a real surprise: an open dialog (a top-layer element) or mostly new content (`delta.newPage`).
+ * Plain navigation (the first visit of an address) and a chat switch in the same app (same address, only the sig
+ * changes: WhatsApp's search results, an open chat) are not new page types.
+ */
+// shortcut: "new page type" = an unseen page_sig on an address already seen in this run that also shows a dialog or mostly new content (a first visit and a chat switch stay small) — upgrade: also treat a page_sig that earlier runs of the site never met as new (page_signatures is written by the jobs role, not readable per run yet)
+export function newPageType(paths: ReadonlyMap<string, ReadonlySet<string>>, snap: Pick<Snapshot, "page_sig" | "url_path" | "els">, delta?: Pick<PageDelta, "newPage">): boolean {
+  const seen = paths.get(snap.url_path);
+  if (!seen || seen.size === 0 || seen.has(snap.page_sig)) return false;
+  return snap.els.some((e) => e.layer) || delta?.newPage === true;
+}
+
+const ROW_LINE = /^\[(\d+)\] /;
+const rowsOf = (table: string): Map<number, string> => {
+  const m = new Map<number, string>();
+  for (const l of table.split("\n")) {
+    const r = ROW_LINE.exec(l);
+    if (r) m.set(Number(r[1]), l.replace(/ new$/, ""));
+  }
+  return m;
+};
+const idRanges = (ids: number[]) => ids.join(", ");
+export const DIFF_MARK = "page change (the same page; ids as in the table above):";
+
+/**
+ * The page change after an act, as text: only the rows that are new or differ from the table the model already has
+ * (same id, other line), the ids that went away, and the notes. Built from the already masked table lines, so it
+ * carries no value (R2/R3). Undefined when a diff would not be smaller (the caller sends the full table).
+ */
+export function diffTable(prev: ReadonlyMap<number, string>, table: string): string | undefined {
+  const now = rowsOf(table);
+  const lines = table.split("\n");
+  // An open dialog is told by the section lines of the full table: that table is sent whole.
+  if (lines.some((l) => l.startsWith("open dialog / new elements"))) return undefined;
+  const out = [DIFF_MARK, lines[0]!];
+  for (const l of lines.slice(1)) if (l.startsWith("since your last action") || l.startsWith("(+")) out.push(l);
+  const changed = lines.filter((l) => { const r = ROW_LINE.exec(l); return r && prev.get(Number(r[1])) !== l.replace(/ new$/, ""); });
+  out.push(changed.length ? "changed or new rows:" : "no row changed.", ...changed);
+  const gone = [...prev.keys()].filter((id) => !now.has(id)).sort((a, b) => a - b);
+  if (gone.length) out.push(`no longer shown: ${idRanges(gone)}`);
+  out.push("Every other row is the same as in the table above (same id, same text).");
+  const text = out.join("\n");
+  return text.length < table.length * 0.7 ? text : undefined;
+}
+
+interface ConvState {
+  messages: ConvMessage[];
+  toolUseId: string;
+  lastSig: string | undefined;
+  lastRows: Map<number, string>;
+  doneCount: number;
+}
+interface Conv extends ConvState {
+  /** Fingerprint of the value tags and names the history was masked with (a change drops the chat). */
+  fp: string;
+  sent: { guide: string; value_names: string; file_names: string; allowed_sites: string };
+  /** The state before this turn and the saved-step count at this turn: an answer whose step was not saved is dropped. */
+  prev?: ConvState;
+  turnDone: number;
+}
+interface RunMem { convs: Map<string, Conv>; paths: Map<string, Set<string>>; schemaFailed: boolean; stuck: boolean; used: number }
+// shortcut: the growing conversation of a run lives in this process's memory (LRU of 50 runs, 3 goals per run, 30 minutes idle, 12k tokens per chat); a restart starts a fresh chat (only the cache is lost) — upgrade: keep the history in the run row
+const memory = new Map<string, RunMem>();
+const MEMORY_RUNS = 50;
+const IDLE_MS = 30 * 60_000;
+/** Conversations of one run kept at once (the explorer's goal changes with a plan or a repair step). */
+export const MAX_GOALS_PER_RUN = 3;
+/** The chat is dropped (a fresh one starts) when its history is over this many tokens (chars / 4). */
+export const MAX_HISTORY_TOKENS = 12_000;
+/** A page under this many rows is sent as a plain request: the 1.25x cache write of a small table costs more than the history saves. */
+export const MIN_CONV_ROWS = 20;
+/** ... and at least this many fields (textbox, select, box, file): a form takes several acts on the same page. */
+export const MIN_CONV_FIELDS = 2;
+const FIELD_ROLES: ReadonlySet<string> = new Set(["textbox", "combobox", "checkbox", "radio", "file"]);
+/** Typical seconds of one explorer call per tier (an assumption for the speed estimate, not a measurement). */
+export const LATENCY_S = { small: 1.5, large: 4 } as const;
+
+export const overHistoryCap = (messages: readonly ConvMessage[]) => JSON.stringify(messages).length / 4 > MAX_HISTORY_TOKENS;
+
+const memOf = (runId: string): RunMem => {
+  const now = Date.now();
+  for (const [id, m] of memory) if (now - m.used > IDLE_MS) memory.delete(id);
+  let m = memory.get(runId);
+  if (m) memory.delete(runId); // LRU: used now = newest
+  else m = { convs: new Map(), paths: new Map(), schemaFailed: false, stuck: false, used: now };
+  m.used = now;
+  memory.set(runId, m);
+  while (memory.size > MEMORY_RUNS) memory.delete(memory.keys().next().value!);
+  return m;
+};
+/** A run ended (done, failed, stopped): its chat is not needed any more. Also called by the run's end (packages/db onRunEnd). */
+export const forgetRun = (runId: string) => { memory.delete(runId); };
+onRunEnd(forgetRun);
+/** Tests: how many chats a run keeps; the stored messages of its newest chat. */
+export const openConvs = (runId: string) => memory.get(runId)?.convs.size ?? 0;
+export const peekConv = (runId: string) => [...(memory.get(runId)?.convs.values() ?? [])].at(-1)?.messages;
+
+/** CORE3 B2: per run, the explorer's model calls, the real-cost (weighted) tokens and the cache-read share, from ai_usage. */
+export async function runAiStats(tx: Tx, runId: string) {
+  const rows = await tx.select().from(aiUsage).where(and(eq(aiUsage.runId, runId), eq(aiUsage.purpose, "explore")));
+  const large = process.env.MODEL_LARGE;
+  const calls = rows.length;
+  const largeCalls = rows.filter((r) => r.model === large).length;
+  const smallCalls = calls - largeCalls;
+  const weighted = rows.reduce((n, r) => n + weightedTokens(r), 0);
+  const read = rows.reduce((n, r) => n + r.cacheReadT, 0);
+  const all = rows.reduce((n, r) => n + r.inputT + r.cacheReadT + r.cacheWriteT, 0);
+  return {
+    calls, largeCalls, smallCalls, weighted, cacheReadShare: all ? Math.round((read / all) * 100) / 100 : 0,
+    estSeconds: Math.round((smallCalls * LATENCY_S.small + largeCalls * LATENCY_S.large) * 10) / 10,
+  };
+}
+
+const H_GUIDE = "# Guide from the user (taught rules and guidance, may be empty)";
+const H_VALUES = "# Values you may name (name: label)";
+const H_FILES = "# Files you may name (name: label)";
+const H_SITES = "# Allowed sites";
+
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: ExploreAct[]; turns: number }> {
   // M12 J4 (D-cc1): a secret (password) is not even named to the AI: code fills it at the login gate.
@@ -138,7 +275,8 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;
   // P2 (D-144): page text aimed at the agent is hidden first, then session values are masked (R2), then the budget table
   // (@orchesh/ai-proxy explorerTable, shared with the simulator's explorer evals; SPEC-3 M11.3).
-  const table = input.snap ? explorerTable(input.snap, await sessionValueTags(tx, input.runId), delta, input.full ? FULL_TABLE_CHARS : undefined) : undefined;
+  const tags = await sessionValueTags(tx, input.runId);
+  const table = input.snap ? explorerTable(input.snap, tags, delta, input.full ? FULL_TABLE_CHARS : undefined) : undefined;
   if (table?.reasons.length) {
     // The run's note: one audit row per call that hid something (counts and code words only, never page text).
     await audit(tx, { userId: input.userId, actor: "system", action: "run.page_text_hidden", target: input.runId, detail: injectionNote(table.reasons) });
@@ -149,13 +287,91 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   const taught = await rulesFor(tx, { site: input.site ?? null });
   await sayRulesUsed(tx, input, taught); // M12 J9: "using your rule: …" once per rule per run (savepoint, never throws)
   const vars = explorerVars(input, { values, files, sites, rules: taught, table: table?.text });
-  const out = await call(
-    { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreActs },
-    { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },
-  );
+
+  // CORE3 B2 / B2b: the tier code picks; a small model on a long page keeps one chat (cached history, page changes as
+  // diffs); a large call or a small page is a plain, fresh request (it never writes the history again at 1.25x).
+  const mem = memOf(input.runId);
+  const goalKey = vars.goal;
+  let conv = mem.convs.get(goalKey);
+  // L5: the last answer was not used (no step saved since): it leaves the history.
+  if (conv && input.done.length <= conv.turnDone && conv.prev === undefined) conv = undefined;
+  else if (conv?.prev && input.done.length <= conv.turnDone) conv = { ...conv, ...conv.prev, prev: undefined, turnDone: conv.prev.doneCount };
+  // H1: a value tag that is new since the history was masked: the chat starts again, fully masked.
+  const fp = createHash("sha1").update(JSON.stringify([
+    [...tags.exact].sort(), tags.prefix ? [tags.prefix.salt, [...tags.prefix.hashes].sort()] : null,
+  ])).digest("hex"); // the tag maps only: the value NAMES go to the chat as an update (they hold no value)
+  // The turn that restarts the chat is a plain request: a second 1.25x cache write of the same page would not pay back.
+  const restarted = !!conv && conv.fp !== fp;
+  if (conv && (restarted || input.done.length < conv.doneCount)) conv = undefined;
+  if (conv) mem.convs.set(goalKey, conv); else mem.convs.delete(goalKey);
+
+  const { tier, why } = pickTier({
+    ladder: !!input.full || !!input.lastError,
+    stuck: mem.stuck,
+    newPage: input.snap ? newPageType(mem.paths, input.snap, delta) : false,
+    schemaFailed: mem.schemaFailed,
+  });
+  const fullRows = table ? rowsOf(table.text) : new Map<number, string>();
+  // A chat pays only where several acts follow on ONE long page (a form: two or more fields); its first turn costs a 1.25x write.
+  const fields = input.snap?.els.filter((e) => FIELD_ROLES.has(e.role)).length ?? 0;
+  const chat = tier === "small" && !restarted && fullRows.size >= MIN_CONV_ROWS && fields >= MIN_CONV_FIELDS;
+  const reuse = chat && !!conv && !!input.snap && !!input.before && conv.lastSig === input.snap.page_sig && !overHistoryCap(conv.messages);
+  const diff = reuse && table ? diffTable(conv!.lastRows, table.text) : undefined;
+
+  let follow: ConvBlock[] | undefined;
+  if (reuse && conv) {
+    const upd: string[] = [];
+    if (vars.guide !== conv.sent.guide) upd.push(`${H_GUIDE}\n<guide>\n${vars.guide}\n</guide>`);
+    // The static tag note stays as the first message has it: an update names the values only.
+    if (vars.value_names !== conv.sent.value_names) upd.push(`${H_VALUES}\n${vars.value_names.replace(`\n${SESSION_TAG_NOTE}`, "")}`);
+    if (vars.file_names !== conv.sent.file_names) upd.push(`${H_FILES}\n${vars.file_names}`);
+    if (vars.allowed_sites !== conv.sent.allowed_sites) upd.push(`${H_SITES}\n${vars.allowed_sites}`);
+    const fresh = input.done.slice(conv.doneCount).map((d, i) => `${conv!.doneCount + i + 1}. ${d}`);
+    follow = [
+      { type: "tool_result", tool_use_id: conv.toolUseId, content: "Code did an action. What follows is the state now." },
+      { type: "text", text: [
+        ...upd,
+        `# Steps already done (intents only)\n${fresh.length ? fresh.join("\n") : "(no new steps)"}`,
+        `# Last error (empty if none)\n${vars.last_error}`,
+        `# Current page\n<page>\n${diff ?? vars.snapshot}\n</page>`,
+      ].join("\n\n") },
+    ];
+  }
+  let out;
+  try {
+    out = await call(
+      { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreActs, tier, escalateOnInvalid: tier === "small",
+        ...(chat ? { conv: { history: reuse ? conv!.messages : [], ...(follow ? { follow } : {}) } } : {}) },
+      { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },
+    );
+  } catch (e) {
+    if (e instanceof AiError && e.code === "invalid_output") mem.schemaFailed = true; // the next answer comes from the large model
+    throw e;
+  }
+  mem.schemaFailed = false;
+  mem.stuck = out.output.acts[0]?.op === "STUCK"; // code remembers it: the next call is large
+  if (chat && out.conv) {
+    const prev: ConvState | undefined = reuse && conv ? { messages: conv.messages, toolUseId: conv.toolUseId, lastSig: conv.lastSig, lastRows: conv.lastRows, doneCount: conv.doneCount } : undefined;
+    mem.convs.delete(goalKey); // LRU order
+    mem.convs.set(goalKey, {
+      messages: out.conv.messages, toolUseId: out.conv.toolUseId, lastSig: input.snap?.page_sig, lastRows: fullRows,
+      doneCount: input.done.length, turnDone: input.done.length, fp, ...(prev ? { prev } : {}),
+      sent: { guide: vars.guide, value_names: vars.value_names, file_names: vars.file_names, allowed_sites: vars.allowed_sites },
+    });
+    while (mem.convs.size > MAX_GOALS_PER_RUN) mem.convs.delete(mem.convs.keys().next().value!);
+  } else if (tier === "small") {
+    mem.convs.delete(goalKey); // a small page: no chat
+  }
+  if (input.snap) {
+    const seen = mem.paths.get(input.snap.url_path) ?? new Set<string>();
+    seen.add(input.snap.page_sig);
+    mem.paths.set(input.snap.url_path, seen);
+  }
   // One line per explorer call (D-102): counts only, never page content or a value.
   const u = out.usage;
-  console.log(`explore: run ${input.runId} step ${input.done.length + 1} in ${u.input} cache_read ${u.cacheRead} cache_write ${u.cacheWrite} out ${u.output} els ${table ? `${table.sent}/${table.total}` : "no page"}`);
+  const st = await runAiStats(tx, input.runId);
+  console.log(`explore: run ${input.runId} step ${input.done.length + 1} ${tier}(${why}) ${diff ? "diff" : "full"}${chat ? " chat" : ""} in ${u.input} cache_read ${u.cacheRead} cache_write ${u.cacheWrite} out ${u.output} els ${table ? `${table.sent}/${table.total}` : "no page"}`
+    + ` | run: ${st.calls} calls (${st.smallCalls} small, ${st.largeCalls} large), ${st.weighted} weighted tokens, cache-read share ${st.cacheReadShare}, est ${st.estSeconds}s`);
   return { acts: out.output.acts, turns: out.turns };
 }
 

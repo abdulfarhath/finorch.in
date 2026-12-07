@@ -147,14 +147,22 @@ export function maskRequest<P extends { system?: unknown; messages: unknown[] }>
       const b = v as Record<string, unknown>;
       if (b.type === "text" && typeof b.text === "string") return { ...b, text: mask(b.text) };
       if (b.type === "tool_result") return { ...b, content: text(b.content) };
+      // CORE3 B2: the model's own earlier answers stay in a growing chat; a number in its step words is masked there too.
+      if (b.type === "tool_use") return { ...b, input: deep(b.input) };
     }
+    return v;
+  };
+  const deep = (v: unknown): unknown => {
+    if (typeof v === "string") return mask(v);
+    if (Array.isArray(v)) return v.map(deep);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)]));
     return v;
   };
   return {
     params: {
       ...params,
       ...(params.system !== undefined ? { system: text(params.system) } : {}),
-      messages: params.messages.map((m) => (m && typeof m === "object" && (m as { role?: string }).role === "user" ? { ...(m as object), content: text((m as { content?: unknown }).content) } : m)),
+      messages: params.messages.map((m) => (m && typeof m === "object" && ["user", "assistant"].includes((m as { role?: string }).role ?? "") ? { ...(m as object), content: text((m as { content?: unknown }).content) } : m)),
     },
     masked,
   };

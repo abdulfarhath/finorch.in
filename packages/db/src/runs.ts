@@ -143,6 +143,10 @@ const lockRun = async (tx: Tx, runId: string) => {
   return run;
 };
 
+const endHooks = new Set<(runId: string) => void>();
+/** A hook called after a run reaches a final status (done, failed, stopped...): for memory kept per run. Must not throw. */
+export const onRunEnd = (fn: (runId: string) => void) => { endHooks.add(fn); };
+
 /**
  * Moves a run to `to`. Same status → no-op (idempotent retries).
  * Illegal move → RunError("conflict"); the DB trigger refuses it too.
@@ -160,6 +164,7 @@ export async function transition(tx: Tx, runId: string, to: RunStatus) {
     startedAt: to === S.running && !run.startedAt ? now : undefined,
     endedAt: isTerminal(to) ? now : undefined,
   }).where(eq(runs.id, runId)).returning();
+  if (isTerminal(to)) for (const fn of endHooks) { try { fn(runId); } catch { /* a hook never blocks the run */ } }
   return row!;
 }
 

@@ -1,7 +1,8 @@
-export { AiError, BRAIN_DAY_CAP, brainDayCapFromEnv, tokens as weightedTokens, runCapUsed, type AiErrorCode, type CallCtx, call, setModelTransport, type ModelTransport } from "./call.ts";
+export { AiError, BRAIN_DAY_CAP, brainDayCapFromEnv, tokens as weightedTokens, runCapUsed, type AiErrorCode, type CallCtx, type ConvBlock, type ConvMessage, call, setModelTransport, type ModelTransport } from "./call.ts";
 export { sealApiKey, testApiKey, testStoredApiKey as testStoredKey } from "./keys.ts";
 // loadPrompt / render / strings: the eval runner builds the exact request call() sends (dry run, no API call).
 export { loadPrompt, render, type CodeTool, type PromptName } from "./prompts.ts";
 export { findPii, maskPii, maskRequest, scanPii, strings } from "./scan.ts";
 export { flagInjection, HIDDEN_TEXT, scrubPageText } from "./injection.ts";
 export { explorerTable, injectionNote, withoutInjection } from "./page-guard.ts";
+export { APIError } from "@anthropic-ai/sdk"; // tests (bench): the error type call() reads

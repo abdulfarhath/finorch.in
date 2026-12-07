@@ -33,9 +33,34 @@ export type ExplorerScript = (v: ExplorerView) => ExploreAnswer;
 
 const ROW = /^\[(\d+)\] (\w+)(?: ("(?:[^"\\]|\\.)*"))?(.*)$/;
 
+/** The page the model holds after reading every message: the last full table with each "page change" applied (CORE3 B2). */
+export function pageOf(msgs: string[]): string {
+  let rows = new Map<number, string>();
+  let head = "";
+  for (const m of msgs) {
+    const block = tagOf(m, "page");
+    if (!block) continue;
+    const lines = block.split("\n");
+    if (lines[0]?.startsWith("page change")) {
+      const gone = /^no longer shown: (.*)$/m.exec(block)?.[1]?.split(",").map((x) => Number(x.trim())) ?? [];
+      for (const g of gone) rows.delete(g);
+      for (const l of lines) { const r = /^\[(\d+)\] /.exec(l); if (r) rows.set(Number(r[1]), l); }
+      head = lines[1] ?? head;
+    } else {
+      rows = new Map();
+      head = lines[0] ?? "";
+      for (const l of lines) { const r = /^\[(\d+)\] /.exec(l); if (r) rows.set(Number(r[1]), l); }
+      if (block.startsWith("(no page")) return block;
+    }
+  }
+  if (!head) return "";
+  return [head, ...[...rows.entries()].sort((a, b) => a[0] - b[0]).map(([, l]) => l)].join("\n");
+}
+
 export function viewOf(req: ModelRequest): ExplorerView {
-  const text = req.user;
-  const page = tagOf(req.text, "page");
+  // The first message holds everything; a later message may update a section (same heading) and adds done steps.
+  const text = req.msgs.join("\n");
+  const page = pageOf(req.msgs);
   const noPage = !page || page.startsWith("(no page");
   const head = /url_path: (\S+)/.exec(page);
   const rows: Row[] = [];
@@ -50,13 +75,15 @@ export function viewOf(req: ModelRequest): ExplorerView {
     });
   }
   const values = new Map<string, { label: string; filled: boolean }>();
-  for (const line of sectionOf(text, "Values you may name (name: label)").split("\n")) {
+  for (const line of sectionOf(text, "Values you may name (name: label)").split("\n")) { // the last update wins (lastIndexOf)
     const m = /^(session\.[a-z0-9_]+): (.*?)( \(empty: use ASK\))?$/.exec(line.trim());
     if (m) values.set(m[1]!, { label: m[2]!, filled: !m[3] });
   }
-  const done = sectionOf(text, "Steps already done (intents only)").split("\n").map((l) => l.replace(/^\d+\.\s*/, "").trim()).filter((l) => l && l !== "(none)");
+  // Done steps: every message's section, in order (a later message lists only the steps saved since).
+  const done = req.msgs.flatMap((m) => sectionOf(m, "Steps already done (intents only)").split("\n"))
+    .map((l) => l.replace(/^\d+\.\s*/, "").trim()).filter((l) => l && !l.startsWith("("));
   return {
-    goal: sectionOf(text, "Goal"), values, done, lastError: sectionOf(text, "Last error (empty if none)"),
+    goal: sectionOf(req.user, "Goal"), values, done, lastError: sectionOf(req.msgs.at(-1) ?? "", "Last error (empty if none)"),
     guide: sectionOf(text, "Guide from the user (taught rules and guidance, may be empty)"),
     url: head?.[1] ?? "", noPage, rows, req,
   };
