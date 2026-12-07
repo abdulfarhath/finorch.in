@@ -38,6 +38,7 @@ async function aRun(w: World) {
   await ytOrder(w, YT);
   const run = (await lastRun(w))!;
   ex.forgetRun(run.id);
+  ex.reviveRun(run.id); // the order's own run ended already; these rows drive it by hand
   return { id: run.id, sessionId: run.sessionId! };
 }
 let done = 0;
@@ -78,6 +79,7 @@ scenario("host-memory-is-per-host-and-ends-with-the-run", {}, async (w) => {
   await ask(w, run, "other.test");
   assert.equal(models(w).at(-1), SMALL, "another host starts small");
   ex.forgetRun(run.id); // the run ended
+  ex.reviveRun(run.id); // (a new run under the same id for the test)
   await ask(w, run, "youtube.test");
   assert.equal(models(w).at(-1), SMALL, "the memory ended with the run");
   assert.ok(calls(w).length > before);
