@@ -2,7 +2,8 @@
 
 import { Suspense, useEffect, useReducer, useRef } from "react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { openHome } from "@/app/(app)/chat/actions";
 import { SHELL_TERMS as T } from "@orchesh/shared";
 import type { ShellData } from "@/lib/shell-data";
 import { ChatsPanel, anyWaiting, type ChatRow } from "./ChatsPanel";
@@ -39,6 +40,22 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
   };
   // D-rev18: a pick on a phone closes the sheet (rail.ts), so the page or chat picked shows
   const pick = (href: string) => send({ type: "pick", href, wide: window.matchMedia(WIDE).matches });
+  const router = useRouter();
+  // Home is the newest chat, so with a chat open on "/" a plain link is a no-op: make a fresh chat first (openHome), keep
+  // the chat's own address in the history (back returns to it), then go to "/".
+  const goHome = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    pick("/");
+    if (pathname !== "/" || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    const asked = new URLSearchParams(window.location.search).get("chat");
+    void openHome(asked ? { chatId: asked } : {}).then((r) => {
+      if (r.error) return;
+      if (r.from && !asked) window.history.replaceState(null, "", `/?chat=${encodeURIComponent(r.from)}`);
+      router.push("/");
+      router.refresh();
+      requestAnimationFrame(() => document.getElementById("order")?.focus());
+    });
+  };
 
   useEffect(() => {
     if (!rail.panel) return;
@@ -64,7 +81,7 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
         onFocus={() => send({ type: "enter" })}
         onBlur={(e) => { if (focusLeft(e.currentTarget, e.relatedTarget)) send({ type: "leave" }); }}
       >
-        <Link href="/" className="snav-brand" aria-label={T.brandHome} onClick={() => pick("/")}>
+        <Link href="/" className="snav-brand" aria-label={T.brandHome} onClick={goHome}>
           {/* final logo (F-23): the wordmark in the open menu, the O alone in the rail and the narrow top bar */}
           <span className="snav-brand-word" aria-hidden="true"><BrandWordmark height={22} /></span>
           <span className="snav-brand-o" aria-hidden="true"><BrandMark /></span>
@@ -88,7 +105,7 @@ export function SideNav({ data, ext }: { data: ShellData; ext: ExtLink }) {
                     {anyWaiting(data.chats) && <span className="snav-dot" role="img" aria-label={T.chatWaits} />}
                   </button>
                 ) : (
-                  <Link className="snav-row" href={n.href} aria-current={current(n.href) ? "page" : undefined} onClick={() => pick(n.href)}>
+                  <Link className="snav-row" href={n.href} aria-current={current(n.href) ? "page" : undefined} onClick={n.href === "/" ? goHome : () => pick(n.href)}>
                     {ICONS[n.icon]}
                     <span className="nav-name">{n.label}</span>
                   </Link>

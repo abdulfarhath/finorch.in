@@ -981,6 +981,30 @@ export async function newChat(input?: unknown): Promise<{ chatId?: string; error
   return { chatId };
 }
 
+/**
+ * The menu's home icon with a chat open: home is "the chat", and it shows the newest chat, so when the open chat is the
+ * newest one a plain link to "/" changes nothing. Home must show a fresh order box: a new empty chat is made unless the
+ * newest chat is already empty (clicking home twice makes one chat, not two). `from` is the newest chat before this
+ * call, so the page can put the chat's own address (`/?chat=`) in the history first and back returns to it.
+ */
+export async function openHome(input?: unknown): Promise<{ from?: string; error?: string }> {
+  const open = zWhere.safeParse(input ?? {}).data?.chatId;
+  const from = await withRequestUser(async (tx, user) => {
+    const newest = await currentChatId(tx);
+    const used = newest ? (await tx.select({ n: sql<number>`count(*)::int` }).from(messages).where(eq(messages.chatId, newest)))[0]!.n > 0 : false;
+    if (newest && !used) return undefined;
+    for (const old of new Set([newest, open].filter((x): x is string => !!x))) {
+      siteAsks.delete(askKey(user.id, old));
+      dropHeldStarts(user.id, old);
+    }
+    await newOrderChat(tx, { userId: user.id });
+    return newest ?? undefined;
+  });
+  revalidate("/");
+  revalidate("/agents");
+  return { from: from ?? undefined };
+}
+
 // ── refusals ───────────────────────────────────────────────────────────────
 
 const EXPECTED = [RunError, RuleError, SessionError, ReviewError] as const; // TrainingRefusedError is a RunError
