@@ -1,7 +1,7 @@
 // D-rev21: code checks the route_skill answer (A7): real id, the order's site is the skill's site, same action.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkRoutePick, orderHost, type RouteSkillEntry } from "./route-skill-check.ts";
+import { checkRoutePick, orderHost, sameTaskOf, type RouteSkillEntry } from "./route-skill-check.ts";
 
 const WA: RouteSkillEntry = { id: "s1", agentId: "a1", name: "message a contact", agent: "WhatsApp", sites: ["web.whatsapp.com"], params: ["session.contact", "session.message"] };
 
@@ -50,4 +50,24 @@ test("D-rev27: no site and no skill: ask which app unless it is the chat's store
   assert.equal(checkRoutePick({ ...none, order_action: "other" }, [], "youtube.com", "play").askApp, true, "an unclear action: ask");
   assert.equal(checkRoutePick(none, []).askApp, false, "a new chat: no site to type into");
   assert.equal(checkRoutePick({ ...none, site: "whatsapp.com" }, [], "youtube.com", "play").askApp, false, "the order names its site");
+});
+
+test("D-rev28: a follow-up of the chat's own action with no site stays on the chat's site (not another site's skill)", () => {
+  const SPOTIFY: RouteSkillEntry = { id: "s2", agentId: "a2", name: "play a song", agent: "Spotify", sites: ["open.spotify.com"], params: ["session.song"] };
+  const next = { skill_id: "s2", site: "none", order_action: "play", skill_action: "play" } as const;
+  const r = checkRoutePick(next, [SPOTIFY], "youtube.com", "play");
+  assert.equal(r.skill, null, "play the next one: stays on YouTube");
+  assert.equal(r.site, null);
+  assert.equal(r.askApp, false);
+  // Another action than the chat's: the skill's site, as before.
+  assert.equal(checkRoutePick({ ...next, order_action: "play", skill_action: "play" }, [SPOTIFY], "youtube.com", "send_message").skill?.id, "s2");
+});
+
+test("D-rev28: sameTaskOf: the brain's task action vs the run's stored one", () => {
+  assert.equal(sameTaskOf("send_message", "send_message"), "same_task", "search the name first (for the message task)");
+  assert.equal(sameTaskOf("play", "search"), "same_task");
+  assert.equal(sameTaskOf("play", "send_message"), "order", "message chinnu saying hi while YouTube plays");
+  assert.equal(sameTaskOf(null, "send_message"), "unknown", "no stored action");
+  assert.equal(sameTaskOf("play", null), "unknown", "the brain gave none");
+  assert.equal(sameTaskOf("play", "other"), "unknown");
 });

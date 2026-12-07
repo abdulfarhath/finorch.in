@@ -180,6 +180,8 @@ interface RunState {
   needsRepair?: string;
   /** Durable (CORE2-3, RC-5): the page signature a format 4 approve gate opened on. */
   approveSig?: string;
+  /** D-rev28: the order's action, stored at the run's creation; kept by every save of the loop state. */
+  orderAction?: string;
   /** CORE2-3 follow-up: what a format 3 replay saw (pages, acted labels), for its upgrade to format 4 at the end. */
   seen?: Seen;
 }
@@ -203,6 +205,7 @@ const saveState = (t: Tx, st: RunState) => {
     valuesUsed: valuesUsed(st.recipe, st.off),
     draftSkillId: st.drafted && st.drafted !== "none" ? st.drafted : undefined,
     reset: st.reset, needsRepair: st.needsRepair, approveSig: st.approveSig,
+    ...(st.orderAction ? { orderAction: st.orderAction } : {}),
   };
   return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
 };
@@ -1101,7 +1104,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
-    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig,
+    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig, orderAction: ls.orderAction,
     seen: old?.skillId === skillId ? old.seen : undefined,
   };
 }

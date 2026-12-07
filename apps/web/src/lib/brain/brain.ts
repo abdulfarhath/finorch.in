@@ -61,7 +61,11 @@ export interface TurnDeps {
  * `tools`: the card tools the brain asked for, NOT run here (D-rev22 6): the controller runs them under the chat lock,
  * only when the intent was allowed and its action worked (`replyWithTools`).
  */
-export type BrainPick = { intent: unknown; reply: string; steps: string[]; tok: number; gave: string[]; vars: Record<string, string>; tools: BrainCall[] };
+export type BrainPick = {
+  intent: unknown; reply: string; steps: string[]; tok: number; gave: string[]; vars: Record<string, string>; tools: BrainCall[];
+  /** D-rev28: the task the message is about (ROUTE_ACTIONS) and the site it names. */
+  action?: string; site?: string;
+};
 
 /** D-rev22 (6): run the brain's card tools (checked as before) and add the notes of refused ones to the reply. */
 export async function replyWithTools(reply: string, calls: readonly BrainCall[], hands: BrainHands): Promise<string> {
@@ -122,7 +126,10 @@ export async function brainTurn(raw: string, deps: TurnDeps, view: { controller:
   // Owner 6 Dec 2026: a plan that starts a task is shown ON the run card as a live checklist; else a numbered list.
   const steps = starts ? safeSteps(out.steps, asksForSecret) : [];
   const reply = steps.length ? out.reply : out.reply + planOf(out);
-  return { intent, reply, steps, tok, gave, vars, tools: out.tools.filter((t) => t.name !== "none") };
+  return {
+    intent, reply, steps, tok, gave, vars, tools: out.tools.filter((t) => t.name !== "none"),
+    ...(out.task_action ? { action: out.task_action } : {}), ...(out.site?.trim() ? { site: out.site.trim() } : {}),
+  };
 }
 
 /** A run event: nothing to decide, words only. */

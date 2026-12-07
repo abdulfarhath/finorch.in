@@ -915,6 +915,10 @@ export const BUILD_TERMS = {
 export const OTHER_CHAT_TERMS = { busy: "Your other chat is still working: ", go: "go to it" } as const;
 
 export const CONTROL_TERMS = {
+  /** D-rev28: words for a live run whose task is not known: never handed to the run on a guess. */
+  whichTask: (name: string) => `Is this for the running ${name} task, or a new task?`,
+  forThisTask: "for this task",
+  newTask: "new task",
   done: {
     start: "On it.",
     new_chat: "I started it in a new chat. This task goes on here.",

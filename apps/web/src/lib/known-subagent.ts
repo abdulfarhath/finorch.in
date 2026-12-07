@@ -10,6 +10,7 @@ import { routeOrder, type RouteResult, type RouteSkill } from "./route-order";
 import { tokens } from "./orchestrator-keywords";
 import { savedSkillHosts } from "./site-check";
 import { relearnDue } from "./engine/relearn";
+import type { RouteAction } from "./route-skill-check";
 
 /** Saved subagents read at most (the saved list is small). */
 const MAX_SAVED = 200;
@@ -74,7 +75,7 @@ export async function routeChatOrder(
 }
 
 /** "I know this one: <name>." with [run it] (run_start) and [learn again] (teach_start, the learning the router chose). */
-export function knownCard(k: KnownSubagent, learn: { taskText: string; agentId?: string; startUrl?: string }, site?: string | null): TemplateCardValue {
+export function knownCard(k: KnownSubagent, learn: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction }, site?: string | null): TemplateCardValue {
   const name = k.name.slice(0, 120);
   // D-rev27 (G): the card names where it runs ("on whatsapp.test"), so the user sees the site before [run it].
   const on = site ? ` on ${site.slice(0, 80)}` : "";
@@ -86,6 +87,7 @@ export function knownCard(k: KnownSubagent, learn: { taskText: string; agentId?:
         subagentId: k.subagentId, name, taskText: learn.taskText.slice(0, 200),
         ...(learn.agentId ? { agentId: learn.agentId } : {}),
         ...(learn.startUrl ? { startUrl: learn.startUrl } : {}),
+        ...(learn.orderAction ? { orderAction: learn.orderAction } : {}), // D-rev28: rides to the run [run it] starts
       },
     },
   };
