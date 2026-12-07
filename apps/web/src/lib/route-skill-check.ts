@@ -63,3 +63,25 @@ export function sameTaskOf(prev: RouteAction | null, now: RouteAction | null): "
   if (!prev || prev === "other" || !now || now === "other") return "unknown";
   return now === prev || (FOLLOWS[prev] ?? []).includes(now) ? "same_task" : "order";
 }
+
+/** The words of a host a user may say: its labels without "www", "web", "m" and the last one (youtube, music, whatsapp). */
+const hostWords = (h: string) => h.split(".").slice(0, -1).filter((l) => !["www", "web", "m"].includes(l));
+const squash = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * D-rev32 (3): the brain's `site` against the live run's site. A host, or a name the app knows from its hosts
+ * ("WhatsApp" = web.whatsapp.com, "YouTube Music" = music.youtube.com): `same` / `other`. A name the app cannot place:
+ * `unknown` (the user is asked; never skipped). None named, or the run has no site: `none` (the action decides).
+ */
+export function siteVerdict(said: string | null | undefined, here: string | null, known: readonly string[]): "same" | "other" | "unknown" | "none" {
+  if (!said?.trim() || !here) return "none";
+  const named = orderHost(said);
+  if (named) return sameHost(named, here) ? "same" : "other";
+  const want = squash(said);
+  const hits = [here, ...known].filter((h) => {
+    const w = hostWords(h);
+    return w.some((l) => l === want) || squash(w.slice().reverse().join("")) === want || squash(w.join("")) === want;
+  });
+  if (!hits.length) return "unknown";
+  return hits.some((h) => sameHost(h, here)) ? "same" : "other";
+}

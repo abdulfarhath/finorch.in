@@ -102,6 +102,7 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
               type: "teach_start", mode: "training", taskText: data.known!.taskText,
               ...(data.known!.agentId ? { agentId: data.known!.agentId } : {}),
               ...(data.known!.startUrl ? { startUrl: data.known!.startUrl } : {}),
+              ...(data.known!.orderAction ? { orderAction: data.known!.orderAction } : {}),
             })}
           >
             learn again

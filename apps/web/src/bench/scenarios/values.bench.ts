@@ -283,6 +283,18 @@ scenario("values:live-yt-search-on-whatsapp-is-a-new-chat", { invariants: false 
   assert.equal((await w.chats()).length, 2, "a new order: its own chat (A7)");
 });
 
+scenario("values:live-yt-site-name-not-a-host-is-not-a-steer", { invariants: false }, async (w) => {
+  // D-rev32 (3): the brain names the site as a word ("whatsapp"), not a host: the site check is never skipped.
+  const { yt, good } = await liveYt(w);
+  w.model.use({ explore_act: good, brain_reply: (req) => intentReply(req, { intent: "steer", hint: "search ravi" }, { task_action: "search", site: "whatsapp" }) });
+  const hints = await hintsOf(w, yt.id);
+  await w.human.say("search ravi on whatsapp");
+  assert.equal(await hintsOf(w, yt.id), hints, "no hint given to the YouTube run");
+  assert.ok(!typedOn(w, HOSTS.yt).some((t) => /ravi/i.test(t)), "nothing of it typed on YouTube");
+  const asked = !!(await whichTask(w));
+  assert.ok(asked || (await w.chats()).length === 2, "asked which task, or a new chat: never the YouTube run's");
+});
+
 scenario("values:wait-answer-order-is-not-the-answer", { invariants: false }, async (w) => {
   const { yt, good } = await liveYt(w, true);
   const at = (await w.allRuns()).find((r) => r.id === yt.id)!;

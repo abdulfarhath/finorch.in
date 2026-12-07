@@ -1,7 +1,7 @@
 // D-rev21: code checks the route_skill answer (A7): real id, the order's site is the skill's site, same action.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkRoutePick, orderHost, sameTaskOf, type RouteSkillEntry } from "./route-skill-check.ts";
+import { checkRoutePick, orderHost, sameTaskOf, siteVerdict, type RouteSkillEntry } from "./route-skill-check.ts";
 
 const WA: RouteSkillEntry = { id: "s1", agentId: "a1", name: "message a contact", agent: "WhatsApp", sites: ["web.whatsapp.com"], params: ["session.contact", "session.message"] };
 
@@ -70,4 +70,16 @@ test("D-rev28: sameTaskOf: the brain's task action vs the run's stored one", () 
   assert.equal(sameTaskOf(null, "send_message"), "unknown", "no stored action");
   assert.equal(sameTaskOf("play", null), "unknown", "the brain gave none");
   assert.equal(sameTaskOf("play", "other"), "unknown");
+});
+
+test("D-rev32 (3): the brain's site by name: a known host's name, else unknown (ask); never skipped", () => {
+  const known = ["web.whatsapp.com", "music.youtube.com", "youtube.com"];
+  assert.equal(siteVerdict("whatsapp", "youtube.com", known), "other", "a name, not a host");
+  assert.equal(siteVerdict("WhatsApp", "youtube.com", known), "other");
+  assert.equal(siteVerdict("YouTube", "youtube.com", known), "same");
+  assert.equal(siteVerdict("YouTube Music", "youtube.com", known), "same", "the same site (a subdomain)");
+  assert.equal(siteVerdict("whatsapp.com", "youtube.com", known), "other");
+  assert.equal(siteVerdict("Signal", "youtube.com", known), "unknown", "a name the app does not know: ask");
+  assert.equal(siteVerdict(undefined, "youtube.com", known), "none");
+  assert.equal(siteVerdict("", "youtube.com", known), "none");
 });

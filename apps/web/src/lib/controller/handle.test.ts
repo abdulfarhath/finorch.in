@@ -766,3 +766,44 @@ test("D-rev28: [run it] carries the router's order action from the card to the r
   await handleUserEvent("chat-1", { via: "button", id: "c:m1:run_start", intent: { intent: "new_order", order: "play husn song" }, skill: { subagentId: "s-1", order: "play husn song", orderAction: "play" } }, idle.deps);
   assert.deepEqual(idle.calls, [["runSkill", "chat-1", "s-1", "play husn song", "play"]]);
 });
+
+test("D-rev32 (1): a steer of a QUEUED run (starting) is checked too; an answer at starting (the site question) is not", async () => {
+  const q = world(ROWS.starting!, () => ({ intent: "steer", hint: "message chinnu saying hi" }) as Intent);
+  let asked = 0;
+  q.deps.sameTask = async () => (asked++, "order");
+  await handleUserEvent("chat-1", say("message chinnu saying hi"), q.deps);
+  assert.equal(asked, 1, "checked");
+  assert.ok(!names(q.calls).includes("steerRun"), "never kept as the queued run's hint");
+  assert.deepEqual(names(q.calls), ["newChat"]);
+});
+
+test("D-rev32 (2): a secret- or PII-looking message never rides on the which-task buttons", async () => {
+  for (const text of ["use password Hunter2!x9 to log in", "my pan is ABCPE1234F use it"]) {
+    const w = world(ROWS.running!, () => ({ intent: "steer", hint: "log in" }) as Intent);
+    w.deps.sameTask = async () => "unknown";
+    await handleUserEvent("chat-1", say(text), w.deps);
+    assert.match(w.replies.at(-1) ?? "", /^Is this for the running/);
+    const stored = JSON.stringify(w.buttons.at(-1) ?? []);
+    assert.doesNotMatch(stored, /Hunter2|ABCPE1234F/, "not in the buttons");
+    assert.equal((w.buttons.at(-1) ?? []).length, 0, "no buttons: the user says it again");
+  }
+  // A plain message keeps both buttons, with its words.
+  const ok = world(ROWS.running!, () => ({ intent: "steer", hint: "message chinnu" }) as Intent);
+  ok.deps.sameTask = async () => "unknown";
+  await handleUserEvent("chat-1", say("message chinnu saying hi"), ok.deps);
+  assert.deepEqual((ok.buttons.at(-1) ?? []).map((b) => b.words?.text), ["message chinnu saying hi", "message chinnu saying hi"]);
+});
+
+test("D-rev32 (4): decline with `instead` at the approve card: words of another task are not kept as the change", async () => {
+  const brain = () => ({ intent: "decline", instead: "message chinnu saying hi" }) as Intent;
+  const o = world(ROWS["wait:approve"]!, brain);
+  o.deps.sameTask = async () => "order";
+  await handleUserEvent("chat-1", say("no, message chinnu saying hi"), o.deps);
+  const call = o.calls.find((c) => c[0] === "declineSubmit");
+  assert.ok(call, "still a no: nothing is clicked");
+  assert.equal(call![2], undefined, "the other task's words are not the instead");
+  const s = world(ROWS["wait:approve"]!, () => ({ intent: "decline", instead: "change the message to hello" }) as Intent);
+  s.deps.sameTask = async () => "same_task";
+  await handleUserEvent("chat-1", say("no, change the message to hello"), s.deps);
+  assert.equal(s.calls.find((c) => c[0] === "declineSubmit")![2], "change the message to hello");
+});

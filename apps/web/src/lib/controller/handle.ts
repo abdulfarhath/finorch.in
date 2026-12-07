@@ -13,6 +13,7 @@
  * the real functions named on each `Effects` member and moves the call sites here (loop/DECISIONS.md, CORE2-2 phase 2
  * list). No word list decides an action here.
  */
+import { scanPii } from "@orchesh/ai-proxy";
 import { CONTROL_TERMS, type ControlAction } from "@orchesh/shared";
 import { looksLikeSecretReply, SECRET_NOT_KEPT } from "../brain/context";
 import { hintHasSecret } from "../engine/hints";
@@ -268,6 +269,9 @@ const LIVE: ReadonlySet<string> = new Set(["running", "waiting_user", "needs_rep
 async function whichTask(chatId: string, text: string, as: "steer" | "answer", deps: HandleDeps): Promise<{ reply: string; buttons: ReplyButton[] }> {
   const name = (await deps.runName?.(chatId).catch(() => null)) ?? "open";
   const t = text.trim().slice(0, 400);
+  // D-rev32 (2, R2/I4): the buttons carry the words; a message that looks like a secret or personal data is never
+  // put in them (they are stored with the reply). The user says it again instead.
+  if (!t || hintHasSecret(t) || looksLikeSecretReply(t) || scanPii([t]).length) return { reply: CONTROL_TERMS.whichTask(name), buttons: [] };
   return {
     reply: CONTROL_TERMS.whichTask(name),
     buttons: [
@@ -503,7 +507,9 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   // D-rev28: words for the live run (a steer; an answer at wait:answer, not a site or rule card's) go to it only when
   // they are the same task. Another task or another named site: a new order (A7: its own chat). Not known: ask.
   let toNew = false;
-  const forRun = words && !!view.runId && view.name !== "starting" && (picked.intent.intent === "steer" || (picked.intent.intent === "answer" && view.wait === "answer"));
+  // D-rev32 (1): a queued run (starting) too: its steer is kept as a hint. An answer at starting (the site question, a
+  // held start) is the card's, not words for a run: wait is null there.
+  const forRun = words && !!view.runId && (picked.intent.intent === "steer" || (picked.intent.intent === "answer" && view.wait === "answer"));
   if (forRun && deps.sameTask) {
     const v = await deps.sameTask(chatId, { ...(picked.action ? { action: picked.action } : {}), ...(picked.site ? { site: picked.site } : {}) });
     if (v === "unknown") {
@@ -512,7 +518,13 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
     toNew = v === "order" && allowed.includes("new_order");
     if (v === "order" && !toNew) return done(view, { intent: null, action: null, ok: false, reply: notNow(allowed) });
   }
-  const intent: Intent = toNew && event.via === "words" ? { intent: "new_order", order: event.text } : picked.intent;
+  // D-rev32 (4): "no, <words>" at the approve card: the words are the change only when they are the same task.
+  let chosen: Intent = picked.intent;
+  if (words && chosen.intent === "decline" && chosen.instead && deps.sameTask) {
+    const v = await deps.sameTask(chatId, { ...(picked.action ? { action: picked.action } : {}), ...(picked.site ? { site: picked.site } : {}) });
+    if (v !== "same_task") chosen = { intent: "decline", ...(chosen.gateId ? { gateId: chosen.gateId } : {}) };
+  }
+  const intent: Intent = toNew && event.via === "words" ? { intent: "new_order", order: event.text } : chosen;
   const steerOrder = toNew;
 
   // CORE2-2f: [done], the panel's continue and a typed done all decide to check_wait: look at the page first, here,

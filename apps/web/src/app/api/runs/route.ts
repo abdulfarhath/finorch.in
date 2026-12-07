@@ -6,6 +6,7 @@
  * CORE2-1 (SPEC-5 V-1, V-2): `values` (`session.<snake>` -> text) are THIS run's own values, stored through the same
  * value step as every other start (scopeRunValues); they never reach the user's session or profile. Never logged.
  */
+import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { createRun, RunError } from "@orchesh/db";
 import { RELEARN_TERMS, zRunMode } from "@orchesh/shared";
 import { auditAs } from "@/lib/audit";
@@ -30,6 +31,7 @@ export async function POST(req: Request) {
       const session = await runSession(tx, user.id, p.data);
       // CORE2-5 phase 2: the run's chat (runs.chat_id; createRun checks that chat's slot and that it is the caller's).
       const created = await createRun(tx, { userId: user.id, sessionId: session.id, chatId: p.data.chatId ?? null, mode: zRunMode.enum.prepare, subagentId });
+      await setOrderAction(tx, created.id, await skillOrderAction(tx, subagentId)); // D-rev32 (5): the skill's own action
       const scoped = await scopeRunValues(tx, { sessionId: session.id, runId: created.id, keepRunId: null, values: p.data.values ?? {} });
       // A bad value refuses the start (the transaction rolls the run back); the reason names the value, never holds it.
       if (scoped.errors.length) throw new BadValues(scoped.errors.map((x) => `${x.key}: ${x.error}`).join(" ").slice(0, 300));

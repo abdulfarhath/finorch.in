@@ -48,7 +48,8 @@ import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
 import { knownCard } from "@/lib/known-subagent";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
-import { orderHost, ROUTE_ACTIONS, sameHost, sameTaskOf, type RouteAction } from "@/lib/route-skill-check";
+import { orderHost, ROUTE_ACTIONS, sameTaskOf, siteVerdict, type RouteAction } from "@/lib/route-skill-check";
+import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -319,8 +320,12 @@ function liveDeps(out: ControlOut): HandleDeps {
     sameTask: (chatId, said) => withRequestUser(async (tx) => {
       const task = await chatTaskStateOf(tx, chatId);
       const here = task?.site ? orderHost(siteStartUrl(task.site) ?? task.site) : null;
-      const named = orderHost(said.site);
-      if (named && here && !sameHost(named, here)) return "order";
+      // D-rev32 (3): a site NAME ("WhatsApp") is placed among the hosts the app knows (its site rules); one it cannot
+      // place is asked about, never skipped.
+      const known = said.site && !orderHost(said.site) ? (await tx.select({ d: rules.domain }).from(rules)).map((r) => r.d) : [];
+      const site = siteVerdict(said.site, here, known);
+      if (site === "other") return "order";
+      if (site === "unknown") return "unknown";
       const prev = await chatOrderAction(tx, chatId);
       const now = said.action && (ROUTE_ACTIONS as readonly string[]).includes(said.action) ? (said.action as RouteAction) : null;
       return sameTaskOf(prev, now);
@@ -758,26 +763,6 @@ async function answerValue(tx: Tx, user: { id: string }, w: NonNullable<Awaited<
 async function noteOrderAction(tx: Tx, out: { start?: { run_id?: string }; site?: ChatResult }, action: RouteAction | undefined) {
   const runId = out.start?.run_id ?? out.site?.start?.run_id;
   if (runId && action) await setOrderAction(tx, runId, action);
-}
-
-/** D-rev28: store the order action on a run (loop_state.orderAction, jsonb; no migration). */
-async function setOrderAction(tx: Tx, runId: string, action: string | null | undefined) {
-  if (!action || !(ROUTE_ACTIONS as readonly string[]).includes(action)) return;
-  await tx.update(runs).set({ loopState: sql`coalesce(${runs.loopState}, '{}'::jsonb) || ${JSON.stringify({ orderAction: action })}::jsonb` }).where(eq(runs.id, runId));
-}
-
-/**
- * D-rev28: the action a replay of this skill does: the source run's ([run again]), else the newest run of the skill
- * (its learning run or an earlier replay) that has one. A skill does one task, so its runs share the action.
- */
-async function skillOrderAction(tx: Tx, subagentId: string, sourceRunId?: string): Promise<string | null> {
-  const ofRun = async (id: string) => ((await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, id)).limit(1))[0]?.ls as { orderAction?: string } | null)?.orderAction ?? null;
-  const own = sourceRunId ? await ofRun(sourceRunId) : null;
-  if (own) return own;
-  const [r] = await tx.select({ a: sql<string | null>`${runs.loopState}->>'orderAction'` }).from(runs)
-    .innerJoin(skills, eq(skills.id, runs.skillId))
-    .where(and(eq(skills.subagentId, subagentId), sql`${runs.loopState} ? 'orderAction'`)).orderBy(desc(runs.createdAt)).limit(1);
-  return r?.a ?? null;
 }
 
 /** The chat's stored order action (its current run's), or null. */
@@ -1749,9 +1734,16 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       }
       case "task_words": {
         // D-rev28: the user chose: a new task (new_order, A7) or words for the running task (steer / answer), as a press.
+        // D-rev32 (2): the words are checked again as a typed order is (R2/I4): personal data or a secret runs nothing.
+        if (scanPii([a.text]).length || hintHasSecret(a.text)) return { error: PII_WORDS };
         const intent: Intent = a.as === "new" ? { intent: "new_order", order: a.text }
           : a.as === "answer" ? { intent: "answer" } : { intent: "steer", hint: a.text.slice(0, 200) };
-        return runButton(a.runId, where, intent, { text: a.text });
+        // D-rev32 (6): [new task] after the run ended: the words are a plain order of this chat (the say path).
+        const asOrder = async (): Promise<ChatResult> => {
+          const d = zOrder.safeParse({ text: a.text, ...(where.chatId ? { chatId: where.chatId } : {}), ...(where.sessionId ? { sessionId: where.sessionId } : {}) });
+          return d.success ? giveOrder(d.data) : { error: "Invalid action." };
+        };
+        return runButton(a.runId, where, intent, { text: a.text, ...(a.as === "new" ? { other: asOrder } : {}) });
       }
 
       case "say": {
@@ -1893,7 +1885,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
             const [s] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, a.relearn)).limit(1);
             if (s) return relearnStart(tx, user, c, a.relearn, s.name, { taskText: a.taskText, agentId: a.agentId, site: a.startUrl ?? null });
           }
-          return startTraining(tx, user, c, { taskText: a.taskText, agentId: a.agentId, startUrl: a.startUrl, mode: a.mode });
+          return startTraining(tx, user, c, { taskText: a.taskText, agentId: a.agentId, startUrl: a.startUrl, mode: a.mode, ...(a.orderAction ? { orderAction: a.orderAction } : {}) });
         });
         return paths(r);
       }
