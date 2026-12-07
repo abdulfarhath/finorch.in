@@ -216,6 +216,9 @@ export type ManualStep = z.infer<typeof zManualStep>;
 const zControlAction = z.enum(["pause", "resume", "take_over", "skip", "stop"]);
 export type ControlAction = z.infer<typeof zControlAction>;
 
+/** B3: an act duration for the `result` frame, always inside the schema (a metric never loses the frame). */
+export const clampMs = (n: number): number => (Number.isFinite(n) ? Math.max(0, Math.min(600_000, Math.round(n))) : 0);
+
 export const zClientFrame = z.discriminatedUnion("t", [
   /**
    * A4 (D-core3-a4-1): the first frame of every socket. Which wire protocol (shared ext-build.ts PROTOCOL_VERSION) and
@@ -239,7 +242,8 @@ export const zClientFrame = z.discriminatedUnion("t", [
     gate_kind: zHandoverKind.optional(),
     check: zCheck.optional(),
     /** B3: ms the extension took for this act, the wait for the page to be ready included (the run log's speed metric). */
-    ms: z.int().min(0).max(600_000).optional(),
+    // A metric must never cost the frame: a bad value (clock step, laptop sleep) parses to absent, not to a dropped result.
+    ms: z.int().min(0).max(600_000).optional().catch(undefined),
     /**
      * EXTENSION X13: with failure `away` only: the host the run tab is on, outside the allow-list (sign-in or an
      * outside page). Host only, never a path, query or page content; absent when the browser hides it.

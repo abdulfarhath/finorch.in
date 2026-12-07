@@ -1,7 +1,7 @@
 // B3: the worker's wait for the run tab, on fakes (events and timers by hand).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NAV_GRACE_MS, waitTabReady } from "./tab-ready.ts";
+import { NAV_GRACE_MS, RECHECK_MS, waitTabReady } from "./tab-ready.ts";
 
 function rig(initial: string) {
   let status = initial;
@@ -62,4 +62,33 @@ test("a tab that never completes is given up on at the max", async () => {
   r.fire(777);
   await tick();
   assert.deepEqual(out, { status: "loading" });
+});
+
+test("a complete event that fired before get() answered 'loading' does not stall to the 15 s cap: the re-check finishes it", async () => {
+  const r = rig("loading");
+  let out: unknown;
+  let release: (() => void) | undefined;
+  let first = true;
+  const deps = { ...r.deps, get: () => (first ? ((first = false), new Promise<{ status: string }>((res) => { release = () => res({ status: "loading" }); })) : r.deps.get()) };
+  void waitTabReady(deps).then((t) => (out = t));
+  r.set("complete"); // the event arrives while the first get() is still pending (loading flag not set yet: ignored)
+  release!(); // the stale answer
+  await tick();
+  assert.equal(out, undefined);
+  r.fire(RECHECK_MS);
+  await tick();
+  assert.deepEqual(out, { status: "complete" });
+});
+
+test("a tab closed while loading ends the wait at the re-check, not at 15 s", async () => {
+  let gone = false;
+  const r = rig("loading");
+  const deps = { ...r.deps, get: async () => (gone ? null : { status: "loading" }) };
+  let out: unknown = "pending";
+  void waitTabReady(deps).then((t) => (out = t));
+  await tick();
+  gone = true;
+  r.fire(RECHECK_MS);
+  await tick();
+  assert.equal(out, null);
 });

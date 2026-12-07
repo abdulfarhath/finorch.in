@@ -15,6 +15,7 @@ import {
   type TallyExportReply,
   type TallyTestReply,
   type TraceEvent,
+  clampMs,
   mayAutoContinue,
   zDoExtra,
   zEvidenceKind,
@@ -1061,7 +1062,7 @@ async function heldBy(v: RunView | undefined): Promise<ExecFailure | undefined> 
 
 /** Run one `do`, then send `result` (+ expect-check data) and, unless no snapshot may or can be taken, a fresh `snapshot`. */
 async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promise<void> {
-  const t0 = Date.now(); // B3: ms per act (act + wait for the page to be ready), sent with the result
+  const t0 = performance.now(); // B3 (monotonic: a wall-clock step must not give a negative ms): ms per act (act + wait for the page to be ready), sent with the result
   workerAbort.reset(); // M12 J6: an abort from before this act does not count
   const act = zRunAct.safeParse(frame.act);
   const view = await getRunView();
@@ -1125,7 +1126,7 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     return;
   }
   const check = expectCheck(before, x?.epoch, act.success ? act.data : undefined, snap);
-  const ms = Date.now() - t0;
+  const ms = clampMs(performance.now() - t0);
   send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
   await afterSnapshot(frame.run_id, tabId, snap, x, act.success && act.data.op === "WAIT" && !failure, sheet);
 }

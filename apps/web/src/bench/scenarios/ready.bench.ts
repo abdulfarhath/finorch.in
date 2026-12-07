@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { QUIET_CAP_MS, QUIET_MS, waitReady, type ReadyClock } from "../../../../extension/src/page/ready";
 import { NAV_GRACE_MS, waitTabReady } from "../../../../extension/src/tab-ready";
 import { approveSend, lastRun, waOrder } from "../harness/flows";
+import { clampMs, zClientFrame } from "@orchesh/shared";
 import { scenario } from "../harness/scenario";
 
 const WA = "message chinnu saying hi on whatsapp";
@@ -38,15 +39,29 @@ test("ready:fast-page-settles-under-300ms-simulated", async () => {
 
 test("ready:slow-page-with-late-content-still-waits-until-ready", async () => {
   const c = sim();
-  // Its late content (a slow request) is in flight until 2.4 s, then drawn: the wait must not return at the fast page's ~170 ms.
-  const r = await waitReady({ ...page(c, { mutations: [2400] }), loading: () => false, netBusy: () => (c.t < 2400 ? 1 : 0) }, c);
+  // The production ReadyPage shape (page/settle.ts): `loading` = document.readyState, `lastChange` = the observer; NO
+  // netBusy (the extension has no webRequest permission). A slow document is waited for until it has loaded and drawn.
+  const r = await waitReady({ loading: () => c.t < 2400, lastChange: () => (c.t >= 2400 ? 2400 : 0) }, c);
   assert.equal(r.why, "quiet");
-  assert.ok(r.ms >= 2400 + QUIET_MS, `waited for the late content: ${r.ms} ms`);
+  assert.ok(r.ms >= 2400 + QUIET_MS, `waited for the slow document: ${r.ms} ms`);
   // A page that never settles is still bounded.
   const c2 = sim();
   const never = await waitReady({ loading: () => false, lastChange: () => c2.t }, c2);
   assert.equal(never.why, "quiet_cap");
   assert.ok(never.ms <= QUIET_CAP_MS + 100);
+});
+
+test("ready:a-bad-ms-never-drops-the-result-frame", () => {
+  const frame = (ms: number) => ({ t: "result", run_id: "r", seq: 1, ok: true, ms });
+  for (const ms of [-5, 700_000, 1.5]) {
+    const p = zClientFrame.safeParse(frame(ms));
+    assert.ok(p.success, `a result with ms ${ms} still parses (the metric is dropped, not the frame)`);
+  }
+  assert.equal(clampMs(-5), 0);
+  assert.equal(clampMs(700_000), 600_000);
+  assert.equal(clampMs(12.4), 12);
+  assert.equal(clampMs(Number.NaN), 0);
+  assert.equal(clampMs(250), 250);
 });
 
 scenario("ready:act-result-carries-ms-and-the-snapshot-follows-with-no-extra-request", { world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {

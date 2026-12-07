@@ -2,6 +2,7 @@
 // Pure: the tab, the event feed and the timers are passed in (tab-ready.test.ts runs it on fakes).
 export const NAV_GRACE_MS = 60; // a click's navigation starts within this; a tab "complete" after it is the page we want
 export const LOAD_MAX_MS = 15_000;
+export const RECHECK_MS = 250; // while loading, the tab is asked again this often: an event missed in a race or a closed tab cannot stall the wait
 
 export interface TabDeps<T extends { status?: string }> {
   get(): Promise<T | null>;
@@ -17,16 +18,31 @@ export function waitTabReady<T extends { status?: string }>(d: TabDeps<T>, o: { 
     let done = false;
     let loading = false;
     let cancelGrace: (() => void) | undefined;
+    let cancelRecheck: (() => void) | undefined;
     const stops: (() => void)[] = [];
     const finish = () => {
       if (done) return;
       done = true;
       for (const s of stops) s();
       cancelGrace?.();
+      cancelRecheck?.();
       void d.get().then(resolve, () => resolve(null));
+    };
+    // While loading: ask the tab again every RECHECK_MS. A `complete` that fired before get() answered "loading", or a
+    // tab closed meanwhile (get gives null), ends the wait here instead of at the 15 s cap.
+    const recheck = () => {
+      cancelRecheck = d.timer(() => {
+        if (done) return;
+        void d.get().then((t) => {
+          if (done) return;
+          if (!t || t.status === "complete") return finish();
+          recheck();
+        }, () => finish());
+      }, RECHECK_MS);
     };
     stops.push(d.listen((status) => {
       if (status === "loading") {
+        if (!loading) recheck();
         loading = true;
         cancelGrace?.();
         cancelGrace = undefined;
@@ -36,8 +52,10 @@ export function waitTabReady<T extends { status?: string }>(d: TabDeps<T>, o: { 
     void d.get().then((t) => {
       if (done) return;
       if (!t) return finish();
-      if (t.status === "loading") loading = true;
-      else if (!loading) cancelGrace = d.timer(finish, o.graceMs ?? NAV_GRACE_MS);
+      if (t.status === "loading") {
+        if (!loading) recheck();
+        loading = true;
+      } else if (!loading) cancelGrace = d.timer(finish, o.graceMs ?? NAV_GRACE_MS);
     }, () => finish());
   });
 }

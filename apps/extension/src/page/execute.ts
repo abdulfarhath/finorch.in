@@ -6,7 +6,7 @@ import { z } from "zod";
 import { zRunAct } from "@orchesh/shared";
 import { gateOfControl, gateOfFacts } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
-import { armSettle } from "./settle.ts";
+import { armSettle, noteChange } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
 import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
 import { stepAbort } from "./abort.ts";
@@ -73,13 +73,23 @@ const inFlight = stepAbort();
 /** A wait of the click's effect check that ends early when the page leaves or the step is aborted. */
 const waitOr = (leave: { wait: (ms: number) => Promise<void> }, ms: number) => Promise.race([leave.wait(ms), inFlight.wait(ms)]);
 const REACT_POLL_MS = 60; // B3: how often a click's effect look checks the page while it waits
-/** Wait up to `ms`, but return at once when the page leaves, the step is stopped, or `reacted()` is true. */
-async function waitReaction(leave: { left: () => boolean; wait: (ms: number) => Promise<void> }, ms: number, reacted: () => boolean): Promise<void> {
+/**
+ * Wait up to `ms`, but return at once when the page leaves, the step is stopped, or `reacted()` is true on two polls in
+ * a row (a tooltip or typing dot that comes and goes is not a reaction). The caller makes `reacted` cheap: it runs
+ * every REACT_POLL_MS.
+ */
+export async function waitReaction(leave: { left: () => boolean; wait: (ms: number) => Promise<void> }, ms: number, reacted: () => boolean): Promise<void> {
+  let hits = 0;
   for (const end = Date.now() + ms; Date.now() < end; ) {
     await waitOr(leave, Math.min(REACT_POLL_MS, end - Date.now()));
-    if (leave.left() || inFlight.aborted || reacted()) return;
+    if (leave.left() || inFlight.aborted) return;
+    hits = reacted() ? hits + 1 : 0;
+    if (hits >= 2) return;
   }
 }
+
+/** The cheap look for the poll: URL and node count only (no text read, no selector scans). Focus, state flags and the rest are judged by the full markPage at the end of the wait. */
+export const quickReacted = (before: { href: string; nodes: number }) => () => location.href !== before.href || document.getElementsByTagName("*").length !== before.nodes;
 
 const OK: ExecReply = { ok: true };
 const fail = (failure: ExecFailure): ExecReply => ({ ok: false, failure });
@@ -342,7 +352,7 @@ async function click(el: Element): Promise<ExecReply> {
       // Review 6 Dec: the first way gets the long look (EFFECT_MS + LATE_MS), so a slow page that reacts after a
       // network call is not pressed a second time.
       // B3: the look ends the moment the page reacts (the bound is the old fixed wait, kept for a slow page).
-      await waitReaction(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS, () => pageReacted(before, markPage(self, root)));
+      await waitReaction(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS, quickReacted(before));
       if (leave.left() || pageReacted(before, markPage(self, root))) return { ok: true, way };
       if (inFlight.aborted) return abortedClick(pressed); // J6: no next way after the user's stop; it was pressed
       if (!el.isConnected) return { ok: true, way }; // the clicked element left the page: it did something
@@ -727,10 +737,16 @@ export function onExecuteMessage(
     req.value = undefined;
     req.file = undefined;
   }
+  // The quiet window starts when the act ENDS: typing changes no observed attribute, so without this a snapshot
+  // right after a TYPE sees a stale "last change" and returns before an autocomplete list or XHR result draws.
+  const done = (r: ExecReply) => {
+    noteChange();
+    sendResponse(r);
+  };
   if (!(reply instanceof Promise)) {
-    sendResponse(reply);
+    done(reply);
     return false;
   }
-  void reply.catch(() => fail("exec_error")).then(sendResponse);
+  void reply.catch(() => fail("exec_error")).then(done);
   return true; // async reply
 }
