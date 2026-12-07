@@ -19,7 +19,7 @@
 import { withPressId } from "../../../../extension/src/press-id";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import { PROTOCOL_VERSION, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
+import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
@@ -371,6 +371,7 @@ export class FakeExtension {
 
   private async runDo(f: Extract<ServerFrame, { t: "do" }>, raw: Record<string, unknown>, value: string | undefined): Promise<void> {
     const runId = this.runId!;
+    const t0 = Date.now();
     const held = this.held();
     if (held) return this.send({ t: "result", ok: false, failure: held });
     // `act` is a loose object in zServerFrame (CONTRACT §5.1 checks it in the page); the executor checks its fields.
@@ -426,7 +427,8 @@ export class FakeExtension {
     if (!tab) return this.send({ t: "result", ok: false, failure: "no_page" });
     const after = look(tab);
     const check = expectCheck(before, after, acted, act.target_id);
-    this.send(failure ? { t: "result", ok: false, failure, check } : { t: "result", ok: true, check });
+    const ms = clampMs(Date.now() - t0); // B3: the speed metric, as the real worker sends it
+    this.send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
     this.afterSnapshot(tab, after);
   }
 
