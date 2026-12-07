@@ -29,6 +29,16 @@ export type PanelMessage = z.infer<typeof zPanelMessage>;
  */
 export const zUserInputMessage = z.strictObject({ t: z.literal("user_input"), what: z.enum(["press", "secret", "submit"]) });
 
+/**
+ * CORE3-B1 content script -> service worker: one trusted input (chrome.debugger) after the page's own checks. Coordinates
+ * and a value for Input.insertText only; the worker repeats the held check and never stores or logs the text (R2).
+ */
+export const zCdpMessage = z.discriminatedUnion("op", [
+  z.strictObject({ t: z.literal("cdp"), op: z.enum(["move", "press"]), x: z.number().finite().min(0).max(100000), y: z.number().finite().min(0).max(100000), approved: z.boolean().optional() }),
+  z.strictObject({ t: z.literal("cdp"), op: z.literal("text"), text: z.string().min(1).max(4096) }),
+  z.strictObject({ t: z.literal("cdp"), op: z.literal("enter") }),
+]);
+
 /** Pairing errors, plus `not_seen` = "i did it, continue" before the recorder saw an action (FX5.5). */
 const zPairError = z.enum(["bad_code", "not_allowed", "too_old", "rate_limited", "network", "not_seen"]);
 export type PairError = z.infer<typeof zPairError>;

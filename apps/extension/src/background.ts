@@ -15,6 +15,7 @@ import {
   type TallyExportReply,
   type TallyTestReply,
   type TraceEvent,
+  clampMs,
   mayAutoContinue,
   zDoExtra,
   zEvidenceKind,
@@ -26,6 +27,7 @@ import {
   PROTOCOL_VERSION,
 } from "@orchesh/shared";
 import { z } from "zod";
+import { buildCdpCall, createCdpInput, mayAsk, type CdpReply, type DebuggerApi } from "./cdp-input.ts";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
 import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
@@ -47,13 +49,15 @@ import {
   zSheet,
   zTeachBinds,
   zUserInputMessage,
+  zCdpMessage,
 } from "./messages.ts";
 import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
 import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate, setGateApprove } from "./gate-ui.ts";
 import { clickDone } from "./click-done.ts";
-import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
+import { RUN_KEY, type RunView, clearRunView, getRunView, humanHeld, updateRunView } from "./run-ui.ts";
+import { waitTabReady } from "./tab-ready.ts";
 import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
@@ -166,6 +170,7 @@ async function wake(): Promise<void> {
 
 /** Forget the active run locally (stop, run over). */
 async function endRunLocal(): Promise<void> {
+  void cdp.release(); // B1: the yellow bar goes with the run
   stopAutoWatch();
   autoSent = undefined;
   gateOpen = false;
@@ -248,6 +253,22 @@ function startAutoWatch(runId: string, kind: HandoverKind): void {
   autoWatch = { runId, timer: setTimeout(() => void tick(), AUTO_LOOK_MS), w: { kind } };
 }
 
+// ── CORE3-B1 trusted input (cdp-input.ts) ──────────────────────────────────────────────────────────────────────
+const cdp = createCdpInput(chrome.debugger as unknown as DebuggerApi);
+chrome.debugger.onDetach.addListener((src) => {
+  if (src.tabId !== undefined) cdp.forget(src.tabId); // the user cancelled the bar, or the tab went
+});
+
+/** One trusted input from the run tab's top frame. R1 again here: while a gate / pause / human step is held, no CDP at all. */
+async function onCdp(m: z.infer<typeof zCdpMessage>, sender: chrome.runtime.MessageSender): Promise<CdpReply> {
+  const sel = { tabId: sender.tab?.id, frameId: sender.frameId, runTabId: await findRunTab() };
+  if (!mayAsk(sel)) return { ok: false, reason: "refused" };
+  const held = (await heldBy(await getRunView())) !== undefined;
+  const call = buildCdpCall(m as Parameters<typeof buildCdpCall>[0], sel, held, () => gateOpen || humanHeld());
+  if (!call) return { ok: false, reason: "refused" };
+  return cdp.run(call.tabId, call.ask, call.ctx); // approving: the worker's own approved click (cdp.approvingClick) only
+}
+
 /** D-rev11: the content script saw the user's own input (isTrusted) in `tabId`. Counts only in the watched run tab. */
 async function onUserInput(what: UserInput, tabId: number | undefined): Promise<void> {
   const a = autoWatch;
@@ -296,12 +317,14 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
     if (!runId) return { ok: true };
     await pauseGate();
     await updateRunView(runId, (v) => ({ ...v, phase: v.phase === "running" ? "paused" : v.phase }));
+    void cdp.release(); // B1: paused: no trusted input, and the bar goes
     await sendDurable(runId, { t: "control", action: "pause" });
     return { ok: true };
   }
   if (msg.t === "take_over") {
     if (!runId) return { ok: true };
     await updateRunView(runId, (v) => ({ ...v, phase: "taken_over", stuck: undefined }));
+    void cdp.release(); // B1: the user drives: no trusted input, and the bar goes
     await stopStuckRecorder();
     await sendDurable(runId, { t: "control", action: "take_over" });
     return { ok: true };
@@ -414,6 +437,11 @@ chrome.storage.session.onChanged.addListener((changes) => {
 // Side panel, plus `record_events` from a content script (Teach / demo tab, or the run tab during a human step).
 chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
   if (sender.id === chrome.runtime.id && sender.tab) {
+    const ask = zCdpMessage.safeParse(raw);
+    if (ask.success) {
+      void onCdp(ask.data, sender).then(reply);
+      return true;
+    }
     const input = zUserInputMessage.safeParse(raw);
     if (input.success) void onUserInput(input.data.what, sender.tab.id);
     else void onRecordEvents(raw, sender);
@@ -783,8 +811,6 @@ chrome.permissions.onAdded.addListener(() => {
 
 const VALUE_TTL_MS = 30_000;
 const WAIT_DEFAULT_MS = 1000;
-const SETTLE_MS = 300; // let a click start its navigation or re-render before the snapshot
-const LOAD_MAX_MS = 15_000;
 const FILE_MAX = 10 * 1024 * 1024;
 const EXT: Record<string, string> = {
   "application/pdf": "pdf",
@@ -814,8 +840,6 @@ const zSnapshotReply = z.object({
   epoch: z.int().min(0),
   acted_id: z.int().min(0).optional(),
 });
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** `prefer` when it is still an allowlisted tab, else the allowlisted tab used last (the active one). */
 // shortcut: the run tab is the last-used allowlisted tab, kept in memory and re-picked after a worker restart — upgrade: the app names the tab with the run, or the side panel pins it
@@ -973,15 +997,20 @@ async function frameShot(tabId: number, frameId: number, staticSet: string[], pa
   }
 }
 
-async function waitLoaded(tabId: number): Promise<chrome.tabs.Tab | null> {
-  await sleep(SETTLE_MS);
-  const until = Date.now() + LOAD_MAX_MS;
-  let tab = await chrome.tabs.get(tabId).catch(() => null);
-  while (tab?.status === "loading" && Date.now() < until) {
-    await sleep(200);
-    tab = await chrome.tabs.get(tabId).catch(() => null);
-  }
-  return tab;
+/** B3: the tab's own events decide (tabs.onUpdated), not a 300 ms sleep + 200 ms polls; bounds in tab-ready.ts. */
+function waitLoaded(tabId: number): Promise<chrome.tabs.Tab | null> {
+  return waitTabReady<chrome.tabs.Tab>({
+    get: () => chrome.tabs.get(tabId).catch(() => null),
+    listen: (cb) => {
+      const on = (id: number, info: { status?: string }) => { if (id === tabId) cb(info.status); };
+      chrome.tabs.onUpdated.addListener(on);
+      return () => chrome.tabs.onUpdated.removeListener(on);
+    },
+    timer: (fn, ms) => {
+      const t = setTimeout(fn, ms);
+      return () => clearTimeout(t);
+    },
+  });
 }
 
 /**
@@ -1059,6 +1088,7 @@ async function heldBy(v: RunView | undefined): Promise<ExecFailure | undefined> 
 
 /** Run one `do`, then send `result` (+ expect-check data) and, unless no snapshot may or can be taken, a fresh `snapshot`. */
 async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promise<void> {
+  const t0 = performance.now(); // B3 (monotonic: a wall-clock step must not give a negative ms): ms per act (act + wait for the page to be ready), sent with the result
   workerAbort.reset(); // M12 J6: an abort from before this act does not count
   const act = zRunAct.safeParse(frame.act);
   const view = await getRunView();
@@ -1122,7 +1152,8 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     return;
   }
   const check = expectCheck(before, x?.epoch, act.success ? act.data : undefined, snap);
-  send(failure ? { t: "result", ok: false, failure, check } : { t: "result", ok: true, check });
+  const ms = clampMs(performance.now() - t0);
+  send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
   await afterSnapshot(frame.run_id, tabId, snap, x, act.success && act.data.op === "WAIT" && !failure, sheet);
 }
 
@@ -1225,6 +1256,7 @@ async function openGate(runId: string, kinds: HandoverKind[], stepId: string | u
     if (gateStep) finalStep = gateStep;
   }
   gateOpen = true;
+  void cdp.release(); // B1: a gate is held: no trusted input, and the bar goes
   if (announce) send({ t: "gate", gate: kind });
   await onGate(kind, p ? handOver(kind, p.snapshot, p.scan) : undefined);
   startAutoWatch(runId, kind); // M10 I5: LOGIN / OTP / CAPTCHA only; a no-op for other kinds
@@ -1566,6 +1598,7 @@ setFrameHandler((msg, raw) => {
         phase: "stuck",
         stuck: { intent, ...(step_id ? { step_id } : {}), ...(tries !== undefined ? { tries } : {}), ...(load ? { load: true } : {}) },
       }));
+      void cdp.release(); // B1: a human step: no trusted input, and the bar goes
       await chrome.storage.session.remove(STUCK_STEP_KEY);
       await startStuckRecorder(run_id);
     });
@@ -1648,7 +1681,8 @@ async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): 
   if (!("id" in m) || !part) return void send({ t: "approved", ok: false, failure: "id" in m ? "not_found" : m.failure });
   let failure: string | undefined;
   try {
-    const r = zExecReply.safeParse(await chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch }, { frameId: part.frameId }));
+    // D-cc2: only inside this call may CDP run while the SUBMIT gate is held; the flag is cleared and the bar goes after, even on a throw.
+    const r = zExecReply.safeParse(await cdp.approvingClick(() => chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch }, { frameId: part.frameId })));
     failure = !r.success ? "no_page" : r.data.ok ? undefined : r.data.failure;
   } catch {
     failure = "no_page";

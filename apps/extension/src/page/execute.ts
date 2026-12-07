@@ -6,10 +6,11 @@ import { z } from "zod";
 import { zRunAct } from "@orchesh/shared";
 import { gateOfControl, gateOfFacts } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
-import { armSettle } from "./settle.ts";
+import { armSettle, noteChange } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
 import { type ClickWay, type PageMark, SELF_FOCUS, abortedClick, aimTarget, clickWays, mayApprovedClick, mayFillSecretHere, mayRetry, pageReacted } from "./click-check.ts";
 import { stepAbort } from "./abort.ts";
+import { cdpAsk, cdpAvailable } from "./cdp-client.ts";
 import { editableCaret, keyEvents, nextEditableWay, pressEvents, splitPress, textHas, typeSteps, type PressEvent } from "./user-events.ts";
 
 const OP = { CLICK: "CLICK", TYPE: "TYPE", SELECT: "SELECT", UPLOAD: "UPLOAD", SCROLL: "SCROLL" } as const;
@@ -47,7 +48,7 @@ export const zExecFailure = z.enum([
 ]);
 export type ExecFailure = z.infer<typeof zExecFailure>;
 /** `way`: how a CLICK took effect (F2, for logs only; the worker does not forward it). */
-type ExecReply = { ok: true; way?: ClickWay | "late" } | { ok: false; failure: ExecFailure };
+type ExecReply = { ok: true; way?: ClickWay | "late"; cdp?: string } | { ok: false; failure: ExecFailure };
 
 /** Worker -> content script. `file.b64` because runtime messages are JSON (no ArrayBuffer). */
 const zExecRequest = z.strictObject({
@@ -72,6 +73,24 @@ export type ExecRequest = z.infer<typeof zExecRequest>;
 const inFlight = stepAbort();
 /** A wait of the click's effect check that ends early when the page leaves or the step is aborted. */
 const waitOr = (leave: { wait: (ms: number) => Promise<void> }, ms: number) => Promise.race([leave.wait(ms), inFlight.wait(ms)]);
+const REACT_POLL_MS = 60; // B3: how often a click's effect look checks the page while it waits
+/**
+ * Wait up to `ms`, but return at once when the page leaves, the step is stopped, or `reacted()` is true on two polls in
+ * a row (a tooltip or typing dot that comes and goes is not a reaction). The caller makes `reacted` cheap: it runs
+ * every REACT_POLL_MS.
+ */
+export async function waitReaction(leave: { left: () => boolean; wait: (ms: number) => Promise<void> }, ms: number, reacted: () => boolean): Promise<void> {
+  let hits = 0;
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    await waitOr(leave, Math.min(REACT_POLL_MS, end - Date.now()));
+    if (leave.left() || inFlight.aborted) return;
+    hits = reacted() ? hits + 1 : 0;
+    if (hits >= 2) return;
+  }
+}
+
+/** The cheap look for the poll: URL and node count only (no text read, no selector scans). Focus, state flags and the rest are judged by the full markPage at the end of the wait. */
+export const quickReacted = (before: { href: string; nodes: number }) => () => location.href !== before.href || document.getElementsByTagName("*").length !== before.nodes;
 
 const OK: ExecReply = { ok: true };
 const fail = (failure: ExecFailure): ExecReply => ({ ok: false, failure });
@@ -295,7 +314,22 @@ function retryInfo(el: Element, row: Element | null): Parameters<typeof mayRetry
  * CLICK with an effect check (F2, D-click2). Each way: mark the page, act, look again after EFFECT_MS. The first
  * way the page reacts to is the reply's `way`. No reaction to any way, nor in one last look: `no_effect`.
  */
-async function click(el: Element): Promise<ExecReply> {
+export async function click(el: Element): Promise<ExecReply> {
+  cdpNote = undefined;
+  const r = await clickWays_(el);
+  return r.ok && cdpNote ? { ...r, cdp: cdpNote } : r;
+}
+
+/** CORE3-B1: how the last click's trusted input went ("used", or "fallback:<reason>"), for the reply's logs only. */
+let cdpNote: string | undefined;
+
+/** B1: the worker sent no command (so a synthetic way cannot double it). `error` = a command may have landed: never fall back. */
+const noCommandSent = (r: { ok: boolean; reason?: string }): boolean => r.ok === false && (r.reason === "no_attach" || r.reason === "refused" || r.reason === "no_api" || r.reason === "frame");
+
+/** B1: the element at the point is the target or inside it, so a real click lands on it (else synthetic, reported). */
+const landsOn = (el: Element, hit: Element | null): boolean => !!hit && (hit === el || el.contains(hit));
+
+async function clickWays_(el: Element): Promise<ExecReply> {
   if (looksLikeGate(el)) return fail("gate");
   if ((el as HTMLButtonElement).disabled) return fail("no_match");
   const a = aim(el);
@@ -314,12 +348,37 @@ async function click(el: Element): Promise<ExecReply> {
       if (way === "pointer" || way === "other_target") {
         const target = way === "pointer" ? a.target : other!;
         const { hover, press: down } = splitPress(pressEvents(a.x, a.y));
-        dispatchPress(target, el, hover);
+        // B1: the pointer way goes through CDP (trusted) when the point is on the target; else synthetic, noted.
+        let trusted = false;
+        if (way === "pointer" && cdpAvailable()) {
+          if (!landsOn(el, a.hit)) cdpNote = "fallback:target_mismatch";
+          else {
+            const m = await cdpAsk({ op: "move", x: a.x, y: a.y });
+            if (!m.ok && m.reason === "held") return fail("gate"); // R1: never fall back to synthetic while a gate is held
+            trusted = m.ok;
+            if (!m.ok) cdpNote = `fallback:${m.reason}`;
+          }
+        }
+        if (!trusted) dispatchPress(target, el, hover);
         await waitOr(leave, HOVER_MS);
         if (inFlight.aborted) return abortedClick(pressed);
         if (leave.left()) return { ok: true, way };
         before = markPage(self, root);
-        dispatchPress(target, el, down);
+        if (trusted) {
+          const p = await cdpAsk({ op: "press", x: a.x, y: a.y });
+          if (p.ok) cdpNote = "used";
+          else {
+            if (p.reason === "held") return fail("gate");
+            if (noCommandSent(p)) {
+              cdpNote = `fallback:${p.reason}`;
+              dispatchPress(target, el, down);
+            } else {
+              // The press may have landed: STOP the ways (no other_target, no Enter / Space either); the next snapshot decides.
+              cdpNote = "error:press";
+              return { ok: true, way };
+            }
+          }
+        } else dispatchPress(target, el, down);
       } else {
         before = markPage(self, root);
         if (!row?.isConnected) continue;
@@ -333,7 +392,8 @@ async function click(el: Element): Promise<ExecReply> {
       pressed = way;
       // Review 6 Dec: the first way gets the long look (EFFECT_MS + LATE_MS), so a slow page that reacts after a
       // network call is not pressed a second time.
-      await waitOr(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS);
+      // B3: the look ends the moment the page reacts (the bound is the old fixed wait, kept for a slow page).
+      await waitReaction(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS, quickReacted(before));
       if (leave.left() || pageReacted(before, markPage(self, root))) return { ok: true, way };
       if (inFlight.aborted) return abortedClick(pressed); // J6: no next way after the user's stop; it was pressed
       if (!el.isConnected) return { ok: true, way }; // the clicked element left the page: it did something
@@ -382,8 +442,18 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
   };
   const init = { bubbles: true, composed: true, inputType: "insertText", data: v.value };
   let took = false;
+  let sentText = false; // B1: the trusted insert errored after it was sent: it may land late, so no synthetic way
   try {
-    for (let way = nextEditableWay(undefined, false, editor); way; way = nextEditableWay(way, took, editor)) {
+    // B1: trusted text first (the worker's Input.insertText), read back like every other way.
+    if (cdpAvailable()) {
+      caret();
+      const r = await cdpAsk({ op: "text", text: v.value });
+      if (!r.ok && r.reason === "held") return fail("gate");
+      await settleText();
+      sentText = !r.ok && !noCommandSent(r);
+      took = (r.ok || sentText) && el.isConnected && textHas(el.innerText ?? el.textContent ?? "", v.value);
+    }
+    for (let way = took || sentText ? undefined : nextEditableWay(undefined, false, editor); way; way = nextEditableWay(way, took, editor)) {
       const range = caret();
       if (way === "exec_command") {
         try { document.execCommand("insertText", false, v.value); } catch { /* next way */ }
@@ -421,8 +491,16 @@ export function mayPressEnter(el: Element): boolean {
   return !el.form?.querySelector('input[type="password"]');
 }
 
-async function pressEnter(el: HTMLInputElement): Promise<void> {
+async function pressEnter(el: HTMLInputElement): Promise<"done" | "gate"> {
   el.focus();
+  // B1: a trusted Enter submits the form natively (implicit submission): no requestSubmit after it.
+  const key = cdpAvailable() ? await cdpAsk({ op: "enter" }) : undefined;
+  if (key && !key.ok && key.reason === "held") return "gate"; // R1: no Enter was pressed, and no synthetic one either
+  if (key && (key.ok || !noCommandSent(key))) {
+    // ok, or 'error' (the Enter may have landed): never a synthetic Enter / requestSubmit after it; the next snapshot decides
+    await new Promise<void>((r) => setTimeout(r, 120));
+    return "done";
+  }
   let handled = false;
   for (const k of keyEvents("Enter")) {
     const ev = new KeyboardEvent(k.type, k.init);
@@ -431,6 +509,7 @@ async function pressEnter(el: HTMLInputElement): Promise<void> {
   }
   if (!handled && el.form?.isConnected) el.form.requestSubmit();
   await new Promise<void>((r) => setTimeout(r, 120));
+  return "done";
 }
 
 /** Exported for the unit test of the Enter path (execute-enter.test.ts). */
@@ -443,17 +522,42 @@ export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecRep
   if ("failure" in v) return fail(v.failure);
   el.focus();
   el.select(); // the new text replaces what is there, as when a user selects all and types
+  if (cdpAvailable() && !SET_ONLY_TYPES.has(el.type)) return typeTrusted(el, req, v);
+  return finishType(el, req, v, typeSynthetic(el, v));
+}
+
+/** Boxes Chrome does not fill through Input.insertText (pickers, spinners): the synthetic native-value setter only. */
+const SET_ONLY_TYPES = new Set(["number", "date", "month", "time", "datetime-local"]);
+
+const readBack = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean =>
+  textHas(el.value, value) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
+
+function typeSynthetic(el: HTMLInputElement | HTMLTextAreaElement, v: { value: string }): boolean {
   for (const s of typeSteps(v.value)) {
     if ("set" in s) setNativeValue(el, v.value);
     else el.dispatchEvent(s.kind === "key" ? new KeyboardEvent(s.type, s.init) : new InputEvent(s.type, s.init));
   }
   // Owner 6 Dec 2026: read back (a controlled field can put its old value back); the value stays in this script.
-  const shown = el.value;
-  const took = textHas(shown, v.value) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
+  return readBack(el, v.value);
+}
+
+/** B1: Input.insertText through the worker (trusted), read back; a refusal or a miss falls back to the synthetic way. */
+async function typeTrusted(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }): Promise<ExecReply> {
+  const r = await cdpAsk({ op: "text", text: v.value });
+  if (!r.ok && r.reason === "held") {
+    v.value = "";
+    return fail("gate");
+  }
+  const sent = r.ok || !noCommandSent(r); // 'error': the insert may land late, so no synthetic set; the read-back decides
+  const took = sent && textHas(el.value, v.value); // a real read-back: only text-like boxes reach here
+  return finishType(el, req, v, took || (!sent && typeSynthetic(el, v)));
+}
+
+function finishType(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }, took: boolean): ExecReply | Promise<ExecReply> {
   v.value = "";
   if (!took) return fail("not_typed");
   el.dispatchEvent(new Event("change", { bubbles: true }));
-  if (req.act.submit && el instanceof HTMLInputElement && mayPressEnter(el)) return pressEnter(el).then(() => OK); // CORE3-A2: no blur: the page reads the box
+  if (req.act.submit && el instanceof HTMLInputElement && mayPressEnter(el)) return pressEnter(el).then((r) => (r === "gate" ? fail("gate") : OK)); // CORE3-A2: no blur: the page reads the box
   el.blur(); // portals often validate on blur
   return OK;
 }
@@ -620,7 +724,7 @@ const zSecretFill = z.strictObject({
  * plain button by its own label (never PAYMENT / OTP / LOGIN / signing, never a password box), the pointer way only:
  * no second way, no Enter (a repeat could send twice, D-108).
  */
-function approvedClick(req: z.infer<typeof zApprovedClick>): ExecReply {
+export async function approvedClick(req: z.infer<typeof zApprovedClick>): Promise<ExecReply> {
   if (req.epoch !== epoch) return fail("stale_target");
   const el = refs[req.target_id];
   if (!el?.isConnected) return fail("stale_target");
@@ -636,6 +740,25 @@ function approvedClick(req: z.infer<typeof zApprovedClick>): ExecReply {
   if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return fail("no_match");
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   if (isOccluded(el)) return fail("occluded");
+  // B1: the one approved click is a trusted click when the point is on the button; else the synthetic pointer way.
+  if (cdpAvailable()) {
+    const a = aim(el);
+    let trusted = false;
+    if (landsOn(el, a.hit)) {
+      const m = await cdpAsk({ op: "move", x: a.x, y: a.y, approved: true });
+      if (m.ok) trusted = true;
+      else if (m.reason === "held" || m.reason === "refused") return fail("gate"); // nobody approved / a gate is held: never click, not even synthetic
+      else if (!noCommandSent(m)) return fail("exec_error"); // the move errored: do not click blind
+    }
+    if (trusted) {
+      const p = await cdpAsk({ op: "press", x: a.x, y: a.y, approved: true });
+      if (p.ok) return OK;
+      // D-108: once a trusted press may have reached the page (reply lost, release errored on a navigation) never click a second time:
+      // the worker takes a fresh snapshot and sees. Synthetic only when no command was sent (no_attach / no_api / frame).
+      if (p.reason === "held" || p.reason === "refused") return fail("gate"); // stopped before any press command (held: a gate/pause/stop came between move and press)
+      if (!noCommandSent(p)) return OK;
+    }
+  }
   press(el);
   return OK;
 }
@@ -675,7 +798,7 @@ function onHandsMessage(msg: { type?: unknown }, sendResponse: (r: ExecReply) =>
   }
   if (msg.type === "approved_click") {
     const p = zApprovedClick.safeParse(msg);
-    try { sendResponse(p.success ? approvedClick(p.data) : fail("invalid_act")); } catch { sendResponse(fail("exec_error")); }
+    void (p.success ? approvedClick(p.data) : Promise.resolve(fail("invalid_act"))).catch(() => fail("exec_error")).then(sendResponse);
     return true;
   }
   if (msg.type === "secret") {
@@ -696,7 +819,7 @@ export function onExecuteMessage(
 ): boolean {
   if (sender.id !== chrome.runtime.id || sender.tab) return false; // only our own service worker
   if (typeof msg !== "object" || msg === null) return false;
-  if (onHandsMessage(msg as { type?: unknown }, sendResponse)) return false;
+  if (onHandsMessage(msg as { type?: unknown }, sendResponse)) return true; // the approved click answers after its CDP calls
   if ((msg as { type?: unknown }).type !== "do") return false;
   const parsed = zExecRequest.safeParse(msg);
   // Drop the value and bytes from the incoming message: from here on only `req` holds them, until use.
@@ -718,10 +841,16 @@ export function onExecuteMessage(
     req.value = undefined;
     req.file = undefined;
   }
+  // The quiet window starts when the act ENDS: typing changes no observed attribute, so without this a snapshot
+  // right after a TYPE sees a stale "last change" and returns before an autocomplete list or XHR result draws.
+  const done = (r: ExecReply) => {
+    noteChange();
+    sendResponse(r);
+  };
   if (!(reply instanceof Promise)) {
-    sendResponse(reply);
+    done(reply);
     return false;
   }
-  void reply.catch(() => fail("exec_error")).then(sendResponse);
+  void reply.catch(() => fail("exec_error")).then(done);
   return true; // async reply
 }

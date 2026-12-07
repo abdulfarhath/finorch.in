@@ -3,8 +3,8 @@
 // flowprint extension (content/lib/observe.js:449 observer + filter, content/capture.js:27-35 debounce + ceiling):
 // a MutationObserver, quiet debounce, hard ceiling, decoration filter, volume breaker. Reads no page content: only
 // "something changed, when".
-const QUIET_MS = 400; // longer than the worker's 300 ms sleep, so a change that starts within it is always seen
-const MAX_MS = 2500; // pages that never stop mutating (spinners, carousels, tickers)
+import { waitReady, type Ready } from "./ready.ts";
+// B3: the quiet window and its cap are in ready.ts (pure, tested on a simulated clock).
 const WATCH_MS = 6000; // the observer is dropped this long after the last arm
 
 // Decoration regions (flowprint content/lib/observe.js:27): parts of a page that change all the time and mean nothing
@@ -87,17 +87,11 @@ export function noteChange(): void {
   last = performance.now();
 }
 
-/** Resolves when the DOM had no structural change for QUIET_MS, or after MAX_MS. */
-export function whenQuiet(): Promise<void> {
+/** Resolves when the page is ready (not loading, DOM quiet for QUIET_MS), or at the caps in ready.ts. Returns the wait. */
+export function whenQuiet(): Promise<Ready> {
   armSettle();
-  const start = performance.now();
-  return new Promise((resolve) => {
-    const tick = () => {
-      const now = performance.now();
-      const wait = Math.min(last + QUIET_MS - now, start + MAX_MS - now);
-      if (wait <= 0) resolve();
-      else setTimeout(tick, Math.min(wait, 100));
-    };
-    tick();
-  });
+  return waitReady(
+    { loading: () => document.readyState === "loading", lastChange: () => last },
+    { now: () => performance.now(), sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)) },
+  );
 }
