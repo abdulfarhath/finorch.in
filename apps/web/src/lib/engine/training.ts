@@ -162,10 +162,14 @@ interface Live {
   /** D-core3-b5b: the act decide() is about to send is the direct search code made (the only act that may go as a direct OPEN). */
   directAct?: boolean;
   /** The template's host while a direct OPEN is in flight (names the site in messages; never the filled address). */
-  directSent?: { id: string; host: string; path: string };
+  directSent?: { id: string; host: string; path: string; sig: string };
   /** The tag of a direct search that did not land on the site's own results address: code types it itself (see advance). */
   directRetry?: string;
   directRetryOpened?: boolean;
+  /** D-core3-lows: the page_sig of the page the search box was found on (where the direct OPEN was sent from). The saved TYPE of the retry keeps it. */
+  directRetrySig?: string;
+  /** The retry TYPE is in flight: settleAct saves it with `directRetrySig`. */
+  retryBox?: string;
   /** A direct OPEN failed in this run: every search is typed from now on. */
   directFailed?: boolean;
   /** The user's hints when the cache rows were stored: a new hint empties the cache. */
@@ -390,7 +394,9 @@ async function advance(l: Live): Promise<void> {
       const box = searchBoxOf(snap);
       const act: ExploreAct = { op: "TYPE", target_id: box?.id, value: name, reason: `search the ${name.slice(8).replace(/_/g, " ")}` };
       if (box && box.search === true && (box.role === "textbox" || box.role === "combobox")) {
-        l.directRetry = undefined;
+        const boxSig = l.directRetrySig;
+        dropDirectRetry(l);
+        l.retryBox = boxSig; // settleAct saves this TYPE with the page the box was first found on (the replay's page), not the page it was typed on
         const decided = await decide(l, snap, act);
         if (decided === "again") continue;
         return;
@@ -401,7 +407,7 @@ async function advance(l: Live): Promise<void> {
         if (decided === "again") continue;
         return;
       }
-      l.directRetry = undefined;
+      dropDirectRetry(l);
     }
 
     // D-core3-b5: the plan's next item is "Search the <noun>", the site has a search template, the page has a search box and the
@@ -913,7 +919,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   l.polls = 0;
   l.postVerdict = undefined;
   const ok = sendToRun(l.runId, { t: "do", act: direct.url ? { op: "OPEN", reason: a.reason, url: direct.url } : a, value_ttl_ms: VALUE_TTL_MS }, extra);
-  l.directSent = direct.url && tpl?.ok && sentId ? { id: sentId, host: tpl.host, path: urlPattern(tpl.template.replace(/\{session\.[a-z0-9_]+\}/, "x")) } : undefined;
+  l.directSent = direct.url && tpl?.ok && sentId ? { id: sentId, host: tpl.host, path: urlPattern(tpl.template.replace(/\{session\.[a-z0-9_]+\}/, "x")), sig: snap?.page_sig ?? "" } : undefined;
   direct.url = undefined; // D-core3-b5: the filled address leaves once, like the value
   extra.value = undefined; // B4.4: the value leaves once
   if (ok) l.sent.push("act");
@@ -1017,12 +1023,21 @@ async function lostReply(l: Live, id: string | undefined) {
   closeRun(l.runId, CLOSE.badJwt); // shortcut: a lost reply re-syncs by closing the socket (the extension reconnects) — upgrade: echo a do id in result frames
 }
 
+/** D-core3-lows (B5): the code's retry of a direct search belongs to the page it was found on; a gate, a hint or a restart ends it. */
+function dropDirectRetry(l: Pick<Live, "directRetry" | "directRetryOpened" | "directRetrySig" | "retryBox">) {
+  l.directRetry = undefined;
+  l.directRetryOpened = undefined;
+  l.directRetrySig = undefined;
+  l.retryBox = undefined;
+}
+
 async function clearInFlight(l: Live, why: string | undefined, countTry: boolean) {
   clearTimeout(l.timer);
   l.result = undefined;
   await db(l, (t) => updateTraining(t, l.runId, (tr) => {
     tr.inFlight = undefined;
     l.directSent = undefined; // N3: the act in flight is gone, so is the note that it was a direct OPEN
+    dropDirectRetry(l); // D-core3-lows: a gate, a stop or a drop ends the retry; it must not type on the next page that has a box
     if (why) tr.lastError = why.slice(0, 300);
     if (countTry) tr.tries += 1;
   }));
@@ -1160,6 +1175,8 @@ async function settleAct(l: Live, after: Snapshot) {
       tr.inFlight = undefined;
       const direct = l.directSent?.id === inf.id ? l.directSent : undefined; // N3: only for the act this note belongs to
       l.directSent = undefined;
+      const retryPage = inf.op === "TYPE" ? l.retryBox : undefined; // D-core3-lows: the retry TYPE is saved for the page the box was found on
+      l.retryBox = undefined;
       const clicked = before?.els.find((e) => e.id === inf.targetId);
       const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check, { search: isSearchSubmit(clicked) }) : undefined;
       let verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
@@ -1182,6 +1199,7 @@ async function settleAct(l: Live, after: Snapshot) {
           verdict = { pass: false, why: "the page after the search address is not the site's results page" };
           l.directFailed = true;
           l.directRetry = inf.value;
+          l.directRetrySig = direct.sig || undefined;
         }
       }
       // A click that ran but showed no effect is not saved (no proof it worked), and it is remembered like an act
@@ -2090,6 +2108,7 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
     if (now === "keep" && !o.resumeOnly) { keepHint(tr, hint); return "keep"; }
     return "no";
   });
+  if (done !== "no") { const l = lives.get(runId); if (l) dropDirectRetry(l); } // D-core3-lows: a hint ends the code's search retry
   if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId) };
   if (done === "reopen") return { took: "reopened", run: await transition(tx, runId, S.running) };
   if (done === "cancel") return { took: "reopened", run: await closeGate(tx, runId) };
@@ -2450,7 +2469,7 @@ async function onRunning(l: Live) {
 
 async function onOpen(runId: string) {
   const old = lives.get(runId);
-  if (old) { clearTimeout(old.timer); await old.chain; }
+  if (old) { clearTimeout(old.timer); await old.chain; dropDirectRetry(old); } // D-core3-lows: a restart starts with no retry (the new Live has none)
   const l = await load(runId);
   if (!l) return;
   lives.set(runId, l);

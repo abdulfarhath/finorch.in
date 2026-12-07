@@ -272,3 +272,44 @@ scenario("direct-url-is-in-no-state-write", { world: { searchTemplates: [TPL], .
     await w.db.owner.execute(sql`drop trigger if exists bench_loop_audit_t on runs`);
   }
 });
+
+// ── D-core3-lows ───────────────────────────────────────────────────────────────────────────────────────────
+
+/** The page_sig of the first snapshot the extension sent for `path`. */
+const sigOf = (w: World, path: string) => w.ext.framesOut.map((f) => f.frame as unknown as { t: string; snapshot?: { url_path: string; page_sig: string } })
+  .find((f) => f.t === "snapshot" && f.snapshot?.url_path === path)?.snapshot?.page_sig;
+
+scenario("a-retry-typed-on-the-wrong-page-is-saved-for-the-page-with-the-box", { world: { searchTemplates: [TPL], ...SONG } }, async (w) => {
+  // B5: the direct address lands on a consent page (own search box). Code types the search there; the saved TYPE step keeps the page_sig
+  // of the page the box was found on first (the start page, where the replay types it), not the consent page it was typed on.
+  let first = true;
+  w.browser.serve("youtube.test", ({ url }) => {
+    if (url.pathname === "/results" && first) { first = false; return { go: "/consent" }; }
+    return ytPage(w.yt, url.pathname === "/consent" ? "/" : url.pathname + url.search);
+  });
+  await ytOrder(w, YT);
+  const home = sigOf(w, "/");
+  assert.ok(home, "the start page was looked at");
+  assert.deepEqual(typedOn(w, "youtube.test"), ["husn song"], "code typed the search on the page it landed on");
+  const steps = ((await lastRun(w))!.loopState as { training?: { steps?: { op: string; page: string }[] } }).training?.steps ?? [];
+  const type = steps.find((s) => s.op === "TYPE");
+  assert.ok(type, "the typed search step was saved");
+  assert.equal(type!.page, home, "the TYPE step keeps the page_sig of the page the box was found on");
+});
+
+scenario("a-login-gate-ends-the-search-retry", { invariants: false, world: { searchTemplates: [TPL], ...SONG } }, async (w) => {
+  // B5: the direct address lands on a sign-in page that also has a search box. The gate opens. After the user signs in and the page
+  // is the home page, code must NOT type the old retry on the first search box: the explorer is asked there (no stale note).
+  let first = true;
+  w.browser.serve("youtube.test", ({ url }) => {
+    if (url.pathname === "/results" && first) { first = false; return { go: "/signin" }; }
+    if (url.pathname === "/signin") return { html: `<!doctype html><html><body><main><h1>Sign in</h1><input type="text" aria-label="Username"><input type="password" aria-label="Password"><a id="ok" href="/">Continue</a></main></body></html>` };
+    return ytPage(w.yt, url.pathname + url.search);
+  });
+  await w.human.say(YT);
+  const gate = (await w.db.owner.execute(sql`select kind from gate_events where closed_at is null`)) as unknown as { rows: { kind: string }[] };
+  assert.ok(gate.rows.length > 0, "a wait for the user is open at the sign-in page");
+  await w.human.pressInPage("a#ok");
+  await w.human.pressContinue();
+  assert.equal(explorerCalls(w).filter((r) => viewOf(r).url === "/" && !viewOf(r).noPage).length >= 1, true, "the explorer was asked on the home page (no code retry)");
+});
