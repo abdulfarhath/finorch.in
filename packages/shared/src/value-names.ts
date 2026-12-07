@@ -23,8 +23,10 @@ const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(B
 export function textHoldsValue(text: string, value: string): boolean {
   const v = wordsOf(value);
   const t = wordsOf(text);
-  if (!v.length || v.length > t.length) return false;
+  if (!v.length) return false;
   for (let i = 0; i + v.length <= t.length; i++) if (v.every((w, j) => t[i + j] === w)) return true;
+  // A multi-word value ("chinnu kumar"): any of its words of 3+ characters in the text holds a part of the value.
+  if (v.length > 1) { const ts = new Set(t); if (v.some((w) => w.length >= 3 && ts.has(w))) return true; }
   return false;
 }
 

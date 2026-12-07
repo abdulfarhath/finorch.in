@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isProfileFact, isProfileFactName, mergeFactFlags } from "./value-names.ts";
+import { isProfileFact, isProfileFactName, mergeFactFlags, textHoldsValue } from "./value-names.ts";
 
 test("ids, contact details and identity words of the user are profile facts", () => {
   for (const n of [
@@ -57,4 +57,12 @@ test("review: a recipe flag never makes a password a profile fact", () => {
   assert.equal(isProfileFact("session.password", m), false);
   assert.equal(isProfileFact("profile.password", m), false);
   assert.equal(isProfileFact("session.password_services_gst_gov_in", m), false);
+});
+
+test("R2: a label holding one word of a multi-word value holds the value (review of core3-vals)", () => {
+  assert.equal(textHoldsValue("session.chinnu", "chinnu kumar"), true);
+  assert.equal(textHoldsValue("Chinnu", "Chinnu Kumar"), true);
+  assert.equal(textHoldsValue("Contact", "chinnu kumar"), false);
+  assert.equal(textHoldsValue("Message", "hi"), false);
+  assert.equal(textHoldsValue("A to Z", "a b"), false, "short words alone never match");
 });
