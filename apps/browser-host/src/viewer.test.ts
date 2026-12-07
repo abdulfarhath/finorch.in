@@ -80,8 +80,9 @@ test("viewer: quality drops on a slow client and rises on a fast one", async () 
   now = 800;
   await v.onClient({ k: "ack", seq: 1 });
   assert.equal(v.quality, 45);
+  now = 2800;
   f.frame(2);
-  now = 800 + 2000 + 50;
+  now = 2850;
   await v.onClient({ k: "ack", seq: 2 });
   assert.equal(v.quality, 55);
 });
