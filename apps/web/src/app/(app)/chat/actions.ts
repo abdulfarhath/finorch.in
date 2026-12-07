@@ -45,7 +45,7 @@ import { chatTurn, keptGoal, nextRunSite, siteStartUrl } from "@/lib/chat-turn";
 import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/lib/order-site";
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
-import { fillFromOrder } from "@/lib/order-values";
+import { fillFromOrder, proposeFromOrder } from "@/lib/order-values";
 import { knownCard } from "@/lib/known-subagent";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction } from "@/lib/route-skill-check";
@@ -820,7 +820,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   }
   if (pick.skill) {
     const k = { subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 };
-    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(pick.action ? { orderAction: pick.action } : {}) }, pick.site ?? pick.skill.sites[0]), { chatId });
+    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(await startOf(tx, k.subagentId)), ...(pick.action ? { orderAction: pick.action } : {}) }, pick.site ?? pick.skill.sites[0]), { chatId });
     return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: k.subagentId }) };
   }
   const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? chatAgent ?? undefined });
@@ -847,7 +847,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   if (due) return { chatId, checking, dispatch, site: due };
   const [sub] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, reply.run.subagentId)).limit(1);
   const k = { subagentId: reply.run.subagentId, agentId: reply.run.agentId, name: sub?.name ?? "a saved skill", score: 0 };
-  await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(pick.action ? { orderAction: pick.action } : {}) }, (await savedSkillHosts(tx, k.subagentId))[0]), { chatId });
+  await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(await startOf(tx, k.subagentId)), ...(pick.action ? { orderAction: pick.action } : {}) }, (await savedSkillHosts(tx, k.subagentId))[0]), { chatId });
   return { chatId, checking, dispatch };
 }
 
@@ -940,7 +940,7 @@ async function nextRunRouted(
   if (pick.skill) {
     // D-rev20: a skill this chat does not own is offered ("I know this one"), never replayed unasked.
     const learn = { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}), ...(pick.action ? { orderAction: pick.action } : {}) };
-    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 }, learn, pick.site ?? pick.skill.sites[0]), { chatId });
+    await appendCard(tx, user.id, "assistant", knownCard({ subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 }, { ...learn, ...(await startOf(tx, pick.skill.id)) }, pick.site ?? pick.skill.sites[0]), { chatId });
     return { chatId, checking: [] as string[] };
   }
   // D-rev27 (A): route_skill picked no skill, so the order is not the chat's skill's action: a plain learning run
@@ -1128,16 +1128,17 @@ async function relearnRoute(
     await appendCard(tx, user.id, "assistant", relearnAskCard(s.name, subagentId, o.taskText.slice(0, 200), "tried", o.agentId ?? s.agentId), { chatId });
     return { status: RELEARN_TERMS.ask(s.name) };
   }
-  return relearnStart(tx, user, chatId, subagentId, s.name, o);
+  return relearnStart(tx, user, chatId, subagentId, s.name, o, "code");
 }
 
 async function relearnStart(
   tx: Tx, user: { id: string }, chatId: string, subagentId: string, name: string,
   o: { taskText: string; agentId?: string; site?: string | null; context?: string },
+  by?: "code",
 ): Promise<ChatResult> {
   await appendCard(tx, user.id, "assistant", textCard(RELEARN_TERMS.start(name)), { chatId });
   const startUrl = (await relearnStartOf(tx, subagentId)) ?? (o.site ? siteStartUrl(o.site) : undefined);
-  return startTraining(tx, user, chatId, { taskText: o.taskText, agentId: o.agentId, startUrl, ...(o.context ? { context: o.context } : {}), relearn: subagentId });
+  return startTraining(tx, user, chatId, { taskText: o.taskText, agentId: o.agentId, startUrl, ...(o.context ? { context: o.context } : {}), relearn: subagentId, ...(by ? { startedBy: by } : {}) });
 }
 
 /**
@@ -1230,7 +1231,21 @@ type TrainInput = {
   relearn?: string;
   /** D-rev28: the order's action (ROUTE_ACTIONS), stored on the run at creation; carried by a held start. */
   orderAction?: string;
+  /** Audit cause of the run start: "code" = a re-learn that was due or a held start resumed; default "user". */
+  startedBy?: "user" | "code";
 };
+
+/** CORE3-VALS: the skill's own start page, for the known card's [learn again] (learning starts on the skill's site and page). */
+async function startOf(tx: Tx, subagentId: string): Promise<{ startUrl?: string }> {
+  const url = await subagentStartUrl(tx, subagentId);
+  return url && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? { startUrl: url } : {};
+}
+
+/** CORE3-VALS: a run started in this chat, so its open "I know this one" cards are over (buttons hidden). */
+async function closeKnownCards(tx: Tx, chatId: string): Promise<void> {
+  await tx.execute(sql`update messages set card = jsonb_set(card, '{data,known,closed}', 'true'::jsonb)
+    where chat_id = ${chatId} and card->'data'->'known' is not null and card->'data'->'known'->'closed' is null`);
+}
 
 /**
  * D-97 (replaces D-56 / D-90): a training start held for a new site's rule confirm, keyed by user + host
@@ -1263,7 +1278,7 @@ const PENDING_MS = 30 * 60_000;
 /** After a confirmed rule for `host`: run the start held for it in this chat, once. null = nothing held. */
 async function resumeHeldStart(tx: Tx, user: { id: string }, chatId: string, host: string): Promise<ChatResult | null> {
   const held = takeHeldStart(user.id, host, chatId); // once: a second confirm does not start a second run
-  return held ? startTraining(tx, user, chatId, held.input as TrainInput) : null;
+  return held ? startTraining(tx, user, chatId, { ...(held.input as TrainInput), startedBy: "code" }) : null;
 }
 
 /** missing_data item keys of the site question (not session values: never stored, only checked as a site). */
@@ -1426,7 +1441,8 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   const session = await sessionHere(tx, user, chatId);
   const input = { sessionId: session.id, chatId, goal: t.taskText, agentId: t.agentId, startUrl: host ? startUrl : undefined };
   const guideText = [t.context, t.guide?.text].filter(Boolean).join("\n\n") || undefined;
-  const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText });
+  const { runId } = demo ? await startDemoRun(tx, user, input) : await startTrainingRun(tx, user, { ...input, guideText, ...(t.startedBy ? { startedBy: t.startedBy } : {}) });
+  await closeKnownCards(tx, chatId);
   await rememberTask(tx, user, chatId, runId, t.taskText, local && startUrl ? new URL(startUrl).origin : host);
   // D-rev28: every run keeps its order's action from creation (a re-learn: the skill's own action).
   await setOrderAction(tx, runId, t.orderAction ?? (t.relearn ? await skillOrderAction(tx, t.relearn) : null));
@@ -1435,6 +1451,13 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   // CORE2-1 (V-1, V-2): the run's values are its own. Training reads them from this order or asks; another order's
   // value is never typed ("husn song" bug): it belongs to that order's run.
   await scopeRunValues(tx, { sessionId: session.id, runId, keepRunId: null, chatId }); // CORE2-1b: + the chat's waiting values
+  // CORE3-VALS: the order's own values (contact, message, count, search term) are saved before step 1, not one by one when
+  // the explorer happens to name them. An AI failure leaves the run as it was (the explorer still asks for a missing one).
+  if (!demo) {
+    for (const x of await proposeFromOrder(tx, { userId: user.id, sessionId: session.id, runId }, t.taskText)) {
+      await appendCard(tx, user.id, "assistant", textCard(`Used “${x.quote}” from your order as ${x.label}.`), { chatId });
+    }
+  }
   if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
   if (t.relearn && !demo) {
     // D-core2-2e: after the run's values are scoped, so they are masked out of the old intents (R2).

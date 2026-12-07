@@ -291,7 +291,7 @@ const H_SITES = "# Allowed sites";
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: ExploreAct[]; turns: number }> {
   // M12 J4 (D-cc1): a secret (password) is not even named to the AI: code fills it at the login gate.
-  const values = (await runValueNames(tx, input.runId)).filter((v) => !isSecretName(v.name));
+  const values = (await runValueNames(tx, input.runId)).filter((v) => !isSecretName(v.name)).filter((v) => v.name !== "session.run_id"); // CORE3-VALS: the run id is for code's recipes, never offered to the AI
   const files = await sessionFileNames(tx, input.sessionId);
   const sites = await allowedHosts(tx);
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;

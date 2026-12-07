@@ -170,6 +170,16 @@ export const orderValuesPolicy: Policy = (req) => {
   return { answers: asked.map((name) => ({ name, quote: pick(name) })) };
 };
 
+/** CORE3-VALS "values up front": one proposal per value the order grammar gives (the same words the explorer scripts use). Only the WhatsApp names: the YouTube scripts name their own value (session.q / session.song / session.search_query) and two names for one text would hide the row from them. */
+export const orderProposePolicy: Policy = (req) => {
+  const o = orderOf(tagOf(req.text, "order"));
+  const got = o?.got ?? {};
+  const LABEL: Record<string, string> = { contact: "Contact", message: "Message" };
+  return {
+    values: Object.entries(got).filter(([k]) => LABEL[k]).map(([k, v]) => ({ name: `session.${k}`, label: LABEL[k]!, quote: v })),
+  };
+};
+
 /** Tidy: keeps the step names, merges nothing. */
 export const tidyPolicy: Policy = (req) => {
   const steps = JSON.parse(tagOf(req.text, "steps") || sectionOf(req.user, "Steps") || "[]") as { id: string; intent: string }[];

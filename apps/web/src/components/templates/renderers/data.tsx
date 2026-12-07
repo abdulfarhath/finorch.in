@@ -92,7 +92,7 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           <Btn onClick={() => onAction({ type: "dismiss" })}>no</Btn>
         </div>
       )}
-      {data.known && (
+      {data.known && !data.known.closed && (
         <div className="btns">
           <Btn primary onClick={() => onAction({ type: "run_start", subagentId: data.known!.subagentId, taskText: data.known!.taskText, ...(data.known!.orderAction ? { orderAction: data.known!.orderAction } : {}) })}>
             run it

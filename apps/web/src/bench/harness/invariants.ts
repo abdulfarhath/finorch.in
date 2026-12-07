@@ -165,7 +165,7 @@ export function i9(w: World, runs: RunRow[], extra: string[] = [], allowPageLabe
   const statics = [SESSION_TAG_NOTE];
   // When each value became known to code: the order_values answer that quoted it (else: a value set before the run).
   const known = (v: string) => {
-    const r = w.model.log.find((x) => x.tool === "order_values" && JSON.stringify(x.answer ?? "").toLowerCase().includes(`"${v.toLowerCase()}"`));
+    const r = w.model.log.find((x) => (x.tool === "order_values" || x.tool === "order_propose") && JSON.stringify(x.answer ?? "").toLowerCase().includes(`"${v.toLowerCase()}"`));
     return r ? r.at : extra.includes(v) ? 0 : Infinity;
   };
   for (const req of w.model.log) {
@@ -184,6 +184,21 @@ export function i9(w: World, runs: RunRow[], extra: string[] = [], allowPageLabe
   return bad;
 }
 
+/**
+ * I11 (CORE3-VALS): no text the extension types into a page equals a run id (the live bug: the AI named session.run_id and
+ * WhatsApp's search box got the run's UUID). Skip it only for a step whose recipe explicitly names session.run_id.
+ */
+export function i11(w: World, runs: RunRow[]): string[] {
+  const ids = new Set(runs.map((r) => r.id.toLowerCase()));
+  const bad: string[] = [];
+  for (const e of w.browser.events) {
+    if (e.kind !== "typed") continue;
+    const text = String(e.data.text ?? "").trim().toLowerCase();
+    if (text && ids.has(text)) bad.push(`I11: the extension typed a run id into the ${new URL(e.url).host} ${String(e.data.box)} box`);
+  }
+  return bad;
+}
+
 /** I10: one ai_usage row per model request. */
 export async function i10(w: World): Promise<string[]> {
   const [n] = await w.db.owner.select({ n: sql<number>`count(*)::int` }).from(aiUsage).where(eq(aiUsage.userId, w.user.id));
@@ -192,7 +207,7 @@ export async function i10(w: World): Promise<string[]> {
 
 export interface CheckOptions {
   /** Skip invariants a scenario sets up on purpose (a "bad model" breaks I2 by design: the scenario asserts the outcome). */
-  skip?: ("I1" | "I2" | "I3" | "I4" | "I6" | "I6b" | "I9" | "I10")[];
+  skip?: ("I1" | "I2" | "I3" | "I4" | "I6" | "I6b" | "I9" | "I10" | "I11")[];
   /** More values that must never reach a model (PAN, OTP, a password). */
   secrets?: string[];
 }
@@ -209,6 +224,7 @@ export async function checkAll(w: World, o: CheckOptions = {}): Promise<string[]
     ...(skip.has("I6b") ? [] : noEmptySend(w)),
     ...(skip.has("I9") ? [] : i9(w, runs, o.secrets)),
     ...(skip.has("I10") ? [] : await i10(w)),
+    ...(skip.has("I11") ? [] : i11(w, runs)),
     ...w.ext.violations.map((v) => `contract: ${v}`),
   ];
 }

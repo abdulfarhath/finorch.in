@@ -28,8 +28,11 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
   if (!r) return null;
   const [g] = await tx.select({ kind: gateEvents.kind }).from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
   const tr = r.ls.training;
+  // CORE3-VALS: the owner-facing name of a step is code's label (op + value label + element label) when it has one;
+  // the explorer's intent is its own claim and may be wrong ("type chinnu in search" for a run id).
+  const info = r.ls.stepInfo ?? {};
   const done = tr
-    ? tr.steps.map((s) => s.intent).filter((s): s is string => !!s)
+    ? tr.steps.map((s) => info[s.id]?.label || s.intent).filter((s): s is string => !!s)
     : Object.values(r.ls.stepInfo ?? {}).map((i) => i.intent).filter((s): s is string => !!s);
   let waitingFor: BrainRun["waitingFor"];
   if (g && g.kind !== "MISSING_DATA") waitingFor = { kind: "gate", gate: g.kind };
@@ -45,6 +48,7 @@ async function brainRun(tx: Tx, runId: string): Promise<(BrainRun & { sessionId:
     status: r.status, mode: r.mode, sessionId: r.sessionId,
     ...(tr?.phase ? { phase: tr.phase } : {}),
     done: done.slice(-8),
+    ...(tr?.steps.length && info[tr.steps.at(-1)!.id]?.label ? { lastStep: info[tr.steps.at(-1)!.id]!.label! } : {}),
     ...(current ? { current } : {}),
     ...(tr?.tries ? { tries: tr.tries } : {}),
     ...(tr?.inFlight?.op ? { op: tr.inFlight.op } : {}),

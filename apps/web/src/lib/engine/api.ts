@@ -48,6 +48,8 @@ export type StartTrainingInput = {
   startUrl?: string;
   /** Text of an uploaded guide, given to the explorer as hints (F-03 c). PII-scanned before it gets here. */
   guideText?: string;
+  /** Who caused the start: "user" = an order or a button press (default); "code" = a re-learn that was due or a held start resumed. */
+  startedBy?: "user" | "code";
 };
 
 /** Checks the start page: https (http on localhost), a confirmed allow rule, not a government portal with automation off. */
@@ -83,7 +85,7 @@ export async function startTrainingRun(tx: Tx, user: EngineUser, input: StartTra
       ...(host ? { site: host } : {}), stepsExpected: 10, valuesUsed: [], stepInfo: {},
     },
   });
-  await auditAs(tx, { userId: user.id, actor: "user" }, "run.training.start", run.id, host ?? "no start page");
+  await auditAs(tx, { userId: user.id, actor: input.startedBy ?? "user" }, "run.training.start", run.id, host ?? "no start page");
   // The caller (chat startTraining) writes the run_progress card and sends the extension `start`.
   return { runId: run.id };
 }

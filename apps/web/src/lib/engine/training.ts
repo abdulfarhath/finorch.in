@@ -48,6 +48,7 @@ import { filesNote } from "../evidence-download";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
+import { stepLabel } from "../step-label";
 import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, isSearchSubmit, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
@@ -719,6 +720,8 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   if (act.op === "TYPE" || (act.op === "SELECT" && act.value)) {
     const name = nameFrom("session", act.value!);
     if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: never typed by the AI
+    // CORE3-VALS: the run id is a built-in for code-written recipe steps; an AI act never types it into a page (code fact).
+    if (name === RUN_ID_NAME && !l.rung) { await failTry(l, RUN_ID_NOTE(intent)); return "again"; }
     const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
     const label = known?.label ?? el?.label ?? labelOfName(name);
     const usable = !!known?.filled && known.valid;
@@ -1368,7 +1371,10 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
   if (tr.steps.some((s) => s.id === step.id)) return;
   tr.steps.push(step);
   tr.nextNo += 1;
-  ls.stepInfo = { ...(ls.stepInfo ?? {}), [step.id]: { intent: step.intent, by } };
+  // CORE3-VALS: the owner-facing name is code's (op + the value's label + the element's label); the AI intent stays beside it.
+  const valueLabel = step.value ? (await runValueNames(t, l.runId)).find((v) => v.name === step.value)?.label : undefined;
+  const label = by === "ai" ? stepLabel({ op: step.op, valueLabel, targetLabel: step.target?.label[0] }) : undefined;
+  ls.stepInfo = { ...(ls.stepInfo ?? {}), [step.id]: { intent: step.intent, ...(label ? { label } : {}), by } };
   ls.stepsExpected = Math.max(ls.stepsExpected ?? 0, tr.steps.length + 2);
   if (step.value) ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), step.value])].slice(0, 200);
   await recordSavedStep(t, l.runId, step.id, {
@@ -1540,6 +1546,11 @@ const gateTurnCard = (runId: string, stepNo: number, kind: string, site: string 
   "FINORCH does not see or type this step.",
   handoffChatLine(site, handoffWords(kind, site).button), // M8 F6: never "in the side panel"
 ]);
+
+/** CORE3-VALS: value_not_allowed: the AI named the run id as a value to type. The page never receives it. */
+export const RUN_ID_NAME = "session.run_id";
+const RUN_ID_NOTE = (intent: string) =>
+  `value_not_allowed: "${intent.slice(0, 60)}": the run id is not a value to type on a page. Use a value from the list, or ASK for the one the step needs.`;
 
 /** M12 J4: the explorer's note when it named a password (ASK or TYPE): code fills it at the login gate. */
 const SECRET_NOTE = (intent: string) =>

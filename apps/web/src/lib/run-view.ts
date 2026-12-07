@@ -40,6 +40,8 @@ const zEngineKeys = z.object({
   /** Per step (run_steps.step_id): the explorer's intent text, the tokens it used and who did it. */
   stepInfo: z.record(z.string().max(64), z.object({
     intent: z.string().max(120).optional().catch(undefined),
+    /** CORE3-VALS: the step's name built by code (op + value label + target label); shown to the owner before `intent`. */
+    label: z.string().max(160).optional().catch(undefined),
     tokens: z.int().min(0).optional().catch(undefined),
     by: z.enum(["ai", "you", "gate"]).optional().catch(undefined),
   })).optional().catch(undefined),
@@ -58,8 +60,10 @@ export type StepState = "saved" | "done" | "working" | "failed" | "unfinished" |
 
 interface RunViewStep {
   stepId: string;
-  /** Plain step name: explorer intent (training), recipe intent (replay), else the step id. */
+  /** Plain step name: the code-built label (training), else the explorer intent, else the recipe intent (replay), else the step id. */
   intent: string;
+  /** The explorer's own words for the step: a secondary field, never the owner-facing name when `intent` came from code. */
+  aiIntent?: string;
   method: StepMethodWord | null;
   turns: number;
   tokens: number | null;
@@ -160,7 +164,7 @@ export async function stepNames(tx: Tx, run: { skillId: string | null; loopState
   const parsed = zEngineKeys.safeParse(run.loopState ?? {});
   const names = await recipeIntents(tx, run.skillId);
   for (const [id, i] of Object.entries((parsed.success ? parsed.data.stepInfo : undefined) ?? {})) {
-    if (i.intent) names.set(id, i.intent);
+    if (i.label || i.intent) names.set(id, i.label || i.intent!);
   }
   return names;
 }
@@ -266,7 +270,8 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
       : live ? "working" : "unfinished";
     return {
       stepId: s.stepId,
-      intent: i?.intent || intents.get(s.stepId) || s.stepId,
+      intent: i?.label || i?.intent || intents.get(s.stepId) || s.stepId,
+      ...(i?.label && i.intent ? { aiIntent: i.intent } : {}),
       method, turns: s.aiTurns, tokens: i?.tokens ?? null, state,
       failure: s.ok === false ? s.failureClass : null,
       gate: gateHere ? gateHere.kind : null,

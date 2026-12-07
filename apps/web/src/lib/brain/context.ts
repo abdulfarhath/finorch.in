@@ -30,6 +30,8 @@ export type BrainRun = {
   phase?: string;
   /** Intents of the steps done, oldest first (max 8). */
   done: string[];
+  /** CORE3-VALS: the last step saved, named by code (op, value label, element label): the fact to state when the run stops. */
+  lastStep?: string;
   /** The step in hand now (the explorer's reason for its act in flight). */
   current?: string;
   /** CORE3 A3c: code fields only (never the explorer's free-text reason): failed tries on the step and the act's op word. */
@@ -358,6 +360,7 @@ function pageData(f: BrainFacts, isValue?: IsValue): string {
   const lines: string[] = [];
   if (r.done.length) lines.push(`steps done: ${r.done.map((d, i) => `${i + 1}. ${pageItem(d, isValue, 80)}`).join(" ")}`);
   if (r.current) lines.push(`step in hand: ${pageItem(r.current, isValue, 120)}`);
+  if (r.lastStep && (r.waitingFor?.kind === "stuck" || r.status === "needs_repair")) lines.push(`last step done (named by code, true): ${pageItem(r.lastStep, isValue, 120)}`);
   if (r.waitingFor?.kind === "stuck") lines.push(`step the user does in the tab: ${pageItem(stepWords(r.waitingFor.intent), isValue, 120)}`);
   const text = lines.join("\n");
   return !text ? "(none)" : text.length > PAGE_DATA_MAX ? `${text.slice(0, PAGE_DATA_MAX - 1)}…` : text;

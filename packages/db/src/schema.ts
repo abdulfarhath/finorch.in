@@ -97,7 +97,7 @@ export interface RunLoopState {
   planDone?: number;
   planAt?: number;
   /** Per step (run_steps.step_id): the explorer's intent text, the tokens it used and who did it. */
-  stepInfo?: Record<string, { intent?: string; tokens?: number; by?: "ai" | "you" | "gate" }>;
+  stepInfo?: Record<string, { intent?: string; label?: string; tokens?: number; by?: "ai" | "you" | "gate" }>;
   /** The training loop's own durable state (engine/training.ts). */
   training?: TrainingLoopState;
 }

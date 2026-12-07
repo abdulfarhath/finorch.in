@@ -17,7 +17,7 @@ import "@/lib/engine/loop";
 import "@/lib/engine/training";
 import "@/lib/controller/panel"; // D-core2-2d: the side panel presses go through the controller (as server.ts)
 import { benchDb, type BenchDb } from "./db";
-import { brainPolicy, orderSitePolicy, orderValuesPolicy, resolverPolicy, routePolicy, routeSkillPolicy, summaryPolicy, tidyPolicy, type BrainWords } from "./brain-policy";
+import { brainPolicy, orderSitePolicy, orderProposePolicy, orderValuesPolicy, resolverPolicy, routePolicy, routeSkillPolicy, summaryPolicy, tidyPolicy, type BrainWords } from "./brain-policy";
 import { liteScript, siteScript, whatsappScript, youtubeScript, type ExplorerScript } from "./explorer-policy";
 import { Browser, type Tab } from "./browser";
 import { FakeExtension } from "./ext";
@@ -74,6 +74,7 @@ export class World {
       brain_reply: brainPolicy(o.brainWords),
       show_card: routePolicy,
       order_values: orderValuesPolicy,
+      order_propose: orderProposePolicy,
       recipe_tidy: tidyPolicy,
       chat_summary: summaryPolicy,
       order_site: orderSitePolicy,

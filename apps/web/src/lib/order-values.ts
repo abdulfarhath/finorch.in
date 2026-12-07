@@ -11,7 +11,7 @@
  * Anything not verified -> the caller's missing_data path, unchanged. Nothing here logs a value.
  */
 import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
-import { putRunValue, runValues, eq, type Tx } from "@orchesh/db";
+import { isBuiltInValue, putRunValue, runValues, eq, type Tx } from "@orchesh/db";
 import { isSessionValueName, zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { FROM_ORDER, checkValue } from "./sessions";
@@ -218,6 +218,76 @@ export async function fillFromOrder(
     if ("error" in c) continue;
     await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: it.name, value: c.value, source: "order", label: it.label });
     saved.push({ name: it.name, label: it.label, quote });
+  }
+  return saved;
+}
+
+// ── CORE3-VALS: the order's values up front ────────────────────────────────────────────────────────────────
+
+const proposeTool: CodeTool = {
+  name: "order_propose",
+  description: "The values the order text gives: a session value name, a plain label and an exact quote from the order for each.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["values"],
+    properties: {
+      values: {
+        type: "array",
+        maxItems: 8,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["name", "label", "quote"],
+          properties: { name: { type: "string", maxLength: 80 }, label: { type: "string", maxLength: 60 }, quote: { type: "string", maxLength: 400 } },
+        },
+      },
+    },
+  },
+};
+const zPropose = z.object({
+  values: z.array(z.object({ name: z.string().max(80), label: z.string().max(60), quote: z.string().max(400) })).max(8),
+});
+
+/**
+ * A learning run (no saved skill) is created from an order: ONE small-model call names the values the order gives
+ * (`name`, `label`, `quote`), and code checks each one like `fillFromOrder` does (a session value name, not a secret or
+ * gate name, the quote is in the order, the name's validator) before it is saved as a value of THIS run (source `order`).
+ * A value the run already holds (typed by the user, or from an earlier order) is never overwritten. AiError: nothing
+ * is saved and the run goes on as before (the explorer still asks for a missing value). Returns what was saved.
+ */
+export async function proposeFromOrder(
+  tx: Tx,
+  ctx: { userId: string; sessionId: string; runId: string; runTokenCap?: number },
+  order: string,
+): Promise<OrderFilled[]> {
+  const text = order.replace(/\s+/g, " ").trim().slice(0, 500);
+  if (!text) return [];
+  let out: z.output<typeof zPropose>;
+  try {
+    ({ output: out } = await call(
+      { purpose: zAiPurpose.enum.route, prompt: "order-propose", schema: zPropose, tool: proposeTool, vars: { order: text } },
+      { tx, userId: ctx.userId, sessionId: ctx.sessionId, runId: ctx.runId, ...(ctx.runTokenCap ? { runTokenCap: ctx.runTokenCap } : {}) },
+    ));
+  } catch (e) {
+    if (e instanceof AiError) return [];
+    throw e;
+  }
+  const held = new Map((await tx.select({ name: runValues.name, token: runValues.vaultToken, valid: runValues.valid }).from(runValues).where(eq(runValues.runId, ctx.runId))).map((r) => [r.name, r]));
+  const saved: OrderFilled[] = [];
+  const seen = new Set<string>();
+  for (const p of out.values) {
+    const label = p.label.replace(FROM_ORDER, "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (seen.has(p.name) || !label || !isSessionValueName(p.name) || isBuiltInValue(p.name) || deniedName(p.name, label)) continue;
+    seen.add(p.name);
+    const h = held.get(p.name);
+    if (h?.token && h.valid) continue; // never overwrite a value the run holds (the user's own typing wins)
+    const quote = withoutLabel(verifyQuote(text, p.quote), label);
+    if (!quote) continue;
+    const c = checkValue(p.name, quote);
+    if ("error" in c) continue;
+    await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: p.name, value: c.value, source: "order", label });
+    saved.push({ name: p.name, label, quote });
   }
   return saved;
 }
