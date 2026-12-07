@@ -125,3 +125,12 @@ test("EXT: extra keeps only the enum kinds, once each; a valid count adds repeat
   assert.deepEqual(checkFit({ extra: ["add_step"], repeat_count: 3 }).extra, ["repeat", "add_step"]);
   assert.equal(checkFit({ extra: ["repeat", "repeat", "add_step", "other", "repeat"] }).extra.length, 3);
 });
+
+test("EXT L-3: a valid repeat_count with fit same counts as extends (the order asks for N times); unrelated stays", () => {
+  const r = checkRoutePick({ ...BASE, fit: "same", repeat_count: 5 }, [WA]);
+  assert.equal(r.fit, "extends");
+  assert.equal(r.repeatCount, 5);
+  assert.equal(checkRoutePick({ ...BASE, repeat_count: 5 }, [WA]).fit, "extends", "no fit said, a count");
+  assert.equal(checkRoutePick({ ...BASE, fit: "same", repeat_count: 99 }, [WA]).fit, "same", "a dropped count asks for nothing");
+  assert.equal(checkRoutePick({ ...BASE, fit: "unrelated", repeat_count: 5 }, [WA]).skill, null);
+});

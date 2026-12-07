@@ -8,9 +8,10 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { aiUsage, eq, messages, skills, subagents, sql, withUser } from "@orchesh/db";
+import { aiUsage, approveAndSign, eq, loadVerifiedSkill, messages, skills, subagents, sql, withUser, writeSkillVersion } from "@orchesh/db";
 import { appDb } from "@/lib/db";
-import { extendResultCard } from "@/lib/extend-end";
+import { catchUpExtendCards, extendResultCard, postExtendResult } from "@/lib/extend-end";
+import { world } from "../harness/world";
 import { waOrder, savedSubagent } from "../harness/flows";
 import { routeSkillPolicy } from "../harness/brain-policy";
 import { tick } from "../harness/browser";
@@ -165,6 +166,9 @@ scenario("no-cover-flag-asks-each-send", {}, async (w) => {
   const id = (await w.allRuns()).at(-1)!.id;
   await w.human.say("yes");
   const one = (await w.human.button("one at a time"))!;
+  const bad = await w.human.action({ type: "approve_click", runId: id, gateId: `${String(one.action.gateId)}~all`, cover: false });
+  assert.ok(bad.error, "L-2: a marked gate id with cover: false is refused, never turned into a cover");
+  assert.equal(sentCount(w) - sent0, 0, "nothing was sent");
   w.human.goAheads.push(tick());
   await w.human.action({ type: "approve_click", runId: id, gateId: String(one.action.gateId) });
   assert.equal(sentCount(w) - sent0, 1, "no cover: one send, the next is asked");
@@ -260,4 +264,113 @@ scenario("finish-before-the-run-is-done-is-a-plain-message", {}, async (w) => {
   const r = await w.human.action({ type: "extend_finish", runId: id, choice: "update" });
   assert.match(String(r.error), /not finished/i);
   assert.equal(await versions(w, sub.id), 1);
+});
+
+const pressRefused = async (w: World, sub: { id: string }, why: RegExp) => {
+  const runs0 = (await w.allRuns()).length;
+  const calls0 = modelCalls(w);
+  const r = await w.human.action({ type: "extend_start", subagentId: sub.id });
+  assert.match(String(r.error), why);
+  assert.equal((await w.allRuns()).length, runs0, "no run");
+  assert.equal(modelCalls(w), calls0, "no model call before the refusal");
+  assert.equal(await usageRows(w), calls0, "I10: no ai_usage row lost");
+};
+
+scenario("an-open-card-is-closed-in-the-store-refuses-the-press", {}, async (w) => {
+  const sub = await learn(w);
+  w.model.use(asks({ fit: "extends", extra: ["repeat"], repeat_count: 3 }));
+  await w.human.say(WA);
+  await w.db.owner.update(messages).set({ card: sql`jsonb_set(${messages.card}, '{data,extend,closed}', 'true')` }).where(sql`${messages.card}->'data'->'extend' is not null`);
+  await pressRefused(w, sub, /old/i);
+});
+
+scenario("another-user-cannot-press-the-extend-card-or-its-end-card", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await extendViaCard(w, sub, 3);
+  const b = await world();
+  try {
+    const runsB = (await b.allRuns()).length;
+    assert.ok((await b.human.action({ type: "extend_start", subagentId: sub.id })).error, "B cannot start A's offer");
+    assert.equal((await b.allRuns()).length, runsB);
+    assert.ok((await b.human.action({ type: "extend_finish", runId: id, choice: "update" })).error, "B cannot finish A's run");
+    assert.equal(await versions(w, sub.id), 1, "A's skill is unchanged");
+    assert.equal(((await endCardOf(w))!.data.extendResult as { decided?: unknown }).decided, undefined, "A's card is undecided");
+  } finally {
+    await b.close();
+  }
+});
+
+/** The skill gets a second live version (a recipe that already repeats, or just another version). */
+const newVersion = (w: World, subagentId: string, change?: (r: Record<string, unknown>) => Record<string, unknown>) => w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+  const [live] = (await tx.select().from(skills).where(eq(skills.subagentId, subagentId))).sort((a, b) => b.version - a.version);
+  const r = await loadVerifiedSkill(tx, live!.id);
+  const recipe = change ? change(r.recipe as unknown as Record<string, unknown>) : r.recipe;
+  const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId, files: { "recipe.json": recipe, "fieldmap.json": r.fieldmap, "gates.json": r.gates } as never });
+  await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
+}));
+const repeating = (r: Record<string, unknown>) => ({ ...r, repeat: { from: "s03", to: "s04", count: "session.repeat_count" }, params: [...((r.params as object[]) ?? []), { name: "repeat_count", type: "number", required: true }] });
+
+scenario("a-skill-that-already-repeats-gets-no-extend-card", {}, async (w) => {
+  const sub = await learn(w);
+  await newVersion(w, sub.id, repeating);
+  const before = (await w.human.cards()).filter((c) => c.data.extend).length;
+  w.model.use(asks({ fit: "extends", extra: ["repeat"], repeat_count: 3 }));
+  await w.human.say(WA);
+  assert.equal((await w.human.cards()).filter((c) => c.data.extend).length, before, "no extend card: the same path as today");
+  assert.equal((await w.allRuns()).at(-1)!.mode, "replay", "the skill replays (it asks how many times)");
+});
+
+scenario("a-stale-card-for-a-skill-that-repeats-refuses-before-any-model-call", {}, async (w) => {
+  const sub = await learn(w);
+  w.model.use(asks({ fit: "extends", extra: ["repeat"], repeat_count: 3 }));
+  await w.human.say(WA); // the offer, made while the skill had no loop
+  await w.db.owner.update(messages).set({ card: sql`${messages.card} #- '{data,extend,skillId}'` }).where(sql`${messages.card}->'data'->'extend' is not null`); // an old card, with no version on it
+  await newVersion(w, sub.id, repeating);
+  await pressRefused(w, sub, /already repeats/);
+  assert.equal(((await extendCardOf(w))!.data.extend as { closed?: boolean }).closed, true, "the card is closed");
+});
+
+scenario("a-card-for-an-old-version-refuses-the-press", {}, async (w) => {
+  const sub = await learn(w);
+  w.model.use(asks({ fit: "extends", extra: ["add_step"] }));
+  await w.human.say(WA);
+  assert.ok(((await extendCardOf(w))!.data.extend as { skillId?: string }).skillId, "the card holds the live version");
+  await newVersion(w, sub.id); // another version of the skill after the offer
+  await pressRefused(w, sub, /changed since I offered/);
+  assert.equal(((await extendCardOf(w))!.data.extend as { closed?: boolean }).closed, true);
+});
+
+scenario("the-end-card-is-posted-once-even-when-two-posts_race", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await extendViaCard(w, sub, 3);
+  await w.db.owner.delete(messages).where(sql`${messages.card}->'data'->'extendResult' is not null`);
+  await Promise.all([postExtendResult(w.user.id, id), postExtendResult(w.user.id, id), postExtendResult(w.user.id, id)]);
+  assert.equal((await w.human.cards()).filter((c) => c.data.extendResult).length, 1);
+});
+
+scenario("a-restart-catch-up-posts-the-lost-end-card-once", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await extendViaCard(w, sub, 3);
+  await w.db.owner.delete(messages).where(sql`${messages.card}->'data'->'extendResult' is not null`); // the listener's job was lost with the process
+  assert.equal((await w.human.cards()).filter((c) => c.data.extendResult).length, 0);
+  await catchUpExtendCards();
+  await catchUpExtendCards();
+  const cards = (await w.human.cards()).filter((c) => c.data.extendResult);
+  assert.equal(cards.length, 1, "posted once");
+  assert.equal((cards[0]!.data.extendResult as { runId: string }).runId, id);
+});
+
+scenario("an-end-card-that-cannot-be-made-says-so-and-keeps-the-draft", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await extendViaCard(w, sub, 3);
+  await w.db.owner.delete(messages).where(sql`${messages.card}->'data'->'extendResult' is not null`);
+  await w.db.owner.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{training,extend,draft,recipe}', '{"bad":1}'::jsonb) where id = ${id}`);
+  await postExtendResult(w.user.id, id);
+  const last = (await w.human.cards()).at(-1)!;
+  assert.match(String(last.data.markdown), /could not show the result/i);
+  assert.equal((await w.human.cards()).filter((c) => c.data.extendResult).length, 0);
+  const run = (await w.allRuns()).find((r) => r.id === id)!;
+  assert.ok(run.loopState.training!.extend!.draft, "the draft is kept");
+  await catchUpExtendCards();
+  assert.equal((await w.human.cards()).filter((c) => /could not show/i.test(String(c.data.markdown))).length, 1, "the catch-up does not post it again");
 });

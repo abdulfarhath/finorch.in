@@ -429,6 +429,8 @@ const textBase = withFacts(
       startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
       orderAction: z.enum(ROUTE_ACTIONS).optional(),
       extra: z.array(z.enum(ROUTE_EXTRAS)).max(3),
+      /** The skill's live version when the card was made: the press compares it, a changed skill is refused (L-1). */
+      skillId: Id.optional(),
       repeatCount: z.number().int().min(1).max(1000).optional(),
       /** A run started in this chat: the offer is over, the buttons are hidden (closeKnownCards). */
       closed: z.literal(true).optional(),

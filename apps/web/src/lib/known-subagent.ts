@@ -101,7 +101,7 @@ export function knownCard(k: KnownSubagent, learn: { taskText: string; agentId?:
  */
 export function extendCard(
   k: KnownSubagent,
-  o: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction; extra: readonly RouteExtra[]; repeatCount?: number },
+  o: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction; extra: readonly RouteExtra[]; repeatCount?: number; skillId?: string },
 ): TemplateCardValue {
   const name = k.name.slice(0, 120);
   const words = o.extra.map((x) => (x === "repeat" ? EXTEND_TERMS.extra.repeat(o.repeatCount) : EXTEND_TERMS.extra[x]));
@@ -115,6 +115,7 @@ export function extendCard(
         ...(o.startUrl ? { startUrl: o.startUrl } : {}),
         ...(o.orderAction ? { orderAction: o.orderAction } : {}),
         ...(o.repeatCount !== undefined ? { repeatCount: o.repeatCount } : {}),
+        ...(o.skillId ? { skillId: o.skillId } : {}),
       },
     },
   };

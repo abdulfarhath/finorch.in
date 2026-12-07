@@ -7,7 +7,7 @@
  * Steps are lined up by what they do (op, target, value name, gate), not by id: the draft numbers its new steps after
  * the kept ones, so an id can name another step than in the old skill.
  */
-import { labelOfName, type RecipeStep } from "@orchesh/shared";
+import { EXTEND_TERMS, labelOfName, type RecipeStep } from "@orchesh/shared";
 import { isSendStep } from "./extend-types";
 
 type S = Pick<RecipeStep, "id" | "op" | "gate" | "target" | "value" | "kind" | "intent" | "post">;
@@ -28,11 +28,15 @@ export type StepDiff = {
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const word = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 
-/** The label of a step's target, with a `{name}` template turned into the value's label (never a value). */
+/**
+ * The label of a step's target. Only a templated name ("{contact}") is shown, as the value's label. A name the page showed as it is
+ * (a contact's own name, a message) may be a value: it is never shown, only the control's kind ("a button") from terms.ts (R2).
+ */
 function targetLabel(s: S): string | undefined {
   const raw = word(s.target?.name ?? s.target?.label?.[0]);
   if (!raw) return undefined;
-  return clip(raw.replace(/\{([a-z0-9_]+)\}/g, (_m, n: string) => labelOfName(`session.${n}`)), 40);
+  const t = /^\{([a-z0-9_]+)\}$/.exec(raw);
+  return clip(t ? labelOfName(`session.${t[1]}`) : EXTEND_TERMS.control(s.target?.role ?? ""), 40);
 }
 
 /** One step as the card draws it. */

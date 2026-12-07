@@ -8,7 +8,7 @@ import { REPEAT_MAX } from "./engine/extend-types";
 export const ROUTE_ACTIONS = ["send_message", "send_email", "pay", "play", "search", "fill_form", "download", "other"] as const;
 export type RouteAction = (typeof ROUTE_ACTIONS)[number];
 
-export type RouteSkillEntry = { id: string; agentId: string; name: string; agent: string; sites: string[]; params: string[] };
+export type RouteSkillEntry = { id: string; agentId: string; name: string; agent: string; sites: string[]; params: string[]; /** EXT: the skill already declares a loop (it cannot be extended again; code reads it from the recipe). */ repeats?: boolean };
 /** EXT (lane X): how the order sits next to the picked skill: the same task, the skill plus more, or another task. */
 export const ROUTE_FITS = ["same", "extends", "unrelated"] as const;
 export type RouteFit = (typeof ROUTE_FITS)[number];
@@ -25,11 +25,13 @@ export type RouteSkillOut = { skill_id: string; site: string; order_action: Rout
  * `repeat_count` must be a whole number from 1 to REPEAT_MAX, else it is dropped. A valid count adds the `repeat` kind.
  */
 export function checkFit(out: Pick<RouteSkillOut, "fit" | "extra" | "repeat_count">): { fit: RouteFit; extra: RouteExtra[]; repeatCount?: number } {
-  const fit = (ROUTE_FITS as readonly unknown[]).includes(out.fit) ? (out.fit as RouteFit) : "same";
+  const said = (ROUTE_FITS as readonly unknown[]).includes(out.fit) ? (out.fit as RouteFit) : "same";
   const extra = [...new Set((Array.isArray(out.extra) ? out.extra : []).filter((x): x is RouteExtra => (ROUTE_EXTRAS as readonly unknown[]).includes(x)))].slice(0, 3);
   const n = out.repeat_count;
   const repeatCount = typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= REPEAT_MAX ? n : undefined;
   if (repeatCount !== undefined && !extra.includes("repeat")) extra.unshift("repeat");
+  // A valid count asks for "N times": more than the skill does, even when the model said "same" (never over "unrelated").
+  const fit = said === "same" && repeatCount !== undefined ? "extends" : said;
   return { fit, extra, ...(repeatCount !== undefined ? { repeatCount } : {}) };
 }
 

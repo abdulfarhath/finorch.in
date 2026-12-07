@@ -39,7 +39,8 @@ import {
   ENUMS, helloVerdict, PROTOCOL_VERSION, zClientFrame, zServerFrame, type ClientFrame, type ExtHello, type HelloVerdict, type ControlAction, type RunMode, type ServerFrame,
 } from "@orchesh/shared";
 import { appDb, dbFor } from "../db";
-import { extendEndHook } from "../extend-end";
+import { catchUpExtendCards, extendEndHook } from "../extend-end";
+import { later } from "../later";
 import { getBuild } from "../build-info";
 import { isDeviceActive, onDeviceRevoked } from "../device";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
@@ -462,6 +463,7 @@ export function startGateway(wss: WebSocketServer): (req: IncomingMessage, socke
     for (const c of state.conns.values()) if (c.deviceId === deviceId) c.ws.close(CLOSE.revoked);
   });
   onRunStatus(extendEndHook); // EXT: an extend run that is done gets its end card (lib/extend-end.ts)
+  later("extend end cards catch-up", catchUpExtendCards); // EXT: cards a restart lost
   onRunStatus((runId, status) => {
     if (isTerminal(status)) {
       closeRun(runId, CLOSE.done);

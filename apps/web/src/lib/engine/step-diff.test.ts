@@ -15,7 +15,7 @@ const old = [search, open, type, send];
 test("steps added at the end only: update", () => {
   const d = diffSteps(old, [...old, like]);
   assert.equal(d.kept, 4);
-  assert.deepEqual(d.rows.map((r) => [r.op, r.atEnd, r.step.act, r.step.target]), [["add", true, "CLICK", "Like"]]);
+  assert.deepEqual(d.rows.map((r) => [r.op, r.atEnd, r.step.act, r.step.target]), [["add", true, "CLICK", "a button"]]);
   assert.equal(pickDefault(d), "update");
 });
 
@@ -61,4 +61,12 @@ test("rows hold labels only: a value name is a label, a template is a label, nev
   assert.ok(text.includes("Contact") && text.includes("Message"), "the labels of session.contact / session.message");
   assert.ok(!text.includes("session."), "no value name");
   assert.ok(!text.includes("{contact}"), "no template");
+});
+
+test("L-5: an untemplated target name (maybe a contact's own name) is never shown, only the control's kind", () => {
+  const chat = st("open", { target: { role: "row", label: ["Chinnu Kumar"], name: "Chinnu Kumar" } });
+  const d = diffSteps([search], [search, chat]);
+  assert.equal(d.rows[0]!.step.target, "a row");
+  assert.ok(!JSON.stringify(d).includes("Chinnu"));
+  assert.ok(!JSON.stringify(diffSteps([], [st("x", { target: { role: "row", label: ["Chat with {contact}"], name: "Chat with {contact}" } })])).includes("Chat with"), "a mixed name is not a template either");
 });

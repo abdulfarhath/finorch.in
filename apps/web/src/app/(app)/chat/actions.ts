@@ -48,7 +48,7 @@ import { runName } from "@/lib/list-format";
 import { fillFromOrder, proposeFromOrder } from "@/lib/order-values";
 import { extendCard, knownCard } from "@/lib/known-subagent";
 import { beginExtend } from "@/lib/engine/extend";
-import { finishExtendFlow, readExtendOffer } from "@/lib/extend-flow";
+import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { gateWithCover, splitCover } from "@/lib/controller/cover-flag";
 import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra } from "@/lib/route-skill-check";
@@ -824,7 +824,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
     const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: text, agentId: agentId ?? chatAgent ?? undefined, site: pick.site });
     if (r) return { chatId, checking: [] as string[], site: r };
   }
-  if (pick.skill && pick.fit === "extends") {
+  if (pick.skill && pick.fit === "extends" && !pick.skill.repeats) {
     // EXT: the order asks for more than the skill does: the extend card (never a run by itself).
     await offerExtend(tx, user, chatId, pick, { taskText: text, agentId: agentId ?? chatAgent ?? undefined });
     return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: pick.skill.id }) };
@@ -939,7 +939,7 @@ async function nextRunRouted(
     const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: n.text, agentId: n.agentId ?? chat?.agentId ?? undefined, site: n.site, context });
     if (r) return { chatId, checking: [] as string[], site: r };
   }
-  if (pick.skill && pick.fit === "extends") {
+  if (pick.skill && pick.fit === "extends" && !pick.skill.repeats) {
     // EXT: more than the skill does ("ten times"): the extend card first, even for the chat's own skill; no run before the press.
     await offerExtend(tx, user, chatId, pick, { taskText: n.text, agentId: n.agentId ?? chat?.agentId ?? undefined });
     return { chatId, checking: [] as string[] };
@@ -1260,13 +1260,14 @@ type TrainInput = {
  */
 async function offerExtend(
   tx: Tx, user: { id: string }, chatId: string,
-  pick: { skill: { id: string; agentId: string; name: string } | null; action?: RouteAction; extra?: RouteExtra[]; repeatCount?: number },
+  pick: { skill: { id: string; agentId: string; name: string; repeats?: boolean } | null; action?: RouteAction; extra?: RouteExtra[]; repeatCount?: number },
   o: { taskText: string; agentId?: string },
 ): Promise<void> {
   const k = { subagentId: pick.skill!.id, agentId: pick.skill!.agentId, name: pick.skill!.name, score: 0 };
   await appendCard(tx, user.id, "assistant", extendCard(k, {
     taskText: o.taskText, ...(o.agentId ? { agentId: o.agentId } : {}), ...(await startOf(tx, k.subagentId)),
     ...(pick.action ? { orderAction: pick.action } : {}), extra: pick.extra ?? [], ...(pick.repeatCount !== undefined ? { repeatCount: pick.repeatCount } : {}),
+    ...(await liveSkillId(tx, k.subagentId).then((id) => (id ? { skillId: id } : {}))),
   }), { chatId });
 }
 
@@ -1948,7 +1949,9 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // D-cc2: [Yes] = approve with its gate id, through the controller (an old card's gate is refused there).
         // EXT: `cover` is a boolean (an old card's marked gate id is split by splitCover); it goes on as a boolean.
         const y = splitCover(a.gateId, a.cover);
-        return runButton(a.runId, where, { intent: "approve", gateId: y.gateId, ...(y.cover ? { cover: true as const } : {}) }, { id: `approve:${y.gateId}${y.cover ? ":all" : ""}` });
+        if (!y) return { error: CONTROL_TERMS.oldQuestion }; // a marked gate id with cover: false: never turned into a cover
+        // One dedupe id per gate for [Yes] and [Yes, N]: the first press of either wins, the other is the same question answered.
+        return runButton(a.runId, where, { intent: "approve", gateId: y.gateId, ...(y.cover ? { cover: true as const } : {}) }, { id: `approve:${y.gateId}` });
       }
       case "reject_click":
         // No, do this instead: decline with the words (checked like any guidance); the gate closes unclicked.
@@ -1996,7 +1999,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // BEFORE any model call (a refusal rolls back no ai_usage row, I10); then training starts as the re-learn does, and
         // startTraining plans the saved steps (beginExtend). A closed card refuses a second press.
         const r = await inChat(async (tx, user, c) => {
-          const read = await readExtendOffer(tx, c, a.subagentId);
+          const read = await prepareExtendStart(tx, c, a.subagentId);
           if (!read.ok) {
             await appendCard(tx, user.id, "assistant", textCard(read.why), { chatId: c });
             return { error: read.why };

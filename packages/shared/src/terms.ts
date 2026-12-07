@@ -1042,6 +1042,10 @@ export const EXTEND_TERMS = {
   scratch: "Learn from scratch",
   replay: "Just replay",
   closed: "This question is over. Use the newest card.",
+  /** The skill changed (a newer saved version) after the card was shown. */
+  changed: "This skill changed since I offered it. Send the order again.",
+  /** A control that is not a templated value: the end card names its kind, never its own text (R2). */
+  control: (role: string) => `a ${role.replace(/[^a-z ]/gi, "").toLowerCase().slice(0, 20) || "control"}`,
   /** Over the cap or no number: the same words as the loop's own ask (engine/repeat.ts), said before any model call. */
   askCount: (max: number) => `Tell me how many times, a whole number from 1 to ${max}. I do at most ${max} at once.`,
   /** The end card. */
@@ -1062,5 +1066,6 @@ export const EXTEND_TERMS = {
       none: "OK, I saved nothing.",
     },
     refused: "I could not save it. Try again.",
+    failed: "I could not show the result. Your draft is kept.",
   },
 } as const;

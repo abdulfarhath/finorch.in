@@ -7,11 +7,11 @@
  * Hook: `extendEndHook` is a run-status listener (ws/gateway.ts startGateway), so no engine file is touched.
  */
 import { and, chatOfRun, eq, loadVerifiedSkill, messages, runs, sql, withUser, type Tx } from "@orchesh/db";
-import { zRecipe } from "@orchesh/shared";
+import { EXTEND_TERMS, zRecipe } from "@orchesh/shared";
 import { dbFor, appDb } from "./db";
 import { diffSteps, pickDefault } from "./engine/step-diff";
 import { later } from "./later";
-import { appendCard } from "./orchestrator-chat";
+import { appendCard, textCard } from "./orchestrator-chat";
 import type { TemplateCardValue } from "../components/templates/parse";
 import type { RunStatus } from "@orchesh/shared";
 
@@ -48,14 +48,41 @@ export async function extendResultCard(tx: Tx, runId: string): Promise<{ chatId:
   };
 }
 
-/** Posts the end card (once). In the run's owner's own tx (RLS). */
-export async function postExtendResult(userId: string, runId: string): Promise<boolean> {
+/**
+ * Posts the end card (once), in the run's owner's own tx (RLS). A lock on the run id makes two posts (the status listener and the
+ * catch-up) wait for each other, so the second one sees the card of the first. A card that cannot be made (a draft that does not
+ * check any more) is a short server line (ids only) and a plain card, so the owner is not left with nothing.
+ */
+export async function postExtendResult(userId: string, runId: string, o: { fallback?: boolean } = {}): Promise<boolean> {
   return withUser(appDb(), userId, async (tx) => {
-    const c = await extendResultCard(tx, runId);
-    if (!c) return false;
-    await appendCard(tx, userId, "assistant", c.card, { by: "code", chatId: c.chatId });
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`extend-result:${runId}`}, 0))`);
+    let made: Awaited<ReturnType<typeof extendResultCard>>;
+    try {
+      made = await extendResultCard(tx, runId);
+    } catch (e) {
+      console.error(`extend-end: no end card for run ${runId}: ${e instanceof Error ? e.name : typeof e}`);
+      const chatId = o.fallback === false ? null : await chatOfRun(tx, runId); // the catch-up only logs (a restart must not post it again and again)
+      if (!chatId) return false;
+      await appendCard(tx, userId, "assistant", textCard(EXTEND_TERMS.result.failed), { by: "code", chatId });
+      return true;
+    }
+    if (!made) return false;
+    await appendCard(tx, userId, "assistant", made.card, { by: "code", chatId: made.chatId });
     return true;
   });
+}
+
+/**
+ * After a restart: extend runs that are done, have a draft nobody decided on and no end card (the listener's `later` job was lost
+ * with the process). Posts each (the lock and the "posted" check make it safe to run twice). Called once at server start.
+ */
+export async function catchUpExtendCards(): Promise<number> {
+  const rows = await dbFor("JOBS_DATABASE_URL").select({ id: runs.id, userId: runs.userId }).from(runs)
+    .where(sql`${runs.status} = 'done' and ${runs.loopState}->'training'->'extend'->'draft' is not null and ${runs.loopState}->'training'->'extend'->'decided' is null`)
+    .orderBy(sql`${runs.createdAt} desc`).limit(200);
+  let n = 0;
+  for (const r of rows) if (await postExtendResult(r.userId, r.id, { fallback: false }).catch(() => false)) n++;
+  return n;
 }
 
 /** Run-status listener: a run that ended `done` may be an extend run with its draft ready. Never throws. */
