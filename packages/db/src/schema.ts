@@ -47,6 +47,8 @@ export interface RunLoopState {
   /** D-rev28: the action of the order that started this run (ROUTE_ACTIONS word), stored at creation; words for the
    *  live run are compared with it (same task / another task). Copied by retry and run again. */
   orderAction?: string;
+  /** CORE3 A3: the user chose [for this task] once: words for this run are the same task from now on (no question). */
+  sameTaskOk?: boolean;
   /** SUBMIT steps whose field_review stop was taken (F-09: the user checks fields before submit). */
   reviewed?: string[];
   /** New page signatures already paused on (portal release, docs/04 §3). */

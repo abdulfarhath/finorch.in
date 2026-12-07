@@ -98,8 +98,10 @@ export type BrainCall = z.infer<typeof zCall>;
 export const zBrainOut = z.object({
   reply: z.string().trim().min(1).max(REPLY_MAX),
   /** Checked by the controller (zIntent + the allowed list); a missing one is `question` (words only). */
-  intent: z.record(z.string(), z.unknown()).optional(),
-  tools: z.array(zCall).max(TOOLS_MAX),
+  // CORE3 A3: a bare word ("question") is read as { intent: "question" }; the retry on every turn came from this
+  // field and from `tools` being required (the prompt says "usually no tool", so the model left it out).
+  intent: z.preprocess((v) => (typeof v === "string" ? { intent: v } : v), z.record(z.string(), z.unknown())).optional(),
+  tools: z.array(zCall).max(TOOLS_MAX).default([]),
   steps: z.array(z.string().max(STEP_MAX * 2)).max(STEPS_MAX).optional(),
   /** D-rev28: the brain's reading of the message as a task (compared by code with the open run's stored action). */
   task_action: z.enum(ROUTE_ACTIONS).optional(),

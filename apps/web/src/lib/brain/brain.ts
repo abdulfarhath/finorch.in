@@ -51,6 +51,8 @@ export interface TurnDeps {
   saveValues(found: { name: string; value: string; label: string }[]): Promise<string[]>;
   appendUser(text: string, o: { order: boolean }): Promise<void>;
   think: Think;
+  /** CORE3 A3: the AiError code of a failed call, so the controller can say the reason in plain words. */
+  onThinkFail?(code: string): void;
 }
 
 /**
@@ -110,6 +112,7 @@ export async function brainTurn(raw: string, deps: TurnDeps, view: { controller:
     thought = await deps.think(vars, view.allowed);
   } catch (e) {
     if (!(e instanceof AiError)) throw e;
+    deps.onThinkFail?.(e.code);
   }
   // D-rev10 (review bug 5): a reply that asks for a password / OTP / PIN / code in the chat is dropped with its tools.
   if (thought && outAsksForSecret(thought.out)) thought = null;

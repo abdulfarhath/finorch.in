@@ -268,6 +268,23 @@ const OPEN = new Set(["queued", "running", "waiting_human", "paused", "ready_to_
 /** True when the run can still take steer / pause / resume / stop. */
 export const runIsOpen = (r: BrainRun | null | undefined) => !!r && OPEN.has(r.status);
 
+/**
+ * CORE3 A3 (item 6): why the last step did not go, as ONE fixed sentence chosen by code from the engine's own note.
+ * The model repeats this fact and never invents a reason ("the page did not respond"). The sentences are ours; the
+ * note's text (which can hold page words) is not copied. Unknown note: say so.
+ */
+export function stopFact(lastError: string | undefined): string | null {
+  if (!lastError) return null;
+  const t = lastError.toLowerCase();
+  if (/gate|captcha|otp|approve|refused by the extension|guarded control/.test(t) && /refus|guard|gate|rule/.test(t)) {
+    return "Why it stopped: a safety rule or gate refused this step (it is for the user).";
+  }
+  if (/no element|not found|no match|did not match|nothing fits|could not find/.test(t)) return "Why it stopped: the element was not found on the page.";
+  if (/not loaded|still loading|did not load|no snapshot|no page/.test(t)) return "Why it stopped: the page did not load.";
+  if (/refus/.test(t)) return "Why it stopped: the browser extension refused the step.";
+  return "Why it stopped: the exact reason is not known. Say so; do not guess one.";
+}
+
 /** The <state> block: the task, the run, what it waits for. Words only. */
 export function stateText(f: BrainFacts, isValue?: IsValue): string {
   const lines: string[] = [];
@@ -281,7 +298,7 @@ export function stateText(f: BrainFacts, isValue?: IsValue): string {
     // D-rev10: step names, the step in hand and the last problem come from web pages: only in <page_data>.
     if (r.done.length) lines.push(`Steps done: ${r.done.length} (names in <page_data>).`);
     if (r.current) lines.push("The hands are on a step now (in <page_data>).");
-    if (r.lastError) lines.push("There was a problem on the last step (in <page_data>).");
+    if (r.lastError) lines.push("There was a problem on the last step (in <page_data>).", stopFact(r.lastError)!);
     if (r.waitingFor) lines.push(waitLine(r.waitingFor, isValue));
     if (r.hints?.length) lines.push(`Guidance the hands keep: ${r.hints.map((h) => blind(h, isValue, 120)).join(" | ")}`);
   }

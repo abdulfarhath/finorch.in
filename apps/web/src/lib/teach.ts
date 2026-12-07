@@ -46,6 +46,7 @@ async function teachNames(tx: Tx, userId: string, workSessionId: string | null):
 const AI_MESSAGE: Record<AiError["code"], string> = {
   no_key: "Add your Anthropic API key in Settings, then write the recipe again.",
   cap_month: "Your monthly AI token limit is reached.",
+  cap_brain: "The chat budget for today is used.",
   cap_run: "The token cap was reached.",
   cap_turns: "The AI turn cap was reached.",
   pii_blocked: "The trace looked like it held personal data, so it was not sent to the AI.",

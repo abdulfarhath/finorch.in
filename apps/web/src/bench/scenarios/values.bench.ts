@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { textHash } from "@orchesh/snapshot";
 import { profileTable, q, runValuesProblems, subagentOf } from "../harness/checks";
 import { approveSend, lastCard, lastRun, runSkill, typedOn, waOrder, ytOrder } from "../harness/flows";
+import { aiUsage, and, eq } from "@orchesh/db";
 import { i1, i9 } from "../harness/invariants";
 import { intentReply } from "../harness/brain-policy";
 import { scenario } from "../harness/scenario";
@@ -262,14 +263,65 @@ scenario("values:live-run-no-stored-action-asks-which-task", { invariants: false
   assert.equal(await hintsOf(w, yt.id), hints);
 });
 
-scenario("values:live-run-brain-fails-asks-which-task", { invariants: false }, async (w) => {
+// CORE3 A3: a failed brain call is ONE honest line with its reason; it is never the which-task question and the
+// words never go to the run. (Replaces "values:live-run-brain-fails-asks-which-task", D-rev28's old behaviour.)
+scenario("values:live-run-brain-fails-says-why-not-which-task", { invariants: false }, async (w) => {
   const { yt, good } = await liveYt(w);
   w.model.use({ explore_act: good, brain_reply: () => { throw new Error("bench: brain down"); } });
   const hints = await hintsOf(w, yt.id);
   await w.human.say("message chinnu saying hi");
-  assert.ok(await whichTask(w), "the same question");
+  assert.ok(!(await whichTask(w)), "never the which-task question");
+  assert.ok((await w.human.cards()).some((c) => /AI service did not answer/.test(String((c.data as { markdown?: string }).markdown ?? ""))), "the honest line names the reason");
   assert.equal(await hintsOf(w, yt.id), hints, "no hint given to the YouTube run");
   assert.ok(!typedOn(w, HOSTS.yt).some((t) => /chinnu|^hi$/i.test(t)), "nothing of it typed on YouTube");
+});
+
+const chatRows = async (w: Parameters<Parameters<typeof scenario>[2]>[0]) =>
+  (await w.db.owner.select({ id: aiUsage.id }).from(aiUsage).where(and(eq(aiUsage.userId, w.user.id), eq(aiUsage.purpose, "chat")))).length;
+
+scenario("values:cap-failure-is-honest-not-which-task", { invariants: false }, async (w) => {
+  const { yt, good } = await liveYt(w);
+  // The run's cap is spent by the explorer (raw tokens). Brain calls do not charge it: the brain still answers.
+  w.model.use({ explore_act: good, brain_reply: (req) => intentReply(req, { intent: "question" }) });
+  await w.db.owner.insert(aiUsage).values({ userId: w.user.id, runId: yt.id, purpose: "chat", model: "bench", cacheReadT: 2_000_000 });
+  const before = await chatRows(w);
+  await w.human.say("what are you doing now?");
+  assert.ok(!(await whichTask(w)), "no which-task question");
+  assert.ok(!(await w.human.cards()).some((c) => /token limit/.test(String((c.data as { markdown?: string }).markdown ?? ""))), "cache reads count 0.1x and chat rows never charge the run cap");
+  assert.ok((await chatRows(w)) > before, "the brain answered (its ai_usage row is kept)");
+  // The brain's own daily budget is spent: one honest line, not the which-task question.
+  await w.db.owner.insert(aiUsage).values({ userId: w.user.id, purpose: "chat", model: "bench", inputT: 500_000 });
+  const hints = await hintsOf(w, yt.id);
+  await w.human.say("message chinnu saying hi");
+  assert.ok(!(await whichTask(w)), "never the which-task question");
+  assert.ok((await w.human.cards()).some((c) => /chat budget for today/.test(String((c.data as { markdown?: string }).markdown ?? ""))), "the honest line names the budget");
+  assert.equal(await hintsOf(w, yt.id), hints, "the words never go to the run");
+});
+
+scenario("values:brain-one-call-per-reply", { invariants: false }, async (w) => {
+  // The answer has no `tools` list and a bare intent word: both are accepted at once (CORE3 A3), so ONE call.
+  w.model.use({ brain_reply: () => ({ reply: "It is going well.", intent: "question" }) });
+  await w.human.say(YT);
+  const before = await chatRows(w);
+  await w.human.say("how is it going?");
+  assert.equal((await chatRows(w)) - before, 1, "one ai_usage row for one reply");
+});
+
+scenario("values:same-task-answer-remembered", { invariants: false }, async (w) => {
+  const { yt, good } = await liveYt(w);
+  await w.db.owner.execute(`update runs set loop_state = loop_state - 'orderAction' where id = '${yt.id}'` as never);
+  w.model.use({ explore_act: good, brain_reply: (req) => intentReply(req, { intent: "steer", hint: "message chinnu saying hi" }) });
+  await w.human.say("message chinnu saying hi");
+  const ask = await whichTask(w);
+  assert.ok(ask, "asked once");
+  const btn = ((ask!.data as { buttons?: { label: string; action: Record<string, unknown> }[] }).buttons ?? []).find((b) => b.label === "for this task")!;
+  await w.human.action(btn.action as never);
+  const ls = (await w.allRuns()).find((r) => r.id === yt.id)!.loopState as { sameTaskOk?: boolean };
+  assert.equal(ls.sameTaskOk, true, "[for this task] is remembered on the run");
+  const asks = async () => (await w.human.cards()).filter((c) => /^Is this for the running .* task, or a new task\?$/.test(String((c.data as { markdown?: string }).markdown ?? ""))).length;
+  const n = await asks();
+  await w.human.say("message chinnu saying hello");
+  assert.equal(await asks(), n, "not asked again for this run");
 });
 
 scenario("values:live-yt-search-on-whatsapp-is-a-new-chat", { invariants: false }, async (w) => {

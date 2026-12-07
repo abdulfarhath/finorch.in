@@ -51,6 +51,7 @@ function aiErrorCard(code: AiErrorCode): TemplateCardValue {
     pii_blocked: ["UNKNOWN", PII_MESSAGE, false],
     no_key: ["KEY_FAILED", "Add your Anthropic API key in Settings so FINORCH can answer this.", false],
     cap_month: ["LIMIT_REACHED", "The monthly AI token limit is reached. Raise it in Settings.", false],
+    cap_brain: ["LIMIT_REACHED", "The chat budget for today is used. Try again tomorrow.", false],
     cap_run: ["LIMIT_REACHED", "The AI token limit for this run is reached.", false],
     cap_turns: ["LIMIT_REACHED", "The AI turn limit is reached.", false],
     invalid_output: ["UNKNOWN", "FINORCH could not place this order. Try other words.", true],

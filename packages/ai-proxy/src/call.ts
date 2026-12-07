@@ -40,7 +40,7 @@ const HTTP_RETRIES = 2;
 const VALIDATION_TRIES = 2;
 
 /** `api` = no answer (network, timeout, 429, 5xx); `api_rejected` = the API refused the request (other 4xx). */
-export type AiErrorCode = "pii_blocked" | "cap_turns" | "cap_run" | "cap_month" | "no_key" | "invalid_output" | "api" | "api_rejected";
+export type AiErrorCode = "pii_blocked" | "cap_turns" | "cap_run" | "cap_month" | "cap_brain" | "no_key" | "invalid_output" | "api" | "api_rejected";
 
 export class AiError extends Error {
   constructor(readonly code: AiErrorCode, message: string, options?: ErrorOptions) {
@@ -60,6 +60,8 @@ export interface CallCtx {
   stepTurns?: number;
   /** Token cap for this run (training: from the user's settings); default RUN_TOKEN_CAP. */
   runTokenCap?: number;
+  /** CORE3 A3: the brain's own daily budget (weighted tokens); default BRAIN_DAY_CAP. */
+  brainDayCap?: number;
 }
 
 interface CallReq<S extends z.ZodType> {
@@ -76,18 +78,46 @@ interface CallReq<S extends z.ZodType> {
   tool?: CodeTool;
 }
 
-const tokens = (r: { inputT: number; outputT: number; cacheReadT: number; cacheWriteT: number }) =>
-  r.inputT + r.outputT + r.cacheReadT + r.cacheWriteT;
+/**
+ * CORE3 A3: what a request COSTS for the caps: a cache read about 0.1x, a cache write about 1.25x (the API prices).
+ * The ai_usage row keeps the raw counts (R11); only the cap sums are weighted.
+ */
+export const CACHE_READ_WEIGHT = 0.1;
+export const CACHE_WRITE_WEIGHT = 1.25;
+export const tokens = (r: { inputT: number; outputT: number; cacheReadT: number; cacheWriteT: number }) =>
+  r.inputT + r.outputT + Math.round(r.cacheReadT * CACHE_READ_WEIGHT) + Math.round(r.cacheWriteT * CACHE_WRITE_WEIGHT);
+
+/**
+ * CORE3 A3: the brain's chat calls (purpose `chat`) never charge a run's token cap. They have their own budget:
+ * weighted tokens per user per UTC day. When it is spent the brain says so in plain words (cap_brain).
+ */
+export const BRAIN_DAY_CAP = 400_000;
 
 const sumColumns = { inputT: true, outputT: true, cacheReadT: true, cacheWriteT: true } as const;
+const sumWithPurpose = { ...sumColumns, purpose: true } as const;
 
 /** Run cap and monthly cap (users.settings.monthlyTokenLimit), counted from ai_usage. Cache tokens count too. */
 // shortcut: caps are summed in JS over ai_usage rows (no drizzle-orm import in this package) — upgrade: add drizzle-orm to ai-proxy and use one SQL sum()
-const checkCaps = async ({ tx, userId, runId, runTokenCap }: CallCtx) => {
-  if (runId) {
-    const cap = runTokenCap ?? RUN_TOKEN_CAP;
-    const rows = await tx.query.aiUsage.findMany({ columns: sumColumns, where: (t, { eq }) => eq(t.runId, runId) });
+const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCtx, purpose: AiPurpose) => {
+  const brain = purpose === "chat";
+  const now0 = new Date();
+  if (brain) {
+    const dayStart = new Date(Date.UTC(now0.getUTCFullYear(), now0.getUTCMonth(), now0.getUTCDate()));
+    const rows = await tx.query.aiUsage.findMany({
+      columns: sumColumns,
+      where: (t, { and, eq, gte }) => and(eq(t.userId, userId), eq(t.purpose, "chat"), gte(t.createdAt, dayStart)),
+    });
     const used = rows.reduce((n, r) => n + tokens(r), 0);
+    const cap = brainDayCap ?? BRAIN_DAY_CAP;
+    if (used >= cap) {
+      console.warn(`ai-proxy: brain day budget reached (${used}/${cap})`);
+      throw new AiError("cap_brain", `brain daily budget reached (${used}/${cap})`);
+    }
+  }
+  if (runId && !brain) {
+    const cap = runTokenCap ?? RUN_TOKEN_CAP;
+    const rows = await tx.query.aiUsage.findMany({ columns: sumWithPurpose, where: (t, { eq }) => eq(t.runId, runId) });
+    const used = rows.filter((r) => r.purpose !== "chat").reduce((n, r) => n + tokens(r), 0);
     if (used >= cap) throw new AiError("cap_run", `run token cap reached (${used}/${cap})`);
   }
   const user = await tx.query.users.findFirst({ columns: { settings: true }, where: (t, { eq }) => eq(t.id, userId) });
@@ -242,7 +272,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
   for (let turn = 1; turn <= VALIDATION_TRIES; turn++) {
     if (ctx.stepTurns !== undefined && ctx.stepTurns + turn > MAX_TURNS_PER_STEP)
       throw new AiError("cap_turns", `step used ${MAX_TURNS_PER_STEP} AI turns`);
-    await checkCaps(ctx);
+    await checkCaps(ctx, req.purpose);
     const effort = effortRejected ? undefined : EFFORT[req.prompt];
     const params: MessageCreateParamsNonStreaming = {
       model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages,
