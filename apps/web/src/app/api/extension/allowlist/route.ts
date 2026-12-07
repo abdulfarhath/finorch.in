@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   const device = await requireDevice(req);
   if (device instanceof Response) return device;
   const rows = await withUser(appDb(), device.userId, (tx) =>
-    tx.select({ domain: rules.domain, verdict: rules.verdict, approvedAt: rules.approvedAt, reviewNeeded: rules.reviewNeeded }).from(rules),
+    tx.select({ domain: rules.domain, action: rules.action, verdict: rules.verdict, approvedAt: rules.approvedAt, reviewNeeded: rules.reviewNeeded }).from(rules),
   );
   const hosts = new Set(allowlistHosts(rows)); // D-core3-b5c: the www / bare sibling only when it has no rule of its own
   if (process.env.NODE_ENV !== "production") hosts.add("localhost");

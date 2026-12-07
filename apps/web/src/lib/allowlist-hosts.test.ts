@@ -22,3 +22,16 @@ test("a sibling with its own allow rule is on the list once; no other subdomain 
 test("a stop-only host and a bad name give nothing", () => {
   assert.deepEqual(allowlistHosts([row("x.com", "stop"), row("localhost"), row("bad_host.com")]), []);
 });
+
+test("a stop rule spelled with a trailing dot still keeps the sibling off the list", () => {
+  assert.deepEqual(allowlistHosts([row("x.com"), row("www.x.com.", "stop", { action: "*" })]), ["x.com"]);
+});
+test("an allow rule plus a stop-for-all rule on one host: the host stays off the list, with no sibling", () => {
+  assert.deepEqual(allowlistHosts([row("x.com", "allow", { action: "open" }), row("x.com", "stop", { action: "*" })]), []);
+});
+test("a stop for one action only leaves the host usable for the other actions", () => {
+  assert.deepEqual(allowlistHosts([row("x.com", "allow", { action: "open" }), row("x.com", "stop", { action: "pay" })]), ["www.x.com", "x.com"]);
+});
+test("a www.www. host brings no sibling", () => {
+  assert.deepEqual(allowlistHosts([row("www.www.x.com")]), ["www.www.x.com"]);
+});
