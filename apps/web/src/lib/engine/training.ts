@@ -398,7 +398,7 @@ async function advance(l: Live): Promise<void> {
         dropDirectRetry(l);
         l.retryBox = boxSig; // settleAct saves this TYPE with the page the box was first found on (the replay's page), not the page it was typed on
         const decided = await decide(l, snap, act);
-        if (decided === "again") continue;
+        if (decided === "again") { l.retryBox = undefined; continue; } // the TYPE was not sent: the note must not stick to a later TYPE
         return;
       }
       if (!l.directRetryOpened && tr.startUrl) {
