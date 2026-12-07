@@ -67,7 +67,7 @@ import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, ina
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
-import { coverNames, coverWords, takeCover } from "./cover";
+import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { brainEventLater } from "../brain/events";
 
 const S = zRunStatus.enum;
@@ -1482,6 +1482,7 @@ async function onApproved(st: RunState, ok: boolean) {
     if (!g || !target) return;
     if (ok && g.stepId) markApproved(st.runId, g.stepId);
     if (ok) return writeReplayCard(t, st.userId, st.sessionId, textCard(clickedWords(target)));
+    await endCover(t, st.runId); // EXT: the page is not as it was: the one Yes for the loop is over, every send asks again
     await writeReplayCard(t, st.userId, st.sessionId, textCard(reaskWords(target)));
     await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, g.id, target, st.host ?? st.recipe.domains[0]));
     sendToRun(st.runId, { t: "gate", gate: g.kind as HandoverKind, gate_id: g.id, approve: true }); // D-core2-2d: asked again

@@ -1792,6 +1792,7 @@ async function onApproved(l: Live, ok: boolean) {
       tr.lastError = undefined;
     });
     const r = await closeGate(t, l.runId);
+    await endCover(t, l.runId); // EXT: the page is not as it was: the one Yes for the loop is over
     await appendRunCard(t, l.userId, l.sessionId, textCard(reaskWords(target)), l.runId);
     return r;
   });

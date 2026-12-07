@@ -604,3 +604,60 @@ scenario("a-changed-send-control-stops-the-loop-and-ends-the-cover", {}, async (
   assert.equal(run.status, "waiting_human", "the owner is asked");
   assert.equal(run.loopState.cover, undefined, "the cover does not outlive the stop");
 });
+
+/** A saved loop recipe (count 3) replayed up to the card [Yes, 3] at its first Send. */
+async function replayAtLoopCard(w: World): Promise<string> {
+  const sub = await learn(w);
+  const id = await extendLoop(w, sub, 3);
+  await finish(w, id, "update");
+  await w.human.action({ type: "run_start", subagentId: sub.id, taskText: WA });
+  const run = (await w.allRuns()).at(-1)!;
+  await w.human.answer({ "session.repeat_count": "3" });
+  await w.human.action({ type: "field_review_confirm", runId: run.id });
+  assert.ok(await w.human.button(/^Yes, 3/), "the replay asks once for the three sends");
+  return run.id;
+}
+const relabel = (w: World, label: string) => {
+  const btn = w.ext.tab!.document.querySelector<HTMLElement>("footer button")!;
+  btn.addEventListener("click", () => { btn.textContent = label; btn.setAttribute("aria-label", label); });
+};
+
+scenario("replay-a-different-submit-control-in-the-loop-asks-and-ends-the-cover", {}, async (w) => {
+  const id = await replayAtLoopCard(w);
+  const sent0 = sentCount(w);
+  relabel(w, "Submit report");
+  assert.ok(await yesAll(w, id));
+  assert.equal(sentCount(w) - sent0, 1, "only the first send went");
+  const run = await runOf(w, id);
+  assert.notEqual(run.status, "done");
+  assert.equal(run.loopState.cover, undefined, "the cover ended: the next Send was not the loop's");
+});
+
+scenario("replay-forged-cover-on-a-non-loop-gate-is-a-single-yes", {}, async (w) => {
+  // The saved recipe has a loop over its type + Send; the forged cover is asked on the loop's FIRST gate of another kind: the
+  // search/open steps have no gate, so the forgery is made on the iteration-2 Send (not the first iteration).
+  const id = await replayAtLoopCard(w);
+  const sent0 = sentCount(w);
+  w.human.goAheads.push(tick());
+  await w.human.click("one at a time");
+  const gate = (await openGateId(w, id))!;
+  const c = await approveRaw(w, id, gate, true); // a forged [Yes, N] at iteration 2
+  assert.ok(c.ok, "it is still a Yes for this send");
+  assert.equal(await w.as(() => withUser(appDb(), w.user.id, (tx) => coverOf(tx, id))), undefined, "but no cover");
+  w.human.goAheads.push(tick());
+  if (c.ok) sendToRun(id, c.frame);
+  await w.idle();
+  assert.equal(sentCount(w) - sent0, 2);
+  assert.equal((await runOf(w, id)).status, "waiting_human", "send 3 asks on its own");
+});
+
+scenario("replay-changed-send-control-stops-and-ends-the-cover", {}, async (w) => {
+  const id = await replayAtLoopCard(w);
+  const sent0 = sentCount(w);
+  relabel(w, "Send now");
+  assert.ok(await yesAll(w, id));
+  assert.equal(sentCount(w) - sent0, 1, "the saved Send is gone: nothing else is clicked");
+  const run = await runOf(w, id);
+  assert.notEqual(run.status, "done");
+  assert.equal(run.loopState.cover, undefined, "the cover does not outlive the stop");
+});
