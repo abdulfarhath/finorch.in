@@ -67,3 +67,25 @@ test("CORE3 A3b: the run cap counts explorer rows and never the brain's chat row
   assert.equal(runCapUsed([row("chat", 900_000), row("explore", 1200)]), 1200);
   assert.equal(runCapUsed([row("explore", 20_000), row("explore", 11_000)]) >= 30_000, true, "explorer usage still reaches the cap");
 });
+
+test("CORE3 A3c: BRAIN_DAY_TOKEN_CAP sets the brain's daily budget; bad values give the default", async () => {
+  const { brainDayCapFromEnv, BRAIN_DAY_CAP } = await import("@orchesh/ai-proxy");
+  assert.equal(brainDayCapFromEnv(undefined), BRAIN_DAY_CAP);
+  assert.equal(brainDayCapFromEnv("150000"), 150000);
+  for (const bad of ["", "0", "-5", "abc", "1.5"]) assert.equal(brainDayCapFromEnv(bad), BRAIN_DAY_CAP, bad);
+});
+
+test("CORE3 A3c: the usage page counts like the caps", async () => {
+  const { countedOf } = await import("../usage");
+  assert.equal(countedOf({ input: 100, output: 100, cacheRead: 1000, cacheWrite: 800 }), 1300);
+});
+
+test("CORE3 A3c: the step the user does shows plain words: no raw [session.x] tag, a bare step id is Step N", async () => {
+  const { stepWords, brainVars } = await import("./context");
+  assert.equal(stepWords("Type [session.search_query] in the box"), "Type search query in the box");
+  assert.equal(stepWords("s03"), "Step 3");
+  assert.equal(stepWords("Click Send"), "Click Send");
+  const run = (intent: string) => brainVars({ turns: [], goal: "g", site: null, rules: [], run: { status: "waiting_human", mode: "training", done: [], waitingFor: { kind: "stuck", intent } } }, "hi").page!;
+  assert.match(run("s03"), /step the user does in the tab: "Step 3"/);
+  assert.doesNotMatch(run("Type [session.song] now"), /session\./);
+});

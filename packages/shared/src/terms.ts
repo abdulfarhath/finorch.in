@@ -157,7 +157,9 @@ export const USAGE_TERMS = {
   empty: "No tokens used yet.",
   note: "Raw token counts only. No billing.",
   monthLabel: "this month",
-  monthLine: (used: string, limit: string, pct: number) => `${used} of ${limit} tokens, ${pct}%`,
+  monthLine: (used: string, limit: string, pct: number) => `${used} of ${limit} tokens counted, ${pct}%`,
+  /** CORE3 A3c: the limit counts a cache read as 0.1 and a cache write as 1.25; the raw total is shown beside it. */
+  rawLine: (raw: string) => `${raw} raw tokens used. The limit counts a cache read as 0.1 and a cache write as 1.25.`,
   overLimit: "limit reached, AI calls stop until next month",
   overWarn: (pct: number) => `past your ${pct}% warning`,
   underWarn: (pct: number) => `under your ${pct}% warning`,

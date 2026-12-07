@@ -1,5 +1,6 @@
 /** Usage page reads (FX8.3). Every number is a SQL aggregate over ai_usage under RLS. Read only; tokens, never money. */
 import { aiUsage, eq, runs, skills, sql, users, type Tx } from "@orchesh/db";
+import { weightedTokens } from "@orchesh/ai-proxy";
 import type { RunStatus } from "@orchesh/shared";
 
 const sumOf = (col: (typeof aiUsage)["inputT" | "outputT" | "cacheReadT" | "cacheWriteT"]) =>
@@ -7,6 +8,10 @@ const sumOf = (col: (typeof aiUsage)["inputT" | "outputT" | "cacheReadT" | "cach
 
 /** Same window as the monthly cap in packages/ai-proxy (1st of the month, 00:00 UTC). */
 const MONTH_START = sql`date_trunc('month', now(), 'UTC')`;
+
+/** CORE3 A3: what the caps count (cache read 0.1x, cache write 1.25x; the same weights as packages/ai-proxy call.ts). */
+export const countedOf = (s: { input: number; output: number; cacheRead: number; cacheWrite: number }) =>
+  weightedTokens({ inputT: s.input, outputT: s.output, cacheReadT: s.cacheRead, cacheWriteT: s.cacheWrite });
 
 export type Split = { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
 
@@ -33,7 +38,7 @@ export async function monthSummary(tx: Tx, userId: string) {
     .from(aiUsage)
     .where(sql`${aiUsage.createdAt} >= ${MONTH_START}`);
   const split = withTotal(s ?? ZERO);
-  return { ...split, limit: u?.settings.monthlyTokenLimit ?? 2_000_000, warnPct: u?.settings.alertPct ?? 80 };
+  return { ...split, counted: countedOf(split), limit: u?.settings.monthlyTokenLimit ?? 2_000_000, warnPct: u?.settings.alertPct ?? 80 };
 }
 
 /** All time, the AI calls of one subagent's runs (History page, loop 9.9). */

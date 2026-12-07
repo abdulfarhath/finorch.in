@@ -8,6 +8,7 @@
  */
 import { findPii, maskPii, scanPii } from "@orchesh/ai-proxy";
 import { hintHasSecret, hintHasValue } from "../engine/hints";
+import { plain } from "../live-panel";
 
 export type IsValue = (words: string) => boolean;
 
@@ -270,6 +271,13 @@ const OPEN = new Set(["queued", "running", "waiting_human", "paused", "ready_to_
 /** True when the run can still take steer / pause / resume / stop. */
 export const runIsOpen = (r: BrainRun | null | undefined) => !!r && OPEN.has(r.status);
 
+/** CORE3 A3c: the step the user does, in plain words: a [session.x] tag is its name, a bare step id (s03) is "Step 3". */
+export function stepWords(intent: string): string {
+  const t = plain(intent);
+  const m = /^s0*(\d+)$/i.exec(t);
+  return m ? `Step ${m[1]}` : t;
+}
+
 /**
  * CORE3 A3c: why the run is not going on, as ONE fixed sentence chosen by code from CODE fields only: the gate kind,
  * the waiting kind, the run status, the failed tries and the act's op word. The explorer's own text (its reason, the
@@ -350,7 +358,7 @@ function pageData(f: BrainFacts, isValue?: IsValue): string {
   const lines: string[] = [];
   if (r.done.length) lines.push(`steps done: ${r.done.map((d, i) => `${i + 1}. ${pageItem(d, isValue, 80)}`).join(" ")}`);
   if (r.current) lines.push(`step in hand: ${pageItem(r.current, isValue, 120)}`);
-  if (r.waitingFor?.kind === "stuck") lines.push(`step the user does in the tab: ${pageItem(r.waitingFor.intent, isValue, 120)}`);
+  if (r.waitingFor?.kind === "stuck") lines.push(`step the user does in the tab: ${pageItem(stepWords(r.waitingFor.intent), isValue, 120)}`);
   const text = lines.join("\n");
   return !text ? "(none)" : text.length > PAGE_DATA_MAX ? `${text.slice(0, PAGE_DATA_MAX - 1)}…` : text;
 }
