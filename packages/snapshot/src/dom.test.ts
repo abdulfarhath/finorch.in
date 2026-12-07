@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { snapshot, textHash, toBudgetTable, toTable } from "./core.ts";
-import { dirOfRects, fromDom, type DomLike } from "./dom.ts";
+import { dirOfRects, fromDom, itemBox, type DomLike } from "./dom.ts";
 import { scanGates } from "./gates.ts";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
@@ -271,15 +271,37 @@ test("dirOfRects: right-aligned is out, left-aligned is in, full width and cente
   assert.equal(dirOfRects({ left: 5, right: 0 }, box), undefined, "no width");
 });
 
+test("D-rev36: rtl swaps the sides; a wide bubble at 360px still has a side", () => {
+  const box = { left: 0, right: 800 };
+  assert.equal(dirOfRects({ left: 10, right: 300 }, box, true), "out", "rtl: own bubbles sit on the left");
+  assert.equal(dirOfRects({ left: 500, right: 790 }, box, true), "in", "rtl: incoming sits on the right");
+  const narrow = { left: 0, right: 360 };
+  assert.equal(dirOfRects({ left: 72, right: 352 }, narrow), "out", "wide own bubble at 360px");
+  assert.equal(dirOfRects({ left: 8, right: 288 }, narrow), "in", "wide incoming bubble at 360px");
+});
+
+test("D-rev36: the ROW is judged, not the innermost text (a timestamp at the right edge of an incoming bubble)", () => {
+  const region = { left: 0, right: 800 };
+  // The incoming bubble row is on the left; its timestamp box sits at the bubble's right edge, which is past mid-line only for the text.
+  const row = { left: 10, right: 400 };
+  assert.equal(dirOfRects(itemBox([row], region)!, region), "in");
+  assert.equal(dirOfRects({ left: 360, right: 395 }, region), "in", "(the timestamp alone is left of the mid-line here)");
+  assert.equal(dirOfRects({ left: 410, right: 450 }, region), "out", "...but a timestamp box past the mid-line would read out if it were judged alone");
+  // A full-width row around the bubble: followed down its single children to the bubble.
+  assert.deepEqual(itemBox([{ left: 0, right: 800 }, { left: 400, right: 790 }], region), { left: 400, right: 790 });
+  assert.equal(itemBox([{ left: 0, right: 800 }, { left: 5, right: 795 }], region), undefined, "spans the region: no side");
+});
+
 test("fromDom + snapshot: dir rides on the text element of a log item; an item outside a list gets none", () => {
   const bubble = el("div", {}, [txt("hello there")]);
   const other = el("div", {}, [txt("a heading line")]);
   const root = el("div", {}, [el("div", { role: "log" }, [bubble]), other]);
-  const inLog = (n: DomLike) => (n === bubble ? "out" as const : undefined);
+  const inLog = (n: DomLike) => (n === bubble ? { dir: "out" as const, reg: 0 } : undefined);
   const { snapshot: s } = snapshot(fromDom(root, undefined, undefined, inLog), { url: "https://x.test/a" });
   const texts = s.els.filter((e) => e.role === "text");
   assert.equal(texts.length, 2);
   assert.deepEqual(texts.map((e) => e.dir), ["out", undefined]);
+  assert.deepEqual(texts.map((e) => e.reg), [0, undefined], "the region number rides on the item");
   assert.ok(!JSON.stringify(s).includes("hello there"), "value-blind: no text kept");
   const plain = snapshot(fromDom(root), { url: "https://x.test/a" }).snapshot;
   assert.equal(plain.page_sig, s.page_sig, "dir is not in the page signature");

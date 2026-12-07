@@ -75,7 +75,7 @@ import { ruleAskWords, siteKey } from "../memory/memory";
 import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { progressFrame, type ProgressStep } from "./progress-frame";
-import { handSeenOf, handSent } from "./hand-send";
+import { handSeenOf, handSent, refreshSeen } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
 import { asPost, checkPost, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
 import { paramHashes } from "./replay-v4";
@@ -1102,7 +1102,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
         kind, sig, stepId: stepIdOf(tr.nextNo), ...(target ? { target } : {}),
         ...(same?.filled ? { filled: same.filled } : {}), ...(same?.captcha ? { captcha: true as const } : {}),
         // D-rev35: the page as the SUBMIT gate first opened (kept when the same gate is asked again).
-        ...(kind === "SUBMIT" ? (() => { const seen = same?.seen ?? handSeenOf(tr.steps, snap); return seen ? { seen } : {}; })() : {}),
+        ...(kind === "SUBMIT" ? (() => { const seen = refreshSeen(same?.seen, handSeenOf(tr.steps, snap)); return seen ? { seen } : {}; })() : {}),
       };
       if (kind === "SUBMIT") tr.declinedSig = undefined;
       review = kind === "SUBMIT" && !o.reviewed && !tr.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0;
@@ -1409,7 +1409,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
   // user's Yes (the extension clicked, `clicked`) or a real send postcondition counts; else it is asked again.
   // D-rev35: unless the page proves a hand send, value-blind: the box was filled at the gate, is empty now, and the
   // count of outgoing items (geometry) grew.
-  if (g0.kind === "SUBMIT" && !post && !g0.clicked && !handSent(cur.tr.steps, g0.seen, snap)) return notSent(l, "unknown", g0);
+  if (g0.kind === "SUBMIT" && !post && !g0.clicked && !handSent(cur.tr.steps, g0.seen, snap)) return notSent(l, "unknown", g0, snap);
   if (post) {
     const v = await db(l, async (t) => post.kind === "submit"
       ? (snap.page_sig !== g0.sig ? { pass: true as const } : checkPost(post, await postPage(l, t, snap)))
@@ -1417,7 +1417,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
     const n = l.polls ?? 0;
     if (!v.pass && n < POST_POLL_MS.length) { l.polls = n + 1; askSnapshot(l, POST_POLL_MS[n]); return; }
     l.polls = 0;
-    if (!v.pass) return notSent(l, post.kind, g0);
+    if (!v.pass) return notSent(l, post.kind, g0, snap);
   }
   const still = after.next;
   await db(l, async (t) => {
@@ -1495,11 +1495,14 @@ function sendPost(tr: TrainingLoopState, g: NonNullable<TrainingLoopState["gate"
  * CORE2-4 (6.1 WAIT_APPROVE, "I pressed Send"): the page does not show the Send / Submit done: no step is saved, no
  * tick, the run waits again at the same place (the user presses it in the site, then "I pressed Send" again).
  */
-async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState["gate"]>) {
+async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState["gate"]>, snap?: Snapshot) {
   // D-rev30: an approve gate with a target is asked again ([Yes] works): one reply with the line that fits, then the card.
   if (g0?.kind === "SUBMIT" && g0.target) {
     const target = g0.target;
-    await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, textCard(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", controlWords(target), kind === "unknown")), l.runId));
+    // D-rev36: a Send that is not on the page (WhatsApp hides it while the box is empty): [Yes] cannot click it, so the line
+    // says to send it in the tab.
+    const shown = !snap || snap.els.some((e) => e.role === target.role && (target.label !== undefined ? e.label === target.label : e.key === target.key));
+    await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, textCard(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", shown ? controlWords(target) : undefined, kind === "unknown")), l.runId));
     return openTrainingGate(l, "SUBMIT", { announce: true, reviewed: true, target: target as unknown as SnapEl });
   }
   await db(l, async (t) => {

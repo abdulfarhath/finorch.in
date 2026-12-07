@@ -34,10 +34,12 @@ export interface WaOptions {
    * as WhatsApp Web does (CORE2-3: a learning run reloads its start page first, RC-4).
    */
   openAtLoad?: string;
+  /** D-rev36: messages already in every opened chat, oldest first: `["in" | "out", text]`. Default none. */
+  history?: readonly (readonly ["in" | "out", string])[];
 }
 
 export interface WaState {
-  readonly opts: Required<Omit<WaOptions, "openAtLoad">> & { openAtLoad?: string };
+  readonly opts: Required<Omit<WaOptions, "openAtLoad" | "history">> & { history: NonNullable<WaOptions["history"]> } & { openAtLoad?: string };
   /** Page loads so far (the rotation and the unread chat number). */
   loads: number;
 }
@@ -48,7 +50,7 @@ export function waWorld(o: WaOptions = {}): WaState {
   return {
     opts: {
       contacts: o.contacts ?? WA_CONTACTS, newOnTop: o.newOnTop ?? true, rotate: o.rotate ?? true, ignoreInput: o.ignoreInput ?? false,
-      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search",
+      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search", history: o.history ?? [],
       ...(o.openAtLoad ? { openAtLoad: o.openAtLoad } : {}),
     },
     loads: 0,
@@ -73,7 +75,7 @@ export function waPage(s: WaState): string {
     `<div role="listitem" class="item"><div role="row" tabindex="-1" aria-selected="false" class="row">`
     + `<div role="gridcell" aria-colindex="2" class="cell" style="cursor:pointer" data-i="${i}"><span class="avatar" aria-hidden="true"></span>`
     + `<span class="name" title="${esc(n)}">${esc(n)}</span>${i === 0 && s.opts.newOnTop ? `<span class="unread" aria-label="1 unread message">1</span>` : ""}</div></div></div>`).join("");
-  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, deadSearch: s.opts.deadSearch, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
+  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, deadSearch: s.opts.deadSearch, history: s.opts.history, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WhatsApp test</title><style>
 body{font:14px system-ui;margin:0;display:flex;height:100vh}
 #side{width:340px;border-right:1px solid #ccc;overflow:auto}
@@ -150,6 +152,13 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
       + '<button type="button" aria-label="Send">Send</button></footer>';
     document.getElementById("title").textContent = name;
     box = main.querySelector("[contenteditable]");
+    for (const h of cfg.history || []) {
+      const hb = document.createElement("div");
+      hb.className = "msg " + h[0];
+      if (h[0] === "out") hb.setAttribute("data-out", "1");
+      hb.textContent = h[1];
+      document.getElementById("log").appendChild(hb);
+    }
     render();
     box.addEventListener("beforeinput", (e) => {
       e.preventDefault();

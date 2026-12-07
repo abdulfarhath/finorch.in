@@ -208,18 +208,34 @@ export interface Box { left: number; right: number }
 /**
  * D-rev35: the side of a list / log item by geometry only: "out" when it is right-aligned in its container (its left
  * edge is past the container's mid-line, or its right gap is much smaller than its left gap), "in" when left-aligned
- * (the mirror), else undefined (centered, full width, or no width). No text, no word list, no site rule.
+ * (the mirror), else undefined (centered, full width, or no width). `rtl`: the region reads right to left, so the sides
+ * swap. No text, no word list, no site rule.
  */
-export function dirOfRects(item: Box, box: Box): "in" | "out" | undefined {
+export function dirOfRects(item: Box, box: Box, rtl = false): "in" | "out" | undefined {
   const w = box.right - box.left;
   if (!(w > 0) || !(item.right > item.left)) return undefined;
   const leftGap = item.left - box.left;
   const rightGap = box.right - item.right;
   const mid = box.left + w / 2;
-  const skew = (leftGap - rightGap) / w;
-  if (item.left >= mid || skew > 0.25) return "out";
-  if (item.right <= mid || skew < -0.25) return "in";
+  const skew = ((leftGap - rightGap) / w) * (rtl ? -1 : 1);
+  const past = rtl ? item.right <= mid : item.left >= mid;
+  const before = rtl ? item.left >= mid : item.right <= mid;
+  // A wide bubble in a narrow region (360px) is still lopsided: a tenth of the width is enough.
+  if (past || skew > 0.1) return "out";
+  if (before || skew < -0.1) return "in";
   return undefined;
+}
+
+/**
+ * D-rev36: the box that is judged for a list / log item: its ROW (the region's direct child), not the innermost text (a
+ * timestamp at the right edge of an incoming bubble must not make it "out"). A row that spans the region (WhatsApp's
+ * full-width row around a bubble) is followed down while it has one child, to the first box narrower than 90% of the
+ * region: that is the bubble. `chain` = the row's box, then each single child's box.
+ */
+export function itemBox(chain: readonly Box[], region: Box): Box | undefined {
+  const w = region.right - region.left;
+  for (const b of chain) if (b.right - b.left <= w * 0.9) return b;
+  return undefined; // spans the region all the way down: centered / full width, no side
 }
 
 /**
@@ -235,7 +251,7 @@ export function fromDom(
   isHidden?: (el: DomLike) => boolean | "self",
   isPointer?: (el: DomLike) => boolean,
   /** D-rev35: the side of an element that holds its own text in a list / log / scrolling region (geometry, see dirOfRects). */
-  dirOf?: (el: DomLike) => "in" | "out" | undefined,
+  dirOf?: (el: DomLike) => { dir?: "in" | "out"; reg: number } | undefined,
 ): SnapNode<DomLike> {
   const tag = (el.tagName ?? "").toLowerCase();
   const attrs: Record<string, string | undefined> = {};
@@ -280,7 +296,7 @@ export function fromDom(
   const node: SnapNode<DomLike> = { tag, attrs, text, children, ref: el, label, hidden: hid === true };
   if (row) node.row = true;
   if (hid === "self") node.hiddenSelf = true;
-  if (dirOf && !valueBearing && squash(text)) { const d = dirOf(el); if (d) node.dir = d; }
+  if (dirOf && !valueBearing && squash(text)) { const d = dirOf(el); if (d) { if (d.dir) node.dir = d.dir; node.reg = d.reg; } }
   if (iconName) node.iconName = true;
   if (!label) {
     const key = stableKey(el);

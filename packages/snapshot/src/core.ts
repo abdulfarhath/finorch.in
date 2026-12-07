@@ -42,6 +42,7 @@ export interface SnapNode<R = unknown> {
   children: readonly SnapNode<R>[];
   /** D-rev35: the place of this node's own text in a list / log / feed / scrolling region (adapter geometry). */
   dir?: "in" | "out";
+  reg?: number;
   /** Back-reference for the executor (e.g. the DOM element). Never serialised. */
   ref?: R;
 }
@@ -86,6 +87,8 @@ export interface SnapEl {
    * / full width. Direction only, never text.
    */
   dir?: "in" | "out";
+  /** D-rev36: the list / log / scrolling region (a small number, in order of first use) this text item sits in. */
+  reg?: number;
 }
 
 export interface Snapshot {
@@ -248,6 +251,7 @@ interface Raw<R> {
   row?: boolean;
   key?: string;
   dir?: "in" | "out";
+  reg?: number;
   ref?: R;
 }
 
@@ -284,7 +288,7 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
     for (const c of n.children) walk(c, out, true, layer);
     return;
   }
-  if (!quiet && norm(n.text)) out.push({ role: "text", name: n.text, isLabel: false, secret: false, layer, ...(n.dir ? { dir: n.dir } : {}), ref: n.ref });
+  if (!quiet && norm(n.text)) out.push({ role: "text", name: n.text, isLabel: false, secret: false, layer, ...(n.dir ? { dir: n.dir } : {}), ...(n.reg !== undefined ? { reg: n.reg } : {}), ref: n.ref });
   for (const c of n.children) walk(c, out, quiet, layer);
 }
 
@@ -328,7 +332,7 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     if (r.layer) el.layer = true;
     if (r.icon && el.label !== undefined) el.icon = true;
     if (r.row) el.row = true;
-    if (r.dir && el.role === "text") el.dir = r.dir;
+    if (el.role === "text") { if (r.dir) el.dir = r.dir; if (r.reg !== undefined) el.reg = r.reg; }
     if (r.secret) return { ...el, secret: true };
     if (r.key && el.label === undefined && CONTROL_ROLES.has(r.role) && !looksLikeValue(r.key)) el.key = r.key;
     if (r.state) el.state = r.state;

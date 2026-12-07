@@ -41,13 +41,33 @@ export function look(tab: Tab, staticSet?: ReadonlySet<string>): Look {
     const e = n as unknown as Element;
     return e instanceof w.Element && inlinePointer(e) && !inlinePointer(e.parentElement);
   };
-  // D-rev35: jsdom has no layout. A text item in a log / list / feed is laid out from its CSS: `margin-left:auto` =
-  // pushed to the right edge (the same side the real browser's geometry gives), else the left edge. dirOfRects judges.
+  // D-rev35/36: jsdom has no layout. An item's ROW (the region's direct child) is laid out from its CSS: `margin-left:auto`
+  // = pushed to the right edge, else the left edge; dirOfRects judges it as in the extension. A region is a log / list /
+  // feed or a box with overflow-y auto / scroll; its number is the order of first use.
+  const regions = new Map<Element, number>();
+  const regionOf = (e: Element): Element | null => {
+    const p = e.parentElement;
+    if (!p || p === w.document.body || p === w.document.documentElement) return null;
+    return ["log", "list", "feed"].includes(p.getAttribute("role") ?? "") || /auto|scroll|overlay/.test(w.getComputedStyle(p).overflowY) ? p : regionOf(p);
+  };
   const dirOf = (n: DomLike) => {
     const e = n as unknown as Element;
-    if (!(e instanceof w.Element) || !e.parentElement?.closest('[role="log"],[role="list"],[role="feed"]')) return undefined;
-    const right = w.getComputedStyle(e).marginLeft === "auto";
-    return dirOfRects(right ? { left: 400, right: 790 } : { left: 10, right: 400 }, { left: 0, right: 800 });
+    if (!(e instanceof w.Element)) return undefined;
+    const region = regionOf(e);
+    if (!region) return undefined;
+    if (!regions.has(region)) regions.set(region, regions.size);
+    const reg = regions.get(region)!;
+    let row: Element = e;
+    while (row.parentElement && row.parentElement !== region) row = row.parentElement;
+    const st = w.getComputedStyle(row);
+    const rtl = w.getComputedStyle(region).direction === "rtl";
+
+
+    const right = st.marginLeft === "auto";
+    // Only a message log has bubbles; a chat list's rows span the region (no side), as in the real browser.
+    if (region.getAttribute("role") !== "log") return { reg };
+    const dir = dirOfRects(right ? { left: 400, right: 790 } : { left: 10, right: 400 }, { left: 0, right: 800 }, rtl);
+    return dir ? { dir, reg } : { reg };
   };
   const r = snapshot(fromDom(w.document.body as unknown as DomLike, undefined, pointer, dirOf), {
     url: tab.url,

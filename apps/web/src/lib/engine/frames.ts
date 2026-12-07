@@ -23,6 +23,7 @@ const zEl = z.strictObject({
   icon: z.literal(true).optional(),
   /** D-rev35: a text item's side in a list / log (adapter geometry): out = right-aligned. Direction only. */
   dir: z.enum(["in", "out"]).optional(),
+  reg: z.int().min(0).max(1000).optional(),
   /**
    * A list / grid row shown as a button (@orchesh/snapshot `SnapEl.row`: a WhatsApp chat row). M3 C3: missing here,
    * every WhatsApp snapshot with a chat row failed this strict schema and was dropped with no log (run …4642).
