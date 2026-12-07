@@ -32,7 +32,7 @@ import {
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS
 } from "@orchesh/shared";
-import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
+import { diffSnapshots, scanGates, textHash, urlPattern, withoutSessionText, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { later } from "../later";
 import { modeForHosts } from "../gov";
@@ -43,20 +43,20 @@ import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } 
 import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
 import { fillFromOrder } from "../order-values";
 import { textCard } from "../orchestrator-chat";
-import { allowedHosts, explore, runTokenCap, tidy } from "./explorer";
+import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
 import { filesNote } from "../evidence-download";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
 import {
-  actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
+  actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, isSearchSubmit, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   approveTargetFor, manualLabels, nameFrom, stepIdOf,
 } from "./step-saver";
 import { seenOf } from "./seen";
 import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { cantReadCard, loadDecision, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
-import { ladderKey, nextClickRung, nextStuckRung, reaskNote, STUCK_REASK_NOTE, type Failed } from "./ladder";
+import { ladderKey, nextClickRung, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH } from "./explore-schema";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
@@ -334,7 +334,6 @@ async function advance(l: Live): Promise<void> {
         await db(l, (t) => updateTraining(t, l.runId, (x) => { x.steps = collapseRepeats(x.steps); x.recent = []; x.repeatWarnedAt = undefined; }));
         return humanStep(l, `the next step (the AI tried ${MAX_IDLE_CALLS} times and the page did not move on)`);
       }
-      await db(l, (t) => updateTraining(t, l.runId, (x) => { x.idle = { n: idle + 1, sig, saved: x.steps.length }; }));
     }
 
     // CORE3-A2 (owner decision, R7 changed): the rest of a list of safe acts the explorer sent in one call. Each entry is
@@ -349,12 +348,24 @@ async function advance(l: Live): Promise<void> {
     }
 
     // CORE3-A2 (plan row 3): a failed click goes down the retry ladder in code before the model is asked again.
-    let full = false;
+    let full = tr.ladder?.kind === "stuck"; // the re-ask after a STUCK also gets the full table
+    let lastError = tr.lastError;
     if (snap && tr.ladder?.go) {
       const r = await ladderStep(l, snap, tr);
       if (r === "sent" || r === "human") return;
       if (r === "again") continue;
       full = true; // "reask": the model gets the full table and the failure fact
+      lastError = (await current(l))?.tr.lastError; // the note the ladder just stored (tr above is from before it)
+    }
+
+    // B3 (CORE3-A2): only a MODEL call counts toward the idle cap. A code rung of the ladder or a batched entry is bounded by
+    // its own state and must not use up the calls the re-ask needs.
+    if (snap) {
+      const sig = snap.page_sig;
+      await db(l, (t) => updateTraining(t, l.runId, (x) => {
+        const n = x.idle && x.idle.sig === sig && x.idle.saved === x.steps.length ? x.idle.n : 0;
+        x.idle = { n: n + 1, sig, saved: x.steps.length };
+      }));
     }
 
     // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
@@ -364,7 +375,7 @@ async function advance(l: Live): Promise<void> {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           ...(full ? { full: true } : {}),
-          done: tr.steps.map((s) => s.intent), lastError: tr.lastError, snap: snap ?? null, before: l.changedFrom,
+          done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: l.changedFrom,
           note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
           filesNote(tr.files)].filter(Boolean).join("\n") || undefined, // D-158: kept downloads, names and types only
@@ -446,7 +457,7 @@ async function ladderStep(l: Live, snap: Snapshot, tr: TrainingLoopState): Promi
   const role = m?.[1] ?? "";
   const label = m && m[2] !== "" ? m[2] : undefined;
   const on = label === undefined ? undefined : snap.els.find((e) => e.role === role && e.label === label);
-  const failed: Failed = { id: on?.id ?? -1, role, ...(label !== undefined ? { label } : {}), ...(on?.search ? { search: true } : {}) };
+  const failed: Failed = { id: on?.id ?? -1, role, ...(label !== undefined ? { label } : {}), ...(isSearchSubmit(on) ? { search: true } : {}) };
   const typed = [...tr.steps].reverse().find((s) => s.op === "TYPE" && s.value && (s.target?.role === "textbox" || s.target?.role === "combobox"));
   const intent = lastIntent(tr);
   const rung = nextClickRung({ snap, state: st, failed, searchValue: typed?.value, note: reaskNote(intent, (tr.lastError ?? "it had no effect").slice(0, 100)) });
@@ -511,8 +522,11 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       if (graced) return "again";
       // CORE3-A2 (plan row 3): STUCK enters the ladder, not the human: one fresh look and a re-ask (full table, the
       // note that several fitting elements are not a reason to stop), then the human.
+      // Two or more rows tagged only [starts with session.x] (the "Ram" of Ramesh and Ramya) are the user's pick (D-rev9(4)): no re-ask.
+      const tags = await db(l, (t) => sessionValueTags(t, l.runId));
+      const several = startsWithOnlyRows(withoutSessionText(snap, tags.exact, tags.prefix)) >= 2;
       const stuckState = (await current(l))?.tr.ladder;
-      if (nextStuckRung(stuckState?.kind === "stuck" && stuckState.key === ladderKey(snap.page_sig) ? stuckState : undefined) === "look_and_reask") {
+      if (!several && nextStuckRung(stuckState?.kind === "stuck" && stuckState.key === ladderKey(snap.page_sig) ? stuckState : undefined) === "look_and_reask") {
         await db(l, (t) => updateTraining(t, l.runId, (tr) => {
           tr.ladder = { key: ladderKey(snap.page_sig), kind: "stuck", used: ["look"], tried: [] };
           tr.lastError = STUCK_REASK_NOTE;
@@ -590,7 +604,9 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     const typed = await searchBefore(l, snap, el);
     if (typed) return typed;
   }
-  if (act.op !== "SCROLL" && act.op !== "WAIT") {
+  // CORE3-A2: a rung of the retry ladder is code's own act (its other way is the same TYPE as the one just before), so the
+  // loop guard, which stops the MODEL repeating itself, does not apply to it.
+  if (act.op !== "SCROLL" && act.op !== "WAIT" && !l.rung) {
     const guard = await repeatGuard(l, snap, act, el, intent);
     if (guard !== "go") return guard;
   }
@@ -763,7 +779,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
         ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
         ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
         ...(post ? { post: post as { kind: string } } : {}), ...(o.heal ? { heal: true as const } : {}),
-        ...(a.submit ? { submit: true as const } : {}), ...(search ? { search: true as const } : {}), ...(o.ladder ? { ladder: true as const } : {}),
+        ...(a.submit ? { submit: true as const } : {}), ...(search && tgt?.role === "button" ? { search: true as const } : {}), ...(o.ladder ? { ladder: true as const } : {}),
       };
       if (act.plan_step && ls.plan) ls.planAt = Math.min(act.plan_step, ls.plan.length);
       tr.seen = seen;
@@ -989,7 +1005,7 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
  */
 function lookAgain(l: Live, inf: NonNullable<TrainingLoopState["inFlight"]>, after: Snapshot): boolean {
   if (inf.op !== "CLICK" || !l.result?.ok || (l.relooks ?? 0) >= MAX_RELOOKS) return false;
-  if (clickEffect(l.before, after, l.result.check, { search: l.before?.els.find((e) => e.id === inf.targetId)?.search === true }) !== "unsettled") return false;
+  if (clickEffect(l.before, after, l.result.check, { search: isSearchSubmit(l.before?.els.find((e) => e.id === inf.targetId)) }) !== "unsettled") return false;
   l.relooks = (l.relooks ?? 0) + 1;
   clearTimeout(l.timer);
   l.timer = setTimeout(() => void enqueue(l, "reply timeout", () => lostReply(l, inf.id)), REPLY_MS);
@@ -1015,7 +1031,7 @@ async function settleAct(l: Live, after: Snapshot) {
       if (!inf) return;
       tr.inFlight = undefined;
       const clicked = before?.els.find((e) => e.id === inf.targetId);
-      const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check, { search: clicked?.search === true }) : undefined;
+      const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check, { search: isSearchSubmit(clicked) }) : undefined;
       let verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
       // CORE2-4 (PC-1, PC-3): the act ran but the page does not show its postcondition: the step is NOT done (not
       // saved, no tick). An open_item that failed gets code's one self-heal next (healStep), once per step.

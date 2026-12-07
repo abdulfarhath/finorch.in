@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SnapEl, Snapshot } from "@orchesh/snapshot";
-import { ladderKey, nextClickRung, nextStuckRung, searchBox, type LadderState } from "./ladder";
+import { ladderKey, nextClickRung, nextStuckRung, searchBox, startsWithOnlyRows, type LadderState } from "./ladder";
 
 const snap = (els: Omit<SnapEl, "id">[]): Snapshot => ({ page_sig: "aaaa", url_path: "/", els: els.map((e, id) => ({ id, ...e })), text_hashes: [] });
 const PAGE = snap([
@@ -42,4 +42,16 @@ test("the search box is the one search text field; a secret field is never it", 
 test("STUCK gets one look and one re-ask, then the human", () => {
   assert.equal(nextStuckRung(undefined), "look_and_reask");
   assert.equal(nextStuckRung({ key: "k", kind: "stuck", used: ["look"], tried: [] }), "human");
+});
+
+test("rows tagged only [starts with session.x] are counted; an exact [session.x] row is not one of them", () => {
+  const masked = snap([
+    { role: "button", label: "[starts with session.contact]esh" },
+    { role: "button", label: "[starts with session.contact]ya" },
+    { role: "button", label: "[session.contact]" },
+    { role: "button", label: "Ravi" },
+  ]);
+  assert.equal(startsWithOnlyRows(masked), 2);
+  assert.equal(startsWithOnlyRows(snap([{ role: "link", label: "[starts with session.q] (official video)" }, { role: "link", label: "[starts with session.q] lyrics" }])), 0, "a list of videos is picked by place");
+  assert.equal(startsWithOnlyRows(snap([{ role: "button", label: "[starts with session.contact]esh" }, { role: "button", label: "Ravi" }])), 1);
 });

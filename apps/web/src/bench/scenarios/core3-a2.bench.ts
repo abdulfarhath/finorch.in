@@ -5,7 +5,7 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { lastRun, ytOrder } from "../harness/flows";
+import { lastRun, runSkill, savedSubagent, ytOrder } from "../harness/flows";
 import { liteScript, siteScript, viewOf, whatsappScript, youtubeScript, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
@@ -128,8 +128,10 @@ scenario("batch-stops-at-submit-gate", {}, async (w) => {
   // [type the message, click Send] in one answer: the message is typed, Send is a gate (D-cc2): nothing is sent before
   // the owner's Yes.
   let batched = 0;
+  const sendIds = new Set<number>();
   w.model.use({ explore_act: listPolicy((v, one) => {
     const send = v.rows.find((r) => r.role === "button" && r.label === "Send");
+    if (send) sendIds.add(send.id);
     if (one.op === "TYPE" && /type the message/.test(one.reason) && send) { batched++; return [one, { op: "CLICK", target_id: send.id, reason: "send the message" }]; }
     return [one];
   }) });
@@ -137,4 +139,101 @@ scenario("batch-stops-at-submit-gate", {}, async (w) => {
   assert.ok(batched >= 1, "the model sent a list that ends with Send");
   assert.equal(w.sent().length, 0, "nothing is sent before Yes");
   assert.equal((await lastRun(w))?.status, "ready_to_submit", "the run waits at the Send question");
+  // The SERVER holds the gate (D-cc2): no CLICK on Send was even sent to the extension before the owner's Yes, so this
+  // does not lean on the extension's own refusal.
+  assert.ok(sendIds.size > 0, "the model saw the Send button");
+  assert.deepEqual(dos(w).filter((a) => a.op === "CLICK" && a.target_id !== undefined && sendIds.has(a.target_id)), [], "no click on Send left the server before Yes");
+});
+
+/** The explorer's answers, recorded: what the model itself named (target ids per op), so a code act is told apart. */
+function recording(base: (req: Parameters<ReturnType<typeof siteScript>>[0]) => ExploreAnswer, named: ExploreAnswer[]) {
+  return (req: Parameters<typeof base>[0]) => { const a = base(req); named.push(a); return a; };
+}
+const ytSite = () => siteScript({ wa: whatsappScript(), yt: youtubeScript(), lite: liteScript() });
+
+scenario("ladder-elsewhere-saves-dead-button", { world: { yt: { deadSearch: 1, enterIgnored: true } } }, async (w) => {
+  // The first Search button does nothing and the page ignores Enter. The model only ever presses the first Search
+  // button; ONLY the code's ladder gets past it: the other way (type + Enter again), then the same label elsewhere.
+  const named: ExploreAnswer[] = [];
+  w.model.use({ explore_act: recording(ytSite(), named) });
+  await ytOrder(w, YT);
+  assert.equal(stuckFrames(w), 0, "no human step");
+  assert.match(watching(w), /^Now playing husn/i, "the run reached the video");
+  const modelTargets = new Set(named.filter((a) => a.op === "CLICK").map((a) => a.target_id));
+  const modelTypes = named.filter((a) => a.op === "TYPE").length;
+  const sent = dos(w);
+  assert.ok(sent.filter((a) => a.op === "TYPE" && a.submit === true).length > modelTypes, "code typed the search again with Enter (the other way), not the model");
+  assert.ok(sent.some((a) => a.op === "CLICK" && a.target_id !== undefined && !modelTargets.has(a.target_id)), "code pressed the same button elsewhere, an id the model never named");
+});
+
+scenario("ladder-reask-gets-full-table-and-failure-note", { world: { yt: { deadSearch: 2, enterIgnored: true, crowd: 120 } } }, async (w) => {
+  // All three Search buttons are dead; the link to the results is the last element of a long page (past the trimmed
+  // table). Code runs the other way and both other buttons, then re-asks the model with the FULL table and the failure
+  // note; only then is the link visible. A rung that fails is not a model try (3 tries would have stopped the run).
+  const named: ExploreAnswer[] = [];
+  const base = ytSite();
+  w.model.use({ explore_act: (req: Parameters<typeof base>[0]) => {
+    const v = viewOf(req);
+    const link = v.rows.find((r) => r.role === "link" && r.label === "Browse all results");
+    const a: ExploreAnswer = link && v.url === "/" ? { op: "CLICK", target_id: link.id, reason: "open the results" } : base(req);
+    named.push(a);
+    return a;
+  } });
+  await ytOrder(w, YT);
+  assert.equal(stuckFrames(w), 0, "no human step");
+  assert.match(watching(w), /^Now playing/i, "the run reached the video");
+  const calls = explorerCalls(w).filter((r) => viewOf(r).url === "/");
+  const sees = calls.map((r) => viewOf(r).rows.some((x) => x.label === "Browse all results"));
+  assert.ok(sees.includes(false), "the normal table was trimmed: the last link is not in it");
+  const reask = calls.find((r, i) => sees[i]);
+  assert.ok(reask, "the re-ask saw the last link: the table was the full one");
+  assert.match(reask!.user, /Code already pressed it another way/, "the re-ask carries the failure note");
+  assert.ok(dos(w).filter((a) => a.op === "CLICK").length >= 4, "the model's two presses and both other buttons ran");
+});
+
+scenario("stuck-on-several-starts-with-rows-goes-to-the-user", { world: { wa: { contacts: ["Amma", "Ramesh", "Ramya", "Ravi"] } }, invariants: false }, async (w) => {
+  // "Ram" matches Ramesh and Ramya (two rows tagged only [starts with session.contact]): the model says STUCK. Code does
+  // NOT send it back with "pick the first": even a model that obeys that note would open Ramesh's chat. The user picks.
+  const wa = whatsappScript();
+  w.model.use({ explore_act: (req: Parameters<ReturnType<typeof siteScript>>[0]) => {
+    const v = viewOf(req);
+    const a = wa(v);
+    const row = v.rows.find((r) => /\[starts with session\./.test(r.line) && r.role === "button");
+    return a.op === "STUCK" && /FIRST visible/.test(v.lastError) && row ? { op: "CLICK", target_id: row.id, reason: "first result" } : a;
+  } });
+  await w.human.say("message ram saying hi on whatsapp");
+  assert.deepEqual(w.ext.acts.filter((a) => a.op === "CLICK" && /^Ram/.test(a.label ?? "")), [], "no chat of Ram... was opened");
+  assert.equal(w.sent().length, 0, "nothing was sent");
+  assert.equal(stuckFrames(w), 1, "the user picks");
+  assert.ok(!explorerCalls(w).some((r) => /FIRST visible/.test(viewOf(r).lastError)), "the model was not told to pick the first");
+});
+
+scenario("click-on-search-box-is-a-normal-click", { world: { yt: { suggestOnClick: true } } }, async (w) => {
+  // The model clicks the search box first (rule 15) and in the same answer types the search. The click opens the
+  // suggestion list: that is a normal click that worked, not "the search has not run". Only the search BUTTON needs
+  // result evidence. The list [CLICK box, TYPE] is not dropped: one model call on the start page.
+  w.model.use({ explore_act: listPolicy((v, one) => {
+    const box = v.rows.find((r) => r.role === "textbox" && /^search/i.test(r.label ?? ""));
+    return one.op === "TYPE" && box && !v.done.some((d) => /open the search box/.test(d)) ? [{ op: "CLICK", target_id: box.id, reason: "open the search box" }, one] : [one];
+  }) });
+  await ytOrder(w, YT);
+  const onHome = explorerCalls(w).filter((r) => viewOf(r).url === "/").length;
+  assert.equal(onHome, 1, "one model call on the start page: the batch was kept");
+  assert.ok(w.ext.acts.some((a) => a.op === "CLICK" && a.label === "Search"), "the search box was clicked");
+  assert.ok(!explorerCalls(w).some((r) => /search has not run/.test(viewOf(r).lastError)), "the click was not judged as a search that did not run");
+  assert.match(watching(w), /^Now playing husn/i);
+  assert.equal(stuckFrames(w), 0);
+});
+
+scenario("replay-presses-enter-of-the-saved-search", {}, async (w) => {
+  // The saved skill has NO Search click (training searched with Enter): the step carries `submit`, and the replay
+  // sends it, so the search runs by Enter.
+  await ytOrder(w, YT, { save: "play a song" });
+  const sub = await savedSubagent(w);
+  const before = { dos: dos(w).length };
+  await runSkill(w, sub.id, "play kesariya on youtube");
+  const replay = dos(w).slice(before.dos);
+  assert.ok(replay.some((a) => a.op === "TYPE" && a.submit === true), "the replay's TYPE of the search carries submit");
+  assert.equal(replay.filter((a) => a.op === "CLICK" && (a as { label?: string }).label === "Search").length, 0, "no Search click in the replay: Enter did it");
+  assert.match(watching(w), /^Now playing kesariya/i);
 });

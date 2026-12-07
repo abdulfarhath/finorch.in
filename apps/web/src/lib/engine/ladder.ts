@@ -66,14 +66,25 @@ export function nextClickRung(i: { snap: Snapshot; state: LadderState; failed: F
   return { do: "human" };
 }
 
+/**
+ * Button rows (chat / record rows: the things a person or record is opened by) of the (masked) page that carry only the "[starts with session.x]" tag, no exact "[session.x]" one. Two or more
+ * of them is the contact choice ("Ram" matches "Ramesh" and "Ramya"): the user picks, no re-ask (D-rev9(4)). The tags are
+ * code's own markers in the label, not words of the page. Links are left out: a list of videos or products is
+ * picked by place ("first result") even when its titles start with the search.
+ */
+export function startsWithOnlyRows(masked: Snapshot): number {
+  return masked.els.filter((e) => e.role === "button" && e.label !== undefined && /\[starts with session\.[a-z0-9_]+\]/.test(e.label) && !e.label.includes("[session.")).length;
+}
+
 /** STUCK: one more look + re-ask, then the human. */
 export function nextStuckRung(state: LadderState | undefined): "look_and_reask" | "human" {
   return state && state.used.includes("look") ? "human" : "look_and_reask";
 }
 
 /** The note the model gets on the re-ask after a STUCK (page facts; no list of words). */
-export const STUCK_REASK_NOTE = "You answered STUCK, but several elements fitting the goal is not a reason to stop. Look at the page table again: "
-  + "pick the FIRST visible element that matches the goal (name it \"first result\" in reason) and act. Answer STUCK only if no element fits.";
+export const STUCK_REASK_NOTE = "You answered STUCK, but several results fitting a list goal (videos, products, plain rows) is not a reason to stop. "
+  + "Look at the page table again: pick the FIRST visible result that matches the goal (name it \"first result\" in reason) and act. "
+  + "Answer STUCK if no element fits, or if the choice is a person or record named by the user.";
 
 /** The note for a re-ask after a failed click: what failed, and that code already tried other ways. */
 export const reaskNote = (intent: string, why: string) =>

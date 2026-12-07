@@ -400,7 +400,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
  * and never in a form that holds a password box (a login form: R4 / D-cc1). The key goes to the box first (pages with
  * their own handler, YouTube); when the page did not take it, the form is submitted the way Enter in a field does.
  */
-function mayPressEnter(el: Element): boolean {
+export function mayPressEnter(el: Element): boolean {
   if (!(el instanceof HTMLInputElement) || !TEXT_TYPES.has(el.type)) return false;
   return !el.form?.querySelector('input[type="password"]');
 }
@@ -417,7 +417,8 @@ async function pressEnter(el: HTMLInputElement): Promise<void> {
   await new Promise<void>((r) => setTimeout(r, 120));
 }
 
-function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
+/** Exported for the unit test of the Enter path (execute-enter.test.ts). */
+export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
   if (el instanceof HTMLInputElement && el.type === "password") return fail("gate");
   if (el instanceof HTMLElement && el.isContentEditable && !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return typeEditable(el, req);
   if (!(el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type)))) return fail("no_match");

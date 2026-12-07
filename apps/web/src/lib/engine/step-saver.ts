@@ -109,6 +109,12 @@ export function clickEffect(before: Snapshot | undefined, after: Snapshot, check
   return view(before) === view(after) ? "none" : "changed";
 }
 
+/**
+ * CORE3-A2: the element is the SUBMIT control of a search (the search flag on a button). A search text box or combobox is
+ * not: clicking it only focuses it or opens its suggestions, which is a normal click (rule 15), never a "search that did not run".
+ */
+export const isSearchSubmit = (e: Pick<SnapEl, "role" | "search"> | undefined): boolean => e?.search === true && e.role === "button";
+
 /** CORE3-A2: two or more new links or list rows = a results region appeared (structure, no words). */
 function resultsAppeared(after: Snapshot, fresh: ReadonlySet<number>): boolean {
   return after.els.filter((e) => fresh.has(e.id) && (e.role === "link" || e.row === true)).length >= 2;
