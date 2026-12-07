@@ -18,6 +18,8 @@ import { beginExtend, canExtend, setRepeatCount } from "@/lib/engine/extend";
 import { approveCheck } from "@/lib/engine/approve";
 import { coverOf, grantCover } from "@/lib/engine/cover";
 import { finishExtend } from "@/lib/engine/finish";
+import { takeOverRun } from "@/lib/engine/api";
+import { steerRun } from "@/lib/engine/training";
 import { expandRepeat } from "@/lib/engine/repeat";
 import { scopeRunValues } from "@/lib/start-values";
 import { proposeFromOrder } from "@/lib/order-values";
@@ -545,4 +547,60 @@ scenario("can-extend-refuses-each-case", {}, async (w) => {
   // an old format recipe
   await rewriteSkill(w, sub.id, (r) => { const { format: _f, ...rest } = r as Recipe & { format?: 4 }; return rest as Recipe; });
   await refused(sub.id, undefined, /old format/, "format other than 4");
+});
+
+/** The owner said Yes for all three sends (the cover is granted, nothing is sent yet). */
+async function grantedCover(w: World): Promise<string> {
+  const sub = await learn(w);
+  const id = await startExtend(w, sub.id, WA, 3);
+  await reviewYes(w);
+  const c = await approveRaw(w, id, (await openGateId(w, id))!, true);
+  assert.ok(c.ok);
+  assert.ok(await w.as(() => withUser(appDb(), w.user.id, (tx) => coverOf(tx, id))), "the cover is granted");
+  return id;
+}
+
+scenario("take-over-ends-the-cover", {}, async (w) => {
+  const id = await grantedCover(w);
+  await w.as(() => withUser(appDb(), w.user.id, (tx) => takeOverRun(tx, { id: w.user.id }, id)));
+  assert.equal(await w.as(() => withUser(appDb(), w.user.id, (tx) => coverOf(tx, id))), undefined, "a take-over ends the cover");
+});
+
+scenario("steer-ends-the-cover", {}, async (w) => {
+  const id = await grantedCover(w);
+  const r = await w.as(() => withUser(appDb(), w.user.id, (tx) => steerRun(tx, id, "keep it short please")));
+  assert.notEqual(r.took, "no", `the steer was taken (${JSON.stringify(r)})`);
+  assert.equal(await w.as(() => withUser(appDb(), w.user.id, (tx) => coverOf(tx, id))), undefined, "a steer ends the cover");
+});
+
+scenario("a-different-submit-control-in-the-loop-asks-and-ends-the-cover", {}, async (w) => {
+  const sub = await learn(w);
+  const sent0 = sentCount(w);
+  const id = await startExtend(w, sub.id, WA, 3);
+  await reviewYes(w);
+  // After the first send the page's Send button is another control ("Submit report"): a SUBMIT that is not the loop's saved Send.
+  const btn = w.ext.tab!.document.querySelector<HTMLElement>("footer button")!;
+  btn.addEventListener("click", () => { btn.textContent = "Submit report"; btn.setAttribute("aria-label", "Submit report"); });
+  assert.ok(await yesAll(w, id));
+  assert.equal(sentCount(w) - sent0, 1, "only the first send went on the Yes for all");
+  const run = await runOf(w, id);
+  assert.equal(run.status, "waiting_human", "the other control asks on its own");
+  assert.equal(run.loopState.cover, undefined, "the cover ended when it opened");
+  const last = (await w.human.cards()).filter((c) => c.t === "text" && String(c.data.markdown).includes("Submit report")).at(-1);
+  assert.ok(last, "a card asks about the other control");
+  assert.ok(!/times\?/.test(String(last!.data.markdown)), "and it offers no cover");
+});
+
+scenario("a-changed-send-control-stops-the-loop-and-ends-the-cover", {}, async (w) => {
+  const sub = await learn(w);
+  const sent0 = sentCount(w);
+  const id = await startExtend(w, sub.id, WA, 3);
+  await reviewYes(w);
+  const btn = w.ext.tab!.document.querySelector<HTMLElement>("footer button")!;
+  btn.addEventListener("click", () => { btn.textContent = "Send now"; btn.setAttribute("aria-label", "Send now"); });
+  assert.ok(await yesAll(w, id));
+  assert.equal(sentCount(w) - sent0, 1, "the saved Send is not on the page any more: nothing else is clicked");
+  const run = await runOf(w, id);
+  assert.equal(run.status, "waiting_human", "the owner is asked");
+  assert.equal(run.loopState.cover, undefined, "the cover does not outlive the stop");
 });

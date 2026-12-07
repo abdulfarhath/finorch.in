@@ -2014,7 +2014,7 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
 
 async function humanStep(l: Live, intent: string, o: { load?: boolean } = {}) {
   await clearInFlight(l, undefined, false);
-  await db(l, (t) => updateTraining(t, l.runId, (tr) => { dropBatch(tr); tr.ladder = undefined; }));
+  await db(l, async (t) => { await endCover(t, l.runId); await updateTraining(t, l.runId, (tr) => { dropBatch(tr); tr.ladder = undefined; }); }); // EXT: the owner is asked, so no one-Yes cover goes on
   const text = intent.slice(0, 120) || "the next step";
   let tries = 0;
   let stepId = "";
