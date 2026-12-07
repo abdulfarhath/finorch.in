@@ -715,3 +715,17 @@ test("D-rev30: the controller answers itself when the engine is not live in this
   await handleUserEvent("chat-1", say("its done"), w.deps);
   assert.equal(w.replies.length, 1, "one reply from the controller (the brain words or the done line), never silence");
 });
+
+test("D-rev27 (F): an order with another action than the live run's is never a steer of that run", async () => {
+  const steerBrain = () => ({ intent: "steer", hint: "message chinnu saying hi" }) as Intent;
+  const live = world(ROWS.running!, steerBrain);
+  live.deps.steerIsOrder = async (_c, text) => text === "message chinnu saying hi";
+  await handleUserEvent("chat-1", say("message chinnu saying hi"), live.deps);
+  assert.ok(!names(live.calls).includes("steerRun"), "not handed to the running run");
+  assert.deepEqual(names(live.calls), ["newChat"], "a new order: its own chat (A7)");
+  // A real steer of the same task stays a steer.
+  const same = world(ROWS.running!, steerBrain);
+  same.deps.steerIsOrder = async () => false;
+  await handleUserEvent("chat-1", say("search the name first"), same.deps);
+  assert.deepEqual(names(same.calls), ["steerRun"]);
+});

@@ -8,7 +8,7 @@ import {
   and, createRun, eq, gateEvents, isNull, isTerminal, unpinRun, newTrainingState, putRunValue, rules, isNotNull, RunError, runs, skills,
   transition, updateTraining, type Tx,
 } from "@orchesh/db";
-import { zRunMode, SKILL_MSG_TERMS } from "@orchesh/shared";
+import { RELEARN_TERMS, zRunMode, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { applyRunMode, modeForHosts } from "../gov";
 import { controlRun, runStatusChanged } from "../runs";
@@ -20,6 +20,7 @@ import type { ExtStart } from "../tell-extension";
 import { subagentStartUrl } from "../start-url";
 import { appendRunCard } from "./replay-cards";
 import { kickTraining, openHost } from "./training";
+import { relearnDue } from "./relearn";
 
 /**
  * A refusal with a plain message for the user. A RunError, so the chat, the run page and the run controls show it
@@ -155,7 +156,11 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
     const run = await createRun(tx, {
       userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: r.mode, goal: r.goal,
       loopState: {
-        training: newTrainingState({ startUrl: old?.startUrl, guide: old?.guide, agentId: old?.agentId, domains: host ? [host] : old?.domains ?? [] }),
+        training: {
+          ...newTrainingState({ startUrl: old?.startUrl, guide: old?.guide, agentId: old?.agentId, domains: host ? [host] : old?.domains ?? [] }),
+          // D-rev26: a retried re-learn is still that skill's re-learn (a save is its next version, not a second skill).
+          ...(old?.relearnOf ? { relearnOf: old.relearnOf } : {}),
+        },
         ...(host ? { site: host } : {}),
       },
     });
@@ -165,6 +170,8 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
   }
   if (!r.skillId) throw new TrainingRefusedError(SKILL_MSG_TERMS.noRetry);
   const [sk] = await tx.select({ subagentId: skills.subagentId }).from(skills).where(eq(skills.id, r.skillId));
+  // D-rev25 (2, RC-9): a skill due a re-learn is not replayed a third time (the chat offers [learn again]).
+  if (sk && (await relearnDue(tx, sk.subagentId))) throw new TrainingRefusedError(RELEARN_TERMS.refused);
   const run = await createRun(tx, { userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: "prepare", subagentId: sk!.subagentId });
   await scopeRunValues(tx, { sessionId: r.sessionId, runId: run.id, keepRunId: r.id }); // CORE2-1 V-4: the retried run's own values
   await applyRunMode(tx, { id: run.id, skillId: run.skillId });

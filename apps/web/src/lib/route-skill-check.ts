@@ -25,16 +25,29 @@ export const sameHost = (a: string, b: string) => {
 };
 
 /**
- * The checked answer: the picked skill (or null) and the order's site (or null). `chatSite`: the chat's own site, used
- * for the site check only when the order names none ("message husn saying hello" in a WhatsApp chat).
+ * The checked answer: the picked skill (or null), the order's site (or null), the order's action and `askApp`.
+ * - The order names its site: the skill must be on it.
+ * - D-rev26/27: it names none. On the chat's own site (`chatSite`) the skill is kept and the site stays none ("message
+ *   husn saying hello" in a WhatsApp chat). Else the ONE skill that does the action gives the site (its first site: a
+ *   new site, its own tab), so "message chinnu saying hi" in a YouTube chat goes to WhatsApp.
+ * - No skill and no site, in a chat with a site: `askApp` ("Which app should I use?") unless the order's action is the
+ *   chat's stored one (`prev`, kept with the chat's last run; play and search follow each other). An unclear action or
+ *   no stored action asks too: the order is never typed into another site's run on a guess.
  */
+const FOLLOWS: Partial<Record<RouteAction, readonly RouteAction[]>> = { play: ["search"], search: ["play"] };
+
 export function checkRoutePick(
-  out: RouteSkillOut, skills: readonly RouteSkillEntry[], chatSite?: string | null,
-): { skill: RouteSkillEntry | null; site: string | null } {
+  out: RouteSkillOut, skills: readonly RouteSkillEntry[], chatSite?: string | null, prev?: RouteAction | null,
+): { skill: RouteSkillEntry | null; site: string | null; action: RouteAction; askApp: boolean } {
   const site = orderHost(out.site);
-  const where = site ?? orderHost(chatSite);
+  const chat = orderHost(chatSite);
+  const action = out.order_action;
   const s = skills.find((x) => x.id === out.skill_id);
-  const ok = !!s && !!where && s.sites.some((h) => sameHost(h, where))
-    && out.order_action !== "other" && out.order_action === out.skill_action;
-  return { skill: ok ? s : null, site };
+  const acts = !!s && action !== "other" && action === out.skill_action;
+  if (site) return { skill: acts && s!.sites.some((h) => sameHost(h, site)) ? s! : null, site, action, askApp: false };
+  if (acts && chat && s!.sites.some((h) => sameHost(h, chat))) return { skill: s!, site: null, action, askApp: false };
+  const other = acts ? orderHost(s!.sites[0]) : null;
+  if (acts && other) return { skill: s!, site: other, action, askApp: false };
+  const same = !!prev && prev !== "other" && action !== "other" && (action === prev || (FOLLOWS[prev] ?? []).includes(action));
+  return { skill: null, site: null, action, askApp: !!chat && !same };
 }

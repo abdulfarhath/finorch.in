@@ -168,6 +168,11 @@ export interface HandleDeps {
   transaction<T>(chatId: string, fn: (t: LockedChat) => Promise<T>): Promise<T>;
   /** ORCHESH_BRAIN (brain.ts brainOn). Off: buttons and "/" commands only. */
   brainOn: boolean;
+  /**
+   * D-rev27 (F): is this steer really a new order with another action than the live run's (the run's stored order
+   * action vs route_skill's reading of the words)? Then it is `new_order`, never handed to that run. Absent: no check.
+   */
+  steerIsOrder?(chatId: string, text: string): Promise<boolean>;
   /** check-wait.ts `checkWait` (default). CORE2-4 extends that function; a test may pass its own. */
   checkWait?: CheckWait;
   /**
@@ -462,7 +467,11 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
 
   const picked = await pick(chatId, event, view, allowed, deps);
   if ("reply" in picked) return done(view, { intent: null, action: null, ok: false, reply: picked.reply, ...(picked.buttons ? { buttons: picked.buttons } : {}) });
-  const intent = picked.intent;
+  // D-rev27 (F): words read as a steer of the live run that are an order of another action ("message chinnu saying hi"
+  // while a YouTube run plays) are a new order: never typed into that run's site.
+  const steerOrder = event.via === "words" && picked.intent.intent === "steer" && deps.steerIsOrder
+    && allowed.includes("new_order") && (await deps.steerIsOrder(chatId, event.text));
+  const intent: Intent = steerOrder && event.via === "words" ? { intent: "new_order", order: event.text } : picked.intent;
 
   // CORE2-2f: [done], the panel's continue and a typed done all decide to check_wait: look at the page first, here,
   // outside the transaction. A throw in the look is "unknown" (today's path).
@@ -494,7 +503,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
       // the same press or message may be tried again; the reply says what went wrong in plain words.
       if (!out.ok) throw new Rollback(out);
       // D-rev22 (6): the brain's card tools run here: after the allowed check, after the action, under the lock.
-      const brainSaid = picked.tools && t.cardTools ? (await t.cardTools(picked.tools, picked.words ?? "")).trim() || undefined : picked.words;
+      const brainSaid = steerOrder ? undefined : picked.tools && t.cardTools ? (await t.cardTools(picked.tools, picked.words ?? "")).trim() || undefined : picked.words;
       // The reply is written after the result: a code fact first, then the brain's words (only when it worked), then ours.
       // D-rev29: a done at an approve (Send / Submit) wait closes it and the engine answers (the run goes on, or asks
       // [Yes] again with "I do not see it sent yet"): one reply to one message, so none from here.

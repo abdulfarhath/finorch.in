@@ -58,6 +58,14 @@ interface DraftInput {
  * Writes the draft, ends the run (`done`) and appends the result card with [Save], all in the caller's tx.
  * Returns the draft skill id. Throws SkillIntegrityError when the steps do not form a valid skill.
  */
+/** D-rev25 (3): the re-learn's draft as the next version of `old` (writeDraft's tail, without a new subagent). */
+async function relearnDraft(
+  tx: Tx, d: DraftInput, recipe: Recipe, steps: Recipe["steps"], fieldmap: unknown, gates: unknown, old: { id: string; agentId: string; name: string },
+): Promise<string> {
+  const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: old.id, files: { "recipe.json": { ...recipe, name: old.name.slice(0, 40) }, "fieldmap.json": fieldmap, "gates.json": gates } as never });
+  return endWithDraft(tx, d, steps, skill.id, { name: old.name, agentId: old.agentId });
+}
+
 export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const name = (d.name?.trim() || nameOf(d.goal)).slice(0, 40);
   // Every saved skill is a parameterised format 4 recipe (SPEC-5 §5.2): a draft without one is normalised here.
@@ -72,7 +80,12 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   // CORE2-5 RN-2: the chat's agent (chats.agent_id of the run's chat; else the order's hint), else the agent of the
   // site. D-rev20 (review 8): else the draft waits under a candidate and the result card asks once (no new officer per
   // learning run; a new officer only when the user has none). No word-overlap guess.
-  const [own] = await tx.select({ chatId: runs.chatId }).from(runs).where(eq(runs.id, d.runId)).limit(1);
+  const [own] = await tx.select({ chatId: runs.chatId, ls: runs.loopState }).from(runs).where(eq(runs.id, d.runId)).limit(1);
+  // D-rev25 (3): a re-learn is saved as the next version of the skill it re-learns (same subagent, same agent): its
+  // failed replays stay on the old version, so it is not due any more, and route_skill reads the new version.
+  const relearnOf = own?.ls?.training?.relearnOf;
+  const [old] = relearnOf ? await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents).where(eq(subagents.id, relearnOf)).limit(1) : [];
+  if (old) return relearnDraft(tx, d, recipe, steps, fieldmap, gates, old);
   const chat = own?.chatId ? await chatAgentSkill(tx, own.chatId) : null;
   const hint = chat?.agentId ?? d.agentId;
   const chatAgent = hint ? (await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, hint)))[0]?.id : undefined;
@@ -98,7 +111,15 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   }).returning({ id: subagents.id });
 
   const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": gates } });
+  return endWithDraft(tx, d, steps, skill.id, { name, agentId, ...(ask ? { ask } : {}) });
+}
 
+/** The run ends `done` with its draft, and the result card with [Save] (the draft's name and agent). */
+async function endWithDraft(
+  tx: Tx, d: DraftInput, steps: Recipe["steps"], skillId: string, o: { name: string; agentId: string; ask?: unknown },
+): Promise<string> {
+  const skill = { id: skillId };
+  const { name, agentId, ask } = o;
   const [run] = await tx.select({ status: runs.status, loopState: runs.loopState }).from(runs).where(eq(runs.id, d.runId)).for("update");
   if (run && run.status !== "running" && run.status !== "ready_to_submit") await transition(tx, d.runId, "running");
   const ls = { ...(run?.loopState ?? {}), draftSkillId: skill.id, stepsExpected: steps.length };
@@ -110,7 +131,7 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const description = [`${steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
   // loop 9.6: the learning run's result card carries the name field and [Save] (no save_subagent card).
   const card = await resultCard(tx, d.runId, description);
-  const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : SKILL_MSG_TERMS.nameWithWord(name), agentId, ...(ask ? { choices: ask } : {}) };
+  const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : SKILL_MSG_TERMS.nameWithWord(name), agentId, ...(ask ? { choices: ask as never } : {}) };
   await appendRunCard(tx, d.userId, d.sessionId, { ...card, data: { ...(card.data as object), save } });
   return skill.id;
 }
