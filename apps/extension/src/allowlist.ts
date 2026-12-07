@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { authFetch } from "./device.ts";
-import { sameSite } from "@orchesh/shared";
 import { APP_ORIGIN } from "./config.ts";
 
 // Portal hosts the extension may run on. The server owns the list; the extension keeps no copy in storage.
@@ -34,6 +33,5 @@ export function isAllowedUrl(url: string | undefined, hosts: string[]): boolean 
   // Never the Orchesh app itself: in dev it is on `localhost` like the simulator (other port), and the run tab
   // picker took the app tab as the portal (first real-browser run). The app is not a portal on any host.
   if (u.origin === APP_ORIGIN) return false;
-  // D-core3-b5b: www and bare are one site (the shared rule; the server's search templates use it too), nothing broader.
-  return hosts.some((h) => sameSite(h, u.hostname)) && u.protocol === (u.hostname === "localhost" ? "http:" : "https:");
+  return hosts.includes(u.hostname) && u.protocol === (u.hostname === "localhost" ? "http:" : "https:");
 }

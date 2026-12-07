@@ -19,7 +19,7 @@
 import { withPressId } from "../../../../extension/src/press-id";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import { PROTOCOL_VERSION, clampMs, sameSite, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
+import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
@@ -77,7 +77,7 @@ export class FakeExtension {
   readonly framesOut: { runId: string; frame: ClientFrame; ok: boolean }[] = [];
   readonly acts: ActLog[] = [];
   /** Bench hook (D-core3-b5b): every OPEN `do` is answered with this failure (e.g. open_not_granted). */
-  refuseOpen?: { failure: "open_not_granted" | "open_not_allowed" | "invalid_act"; match: RegExp };
+  refuseOpen?: { failure: "open_not_granted" | "open_not_allowed" | "invalid_act" | "aborted"; match: RegExp };
   readonly progress: ProgressLog[] = [];
   /** Contract breaks the fake saw (server frame schema / seq): contract.bench.ts asserts none. */
   readonly violations: string[] = [];
@@ -334,7 +334,7 @@ export class FakeExtension {
     if (!URL.canParse(url)) return { ok: false, failure: "open_bad_url" };
     const u = new URL(url);
     if (u.username || u.password || !(u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "localhost"))) return { ok: false, failure: "open_bad_url" };
-    if (!hosts.some((h) => sameSite(h, u.hostname))) return { ok: false, failure: "open_not_allowed", host: u.hostname }; // mirrors allowlist.ts isAllowedUrl (D-core3-b5b)
+    if (!hosts.includes(u.hostname)) return { ok: false, failure: "open_not_allowed", host: u.hostname };
     return { ok: true };
   }
 

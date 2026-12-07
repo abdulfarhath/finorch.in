@@ -28,7 +28,7 @@ import {
   runValueHashes,
 } from "@orchesh/db";
 import {
-  isSecretName, labelOfName, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
+  isSecretName, labelOfName, sameSite, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS, CONTROL_TERMS
 } from "@orchesh/shared";
@@ -162,7 +162,10 @@ interface Live {
   /** D-core3-b5b: the act decide() is about to send is the direct search code made (the only act that may go as a direct OPEN). */
   directAct?: boolean;
   /** The template's host while a direct OPEN is in flight (names the site in messages; never the filled address). */
-  directSent?: string;
+  directSent?: { id: string; host: string; path: string };
+  /** The tag of a direct search that did not land on the site's own results address: code types it itself (see advance). */
+  directRetry?: string;
+  directRetryOpened?: boolean;
   /** A direct OPEN failed in this run: every search is typed from now on. */
   directFailed?: boolean;
   /** The user's hints when the cache rows were stored: a new hint empties the cache. */
@@ -378,6 +381,27 @@ async function advance(l: Live): Promise<void> {
       if (r === "again") continue;
       full = true; // "reask": the model gets the full table and the failure fact
       lastError = (await current(l))?.tr.lastError; // the note the ladder just stored (tr above is from before it)
+    }
+
+    // D-core3-b5c (N1): a direct search that did not land: code types the SAME search (same value tag) in the search box of the page
+    // it is on; with no search box, once back to the start page. The explorer is asked only after that.
+    if (snap && l.directRetry) {
+      const name = l.directRetry;
+      const box = searchBoxOf(snap);
+      const act: ExploreAct = { op: "TYPE", target_id: box?.id, value: name, reason: `search the ${name.slice(8).replace(/_/g, " ")}` };
+      if (box && box.search === true && (box.role === "textbox" || box.role === "combobox")) {
+        l.directRetry = undefined;
+        const decided = await decide(l, snap, act);
+        if (decided === "again") continue;
+        return;
+      }
+      if (!l.directRetryOpened && tr.startUrl) {
+        l.directRetryOpened = true;
+        const decided = await decide(l, snap, { op: "OPEN", url: tr.startUrl, reason: "back to the start page" });
+        if (decided === "again") continue;
+        return;
+      }
+      l.directRetry = undefined;
     }
 
     // D-core3-b5: the plan's next item is "Search the <noun>", the site has a search template, the page has a search box and the
@@ -842,6 +866,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   const direct: { url?: string } = {};
   const post = o.post ?? (await learnPost(l, snap, a)); // the direct path keeps the typed path's postcondition (and settleAct checks it shows the search, M1)
   let planItem: string | undefined;
+  let sentId: string | undefined;
   const sent = await db(l, async (t) => {
     const [run] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)).for("update");
     const [open] = await t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
@@ -868,6 +893,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
         ...(a.submit ? { submit: true as const } : {}), ...(search && tgt?.role === "button" ? { search: true as const } : {}), ...(o.ladder ? { ladder: true as const } : {}),
       };
       planItem = ls.plan?.[ls.planDone ?? 0];
+      sentId = id;
       if (act.plan_step && ls.plan) ls.planAt = Math.min(act.plan_step, ls.plan.length);
       tr.seen = seen;
       if (a.value) ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), a.value])].slice(0, 200);
@@ -887,7 +913,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   l.polls = 0;
   l.postVerdict = undefined;
   const ok = sendToRun(l.runId, { t: "do", act: direct.url ? { op: "OPEN", reason: a.reason, url: direct.url } : a, value_ttl_ms: VALUE_TTL_MS }, extra);
-  l.directSent = direct.url && tpl?.ok ? tpl.host : undefined;
+  l.directSent = direct.url && tpl?.ok && sentId ? { id: sentId, host: tpl.host, path: urlPattern(tpl.template.replace(/\{session\.[a-z0-9_]+\}/, "x")) } : undefined;
   direct.url = undefined; // D-core3-b5: the filled address leaves once, like the value
   extra.value = undefined; // B4.4: the value leaves once
   if (ok) l.sent.push("act");
@@ -996,6 +1022,7 @@ async function clearInFlight(l: Live, why: string | undefined, countTry: boolean
   l.result = undefined;
   await db(l, (t) => updateTraining(t, l.runId, (tr) => {
     tr.inFlight = undefined;
+    l.directSent = undefined; // N3: the act in flight is gone, so is the note that it was a direct OPEN
     if (why) tr.lastError = why.slice(0, 300);
     if (countTry) tr.tries += 1;
   }));
@@ -1131,7 +1158,7 @@ async function settleAct(l: Live, after: Snapshot) {
       const inf = tr.inFlight;
       if (!inf) return;
       tr.inFlight = undefined;
-      const wasDirect = !!l.directSent;
+      const direct = l.directSent?.id === inf.id ? l.directSent : undefined; // N3: only for the act this note belongs to
       l.directSent = undefined;
       const clicked = before?.els.find((e) => e.id === inf.targetId);
       const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check, { search: isSearchSubmit(clicked) }) : undefined;
@@ -1145,14 +1172,16 @@ async function settleAct(l: Live, after: Snapshot) {
         const p = /^\{([a-z][a-z0-9_]{0,39})\}$/.exec(post.header);
         if (p) tr.heal = { name: `session.${p[1]}`, intent: inf.reason, kind: post.kind };
       }
-      // D-core3-b5b (M1): a direct search address must land on a page that shows the search (some label holds the value, masked as
-      // [session.x] in the table). The OPEN itself proves nothing: a wrong address is a page too. Not saved; the search is typed next.
-      if (wasDirect && verdict.pass) {
-        const tags = await sessionValueTags(t, l.runId);
-        const masked = withoutSessionText(after, tags.exact, tags.prefix);
-        if (!masked.els.some((e) => /\[(?:starts with )?session\.[a-z0-9_]+\]/.test(e.label ?? ""))) {
-          verdict = { pass: false, why: "the page after the search address does not show the search" };
+      // D-core3-b5c (M1, N1): a direct search address passes when the tab landed on the template's own host and its own path and
+      // the page shows no error element (structure and the extension's own check only, no words, no value). A page that does not:
+      // not saved; code types the same search (same box tag) next. The page's result titles are not looked at.
+      if (direct && verdict.pass) {
+        const landed = !!l.host && sameSite(l.host, direct.host) && after.url_path === direct.path
+          && !after.els.some((e) => e.role === "error") && !r?.check?.new_error;
+        if (!landed) {
+          verdict = { pass: false, why: "the page after the search address is not the site's results page" };
           l.directFailed = true;
+          l.directRetry = inf.value;
         }
       }
       // A click that ran but showed no effect is not saved (no proof it worked), and it is remembered like an act

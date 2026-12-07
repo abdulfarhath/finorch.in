@@ -8,7 +8,7 @@
  * training loop register their handlers on import, exactly as server.ts does.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, agents, asc, chats, eq, messages, rules, runs, sql, uuidv7, type Db } from "@orchesh/db";
+import { agents, asc, chats, eq, messages, rules, runs, sql, uuidv7, type Db } from "@orchesh/db";
 import { liteRoute } from "../../../../simulator/src/lite";
 import { waPage, waWorld, ytPage, ytWorld, type WaOptions, type WaState, type YtOptions, type YtState } from "../../../../simulator/src/fixtures/index";
 import { gatewayIdle, startGateway } from "@/lib/ws/gateway";
@@ -24,6 +24,7 @@ import { FakeExtension } from "./ext";
 import { installClock, sleepReal, timersPending } from "./clock";
 import { ScriptedModel, type Policy } from "./model";
 import { Human } from "./human";
+import { allowlistHosts } from "@/lib/allowlist-hosts";
 import { setSearchTemplates } from "@/lib/engine/search-template";
 
 export const HOSTS = { wa: "whatsapp.test", yt: "youtube.test", lite: "portal.test" } as const;
@@ -91,9 +92,9 @@ export class World {
 
   /** Hosts with a confirmed allow rule (the extension's allow-list route). */
   async allowedHosts(): Promise<string[]> {
-    const rows = await this.db.owner.select({ d: rules.domain }).from(rules)
-      .where(and(eq(rules.userId, this.user.id), eq(rules.verdict, "allow"), sql`${rules.approvedAt} is not null`));
-    return rows.map((r) => r.d);
+    const rows = await this.db.owner.select({ domain: rules.domain, verdict: rules.verdict, approvedAt: rules.approvedAt, reviewNeeded: rules.reviewNeeded }).from(rules)
+      .where(eq(rules.userId, this.user.id));
+    return allowlistHosts(rows); // the same function as GET /api/extension/allowlist
   }
 
   /** The page state the invariants read at a progress frame (fixture facts only; no snapshot). */

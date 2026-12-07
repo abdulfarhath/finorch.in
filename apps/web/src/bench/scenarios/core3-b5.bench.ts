@@ -10,7 +10,7 @@ import { controllerEvents, messages } from "@orchesh/db";
 import { lastRun, runSkill, savedSubagent, typedOn, ytOrder } from "../harness/flows";
 import { intentReply } from "../harness/brain-policy";
 import { sectionOf } from "../harness/model";
-import { sql } from "@orchesh/db";
+import { rules, sql } from "@orchesh/db";
 import { viewOf, youtubeScript, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
 import { i9 } from "../harness/invariants";
 import { scenario } from "../harness/scenario";
@@ -180,12 +180,58 @@ scenario("long-value-is-typed-not-opened", { invariants: false, world: { searchT
   assert.equal(opens(w).filter((u) => u.includes("search_query")).length, 0);
 });
 
-scenario("wrong-page-after-direct-open-is-not-saved", { world: { searchTemplates: [{ host: "youtube.test", url: "https://youtube.test/nowhere?search_query={session.q}" }], ...SONG } }, async (w) => {
-  // The template leads to a page that does not show the search: the step is not saved as passed; the run types the search.
+scenario("wrong-page-after-direct-open-is-not-saved", { world: { searchTemplates: [TPL], ...SONG } }, async (w) => {
+  // The site sends the address on to another page (a consent page) once: the OPEN did not land on the template's own path. The
+  // step is not saved as passed; code types the same search in that page's search box (no model call for it).
+  let first = true;
+  w.browser.serve("youtube.test", ({ url }) => {
+    if (url.pathname === "/results" && first) { first = false; return { go: "/consent" }; }
+    return ytPage(w.yt, url.pathname === "/consent" ? "/" : url.pathname + url.search);
+  });
   await ytOrder(w, YT);
-  assert.ok(opens(w).some((u) => u.includes("/nowhere")), "the direct address was tried");
-  assert.deepEqual(typedOn(w, "youtube.test"), ["husn song"], "then the search was typed");
+  assert.deepEqual(typedOn(w, "youtube.test"), ["husn song"], "code typed the search on the page it landed on");
+  assert.equal(explorerCalls(w).filter((r) => viewOf(r).url === "/consent").length, 0, "the explorer was not asked on the consent page");
   assert.match(watching(w), /^Now playing husn/i);
+});
+
+scenario("results-without-the-value-in-titles-still-save-the-search", { invariants: false, world: { searchTemplates: [TPL], explorer: { yt: (v) => v.url.startsWith("/results")
+  ? { op: "CLICK", target_id: v.rows.find((r) => r.role === "link")!.id, reason: "play the first result" }
+  : v.url.startsWith("/watch") ? { op: "DONE", reason: "plays" } : youtubeScript({ query: "session.song" })(v) } } }, async (w) => {
+  // A real results page: the titles hold neither the value nor start with it. The direct search still passes (own host and path),
+  // so the TYPE step is saved and the replay from home can type it.
+  w.browser.serve("youtube.test", ({ url }) => {
+    if (url.pathname === "/results") return { html: `<!doctype html><html><body><main><form role="search" action="/results" method="get"><input type="text" name="search_query" aria-label="Search" value="kept"></form><h1>Results</h1><a href="/watch?v=1" aria-label="Husn - Anuv Jain (Official Video)">Husn - Anuv Jain (Official Video)</a></main></body></html>` };
+    if (url.pathname === "/watch") return { html: `<!doctype html><html><body><main><h1 id="now">Now playing Husn</h1><button>Like</button><button>Share</button></main></body></html>` };
+    return ytPage(w.yt, url.pathname + url.search);
+  });
+  await ytOrder(w, YT, { save: "play a song" });
+  assert.deepEqual(typedOn(w, "youtube.test"), [], "the learning run opened the address");
+  const sub = await savedSubagent(w);
+  await runSkill(w, sub.id, "play kesariya on youtube");
+  assert.deepEqual(typedOn(w, "youtube.test"), ["kesariya"], "the replay from home types the saved search step");
+  assert.equal((await lastRun(w))?.status, "done");
+});
+
+scenario("a-direct-note-does-not-outlive-its-act", { world: { searchTemplates: [{ host: "youtube.test", url: "https://youtube.test/search?search_query={session.q}" }], ...SONG } }, async (w) => {
+  // The direct OPEN is stopped by the user ("aborted"): the act is gone. The typed search that follows is judged as a typed
+  // search (its page is /results, not the template's /search) and is saved.
+  w.ext.refuseOpen = { failure: "aborted", match: /search_query/ };
+  await ytOrder(w, YT);
+  assert.deepEqual(typedOn(w, "youtube.test"), ["husn song"]);
+  const steps = ((await lastRun(w))!.loopState as { training?: { steps?: { op: string }[] } }).training?.steps ?? [];
+  assert.ok(steps.some((s) => s.op === "TYPE"), "the typed search step was saved");
+  assert.match(watching(w), /^Now playing husn/i);
+});
+
+scenario("a-stop-rule-on-the-sibling-keeps-it-off-the-list", { world: { searchTemplates: [{ host: "www.youtube.test", url: "https://www.youtube.test/results?search_query={session.q}" }], ...SONG } }, async (w) => {
+  // youtube.test is allowed; the user's own rule for www.youtube.test is STOP. The allow-list does not add it, so the direct OPEN
+  // is refused by the browser and the search is typed.
+  serveAlso(w, "www.youtube.test");
+  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: "www.youtube.test", action: "*", verdict: "stop", excerpts: ["Bench: the user stopped it."], approvedBy: w.user.id, approvedAt: new Date() });
+  assert.equal((await w.allowedHosts()).includes("www.youtube.test"), false, "www is off the list");
+  await ytOrder(w, YT);
+  assert.deepEqual(typedOn(w, "youtube.test"), ["husn song"], "typed");
+  assert.equal(w.ext.acts.filter((a) => a.op === "OPEN" && a.url.includes("www.youtube.test")).length, 0, "the address was not opened (refused by the allow-list)");
 });
 
 scenario("a-hint-ends-the-cache", { invariants: false, world: script }, async (w) => {
