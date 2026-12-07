@@ -55,6 +55,22 @@ const USERNAME = /\b(user ?name|user ?id|login id)\b/i;
 const SEND = /^\s*send\b/i;
 /** Longer checkbox / radio labels are content rows, not gate controls. */
 const CHOICE_LABEL_MAX = 60;
+// D-core3-a1-1: a control's OWN label is short. A button / tab names its act in a few words ("Submit with DSC",
+// "Proceed to Pay"); a long phrase is the text of a card, row or media title, which is content and never a gate.
+// A link is a pointer to content unless its label is as short as a control name (an old portal's <a> submit).
+// Decided by the label's shape (length, words, a [session.x] value tag), never by which words it holds.
+const CONTROL_LABEL_MAX = 40;
+const CONTROL_WORDS_MAX = 5;
+const LINK_LABEL_MAX = 30;
+const LINK_WORDS_MAX = 3;
+const VALUE_TAG = /\[[^\]]*session\.[^\]]*\]/;
+const wordsOf = (label: string) => label.trim().split(/\s+/).filter(Boolean).length;
+/** True when `label` is short enough to be a control's own name (not the text of the content around it). */
+export function isOwnLabel(label: string, role: Role = "button"): boolean {
+  if (VALUE_TAG.test(label)) return false; // a value tag marks user content (a row, a result, a typed value)
+  const link = role === "link";
+  return label.trim().length <= (link ? LINK_LABEL_MAX : CONTROL_LABEL_MAX) && wordsOf(label) <= (link ? LINK_WORDS_MAX : CONTROL_WORDS_MAX);
+}
 const DECLARATION = /\b(hereby|solemnly|declare|declaration|undertake|undertaking)\b/i;
 const CERTIFICATE = /\bcertificate\b/i;
 const FIELDS = new Set<Role>(["textbox", "combobox", "checkbox", "radio", "file"]);
@@ -65,7 +81,9 @@ const CONTEXT = new Set<Role>(["heading", "text", "error"]);
  * the page has a gate when it is there. Not `opens` = guarded only (code does not act on it, no gate opens).
  */
 export function gateOfControl(role: Role, label: string, secret = false): { kind: GateKind; opens: boolean } | undefined {
-  const kind = kindOf(label);
+  // D-core3-a1-1: only a control's own short label names a gate. Headings, text and long labels are content.
+  const own = (role === "button" || role === "tab" || role === "link") && !secret ? isOwnLabel(label, role) : true;
+  const kind = own ? kindOf(label) : undefined;
   if (secret) return { kind: kind ?? K.LOGIN, opens: true }; // password / OTP / captcha input (V6); unnamed secret = password
   if (role === "textbox") {
     if (kind && TEXTBOX_KINDS.has(kind)) return { kind, opens: true };
@@ -140,7 +158,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
   }
   // Login: a password field (above), or a user name field together with a login button. A link is never enough.
   const users = live.filter((e) => e.role === "textbox" && !e.secret && USERNAME.test(e.label ?? ""));
-  const logins = live.filter((e) => e.role === "button" && !e.row && kindOf(e.label ?? "") === K.LOGIN);
+  const logins = live.filter((e) => e.role === "button" && !e.row && isOwnLabel(e.label ?? "") && kindOf(e.label ?? "") === K.LOGIN);
   if (found.has(K.LOGIN) || (users.length > 0 && logins.length > 0)) for (const el of [...users, ...logins]) open(K.LOGIN, el);
 
   // On a page with a gate signal the rest of the gate is the human's too: every button ("Proceed", "Verify",
@@ -150,7 +168,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
     const first = RULES.find((r) => found.has(r.kind))?.kind ?? K.SUBMIT;
     for (const el of live) {
       if (controls.has(el.id)) continue;
-      const kind = kindOf(el.label ?? "");
+      const kind = isOwnLabel(el.label ?? "", el.role) ? kindOf(el.label ?? "") : undefined;
       const gate = el.role === "button" ? kind ?? first
         : el.role === "link" || el.role === "tab" ? kind
         : el.role === "combobox" && found.has(K.DSC) && CERTIFICATE.test(el.label ?? "") ? K.DSC
@@ -162,7 +180,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
   }
   // Headings and static text only add context to a gate already open.
   for (const el of snapshot.els) {
-    if (!CONTEXT.has(el.role) || !el.label) continue;
+    if (!CONTEXT.has(el.role) || !el.label || !isOwnLabel(el.label)) continue; // a long heading is content, not part of the gate
     const kind = kindOf(el.label);
     if (kind && found.has(kind)) found.get(kind)!.push(el.id);
   }
@@ -181,4 +199,51 @@ export function scanGates(snapshot: Snapshot): GateScan {
     names.some(typable);
   if (loginFill) for (const u of names) if (typable(u)) controls.delete(u.id);
   return { gates, controls, fillFirst: captchaFill || loginFill };
+}
+
+/** What a page element is, as far as a gate is concerned (tag / type / role attribute strings only; no DOM types). */
+export interface ControlFacts {
+  tag: string;
+  /** `type` attribute of an input / button. */
+  type?: string | null;
+  /** `role` attribute. */
+  role?: string | null;
+  /** Candidate own labels: aria-label, title, the value of a button input, the element's text. Each is judged alone. */
+  labels: readonly (string | null | undefined)[];
+}
+
+const BUTTON_INPUT = new Set(["submit", "button", "reset", "image"]);
+
+/** The control role of an element, or undefined when it is not a control (a heading, a list row, a card, media). */
+export function controlRoleOf(f: Pick<ControlFacts, "tag" | "type" | "role">): Role | undefined {
+  const tag = f.tag.toLowerCase();
+  const role = (f.role ?? "").trim().toLowerCase();
+  if (role) {
+    if (role === "button" || role === "menuitem" || role === "menuitemcheckbox") return "button";
+    if (role === "tab") return "tab";
+    if (role === "link") return "link";
+    if (role === "checkbox" || role === "radio") return role;
+    return undefined;
+  }
+  const type = (f.type ?? "").toLowerCase();
+  if (tag === "button") return "button";
+  if (tag === "input") return BUTTON_INPUT.has(type) ? "button" : type === "checkbox" || type === "radio" ? type : undefined;
+  if (tag === "a") return "link";
+  return undefined;
+}
+
+/**
+ * The shared gate rule for ONE live element (the extension page check) with the same rule as `gateOfControl` on the
+ * snapshot (the server scan): the element must be a real control, and its own short label names the gate.
+ */
+export function gateOfFacts(f: ControlFacts): { kind: GateKind; opens: boolean } | undefined {
+  const role = controlRoleOf(f);
+  if (!role) return undefined;
+  for (const l of f.labels) {
+    const label = (l ?? "").replace(/\s+/g, " ").trim();
+    if (!label) continue;
+    const g = gateOfControl(role, label);
+    if (g) return g;
+  }
+  return undefined;
 }

@@ -408,10 +408,12 @@ export class FakeExtension {
         failure = r.reply.ok ? undefined : r.reply.failure;
         this.acts.push({ runId, tabId: tab.id, url: at.url, op: act.op, label: el?.label, role: el?.role, reply: failure ?? "ok", at: started });
         if (failure === "gate") {
-          const kind = (act.target_id === undefined ? undefined : at.scan.controls.get(act.target_id)) ?? at.scan.gates[0]?.kind ?? "BLOCKED";
+          // D-core3-a1-2 (background.ts): no matched kind = no local gate; the refusal is reported and the server decides.
+          const kind = (act.target_id === undefined ? undefined : at.scan.controls.get(act.target_id)) ?? at.scan.gates[0]?.kind;
+          if (kind === undefined) return this.send({ t: "result", ok: false, failure });
           this.gate = kind;
           this.send({ t: "gate", gate: kind });
-          return this.send({ t: "result", ok: false, failure });
+          return this.send({ t: "result", ok: false, failure, gate_kind: kind });
         }
       }
     }

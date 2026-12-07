@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SnapEl, Snapshot } from "./core.ts";
-import { scanGates } from "./gates.ts";
+import { gateOfControl, gateOfFacts, scanGates } from "./gates.ts";
 
 const page = (els: Omit<SnapEl, "id">[]): Snapshot => ({ page_sig: "p", url_path: "/login", text_hashes: [], els: els.map((e, id) => ({ ...e, id })) });
 const user = (state: "empty" | "filled"): Omit<SnapEl, "id"> => ({ role: "textbox", label: "User name", state });
@@ -76,4 +76,39 @@ test("D-rev11 user-name boxes: email / mobile / login labels, a key when there i
 test("D-rev11 an ordinary box far from the password (other fields between) is not a user name", () => {
   const s = page([{ role: "textbox", label: "Customer reference", state: "empty" }, { role: "button", label: "Go" }, pass, login]);
   assert.equal(scanGates(s).fillFirst, false);
+});
+
+test("D-core3-a1-1 a media title is content: a heading, a list row, a long link or a long button never gates", () => {
+  const title = "Harry Styles - Sign of the Times (Official Video)";
+  assert.equal(gateOfControl("link", title), undefined, "a long link is a pointer to content");
+  assert.equal(gateOfControl("button", title), undefined, "a long label is a row, not a control name");
+  assert.equal(gateOfControl("tab", title), undefined);
+  assert.equal(gateOfControl("heading", title), undefined);
+  const s = scanGates(page([{ role: "heading", label: title }, { role: "link", label: title }, { role: "link", label: "Sign of the Times Lyrics (Harry Styles)" }]));
+  assert.deepEqual(s.gates, []);
+  assert.equal(s.controls.size, 0, "nothing on a results page is a gate control");
+});
+
+test("D-core3-a1-1 the same rule on a live element: only a real control with its own short label can gate", () => {
+  const title = "Harry Styles - Sign of the Times (Official Video)";
+  assert.equal(gateOfFacts({ tag: "H3", labels: [title] }), undefined, "a heading");
+  assert.equal(gateOfFacts({ tag: "LI", role: "listitem", labels: [title, "Sign with DSC"] }), undefined, "a list row, even with a gate-worded label");
+  assert.equal(gateOfFacts({ tag: "DIV", labels: ["Sign with DSC"] }), undefined, "a plain div is no control");
+  assert.equal(gateOfFacts({ tag: "A", labels: [title, title] }), undefined, "a link to a video");
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: [title, "Play"] }), undefined, "a long aria-label does not make a button a gate");
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Sign with DSC"] })?.kind, "DSC");
+  assert.equal(gateOfFacts({ tag: "INPUT", type: "submit", labels: ["Submit"] })?.kind, "SUBMIT");
+  assert.equal(gateOfFacts({ tag: "DIV", role: "button", labels: ["Proceed to Pay"] })?.kind, "PAYMENT");
+  assert.equal(gateOfFacts({ tag: "A", labels: ["Sign with DSC"] })?.opens, false, "a short link names an act: guarded, opens no gate");
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Sign in"] }), undefined, "a bare Sign in button needs a login field (scanGates)");
+});
+
+test("D-core3-a1-1 a real DSC button still opens its gate beside content titles", () => {
+  const s = scanGates(page([
+    { role: "heading", label: "Harry Styles - Sign of the Times (Official Video)" },
+    { role: "link", label: "Harry Styles - Sign of the Times (Official Video)" },
+    { role: "button", label: "Submit with DSC" },
+  ]));
+  assert.deepEqual(s.gates.map((g) => g.kind), ["DSC"]);
+  assert.deepEqual(s.gates[0]!.elementIds, [2], "only the button (no heading of another text)");
 });

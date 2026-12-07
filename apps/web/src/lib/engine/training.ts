@@ -837,7 +837,9 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   l.result = { ok: msg.ok, failure, check };
   if (!failure || !NO_SNAPSHOT.has(failure)) return; // the snapshot follows
   // No snapshot follows (CONTRACT §5.3): decide now.
-  if (failure === "gate") return clearInFlight(l, undefined, false); // the act did not run; the `gate` frame opens the gate
+  // The act did not run; the `gate` frame (sent before this result) opened the gate. D-core3-a1-2: no gate open means
+  // the extension matched no gate (it never opens one by itself now): a failed try like any refusal, never a hand-over.
+  if (failure === "gate" && (cur.openGate || cur.tr.phase === "gate")) return clearInFlight(l, undefined, false);
   if (failure === "paused" || failure === "taken_over" || failure === "human_step") return clearInFlight(l, undefined, false);
   if (failure === "aborted") {
     // M12 J6: the user stopped this step (abort_step): not a failed try. Look again; the explorer gets the guidance.
@@ -2158,6 +2160,8 @@ async function onOpen(runId: string) {
     if (now.tr.phase === "ask" && now.tr.ask?.length && !now.tr.held && now.status === S.waiting_human) return askFromOrderAgain(l, now.tr.ask);
     if (now.tr.phase === "away" && !now.tr.held && now.status !== S.paused) return askSnapshot(l); // is the tab back?
     if (now.tr.phase !== "explore" || now.tr.held || now.status === S.paused) return;
+    // D-core3-a1-2: no gate here, so a gate the panel still shows (stored before a restart) is stale: close it.
+    sendToRun(runId, { t: "gate_closed" });
     askSnapshot(l);
   });
 }

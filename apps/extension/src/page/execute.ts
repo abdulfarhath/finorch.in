@@ -4,7 +4,7 @@
 // into a local variable at typing time, overwritten right after, never stored or logged (R2, docs/11 §2).
 import { z } from "zod";
 import { zRunAct } from "@orchesh/shared";
-import { gateOfControl } from "./gates.ts";
+import { gateOfControl, gateOfFacts } from "./gates.ts";
 import { ghostTo, hideGhost } from "./ghost-cursor.ts";
 import { armSettle } from "./settle.ts";
 import { epoch, gated, markActed, refs } from "./snapshot.ts";
@@ -128,12 +128,16 @@ function isOccluded(el: Element): boolean {
  */
 // shortcut: this live-text backstop applies the shared label rule without page context, so a generic "Proceed" whose label the snapshot hid is not caught by it — upgrade: keep link text of gate pages in the static set, or scan the live DOM with the page rule
 function looksLikeGate(el: Element): boolean {
-  // Only button text is read; a text input's value is user data and is never looked at.
-  const own = el instanceof HTMLInputElement ? (BUTTON_TYPES.has(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
-  const role = el instanceof HTMLAnchorElement ? "link"
-    : el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.type
-    : "button";
-  return gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`) !== undefined;
+  // D-core3-a1-1: the shared structural rule (packages/snapshot gateOfFacts, the same as the server scan). Only a real
+  // control (button, submit input, role button / menuitem / tab, a link) is judged, by each OWN short label alone:
+  // aria-label, title, a button input's value, a button's own text. A heading, list row, card or media title never is.
+  // A text input's value is user data and is never looked at.
+  const input = el instanceof HTMLInputElement;
+  const own = input ? (BUTTON_TYPES.has(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
+  return gateOfFacts({
+    tag: el.tagName, type: input ? el.type : null, role: el.getAttribute("role"),
+    labels: [el.getAttribute("aria-label"), el.getAttribute("title"), own],
+  }) !== undefined;
 }
 
 const INTERACTIVE = "a[href],button,input,select,textarea,summary,label,[role],[tabindex],[contenteditable]";

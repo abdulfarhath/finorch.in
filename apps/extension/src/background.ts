@@ -1097,9 +1097,12 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     // The gate kind is the refused control's own (a declaration page's Save is SUBMIT), else the page's first gate.
     if (failure === "gate") {
       const id = act.data.target_id;
-      const kind = (id === undefined ? undefined : page?.scan.controls.get(id)) ?? page?.scan.gates[0]?.kind ?? zHandoverKind.enum.BLOCKED;
+      const kind = (id === undefined ? undefined : page?.scan.controls.get(id)) ?? page?.scan.gates[0]?.kind;
+      // D-core3-a1-2: the worker's scan knows no gate behind this refusal: never invent a local BLOCKED gate (a
+      // refusal on a content element once held the whole run). Report the refusal and let the server decide.
+      if (kind === undefined) return void send({ t: "result", ok: false, failure });
       await openGate(frame.run_id, [kind], lastStep, true);
-      send({ t: "result", ok: false, failure }); // FX7.1: the gate is open, no snapshot
+      send({ t: "result", ok: false, failure, gate_kind: kind }); // FX7.1: the gate is open, no snapshot
       return;
     }
   }
@@ -1694,7 +1697,8 @@ async function onSecretFill(f: Extract<ServerFrame, { t: "secret_fill" }>, box: 
 setOpenHandler((runId) => {
   void getGate().then((g) => {
     if (!g) return;
-    send({ t: "gate", gate: g.kind });
+    // D-core3-a1-2: the stored gate is NOT announced again. The server keeps its gate rows; one it no longer has is
+    // closed here by its `gate_closed` on open. Re-announcing a stale (local, BLOCKED) gate used to open it anew.
     if (autoWatch?.runId !== runId) startAutoWatch(runId, g.kind); // M10 I5: the watch is lost on a worker restart
   });
   void getRunView().then((v) => {

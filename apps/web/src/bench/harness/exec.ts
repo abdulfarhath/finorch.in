@@ -12,7 +12,7 @@
  * Drift guard: contract.bench.ts checks every frame this fake sends against `zClientFrame` and the failure codes
  * against CONTRACT.md §5.3.
  */
-import { gateOfControl, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
+import { gateOfControl, gateOfFacts, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
 import type { ApproveTarget, Check } from "@orchesh/shared";
 import { aimTarget, clickWays, mayApprovedClick, mayRetry, pageReacted, SELF_FOCUS, type PageMark } from "../../../../extension/src/page/click-check";
 import { approveTargetIn, secretBoxIn } from "../../../../extension/src/hands";
@@ -124,9 +124,12 @@ function pressOn(tab: Tab, target: Element): void {
 
 function looksLikeGate(tab: Tab, el: Element): boolean {
   const w = tab.window;
-  const role = el instanceof w.HTMLAnchorElement ? "link" : el instanceof w.HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.type : "button";
-  const own = el instanceof w.HTMLInputElement ? el.value : (el.textContent ?? "").slice(0, 200);
-  return !!gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`);
+  const input = el instanceof w.HTMLInputElement;
+  const own = input ? (["submit", "button", "reset", "image"].includes(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
+  return gateOfFacts({
+    tag: el.tagName, type: input ? el.type : null, role: el.getAttribute("role"),
+    labels: [el.getAttribute("aria-label"), el.getAttribute("title"), own],
+  }) !== undefined;
 }
 
 async function click(tab: Tab, el: Element): Promise<ExecReply> {

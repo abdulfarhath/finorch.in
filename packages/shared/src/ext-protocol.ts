@@ -228,6 +228,8 @@ export const zClientFrame = z.discriminatedUnion("t", [
     seq: zSeq,
     ok: z.boolean(),
     failure: z.string().regex(/^[a-z_]{1,40}$/).optional(),
+    /** D-core3-a1-2: with failure `gate`: the gate kind the refused control matched (absent: none matched; the server decides). */
+    gate_kind: zHandoverKind.optional(),
     check: zCheck.optional(),
     /**
      * EXTENSION X13: with failure `away` only: the host the run tab is on, outside the allow-list (sign-in or an

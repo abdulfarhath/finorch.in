@@ -1228,6 +1228,9 @@ async function onOpen(runId: string) {
   // R1: the extension shows the open gate again; v3 (CONTRACT §8 h): nothing else while a gate is open, Continue polls.
   // A MISSING_DATA hold is answered in the chat, not in the tab (the loop polls on, D-61).
   if (rp.openGate && rp.openGate.kind !== G.MISSING_DATA) { sendToRun(runId, { t: "gate", gate: rp.openGate.kind }); return; }
+  // D-core3-a1-2: no gate is open on the server, so a gate the panel still shows is stale (the extension no longer
+  // re-announces a stored gate): close it.
+  if (rp.status === S.running) sendToRun(runId, { t: "gate_closed" });
   poll(st, 0); // CONTRACT: `do` WAIT 0 at start and after every reconnect
 }
 
