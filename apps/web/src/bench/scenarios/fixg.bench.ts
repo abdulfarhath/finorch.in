@@ -11,13 +11,17 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { eq, runs, skills, subagents, sql } from "@orchesh/db";
+import { and, eq, runs, runValues, skills, subagents, sql } from "@orchesh/db";
 import { controllerText, openCardKind } from "@/lib/controller/brain-context";
 import { allowedIntents, decide } from "@/lib/controller/table";
 import { deriveState, type ControllerFacts } from "@/lib/controller/state";
 import { v4Deps, type HealContext } from "@/lib/engine/replay-v4";
 import { LOAD_BACKOFF_MS } from "@/lib/engine/guard";
 import { world as _w } from "../harness/world";
+import { SaveRefused, updateFromDraft } from "@/lib/save-subagent";
+import { approveAndSign, loadVerifiedSkill, writeSkillVersion, withUser } from "@orchesh/db";
+import { appDb } from "@/lib/db";
+import { ytOrder } from "../harness/flows";
 import { brainPolicy, intentReply, routeSkillPolicy } from "../harness/brain-policy";
 import { approveSend, lastCard, lastRun, savedSubagent, waOrder } from "../harness/flows";
 import { scenario } from "../harness/scenario";
@@ -28,6 +32,7 @@ import { Tab } from "../harness/browser";
 import { waPage } from "../../../../simulator/src/fixtures/index";
 
 void _w;
+const world = _w;
 const WA = "message chinnu saying hi on whatsapp";
 const MORE = "do it 9 more times";
 
@@ -157,7 +162,7 @@ scenario("update-writes-the-next-version", {}, async (w) => {
   const rows = await skillsOf(w, sub.id);
   assert.deepEqual(rows.map((x) => x.version).sort(), [1, 2], "version 2 of the old skill");
   assert.equal(rows.filter((x) => x.status === "approved").length, 1, "the new one is live and signed");
-  assert.equal(await subCount(w), subs0, "no second skill (the unused draft skill stays unsaved)");
+  assert.equal(await subCount(w), subs0 - 1, "no second skill, and the draft's placeholder skill is removed (the agents list would count it)");
   const [last] = await w.db.owner.select({ skillId: runs.skillId }).from(runs).where(sql`${runs.mode} = 'training'`).orderBy(sql`${runs.createdAt} desc`).limit(1);
   const live = (await w.db.owner.select({ id: skills.id }).from(skills).where(sql`${skills.subagentId} = ${sub.id} and ${skills.status} = 'approved'`))[0];
   assert.equal(last?.skillId, live?.id, "the run points at the live version");
@@ -209,7 +214,7 @@ scenario("more-times-with-no-count-asks-for-it", {}, async (w) => {
   assert.equal(await extendCardOf(w), undefined, "no card whose main button can only refuse");
   assert.equal((await w.allRuns()).length, runs0, "no run (a plain replay of the order would lose the number)");
   const added = (await w.human.cards()).slice(cards0).map((c) => JSON.stringify(c.data));
-  assert.ok(added.some((c) => /1 to 20/.test(c)), "the app asks how many times");
+  assert.ok(added.some((c) => /Say it again with the number, for example \\"do it 5 times\\"/.test(c)), "the app asks for the number (say it again with it)");
 });
 
 // ── fix 5: replay and the self-heal wait for the page ───────────────────────────────────────────
@@ -263,4 +268,76 @@ scenario("heal-never-on-empty-page", {}, async (w) => {
   assert.equal((out as { op: string }).op, "BLOCKED", "the step goes to the user");
   assert.equal(looked, LOAD_BACKOFF_MS.length, "it looked again with the training back-off first");
   assert.equal(w.model.log.length, calls0, "no model call on an empty page");
+});
+
+// ── review round: the server decides who may be updated ─────────────────────────────────────────
+
+/** The skills' own order action (the run's `orderAction`), as the router stored it. */
+const setAction = (w: World, subagentId: string, action: string) => w.db.owner.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{orderAction}', ${JSON.stringify(action)}::jsonb)
+  where skill_id in (select id from skills where subagent_id = ${subagentId})`);
+const refusedUpdate = async (w: World, draft: string, target: string, rows: () => Promise<unknown>) => {
+  const before = JSON.stringify(await rows());
+  const r = await w.human.action({ type: "subagent_update", draftSkillId: draft, subagentId: target });
+  assert.ok((r as { error?: string }).error, "the update is refused");
+  assert.equal(JSON.stringify(await rows()), before, "nothing was written");
+};
+const draftOf = async (w: World) => ((await lastCard(w, "result"))?.data.save as { draftSkillId: string }).draftSkillId;
+
+scenario("update-refused-for-a-skill-on-another-host", {}, async (w) => {
+  await learn(w);
+  await w.human.newChat();
+  await ytOrder(w, "play husn song on youtube", { save: "play a song" });
+  const yt = await savedSubagent(w);
+  await setAction(w, yt.id, "send_message"); // the same action, so only the host differs
+  await learnAgainFromKnown(w, false);
+  await refusedUpdate(w, await draftOf(w), yt.id, () => skillsOf(w, yt.id));
+});
+
+scenario("update-refused-for-a-skill-with-another-action", {}, async (w) => {
+  const a = await learn(w);
+  await setAction(w, a.id, "search"); // the same host (whatsapp), another action
+  await learnAgainFromKnown(w, false);
+  await refusedUpdate(w, await draftOf(w), a.id, () => skillsOf(w, a.id));
+});
+
+scenario("update-refused-for-another-users-skill", {}, async (w) => {
+  const a = await learn(w);
+  await learnAgainFromKnown(w, false);
+  const draft = await draftOf(w);
+  const b = await world();
+  try {
+    const rows = () => skillsOf(w, a.id);
+    const before = JSON.stringify(await rows());
+    // B's own id, no RLS (the owner connection): only the code's own owner checks stand between B and A's rows.
+    await assert.rejects(b.db.owner.transaction((tx) => updateFromDraft(tx as never, b.user.id, { draftSkillId: draft, subagentId: a.id })), SaveRefused);
+    assert.equal(JSON.stringify(await rows()), before, "A's skill is unchanged");
+  } finally {
+    await b.close();
+  }
+});
+
+// ── review round: the known card keeps the count ────────────────────────────────────────────────
+
+const newVersion = (w: World, subagentId: string, change: (r: Record<string, unknown>) => Record<string, unknown>) => w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+  const [live] = (await tx.select().from(skills).where(eq(skills.subagentId, subagentId))).sort((x, y) => y.version - x.version);
+  const r = await loadVerifiedSkill(tx, live!.id);
+  const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId, files: { "recipe.json": change(r.recipe as unknown as Record<string, unknown>), "fieldmap.json": r.fieldmap, "gates.json": r.gates } as never });
+  await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
+}));
+const repeating = (r: Record<string, unknown>) => ({ ...r, repeat: { from: "s03", to: "s04", count: "session.repeat_count" }, params: [...((r.params as object[]) ?? []), { name: "repeat_count", type: "number", required: true }] });
+
+scenario("known-card-run-it-keeps-the-count", {}, async (w) => {
+  const sub = await learn(w);
+  await newVersion(w, sub.id, repeating); // a skill that already loops: no extend card, the known card is offered in a new chat
+  await w.human.newChat();
+  w.model.use({ route_skill: readsMore({ fit: "extends", extra: ["repeat"], repeat_count: 4 }) });
+  await w.human.say(WA);
+  const msg = (await w.chatMessages(w.human.chatId!)).find((m) => m.card.data.known);
+  const known = msg?.card.data.known as { repeatCount?: number; subagentId: string; taskText: string } | undefined;
+  assert.equal(known?.repeatCount, 4, "the known card carries the count");
+  await w.human.action({ type: "run_start", subagentId: known!.subagentId, taskText: known!.taskText }, w.human.chatId, msg!.id); // as the [run it] button sends it
+  const r = await lastRun(w);
+  assert.equal(r?.mode, "replay");
+  const held = await w.db.owner.select({ id: runValues.name }).from(runValues).where(and(eq(runValues.runId, r!.id), eq(runValues.name, "session.repeat_count")));
+  assert.equal(held.length, 1, "the run holds the count 4 as its value");
 });

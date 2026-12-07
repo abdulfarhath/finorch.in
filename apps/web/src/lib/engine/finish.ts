@@ -114,7 +114,7 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
 
   const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": gates } });
   // D-fixg: a saved skill of the same site and the same action already exists: the card offers [Update] / [Save as new].
-  const similar = await similarSkill(tx, { domains: d.domains, action: own?.ls?.orderAction, excludeSubagentId: sub!.id });
+  const similar = await similarSkill(tx, { userId: d.userId, domains: d.domains, action: own?.ls?.orderAction, excludeSubagentId: sub!.id });
   return endWithDraft(tx, d, steps, skill.id, { name, agentId, ...(ask ? { ask } : {}), ...(similar ? { similar } : {}) });
 }
 

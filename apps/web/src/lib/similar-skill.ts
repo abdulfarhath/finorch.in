@@ -15,11 +15,13 @@ const MAX_COMPARE = 30;
 export type SimilarSkill = { subagentId: string; name: string };
 
 /** A saved (approved, signed) skill other than `excludeSubagentId` that works on one of `domains` and does `action`; else null. */
-export async function similarSkill(tx: Tx, o: { domains: readonly string[]; action: string | null | undefined; excludeSubagentId: string }): Promise<SimilarSkill | null> {
+export async function similarSkill(
+  tx: Tx, o: { userId: string; domains: readonly string[]; action: string | null | undefined; excludeSubagentId: string; /** Only this skill may match (the server's check of a client's choice). */ only?: string },
+): Promise<SimilarSkill | null> {
   if (!o.action || !o.domains.length) return null;
   const saved = await tx.selectDistinct({ id: subagents.id, name: subagents.name, at: subagents.createdAt }).from(subagents)
     .innerJoin(skills, and(eq(skills.subagentId, subagents.id), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)))
-    .where(ne(subagents.id, o.excludeSubagentId)).orderBy(desc(subagents.createdAt)).limit(MAX_COMPARE);
+    .where(and(eq(subagents.userId, o.userId), ne(subagents.id, o.excludeSubagentId), ...(o.only ? [eq(subagents.id, o.only)] : []))).orderBy(desc(subagents.createdAt)).limit(MAX_COMPARE);
   for (const s of saved) {
     if ((await skillOrderAction(tx, s.id)) !== o.action) continue;
     const hosts = await savedSkillHosts(tx, s.id);

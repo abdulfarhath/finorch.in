@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 import {
-  agents, and, approveAndSign, desc, eq, inArray, ne, runs, skills, subagents, writeSkillVersion, type SkillContent, type SkillRow, type Tx,
+  agents, and, approveAndSign, desc, eq, inArray, ne, runs, skillFiles, skills, subagents, writeSkillVersion, type SkillContent, type SkillRow, type Tx,
 } from "@orchesh/db";
 import { ENUMS, SAVE_SUBAGENT_TERMS as T, type Recipe } from "@orchesh/shared";
 // Relative import (not "@/"): the node test runner does not resolve the app alias.
@@ -20,8 +20,7 @@ import { auditAs } from "./audit";
 import { loadAgents } from "./shell-data";
 import { liveFiles, versionFiles } from "./skill-pages";
 import { keywordTokens, recipeTexts } from "./teach-check";
-import { sameHost } from "./route-skill-check";
-import { savedSkillHosts } from "./site-check";
+import { similarSkill } from "./similar-skill";
 
 /** Same shape as the `subagent_save` template action (components/templates/actions.ts). */
 export const zSave = z.strictObject({
@@ -110,22 +109,35 @@ export async function updateFromDraft(
 ): Promise<{ subagentId: string; skillId: string; version: number; name: string }> {
   const who = { userId, actor: "user" };
   const [draft] = await tx.select().from(skills).where(eq(skills.id, input.draftSkillId)).for("update");
-  if (!draft) throw new SaveRefused(T.notFound);
+  if (!draft || draft.userId !== userId) throw new SaveRefused(T.notFound);
   if (draft.status !== "draft") throw new SaveRefused(T.notDraft);
   if (draft.subagentId === input.subagentId) throw new SaveRefused(T.notFound);
-  const [target] = await tx.select({ id: subagents.id, name: subagents.name }).from(subagents).where(eq(subagents.id, input.subagentId));
+  const [target] = await tx.select({ id: subagents.id, name: subagents.name }).from(subagents)
+    .where(and(eq(subagents.id, input.subagentId), eq(subagents.userId, userId)));
   if (!target) throw new SaveRefused(T.notFound);
   const files = await deps.files(tx, draft);
   if (!files) throw new SaveRefused(T.checkFailed);
-  const hosts = await savedSkillHosts(tx, target.id);
-  if (!hosts.some((h) => files.recipe.domains.some((d) => sameHost(h, d)))) throw new SaveRefused(T.notSimilar);
+  // The server decides, never the client's id: the target must be the skill of the same site AND the same action as the draft's run.
+  const [from] = await tx.select({ ls: runs.loopState }).from(runs).where(and(eq(runs.skillId, draft.id), eq(runs.userId, userId))).orderBy(desc(runs.createdAt)).limit(1);
+  const same = await similarSkill(tx, { userId, domains: files.recipe.domains, action: from?.ls?.orderAction, excludeSubagentId: draft.subagentId, only: target.id });
+  if (same?.subagentId !== target.id) throw new SaveRefused(T.notSimilar);
   const next = await writeSkillVersion(tx, {
     userId, subagentId: target.id,
     files: { "recipe.json": { ...files.recipe, name: target.name.slice(0, 40) }, "fieldmap.json": files.fieldmap, "gates.json": files.gates },
   });
   const signed = await deps.sign(tx, { skillId: next.id, userId });
   await tx.update(runs).set({ skillId: signed.id }).where(eq(runs.skillId, draft.id));
-  await tx.update(skills).set({ status: "retired" }).where(eq(skills.id, draft.id));
+  // The draft's placeholder skill (made by the learning run) is of no use now: remove it, so the agents list does not count a skill
+  // that has no live version. If something still points at it, it is only retired.
+  const gone = await tx.transaction(async (sp) => {
+    const [other] = await sp.select({ id: skills.id }).from(skills).where(and(eq(skills.subagentId, draft.subagentId), ne(skills.id, draft.id))).limit(1);
+    if (other) return false;
+    await sp.delete(skillFiles).where(eq(skillFiles.skillId, draft.id));
+    await sp.delete(skills).where(eq(skills.id, draft.id));
+    await sp.delete(subagents).where(eq(subagents.id, draft.subagentId));
+    return true;
+  }).catch(() => false);
+  if (!gone) await tx.update(skills).set({ status: "retired" }).where(eq(skills.id, draft.id));
   await auditAs(tx, who, "skill.update", signed.id, `v${signed.version} · ${signed.contentHash.slice(0, 12)}`);
   return { subagentId: target.id, skillId: signed.id, version: signed.version, name: target.name };
 }

@@ -16,7 +16,7 @@ import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import {
   and, approveMemory, chatHead, controllerEvents, chatOfRun, chatTaskStateOf, closeGate, createRun, currentChatId, desc, eq, updateTraining, forgetMemory, gateEvents, isNotNull, isNull, isTerminal, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, rules, RunError, runs, runSteps, SessionError, SkillIntegrityError, skills,
-  saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
+  putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
   CONTROL_TERMS, DECK_TERMS, EXTEND_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
@@ -48,7 +48,8 @@ import { runName } from "@/lib/list-format";
 import { fillFromOrder, proposeFromOrder } from "@/lib/order-values";
 import { extendCard, knownCard } from "@/lib/known-subagent";
 import { beginExtend, canExtend, setRepeatCount } from "@/lib/engine/extend";
-import { REPEAT_MAX } from "@/lib/engine/extend-types";
+import { REPEAT_COUNT_NAME, REPEAT_MAX } from "@/lib/engine/extend-types";
+import { repeatCountOf } from "@/lib/engine/repeat";
 import { freeMode } from "@/lib/policy";
 import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
@@ -837,7 +838,7 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   }
   if (pick.skill) {
     const k = { subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 };
-    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(await startOf(tx, k.subagentId)), ...(pick.action ? { orderAction: pick.action } : {}) }, pick.site ?? pick.skill.sites[0]), { chatId });
+    await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(await startOf(tx, k.subagentId)), ...(pick.action ? { orderAction: pick.action } : {}), ...countOf(pick) }, pick.site ?? pick.skill.sites[0]), { chatId });
     return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: k.subagentId }) };
   }
   const reply = await route(tx, user.id, { message: text, sessionId: session.id, agentId: agentId ?? chatAgent ?? undefined });
@@ -957,11 +958,12 @@ async function nextRunRouted(
       return { chatId, checking: [] as string[] };
     }
     const start = await startSubagentRun(tx, user, chatId, pick.skill.id, n.text, undefined, pick.action);
+    if (start && pick.repeatCount) await applyRepeatCount(tx, user, start.run_id, pick.repeatCount); // D-fixg: a skill that loops keeps the count
     return { chatId, checking: [] as string[], ...(start ? { start } : {}) };
   }
   if (pick.skill) {
     // D-rev20: a skill this chat does not own is offered ("I know this one"), never replayed unasked.
-    const learn = { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}), ...(pick.action ? { orderAction: pick.action } : {}) };
+    const learn = { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}), ...(pick.action ? { orderAction: pick.action } : {}), ...countOf(pick) };
     await appendCard(tx, user.id, "assistant", knownCard({ subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 }, { ...learn, ...(await startOf(tx, pick.skill.id)) }, pick.site ?? pick.skill.sites[0]), { chatId });
     return { chatId, checking: [] as string[] };
   }
@@ -1273,7 +1275,7 @@ async function offerExtend(
   // D-fixg: "do it more times" with no count the code can read: ask for the number. A card whose main button can only refuse
   // (and whose [Just replay] ran the order once) lost the count the owner said.
   if (pick.extra?.includes("repeat") && pick.repeatCount === undefined) {
-    await appendCard(tx, user.id, "assistant", textCard(EXTEND_TERMS.askCount(REPEAT_MAX)), { chatId });
+    await appendCard(tx, user.id, "assistant", textCard(EXTEND_TERMS.askCountAgain(REPEAT_MAX)), { chatId });
     return null;
   }
   const start = await startOf(tx, k.subagentId);
@@ -1290,6 +1292,15 @@ async function offerExtend(
     ...(await liveSkillId(tx, k.subagentId).then((id) => (id ? { skillId: id } : {}))),
   }), { chatId });
   return null;
+}
+
+/** D-fixg: the known card carries the count the router read (2 or more), so [run it] never loses it. */
+const countOf = (pick: { repeatCount?: number }) => (pick.repeatCount !== undefined && pick.repeatCount > 1 ? { repeatCount: pick.repeatCount } : {});
+
+/** D-fixg: a replay of a skill that already loops gets the order's count as the run's value (the loop reads `session.repeat_count`). */
+async function applyRepeatCount(tx: Tx, user: { id: string }, runId: string, count: number): Promise<void> {
+  const c = repeatCountOf(String(count));
+  if (c.ok) await putRunValue(tx, { userId: user.id, runId, name: REPEAT_COUNT_NAME, value: String(c.count), source: "order", label: "How many times" });
 }
 
 /** CORE3-VALS: the skill's own start page, for the known card's [learn again] (learning starts on the skill's site and page). */
@@ -1782,11 +1793,32 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         if (where.messageId && (await inChat((tx) => knownClosed(tx, where.messageId)))) return { error: OFFER_CLOSED };
         // D-rev24 (3, A10): [run it] is the controller's new_order for that skill (the state decides; idle: it runs).
         const order = a.type === "run_start" ? a.taskText : undefined;
-        return controlChat(where, () => ({
+        // D-fixg: a known card that carries a count (read from the STORED card, never the client): a skill that does not loop is
+        // offered the extend card with that count (never a plain replay that loses it); a skill that loops replays with the count set.
+        const counted = a.type === "run_start" && where.messageId ? await inChat(async (tx, user, c) => {
+          const [m] = await tx.select({ card: messages.card }).from(messages).where(and(eq(messages.id, where.messageId!), eq(messages.chatId, c))).limit(1);
+          const k = (m?.card as { data?: { known?: { subagentId?: string; repeatCount?: number; orderAction?: RouteAction } } } | undefined)?.data?.known;
+          if (!k || k.subagentId !== a.subagentId || !k.repeatCount || k.repeatCount < 2) return null;
+          if (!(await canExtend(tx, a.subagentId, k.repeatCount)).ok) return { replay: k.repeatCount };
+          const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, a.subagentId)).limit(1);
+          if (!s) return null;
+          await offerExtend(tx, user, c, { skill: { id: a.subagentId, agentId: s.agentId, name: s.name }, extra: ["repeat"], repeatCount: k.repeatCount, ...(k.orderAction ? { action: k.orderAction } : {}) }, { taskText: a.taskText ?? s.name });
+          return { offered: true };
+        }) : null;
+        if (counted && "offered" in counted) return paths({});
+        const started = await controlChat(where, () => ({
           via: "button", id: pressId(where.messageId, `${a.type}:${a.subagentId}`),
           intent: { intent: "new_order", order: (order ?? "").trim() || RUN_SAVED },
           skill: { subagentId: a.subagentId, ...(order ? { order } : {}), ...(a.type === "run_start" && a.orderAction ? { orderAction: a.orderAction } : {}) },
         }));
+        if (counted && "replay" in counted) {
+          await inChat(async (tx, user, c) => {
+            const [r] = await tx.select({ id: runs.id }).from(runs).innerJoin(skills, eq(skills.id, runs.skillId))
+              .where(and(eq(runs.chatId, c), eq(runs.mode, "replay"), eq(skills.subagentId, a.subagentId))).orderBy(desc(runs.createdAt)).limit(1);
+            if (r) await applyRepeatCount(tx, user, r.id, counted.replay);
+          });
+        }
+        return started;
       }
 
       case "result_feedback": {

@@ -415,6 +415,8 @@ const textBase = withFacts(
       startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
       /** D-rev28: the router's reading of the order's action (ROUTE_ACTIONS), stored on the run [run it] starts. */
       orderAction: z.enum(ROUTE_ACTIONS).optional(),
+      /** D-fixg: how many times the order asks for (2 to 20, as the router read it); [run it] never drops it. */
+      repeatCount: z.number().int().min(2).max(20).optional(),
       /** CORE3-VALS: a run started in this chat, so the offer is over: both buttons are hidden. */
       closed: z.literal(true).optional(),
     }).optional(),

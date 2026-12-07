@@ -1053,6 +1053,8 @@ export const EXTEND_TERMS = {
   control: (role: string) => `a ${role.replace(/[^a-z ]/gi, "").toLowerCase().slice(0, 20) || "control"}`,
   /** Over the cap or no number: the same words as the loop's own ask (engine/repeat.ts), said before any model call. */
   askCount: (max: number) => `Tell me how many times, a whole number from 1 to ${max}. I do at most ${max} at once.`,
+  /** The order asks for "more times" with no number the code can read: the order is not kept; the user says it again with the number. */
+  askCountAgain: (max: number) => `Say it again with the number, for example "do it 5 times". I do at most ${max} at once.`,
   /** The end card. */
   result: {
     head: (name: string) => `I did the order. Here is what changed in **${name}**:`,
