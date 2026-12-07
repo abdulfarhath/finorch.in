@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import next from "next";
 import { WebSocketServer } from "ws";
 import { startGateway } from "./src/lib/ws/gateway.ts";
+import { handleStreamUpgrade } from "./src/lib/browser/stream.ts";
 import { devAuthBypass } from "./src/lib/dev-auth.ts";
 import { getBuild } from "./src/lib/build-info.ts";
 import "./src/lib/engine/loop.ts"; // B4.3: registers the run handler on the gateway at boot
@@ -33,9 +34,13 @@ const handle = app.getRequestHandler();
 // 8 MiB: a snapshot frame (≤ 5000 elements, ≤ 20000 text hashes) fits well below it.
 const wsUpgrade = startGateway(new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 }));
 
+// D-srv: the server browser's viewer socket (frames out, takeover input in); the host's own port is never public.
+const viewerWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 const server = createServer((req, res) => void handle(req, res));
 server.on("upgrade", (req, socket, head) => {
-  if ((req.url ?? "").split("?")[0] === "/ws") wsUpgrade(req, socket, head);
+  const path = (req.url ?? "").split("?")[0];
+  if (path === "/ws") wsUpgrade(req, socket, head);
+  else if (path === "/api/browser/stream") void handleStreamUpgrade(viewerWss, req, socket, head);
   else nextUpgrades.emit("upgrade", req, socket, head);
 });
 server.listen(port, () => console.log(`> FINORCH ready on http://localhost:${port} (${dev ? "dev" : "production"}, build ${build.id})`));
