@@ -238,6 +238,8 @@ export const zClientFrame = z.discriminatedUnion("t", [
     /** D-core3-a1-2: with failure `gate`: the gate kind the refused control matched (absent: none matched; the server decides). */
     gate_kind: zHandoverKind.optional(),
     check: zCheck.optional(),
+    /** B3: ms the extension took for this act, the wait for the page to be ready included (the run log's speed metric). */
+    ms: z.int().min(0).max(600_000).optional(),
     /**
      * EXTENSION X13: with failure `away` only: the host the run tab is on, outside the allow-list (sign-in or an
      * outside page). Host only, never a path, query or page content; absent when the browser hides it.

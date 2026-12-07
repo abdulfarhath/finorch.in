@@ -54,6 +54,7 @@ import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh
 import { type GateView, clearGate, getGate, onGate, pauseGate, setGateApprove } from "./gate-ui.ts";
 import { clickDone } from "./click-done.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
+import { waitTabReady } from "./tab-ready.ts";
 import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
@@ -783,8 +784,6 @@ chrome.permissions.onAdded.addListener(() => {
 
 const VALUE_TTL_MS = 30_000;
 const WAIT_DEFAULT_MS = 1000;
-const SETTLE_MS = 300; // let a click start its navigation or re-render before the snapshot
-const LOAD_MAX_MS = 15_000;
 const FILE_MAX = 10 * 1024 * 1024;
 const EXT: Record<string, string> = {
   "application/pdf": "pdf",
@@ -814,8 +813,6 @@ const zSnapshotReply = z.object({
   epoch: z.int().min(0),
   acted_id: z.int().min(0).optional(),
 });
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** `prefer` when it is still an allowlisted tab, else the allowlisted tab used last (the active one). */
 // shortcut: the run tab is the last-used allowlisted tab, kept in memory and re-picked after a worker restart — upgrade: the app names the tab with the run, or the side panel pins it
@@ -973,15 +970,20 @@ async function frameShot(tabId: number, frameId: number, staticSet: string[], pa
   }
 }
 
-async function waitLoaded(tabId: number): Promise<chrome.tabs.Tab | null> {
-  await sleep(SETTLE_MS);
-  const until = Date.now() + LOAD_MAX_MS;
-  let tab = await chrome.tabs.get(tabId).catch(() => null);
-  while (tab?.status === "loading" && Date.now() < until) {
-    await sleep(200);
-    tab = await chrome.tabs.get(tabId).catch(() => null);
-  }
-  return tab;
+/** B3: the tab's own events decide (tabs.onUpdated), not a 300 ms sleep + 200 ms polls; bounds in tab-ready.ts. */
+function waitLoaded(tabId: number): Promise<chrome.tabs.Tab | null> {
+  return waitTabReady<chrome.tabs.Tab>({
+    get: () => chrome.tabs.get(tabId).catch(() => null),
+    listen: (cb) => {
+      const on = (id: number, info: { status?: string }) => { if (id === tabId) cb(info.status); };
+      chrome.tabs.onUpdated.addListener(on);
+      return () => chrome.tabs.onUpdated.removeListener(on);
+    },
+    timer: (fn, ms) => {
+      const t = setTimeout(fn, ms);
+      return () => clearTimeout(t);
+    },
+  });
 }
 
 /**
@@ -1059,6 +1061,7 @@ async function heldBy(v: RunView | undefined): Promise<ExecFailure | undefined> 
 
 /** Run one `do`, then send `result` (+ expect-check data) and, unless no snapshot may or can be taken, a fresh `snapshot`. */
 async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promise<void> {
+  const t0 = Date.now(); // B3: ms per act (act + wait for the page to be ready), sent with the result
   workerAbort.reset(); // M12 J6: an abort from before this act does not count
   const act = zRunAct.safeParse(frame.act);
   const view = await getRunView();
@@ -1122,7 +1125,8 @@ async function runDo(frame: DoFrame, x: DoExtra | null, deadline: number): Promi
     return;
   }
   const check = expectCheck(before, x?.epoch, act.success ? act.data : undefined, snap);
-  send(failure ? { t: "result", ok: false, failure, check } : { t: "result", ok: true, check });
+  const ms = Date.now() - t0;
+  send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
   await afterSnapshot(frame.run_id, tabId, snap, x, act.success && act.data.op === "WAIT" && !failure, sheet);
 }
 

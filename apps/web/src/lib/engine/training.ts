@@ -102,8 +102,12 @@ const AWAY_POLL_MS = 3_000;
  * loading (WhatsApp's "End-to-end encrypted" screen has none). No AI call: a fresh settled snapshot after each wait.
  */
 const LOAD_MIN_CONTROLS = 2;
-/** B1: the waits between those snapshots (ms, ~38 s in all; each is one `do WAIT`, max 10 s per frame). */
-const LOAD_BACKOFF_MS = [2_000, 4_000, 8_000, 8_000, 8_000, 8_000];
+/**
+ * B1: the waits between those snapshots (ms, ~40 s in all; each is one `do WAIT`, max 10 s per frame). B3: the
+ * extension now waits for the page to be ready itself, so the first looks come sooner (a page that loads in under a
+ * second is not left waiting 2 s) while the total stays.
+ */
+const LOAD_BACKOFF_MS = [500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000, 8_000];
 /** B3: explorer calls in a row on the same page with no saved step; then the human step, no more AI calls. */
 const MAX_IDLE_CALLS = 4;
 const ACTIONABLE = new Set<string>(["textbox", "combobox", "checkbox", "radio", "file", "button", "tab", "link"]);

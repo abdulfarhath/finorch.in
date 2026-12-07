@@ -72,6 +72,14 @@ export type ExecRequest = z.infer<typeof zExecRequest>;
 const inFlight = stepAbort();
 /** A wait of the click's effect check that ends early when the page leaves or the step is aborted. */
 const waitOr = (leave: { wait: (ms: number) => Promise<void> }, ms: number) => Promise.race([leave.wait(ms), inFlight.wait(ms)]);
+const REACT_POLL_MS = 60; // B3: how often a click's effect look checks the page while it waits
+/** Wait up to `ms`, but return at once when the page leaves, the step is stopped, or `reacted()` is true. */
+async function waitReaction(leave: { left: () => boolean; wait: (ms: number) => Promise<void> }, ms: number, reacted: () => boolean): Promise<void> {
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    await waitOr(leave, Math.min(REACT_POLL_MS, end - Date.now()));
+    if (leave.left() || inFlight.aborted || reacted()) return;
+  }
+}
 
 const OK: ExecReply = { ok: true };
 const fail = (failure: ExecFailure): ExecReply => ({ ok: false, failure });
@@ -333,7 +341,8 @@ async function click(el: Element): Promise<ExecReply> {
       pressed = way;
       // Review 6 Dec: the first way gets the long look (EFFECT_MS + LATE_MS), so a slow page that reacts after a
       // network call is not pressed a second time.
-      await waitOr(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS);
+      // B3: the look ends the moment the page reacts (the bound is the old fixed wait, kept for a slow page).
+      await waitReaction(leave, way === "pointer" ? EFFECT_MS + LATE_MS : EFFECT_MS, () => pageReacted(before, markPage(self, root)));
       if (leave.left() || pageReacted(before, markPage(self, root))) return { ok: true, way };
       if (inFlight.aborted) return abortedClick(pressed); // J6: no next way after the user's stop; it was pressed
       if (!el.isConnected) return { ok: true, way }; // the clicked element left the page: it did something

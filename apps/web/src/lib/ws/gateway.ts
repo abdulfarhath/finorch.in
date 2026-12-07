@@ -303,6 +303,7 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
 
 /** Hands a checked frame to the run's loop (training or replay) or applies a side panel control. */
 function dispatch(c: Conn, m: ClientFrame, r: Record<string, unknown>): void {
+  if (m.t === "result" && m.ms !== undefined) console.log(`ws: run ${c.runId} act ${m.ok ? "ok" : (m.failure ?? "failed")} in ${m.ms} ms`); // B3 speed metric: numbers and a code only
   if (m.t === "approve" || m.t === "hello") return; // D-core2-2d: the controller's (approve_click); A4: read in `receive`; never a loop frame
   if (c.training) {
     const h = state.training;
