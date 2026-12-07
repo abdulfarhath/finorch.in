@@ -305,6 +305,9 @@ export async function click(el: Element): Promise<ExecReply> {
 /** CORE3-B1: how the last click's trusted input went ("used", or "fallback:<reason>"), for the reply's logs only. */
 let cdpNote: string | undefined;
 
+/** B1: the worker sent no command (so a synthetic way cannot double it). `error` = a command may have landed: never fall back. */
+const noCommandSent = (r: { ok: boolean; reason?: string }): boolean => r.ok === false && (r.reason === "no_attach" || r.reason === "refused" || r.reason === "no_api" || r.reason === "frame");
+
 /** B1: the element at the point is the target or inside it, so a real click lands on it (else synthetic, reported). */
 const landsOn = (el: Element, hit: Element | null): boolean => !!hit && (hit === el || el.contains(hit));
 
@@ -348,8 +351,10 @@ async function clickWays_(el: Element): Promise<ExecReply> {
           if (p.ok) cdpNote = "used";
           else {
             if (p.reason === "held") return fail("gate");
-            cdpNote = `fallback:${p.reason}`;
-            dispatchPress(target, el, down);
+            if (noCommandSent(p)) {
+              cdpNote = `fallback:${p.reason}`;
+              dispatchPress(target, el, down);
+            } else cdpNote = "error:press"; // the press may have landed: no synthetic click; the effect look below decides
           }
         } else dispatchPress(target, el, down);
       } else {
@@ -414,6 +419,7 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
   };
   const init = { bubbles: true, composed: true, inputType: "insertText", data: v.value };
   let took = false;
+  let sentText = false; // B1: the trusted insert errored after it was sent: it may land late, so no synthetic way
   try {
     // B1: trusted text first (the worker's Input.insertText), read back like every other way.
     if (cdpAvailable()) {
@@ -421,9 +427,10 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
       const r = await cdpAsk({ op: "text", text: v.value });
       if (!r.ok && r.reason === "held") return fail("gate");
       await settleText();
-      took = r.ok && el.isConnected && textHas(el.innerText ?? el.textContent ?? "", v.value);
+      sentText = !r.ok && !noCommandSent(r);
+      took = (r.ok || sentText) && el.isConnected && textHas(el.innerText ?? el.textContent ?? "", v.value);
     }
-    for (let way = took ? undefined : nextEditableWay(undefined, false, editor); way; way = nextEditableWay(way, took, editor)) {
+    for (let way = took || sentText ? undefined : nextEditableWay(undefined, false, editor); way; way = nextEditableWay(way, took, editor)) {
       const range = caret();
       if (way === "exec_command") {
         try { document.execCommand("insertText", false, v.value); } catch { /* next way */ }
@@ -466,7 +473,8 @@ async function pressEnter(el: HTMLInputElement): Promise<"done" | "gate"> {
   // B1: a trusted Enter submits the form natively (implicit submission): no requestSubmit after it.
   const key = cdpAvailable() ? await cdpAsk({ op: "enter" }) : undefined;
   if (key && !key.ok && key.reason === "held") return "gate"; // R1: no Enter was pressed, and no synthetic one either
-  if (key?.ok) {
+  if (key && (key.ok || !noCommandSent(key))) {
+    // ok, or 'error' (the Enter may have landed): never a synthetic Enter / requestSubmit after it; the next snapshot decides
     await new Promise<void>((r) => setTimeout(r, 120));
     return "done";
   }
@@ -517,8 +525,9 @@ async function typeTrusted(el: HTMLInputElement | HTMLTextAreaElement, req: Exec
     v.value = "";
     return fail("gate");
   }
-  const took = r.ok && textHas(el.value, v.value); // a real read-back: only text-like boxes reach here
-  return finishType(el, req, v, took || typeSynthetic(el, v));
+  const sent = r.ok || !noCommandSent(r); // 'error': the insert may land late, so no synthetic set; the read-back decides
+  const took = sent && textHas(el.value, v.value); // a real read-back: only text-like boxes reach here
+  return finishType(el, req, v, took || (!sent && typeSynthetic(el, v)));
 }
 
 function finishType(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest, v: { value: string }, took: boolean): ExecReply | Promise<ExecReply> {
@@ -711,13 +720,20 @@ export async function approvedClick(req: z.infer<typeof zApprovedClick>): Promis
   // B1: the one approved click is a trusted click when the point is on the button; else the synthetic pointer way.
   if (cdpAvailable()) {
     const a = aim(el);
-    if (landsOn(el, a.hit) && (await cdpAsk({ op: "move", x: a.x, y: a.y, approved: true })).ok) {
+    let trusted = false;
+    if (landsOn(el, a.hit)) {
+      const m = await cdpAsk({ op: "move", x: a.x, y: a.y, approved: true });
+      if (m.ok) trusted = true;
+      else if (m.reason === "held" || m.reason === "refused") return fail("gate"); // nobody approved / a gate is held: never click, not even synthetic
+      else if (!noCommandSent(m)) return fail("exec_error"); // the move errored: do not click blind
+    }
+    if (trusted) {
       const p = await cdpAsk({ op: "press", x: a.x, y: a.y, approved: true });
       if (p.ok) return OK;
       // D-108: once a trusted press may have reached the page (reply lost, release errored on a navigation) never click a second time:
-      // the worker takes a fresh snapshot and sees. Synthetic only when the worker refused before any press command.
-      if (p.reason === "held") return fail("gate"); // stopped before any press command
-      if (p.reason !== "no_attach" && p.reason !== "refused") return OK;
+      // the worker takes a fresh snapshot and sees. Synthetic only when no command was sent (no_attach / no_api / frame).
+      if (p.reason === "held" || p.reason === "refused") return fail("gate"); // stopped before any press command (held: a gate/pause/stop came between move and press)
+      if (!noCommandSent(p)) return OK;
     }
   }
   press(el);

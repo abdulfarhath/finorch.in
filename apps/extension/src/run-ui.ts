@@ -50,6 +50,10 @@ export async function getRunView(): Promise<RunView | undefined> {
 }
 
 let write: Promise<unknown> = Promise.resolve();
+let humanPhase = false;
+
+/** Sync mirror of the run view: true while the phase is paused, stuck or taken_over (B1 live R1 for trusted input). */
+export const humanHeld = (): boolean => humanPhase;
 
 /** Worker: change the view of `runId` (read-modify-write, one at a time). A view of another run is replaced. */
 export function updateRunView(runId: string, change: (v: RunView) => RunView): Promise<void> {
@@ -57,12 +61,16 @@ export function updateRunView(runId: string, change: (v: RunView) => RunView): P
     const cur = await getRunView();
     const base: RunView = cur?.runId === runId ? cur : { runId, phase: "running" };
     const v = zRunView.safeParse(change(base));
-    if (v.success) await chrome.storage.session.set({ [RUN_KEY]: v.data });
+    if (v.success) {
+      humanPhase = v.data.phase !== "running";
+      await chrome.storage.session.set({ [RUN_KEY]: v.data });
+    }
   });
   write = next.catch(() => undefined);
   return next.catch(() => undefined);
 }
 
 export function clearRunView(): Promise<void> {
+  humanPhase = false;
   return chrome.storage.session.remove(RUN_KEY);
 }

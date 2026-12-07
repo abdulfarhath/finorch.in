@@ -219,20 +219,84 @@ test("approved click: another element covers the point (landsOn fails): no CDP a
   (document as unknown as { elementFromPoint: () => Element | null }).elementFromPoint = () => at;
 });
 
-test("approved click refused by the worker (no Yes / no attach): the synthetic way is used once", async () => {
-  for (const reason of ["refused", "no_attach"] as const) {
+test("approved click: no_attach / no_api / frame (no command sent) fall back to the synthetic way once", async () => {
+  for (const reason of ["no_attach", "no_api", "frame"] as const) {
     const { log, req } = approvedPage();
     setCdpSender(async () => ({ ok: false, reason }));
     assert.deepEqual(await approvedClick(req), { ok: true }, reason);
-    assert.ok(log.synthetic >= 1, reason);
+    assert.equal(log.synthetic, 1, reason);
   }
 });
 
-test("approved click: a press that may have reached the page (reply lost, release errored) is never clicked a second time (D-108)", async () => {
-  for (const reason of ["error", "no_api"] as const) {
+test("approved click refused by the worker (nobody approved) or held on the move: fail gate, no synthetic click", async () => {
+  for (const reason of ["refused", "held"] as const) {
+    const { log, req } = approvedPage();
+    setCdpSender(async () => ({ ok: false, reason }));
+    assert.deepEqual(await approvedClick(req), { ok: false, failure: "gate" }, reason);
+    assert.equal(log.synthetic, 0, reason);
+  }
+});
+
+test("approved click: a press reply of held or refused gives fail gate and no synthetic click", async () => {
+  for (const reason of ["held", "refused"] as const) {
     const { log, req } = approvedPage();
     setCdpSender(async (a) => (a.op === "move" ? { ok: true } : { ok: false, reason }));
-    assert.deepEqual(await approvedClick(req), { ok: true }, reason);
-    assert.equal(log.synthetic, 0, `${reason}: no second click`);
+    assert.deepEqual(await approvedClick(req), { ok: false, failure: "gate" }, reason);
+    assert.equal(log.synthetic, 0, reason);
   }
+});
+
+test("approved click: a move that errored does not click blind (no synthetic click)", async () => {
+  const { log, req } = approvedPage();
+  setCdpSender(async () => ({ ok: false, reason: "error" }));
+  assert.deepEqual(await approvedClick(req), { ok: false, failure: "exec_error" });
+  assert.equal(log.synthetic, 0);
+});
+
+test("approved click: a press that may have reached the page (reply lost, release errored) is never clicked a second time (D-108)", async () => {
+  const { log, req } = approvedPage();
+  setCdpSender(async (a) => (a.op === "move" ? { ok: true } : { ok: false, reason: "error" }));
+  assert.deepEqual(await approvedClick(req), { ok: true });
+  assert.equal(log.synthetic, 0, "no second click");
+});
+
+test("a click press that errored (the command may have landed): no synthetic click", async () => {
+  const { el, log } = page('<button id="b" aria-expanded="false">Details</button>', "b");
+  const asks: string[] = [];
+  setCdpSender(async (a) => { asks.push(a.op); return a.op === "move" ? { ok: true } : { ok: false, reason: "error" }; });
+  const r = await click(el);
+  assert.ok(asks.includes("press"));
+  assert.equal(log.clicks + log.untrusted, 0, "no synthetic click after an errored press");
+  void r;
+});
+
+test("Enter that errored (it may have landed): no keydown and no submit", async () => {
+  document.body.innerHTML = '<form><input id="q" type="text"></form>';
+  const el = document.getElementById("q") as HTMLInputElement;
+  let keys = 0, submits = 0;
+  el.addEventListener("keydown", () => keys++);
+  document.querySelector("form")?.addEventListener("submit", (e) => { submits++; e.preventDefault(); });
+  setCdpSender(async (a) => { if (a.op === "text") { el.value = (a as { text: string }).text; return { ok: true }; } return { ok: false, reason: "error" }; });
+  assert.deepEqual(await type(el, treq("husn", true)), { ok: true });
+  assert.equal(keys, 0);
+  assert.equal(submits, 0);
+});
+
+test("Enter with no command sent (no_attach): the synthetic Enter / submit is the fallback", async () => {
+  document.body.innerHTML = '<form><input id="q" type="text"></form>';
+  const el = document.getElementById("q") as HTMLInputElement;
+  let keys = 0;
+  el.addEventListener("keydown", () => keys++);
+  document.querySelector("form")?.addEventListener("submit", (e) => e.preventDefault());
+  setCdpSender(async (a) => { if (a.op === "text") { el.value = (a as { text: string }).text; return { ok: true }; } return { ok: false, reason: "no_attach" }; });
+  assert.deepEqual(await type(el, treq("husn", true)), { ok: true });
+  assert.ok(keys > 0);
+});
+
+test("a text ask that errored (it may land late): no synthetic set, the box stays as it read back", async () => {
+  document.body.innerHTML = '<input id="q" type="text">';
+  const el = document.getElementById("q") as HTMLInputElement;
+  setCdpSender(async () => ({ ok: false, reason: "error" }));
+  assert.deepEqual(await type(el, treq("husn")), { ok: false, failure: "not_typed" });
+  assert.equal(el.value, "");
 });

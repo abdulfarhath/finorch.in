@@ -1,7 +1,7 @@
 // CORE3-B1: the worker side of trusted input, with a fake chrome.debugger (D-core3-b1-1).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cdpDecision, createCdpInput, mayAsk, type DebuggerApi } from "./cdp-input.ts";
+import { buildCdpCall, cdpDecision, createCdpInput, mayAsk, type DebuggerApi } from "./cdp-input.ts";
 
 function fake(o: { attachFails?: boolean; commandFails?: boolean } = {}) {
   const calls: string[] = [];
@@ -171,7 +171,7 @@ test("the bar goes after a short idle, and a new ask re-attaches", async () => {
 });
 
 test("after a worker restart our earlier attach is still there: detach and attach again; devtools' attach (detach refused) stays a fallback", async () => {
-  let ours = true;
+  const ours = true;
   const calls: string[] = [];
   const api: DebuggerApi = {
     attach: async () => { calls.push("attach"); if (ours && calls.filter((x) => x === "attach").length === 1) throw new Error("Another debugger is already attached to the tab with id: 3."); },
@@ -183,4 +183,75 @@ test("after a worker restart our earlier attach is still there: detach and attac
   assert.deepEqual(calls.slice(0, 3), ["attach", "detach", "attach"]);
   const dev: DebuggerApi = { attach: async () => { throw new Error("Another debugger is already attached"); }, detach: async () => { throw new Error("Debugger is not attached"); }, sendCommand: async () => ({}) };
   assert.deepEqual(await createCdpInput(dev, { idleMs: 0 }).run(3, { op: "enter" }, free), { ok: false, reason: "no_attach" });
+});
+
+test("a timed-out command detaches at once (the bar goes); when that detach fails, release() still detaches it", async () => {
+  const calls: string[] = [];
+  let detachFails = true;
+  const api: DebuggerApi = {
+    attach: async () => undefined,
+    detach: async (t) => { calls.push(`detach:${t.tabId}`); if (detachFails) throw new Error("busy"); },
+    sendCommand: () => new Promise(() => undefined),
+  };
+  const c = createCdpInput(api, { commandMs: 10, idleMs: 0 });
+  assert.deepEqual(await c.run(1, { op: "enter" }, free), { ok: false, reason: "error" });
+  assert.deepEqual(calls, ["detach:1"], "detached in the catch");
+  detachFails = false;
+  await c.release();
+  assert.deepEqual(calls, ["detach:1", "detach:1"], "release detaches the may-be-attached tab");
+  await c.release();
+  assert.equal(calls.length, 2, "nothing left to detach");
+});
+
+test("after a timed-out command whose detach worked, release() or idle gives exactly one detach", async () => {
+  const calls: string[] = [];
+  const api: DebuggerApi = { attach: async () => undefined, detach: async (t) => void calls.push(`detach:${t.tabId}`), sendCommand: () => new Promise(() => undefined) };
+  const c = createCdpInput(api, { commandMs: 10, idleMs: 15 });
+  await c.run(1, { op: "enter" }, free);
+  await new Promise((r) => setTimeout(r, 50));
+  await c.release();
+  assert.deepEqual(calls, ["detach:1"]);
+});
+
+test("release() between mousePressed and mouseReleased on an approved press (no isHeld): only mousePressed is sent, reply held", async () => {
+  const calls: string[] = [];
+  const ref: { c?: ReturnType<typeof createCdpInput> } = {};
+  const api: DebuggerApi = {
+    attach: async () => undefined,
+    detach: async () => undefined,
+    sendCommand: async (_t, _m, p) => { calls.push((p as { type: string }).type); if ((p as { type: string }).type === "mousePressed") await ref.c?.release(); },
+  };
+  const c = (ref.c = createCdpInput(api, { idleMs: 0 }));
+  const r = await c.approvingClick(() => c.run(1, { op: "press", x: 1, y: 1, approved: true }, { held: true }));
+  assert.deepEqual(r, { ok: false, reason: "held" });
+  assert.deepEqual(calls, ["mousePressed"]);
+});
+
+test("an approved press inside approvingClick with isHeld() = true still sends both commands (the click is the approved one)", async () => {
+  const { api, calls } = fake();
+  const c = createCdpInput(api, { idleMs: 0 });
+  const r = await c.approvingClick(() => c.run(1, { op: "press", x: 1, y: 1, approved: true }, { held: true, isHeld: () => true }));
+  assert.deepEqual(r, { ok: true });
+  assert.deepEqual(calls.filter((x) => x.startsWith("Input")), ["Input.dispatchMouseEvent:mousePressed", "Input.dispatchMouseEvent:mouseReleased"]);
+});
+
+test("approvingClick allows exactly ONE approved press: the second is refused and sends nothing", async () => {
+  const { api, calls } = fake();
+  const c = createCdpInput(api, { idleMs: 0 });
+  const ask = { op: "press", x: 1, y: 1, approved: true } as const;
+  const out = await c.approvingClick(async () => [await c.run(1, ask, { held: true }), await c.run(1, ask, { held: true })]);
+  assert.deepEqual(out, [{ ok: true }, { ok: false, reason: "refused" }]);
+  assert.equal(calls.filter((x) => x.endsWith("mousePressed")).length, 1);
+});
+
+test("buildCdpCall: wires isHeld and held, strips the message type, and refuses a wrong frame or tab", () => {
+  const isHeld = () => true;
+  const call = buildCdpCall({ t: "cdp", op: "press", x: 1, y: 2, approved: true } as never, { tabId: 7, frameId: 0, runTabId: 7 }, true, isHeld);
+  assert.deepEqual(call?.ask, { op: "press", x: 1, y: 2, approved: true });
+  assert.equal(call?.tabId, 7);
+  assert.equal(call?.ctx.held, true);
+  assert.equal(call?.ctx.isHeld, isHeld);
+  assert.equal(buildCdpCall({ op: "enter" }, { tabId: 7, frameId: 3, runTabId: 7 }, false, isHeld), undefined, "frame");
+  assert.equal(buildCdpCall({ op: "enter" }, { tabId: 8, frameId: 0, runTabId: 7 }, false, isHeld), undefined, "not the run tab");
+  assert.equal(buildCdpCall({ op: "enter" }, { tabId: undefined, frameId: 0, runTabId: undefined }, false, isHeld), undefined);
 });

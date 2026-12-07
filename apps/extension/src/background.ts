@@ -26,7 +26,7 @@ import {
   PROTOCOL_VERSION,
 } from "@orchesh/shared";
 import { z } from "zod";
-import { createCdpInput, mayAsk, type CdpAsk, type CdpReply, type DebuggerApi } from "./cdp-input.ts";
+import { buildCdpCall, createCdpInput, mayAsk, type CdpReply, type DebuggerApi } from "./cdp-input.ts";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
 import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
@@ -55,7 +55,7 @@ import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate, setGateApprove } from "./gate-ui.ts";
 import { clickDone } from "./click-done.ts";
-import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
+import { RUN_KEY, type RunView, clearRunView, getRunView, humanHeld, updateRunView } from "./run-ui.ts";
 import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
@@ -259,12 +259,12 @@ chrome.debugger.onDetach.addListener((src) => {
 
 /** One trusted input from the run tab's top frame. R1 again here: while a gate / pause / human step is held, no CDP at all. */
 async function onCdp(m: z.infer<typeof zCdpMessage>, sender: chrome.runtime.MessageSender): Promise<CdpReply> {
-  const tabId = sender.tab?.id;
-  if (!mayAsk({ tabId, frameId: sender.frameId, runTabId: await findRunTab() }) || tabId === undefined) return { ok: false, reason: "refused" };
+  const sel = { tabId: sender.tab?.id, frameId: sender.frameId, runTabId: await findRunTab() };
+  if (!mayAsk(sel)) return { ok: false, reason: "refused" };
   const held = (await heldBy(await getRunView())) !== undefined;
-  const { t: _t, ...ask } = m;
-  void _t;
-  return cdp.run(tabId, ask as CdpAsk, { held, isHeld: () => gateOpen }); // approving: the worker's own approved click (cdp.approvingClick) only
+  const call = buildCdpCall(m as Parameters<typeof buildCdpCall>[0], sel, held, () => gateOpen || humanHeld());
+  if (!call) return { ok: false, reason: "refused" };
+  return cdp.run(call.tabId, call.ask, call.ctx); // approving: the worker's own approved click (cdp.approvingClick) only
 }
 
 /** D-rev11: the content script saw the user's own input (isTrusted) in `tabId`. Counts only in the watched run tab. */
@@ -315,12 +315,14 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
     if (!runId) return { ok: true };
     await pauseGate();
     await updateRunView(runId, (v) => ({ ...v, phase: v.phase === "running" ? "paused" : v.phase }));
+    void cdp.release(); // B1: paused: no trusted input, and the bar goes
     await sendDurable(runId, { t: "control", action: "pause" });
     return { ok: true };
   }
   if (msg.t === "take_over") {
     if (!runId) return { ok: true };
     await updateRunView(runId, (v) => ({ ...v, phase: "taken_over", stuck: undefined }));
+    void cdp.release(); // B1: the user drives: no trusted input, and the bar goes
     await stopStuckRecorder();
     await sendDurable(runId, { t: "control", action: "take_over" });
     return { ok: true };
@@ -1591,6 +1593,7 @@ setFrameHandler((msg, raw) => {
         phase: "stuck",
         stuck: { intent, ...(step_id ? { step_id } : {}), ...(tries !== undefined ? { tries } : {}), ...(load ? { load: true } : {}) },
       }));
+      void cdp.release(); // B1: a human step: no trusted input, and the bar goes
       await chrome.storage.session.remove(STUCK_STEP_KEY);
       await startStuckRecorder(run_id);
     });

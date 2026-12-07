@@ -18,7 +18,7 @@ export type CdpAsk =
   | { op: "text"; text: string }
   | { op: "enter" };
 
-/** `held` = a gate / pause / human step is held (R1); `refused` = an approved click nobody approved; `no_attach` = fall back to synthetic. */
+/** `held` = a gate / pause / human step is held (R1); `refused` = an approved click nobody approved (nothing sent); `no_attach` / `no_api` / `frame` = nothing sent, fall back to synthetic; `error` = a command was sent and MAY have landed (never fall back). */
 export type CdpReply = { ok: true } | { ok: false; reason: "held" | "refused" | "no_attach" | "error" | "no_api" | "frame" };
 
 /** Pure decision, before any CDP call. */
@@ -36,6 +36,19 @@ export function mayAsk(s: { tabId: number | undefined; frameId: number | undefin
   return s.tabId !== undefined && s.frameId === 0 && s.tabId === s.runTabId;
 }
 
+/** Pure: what the worker passes to `cdp.run` for one message (frame / run-tab rule, held, live isHeld). `undefined` = refused. */
+export function buildCdpCall(
+  m: { t?: unknown } & CdpAsk,
+  s: { tabId: number | undefined; frameId: number | undefined; runTabId: number | undefined },
+  held: boolean,
+  isHeld: () => boolean,
+): { tabId: number; ask: CdpAsk; ctx: { held: boolean; isHeld: () => boolean } } | undefined {
+  if (!mayAsk(s) || s.tabId === undefined) return undefined;
+  const { t: _t, ...ask } = m;
+  void _t;
+  return { tabId: s.tabId, ask: ask as CdpAsk, ctx: { held, isHeld } };
+}
+
 export interface CdpOptions {
   commandMs?: number;
   idleMs?: number;
@@ -43,11 +56,13 @@ export interface CdpOptions {
 
 export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
   const attached = new Set<number>();
+  const maybe = new Set<number>(); // may still be attached (a command failed and the detach did not go through): release() always detaches these
   const pending = new Set<number>(); // attach in flight
   const commandMs = opt.commandMs ?? COMMAND_MS;
   const idleMs = opt.idleMs ?? IDLE_MS;
   let gen = 0; // bumped by release(): an ask that started before it must not send
   let approving = false;
+  let approvedPresses = 0; // approvingClick allows exactly ONE approved press
   let busy = 0;
   let idle: ReturnType<typeof setTimeout> | undefined;
 
@@ -95,9 +110,10 @@ export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
   /** Detach one tab (a gate opened) or all (run end). Never throws. Also stops asks and attaches still in flight. */
   async function release(tabId?: number): Promise<void> {
     gen++;
-    const ids = tabId === undefined ? [...attached] : attached.has(tabId) ? [tabId] : [];
+    const ids = tabId === undefined ? [...new Set([...attached, ...maybe])] : attached.has(tabId) || maybe.has(tabId) ? [tabId] : [];
     for (const id of ids) {
       attached.delete(id);
+      maybe.delete(id);
       await api.detach({ tabId: id }).catch(() => undefined);
     }
   }
@@ -107,10 +123,12 @@ export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
     /** Run `fn` as the worker's own approved click (D-cc2): only now may an `approved` ask pass. Cleared and detached after, even on a throw. */
     async approvingClick<T>(fn: () => Promise<T>): Promise<T> {
       approving = true;
+      approvedPresses = 1;
       try {
         return await fn();
       } finally {
         approving = false;
+        approvedPresses = 0;
         await release();
       }
     },
@@ -120,8 +138,10 @@ export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
      */
     async run(tabId: number, ask: CdpAsk, ctx: { held: boolean; approving?: boolean; isHeld?: () => boolean }): Promise<CdpReply> {
       const isApproved = ask.op !== "text" && ask.op !== "enter" && ask.approved === true;
-      const d = cdpDecision({ held: ctx.held, approved: isApproved, approving: ctx.approving === true || approving, op: ask.op });
+      const own = approving && (ask.op !== "press" || approvedPresses > 0); // one approved press per approvingClick
+      const d = cdpDecision({ held: ctx.held, approved: isApproved, approving: ctx.approving === true || own, op: ask.op });
       if (d !== "go") return { ok: false, reason: d };
+      if (isApproved && ask.op === "press" && approving) approvedPresses--;
       const g = gen;
       const stale = (): boolean => g !== gen || (!isApproved && ctx.isHeld?.() === true);
       busy++;
@@ -147,7 +167,11 @@ export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
             sent = (await cmd("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...key })) && (await cmd("Input.dispatchKeyEvent", { type: "keyUp", ...key }));
           }
         } catch {
-          attached.delete(tabId); // the bar was cancelled, the tab went, or the command stalled: attach again on the next ask
+          // The bar was cancelled, the tab went, or the command stalled: detach now (the yellow bar must go); if that fails,
+          // release() still detaches it. The next ask attaches again.
+          attached.delete(tabId);
+          maybe.add(tabId);
+          await api.detach({ tabId }).then(() => maybe.delete(tabId), () => undefined);
           return { ok: false, reason: "error" };
         }
         return sent ? { ok: true } : { ok: false, reason: "held" };
