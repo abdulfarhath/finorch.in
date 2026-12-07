@@ -129,6 +129,7 @@ function looksLikeGate(tab: Tab, el: Element): boolean {
   return gateOfFacts({
     tag: el.tagName, type: input ? el.type : null, role: el.getAttribute("role"),
     labels: [el.getAttribute("aria-label"), el.getAttribute("title"), own],
+    nested: !input && el.querySelector("h1,h2,h3,h4,h5,h6,img,picture,video,li") !== null,
   }) !== undefined;
 }
 

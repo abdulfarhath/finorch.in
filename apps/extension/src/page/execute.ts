@@ -137,7 +137,19 @@ function looksLikeGate(el: Element): boolean {
   return gateOfFacts({
     tag: el.tagName, type: input ? el.type : null, role: el.getAttribute("role"),
     labels: [el.getAttribute("aria-label"), el.getAttribute("title"), own],
+    nested: !input && el.querySelector(NESTED_SEL) !== null, // text that comes from a wrapped heading / image is content
   }) !== undefined;
+}
+
+const NESTED_SEL = "h1,h2,h3,h4,h5,h6,img,picture,video,li";
+const CONTROL_SEL = "button,input[type=submit],input[type=button],input[type=image],[role=button],[role=tab],[role=link],a[href]";
+/**
+ * A row wrapper (list item, card, div) around a gate control: judged by what it holds, never by its own text. The row's
+ * own aria-label / title count only as a control name (a row named like a button).
+ */
+function rowHoldsGate(row: Element): boolean {
+  if (gateOfControl("button", `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}`.trim(), false, true) !== undefined) return true;
+  return Array.from(row.querySelectorAll(CONTROL_SEL)).slice(0, 30).some((c) => looksLikeGate(c));
 }
 
 const INTERACTIVE = "a[href],button,input,select,textarea,summary,label,[role],[tabindex],[contenteditable]";
@@ -265,7 +277,7 @@ const GUARD_SEL = "form, dialog, [role=dialog], [role=alertdialog]";
 
 function retryInfo(el: Element, row: Element | null): Parameters<typeof mayRetry>[0] {
   const rowName = row && row !== el ? `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}` : "";
-  const guarded = [el, row].some((n) => !!n && !!n.closest(GUARD_SEL)) || (!!row && row !== el && looksLikeGate(row));
+  const guarded = [el, row].some((n) => !!n && !!n.closest(GUARD_SEL)) || (!!row && row !== el && rowHoldsGate(row));
   const own = el instanceof HTMLInputElement ? (["submit", "button", "reset", "image"].includes(el.type) ? el.value : "") : (el.textContent ?? "").slice(0, 200);
   const isBox = (n: Element | null) => !!n && (n.matches(TEXT_BOX_SEL) || !!n.closest(TEXT_BOX_SEL) || !!n.querySelector(TEXT_BOX_SEL));
   return {
@@ -589,9 +601,13 @@ function approvedClick(req: z.infer<typeof zApprovedClick>): ExecReply {
   const el = refs[req.target_id];
   if (!el?.isConnected) return fail("stale_target");
   if (el instanceof HTMLInputElement && !BUTTON_TYPES.has(el.type)) return fail("gate");
-  const own = el instanceof HTMLInputElement ? el.value : (el.textContent ?? "").slice(0, 200);
-  const role = el instanceof HTMLAnchorElement ? "link" : "button";
-  const kind = gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`)?.kind;
+  const input = el instanceof HTMLInputElement;
+  // Same rule as looksLikeGate: each own label judged alone (a joined label would pass the length cap and hide the gate).
+  const kind = gateOfFacts({
+    tag: el.tagName, type: input ? el.type : null, role: input || el instanceof HTMLAnchorElement ? null : "button", // an approved target is a button whatever its markup
+    labels: [el.getAttribute("aria-label"), el.getAttribute("title"), input ? el.value : (el.textContent ?? "").slice(0, 200)],
+    nested: !input && el.querySelector(NESTED_SEL) !== null,
+  })?.kind;
   if (!mayApprovedClick(kind)) return fail("gate");
   if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return fail("no_match");
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });

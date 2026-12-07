@@ -78,11 +78,10 @@ test("D-rev11 an ordinary box far from the password (other fields between) is no
   assert.equal(scanGates(s).fillFirst, false);
 });
 
-test("D-core3-a1-1 a media title is content: a heading, a list row, a long link or a long button never gates", () => {
+test("D-core3-a1-1 a media title is content: a heading, a list row, a long link or a content-named button never gates", () => {
   const title = "Harry Styles - Sign of the Times (Official Video)";
   assert.equal(gateOfControl("link", title), undefined, "a long link is a pointer to content");
-  assert.equal(gateOfControl("button", title), undefined, "a long label is a row, not a control name");
-  assert.equal(gateOfControl("tab", title), undefined);
+  assert.equal(gateOfControl("button", title, false, true), undefined, "a label that comes from content (icon, row, wrapped heading) is not a control name");
   assert.equal(gateOfControl("heading", title), undefined);
   const s = scanGates(page([{ role: "heading", label: title }, { role: "link", label: title }, { role: "link", label: "Sign of the Times Lyrics (Harry Styles)" }]));
   assert.deepEqual(s.gates, []);
@@ -95,7 +94,8 @@ test("D-core3-a1-1 the same rule on a live element: only a real control with its
   assert.equal(gateOfFacts({ tag: "LI", role: "listitem", labels: [title, "Sign with DSC"] }), undefined, "a list row, even with a gate-worded label");
   assert.equal(gateOfFacts({ tag: "DIV", labels: ["Sign with DSC"] }), undefined, "a plain div is no control");
   assert.equal(gateOfFacts({ tag: "A", labels: [title, title] }), undefined, "a link to a video");
-  assert.equal(gateOfFacts({ tag: "BUTTON", labels: [title, "Play"] }), undefined, "a long aria-label does not make a button a gate");
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: [title, "Play"], nested: true }), undefined, "a card button wrapping the title is content");
+  assert.equal(gateOfFacts({ tag: "LI", labels: [title], role: "listitem" }), undefined);
   assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Sign with DSC"] })?.kind, "DSC");
   assert.equal(gateOfFacts({ tag: "INPUT", type: "submit", labels: ["Submit"] })?.kind, "SUBMIT");
   assert.equal(gateOfFacts({ tag: "DIV", role: "button", labels: ["Proceed to Pay"] })?.kind, "PAYMENT");
@@ -111,4 +111,26 @@ test("D-core3-a1-1 a real DSC button still opens its gate beside content titles"
   ]));
   assert.deepEqual(s.gates.map((g) => g.kind), ["DSC"]);
   assert.deepEqual(s.gates[0]!.elementIds, [2], "only the button (no heading of another text)");
+});
+
+test("D-core3-a1-6 a real control with an ordinary longer label still gates (the cap is for content, not for buttons)", () => {
+  for (const [label, kind] of [
+    ["Proceed to Pay with Net Banking", "PAYMENT"], ["Pay now using UPI or Card", "PAYMENT"], ["Sign and Submit with DSC now", "DSC"],
+    ["Make Payment for Challan CPIN 2412", "PAYMENT"], ["Submit the return with Digital Signature Certificate", "DSC"],
+  ] as const) {
+    assert.equal(gateOfControl("button", label)?.kind, kind, label);
+    assert.equal(gateOfFacts({ tag: "BUTTON", labels: [label] })?.kind, kind, `live: ${label}`);
+    assert.equal(gateOfFacts({ tag: "INPUT", type: "submit", labels: [label] })?.kind, kind, `live submit input: ${label}`);
+    assert.deepEqual(scanGates(page([{ role: "button", label }])).gates.map((g) => g.kind), [kind], `scan: ${label}`);
+  }
+});
+
+test("D-core3-a1-6 a label that comes from content (icon name, row title, wrapped heading / image) keeps the short cap", () => {
+  const long = "Proceed to Pay with Net Banking";
+  const s = scanGates(page([{ role: "button", label: long, icon: true }]));
+  assert.deepEqual(s.gates, [], "an icon-named button with a long label opens no gate");
+  assert.equal(s.controls.size, 0);
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: [long], nested: true }), undefined, "a button wrapping a heading / image: its text is content");
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: ["Pay now"], nested: true })?.kind, "PAYMENT", "a short name still is a name");
+  assert.equal(gateOfFacts({ tag: "BUTTON", labels: [long, "Play"] })?.kind, "PAYMENT", "aria-label is the control's own name");
 });
