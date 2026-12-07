@@ -31,7 +31,9 @@ export type BrainRun = {
   done: string[];
   /** The step in hand now (the explorer's reason for its act in flight). */
   current?: string;
-  lastError?: string;
+  /** CORE3 A3c: code fields only (never the explorer's free-text reason): failed tries on the step and the act's op word. */
+  tries?: number;
+  op?: string;
   waitingFor?: BrainWait;
   /** User guidance the hands keep for the next steps. */
   hints?: string[];
@@ -269,19 +271,26 @@ const OPEN = new Set(["queued", "running", "waiting_human", "paused", "ready_to_
 export const runIsOpen = (r: BrainRun | null | undefined) => !!r && OPEN.has(r.status);
 
 /**
- * CORE3 A3 (item 6): why the last step did not go, as ONE fixed sentence chosen by code from the engine's own note.
- * The model repeats this fact and never invents a reason ("the page did not respond"). The sentences are ours; the
- * note's text (which can hold page words) is not copied. Unknown note: say so.
+ * CORE3 A3c: why the run is not going on, as ONE fixed sentence chosen by code from CODE fields only: the gate kind,
+ * the waiting kind, the run status, the failed tries and the act's op word. The explorer's own text (its reason, the
+ * last problem) is page-shaped and never read here, so the brain cannot repeat an invented reason ("the page did not
+ * respond"). Shown only while the run is stopped or waiting; null otherwise.
  */
-export function stopFact(lastError: string | undefined): string | null {
-  if (!lastError) return null;
-  const t = lastError.toLowerCase();
-  if (/gate|captcha|otp|approve|refused by the extension|guarded control/.test(t) && /refus|guard|gate|rule/.test(t)) {
-    return "Why it stopped: a safety rule or gate refused this step (it is for the user).";
-  }
-  if (/no element|not found|no match|did not match|nothing fits|could not find/.test(t)) return "Why it stopped: the element was not found on the page.";
-  if (/not loaded|still loading|did not load|no snapshot|no page/.test(t)) return "Why it stopped: the page did not load.";
-  if (/refus/.test(t)) return "Why it stopped: the browser extension refused the step.";
+export function stopFact(r: BrainRun): string | null {
+  const w = r.waitingFor;
+  const stopped = !!w || ["waiting_human", "ready_to_submit", "needs_repair", "failed", "stopped", "paused"].includes(r.status);
+  if (!stopped) return null;
+  const op = r.op && /^[A-Z_]{2,12}$/.test(r.op) ? ` The last act was ${r.op}.` : "";
+  const tries = r.tries && r.tries > 0 ? ` It tried ${Math.min(r.tries, 9)} time(s).` : "";
+  if (w?.kind === "gate") return "Why it stopped: a safety rule or gate waits for the user.";
+  if (w?.kind === "value") return "Why it stopped: it needs a value from the user.";
+  if (w?.kind === "stuck") return `Why it stopped: it could not do this step and the user does it.${tries}${op}`;
+  if (w?.kind === "away") return "Why it stopped: the tab is not on the site.";
+  if (w?.kind === "review") return "Why it stopped: it waits for the user's check.";
+  if (w?.kind === "rule") return "Why it stopped: it waits for the user to confirm a rule.";
+  if (r.status === "needs_repair") return `Why it stopped: a saved step did not work on the page.${tries}${op}`;
+  if (r.status === "failed") return `Why it stopped: the task failed. The exact reason is not known; do not guess one.${tries}${op}`;
+  if (r.status === "stopped") return "Why it stopped: the user stopped it.";
   return "Why it stopped: the exact reason is not known. Say so; do not guess one.";
 }
 
@@ -298,7 +307,8 @@ export function stateText(f: BrainFacts, isValue?: IsValue): string {
     // D-rev10: step names, the step in hand and the last problem come from web pages: only in <page_data>.
     if (r.done.length) lines.push(`Steps done: ${r.done.length} (names in <page_data>).`);
     if (r.current) lines.push("The hands are on a step now (in <page_data>).");
-    if (r.lastError) lines.push("There was a problem on the last step (in <page_data>).", stopFact(r.lastError)!);
+    const why = stopFact(r);
+    if (why) lines.push(why);
     if (r.waitingFor) lines.push(waitLine(r.waitingFor, isValue));
     if (r.hints?.length) lines.push(`Guidance the hands keep: ${r.hints.map((h) => blind(h, isValue, 120)).join(" | ")}`);
   }
@@ -340,7 +350,6 @@ function pageData(f: BrainFacts, isValue?: IsValue): string {
   const lines: string[] = [];
   if (r.done.length) lines.push(`steps done: ${r.done.map((d, i) => `${i + 1}. ${pageItem(d, isValue, 80)}`).join(" ")}`);
   if (r.current) lines.push(`step in hand: ${pageItem(r.current, isValue, 120)}`);
-  if (r.lastError) lines.push(`last problem: ${pageItem(r.lastError, isValue, 160)}`);
   if (r.waitingFor?.kind === "stuck") lines.push(`step the user does in the tab: ${pageItem(r.waitingFor.intent, isValue, 120)}`);
   const text = lines.join("\n");
   return !text ? "(none)" : text.length > PAGE_DATA_MAX ? `${text.slice(0, PAGE_DATA_MAX - 1)}…` : text;

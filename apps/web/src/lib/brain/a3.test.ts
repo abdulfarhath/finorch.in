@@ -36,12 +36,16 @@ test("every failure code has a plain line and none is the which-task question", 
   assert.match(CONTROL_TERMS.thinkFailed.api!, /did not answer/);
 });
 
-test("stop facts come from code and never say the page did not respond", () => {
-  assert.match(stopFact("no element matched")!, /element was not found/);
-  assert.match(stopFact("something odd")!, /not known/);
-  assert.equal(stopFact(undefined), null);
-  assert.ok(!/respond/i.test(stopFact("x")!));
+test("stop facts come from code fields only and never repeat a page-shaped reason", () => {
+  const base = { status: "waiting_human", mode: "training", done: [] };
+  assert.match(stopFact({ ...base, waitingFor: { kind: "gate", gate: "CAPTCHA" } })!, /gate waits/);
+  assert.match(stopFact({ ...base, waitingFor: { kind: "stuck", intent: "x" }, tries: 3, op: "CLICK" })!, /tried 3.*CLICK/);
+  assert.match(stopFact({ ...base, status: "failed" })!, /not known/);
+  assert.equal(stopFact({ ...base, status: "running" }), null, "only while stopped or waiting");
+  assert.equal(stopFact({ ...base, status: "running", current: "page did not respond" }), null);
+  assert.ok(!/respond/i.test(stopFact({ ...base, status: "needs_repair", current: "the page did not respond" } as never)!));
 });
+
 
 test("CORE3 A3b: null fields, an unknown task_action, extra steps and a full-length reply pass at once (no retry)", () => {
   const r = zBrainOut.parse({

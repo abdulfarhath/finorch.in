@@ -48,7 +48,7 @@ import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
 import { knownCard } from "@/lib/known-subagent";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
-import { orderHost, ROUTE_ACTIONS, sameTaskOf, siteVerdict, type RouteAction } from "@/lib/route-skill-check";
+import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
@@ -331,7 +331,7 @@ function liveDeps(out: ControlOut): HandleDeps {
       const now = said.action && (ROUTE_ACTIONS as readonly string[]).includes(said.action) ? (said.action as RouteAction) : null;
       // CORE3 A3b: [for this task] only answers the question; another action still starts a new order (D-rev28).
       const v = sameTaskOf(prev, now);
-      return v === "unknown" && (await runSameTaskOk(tx, chatId)) ? "same_task" : v;
+      return sameTaskRemembered(v, prev, now, await runSameTaskOk(tx, chatId));
     }),
     runName: (chatId) => withRequestUser(async (tx) => {
       const runId = (await chatTaskStateOf(tx, chatId))?.runId;
@@ -777,7 +777,7 @@ async function runSameTaskOk(tx: Tx, chatId: string): Promise<boolean> {
   return (r?.ls as { sameTaskOk?: boolean } | null)?.sameTaskOk === true;
 }
 async function rememberSameTask(tx: Tx, runId: string): Promise<void> {
-  await tx.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{sameTaskOk}', 'true'::jsonb, true) where id = ${runId}`);
+  await tx.execute(sql`update runs set loop_state = jsonb_set(coalesce(loop_state, '{}'::jsonb), '{sameTaskOk}', 'true'::jsonb, true) where id = ${runId}`);
 }
 
 async function chatOrderAction(tx: Tx, chatId: string): Promise<RouteAction | null> {

@@ -101,8 +101,8 @@ does what the intent says; your `reply` only says it in words. Promise only what
 - The app compares both with the open task: another task or another site is never given to the open task.
 
 # Why a task did not go on (facts from code)
-<state> may hold a line "Why it stopped: ..." that code wrote (a gate rule, the element was not found, the page did
-not load, the extension refused the step). Say that reason in plain words. Never invent another reason: never say
+<state> may hold a line "Why it stopped: ..." that code wrote from its own fields (a gate, a value, a step that
+failed, the tab away, a saved step that needs repair). Say that reason in plain words. Never invent another reason: never say
 "the page did not respond" or "the site is slow" unless <state> says so. No such line: say you do not know why.
 
 # Card tools (0, 1 or 2 per reply, in the `tools` list; usually with `question`)

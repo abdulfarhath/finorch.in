@@ -1172,7 +1172,8 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
       // The run_progress card is written once per run (FX6.1), with the loop state that says so.
       const announce = !run.loopState.announced;
       if (run.loopState.stepsTotal !== total || announce) {
-        await t.update(runs).set({ loopState: { ...run.loopState, stepsTotal: total, announced: true } }).where(eq(runs.id, runId));
+        // CORE3 A3c: merged in SQL, not rewritten from the row read above (a key the chat set meanwhile is kept).
+        await t.update(runs).set({ loopState: sql`coalesce(${runs.loopState}, '{}'::jsonb) || ${JSON.stringify({ stepsTotal: total, announced: true })}::jsonb` }).where(eq(runs.id, runId));
       }
       if (announce) await writeReplayCard(t, userId, sessionId, progressCard(runId));
       return { rp, skillId, sessionId, skill, valueHashes, off, ls: { ...run.loopState, announced: true } };

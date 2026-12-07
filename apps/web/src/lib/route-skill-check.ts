@@ -64,6 +64,17 @@ export function sameTaskOf(prev: RouteAction | null, now: RouteAction | null): "
   return now === prev || (FOLLOWS[prev] ?? []).includes(now) ? "same_task" : "order";
 }
 
+/**
+ * CORE3 A3c: [for this task] was pressed on this run. Only `unknown` may become `same_task`, and with no stored action
+ * (`prev` null) only when the words' action is unclear too: a clear action with nothing to compare it to stays asked
+ * about, never silently given to the run. `order` is never changed.
+ */
+export function sameTaskRemembered(v: "same_task" | "order" | "unknown", prev: RouteAction | null, now: RouteAction | null, ok: boolean): "same_task" | "order" | "unknown" {
+  if (!ok || v !== "unknown") return v;
+  if (!prev && now && now !== "other") return "unknown";
+  return "same_task";
+}
+
 /** The words of a host a user may say: its labels without "www", "web", "m" and the last one (youtube, music, whatsapp). */
 const hostWords = (h: string) => h.split(".").slice(0, -1).filter((l) => !["www", "web", "m"].includes(l));
 const squash = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");

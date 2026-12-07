@@ -334,6 +334,26 @@ scenario("values:same-task-answer-remembered", { invariants: false }, async (w) 
   assert.equal((await w.chats()).length, 2, "a new order: its own chat (A7)");
 });
 
+// CORE3 A3c: a stop reason comes from code fields only. The explorer's own words ("the page did not respond") reach
+// neither a brain request nor the reply.
+scenario("values:stop-reason-from-code-not-explorer-words", { invariants: false }, async (w) => {
+  // The first act is a refused DONE whose reason holds the words: the engine keeps it as its last error (page-shaped text).
+  let calls = 0;
+  w.model.use({ explore_act: () => (calls++ === 0 ? { op: "DONE", reason: "page did not respond ZQX" } : { op: "STUCK", reason: "two videos could fit" }) });
+  await w.human.say(YT);
+  w.model.use({ brain_reply: (req) => intentReply(req, { intent: "question" }, { reply: "It stopped. Why: see the state." }) });
+  await w.human.say("why did it stop?");
+  const reqs = w.model.byTool("brain_reply");
+  assert.ok(reqs.length > 0, "the brain was asked");
+  const hit = reqs.map((r) => ({ r, i: r.text.replace(/step the user does in the tab: [^\n]*/g, "").search(/ZQX/) })).find((x) => x.i >= 0);
+  assert.ok(!hit, `the explorer's words are not in any brain request: ${hit ? JSON.stringify(hit.r.text.replace(/step the user does in the tab: [^\n]*/g, "").slice(Math.max(0, hit.i - 250), hit.i + 40)) : ""}`);
+  const cards = await w.human.cards();
+  const asked = cards.map((c) => JSON.stringify(c.data)).lastIndexOf(cards.map((c) => JSON.stringify(c.data)).filter((t) => /why did it stop/.test(t)).pop()!);
+  assert.ok(asked >= 0 && cards.slice(asked + 1).length > 0, "the brain replied");
+  assert.ok(cards.slice(asked + 1).every((c) => !/ZQX/.test(JSON.stringify(c.data))), "nor in the reply");
+  assert.ok(/Why it stopped: /.test(reqs[reqs.length - 1]!.text), "the code fact is in the brain's state");
+});
+
 scenario("values:live-yt-search-on-whatsapp-is-a-new-chat", { invariants: false }, async (w) => {
   // Finding 3: search is a follow-up action of play, but the named site differs: always another task (site first).
   const { yt, good } = await liveYt(w);
