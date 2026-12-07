@@ -12,7 +12,7 @@
  * Drift guard: contract.bench.ts checks every frame this fake sends against `zClientFrame` and the failure codes
  * against CONTRACT.md §5.3.
  */
-import { gateOfControl, gateOfFacts, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
+import { dirOfRects, gateOfControl, gateOfFacts, scanGates, fromDom, snapshot, type DomLike, type GateScan, type Snapshot } from "@orchesh/snapshot";
 import type { ApproveTarget, Check } from "@orchesh/shared";
 import { aimTarget, clickWays, mayApprovedClick, mayRetry, pageReacted, SELF_FOCUS, type PageMark } from "../../../../extension/src/page/click-check";
 import { approveTargetIn, secretBoxIn } from "../../../../extension/src/hands";
@@ -41,7 +41,35 @@ export function look(tab: Tab, staticSet?: ReadonlySet<string>): Look {
     const e = n as unknown as Element;
     return e instanceof w.Element && inlinePointer(e) && !inlinePointer(e.parentElement);
   };
-  const r = snapshot(fromDom(w.document.body as unknown as DomLike, undefined, pointer), {
+  // D-rev35/36: jsdom has no layout. An item's ROW (the region's direct child) is laid out from its CSS: `margin-left:auto`
+  // = pushed to the right edge, else the left edge; dirOfRects judges it as in the extension. A region is a log / list /
+  // feed or a box with overflow-y auto / scroll; its number is the order of first use.
+  const regionOf = (e: Element): Element | null => {
+    const p = e.parentElement;
+    if (!p || p === w.document.body || p === w.document.documentElement) return null;
+    return ["log", "list", "feed"].includes(p.getAttribute("role") ?? "") || /auto|scroll|overlay/.test(w.getComputedStyle(p).overflowY) ? p : regionOf(p);
+  };
+  const dirOf = (n: DomLike) => {
+    const e = n as unknown as Element;
+    if (!(e instanceof w.Element)) return undefined;
+    const region = regionOf(e);
+    if (!region) return undefined;
+    const reg = `${region.getAttribute("role") || "scroll"}.${region.id}`;
+    // The bubble: the highest ancestor below the region that is narrower than the region (it sets a max-width);
+    // the full-width wrappers and rows around it set none. Its side: `margin-left:auto` = pushed to the right edge.
+    let bubble: Element | null = null;
+    for (let x: Element | null = e; x && x !== region; x = x.parentElement) {
+      const mw = w.getComputedStyle(x).maxWidth;
+      if (mw && mw !== "none") bubble = x;
+    }
+    // Only a message log has bubbles; a chat list's rows span the region (no side), as in the real browser.
+    if (!bubble || region.getAttribute("role") !== "log") return { reg };
+    const right = w.getComputedStyle(bubble).marginLeft === "auto";
+    const rtl = w.getComputedStyle(region).direction === "rtl";
+    const dir = dirOfRects(right ? { left: 400, right: 790 } : { left: 10, right: 400 }, { left: 0, right: 800 }, rtl);
+    return dir ? { dir, reg } : { reg };
+  };
+  const r = snapshot(fromDom(w.document.body as unknown as DomLike, undefined, pointer, dirOf), {
     url: tab.url,
     ...(staticSet ? { staticSet: () => staticSet } : {}),
   });

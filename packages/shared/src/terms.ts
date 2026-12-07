@@ -919,6 +919,8 @@ export const OTHER_CHAT_TERMS = { busy: "Your other chat is still working: ", go
 export const CONTROL_TERMS = {
   /** D-rev28: words for a live run whose task is not known: never handed to the run on a guess. */
   whichTask: (name: string) => `Is this for the running ${name} task, or a new task?`,
+  /** D-rev33: the which-task question when the words look like a secret or personal data: no buttons carry them. Value-blind. */
+  sayAgainNoSecret: "Please say it again without the secret (I type secrets from your saved values).",
   /**
    * CORE3 A3: the brain could not answer. One honest line that names the reason in plain words, chosen by the AiError
    * code. Never the which-task question; the user's words never go to the run on a failed call.
@@ -1004,7 +1006,7 @@ export const CONTROL_TERMS = {
     return "I do not see that step done on the page yet. Please finish it in the tab, then say done.";
   },
   /** D-rev31: a done at an approve wait while this process does not hold the run: nothing can check the page, nothing closes. */
-  engineAway: "I check the page when the run is back. Press Yes and I click Send.",
+  engineAway: (label?: string): string => `I check the page when the run is back. Press Yes and I click ${label || "Send"}.`,
   /** D-rev19: a [Yes] / [No] of an older card (another question, another tab). */
   oldQuestion: "This question is old. Use the newest card.",
   /** D-rev19: the task changed while I read your message (checked again under the lock): nothing was done. */

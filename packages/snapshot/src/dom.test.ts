@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { snapshot, textHash, toBudgetTable, toTable } from "./core.ts";
-import { fromDom, type DomLike } from "./dom.ts";
+import { dirOfRects, fromDom, bubbleBox, type DomLike } from "./dom.ts";
 import { scanGates } from "./gates.ts";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
@@ -258,6 +258,65 @@ test("a send button named only by its inner icon (span[data-icon=send]) is a but
   const send = el("div", { role: "button", tabindex: "0" }, [el("span", { "data-icon": "send" })]);
   const { snapshot: s } = snapshot(footer("hi", [send]), { url: "https://web.whatsapp.com/" });
   assert.ok(s.els.some((e) => e.role === "button" && e.label === "send"), JSON.stringify(s.els));
+});
+
+// D-rev35: the side of a list / log item comes from geometry only.
+test("dirOfRects: right-aligned is out, left-aligned is in, full width and centered are neither", () => {
+  const box = { left: 0, right: 800 };
+  assert.equal(dirOfRects({ left: 500, right: 790 }, box), "out");
+  assert.equal(dirOfRects({ left: 10, right: 300 }, box), "in");
+  assert.equal(dirOfRects({ left: 10, right: 790 }, box), undefined, "full width");
+  assert.equal(dirOfRects({ left: 250, right: 550 }, box), undefined, "centered");
+  assert.equal(dirOfRects({ left: 350, right: 790 }, box), "out", "right gap much smaller than the left gap");
+  assert.equal(dirOfRects({ left: 5, right: 0 }, box), undefined, "no width");
+});
+
+test("D-rev36: rtl swaps the sides; a wide bubble at 360px still has a side", () => {
+  const box = { left: 0, right: 800 };
+  assert.equal(dirOfRects({ left: 10, right: 300 }, box, true), "out", "rtl: own bubbles sit on the left");
+  assert.equal(dirOfRects({ left: 500, right: 790 }, box, true), "in", "rtl: incoming sits on the right");
+  const narrow = { left: 0, right: 360 };
+  assert.equal(dirOfRects({ left: 72, right: 352 }, narrow), "out", "wide own bubble at 360px");
+  assert.equal(dirOfRects({ left: 8, right: 288 }, narrow), "in", "wide incoming bubble at 360px");
+});
+
+test("D-rev37: the BUBBLE is judged: the highest ancestor still narrower than 90% of the region", () => {
+  const region = { left: 0, right: 800 };
+  const timestamp = { left: 560, right: 600 }; // inside an incoming bubble: lower
+  const bubbleIn = { left: 10, right: 620 };
+  const full = { left: 0, right: 800 }; // full-width rows / wrappers
+  // A timestamp at the right edge of an incoming bubble: the bubble (left) is judged, never the timestamp.
+  assert.equal(dirOfRects(bubbleBox([timestamp, bubbleIn, full, full], region)!, region), "in");
+  assert.equal(dirOfRects(timestamp, region), "out", "(judged alone the timestamp would read out)");
+  // WhatsApp-like nesting: scroller > div > div[role=application] > row > bubble > text: the wrappers span the region.
+  const own = { left: 300, right: 790 };
+  assert.deepEqual(bubbleBox([{ left: 320, right: 780 }, own, full, full, full], region), own);
+  assert.equal(dirOfRects(bubbleBox([{ left: 320, right: 780 }, own, full, full, full], region)!, region), "out");
+  assert.equal(bubbleBox([full, { left: 5, right: 795 }], region), undefined, "spans the region all the way: no side");
+});
+
+test("fromDom + snapshot: dir rides on the text element of a log item; an item outside a list gets none", () => {
+  const bubble = el("div", {}, [txt("hello there")]);
+  const other = el("div", {}, [txt("a heading line")]);
+  const root = el("div", {}, [el("div", { role: "log" }, [bubble]), other]);
+  const inLog = (n: DomLike) => (n === bubble ? { dir: "out" as const, reg: "log.0.12" } : undefined);
+  const { snapshot: s } = snapshot(fromDom(root, undefined, undefined, inLog), { url: "https://x.test/a" });
+  const texts = s.els.filter((e) => e.role === "text");
+  assert.equal(texts.length, 2);
+  assert.deepEqual(texts.map((e) => e.dir), ["out", undefined]);
+  assert.deepEqual(texts.map((e) => e.reg), ["log.0.12", undefined], "the region number rides on the item");
+  assert.ok(!JSON.stringify(s).includes("hello there"), "value-blind: no text kept");
+  const plain = snapshot(fromDom(root), { url: "https://x.test/a" }).snapshot;
+  assert.equal(plain.page_sig, s.page_sig, "dir is not in the page signature");
+});
+
+// D-rev37: shape.num marks a text of only digits and number marks (a time, a badge, a count); "ok at 5" is not one.
+test("snapshot: shape.num is set for number-only text, not for a short message with a digit", () => {
+  const els = (t: string) => snapshot(fromDom(el("div", {}, [el("div", {}, [txt(t)])])), { url: "https://x.test/a" }).snapshot.els.filter((e) => e.role === "text");
+  assert.equal(els("10:32")[0]?.shape?.num, true);
+  assert.equal(els("2 mins")[0]?.shape?.num, undefined);
+  assert.equal(els("ok at 5")[0]?.shape?.num, undefined);
+  assert.equal(els("ok at 5")[0]?.shape?.digits, true);
 });
 
 // CORE3-A2: a search control is read from markup (landmark, type, role), never from a label word.

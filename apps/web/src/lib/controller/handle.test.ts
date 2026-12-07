@@ -719,6 +719,24 @@ test("D-rev31: a done at approve while no engine holds the run here closes nothi
   assert.equal(w.claimed.size, 0);
 });
 
+test("D-rev33: engineAway names the gate's real button (fallback Send)", async () => {
+  assert.equal(CONTROL_TERMS.engineAway("Submit"), "I check the page when the run is back. Press Yes and I click Submit.");
+  assert.equal(CONTROL_TERMS.engineAway(), "I check the page when the run is back. Press Yes and I click Send.");
+  const w = world(R({ status: "waiting_human", phase: "gate", openGate: { id: "g-submit", kind: "SUBMIT", label: "Submit" } }), () => ({ intent: "confirm_done" }));
+  w.deps.engineLive = () => false;
+  const h = await handleUserEvent("chat-1", say("its done"), w.deps);
+  assert.equal(h.reply, "I check the page when the run is back. Press Yes and I click Submit.");
+});
+
+test("D-rev34: the gate label comes from the replay's approve step when training has none", async () => {
+  const { labelOf } = await import("./load");
+  const { approveTargetOf } = await import("../engine/step-saver");
+  const step = { id: "s5", gate: "SUBMIT", target: { role: "button", label: ["Submit  \n form"] } } as never;
+  assert.deepEqual(labelOf(approveTargetOf(step)?.label), { label: "Submit form" });
+  assert.deepEqual(labelOf(undefined), {});
+  assert.equal(CONTROL_TERMS.engineAway(labelOf(approveTargetOf(step)?.label).label), "I check the page when the run is back. Press Yes and I click Submit form.");
+});
+
 test("D-rev31: a no-check approve gate (no postcondition) offers only [Yes], never \"do it yourself\"", () => {
   const t = CONTROL_TERMS.waitNotDone("SUBMIT", "approve", "Send", true);
   assert.equal(t, "I cannot see from the page whether it was sent. Press Yes and I click Send.");
@@ -742,6 +760,8 @@ test("D-rev32 (2): a secret- or PII-looking message never rides on the which-tas
     w.deps.sameTask = async () => "unknown";
     await handleUserEvent("chat-1", say(text), w.deps);
     assert.match(w.replies.at(-1) ?? "", /^Is this for the running/);
+    assert.match(w.replies.at(-1) ?? "", /Please say it again without the secret \(I type secrets from your saved values\)\.$/);
+    assert.doesNotMatch(w.replies.at(-1) ?? "", /Hunter2|ABCPE1234F/, "value-blind");
     const stored = JSON.stringify(w.buttons.at(-1) ?? []);
     assert.doesNotMatch(stored, /Hunter2|ABCPE1234F/, "not in the buttons");
     assert.equal((w.buttons.at(-1) ?? []).length, 0, "no buttons: the user says it again");
@@ -751,6 +771,7 @@ test("D-rev32 (2): a secret- or PII-looking message never rides on the which-tas
   ok.deps.sameTask = async () => "unknown";
   await handleUserEvent("chat-1", say("message chinnu saying hi"), ok.deps);
   assert.deepEqual((ok.buttons.at(-1) ?? []).map((b) => b.words?.text), ["message chinnu saying hi", "message chinnu saying hi"]);
+  assert.doesNotMatch(ok.replies.at(-1) ?? "", /without the secret/, "a plain message gets no secret line");
 });
 
 test("D-rev32 (4): decline with `instead` at the approve card: words of another task are not kept as the change", async () => {

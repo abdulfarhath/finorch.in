@@ -203,6 +203,42 @@ function isFilled(el: DomLike, tag: string): boolean {
   return (el.value ?? "").length > 0;
 }
 
+export interface Box { left: number; right: number }
+
+/**
+ * D-rev35: the side of a list / log item by geometry only: "out" when it is right-aligned in its container (its left
+ * edge is past the container's mid-line, or its right gap is much smaller than its left gap), "in" when left-aligned
+ * (the mirror), else undefined (centered, full width, or no width). `rtl`: the region reads right to left, so the sides
+ * swap. No text, no word list, no site rule.
+ */
+export function dirOfRects(item: Box, box: Box, rtl = false): "in" | "out" | undefined {
+  const w = box.right - box.left;
+  if (!(w > 0) || !(item.right > item.left)) return undefined;
+  const leftGap = item.left - box.left;
+  const rightGap = box.right - item.right;
+  const mid = box.left + w / 2;
+  const skew = ((leftGap - rightGap) / w) * (rtl ? -1 : 1);
+  const past = rtl ? item.right <= mid : item.left >= mid;
+  const before = rtl ? item.left >= mid : item.right <= mid;
+  // A wide bubble in a narrow region (360px) is still lopsided: a tenth of the width is enough.
+  if (past || skew > 0.1) return "out";
+  if (before || skew < -0.1) return "in";
+  return undefined;
+}
+
+/**
+ * D-rev37: the box that is judged for a list / log item: its BUBBLE, the highest box on the way up from the text to the
+ * region that is still narrower than 90% of the region. A timestamp inside an incoming bubble is lower, a full-width row
+ * (WhatsApp nests several of them) is higher: neither is judged. `chainUp` = the boxes from the text element up to the
+ * region's child. None narrow = the item spans the region: no side.
+ */
+export function bubbleBox(chainUp: readonly Box[], region: Box): Box | undefined {
+  const w = region.right - region.left;
+  let best: Box | undefined;
+  for (const b of chainUp) if (b.right > b.left && b.right - b.left <= w * 0.9) best = b;
+  return best;
+}
+
 /**
  * Converts a DOM-like tree for `snapshot()`. `isHidden` lets the content script pass a
  * computed-style check: `true` = not rendered (the whole subtree is skipped), `"self"` = this element is not shown
@@ -215,6 +251,8 @@ export function fromDom(
   el: DomLike,
   isHidden?: (el: DomLike) => boolean | "self",
   isPointer?: (el: DomLike) => boolean,
+  /** D-rev35: the side of an element that holds its own text in a list / log / scrolling region (geometry, see dirOfRects). */
+  dirOf?: (el: DomLike) => { dir?: "in" | "out"; reg: string } | undefined,
 ): SnapNode<DomLike> {
   const tag = (el.tagName ?? "").toLowerCase();
   const attrs: Record<string, string | undefined> = {};
@@ -231,7 +269,7 @@ export function fromDom(
   if (!valueBearing) {
     for (const c of kids(el)) {
       if (c.nodeType === TEXT) text += ` ${c.nodeValue ?? ""}`;
-      else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden, isPointer));
+      else if (c.nodeType === ELEMENT) children.push(fromDom(c, isHidden, isPointer, dirOf));
     }
   }
   let label = labelOf(el, tag);
@@ -261,6 +299,7 @@ export function fromDom(
   // CORE3-A2: a search control by markup: input[type=search], role=searchbox, or inside a role=search landmark.
   if ((tag === "input" && (attrs.type ?? "").toLowerCase() === "search") || role === "searchbox" || el.closest?.('[role="search"]')) node.search = true;
   if (hid === "self") node.hiddenSelf = true;
+  if (dirOf && !valueBearing && squash(text)) { const d = dirOf(el); if (d) { if (d.dir) node.dir = d.dir; node.reg = d.reg; } }
   if (iconName) node.iconName = true;
   if (!label) {
     const key = stableKey(el);

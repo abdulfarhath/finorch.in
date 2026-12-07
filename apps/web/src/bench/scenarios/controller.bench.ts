@@ -446,8 +446,119 @@ scenario("training:approve-hand-typed-nothing-sent-done-keeps-the-wait", { invar
   assert.equal(w.sent().length, sent + 1, "[Yes] sends it once");
 });
 
-// D-rev31: the same hand-typed gate, but the user DID send it by hand: nothing on the page can prove it here, so the
-// reply offers only [Yes] (never "do it yourself": that could not pass) and the wait stays.
+// D-rev33: at the same hand-typed gate a changed page signature alone (a list reorder, a notification) is no proof of a
+// send: nothing is sent, "its done" -> the wait stays and no SUBMIT step is saved.
+scenario("training:approve-hand-typed-page-changed-nothing-sent-keeps-the-wait", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const run = (await enter(w, "WAIT_APPROVE"))!;
+  const [row] = await q<{ ls: { training: { steps: { op: string; value?: string }[] } } }>(w, `select loop_state as ls from runs where id = '${run.id}'`);
+  for (const st of row!.ls.training.steps) if (st.op === "TYPE" && st.value?.startsWith("session.")) st.value = "hand.text";
+  await q(w, `update runs set loop_state = '${JSON.stringify(row!.ls).replaceAll("'", "''")}'::jsonb where id = '${run.id}'`);
+  const sent = w.sent().length;
+  // The page changes (the user types in the chat search box) but nothing is sent.
+  await w.human.typeInPage('input[type="text"]', "zz");
+  const from = (await w.human.cards()).length;
+  await w.human.say("its done");
+  assert.equal(w.sent().length, sent, "nothing is sent");
+  const now = (await w.allRuns()).find((r) => r.id === run.id)!;
+  assert.ok(!["done", "stopped", "failed"].includes(now.status), `the wait stays (${now.status})`);
+  const steps = ((now.loopState as { training?: { steps: { gate?: string }[] } }).training?.steps ?? []);
+  assert.ok(!steps.some((x) => x.gate === "SUBMIT"), "no SUBMIT step is saved on a changed page signature");
+  assert.match((await w.human.cards()).slice(from).map(textOf).join(" "), /cannot see from the page whether it was sent/i);
+  assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
+});
+
+// D-rev35: the same hand-typed gate (no `post`), the user sends by hand in the tab, then "its done": the page proves it
+// value-blind (the box was filled at the gate and is empty now, and one more outgoing bubble sits on the right). The
+// SUBMIT step is saved and the message was sent once: no [Yes], no second click by the agent.
+type W = Parameters<Parameters<typeof scenario>[2]>[0];
+const HIST = { wa: { rotate: false, newOnTop: false, history: [["in", "hello there my friend"], ["out", "earlier message of mine"]] as const } };
+async function handTyped(w: Parameters<Parameters<typeof scenario>[2]>[0]) {
+  const run = (await enter(w, "WAIT_APPROVE"))!;
+  const [row] = await q<{ ls: { training: { steps: { op: string; value?: string }[] } } }>(w, `select loop_state as ls from runs where id = '${run.id}'`);
+  for (const st of row!.ls.training.steps) if (st.op === "TYPE" && st.value?.startsWith("session.")) st.value = "hand.text";
+  await q(w, `update runs set loop_state = '${JSON.stringify(row!.ls).replaceAll("'", "''")}'::jsonb where id = '${run.id}'`);
+  return run;
+}
+const submitSaved = async (w: Parameters<Parameters<typeof scenario>[2]>[0], id: string) =>
+  ((await w.allRuns()).find((r) => r.id === id)!.loopState as { training?: { steps: { gate?: string }[] } }).training?.steps.some((x) => x.gate === "SUBMIT") ?? false;
+
+scenario("training:approve-hand-send-then-done-saves-the-submit-step", { invariants: false, timeout: 120_000, world: HIST }, async (w) => {
+  const run = await handTyped(w);
+  const sent = w.sent().length;
+  await w.human.pressInPage('button[aria-label="Send"]'); // the user sends it by hand
+  const from = (await w.human.cards()).length;
+  assert.equal(w.sent().length, sent + 1, "the user's own press sent it");
+  await w.human.say("its done");
+  assert.equal(w.sent().length, sent + 1, "sent exactly once: the agent never clicks again");
+  assert.equal(w.browser.events.filter((e) => e.kind === "send_empty").length, 0, "no second click on the (hidden) Send of an empty box");
+  assert.ok(await submitSaved(w, run.id), "the SUBMIT step is saved on the page proof");
+  assert.doesNotMatch((await w.human.cards()).slice(from).map(textOf).join(" "), /cannot see from the page/i, "no 'not sent' line");
+});
+
+// D-rev35/36 negative rows. At the hand-typed gate the user CLEARS the box without sending. The page then changes in a
+// way that is no send: the proof wants new items at the END of the message list and the LAST one on the right.
+const clearBox = (w: W) => {
+  const tab = w.ext.tab!;
+  const box = tab.document.querySelector('[aria-label="Type a message"]')!;
+  for (let i = (box.textContent ?? "").length; i > 0; i--) box.dispatchEvent(new tab.window.InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true }));
+  assert.equal((box.textContent ?? "").trim(), "", "the box is empty");
+  return tab;
+};
+async function keepsTheWait(w: W, change: (tab: NonNullable<W["ext"]["tab"]>) => void) {
+  const run = await handTyped(w);
+  const sent = w.sent().length;
+  change(clearBox(w));
+  const from = (await w.human.cards()).length;
+  await w.human.say("its done");
+  assert.equal(w.sent().length, sent, "nothing is sent");
+  assert.ok(!(await submitSaved(w, run.id)), "no SUBMIT step is saved");
+  const now = (await w.allRuns()).find((r) => r.id === run.id)!;
+  assert.ok(!["done", "stopped", "failed"].includes(now.status), `the wait stays (${now.status})`);
+  // The box is empty, so Send is hidden: the reply says to send it in the tab (a [Yes] could not click it).
+  assert.match((await w.human.cards()).slice(from).map(textOf).join(" "), /Send it in the tab, then say done/i);
+}
+const addMsg = (tab: NonNullable<W["ext"]["tab"]>, cls: string, text: string, top = false) =>
+  (tab.window as unknown as { __bubble(c: string, t: string, top: boolean): HTMLElement }).__bubble(cls, text, top);
+
+scenario("training:approve-box-cleared-incoming-message-done-keeps-the-wait", { invariants: false, timeout: 120_000, world: HIST }, (w) =>
+  keepsTheWait(w, (tab) => (tab.window as unknown as { __receive(t: string): void }).__receive("hello from the other side")));
+
+scenario("training:approve-box-cleared-older-own-bubble-on-top-keeps-the-wait", { invariants: false, timeout: 120_000, world: HIST }, (w) =>
+  keepsTheWait(w, (tab) => addMsg(tab, "out", "an older own message loaded by scrolling up", true)));
+
+scenario("training:approve-box-cleared-incoming-with-right-timestamp-keeps-the-wait", { invariants: false, timeout: 120_000, world: HIST }, (w) =>
+  keepsTheWait(w, (tab) => {
+    const b = addMsg(tab, "in", "a long incoming message with a time");
+    const t = tab.document.createElement("span");
+    t.style.marginLeft = "auto";
+    t.textContent = "10:32";
+    b.appendChild(t);
+  }));
+
+// A right-aligned "3" (an unread badge / a count) INSIDE the message list, and one in the chat list: number-only text is no message.
+scenario("training:approve-box-cleared-unread-badge-keeps-the-wait", { invariants: false, timeout: 120_000, world: HIST }, (w) =>
+  keepsTheWait(w, (tab) => {
+    addMsg(tab, "out", "3");
+    const badge = tab.document.createElement("span");
+    badge.style.marginLeft = "auto";
+    badge.textContent = "3";
+    tab.document.querySelector(".row")!.appendChild(badge);
+  }));
+
+// The user sends by hand and the other side replies before "its done": the step is still saved (one new item is out).
+scenario("training:approve-hand-send-reply-before-done-saves-the-submit-step", { invariants: false, timeout: 120_000, world: HIST }, async (w) => {
+  const run = await handTyped(w);
+  const sent = w.sent().length;
+  await w.human.pressInPage('button[aria-label="Send"]');
+  (w.ext.tab!.window as unknown as { __receive(t: string): void }).__receive("sure, see you then");
+  await w.human.say("its done");
+  assert.equal(w.sent().length, sent + 1, "sent exactly once");
+  assert.ok(await submitSaved(w, run.id), "the SUBMIT step is saved");
+});
+
+// D-rev31 (D-rev35: the page must not show the send): the same hand-typed gate, the user DID send it by hand, but the
+// page shows no new outgoing bubble (the chat list scrolled it away): nothing on the page can prove it here, so the reply
+// offers only [Yes] (never "do it yourself": that could not pass) and the wait stays.
 scenario("training:approve-no-check-hand-send-done-offers-only-yes", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   const run = (await enter(w, "WAIT_APPROVE"))!;
   const [row] = await q<{ ls: { training: { steps: { op: string; value?: string }[] } } }>(w, `select loop_state as ls from runs where id = '${run.id}'`);
@@ -456,10 +567,13 @@ scenario("training:approve-no-check-hand-send-done-offers-only-yes", { invariant
   const sent = w.sent().length;
   await w.human.pressInPage('button[aria-label="Send"]');
   assert.equal(w.sent().length, sent + 1, "the user sent it by hand");
+  w.ext.tab!.document.querySelectorAll("[data-out]").forEach((b) => b.remove()); // the page no longer shows the bubble
   const from = (await w.human.cards()).length;
   await w.human.say("its done");
+  assert.equal(w.browser.events.filter((e) => e.kind === "send_empty").length, 0, "no click on the hidden Send");
   const texts = (await w.human.cards()).slice(from).map(textOf).join(" ");
-  assert.match(texts, /cannot see from the page whether it was sent/i);
+  // The box is empty after the send, so Send is hidden: the line says to send it in the tab (D-rev36), not [Yes].
+  assert.match(texts, /Send it in the tab, then say done/i);
   assert.doesNotMatch(texts, /yourself/i, "no \"do it yourself\" where it can never pass");
   assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
 });

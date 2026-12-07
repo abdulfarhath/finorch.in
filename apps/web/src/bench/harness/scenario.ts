@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { assertInvariants, type CheckOptions } from "./invariants";
+import { assertInvariants, noEmptySend, type CheckOptions } from "./invariants";
 import { world, type World, type WorldOptions } from "./world";
 
 export interface ScenarioOptions {
@@ -32,6 +32,8 @@ export function scenario(name: string, o: ScenarioOptions, fn: (w: World, t: Tes
       await fn(w, t);
       await w.idle();
       if (o.invariants !== false) await assertInvariants(w, o.invariants ?? {});
+      // I6b (D-rev36) has its own key: `invariants: false` does not turn it off.
+      else assert.deepEqual(noEmptySend(w), [], "I6b: Send clicked on an empty box");
     } catch (e) {
       err = e;
     } finally {

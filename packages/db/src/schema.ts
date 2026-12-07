@@ -75,6 +75,8 @@ export interface RunLoopState {
   needsRepair?: string;
   /** CORE2-3 (RC-5): signature of the page a format 4 replay's approve gate opened on (the [Yes] click checks that page). */
   approveSig?: string;
+  /** D-rev34: the open approve gate's button label (interface text), so the controller names it when the engine is away. */
+  approveLabel?: string;
   // Keys the run page reads (apps/web/src/lib/run-view.ts checks them with zod on read; all optional).
   /** Draft skill the run's steps went into (training: runs.skill_id; replay: `drafted` when a repair draft exists). */
   draftSkillId?: string;
@@ -231,6 +233,8 @@ export interface TrainingLoopState {
     clicked?: true;
     /** M12 J4 (D-cc1): the saved password was sent to this page's password box (once per gate: never twice). */
     filled?: "sent" | "ok" | "failed";
+    /** D-rev35: what the page showed when a SUBMIT gate opened (flags and a count, no text): the hand-send proof. */
+    seen?: { filled: boolean; regs: Record<string, string[]>; msg?: string };
     /** M12 J4: the login page also shows a captcha (the card says "type the captcha"). */
     captcha?: true;
   };

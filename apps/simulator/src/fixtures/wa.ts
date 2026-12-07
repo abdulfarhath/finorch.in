@@ -25,6 +25,8 @@ export interface WaOptions {
   deadRows?: boolean;
   /** The Send button does nothing. */
   deadSend?: boolean;
+  /** Send stays visible on an empty box (sites like Teams or Slack; real WhatsApp hides it). Default false. */
+  sendAlways?: boolean;
   /** The search box takes nothing (a script empties it on every input): a search that never sticks. */
   deadSearch?: boolean;
   /** Label of the search box (a site update renames it). Default "Search". */
@@ -34,10 +36,12 @@ export interface WaOptions {
    * as WhatsApp Web does (CORE2-3: a learning run reloads its start page first, RC-4).
    */
   openAtLoad?: string;
+  /** D-rev36: messages already in every opened chat, oldest first: `["in" | "out", text]`. Default none. */
+  history?: readonly (readonly ["in" | "out", string])[];
 }
 
 export interface WaState {
-  readonly opts: Required<Omit<WaOptions, "openAtLoad">> & { openAtLoad?: string };
+  readonly opts: Required<Omit<WaOptions, "openAtLoad" | "history">> & { history: NonNullable<WaOptions["history"]> } & { openAtLoad?: string };
   /** Page loads so far (the rotation and the unread chat number). */
   loads: number;
 }
@@ -48,7 +52,7 @@ export function waWorld(o: WaOptions = {}): WaState {
   return {
     opts: {
       contacts: o.contacts ?? WA_CONTACTS, newOnTop: o.newOnTop ?? true, rotate: o.rotate ?? true, ignoreInput: o.ignoreInput ?? false,
-      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search",
+      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, sendAlways: o.sendAlways ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search", history: o.history ?? [],
       ...(o.openAtLoad ? { openAtLoad: o.openAtLoad } : {}),
     },
     loads: 0,
@@ -73,7 +77,7 @@ export function waPage(s: WaState): string {
     `<div role="listitem" class="item"><div role="row" tabindex="-1" aria-selected="false" class="row">`
     + `<div role="gridcell" aria-colindex="2" class="cell" style="cursor:pointer" data-i="${i}"><span class="avatar" aria-hidden="true"></span>`
     + `<span class="name" title="${esc(n)}">${esc(n)}</span>${i === 0 && s.opts.newOnTop ? `<span class="unread" aria-label="1 unread message">1</span>` : ""}</div></div></div>`).join("");
-  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, deadSearch: s.opts.deadSearch, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
+  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, sendAlways: s.opts.sendAlways, deadSearch: s.opts.deadSearch, history: s.opts.history, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WhatsApp test</title><style>
 body{font:14px system-ui;margin:0;display:flex;height:100vh}
 #side{width:340px;border-right:1px solid #ccc;overflow:auto}
@@ -83,7 +87,10 @@ body{font:14px system-ui;margin:0;display:flex;height:100vh}
 .avatar{width:32px;height:32px;border-radius:50%;background:#bbb;flex:none}
 #main{flex:1;display:flex;flex-direction:column}
 #main header{padding:12px;border-bottom:1px solid #ccc;min-height:20px}
-#log{flex:1}
+#log{flex:1;overflow-y:auto;display:flex;flex-direction:column}
+.mrow{display:flex;width:100%}
+.msg{max-width:60%;width:fit-content;margin:4px 8px;padding:6px 10px;border-radius:8px;background:#fff}
+.msg.out{margin-left:auto;background:#d9fdd3}
 footer{display:flex;gap:8px;padding:8px;border-top:1px solid #ccc}
 footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4px}
 </style></head><body>
@@ -106,6 +113,9 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     if (model) p.textContent = model; else p.appendChild(document.createElement("br"));
     box.appendChild(p);
     rendering = false;
+    // Like real WhatsApp: no Send button while the box is empty (D-rev34).
+    const sb = box.parentNode && box.parentNode.querySelector("button");
+    if (sb) sb.hidden = !cfg.sendAlways && !model.trim();
   };
   const selectsAll = () => {
     const sel = window.getSelection && window.getSelection();
@@ -113,29 +123,44 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     const r = sel.getRangeAt(0);
     return !r.collapsed && box.contains(r.commonAncestorContainer) && r.toString().length >= (box.textContent || "").length;
   };
+  // A bubble the way WhatsApp nests it: log > scroller > div[role=application] > full-width row > bubble (D-rev37).
+  const addBubble = (cls, text, top) => {
+    const t = document.getElementById("thread");
+    if (!t) return null;
+    const row = document.createElement("div");
+    row.className = "mrow";
+    row.setAttribute("role", "row");
+    const b = document.createElement("div");
+    b.className = "msg " + cls;
+    if (cls === "out") b.setAttribute("data-out", "1");
+    b.textContent = text;
+    row.appendChild(b);
+    if (top) t.insertBefore(row, t.firstChild); else t.appendChild(row);
+    return b;
+  };
+  window.__bubble = addBubble;
   const send = () => {
     const text = model.trim();
     if (!text || !current) return;
-    const b = document.createElement("div");
-    b.className = "msg out";
-    b.setAttribute("data-out", "1");
-    b.textContent = text;
-    document.getElementById("log").appendChild(b);
+    addBubble("out", text, false);
     log("sent", { contact: current, text });
     model = "";
     render();
   };
+  // An incoming message (a test hook: the other side writes). Left-aligned, never a data-out bubble.
+  window.__receive = (text) => addBubble("in", text, false);
   const openChat = (name, row) => {
     document.querySelectorAll(".row").forEach((r) => r.setAttribute("aria-selected", "false"));
     if (row) row.setAttribute("aria-selected", "true");
     current = name;
     model = "";
     const main = document.getElementById("main");
-    main.innerHTML = '<header><h2 id="title"></h2></header><div id="log" role="log" aria-label="Messages"></div>'
+    main.innerHTML = '<header><h2 id="title"></h2></header><div id="log" role="log" aria-label="Messages"><div class="scroller"><div id="thread" role="application"></div></div></div>'
       + '<footer><div contenteditable="true" role="textbox" aria-label="Type a message" data-lexical-editor="true"></div>'
       + '<button type="button" aria-label="Send">Send</button></footer>';
     document.getElementById("title").textContent = name;
     box = main.querySelector("[contenteditable]");
+    for (const h of cfg.history || []) addBubble(h[0], h[1], false);
     render();
     box.addEventListener("beforeinput", (e) => {
       e.preventDefault();
@@ -154,7 +179,10 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     new MutationObserver(() => { if (!rendering && (box.textContent || "") !== model) render(); })
       .observe(box, { childList: true, characterData: true, subtree: true });
     box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
-    main.querySelector("button").addEventListener("click", () => { if (!cfg.deadSend) send(); });
+    main.querySelector("button").addEventListener("click", () => {
+      if (!model.trim()) { log("send_empty", { contact: current }); return; }
+      if (!cfg.deadSend) send();
+    });
     log("opened", { contact: name });
   };
   document.querySelectorAll(".cell").forEach((cell) => {

@@ -39,7 +39,7 @@ export type ControllerFacts = {
     /** runs.loop_state.training.phase (learning runs). */
     phase?: string | null;
     /** The open gate_events row (closed_at null). `kind` is text: the 9 gate kinds + BLOCKED, MISSING_DATA, PORTAL_DOWN, SETUP (A1). */
-    openGate?: { id: string; kind: string } | null;
+    openGate?: { id: string; kind: string; label?: string } | null;
     /** The stuck step is the "I can't read this page yet" step (training.stuck.load). */
     stuckLoad?: boolean;
     pauseReason?: PauseReason | null;
@@ -67,6 +67,8 @@ export type ControllerState = {
   /** The open gate row (the approve card's Yes checks it, D-cc2) and its kind (the R2 secret guard reads it). */
   gateId: string | null;
   gateKind: string | null;
+  /** D-rev33: the open SUBMIT gate's button label (interface text), when known. */
+  gateLabel?: string;
   /** wait:stuck on the page-load step ([try again] = load the page again). */
   stuckLoad: boolean;
   /** The open run's page has a password field (with or without a gate): the R2 guard applies (context.ts secretWaitOpen). */
@@ -106,7 +108,7 @@ export function deriveState(f: ControllerFacts): ControllerState {
   const at = (name: StateName, extra: Partial<ControllerState> = {}): ControllerState =>
     ({ ...base, name, mode: r?.mode ?? null, runId: r?.id ?? null, parkedRunId: parked, ...extra });
   const waiting = (wait: WaitKind) =>
-    at("waiting_user", { wait, gateId: r?.openGate?.id ?? null, gateKind: r?.openGate?.kind ?? null, stuckLoad: wait === "stuck" && !!r?.stuckLoad });
+    at("waiting_user", { wait, gateId: r?.openGate?.id ?? null, gateKind: r?.openGate?.kind ?? null, ...(r?.openGate?.label ? { gateLabel: r.openGate.label } : {}), stuckLoad: wait === "stuck" && !!r?.stuckLoad });
 
   if (r && !TERMINAL.has(r.status) && r.status !== "paused") {
     const open = (s: ControllerState): ControllerState => ({ ...s, secretField: !!r.secretField });

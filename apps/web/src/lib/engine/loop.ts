@@ -181,6 +181,7 @@ interface RunState {
   needsRepair?: string;
   /** Durable (CORE2-3, RC-5): the page signature a format 4 approve gate opened on. */
   approveSig?: string;
+  approveLabel?: string;
   /** D-rev28: the order's action, stored at the run's creation; kept by every save of the loop state. */
   orderAction?: string;
   /** CORE2-3 follow-up: what a format 3 replay saw (pages, acted labels), for its upgrade to format 4 at the end. */
@@ -211,6 +212,7 @@ const saveState = (t: Tx, st: RunState) => {
     valuesUsed: valuesUsed(st.recipe, st.off),
     draftSkillId: st.drafted && st.drafted !== "none" ? st.drafted : undefined,
     reset: st.reset, needsRepair: st.needsRepair, approveSig: st.approveSig,
+    ...(st.approveLabel ? { approveLabel: st.approveLabel } : {}),
     ...(st.plan ? { plan: st.plan, planDone: st.planDone ?? 0 } : {}),
     ...(st.orderAction ? { orderAction: st.orderAction } : {}),
   };
@@ -446,6 +448,9 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
+    // D-rev34: the approve button's label rides on the run row, for the controller's engineAway line (no engine here).
+    const label = approve?.label?.replace(/\s+/g, " ").trim().slice(0, 40) || undefined;
+    if (label !== st.approveLabel) { st.approveLabel = label; await saveState(t, st); }
     if (approve && st.v4 && st.snap) { st.approveSig = st.snap.page_sig; await saveState(t, st); }
     if (prev?.kind !== kind && approve) {
       await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0]));
@@ -1206,7 +1211,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
-    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig, orderAction: ls.orderAction,
+    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig, approveLabel: ls.approveLabel, orderAction: ls.orderAction,
     seen: old?.skillId === skillId ? old.seen : undefined,
     ...(ls.plan ? { plan: ls.plan, planDone: ls.planDone ?? 0 } : {}),
   };

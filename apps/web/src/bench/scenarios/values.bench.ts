@@ -242,7 +242,7 @@ async function liveYt(w: Parameters<Parameters<typeof scenario>[2]>[0], ask = fa
 const hintsOf = async (w: Parameters<Parameters<typeof scenario>[2]>[0], id: string) =>
   JSON.stringify(((await w.allRuns()).find((r) => r.id === id)!.loopState as { training?: { hints?: unknown } }).training?.hints ?? []);
 const whichTask = async (w: Parameters<Parameters<typeof scenario>[2]>[0]) =>
-  [...(await w.human.cards())].reverse().find((c) => /^Is this for the running .* task, or a new task\?$/.test(String((c.data as { markdown?: string }).markdown ?? "")));
+  [...(await w.human.cards())].reverse().find((c) => /^Is this for the running .* task, or a new task\?(\n|$)/.test(String((c.data as { markdown?: string }).markdown ?? "")));
 
 scenario("values:live-run-no-stored-action-asks-which-task", { invariants: false }, async (w) => {
   const { yt, good } = await liveYt(w);
@@ -262,6 +262,58 @@ scenario("values:live-run-no-stored-action-asks-which-task", { invariants: false
   assert.equal((await w.chats()).length, 2, "[new task]: its own chat");
   assert.equal(await hintsOf(w, yt.id), hints);
 });
+
+// D-rev33 (R2/I4): a password-looking message sent to a live run with no stored action: the which-task question has no
+// buttons, the line asks the user to say it again, and nothing of the message is in ANY table of the DB.
+async function dbHolds(w: Parameters<Parameters<typeof scenario>[2]>[0], needle: string): Promise<string[]> {
+  const tables = await q<{ table_name: string }>(w, `select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`);
+  const hits: string[] = [];
+  for (const { table_name } of tables) {
+    const [r] = await q<{ n: string }>(w, `select count(*) as n from "${table_name}" t where row_to_json(t)::text like '%${needle}%'`);
+    if (Number(r!.n) > 0) hits.push(table_name);
+  }
+  return hits;
+}
+scenario("values:live-run-password-message-nothing-stored", { invariants: false }, async (w) => {
+  const { yt, good } = await liveYt(w);
+  await w.db.owner.execute(`update runs set loop_state = loop_state - 'orderAction' where id = '${yt.id}'` as never);
+  w.model.use({ explore_act: good, brain_reply: (req) => intentReply(req, { intent: "steer", hint: "use password Hunter2!x9 to log in" }) });
+  const hints = await hintsOf(w, yt.id);
+  await w.human.say("use password Hunter2!x9 to log in");
+  const ask = await whichTask(w);
+  assert.ok(ask, "the which-task question is asked");
+  assert.deepEqual((ask!.data as { buttons?: unknown[] }).buttons ?? [], [], "no buttons carry the words");
+  assert.match(JSON.stringify(ask!.data), /Please say it again without the secret/);
+  assert.equal(await hintsOf(w, yt.id), hints, "no hint given to the run");
+  assert.deepEqual(await dbHolds(w, "Hunter2"), [], "no table of the DB holds the password");
+});
+
+// D-rev33: [new task] pressed after the run ended: the words go on as a plain new order (the say path), no error.
+scenario("values:which-task-new-task-after-run-ended-is-a-new-order", { invariants: false }, async (w) => {
+  const { yt, good } = await liveYt(w);
+  await w.db.owner.execute(`update runs set loop_state = loop_state - 'orderAction' where id = '${yt.id}'` as never);
+  w.model.use({ explore_act: good, brain_reply: (req) => intentReply(req, { intent: "steer", hint: "message chinnu saying hi" }) });
+  await w.human.say("message chinnu saying hi");
+  const ask = await whichTask(w);
+  assert.ok(ask, "the question is asked");
+  const hints = await hintsOf(w, yt.id);
+  const btn = ((ask!.data as { buttons?: { label: string; action: Record<string, unknown> }[] }).buttons ?? []).find((b) => b.label === "new task")!;
+  await w.db.owner.execute(`update runs set status = 'stopped' where id = '${yt.id}'` as never);
+  // The chat has moved on (its task points at no run): the button's run is not the chat's run any more, so only the
+  // `other` path (the plain say) can handle it. Without it the press is "an old question" (an error line).
+  await w.db.owner.execute(`update chat_task_state set run_id = null where run_id = '${yt.id}'` as never);
+  w.model.use({ explore_act: good, brain_reply: (req) => intentReply(req, { intent: "new_order", order: "message chinnu saying hi" }) });
+  const from = (await w.human.cards()).length;
+  await w.human.action(btn.action as never);
+  // The say path of a plain new order: the order starts (the brain names it a new order), the old question is not asked again.
+  const after = JSON.stringify((await w.human.cards()).slice(from));
+  assert.match(after, /I start now/, "the words went on as a new order of the chat");
+  assert.doesNotMatch(after, /task, or a new task\?/, "the question is not asked again");
+  assert.equal(await hintsOf(w, yt.id), hints, "nothing given to the ended run");
+  const texts = JSON.stringify((await w.human.cards()).slice(from));
+  assert.doesNotMatch(texts, /went wrong|error|could not|not found/i, "no error is shown");
+});
+
 
 // CORE3 A3: a failed brain call is ONE honest line with its reason; it is never the which-task question and the
 // words never go to the run. (Replaces "values:live-run-brain-fails-asks-which-task", D-rev28's old behaviour.)
