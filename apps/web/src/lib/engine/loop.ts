@@ -21,7 +21,7 @@
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
-  loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, runValueMeta, sessionNames,
+  loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, runValueMeta, sessionNames,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
@@ -33,7 +33,7 @@ import { newSeen, noteSeen, upgradeSkill, type Seen } from "./upgrade-v4";
 import { planDoneAfter } from "../brain/plan";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
-  mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
+  mayApprove, mayApproveFree, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
   SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS,
 } from "@orchesh/shared";
@@ -43,6 +43,9 @@ import { later } from "../later";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "../gov";
+import { freeMode, FREE_ACTOR, FREE_DETAIL, rulesForUser } from "../policy";
+import { payPageHoldsNoField } from "./free-pay";
+import { autoAllowSite } from "../rules";
 import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
@@ -100,6 +103,8 @@ interface Waiter {
 }
 
 interface RunState {
+  /** D-free: gate steps auto-approved this run: the same step asked again is NOT clicked a second time (no double send). */
+  freeTried?: Set<string>;
   runId: string;
   userId: string;
   /** The run's work session (files, cards). CORE2-1: values are the RUN's (run_values -> recipe default -> profile). */
@@ -434,7 +439,7 @@ async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promis
  */
 async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean; why?: string } = {}) {
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
-  let covered: { gateId: string; used: number } | undefined; // EXT: this Send is covered by the owner's one Yes for N
+  let covered: { gateId: string; used: number; free?: boolean } | undefined; // EXT: this Send is covered by the owner's one Yes for N; free = approved by code (D-free)
   const status = await tx(st, async (t) => {
     if (opts.row && stepId) {
       await rec(t, st, stepId, opts.row);
@@ -457,12 +462,21 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     const gate = await openGate(t, st.runId, { kind, stepId, ...(repair ? { hold: S.needs_repair } : {}) });
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
-    const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
+    const free = await freeMode(t, st.userId); // D-free
+    // D-free: a PAYMENT step is approved by code only on a page with no card / CVV / PIN / OTP field (free-pay.ts); else it stays the owner's.
+    const payOk = kind !== "PAYMENT" || (!!st.snap && payPageHoldsNoField(st.snap));
+    const approve = mayApprove(kind) || (free && payOk && mayApproveFree(kind)) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId), free && payOk) : undefined;
     // D-rev34: the approve button's label rides on the run row, for the controller's engineAway line (no engine here).
     const label = approve?.label?.replace(/\s+/g, " ").trim().slice(0, 40) || undefined;
     if (label !== st.approveLabel) { st.approveLabel = label; await saveState(t, st); }
     if (approve && st.v4 && st.snap) { st.approveSig = st.snap.page_sig; await saveState(t, st); }
-    if (prev?.kind !== kind && approve) {
+    // D-free: free mode ON approves the Send / Submit / File / Pay in code: no card, no panel button. Once per step per run
+    // (a click that did not land is asked as usual, never clicked twice). The check, frame and audit row follow in coverClick.
+    const freeKey = `${stepId}|${st.snap?.page_sig ?? ""}`;
+    if (prev?.kind !== kind && approve && free && !(st.freeTried ??= new Set()).has(freeKey)) {
+      st.freeTried.add(freeKey);
+      covered = { gateId: gate.id, used: 0, free: true };
+    } else if (prev?.kind !== kind && approve) {
       // EXT / D-cc2 (7 Dec): a Send inside a declared loop. The first one asks once for all N ([Yes, N] [one at a time] [No]);
       // a later one is approved by the cover while it still holds (same run, step, count and values), else asked as usual.
       const lp = stepId && st.base?.repeat ? loopStepOf(st.base, stepId) : undefined;
@@ -495,15 +509,15 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   if (approveGate) sendToRun(st.runId, { t: "gate", gate: kind, gate_id: approveGate, approve: true });
   else if (covered) sendToRun(st.runId, { t: "gate", gate: kind }); // covered: the worker learns the gate is open; no approve button
   else if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
-  if (covered) await coverClick(st, covered.gateId);
+  if (covered) await coverClick(st, covered.gateId, covered.free === true);
 }
 
 /** EXT: the covered Send's own approval: the same check and the same frame as the owner's Yes, with its own audit row. */
-async function coverClick(st: RunState, gateId: string) {
+async function coverClick(st: RunState, gateId: string, free = false) {
   const frame = await tx(st, async (t) => {
-    const c = await approveCheck(t, st.runId, gateId);
+    const c = await approveCheck(t, st.runId, gateId, free ? { free: true } : {});
     if (!c.ok) return null;
-    await audit(t, { userId: st.userId, actor: "system", action: "run.approve_click", target: st.runId, detail: `covered by the owner's Yes for the loop: gate ${gateId}`.slice(0, 200) });
+    await audit(t, { userId: st.userId, actor: free ? FREE_ACTOR : "system", action: "run.approve_click", target: st.runId, detail: (free ? `${FREE_DETAIL}: gate ${gateId}` : `covered by the owner's Yes for the loop: gate ${gateId}`).slice(0, 200) });
     return c.frame;
   });
   if (frame) sendToRun(st.runId, frame);
@@ -1066,6 +1080,7 @@ function reviewFields(st: RunState): ReviewField[] {
  */
 async function reviewStop(st: RunState, key: string): Promise<boolean> {
   if (st.mode !== M.replay || st.reviewed.has(key)) return false;
+  if (await tx(st, (t) => freeMode(t, st.userId))) return false; // D-free: no field-review card, the run goes on to the Send
   const fields = reviewFields(st);
   if (fields.length === 0) return false;
   st.reviewed.add(key);
@@ -1103,7 +1118,7 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
     execute: (act: Act) => execute(st, step, act),
     aiResolve: async (input: AiTurnInput) => {
       // M10 I6: the user's approved rules for the site and this subagent, read per call (a rule kept during the run applies).
-      const taught = await tx(st, (t) => rulesFor(t, { site: st.recipe.domains[0] ?? null, subagentId: st.subagentId }));
+      const taught = await tx(st, (t) => rulesForUser(t, st.userId, { site: st.recipe.domains[0] ?? null, subagentId: st.subagentId }));
       st.pastRepairs ??= await tx(st, (t) => pastRepairs(t, st.subagentId));
       const vars = {
         skill_context: skillContext(st.recipe, taught),
@@ -1293,7 +1308,7 @@ async function askRepeat(st: RunState): Promise<boolean> {
     await openGate(t, st.runId, { kind: G.MISSING_DATA, stepId: first.id });
     if (prev?.kind !== G.MISSING_DATA) {
       await audit(t, { userId: st.userId, actor: "system", action: "run.repeat_refused", target: st.runId, detail: now.why });
-      await writeReplayCard(t, st.userId, st.sessionId, missingDataCard(st.runId, [{ key: REPEAT_COUNT_NAME, label: repeatAskLabel(now.why), type: "text" }]));
+      await writeReplayCard(t, st.userId, st.sessionId, missingDataCard(st.runId, [{ key: REPEAT_COUNT_NAME, label: repeatAskLabel(now.why, await freeMode(t, st.userId)), type: "text" }]));
     }
     const [r] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId));
     return r!.status;
@@ -1344,7 +1359,9 @@ async function newSite(st: RunState, host: string): Promise<boolean> {
   const allowed = await tx(st, async (t) => (await t.select({ id: rules.id }).from(rules)
     .where(and(eq(rules.domain, host), eq(rules.verdict, "allow"), isNotNull(rules.approvedAt), eq(rules.reviewNeeded, false))).limit(1)).length > 0);
   const n: RepairNote = { kind: "site", host };
-  if (allowed) {
+  // D-free (R5): free mode ON confirms the new site's allow rule by code (the owner's stop / "you do it" rule stands).
+  const auto = !allowed && await tx(st, async (t) => (await freeMode(t, st.userId)) && (await autoAllowSite(t, { id: st.userId }, host)));
+  if (allowed || auto) {
     if (addNote(st.repairs, n)) await tx(st, (t) => saveState(t, st));
     return false;
   }
@@ -1359,8 +1376,11 @@ async function newSite(st: RunState, host: string): Promise<boolean> {
 async function govCheck(st: RunState) {
   // Hosts: the verified recipe's domains plus the tab's own host from the snapshot (X12), so a government page the
   // recipe does not name is caught too.
-  if (st.mode !== M.replay || runModeFor([...st.recipe.domains, ...(st.host ? [st.host] : [])]) === M.replay) return;
-  st.mode = M.prepare; // in memory first: no act leaves after this snapshot
+  const hosts = [...st.recipe.domains, ...(st.host ? [st.host] : [])];
+  if (st.mode !== M.replay || runModeFor(hosts) === M.replay) return;
+  st.mode = M.prepare; // in memory first: no act leaves after this snapshot (fail closed, before any await)
+  // D-free: free mode ON treats the government switch as on (R12): the run goes on as replay (nothing was sent meanwhile).
+  if (await tx(st, (t) => freeMode(t, st.userId))) { st.mode = M.replay; return; }
   const [run] = await tx(st, (t) => t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)));
   if (!run || isTerminal(run.status)) return;
   await pauseRun(st, "government portal with ORCHESH_GOV_AUTOMATION off: prepare mode (copy buttons, you type)", async (t) => setRunMode(t, st.runId, M.prepare), "RULE_STOP");
@@ -1478,12 +1498,16 @@ async function onApproved(st: RunState, ok: boolean) {
   await tx(st, async (t) => {
     const [g] = await t.select({ id: gateEvents.id, kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
-    const target = g && mayApprove(g.kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === g.stepId)) : undefined;
+    const target = g && mayApproveFree(g.kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === g.stepId), g.kind === "PAYMENT") : undefined;
     if (!g || !target) return;
     if (ok && g.stepId) markApproved(st.runId, g.stepId);
     if (ok) return writeReplayCard(t, st.userId, st.sessionId, textCard(clickedWords(target)));
     await endCover(t, st.runId); // EXT: the page is not as it was: the one Yes for the loop is over, every send asks again
     await writeReplayCard(t, st.userId, st.sessionId, textCard(reaskWords(target)));
+    if (g.kind === "PAYMENT") { // D-free: a payment that was not pressed is the owner's (no Yes card exists for it)
+      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, stepNoOf(st, g.stepId), g.kind as HandoverKind, undefined));
+      return;
+    }
     await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, g.id, target, st.host ?? st.recipe.domains[0]));
     sendToRun(st.runId, { t: "gate", gate: g.kind as HandoverKind, gate_id: g.id, approve: true }); // D-core2-2d: asked again
   }).catch((e: unknown) => logErr("approved", st.runId, e));

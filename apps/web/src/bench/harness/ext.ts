@@ -310,9 +310,10 @@ export class FakeExtension {
       }
       case "approve_click": {
         const t = this.tabOf();
-        if (this.gate !== "SUBMIT" || !t) return this.send({ t: "approved", ok: false, failure: this.gate !== "SUBMIT" ? "no_gate" : "no_page" });
+        const pay = f.pay === true && this.gate === "PAYMENT"; // D-free: the same rule as background.ts onApproveClick
+        if ((this.gate !== "SUBMIT" && !pay) || !t) return this.send({ t: "approved", ok: false, failure: this.gate !== "SUBMIT" && !pay ? "no_gate" : "no_page" });
         const started = tick();
-        const r = await approvedClick(t, f.target as ApproveTarget, f.page_sig);
+        const r = await approvedClick(t, f.target as ApproveTarget, f.page_sig, pay);
         this.acts.push({ runId, tabId: t.id, url: t.url, op: "APPROVED_CLICK", label: f.target.label, role: f.target.role, reply: r.ok ? "ok" : r.failure, at: started });
         if (!r.ok) return this.send({ t: "approved", ok: false, failure: r.failure });
         this.send({ t: "approved", ok: true });

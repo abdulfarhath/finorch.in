@@ -14,13 +14,14 @@
  */
 import { AiError, call, explorerTable, injectionNote, weightedTokens, type ConvBlock, type ConvMessage } from "@orchesh/ai-proxy";
 import { sayRulesUsed } from "../brain/rule-use-post";
-import { aiUsage, and, audit, onRunEnd, eq, isNotNull, rules, rulesFor, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
+import { aiUsage, and, audit, onRunEnd, eq, isNotNull, rules, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
 import { isSecretName, zAiPurpose } from "@orchesh/shared";
 import { createHash } from "node:crypto";
 import { diffSnapshots, type PageDelta, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
 import { zExploreActs, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { runValueNames, sessionFileNames } from "../sessions";
 import { guideWithRules } from "../memory/memory";
+import { rulesForUser } from "../policy";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
 const TRAINING_TOKEN_CAP = 120_000;
@@ -306,7 +307,7 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   }
   // M5 D3: read per call, so a rule taught while the run works applies at its next step. Checked when saved (D6).
   // M10 I6: replay repair reads the site + subagent rules itself (loop.ts aiResolve, repair-notes skillContext).
-  const taught = await rulesFor(tx, { site: input.site ?? null });
+  const taught = await rulesForUser(tx, input.userId, { site: input.site ?? null }); // D-free: a rule that asks before a send is left out with free mode ON
   await sayRulesUsed(tx, input, taught); // M12 J9: "using your rule: …" once per rule per run (savepoint, never throws)
   const vars = explorerVars(input, { values, files, sites, rules: taught, table: table?.text });
 

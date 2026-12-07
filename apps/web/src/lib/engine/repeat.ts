@@ -5,12 +5,13 @@
  * Never a value: the count is a number the owner chose; the cap is REPEAT_MAX.
  */
 import type { Recipe, RecipeStep } from "@orchesh/shared";
-import { REPEAT_COUNT_NAME, REPEAT_MAX } from "./extend-types";
+import { REPEAT_COUNT_NAME, repeatMax } from "./extend-types";
 
 export type RepeatCount = { ok: true; count: number } | { ok: false; why: "missing" | "invalid" | "over_cap" };
 
 /** The count a run holds (the text of `session.repeat_count`): a whole number 1..REPEAT_MAX. Anything else is refused, never clamped. */
-export function repeatCountOf(text: string | null | undefined): RepeatCount {
+export function repeatCountOf(text: string | null | undefined, free = false): RepeatCount {
+  const REPEAT_MAX = repeatMax(free); // D-free: 1000 with free mode ON, else 20
   if (text === null || text === undefined || text.trim() === "") return { ok: false, why: "missing" };
   const t = text.trim();
   if (!/^\d{1,6}$/.test(t)) return { ok: false, why: "invalid" };
@@ -21,8 +22,8 @@ export function repeatCountOf(text: string | null | undefined): RepeatCount {
 }
 
 /** The plain words that ask the owner for a count again (a card label, never a value). */
-export const repeatAskLabel = (why: "missing" | "invalid" | "over_cap") =>
-  why === "over_cap" ? `How many times? I do at most ${REPEAT_MAX} at once` : "How many times? A whole number from 1 to " + REPEAT_MAX;
+export const repeatAskLabel = (why: "missing" | "invalid" | "over_cap", free = false) =>
+  why === "over_cap" ? `How many times? I do at most ${repeatMax(free)} at once` : "How many times? A whole number from 1 to " + repeatMax(free);
 
 export { REPEAT_COUNT_NAME };
 

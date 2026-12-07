@@ -139,7 +139,7 @@ export function mayRetry(c: RetryInfo): boolean {
  * Send, File) or no gate word at all (the declaration page's "Save" is SUBMIT by the page, not by its label). PAYMENT,
  * OTP, CAPTCHA, LOGIN and every signing kind never: those stay the user's (R4) even after a Yes.
  */
-export const mayApprovedClick = (kind: string | undefined): boolean => kind === undefined || kind === "SUBMIT";
+export const mayApprovedClick = (kind: string | undefined, pay = false): boolean => kind === undefined || kind === "SUBMIT" || (pay && kind === "PAYMENT");
 
 /**
  * J4 (D-rev12): the saved password is typed only in the TOP frame of the login page's own host (the host the server

@@ -7,7 +7,7 @@
  * only when a fresh look shows the same page and exactly one such SUBMIT control.
  */
 import { and, eq, gateEvents, isNull, loadVerifiedSkill, runs, type Tx } from "@orchesh/db";
-import { mayApprove, type ApproveTarget } from "@orchesh/shared";
+import { mayApprove, mayApproveFree, type ApproveTarget } from "@orchesh/shared";
 import { approveRunOk } from "./hands-rules";
 import { approveTargetOf } from "./step-saver";
 import { baseId, loopIds } from "./repeat";
@@ -16,11 +16,11 @@ import { loopSendOk } from "./extend";
 import { recipeDefaults, runRepeatCount } from "./swapin";
 
 type ApproveCheck =
-  | { ok: true; frame: { t: "approve_click"; page_sig: string; target: ApproveTarget } }
+  | { ok: true; frame: { t: "approve_click"; page_sig: string; target: ApproveTarget; pay?: true } }
   | { ok: false; why: "closed" | "unknown" };
 
 /** The open SUBMIT gate `gateId` of `runId` and the control it asks about; `closed` when the question is over. */
-export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { cover?: boolean } = {}): Promise<ApproveCheck> {
+export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { cover?: boolean; free?: boolean } = {}): Promise<ApproveCheck> {
   // EXT / D-cc2 (7 Dec): `cover` = the loop card's [Yes, N]: one Yes for the N sends. Granted only at the loop's own first Send
   // (a forged cover on any other gate is ignored: this is then the plain Yes for that gate).
   const all = o.cover === true;
@@ -30,7 +30,9 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { c
   if (!r || !approveRunOk(r.status, r.ls.training?.held)) return { ok: false, why: "closed" };
   const [g] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
-  if (!g || g.id !== gateId || !mayApprove(g.kind)) return { ok: false, why: "closed" };
+  // D-free: only code's own free-mode approval (`o.free`, never a button) may also approve a PAYMENT gate.
+  if (!g || g.id !== gateId || !(o.free ? mayApproveFree(g.kind) : mayApprove(g.kind))) return { ok: false, why: "closed" };
+  const pay = o.free === true && g.kind === "PAYMENT" ? { pay: true as const } : {};
   if (r.mode === "training") {
     const tg = r.ls.training?.gate;
     if (r.ls.training?.phase !== "gate" || tg?.kind !== g.kind || !tg.target || !/^[0-9a-f]{16}$/.test(tg.sig)) return { ok: false, why: "unknown" };
@@ -40,13 +42,13 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { c
       const body = ext.keep?.filter((s) => ext.repeat!.stepIds.includes(s.id)) ?? [];
       await grantCover(tx, runId, { stepId: ext.repeat.stepIds.at(-1)!, count: ext.repeat.count, names: coverNames(body) });
     }
-    return { ok: true, frame: { t: "approve_click", page_sig: tg.sig, target: tg.target } };
+    return { ok: true, frame: { t: "approve_click", page_sig: tg.sig, target: tg.target, ...pay } };
   }
   if (!r.skillId) return { ok: false, why: "unknown" };
   const recipe = (await loadVerifiedSkill(tx, r.skillId)).recipe;
   // EXT: a loop's later iterations are `<id>.r<n>`: the saved step is the recipe's own.
   const step = recipe.steps.find((s) => s.id === g.stepId) ?? recipe.steps.find((s) => !!recipe.repeat && s.id === baseId(g.stepId ?? ""));
-  const target = approveTargetOf(step);
+  const target = approveTargetOf(step, o.free === true);
   // CORE2-3 (RC-5): a format 4 step names a page id, not a signature: the page the gate opened on (loop_state) is it.
   const sig = step && /^[0-9a-f]{16}$/.test(step.page) ? step.page : r.ls.approveSig;
   if (!step || !target || !sig || !/^[0-9a-f]{16}$/.test(sig)) return { ok: false, why: "unknown" };
@@ -56,5 +58,5 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { c
       await grantCover(tx, runId, { stepId: g.stepId!, count: n.count, names: coverNames(recipe.steps.filter((x) => loopIds(recipe).includes(x.id))) });
     }
   }
-  return { ok: true, frame: { t: "approve_click", page_sig: sig, target } };
+  return { ok: true, frame: { t: "approve_click", page_sig: sig, target, ...pay } };
 }

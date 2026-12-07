@@ -313,9 +313,9 @@ export async function execAct(tab: Tab, at: Look, act: ActIn, value: string | un
 }
 
 /** J3: the one approved click (pointer way only, never a second way). */
-export async function approvedClick(tab: Tab, target: ApproveTarget, pageSig: string): Promise<{ ok: true } | { ok: false; failure: string }> {
+export async function approvedClick(tab: Tab, target: ApproveTarget, pageSig: string, pay = false): Promise<{ ok: true } | { ok: false; failure: string }> {
   const at = look(tab);
-  const m = approveTargetIn(at.snapshot, at.scan, target, pageSig);
+  const m = approveTargetIn(at.snapshot, at.scan, target, pageSig, pay);
   if (!("id" in m)) return { ok: false, failure: m.failure };
   const el = at.refs[m.id];
   if (!el) return { ok: false, failure: "not_found" };
@@ -328,7 +328,7 @@ export async function approvedClick(tab: Tab, target: ApproveTarget, pageSig: st
     labels: [el.getAttribute("aria-label"), el.getAttribute("title"), input ? el.value : (el.textContent ?? "").slice(0, 200)],
     nested: !input && el.querySelector(NESTED_SEL) !== null,
   })?.kind;
-  if (!mayApprovedClick(kind)) return { ok: false, failure: "refused" };
+  if (!mayApprovedClick(kind, pay)) return { ok: false, failure: "refused" };
   pressOn(tab, el);
   await tab.settle();
   return { ok: true };

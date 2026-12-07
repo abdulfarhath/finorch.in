@@ -709,7 +709,7 @@ function exec(req: ExecRequest): ExecReply | Promise<ExecReply> {
 // ── M12: approved click (J3), secret fill (J4), abort (J6). Worker messages only (sender check below). ──────────
 
 /** J3 / J4 worker -> content script: the element is the fresh LOCAL look's id at `epoch` (the worker matched it). */
-const zApprovedClick = z.strictObject({ type: z.literal("approved_click"), target_id: z.int().min(0), epoch: z.int().min(0) });
+const zApprovedClick = z.strictObject({ type: z.literal("approved_click"), target_id: z.int().min(0), epoch: z.int().min(0), pay: z.literal(true).optional() });
 const zSecretFill = z.strictObject({
   type: z.literal("secret"),
   host: z.string().min(1).max(253),
@@ -736,7 +736,7 @@ export async function approvedClick(req: z.infer<typeof zApprovedClick>): Promis
     labels: [el.getAttribute("aria-label"), el.getAttribute("title"), input ? el.value : (el.textContent ?? "").slice(0, 200)],
     nested: !input && el.querySelector(NESTED_SEL) !== null,
   })?.kind;
-  if (!mayApprovedClick(kind)) return fail("gate");
+  if (!mayApprovedClick(kind, req.pay === true)) return fail("gate");
   if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return fail("no_match");
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   if (isOccluded(el)) return fail("occluded");

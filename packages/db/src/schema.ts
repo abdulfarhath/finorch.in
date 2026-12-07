@@ -319,6 +319,8 @@ export interface UserSettings {
   alertPct: number;
   /** F-17: session data (values, files, runs) is deleted this many days after the session's last change. */
   sessionRetentionDays?: number;
+  /** D-free: free mode (lib/policy.ts). Absent = the default (ON, unless FINORCH_FREE_DEFAULT=off). */
+  freeMode?: boolean;
 }
 
 /** Default for `UserSettings.sessionRetentionDays`. */

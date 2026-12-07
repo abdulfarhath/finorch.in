@@ -838,6 +838,15 @@ export const PAGES_TERMS = {
   helpValues: "The AI never sees your values. It only names them; code types them into the page.",
 } as const;
 
+/** D-free (8 Dec 2026): the one switch on Settings › Profile. Words only; the rule is lib/policy.ts. */
+export const FREE_TERMS = {
+  heading: "Free mode",
+  toggle: "Free mode: FINORCH does everything without asking",
+  help: "On: FINORCH sends, submits, files and pays by itself, repeats as often as you say and allows new sites. You still do the captcha, the OTP, the card number, the PIN and the signing. Off: it asks before each of those, as before.",
+  saved: "Saved.",
+  failed: "Could not save. Try again.",
+} as const;
+
 /**
  * D-158 (P5b): keep files the site downloads during a run as evidence. Settings toggle (Settings › this browser),
  * the extension's small grant window, and the evidence page rows.

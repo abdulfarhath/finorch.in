@@ -12,6 +12,8 @@ import { endCover } from "./cover";
 import { RELEARN_TERMS, zRunMode, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { applyRunMode, modeForHosts } from "../gov";
+import { freeMode } from "../policy";
+import { autoAllowSite } from "../rules";
 import { controlRun, runStatusChanged } from "../runs";
 import { runValueNames, sessionFileNames } from "../sessions";
 import { scopeRunValues } from "../start-values";
@@ -54,16 +56,18 @@ export type StartTrainingInput = {
 };
 
 /** Checks the start page: https (http on localhost), a confirmed allow rule, not a government portal with automation off. */
-async function checkStart(tx: Tx, startUrl: string | undefined, demo = false): Promise<string | undefined> {
+async function checkStart(tx: Tx, userId: string, startUrl: string | undefined, demo = false): Promise<string | undefined> {
   if (!startUrl) return undefined;
   const host = openHost(startUrl);
   if (!host) throw new TrainingRefusedError("The start page must be an https address.");
   // R11: no AI typing on a government portal while the switch is off; a demo (the user types) may record there.
-  if (!demo && modeForHosts([host], zRunMode.enum.training) !== zRunMode.enum.training) {
+  if (!demo && modeForHosts([host], zRunMode.enum.training, await freeMode(tx, userId)) !== zRunMode.enum.training) {
     throw new TrainingRefusedError(`${host} is a government portal and automation is off, so FINORCH cannot train on it. Use prepare mode: FINORCH shows the values with copy buttons and you type them.`);
   }
   const [rule] = await tx.select({ id: rules.id }).from(rules)
     .where(and(eq(rules.domain, host), eq(rules.verdict, "allow"), isNotNull(rules.approvedAt), eq(rules.reviewNeeded, false))).limit(1);
+  // D-free (R5): with free mode ON a new site's allow rule is confirmed by code (a stop / "you do it" rule of the owner stands).
+  if (!rule && host !== "localhost" && (await freeMode(tx, userId)) && (await autoAllowSite(tx, { id: userId }, host))) return host;
   if (!rule && host !== "localhost") throw new TrainingRefusedError(`${host} has no confirmed site rule yet. Confirm the site rule first.`);
   return host;
 }
@@ -76,7 +80,7 @@ async function checkStart(tx: Tx, startUrl: string | undefined, demo = false): P
 export async function startTrainingRun(tx: Tx, user: EngineUser, input: StartTrainingInput): Promise<{ runId: string }> {
   const goal = input.goal.replace(/\s+/g, " ").trim().slice(0, 500);
   if (!goal) throw new TrainingRefusedError("Say what the task is, then start training.");
-  const host = await checkStart(tx, input.startUrl);
+  const host = await checkStart(tx, user.id, input.startUrl);
   const run = await createRun(tx, {
     userId: user.id, sessionId: input.sessionId, chatId: input.chatId, mode: "training", goal,
     loopState: {
@@ -97,7 +101,7 @@ export async function startTrainingRun(tx: Tx, user: EngineUser, input: StartTra
  */
 export async function startDemoRun(tx: Tx, user: EngineUser, input: Omit<StartTrainingInput, "guideText">): Promise<{ runId: string }> {
   const goal = input.goal.replace(/\s+/g, " ").trim().slice(0, 500) || "Demonstration";
-  const host = await checkStart(tx, input.startUrl, true);
+  const host = await checkStart(tx, user.id, input.startUrl, true);
   const run = await createRun(tx, {
     userId: user.id, sessionId: input.sessionId, chatId: input.chatId, mode: "demo", goal,
     loopState: { training: newTrainingState({ startUrl: input.startUrl, agentId: input.agentId, domains: host ? [host] : [] }), ...(host ? { site: host } : {}) },
@@ -156,7 +160,7 @@ export async function retryRun(tx: Tx, user: EngineUser, input: { runId: string;
   if (!isTerminal(r.status)) throw new TrainingRefusedError("This run is still in progress. Stop it first, then retry.");
   if (r.mode === "training" || r.mode === "demo") {
     const old = r.loopState.training;
-    const host = await checkStart(tx, old?.startUrl, r.mode === "demo");
+    const host = await checkStart(tx, user.id, old?.startUrl, r.mode === "demo");
     const run = await createRun(tx, {
       userId: user.id, sessionId: r.sessionId, chatId: r.chatId, mode: r.mode, goal: r.goal,
       loopState: {

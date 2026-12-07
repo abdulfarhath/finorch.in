@@ -138,6 +138,8 @@ export const zServerFrame = z.discriminatedUnion("t", [
     seq: zSeq,
     page_sig: zHash,
     target: zApproveTarget,
+    /** D-free: free mode only, on a PAYMENT gate whose page holds no card field: the click may go to a PAYMENT control (Pay / Confirm). */
+    pay: z.literal(true).optional(),
   }),
   /**
    * M12 J4 (D-cc1): fill the login form's ONE password field with the saved secret. The value is the top-level
@@ -294,6 +296,8 @@ export const mayAutoContinue = (kind: string | null | undefined): boolean => !!k
  */
 export const APPROVE_GATES: readonly string[] = ["SUBMIT"];
 export const mayApprove = (kind: string | null | undefined): boolean => !!kind && APPROVE_GATES.includes(kind);
+/** D-free: with free mode ON a PAYMENT gate (Pay / Confirm on a page that holds no card field) is approved by code too. Never used with the switch OFF. */
+export const mayApproveFree = (kind: string | null | undefined): boolean => mayApprove(kind) || kind === "PAYMENT";
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** A client frame before the socket adds `run_id` and `seq`. */
 export type OutFrame = DistributiveOmit<ClientFrame, "run_id" | "seq">;

@@ -80,3 +80,14 @@ test("D-rev12 (6): only a button or a link is an approved click (a declaration c
   const r = approveTargetIn(s, scan, { role: "checkbox", label: "I declare that the details are true" }, s.page_sig);
   assert.equal("id" in r, false);
 });
+
+test("D-free: only the server's `pay` flag lets an approved click go to a PAYMENT control; OTP, captcha and the rest never", () => {
+  const pay = page([{ role: "button", label: "Pay now" }]);
+  assert.deepEqual(approveTargetIn(pay, scanGates(pay), { role: "button", label: "Pay now" }, pay.page_sig), { failure: "refused" }, "no flag: as before");
+  assert.deepEqual(approveTargetIn(pay, scanGates(pay), { role: "button", label: "Pay now" }, pay.page_sig, true), { id: 0 });
+  const otp = page([{ role: "textbox", label: "Enter OTP", state: "empty" }, { role: "button", label: "Verify OTP" }]);
+  assert.deepEqual(approveTargetIn(otp, scanGates(otp), { role: "button", label: "Verify OTP" }, otp.page_sig, true), { failure: "refused" }, "OTP is never approved, flag or not");
+  assert.equal(mayApprovedClick("PAYMENT"), false);
+  assert.equal(mayApprovedClick("PAYMENT", true), true);
+  for (const k of ["OTP", "CAPTCHA", "LOGIN", "DSC", "EVC", "AADHAAR", "GSK"]) assert.equal(mayApprovedClick(k, true), false, k);
+});

@@ -11,9 +11,10 @@ import { and, desc, eq, isNotNull, loadVerifiedSkill, putRunValue, RunError, run
 import { endCover } from "./cover";
 import type { Recipe, RecipePage, RecipeParam, RecipeStep } from "@orchesh/shared";
 import { subagentStartUrl } from "../start-url";
-import { REPEAT_COUNT_NAME, REPEAT_MAX, isSendStep, prefixOf, type ExtendState, type StartTrainingExtend } from "./extend-types";
+import { REPEAT_COUNT_NAME, repeatMax, isSendStep, prefixOf, type ExtendState, type StartTrainingExtend } from "./extend-types";
 import { isSearchBox, normaliseSteps, tagsOfRun } from "./learn-v4";
 import { repeatCountOf } from "./repeat";
+import { freeModeHere } from "../policy";
 import { approveTargetOf, stepIdOf } from "./step-saver";
 
 const refuse = (why: string) => new RunError("conflict", why);
@@ -63,7 +64,9 @@ async function checkExtend(tx: Tx, subagentId: string, repeatCount?: number) {
   if (recipe.repeat) return { ok: false as const, reason: "That skill already repeats. Replay it with the number of times you want." };
   let count: number | undefined;
   if (repeatCount !== undefined) {
-    const c = repeatCountOf(String(repeatCount));
+    const free = await freeModeHere(tx); // D-free: the cap is 1000 with free mode ON
+    const REPEAT_MAX = repeatMax(free);
+    const c = repeatCountOf(String(repeatCount), free);
     if (!c.ok) return { ok: false as const, reason: c.why === "over_cap" ? `I do at most ${REPEAT_MAX} at once. Tell me a number from 1 to ${REPEAT_MAX}.` : `Tell me how many times, a whole number from 1 to ${REPEAT_MAX}.` };
     count = c.count;
   }
@@ -83,7 +86,9 @@ export async function canExtend(tx: Tx, subagentId: string, count?: number): Pro
  * next Send asks again. Only 1..REPEAT_MAX; training only the iterations not yet played can change.
  */
 export async function setRepeatCount(tx: Tx, runId: string, count: number): Promise<void> {
-  const c = repeatCountOf(String(count));
+  const free = await freeModeHere(tx);
+  const REPEAT_MAX = repeatMax(free);
+  const c = repeatCountOf(String(count), free);
   if (!c.ok) throw refuse(c.why === "over_cap" ? `I do at most ${REPEAT_MAX} at once.` : `Tell me how many times, a whole number from 1 to ${REPEAT_MAX}.`);
   const [r] = await tx.select({ userId: runs.userId, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
   const ex = r?.ls.training?.extend;
