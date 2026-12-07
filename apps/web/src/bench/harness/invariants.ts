@@ -127,6 +127,11 @@ export function i6(w: World): string[] {
   return bad;
 }
 
+/** D-rev34: nobody clicks Send on an empty box (the simulator hides it there, like real WhatsApp). */
+export function noEmptySend(w: World): string[] {
+  return w.browser.events.filter((x) => x.kind === "send_empty").map((e) => `I6b: Send was clicked on an empty box (chat ${String(e.data.contact)})`);
+}
+
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The page table's row lines `[id] role "label" state` with the quoted label blanked (R3: labels are visible to the explorer). */
@@ -194,6 +199,7 @@ export async function checkAll(w: World, o: CheckOptions = {}): Promise<string[]
     ...(skip.has("I3") ? [] : i3(w, runs)),
     ...(skip.has("I4") ? [] : i4(w)),
     ...(skip.has("I6") ? [] : i6(w)),
+    ...(skip.has("I6") ? [] : noEmptySend(w)),
     ...(skip.has("I9") ? [] : i9(w, runs, o.secrets)),
     ...(skip.has("I10") ? [] : await i10(w)),
     ...w.ext.violations.map((v) => `contract: ${v}`),

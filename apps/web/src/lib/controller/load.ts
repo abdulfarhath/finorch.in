@@ -11,6 +11,12 @@ import type { ControllerFacts, PauseReason } from "./state";
 const liveSnap = (runId: string) =>
   (globalThis as unknown as { orcheshTraining?: Map<string, { snap?: { els: readonly { secret?: boolean }[] } }> }).orcheshTraining?.get(runId)?.snap;
 
+/** D-rev34: the open SUBMIT gate's button label (interface text, one line, 40 chars), from a training target or a replay's approve step. */
+export function labelOf(raw: string | undefined): { label?: string } {
+  const l = raw?.replace(/\s+/g, " ").trim().slice(0, 40);
+  return l ? { label: l } : {};
+}
+
 /** The reason of a paused run (A1). A side task park is the chat's parked run; a take-over is `held`. */
 function pauseReasonOf(status: string, parked: boolean, held: string | undefined): PauseReason | null {
   if (status !== "paused") return null;
@@ -43,7 +49,8 @@ export async function loadControllerFacts(tx: Tx, chatId: string, o: { startAsk?
     run: {
       id: r.id, status: r.status, mode: r.mode,
       ...(tr?.phase ? { phase: tr.phase } : {}),
-      openGate: g ? { ...g, ...(g.kind === "SUBMIT" && tr?.gate?.target?.label ? { label: tr.gate.target.label.replace(/\s+/g, " ").trim().slice(0, 40) } : {}) } : null,
+      // D-rev34: the label of a training gate's target, or (replay) the saved approve step's, kept on the run row.
+      openGate: g ? { ...g, ...(g.kind === "SUBMIT" ? labelOf(tr?.gate?.target?.label ?? r.ls.approveLabel) : {}) } : null,
       ...(tr?.stuck?.load ? { stuckLoad: true } : {}),
       ...(pauseReason ? { pauseReason } : {}),
       ...(open && pageHasSecret(liveSnap(r.id)) ? { secretField: true } : {}),

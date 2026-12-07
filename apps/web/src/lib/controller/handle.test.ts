@@ -728,6 +728,15 @@ test("D-rev33: engineAway names the gate's real button (fallback Send)", async (
   assert.equal(h.reply, "I check the page when the run is back. Press Yes and I click Submit.");
 });
 
+test("D-rev34: the gate label comes from the replay's approve step when training has none", async () => {
+  const { labelOf } = await import("./load");
+  const { approveTargetOf } = await import("../engine/step-saver");
+  const step = { id: "s5", gate: "SUBMIT", target: { role: "button", label: ["Submit  \n form"] } } as never;
+  assert.deepEqual(labelOf(approveTargetOf(step)?.label), { label: "Submit form" });
+  assert.deepEqual(labelOf(undefined), {});
+  assert.equal(CONTROL_TERMS.engineAway(labelOf(approveTargetOf(step)?.label).label), "I check the page when the run is back. Press Yes and I click Submit form.");
+});
+
 test("D-rev31: a no-check approve gate (no postcondition) offers only [Yes], never \"do it yourself\"", () => {
   const t = CONTROL_TERMS.waitNotDone("SUBMIT", "approve", "Send", true);
   assert.equal(t, "I cannot see from the page whether it was sent. Press Yes and I click Send.");

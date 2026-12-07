@@ -106,6 +106,9 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     if (model) p.textContent = model; else p.appendChild(document.createElement("br"));
     box.appendChild(p);
     rendering = false;
+    // Like real WhatsApp: no Send button while the box is empty (D-rev34).
+    const sb = box.parentNode && box.parentNode.querySelector("button");
+    if (sb) sb.hidden = !model.trim();
   };
   const selectsAll = () => {
     const sel = window.getSelection && window.getSelection();
@@ -154,7 +157,10 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     new MutationObserver(() => { if (!rendering && (box.textContent || "") !== model) render(); })
       .observe(box, { childList: true, characterData: true, subtree: true });
     box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
-    main.querySelector("button").addEventListener("click", () => { if (!cfg.deadSend) send(); });
+    main.querySelector("button").addEventListener("click", () => {
+      if (!model.trim()) { log("send_empty", { contact: current }); return; }
+      if (!cfg.deadSend) send();
+    });
     log("opened", { contact: name });
   };
   document.querySelectorAll(".cell").forEach((cell) => {
