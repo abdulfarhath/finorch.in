@@ -13,6 +13,21 @@ export const isSessionValueName = (n: string) => SESSION_VALUE_RE.test(n);
 export const isSessionFileName = (n: string) => SESSION_FILE_RE.test(n);
 
 /** "session.legal_name" -> "Legal name". */
+/** Lower-case letters and digits as words. */
+const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/**
+ * R2: does `text` (a value name or a label) hold the words of `value`, in order and next to each other? A name or label
+ * that does would carry the value into step names, field maps and recipes. "session.chinnu" holds "chinnu".
+ */
+export function textHoldsValue(text: string, value: string): boolean {
+  const v = wordsOf(value);
+  const t = wordsOf(text);
+  if (!v.length || v.length > t.length) return false;
+  for (let i = 0; i + v.length <= t.length; i++) if (v.every((w, j) => t[i + j] === w)) return true;
+  return false;
+}
+
 export function labelOfName(name: string): string {
   const k = name.replace(/^(session|file)\./, "").replace(/_/g, " ");
   return k.charAt(0).toUpperCase() + k.slice(1);

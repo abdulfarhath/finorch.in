@@ -13,7 +13,7 @@
  * function). Every other reader gets names, labels, sources, checks and hashes. Nothing here logs a value.
  */
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
-import { FIELD_VALIDATORS, isSecretName, isSessionValueName, labelOfName, validatorOfName } from "@orchesh/shared";
+import { FIELD_VALIDATORS, isSecretName, isSessionValueName, labelOfName, textHoldsValue, validatorOfName } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";
 import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Db, type Tx } from "./client.ts";
@@ -110,8 +110,12 @@ export async function putRunValue(
   const hashes = { textHash: textHash(value), bindHash: bindHash(salt, value) };
   const kp = keyProviderFromEnv();
   const where = and(eq(runValues.runId, v.runId), eq(runValues.name, v.name));
-  const [old] = await tx.select({ token: runValues.vaultToken }).from(runValues).where(where).limit(1);
-  const label = v.label?.trim() ? v.label.trim().slice(0, LABEL_MAX) : undefined;
+  const [old] = await tx.select({ token: runValues.vaultToken, label: runValues.label }).from(runValues).where(where).limit(1);
+  // R2: a label (the caller's, or the asked one it replaces) that holds the value is replaced by the name's own words, so the
+  // value never reaches step names, the field map or a recipe.
+  const given = v.label?.trim() ? v.label.trim().slice(0, LABEL_MAX) : undefined;
+  const kept = given ?? old?.label;
+  const label = kept && textHoldsValue(kept, value) ? labelOfName(v.name) : given;
   if (old?.token) {
     const sealed = await encrypt(kp, value, old.token);
     await vaultSetCiphertext(tx, old.token, sealed.ciphertext, sealed.dataKeyId);

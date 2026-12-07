@@ -360,7 +360,7 @@ function pageData(f: BrainFacts, isValue?: IsValue): string {
   const lines: string[] = [];
   if (r.done.length) lines.push(`steps done: ${r.done.map((d, i) => `${i + 1}. ${pageItem(d, isValue, 80)}`).join(" ")}`);
   if (r.current) lines.push(`step in hand: ${pageItem(r.current, isValue, 120)}`);
-  if (r.lastStep && (r.waitingFor?.kind === "stuck" || r.status === "needs_repair")) lines.push(`last step done (named by code, true): ${pageItem(r.lastStep, isValue, 120)}`);
+  if (r.lastStep && (r.waitingFor?.kind === "stuck" || r.status === "needs_repair")) lines.push(`last step done (action and value label by code; element name from the page): ${pageItem(r.lastStep, isValue, 120)}`);
   if (r.waitingFor?.kind === "stuck") lines.push(`step the user does in the tab: ${pageItem(stepWords(r.waitingFor.intent), isValue, 120)}`);
   const text = lines.join("\n");
   return !text ? "(none)" : text.length > PAGE_DATA_MAX ? `${text.slice(0, PAGE_DATA_MAX - 1)}…` : text;

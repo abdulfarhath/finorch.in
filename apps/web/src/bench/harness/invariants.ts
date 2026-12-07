@@ -186,7 +186,7 @@ export function i9(w: World, runs: RunRow[], extra: string[] = [], allowPageLabe
 
 /**
  * I11 (CORE3-VALS): no text the extension types into a page equals a run id (the live bug: the AI named session.run_id and
- * WhatsApp's search box got the run's UUID). Skip it only for a step whose recipe explicitly names session.run_id.
+ * WhatsApp's search box got the run's UUID). The AI may never type it, so the bench has no skip for a step; a scenario that needs one passes "I11" in `skip` and says why.
  */
 export function i11(w: World, runs: RunRow[]): string[] {
   const ids = new Set(runs.map((r) => r.id.toLowerCase()));

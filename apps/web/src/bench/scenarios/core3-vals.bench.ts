@@ -10,11 +10,13 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { auditLog, eq, runValues, type Tx } from "@orchesh/db";
+import { and, auditLog, eq, messages, putRunValue, rules, runValues, type Tx } from "@orchesh/db";
+import { proposeFromOrder } from "@/lib/order-values";
 import { loadRunView } from "@/lib/run-view";
 import { lastRun, runSkill, savedSubagent, waOrder } from "../harness/flows";
 import { find, whatsappScript, type ExplorerScript } from "../harness/explorer-policy";
 import { scenario } from "../harness/scenario";
+import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
 
@@ -93,7 +95,7 @@ scenario("a-stuck-run-states-the-code-fact-to-the-brain", {
   const run = (await lastRun(w))!;
   assert.equal(run.status, "waiting_human");
   const brain = w.model.byTool("brain_reply");
-  assert.ok(brain.some((r) => /last step done \(named by code, true\): "type Contact in /.test(r.text)), "the brain got the code fact");
+  assert.ok(brain.some((r) => /last step done \(action and value label by code; element name from the page\): "type Contact in /.test(r.text)), "the brain got the code fact");
 });
 
 scenario("a-known-card-is-closed-when-a-run-starts", {}, async (w) => {
@@ -137,4 +139,121 @@ scenario("a-due-relearn-audits-code-as-the-actor", { invariants: false }, async 
   const row = (await w.db.owner.select({ actor: auditLog.actor, target: auditLog.target }).from(auditLog).where(eq(auditLog.action, "run.training.start")))
     .find((a) => String(a.target).startsWith(next.id));
   assert.equal(row?.actor, "code", "code started it, not the user");
+});
+
+// ── review fixes ───────────────────────────────────────────────────────────────────────────────────────────
+
+const runValueRowsOf = async (w: World, runId: string) =>
+  w.db.owner.select({ name: runValues.name, label: runValues.label, source: runValues.source }).from(runValues).where(eq(runValues.runId, runId));
+
+scenario("a-proposed-name-or-label-that-holds-the-value-is-not-kept", {
+  world: { model: { order_propose: () => ({ values: [
+    { name: "session.chinnu", label: "chinnu", quote: "chinnu" },
+    { name: "session.contact", label: "chinnu", quote: "chinnu" },
+    { name: "session.message", label: "Message", quote: "hi" },
+  ] }) } },
+}, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  const rows = await runValueRowsOf(w, run.id);
+  assert.ok(!rows.some((r) => r.name === "session.chinnu"), "a name that holds the value is dropped");
+  assert.ok(!rows.some((r) => r.label.toLowerCase().includes("chinnu")), `no label holds the value (${rows.map((r) => r.label).join(",")})`);
+  assert.equal(rows.find((r) => r.name === "session.contact")?.label, "Contact", "the label is the name's own words");
+});
+
+scenario("an-asked-label-that-holds-a-value-is-not-kept", {
+  world: { explorer: { wa: (() => { const b = whatsappScript(); let asked = false; return (v) => (!v.noPage && !asked && (asked = true) ? { op: "ASK", ask: { name: "session.who", label: "chinnu" }, reason: "ask who" } : b(v)); })() } },
+}, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  const rows = await runValueRowsOf(w, run.id);
+  assert.ok(!rows.some((r) => r.label.toLowerCase().includes("chinnu")), `no label holds the value (${rows.map((r) => r.label).join(",")})`);
+});
+
+const ofRun = async (w: World) => {
+  const run = (await lastRun(w))!;
+  return { userId: w.user.id, sessionId: run.sessionId!, runId: run.id };
+};
+
+scenario("propose-refuses-built-in-secret-and-unquoted-values", {
+  world: { model: { order_propose: () => ({ values: [
+    { name: "session.run_id", label: "Run id", quote: "hi" },
+    { name: "session.password", label: "Password", quote: "hi" },
+    { name: "session.card_holder", label: "Card holder", quote: "hi" },
+    { name: "session.contact", label: "Contact", quote: "bob" },
+  ] }) } },
+}, async (w) => {
+  await w.human.say(WA); // the run creation made the same proposals
+  const ctx = await ofRun(w);
+  const kept = (await runValueRowsOf(w, ctx.runId)).filter((r) => ["session.run_id", "session.password", "session.card_holder"].includes(r.name) || r.label === "Contact");
+  assert.deepEqual(kept, [], "nothing proposed was kept");
+  const got = await proposeFromOrder(w.db.owner as unknown as Tx, ctx, "message chinnu saying hi on whatsapp");
+  assert.deepEqual(got, [], "a built-in, a secret and a quote that is not in the order are all refused");
+});
+
+scenario("propose-keeps-a-value-the-user-typed", {}, async (w) => {
+  await w.human.say(WA);
+  const ctx = await ofRun(w);
+  await putRunValue(w.db.owner as unknown as Tx, { userId: ctx.userId, runId: ctx.runId, name: "session.contact", value: "Ravi", source: "you", label: "Contact" });
+  w.model.use({ order_propose: () => ({ values: [{ name: "session.contact", label: "Contact", quote: "chinnu" }] }) });
+  const got = await proposeFromOrder(w.db.owner as unknown as Tx, ctx, "message chinnu saying hi on whatsapp");
+  assert.deepEqual(got, [], "nothing saved over it");
+  assert.equal((await runValueRowsOf(w, ctx.runId)).find((r) => r.name === "session.contact")?.source, "you");
+});
+
+scenario("a-closed-known-card-refuses-its-buttons", {}, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  await w.human.newChat();
+  await w.human.say(WA);
+  const known = (await w.db.owner.select({ id: messages.id, card: messages.card }).from(messages)).filter((m) => (m.card as { data?: { known?: unknown } }).data?.known).at(-1)!;
+  const sub = (known.card as { data: { known: { subagentId: string } } }).data.known.subagentId;
+  await w.human.action({ type: "teach_start", mode: "training", taskText: WA }, undefined, known.id); // the press that starts a run
+  const runsBefore = (await w.allRuns()).length;
+  const r1 = await w.human.action({ type: "run_start", subagentId: sub, taskText: WA }, undefined, known.id);
+  const r2 = await w.human.action({ type: "teach_start", mode: "training", taskText: WA }, undefined, known.id);
+  assert.match(String((r1 as { error?: string }).error), /offer is closed/);
+  assert.match(String((r2 as { error?: string }).error), /offer is closed/);
+  assert.equal((await w.allRuns()).length, runsBefore, "no new run from the old card");
+});
+
+scenario("a-run-it-replay-closes-the-known-card", {}, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  await w.human.newChat();
+  await w.human.say(WA);
+  const card = [...(await w.human.cards())].reverse().find((c) => c.data.known)!;
+  await w.human.action({ type: "run_start", subagentId: (card.data.known as { subagentId: string }).subagentId, taskText: WA });
+  const after = [...(await w.human.cards())].find((c) => c.data.known)!;
+  assert.equal((after.data.known as { closed?: boolean }).closed, true, "[run it] closes the offer too");
+});
+
+scenario("a-held-start-resumed-by-the-rule-card-audits-code", {}, async (w) => {
+  await w.db.owner.update(rules).set({ approvedAt: null }).where(and(eq(rules.domain, "whatsapp.test"), eq(rules.userId, w.user.id)));
+  await w.human.say(WA);
+  const sub = await w.human.action({ type: "missing_data_submit", values: [{ key: "site_address", value: "https://whatsapp.test/" }], fileKeys: [] });
+  assert.ok(!("error" in sub), JSON.stringify(sub)); // the site question: the start is then held for the rule
+  assert.equal((await w.allRuns()).length, 0, "the start is held for the site rule");
+  const [rule] = await w.db.owner.select({ id: rules.id }).from(rules).where(and(eq(rules.domain, "whatsapp.test"), eq(rules.userId, w.user.id)));
+  await w.human.action({ type: "confirm_rule", ruleId: rule!.id, verdict: "allow" });
+  const run = (await lastRun(w))!;
+  assert.ok(run, "the held start ran after allow " + JSON.stringify((await w.human.cards()).map((c) => [c.t, JSON.stringify(c.data).slice(0, 140)])));
+  const row = (await w.db.owner.select({ actor: auditLog.actor, target: auditLog.target }).from(auditLog).where(eq(auditLog.action, "run.training.start")))
+    .find((a) => String(a.target).startsWith(run.id));
+  assert.equal(row?.actor, "code");
+});
+
+scenario("a-relearn-start-does-not-propose-values", { invariants: false }, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  const sub = await savedSubagent(w);
+  (w.wa.opts as { searchLabel: string }).searchLabel = "Find a chat";
+  const good = { act: w.model.policy("act")!, explore_act: w.model.policy("explore_act")! };
+  w.model.use({ act: () => ({ op: "BLOCKED", reason: "no element fits" }), explore_act: () => ({ op: "STUCK", reason: "no element fits" }) });
+  for (let i = 0; i < 2; i++) {
+    const r = await runSkill(w, sub.id, WA);
+    await w.human.action({ type: "run_stop", runId: r!.id }).catch(() => undefined);
+  }
+  w.model.use(good);
+  const before = w.model.byTool("order_propose").length;
+  await w.human.say("message husn saying hello on whatsapp");
+  assert.equal((await lastRun(w))!.mode, "training", "the re-learn started");
+  assert.equal(w.model.byTool("order_propose").length, before, "a re-learn fills its values through the skill, not through a proposal");
 });

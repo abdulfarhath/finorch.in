@@ -1181,6 +1181,7 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   if (!(await chatAgentSkill(tx, chatId))?.subagentId) await setChatAgentSkill(tx, chatId, { subagentId });
   // CORE2-5 A4: the chat's kept tab first, only when the run has no start page (phase 2: a replay starts on its own
   // start page, as it was recorded; the kept tab may be on another page of the site, e.g. a portal's result page).
+  await closeKnownCards(tx, chatId); // a run started: the chat's open offers are over (also [run it])
   const hint = startUrl ? null : await chatTab(tx, chatId);
   return {
     run_id: created.id, mode, title: clip(s.name, 80), who: await agentPalette(tx, s.agentId), ...(startUrl ? { start_url: startUrl } : {}),
@@ -1242,6 +1243,13 @@ async function startOf(tx: Tx, subagentId: string): Promise<{ startUrl?: string 
 }
 
 /** CORE3-VALS: a run started in this chat, so its open "I know this one" cards are over (buttons hidden). */
+async function knownClosed(tx: Tx, messageId: string | undefined): Promise<boolean> {
+  if (!messageId) return false;
+  const [m] = await tx.select({ closed: sql<boolean>`coalesce((${messages.card}->'data'->'known'->>'closed')::boolean, false)` }).from(messages).where(eq(messages.id, messageId)).limit(1);
+  return !!m?.closed;
+}
+const OFFER_CLOSED = "This offer is closed: a run already started from it.";
+
 async function closeKnownCards(tx: Tx, chatId: string): Promise<void> {
   await tx.execute(sql`update messages set card = jsonb_set(card, '{data,known,closed}', 'true'::jsonb)
     where chat_id = ${chatId} and card->'data'->'known' is not null and card->'data'->'known'->'closed' is null`);
@@ -1453,7 +1461,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   await scopeRunValues(tx, { sessionId: session.id, runId, keepRunId: null, chatId }); // CORE2-1b: + the chat's waiting values
   // CORE3-VALS: the order's own values (contact, message, count, search term) are saved before step 1, not one by one when
   // the explorer happens to name them. An AI failure leaves the run as it was (the explorer still asks for a missing one).
-  if (!demo) {
+  if (!demo && !t.relearn) { // a re-learn fills its values through the skill's own items
     for (const x of await proposeFromOrder(tx, { userId: user.id, sessionId: session.id, runId }, t.taskText)) {
       await appendCard(tx, user.id, "assistant", textCard(`Used “${x.quote}” from your order as ${x.label}.`), { chatId });
     }
@@ -1689,6 +1697,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
 
       case "start_run":
       case "run_start": {
+        if (where.messageId && (await inChat((tx) => knownClosed(tx, where.messageId)))) return { error: OFFER_CLOSED };
         // D-rev24 (3, A10): [run it] is the controller's new_order for that skill (the state decides; idle: it runs).
         const order = a.type === "run_start" ? a.taskText : undefined;
         return controlChat(where, () => ({
@@ -1941,6 +1950,7 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       }
 
       case "teach_start": {
+        if (where.messageId && (await inChat((tx) => knownClosed(tx, where.messageId)))) return { error: OFFER_CLOSED };
         // "i will show you" (F-03 b) = a demo run keyed by run id: the extension records, the trace becomes a draft.
         const r = await inChat(async (tx, user, c) => {
           // D-rev25: [learn again] on a skill that stopped working: the user's explicit re-learn (asked or not).

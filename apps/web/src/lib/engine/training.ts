@@ -41,7 +41,7 @@ import { askForSiteRule, hostState } from "../site-check";
 import { resolveOrderSite } from "../order-site";
 import { CLOSE, closeRun, sendToRun, setTrainingHandler, type TrainingInFrame } from "../ws/gateway";
 import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay-cards";
-import { fillFromOrder } from "../order-values";
+import { cleanLabel, fillFromOrder } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
 import { filesNote } from "../evidence-download";
@@ -684,7 +684,8 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const name = a.name.startsWith("file.") ? nameFrom("file", a.name) : nameFrom("session", a.name);
       if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: code fills it at the gate
       // Filled from the order: the explorer looks again and now sees the name as filled.
-      return (await askFor(l, [{ name, label: a.label || labelOfName(name) }], intent)) ? "done" : "again";
+      const asked = await db(l, (t) => cleanLabel(t, l.runId, name, a.label || labelOfName(name))); // R2: before any model sees it
+      return (await askFor(l, [{ name, label: asked }], intent)) ? "done" : "again";
     }
     case "OPEN": {
       // B2: never an OPEN of the page the tab is already on, or of the start page once the tab is on its host: that
@@ -721,7 +722,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     const name = nameFrom("session", act.value!);
     if (isSecretName(name)) { await failTry(l, SECRET_NOTE(intent)); return "again"; } // M12 J4: never typed by the AI
     // CORE3-VALS: the run id is a built-in for code-written recipe steps; an AI act never types it into a page (code fact).
-    if (name === RUN_ID_NAME && !l.rung) { await failTry(l, RUN_ID_NOTE(intent)); return "again"; }
+    if (name === RUN_ID_NAME) { await failTry(l, RUN_ID_NOTE(intent)); return "again"; }
     const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
     const label = known?.label ?? el?.label ?? labelOfName(name);
     const usable = !!known?.filled && known.valid;
@@ -1415,6 +1416,8 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
   const items = await fromOrder(l, all, intent);
   if (!items.length) return false;
   await db(l, async (t) => {
+    // R2: an AI label that holds a value the run has is replaced by the name's own words (it goes to the field map).
+    for (const it of items) if (it.name.startsWith("session.")) it.label = await cleanLabel(t, l.runId, it.name, it.label);
     for (const it of items) if (it.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { runId: l.runId, name: it.name, label: it.label });
     await updateTraining(t, l.runId, (tr, ls) => {
       tr.phase = "ask";

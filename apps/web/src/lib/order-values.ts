@@ -11,8 +11,8 @@
  * Anything not verified -> the caller's missing_data path, unchanged. Nothing here logs a value.
  */
 import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
-import { isBuiltInValue, putRunValue, runValues, eq, type Tx } from "@orchesh/db";
-import { isSessionValueName, zAiPurpose } from "@orchesh/shared";
+import { isBuiltInValue, putRunValue, readRunValueForTyping, runValueRows, runValues, eq, type Tx } from "@orchesh/db";
+import { isSecretName, isSessionValueName, labelOfName, textHoldsValue, zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
 import { FROM_ORDER, checkValue } from "./sessions";
 
@@ -286,8 +286,25 @@ export async function proposeFromOrder(
     if (!quote) continue;
     const c = checkValue(p.name, quote);
     if ("error" in c) continue;
-    await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: p.name, value: c.value, source: "order", label });
-    saved.push({ name: p.name, label, quote });
+    // R2: a name that holds the value ("session.chinnu") would carry it into recipes and every later AI call: dropped.
+    if (textHoldsValue(p.name.slice("session.".length), c.value)) continue;
+    // A label that holds it ("chinnu") is replaced by the name's own words.
+    const safe = textHoldsValue(label, c.value) ? labelOfName(p.name) : label;
+    await putRunValue(tx, { userId: ctx.userId, runId: ctx.runId, name: p.name, value: c.value, source: "order", label: safe });
+    saved.push({ name: p.name, label: safe, quote });
   }
   return saved;
+}
+
+/**
+ * R2: the label an asked value gets. When the AI's label holds the words of a value this run already holds, it is the
+ * name's own words instead (a label goes into step names, the field map and recipes). Secrets are never read.
+ */
+export async function cleanLabel(tx: Tx, runId: string, name: string, label: string): Promise<string> {
+  const rows = (await runValueRows(tx, runId, { builtIns: false })).filter((r) => r.filled && r.valid && !isSecretName(r.name));
+  for (const r of rows) {
+    const v = await readRunValueForTyping(tx, runId, r.name);
+    if (v?.value && textHoldsValue(label, v.value)) return labelOfName(name);
+  }
+  return label;
 }
