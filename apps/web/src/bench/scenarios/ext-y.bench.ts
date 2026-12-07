@@ -9,13 +9,14 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { and, approveAndSign, auditLog, canonicalJson, eq, loadVerifiedSkill, putRunValue, putTaskState, runSteps, skillFiles, skills, subagents, withUser, workSessions } from "@orchesh/db";
+import { and, approveAndSign, auditLog, gateEvents, isNull, runs, type Tx, canonicalJson, eq, loadVerifiedSkill, putRunValue, putTaskState, runSteps, skillFiles, skills, subagents, withUser, workSessions } from "@orchesh/db";
 import { zRecipe, type Recipe } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
-import { beginExtend } from "@/lib/engine/extend";
+import { beginExtend, canExtend, setRepeatCount } from "@/lib/engine/extend";
 import { approveCheck } from "@/lib/engine/approve";
+import { coverOf, grantCover } from "@/lib/engine/cover";
 import { finishExtend } from "@/lib/engine/finish";
 import { expandRepeat } from "@/lib/engine/repeat";
 import { scopeRunValues } from "@/lib/start-values";
@@ -49,12 +50,13 @@ async function startExtend(w: World, subagentId: string, order: string, repeatCo
   return runId;
 }
 
-/** What the [Yes, N] handler of lane X does: the button's gate id (marked `~all`) goes to approveCheck, the frame to the extension. */
+/** What the [Yes, N] handler of lane X does: the button (gate id + cover) goes to approveCheck, the frame to the extension. */
 async function yesAll(w: World, runId: string, between?: () => Promise<void>): Promise<boolean> {
   const b = await w.human.button(/^Yes, \d+/);
   if (!b) return false;
   const n = Number(/\d+/.exec((await w.human.button(/^Yes, \d+/))!.label)![0]);
-  const c = await w.as(() => withUser(appDb(), w.user.id, (tx) => approveCheck(tx, runId, String(b.action.gateId))));
+  const gateId = String(b.action.gateId), cover = b.action.cover === true;
+  const c = await w.as(() => withUser(appDb(), w.user.id, (tx) => approveCheck(tx, runId, gateId, { cover })));
   if (!c.ok) return false;
   for (let i = 0; i < n; i++) w.human.goAheads.push(tick()); // one Yes for N sends: N go-aheads for I6
   await between?.();
@@ -87,7 +89,7 @@ async function extendLoop(w: World, sub: { id: string }, n: number): Promise<str
 }
 
 const finish = (w: World, runId: string, choice: FinishExtendChoice, name?: string) =>
-  w.as(() => withUser(appDb(), w.user.id, (tx) => finishExtend(tx, runId, choice, name ? { name } : {})));
+  w.as(() => withUser(appDb(), w.user.id, (tx) => finishExtend(tx, runId, choice, { userId: w.user.id, ...(name ? { name } : {}) })));
 
 scenario("prefix-then-explorer", {}, async (w) => {
   const sub = await learn(w);
@@ -169,6 +171,8 @@ scenario("one-yes-covers-n-bound-by-hash", {}, async (w) => {
   assert.ok(await w.human.button("one at a time") && await w.human.button("No"), "and the two other choices");
   assert.ok(await yesAll(w, id));
   assert.equal(sentCount(w) - sent0, 3, "one Yes sent three");
+  const yesCards = (await w.human.cards()).filter((c) => c.t === "text" && JSON.stringify(c.data).includes('"label":"Yes"'));
+  assert.equal(yesCards.length, 0, "a covered send posts no [Yes] card of its own");
   const clicks = await audits(w, "run.approve_click");
   assert.equal(clicks.filter((c) => String(c.target).includes("covered by the owner's Yes")).length, 2, "sends 2 and 3 each have their own covered audit row (send 1 is the owner's click, audited by the chat action)");
   const run = await runOf(w, id);
@@ -340,4 +344,205 @@ scenario("no-acts-while-gate-held-in-prefix", {}, async (w) => {
   let ex = await extOf(w, id);
   for (let i = 0; i < 100 && ex.played < ex.prefixSteps.length; i++) { await w.idle(); await runOf(w, id); ex = await extOf(w, id); }
   assert.equal(ex.played, ex.prefixSteps.length, "after resume all the saved steps before the Send play");
+});
+
+/** The saved skill's next version with its step `id` changed (what a site redesign does to a saved step). */
+async function breakStep(w: World, subagentId: string, id: string, label: string, intent?: string): Promise<void> {
+  await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const live = await liveSkillTx(tx, subagentId);
+    const r = await loadVerifiedSkill(tx, live.id);
+    const steps = r.recipe.steps.map((x) => (x.id === id ? { ...x, ...(intent ? { intent } : {}), selectors: undefined, target: { ...x.target!, label: [label], name: label } } : x));
+    const { writeSkillVersion } = await import("@orchesh/db");
+    const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId, files: { "recipe.json": { ...r.recipe, steps }, "fieldmap.json": r.fieldmap, "gates.json": r.gates } as never });
+    await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
+  }));
+}
+const liveSkillTx = async (tx: Tx, subagentId: string) => (await tx.select().from(skills).where(eq(skills.subagentId, subagentId))).sort((a, b) => b.version - a.version)[0]!;
+const approveRaw = (w: World, runId: string, gateId: string, cover: boolean) => w.as(() => withUser(appDb(), w.user.id, (tx) => approveCheck(tx, runId, gateId, { cover })));
+const openGateId = async (w: World, runId: string) => (await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))))[0]?.id;
+
+scenario("forged-cover-on-a-non-loop-gate-is-ignored", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await startExtend(w, sub.id, WA); // no loop
+  await reviewYes(w);
+  const gate = (await openGateId(w, id))!;
+  const c = await approveRaw(w, id, gate, true);
+  assert.ok(c.ok, "the plain Yes still works");
+  assert.equal(await w.as(() => withUser(appDb(), w.user.id, (tx) => coverOf(tx, id))), undefined, "no cover was granted for a Send that is not the loop's");
+});
+
+scenario("cover-request-at-iteration-2-is-refused", {}, async (w) => {
+  const sub = await learn(w);
+  const sent0 = sentCount(w);
+  const id = await startExtend(w, sub.id, WA, 3);
+  await reviewYes(w);
+  w.human.goAheads.push(tick());
+  await w.human.click("one at a time"); // send 1, no cover
+  const gate = (await openGateId(w, id))!;
+  const c = await approveRaw(w, id, gate, true); // a forged [Yes, N] at iteration 2
+  assert.ok(c.ok);
+  assert.equal(await w.as(() => withUser(appDb(), w.user.id, (tx) => coverOf(tx, id))), undefined, "a cover is granted only at the first Send");
+  w.human.goAheads.push(tick());
+  if (c.ok) sendToRun(id, c.frame);
+  await w.idle();
+  assert.equal(sentCount(w) - sent0, 2);
+  assert.equal((await runOf(w, id)).status, "waiting_human", "send 3 asks on its own");
+});
+
+scenario("leftover-cover-is-ended-at-the-handover", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await startExtend(w, sub.id, WA, 2);
+  await reviewYes(w);
+  w.human.goAheads.push(tick());
+  await w.human.click("one at a time");
+  // a cover that is still held when the loop ends (made here by hand at the last Send)
+  const ex = await extOf(w, id);
+  await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const body = ex.keep!.filter((x) => ex.repeat!.stepIds.includes(x.id));
+    const { coverNames } = await import("@/lib/engine/cover");
+    await grantCover(tx, id, { stepId: "s04", count: 2, names: coverNames(body) });
+  }));
+  await w.human.yes();
+  const run = await runOf(w, id);
+  assert.equal(run.status, "done");
+  assert.equal(run.loopState.cover, undefined, "the loop is over: no cover goes on to a later SUBMIT");
+});
+
+scenario("pause-and-resume-mid-loop-asks-again", {}, async (w) => {
+  const sub = await learn(w);
+  const sent0 = sentCount(w);
+  const id = await startExtend(w, sub.id, WA, 3);
+  await reviewYes(w);
+  await yesAll(w, id, async () => { await w.ext.control("pause"); await w.idle(); await w.ext.control("resume"); await w.idle(); });
+  const run = await runOf(w, id);
+  assert.equal(run.loopState.cover, undefined, "a pause ends the cover");
+  assert.ok(sentCount(w) - sent0 < 3, "not all three went on the old Yes");
+  assert.ok(run.status === "waiting_human" || run.status === "paused");
+});
+
+scenario("prefix-step-failing-3-times-goes-to-the-owner", {}, async (w) => {
+  const sub = await learn(w);
+  await breakStep(w, sub.id, "s02", "Nobody here", "open chinnu's chat");
+  const before = w.model.log.length;
+  const id = await startExtend(w, sub.id, WA);
+  const run = await runOf(w, id);
+  assert.equal(run.status, "waiting_human", "the owner is asked");
+  const tr = run.loopState.training!;
+  assert.equal(tr.tries, 3, "the saved step was tried 3 times first");
+  assert.ok(!/chinnu/i.test(String(tr.lastError)), "the retry note holds the masked intent, never the raw one (R2)");
+  assert.equal(w.model.log.slice(before).filter((r) => r.tool === "explore_act").length, 0, "the explorer was not asked to do a saved step");
+});
+
+scenario("six-skippable-saved-steps-do-not-stall", {}, async (w) => {
+  const sub = await learn(w);
+  // Six saved steps the page does not show (sign-in gates) before the real ones.
+  await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const live = await liveSkillTx(tx, sub.id);
+    const r = await loadVerifiedSkill(tx, live.id);
+    const gates = Array.from({ length: 6 }, (_, i) => ({ id: `g${i + 1}`, intent: "you: login", page: r.recipe.steps[0]!.page, gate: "LOGIN", by: "gate" }));
+    const steps = [...gates, ...r.recipe.steps] as never;
+    const { writeSkillVersion } = await import("@orchesh/db");
+    const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId: sub.id, files: { "recipe.json": { ...r.recipe, steps }, "fieldmap.json": r.fieldmap, "gates.json": [...(r.gates as never[]), ...gates.map((g) => ({ kind: "LOGIN", where: { step_id: g.id, page: g.page } }))] } as never });
+    await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
+  }));
+  const id = await startExtend(w, sub.id, WA);
+  const ex = await extOf(w, id);
+  assert.equal(ex.played, ex.prefixSteps.length, "all prefix steps, the six skipped ones too, were passed in one go");
+  assert.equal((await runOf(w, id)).status, "ready_to_submit");
+});
+
+scenario("held-but-running-plays-nothing", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await startExtend(w, sub.id, WA, undefined, true, true);
+  // The run is held (pause) while its status is forced to running, then a fresh snapshot and a reconnect arrive.
+  await w.db.owner.update(runs).set({ status: "running" }).where(eq(runs.id, id));
+  const raw = w.ext as unknown as { held(): boolean; sendFresh(): Promise<void> };
+  raw.held = () => false; // the extension forgot its own hold (a reconnect); only the server still knows it
+  await raw.sendFresh(); // a fresh snapshot of the page
+  await w.idle();
+  await w.ext.reconnect();
+  await w.idle();
+  const acts = w.ext.acts.filter((a) => a.runId === id && a.op !== "OPEN");
+  assert.equal(acts.length, 0, "a held run acts on no snapshot, whatever its status says");
+  assert.equal((await extOf(w, id)).played, 0);
+});
+
+scenario("finish-refuses-another-users-run", {}, async (w) => {
+  const sub = await learn(w);
+  const id = await extendLoop(w, sub, 3);
+  await assert.rejects(() => w.as(() => withUser(appDb(), w.user.id, (tx) => finishExtend(tx, id, "none", { userId: "someone-else" }))), /not an extend run/);
+  assert.equal((await audits(w, "run.extend.none")).length, 0);
+});
+
+scenario("steer-count-change-mid-loop-asks-again", {}, async (w) => {
+  const sub = await learn(w);
+  const sent0 = sentCount(w);
+  const id = await startExtend(w, sub.id, WA, 3);
+  await reviewYes(w);
+  await yesAll(w, id, async () => { await w.as(() => withUser(appDb(), w.user.id, (tx) => setRepeatCount(tx, id, 2))); });
+  const run = await runOf(w, id);
+  assert.equal(run.loopState.training!.extend!.repeat!.count, 2, "the run's count changed");
+  assert.equal(run.loopState.cover, undefined, "the cover ended");
+  assert.equal(sentCount(w) - sent0, 1, "only the send on the old Yes went");
+  assert.equal(run.status, "waiting_human", "the next send asks again");
+  await assert.rejects(() => w.as(() => withUser(appDb(), w.user.id, (tx) => setRepeatCount(tx, id, 21))), /at most 20/);
+});
+
+scenario("can-extend-is-read-only-and-says-why", {}, async (w) => {
+  const sub = await learn(w);
+  const before = w.model.log.length;
+  const check = (id: string, n?: number) => w.as(() => withUser(appDb(), w.user.id, (tx) => canExtend(tx, id, n)));
+  assert.deepEqual(await check(sub.id, 3), { ok: true });
+  assert.deepEqual(await check(sub.id), { ok: true });
+  const over = await check(sub.id, 21);
+  assert.ok(!over.ok && /at most 20/.test(over.reason));
+  const bad = await check(sub.id, 0);
+  assert.ok(!bad.ok);
+  const none = await check("01a250d0-0000-7000-8000-000000000000", 2);
+  assert.ok(!none.ok && /no saved version/.test(none.reason));
+  const id = await extendLoop(w, sub, 3);
+  await finish(w, id, "update");
+  const looped = await check(sub.id, 2);
+  assert.ok(!looped.ok && /already repeats/.test(looped.reason), "a skill that already has a loop");
+  assert.equal(w.model.log.length, before + w.model.log.slice(before).length, "no model call of its own");
+  assert.equal((await w.allRuns()).length, 2, "it wrote no run");
+});
+
+/** A next version of the skill with its recipe changed by `edit` (the files signed again). */
+async function rewriteSkill(w: World, subagentId: string, edit: (r: Recipe) => Recipe): Promise<void> {
+  await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const live = await liveSkillTx(tx, subagentId);
+    const r = await loadVerifiedSkill(tx, live.id);
+    const { writeSkillVersion } = await import("@orchesh/db");
+    const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId, files: { "recipe.json": edit(r.recipe as Recipe), "fieldmap.json": r.fieldmap, "gates.json": r.gates } as never });
+    await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
+  }));
+}
+
+scenario("can-extend-refuses-each-case", {}, async (w) => {
+  const check = (id: string, n?: number) => w.as(() => withUser(appDb(), w.user.id, (tx) => canExtend(tx, id, n)));
+  const refused = async (id: string, n: number | undefined, re: RegExp, what: string) => {
+    const c = await check(id, n);
+    assert.ok(!c.ok && re.test(c.reason), `${what}: ${JSON.stringify(c)}`);
+    await assert.rejects(() => w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+      const session = await userSession(tx, w.user.id);
+      const { runId } = await startTrainingRun(tx, { id: w.user.id }, { sessionId: session.id, chatId: w.human.chatId!, goal: WA, startUrl: "https://whatsapp.test/" });
+      await beginExtend(tx, { id: w.user.id }, runId, { extendOf: id, ...(n !== undefined ? { repeatCount: n } : {}) });
+    })), re, `beginExtend says the same: ${what}`);
+  };
+  const sub = await learn(w);
+  await refused("01a250d0-0000-7000-8000-000000000000", 2, /no saved version/, "no live verified version");
+  await refused(sub.id, 21, /at most 20/, "count over the cap");
+  await refused(sub.id, 0, /whole number/, "count under 1");
+  // a recipe that already repeats
+  const id = await extendLoop(w, sub, 3);
+  await finish(w, id, "update");
+  await refused(sub.id, 2, /already repeats/, "already has a loop");
+  // a recipe with no Send step (and no loop): a count over 1 has nothing to repeat
+  await rewriteSkill(w, sub.id, (r) => { const { repeat: _r, ...rest } = r; return { ...rest, steps: r.steps.filter((x) => x.id !== "s04") } as Recipe; });
+  assert.deepEqual(await check(sub.id), { ok: true }, "no count: still fine");
+  await refused(sub.id, 3, /no send to repeat/, "count > 1 and no Send step");
+  // an old format recipe
+  await rewriteSkill(w, sub.id, (r) => { const { format: _f, ...rest } = r as Recipe & { format?: 4 }; return rest as Recipe; });
+  await refused(sub.id, undefined, /old format/, "format other than 4");
 });

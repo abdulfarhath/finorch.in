@@ -84,8 +84,8 @@ import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts,
 import { asPost, checkPost, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
 import { paramHashes } from "./replay-v4";
 import { strictMatch } from "@orchesh/resolver";
-import { mergeExtend, nextExtendStep, extendSaved } from "./extend";
-import { coverNames, coverWords, takeCover } from "./cover";
+import { loopSendOk, mergeExtend, nextExtendStep, extendSaved } from "./extend";
+import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { endExtend } from "./finish";
 import { approveCheck } from "./approve";
 import { approveTargetOf } from "./step-saver";
@@ -517,47 +517,57 @@ async function advance(l: Live): Promise<void> {
  */
 async function extendTurn(l: Live, snap: Snapshot | undefined, tr: TrainingLoopState): Promise<"handover" | "again" | "done"> {
   const ex = tr.extend!;
-  const next = nextExtendStep(ex);
-  if (!next) {
-    if (ex.carried === undefined) await db(l, (t) => updateTraining(t, l.runId, (x) => { if (x.extend && x.extend.carried === undefined) x.extend.carried = x.steps.length; }));
-    return "handover";
+  // Steps that need no act (a sign-in the page does not show, an op code does not play) are skipped inside this one turn, so a
+  // long run of them never uses up advance()'s few turns.
+  for (let skipped = 0; skipped < 200; skipped++) {
+    const next = nextExtendStep(ex);
+    if (!next) {
+      // The loop is over or there was none: the explorer takes over, and no cover outlives the loop.
+      await db(l, async (t) => {
+        await endCover(t, l.runId);
+        await updateTraining(t, l.runId, (x) => { if (x.extend && x.extend.carried === undefined) x.extend.carried = x.steps.length; });
+      });
+      return "handover";
+    }
+    const st = next.step;
+    if (!snap) {
+      // No page yet: code opens the run's start page itself (the site flow), no model call.
+      if (l.noPage && tr.startUrl && tr.tries < MAX_TRIES) { await noSite(l, "open the start page"); return "done"; }
+      return "handover";
+    }
+    // R2: the words that go to the owner, the retry note and the explorer are the saved step's intent masked like a save does it.
+    const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
+    const reason = (normaliseSteps([st], tagOf)[0]?.intent ?? st.intent).slice(0, 120);
+    // A failed saved step has been through the code's ladder and heal already (above). A plain miss (a stale target, a page still
+    // moving) is tried again on the fresh page, like the explorer's own tries; after MAX_TRIES the owner is asked, never a new rule.
+    if (tr.tries >= MAX_TRIES) { await humanStep(l, reason); return "done"; }
+    if (next.phase === "body" && ex.iter === undefined) {
+      ex.iter = 1; ex.bodyAt = 0;
+      await db(l, (t) => updateTraining(t, l.runId, (x) => { if (x.extend) { x.extend.iter = 1; x.extend.bodyAt = 0; } }));
+    }
+    const skip = async () => {
+      extendSaved(ex, { gate: null, by: st.gate ? "gate" : "ai" });
+      await db(l, (t) => updateTraining(t, l.runId, (x) => { extendSaved(x.extend, { gate: null, by: st.gate ? "gate" : "ai" }); }));
+    };
+    // A saved gate step the page does not show now (already signed in): nothing to wait for. The detector opened every gate it saw.
+    if (st.gate && st.gate !== "SUBMIT") { await skip(); continue; }
+    const hashes = await db(l, (t) => paramHashes(t, l.runId, []));
+    const asked = st.gate ? approveTargetOf(st) : undefined;
+    const m = st.gate
+      ? (asked ? snap.els.filter((e) => e.role === asked.role && !e.secret && (asked.label !== undefined ? e.label === asked.label : e.key === asked.key)) : [])
+      : (() => { const r = strictMatch(st, snap, hashes); return r.el ? [r.el] : []; })();
+    if (m.length !== 1) { await failTry(l, `"${reason}": its control is not on this page exactly once.`); return "again"; }
+    const op = st.gate ? "CLICK" : st.op;
+    if (op !== "CLICK" && op !== "TYPE" && op !== "SELECT" && op !== "UPLOAD") { await skip(); continue; }
+    const act: ExploreAct = {
+      op, target_id: m[0]!.id, reason,
+      ...(op === "TYPE" || op === "SELECT" ? (st.value && st.value !== "UNBOUND" ? { value: st.value } : st.option !== undefined ? { option: st.option } : {}) : {}),
+      ...(op === "UPLOAD" && st.file ? { file: st.file } : {}),
+    };
+    l.prefix = true;
+    try { return (await decide(l, snap, act)) === "again" ? "again" : "done"; } finally { l.prefix = undefined; }
   }
-  const st = next.step;
-  if (!snap) {
-    // No page yet: code opens the run's start page itself (the site flow), no model call.
-    if (l.noPage && tr.startUrl && tr.tries < MAX_TRIES) { await noSite(l, "open the start page"); return "done"; }
-    return "handover";
-  }
-  // A failed saved step has been through the code's ladder and heal already (above). A plain miss (a stale target, a page still
-  // moving) is tried again on the fresh page, like the explorer's own tries; after MAX_TRIES the owner is asked, never a new rule.
-  if (tr.tries >= MAX_TRIES) { await humanStep(l, st.intent); return "done"; }
-  if (next.phase === "body" && ex.iter === undefined) await db(l, (t) => updateTraining(t, l.runId, (x) => { if (x.extend) { x.extend.iter = 1; x.extend.bodyAt = 0; } }));
-  // A saved gate step the page does not show now (already signed in): nothing to wait for. The detector opened every gate it saw.
-  if (st.gate && st.gate !== "SUBMIT") {
-    await db(l, (t) => updateTraining(t, l.runId, (x) => { extendSaved(x.extend, { gate: null, by: "gate" }); }));
-    return "again";
-  }
-  const hashes = await db(l, (t) => paramHashes(t, l.runId, []));
-  const asked = st.gate ? approveTargetOf(st) : undefined;
-  const m = st.gate
-    ? (asked ? snap.els.filter((e) => e.role === asked.role && !e.secret && (asked.label !== undefined ? e.label === asked.label : e.key === asked.key)) : [])
-    : (() => { const r = strictMatch(st, snap, hashes); return r.el ? [r.el] : []; })();
-  if (m.length !== 1) { await failTry(l, `"${st.intent.slice(0, 80)}": its control is not on this page exactly once.`); return "again"; }
-  const op = st.gate ? "CLICK" : st.op;
-  if (op !== "CLICK" && op !== "TYPE" && op !== "SELECT" && op !== "UPLOAD") {
-    await db(l, (t) => updateTraining(t, l.runId, (x) => { extendSaved(x.extend, { gate: null, by: "ai" }); }));
-    return "again";
-  }
-  // R2: the intent that goes into the act (and from there into the explorer's "done" list) is masked like a save does it.
-  const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
-  const reason = (normaliseSteps([st], tagOf)[0]?.intent ?? st.intent).slice(0, 120);
-  const act: ExploreAct = {
-    op, target_id: m[0]!.id, reason,
-    ...(op === "TYPE" || op === "SELECT" ? (st.value && st.value !== "UNBOUND" ? { value: st.value } : st.option !== undefined ? { option: st.option } : {}) : {}),
-    ...(op === "UPLOAD" && st.file ? { file: st.file } : {}),
-  };
-  l.prefix = true;
-  try { return (await decide(l, snap, act)) === "again" ? "again" : "done"; } finally { l.prefix = undefined; }
+  return "again";
 }
 
 /** EXT: the steps an extend run plays are never folded as repeats (the loop's iterations are the same step on purpose). */
@@ -1579,14 +1589,20 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
       // the cover while it still holds (same run, step, count and values), else it is asked as usual.
       const ex = cur.training?.extend;
       const rp = ex?.repeat && ex.iter ? ex.repeat : undefined;
+      // Only the loop's own Send (its saved step is the next planned one and its control is this gate's) is ever covered or asked as a loop.
+      const loopSend = !!rp && loopSendOk(ex, g.target, 1);
       const body = rp ? (ex!.keep ?? []).filter((s) => rp.stepIds.includes(s.id)) : [];
       const sendId = rp?.stepIds.at(-1);
-      const taken = rp && sendId && ex!.iter! > 1 ? await takeCover(t, l.runId, { stepId: sendId, count: rp.count, names: coverNames(body) }) : "none";
+      const taken = loopSend && ex!.iter! > 1 ? await takeCover(t, l.runId, { stepId: sendId!, count: rp!.count, names: coverNames(body) }) : "none";
+      if (cur.training?.extend && !loopSend) await endCover(t, l.runId); // a SUBMIT that is not the loop's Send never rides a cover
       const fm = Object.fromEntries((await runValueNames(t, l.runId)).map((v) => [v.name, { label: v.label }]));
-      const words = rp && rp.count > 1 && ex!.iter === 1 ? coverWords({ steps: ex!.keep ?? [], repeat: { from: rp.stepIds[0]!, to: sendId!, count: rp.countName } }, fm as never) : undefined;
+      const words = loopSend && rp!.count > 1 && ex!.iter === 1 ? coverWords({ steps: ex!.keep ?? [], repeat: { from: rp!.stepIds[0]!, to: sendId!, count: rp!.countName } }, fm as never) : undefined;
+      if (taken === "covered") {
+        coverGate = gate.id; // the owner's one Yes covers this Send: no card to answer, no panel button; its own audit row below
+        return;
+      }
       await appendRunCard(t, l.userId, l.sessionId, approveCard(l.runId, gate.id, g.target, site, words && rp ? { count: rp.count, ...words } : undefined), l.runId);
       approveGate = gate.id;
-      if (taken === "covered") coverGate = gate.id;
       return;
     }
     if (pw && host && g && !g.filled) {
@@ -1614,7 +1630,10 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   });
   await notify(l);
   brainEventLater(l.userId, l.runId, "gate", kind); // M10 I8
-  if (!review && o.announce) {
+  if (coverGate) {
+    // EXT: a covered Send has no [Yes] card and no panel approve button (no gate id, no focus): the worker only learns the gate is open.
+    sendToRun(l.runId, { t: "gate", gate: kind });
+  } else if (!review && o.announce) {
     sendToRun(l.runId, approveGate ? { t: "gate", gate: kind, gate_id: approveGate, approve: true } : { t: "gate", gate: kind });
     sendToRun(l.runId, { t: "focus_tab" });
   } else if (approveGate) sendToRun(l.runId, { t: "gate", gate: kind, gate_id: approveGate, approve: true }); // D-core2-2d
@@ -2234,6 +2253,7 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   const way = steerWay({ mode: r.mode, status: r.status, phase: r.ls.training?.phase, openGate });
   if (way === "no" || (o.resumeOnly && way !== "resume" && way !== "reopen")) return { took: "no", why: "not_live" };
   if (pageHasSecret(lives.get(runId)?.snap) && !hintOkOnSecretPage(hint)) return { took: "no", why: "refused" };
+  await endCover(tx, runId); // EXT / D-cc2: a steer changes what the run does: the one-Yes cover ends, the next Send asks again
   // CORE2-1: a value of this run, another run, the profile or an old session (bind hash, hashes only).
   const isValue = await anyValueCheck(tx, r.userId);
   if (hintHasValue(hint, isValue, r.goal)) return { took: "no", why: "refused" };

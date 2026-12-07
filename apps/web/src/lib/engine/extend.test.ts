@@ -39,3 +39,14 @@ test("played steps advance the plan; a gate the plan does not expect uses up no 
   extendSaved(ex, { gate: "SUBMIT", by: "gate" });
   assert.equal(nextExtendStep(ex), undefined, "all iterations played: the explorer takes over");
 });
+
+test("loopSendOk: only the loop's own Send at an iteration in range, with the saved Send's control", async () => {
+  const { loopSendOk } = await import("./extend");
+  const ex = { keep: steps.map((x) => (x.id === "s04" ? { ...x, target: { role: "button", label: ["Send"] } } : x)), prefixSteps: ["s01", "s02"], played: 2, iter: 1, bodyAt: 1, repeat: { count: 2, stepIds: ["s03", "s04"], countName: "session.repeat_count" } } as unknown as ExtendState;
+  const send = { role: "button", label: "Send" };
+  assert.equal(loopSendOk(ex, send), true);
+  assert.equal(loopSendOk(ex, { role: "button", label: "Delete" }), false, "another control is not the loop's Send");
+  assert.equal(loopSendOk({ ...ex, bodyAt: 0 }, send), false, "the saved Send is not the next planned step");
+  assert.equal(loopSendOk({ ...ex, iter: 3 }, send), false, "a leftover after the loop");
+  assert.equal(loopSendOk(ex, send, 2), false, "iteration 1 when 2 or later is wanted");
+});

@@ -8,6 +8,7 @@ import {
   and, createRun, eq, gateEvents, isNull, isTerminal, unpinRun, newTrainingState, putRunValue, rules, isNotNull, RunError, runs, skills,
   transition, updateTraining, type Tx,
 } from "@orchesh/db";
+import { endCover } from "./cover";
 import { RELEARN_TERMS, zRunMode, SKILL_MSG_TERMS } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { applyRunMode, modeForHosts } from "../gov";
@@ -120,6 +121,7 @@ export async function takeOverRun(tx: Tx, user: EngineUser, runId: string): Prom
   const r = await runOf(tx, runId);
   if (isTerminal(r.status)) return;
   if (r.mode === "training" && r.loopState.training) await updateTraining(tx, runId, (tr) => { tr.held = "take_over"; });
+  await endCover(tx, runId); // EXT / D-cc2: the user took over: no one-Yes cover goes on
   const run = await transition(tx, runId, "paused");
   await auditAs(tx, { userId: user.id, actor: "user" }, "run.take_over", runId);
   setTimeout(() => runStatusChanged(runId, run.status), 300);

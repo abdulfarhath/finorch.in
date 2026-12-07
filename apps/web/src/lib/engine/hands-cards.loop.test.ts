@@ -1,10 +1,9 @@
 // EXT / D-cc2 (7 Dec): the loop's approve card: one Yes for N sends, or one at a time, or No. Labels only.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COVER_MARK } from "./cover";
 import { approveCard } from "./hands-cards";
 
-type Btn = { label: string; action: { type: string; gateId: string } };
+type Btn = { label: string; action: { type: string; gateId: string; cover?: boolean } };
 const buttons = (c: ReturnType<typeof approveCard>) => (c.data as { buttons: Btn[] }).buttons;
 
 test("a loop of 3 asks once: [Yes, 3] [one at a time] [No]", () => {
@@ -12,7 +11,9 @@ test("a loop of 3 asks once: [Yes, 3] [one at a time] [No]", () => {
   assert.equal((c.data as { markdown: string }).markdown, "Send **Message** to **Contact**, 3 times?");
   const b = buttons(c);
   assert.deepEqual(b.map((x) => x.label), ["Yes, 3", "one at a time", "No"]);
-  assert.equal(b[0]!.action.gateId, `g1${COVER_MARK}`, "only [Yes, N] carries the mark");
+  assert.equal(b[0]!.action.gateId, "g1");
+  assert.equal(b[0]!.action.cover, true, "only [Yes, N] carries cover");
+  assert.equal(b[1]!.action.cover, undefined);
   assert.equal(b[1]!.action.gateId, "g1");
   assert.equal(b[2]!.action.type, "reject_click");
 });

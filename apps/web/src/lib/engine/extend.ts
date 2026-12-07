@@ -7,13 +7,14 @@
  *
  * Names, ids and counts only; a value never enters the state, the guide or the draft (R2).
  */
-import { and, desc, eq, isNotNull, loadVerifiedSkill, putRunValue, RunError, skills, updateTraining, type Tx } from "@orchesh/db";
+import { and, desc, eq, isNotNull, loadVerifiedSkill, putRunValue, RunError, runs, skills, updateTraining, type Tx } from "@orchesh/db";
+import { endCover } from "./cover";
 import type { Recipe, RecipePage, RecipeParam, RecipeStep } from "@orchesh/shared";
 import { subagentStartUrl } from "../start-url";
 import { REPEAT_COUNT_NAME, REPEAT_MAX, isSendStep, prefixOf, type ExtendState, type StartTrainingExtend } from "./extend-types";
 import { isSearchBox, normaliseSteps, tagsOfRun } from "./learn-v4";
 import { repeatCountOf } from "./repeat";
-import { stepIdOf } from "./step-saver";
+import { approveTargetOf, stepIdOf } from "./step-saver";
 
 const refuse = (why: string) => new RunError("conflict", why);
 
@@ -52,18 +53,51 @@ export function planExtend(steps: readonly RecipeStep[], count?: number): { keep
  * extension starts. Refuses (RunError, plain words) a skill that cannot be extended: no live version, a format 3 recipe,
  * a recipe that already has a loop, or a count the owner must fix.
  */
-export async function beginExtend(tx: Tx, user: { id: string }, runId: string, ext: StartTrainingExtend): Promise<ExtendState> {
-  const live = await liveSkill(tx, ext.extendOf);
-  if (!live) throw refuse("I cannot use that skill: it has no saved version that checks out. Learn the task from scratch.");
+export type CanExtend = { ok: true } | { ok: false; reason: string };
+
+async function checkExtend(tx: Tx, subagentId: string, repeatCount?: number) {
+  const live = await liveSkill(tx, subagentId);
+  if (!live) return { ok: false as const, reason: "I cannot use that skill: it has no saved version that checks out. Learn the task from scratch." };
   const recipe = live.recipe;
-  if (recipe.format !== 4) throw refuse("That skill is saved in an old format. Learn the task from scratch, or just replay it.");
-  if (recipe.repeat) throw refuse("That skill already repeats. Replay it with the number of times you want.");
+  if (recipe.format !== 4) return { ok: false as const, reason: "That skill is saved in an old format. Learn the task from scratch, or just replay it." };
+  if (recipe.repeat) return { ok: false as const, reason: "That skill already repeats. Replay it with the number of times you want." };
   let count: number | undefined;
-  if (ext.repeatCount !== undefined) {
-    const c = repeatCountOf(String(ext.repeatCount));
-    if (!c.ok) throw refuse(c.why === "over_cap" ? `I do at most ${REPEAT_MAX} at once. Tell me a number from 1 to ${REPEAT_MAX}.` : `Tell me how many times, a whole number from 1 to ${REPEAT_MAX}.`);
+  if (repeatCount !== undefined) {
+    const c = repeatCountOf(String(repeatCount));
+    if (!c.ok) return { ok: false as const, reason: c.why === "over_cap" ? `I do at most ${REPEAT_MAX} at once. Tell me a number from 1 to ${REPEAT_MAX}.` : `Tell me how many times, a whole number from 1 to ${REPEAT_MAX}.` };
     count = c.count;
   }
+  return { ok: true as const, live, recipe, count };
+}
+
+/** Read-only: can this subagent be extended (with this count)? No write, no model call: lane X asks before it spends anything (I10). */
+export async function canExtend(tx: Tx, subagentId: string, count?: number): Promise<CanExtend> {
+  const c = await checkExtend(tx, subagentId, count);
+  if (!c.ok) return c;
+  if (count && count > 1 && !planExtend(c.recipe.steps, c.count).body.length) return { ok: false, reason: "That skill has no send to repeat. Learn the task from scratch." };
+  return { ok: true };
+}
+
+/**
+ * The owner changed the count of a loop that is running (a steer): the run's count and value change and any live cover ends, so the
+ * next Send asks again. Only 1..REPEAT_MAX; training only the iterations not yet played can change.
+ */
+export async function setRepeatCount(tx: Tx, runId: string, count: number): Promise<void> {
+  const c = repeatCountOf(String(count));
+  if (!c.ok) throw refuse(c.why === "over_cap" ? `I do at most ${REPEAT_MAX} at once.` : `Tell me how many times, a whole number from 1 to ${REPEAT_MAX}.`);
+  const [r] = await tx.select({ userId: runs.userId, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
+  const ex = r?.ls.training?.extend;
+  if (!r || !ex?.repeat) throw refuse("This run has no loop to change.");
+  if (c.count < (ex.iter ?? 1) - 1 + (ex.bodyAt ? 1 : 0)) throw refuse("That is fewer than I have already done.");
+  await putRunValue(tx, { userId: r.userId, runId, name: REPEAT_COUNT_NAME, value: String(c.count), source: "you", label: "How many times" });
+  await updateTraining(tx, runId, (tr) => { if (tr.extend?.repeat) tr.extend.repeat.count = c.count; });
+  await endCover(tx, runId);
+}
+
+export async function beginExtend(tx: Tx, user: { id: string }, runId: string, ext: StartTrainingExtend): Promise<ExtendState> {
+  const chk = await checkExtend(tx, ext.extendOf, ext.repeatCount);
+  if (!chk.ok) throw refuse(chk.reason);
+  const { live, recipe, count } = chk;
   const plan = planExtend(recipe.steps, count);
   if (count && count > 1 && !plan.body.length) throw refuse("That skill has no send to repeat. Learn the task from scratch.");
   const tagOf = await tagsOfRun(tx, runId);
@@ -102,6 +136,20 @@ export function nextExtendStep(ex: ExtendState | undefined): { step: RecipeStep;
     return step ? { step, phase: "body" } : undefined;
   }
   return undefined;
+}
+
+/**
+ * The loop's own Send in training: the iteration is in range (1..count), the saved Send step is the next planned one, and the
+ * control the gate asks about is that step's control. Anything else (a stray SUBMIT, a leftover after the loop) is not the loop's.
+ */
+export function loopSendOk(ex: ExtendState | undefined, target: { role: string; label?: string; key?: string } | undefined, minIter = 1): boolean {
+  const r = ex?.repeat;
+  if (!ex || !r || !target || !ex.keep || ex.iter === undefined || ex.iter < minIter || ex.iter > r.count) return false;
+  const sendId = r.stepIds.at(-1);
+  const next = nextExtendStep(ex);
+  if (!sendId || next?.phase !== "body" || next.step.id !== sendId) return false;
+  const want = approveTargetOf(next.step);
+  return !!want && want.role === target.role && want.label === target.label && want.key === target.key;
 }
 
 /**

@@ -4,7 +4,6 @@
  * words); no card ever holds a value or a secret. Pure: unit-tested in hands-cards.test.ts.
  */
 import type { TemplateCardValue } from "../../components/templates/parse";
-import { COVER_MARK } from "./cover";
 import { handoffWords, siteName } from "../../components/templates/handoff"; // relative: node:test has no "@/" alias
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -24,8 +23,8 @@ export function approveCard(
       data: {
         markdown: `Send ${what}, ${loop.count} times?`,
         buttons: [
-          // [Yes, N]: the same approve_click with the gate id marked (engine/cover.ts COVER_MARK); the count is the run's own.
-          { label: `Yes, ${loop.count}`, action: { type: "approve_click", runId, gateId: `${gateId}${COVER_MARK}` } },
+          // [Yes, N]: approve_click with cover: true; the count is the run's own (approveCheck {cover}).
+          { label: `Yes, ${loop.count}`, action: { type: "approve_click", runId, gateId, cover: true } },
           { label: "one at a time", action: { type: "approve_click", runId, gateId } },
           { label: "No", action: { type: "reject_click", runId, gateId } },
         ],

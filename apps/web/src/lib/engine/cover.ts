@@ -3,9 +3,11 @@
  *
  * The cover is bound to: run id + the loop's Send step (its recipe id) + the count + the bind hashes of the values the loop
  * body types (and the count's own). It is read FRESH at every Send of the loop. Anything that differs (another count, a
- * changed or removed value, another step, a run that is not running any more) ends the cover and the next Send is asked
+ * changed or removed value, another step) ends the cover. So does a pause, a take-over, a stop, a steer, the end of the loop and the
+ * hand-over to the explorer (`endCover`). The cover is granted and taken only at the loop's own Send (`loopSendOk`: the saved Send step is next,
+ * its control is the gate's, the iteration is in range), so a forged cover on any other gate does nothing and the next Send is asked
  * again as before. Every send is still its own step, its own gate row and its own audit row; [one at a time] grants no
- * cover and the per-send Yes stays. A stop ends the run, so the cover goes with it.
+ * cover and the per-send Yes stays.
  *
  * Stored in runs.loop_state.cover: names, ids, counts and hashes only, never a value (R2). The hashes are the run values'
  * own `bind_hash` (the user's salt), so the cover adds nothing a database reader could not already read.
@@ -15,12 +17,6 @@ import { createHash } from "node:crypto";
 import { labelOfName, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { loopIds } from "./repeat";
-
-/**
- * The loop card's [Yes, N] button is the normal approve_click with the gate id marked by this suffix (the action schema, a lane X
- * file, has no field for it; approveCheck strips it). The count is never taken from the click: it is the run's own.
- */
-export const COVER_MARK = "~all";
 
 export type Cover = NonNullable<RunLoopState["cover"]>;
 

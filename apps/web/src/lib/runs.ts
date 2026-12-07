@@ -1,5 +1,6 @@
 /** Route helpers for runs: pause / resume / stop from the web app and the extension (CONTRACT.md). */
 import { z } from "zod";
+import { endCover } from "./engine/cover";
 import { resumePoint, RunError, transition, withUser, type Tx } from "@orchesh/db";
 import { zRunStatus, type RunStatus } from "@orchesh/shared";
 import { auditAs } from "./audit";
@@ -19,6 +20,7 @@ type RunControl = z.infer<typeof zRunControl>;
 export async function controlRun(tx: Tx, who: { userId: string; actor: string }, runId: string, action: RunControl) {
   let to: RunStatus = action === "pause" ? S.paused : action === "stop" ? S.stopped : S.running;
   if (action === "resume" && (await resumePoint(tx, runId)).openGate) to = S.waiting_human;
+  if (action !== "resume") await endCover(tx, runId); // EXT / D-cc2: a pause or stop ends a loop's one-Yes cover; a resume asks again
   const run = await transition(tx, runId, to);
   await auditAs(tx, who, `run.${action}`, runId, run.status);
   return run;

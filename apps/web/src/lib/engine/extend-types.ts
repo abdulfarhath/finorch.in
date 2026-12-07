@@ -36,10 +36,10 @@ export type FinishExtendResult =
   | { choice: "update" | "new"; written: true; subagentId: string; skillId: string; version: number };
 
 /**
- * lane X's end-card handler calls this inside its own `withRequestUser` tx (`o.name` = the new skill's name for "new"). Throws a RunError when the run is not an extend
+ * lane X's end-card handler calls this inside its own `withRequestUser` tx (`o.userId` = the signed-in user, must own the run; `o.name` = the new skill's name for "new"). Throws a RunError when the run is not an extend
  * run or its drafts are not ready (the run has not finished). Defined in `engine/finish.ts`.
  */
-export type FinishExtend = (tx: Tx, runId: string, choice: FinishExtendChoice, o?: { name?: string }) => Promise<FinishExtendResult>;
+export type FinishExtend = (tx: Tx, runId: string, choice: FinishExtendChoice, o: { userId: string; name?: string }) => Promise<FinishExtendResult>;
 
 /**
  * The prefix of a saved skill: its steps before the first Send / Submit step (a SUBMIT gate step, or a step whose kind or

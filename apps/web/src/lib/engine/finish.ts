@@ -162,10 +162,10 @@ export async function endExtend(
  *   none:   nothing is written.
  * The click is the owner's approval (R8), so a written version is signed here. Once only: a second call is refused.
  */
-export const finishExtend: FinishExtend = async (tx, runId, choice, o = {}) => {
+export const finishExtend: FinishExtend = async (tx, runId, choice, o) => {
   const [run] = await tx.select({ userId: runs.userId, goal: runs.goal, loopState: runs.loopState }).from(runs).where(eq(runs.id, runId)).for("update");
   const ex = run?.loopState.training?.extend;
-  if (!run || !ex) throw new RunError("not_found", "This is not an extend run.");
+  if (!run || !ex || run.userId !== o.userId) throw new RunError("not_found", "This is not an extend run."); // the caller's user must own the run (RLS too)
   if (!ex.draft) throw new RunError("conflict", "This run has not finished yet.");
   if (ex.decided) throw new RunError("conflict", "You already chose for this run.");
   const decide = (decided: "update" | "new" | "none") =>

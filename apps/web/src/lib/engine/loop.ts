@@ -64,7 +64,7 @@ import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
-import { baseId, expandRepeat, loopStepOf, repeatAskLabel } from "./repeat";
+import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
 import { coverNames, coverWords, takeCover } from "./cover";
@@ -468,11 +468,14 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
       const lp = stepId && st.base?.repeat ? loopStepOf(st.base, stepId) : undefined;
       const n = lp ? (st.recipe.steps.filter((s) => baseId(s.id) === lp.base).length) : 0;
       const names = lp && st.base ? coverNames(st.base.steps.filter((s) => loopStepOf(st.base!, s.id))) : [];
-      const taken = lp && lp.n > 1 ? await takeCover(t, st.runId, { stepId: lp.base, count: n, names }) : "none";
+      const isSend = !!lp && st.base?.repeat && lp.base === loopIds(st.base).at(-1);
+      const taken = lp && isSend && lp.n > 1 ? await takeCover(t, st.runId, { stepId: lp.base, count: n, names }) : "none";
       const words = lp && n > 1 && lp.n === 1 && st.base ? coverWords(st.base, st.fieldmap) : undefined;
-      await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0], words ? { count: n, ...words } : undefined));
-      approveGate = gate.id;
-      if (taken === "covered") covered = { gateId: gate.id, used: n };
+      if (taken === "covered") covered = { gateId: gate.id, used: n }; // covered: no [Yes] card and no panel approve, its own audit row follows
+      else {
+        await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0], words && isSend ? { count: n, ...words } : undefined));
+        approveGate = gate.id;
+      }
     }
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
     else if (prev?.kind !== kind) {
@@ -490,6 +493,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   // D-core2-2d: an approve gate is announced with its id (also when the extension found the gate itself), so the
   // side panel's main button is the chat's [Yes] for that gate.
   if (approveGate) sendToRun(st.runId, { t: "gate", gate: kind, gate_id: approveGate, approve: true });
+  else if (covered) sendToRun(st.runId, { t: "gate", gate: kind }); // covered: the worker learns the gate is open; no approve button
   else if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
   if (covered) await coverClick(st, covered.gateId);
 }
