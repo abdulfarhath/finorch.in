@@ -46,9 +46,12 @@ import { checkSiteUrl, siteCandidates, sureSite, type SiteCandidate } from "@/li
 import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder, proposeFromOrder } from "@/lib/order-values";
-import { knownCard } from "@/lib/known-subagent";
+import { extendCard, knownCard } from "@/lib/known-subagent";
+import { beginExtend } from "@/lib/engine/extend";
+import { finishExtendFlow, readExtendOffer } from "@/lib/extend-flow";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
-import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction } from "@/lib/route-skill-check";
+import { gateWithCover, splitCover } from "@/lib/controller/cover-flag";
+import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
@@ -536,7 +539,9 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       out.start = await startFrame(runId); // the same run id: the extension reconnects, no second tab
       return ok();
     },
-    steerRun: async (runId, words) => {
+    // EXT: `repeatCount` (a checked 1..REPEAT_MAX number from the brain's steer, "stop after 5") reaches this hand; the engine has no call to
+    // change a live run's count yet (lane Y), so it is NOT applied here and the words go on as a plain hint. Hook needed: setRepeatCount(tx, runId, count).
+    steerRun: async (runId, words, _repeatCount) => {
       const t = await turnTraining(tx, runId, words);
       if (!t) return fail();
       if (t.resumed) moved({ id: t.resumed.id, status: t.resumed.status });
@@ -546,9 +551,10 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       return ok();
     },
     abortCurrentStep: (runId) => abortCurrentStep(tx, runId),
-    approveClick: async (runId, gateId) => {
+    approveClick: async (runId, gateId, cover) => {
       // D-cc2: only the open SUBMIT gate this card names; the extension clicks the saved control only if it still matches.
-      const c = await approveCheck(tx, runId, gateId);
+      // EXT: `cover` = [Yes, N] (the count is the run's own); gateWithCover is the shortcut to the engine's mark (controller/cover-flag.ts).
+      const c = await approveCheck(tx, runId, gateWithCover(gateId, cover));
       if (!c.ok) return fail(c.why === "closed" ? CONTROL_TERMS.oldQuestion : "I don't know which button to press here. Press it yourself in the tab.");
       await auditAs(tx, who(user), "run.approve_click", runId, gateId);
       if (!hasSocket(runId)) return fail("The FINORCH extension is not connected. Open the run's tab, or press the button yourself.");
@@ -818,6 +824,11 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
     const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: text, agentId: agentId ?? chatAgent ?? undefined, site: pick.site });
     if (r) return { chatId, checking: [] as string[], site: r };
   }
+  if (pick.skill && pick.fit === "extends") {
+    // EXT: the order asks for more than the skill does: the extend card (never a run by itself).
+    await offerExtend(tx, user, chatId, pick, { taskText: text, agentId: agentId ?? chatAgent ?? undefined });
+    return { chatId, checking: [] as string[], dispatch: await dispatchFor(tx, { subagentId: pick.skill.id }) };
+  }
   if (pick.skill) {
     const k = { subagentId: pick.skill.id, agentId: pick.skill.agentId, name: pick.skill.name, score: 0 };
     await appendCard(tx, user.id, "assistant", knownCard(k, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(await startOf(tx, k.subagentId)), ...(pick.action ? { orderAction: pick.action } : {}) }, pick.site ?? pick.skill.sites[0]), { chatId });
@@ -927,6 +938,11 @@ async function nextRunRouted(
     const context = chatContext({ prevGoal: n.prevGoal, summary, newestFirst: before, isValue: await valueCheck(tx), order: n.text });
     const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: n.text, agentId: n.agentId ?? chat?.agentId ?? undefined, site: n.site, context });
     if (r) return { chatId, checking: [] as string[], site: r };
+  }
+  if (pick.skill && pick.fit === "extends") {
+    // EXT: more than the skill does ("ten times"): the extend card first, even for the chat's own skill; no run before the press.
+    await offerExtend(tx, user, chatId, pick, { taskText: n.text, agentId: n.agentId ?? chat?.agentId ?? undefined });
+    return { chatId, checking: [] as string[] };
   }
   if (pick.skill && pick.skill.id === chat?.subagentId && !n.newSite) {
     // RN-3: the chat's own skill (same task, new values) replays; never a new learning run for it.
@@ -1232,9 +1248,27 @@ type TrainInput = {
   relearn?: string;
   /** D-rev28: the order's action (ROUTE_ACTIONS), stored on the run at creation; carried by a held start. */
   orderAction?: string;
+  /** EXT: an extend run: the saved skill's steps first, then the extra (engine/extend.ts beginExtend). The count is checked by the caller. */
+  extend?: { extendOf: string; repeatCount?: number };
   /** Audit cause of the run start: "code" = a re-learn that was due or a held start resumed; default "user". */
   startedBy?: "user" | "code";
 };
+
+/**
+ * EXT: posts the extend card for a picked skill whose order asks for more (route_skill `fit: extends`). The kinds of "more" and
+ * the count are the checked ones (route-skill-check.ts); the card starts nothing (extend_start does, after the press).
+ */
+async function offerExtend(
+  tx: Tx, user: { id: string }, chatId: string,
+  pick: { skill: { id: string; agentId: string; name: string } | null; action?: RouteAction; extra?: RouteExtra[]; repeatCount?: number },
+  o: { taskText: string; agentId?: string },
+): Promise<void> {
+  const k = { subagentId: pick.skill!.id, agentId: pick.skill!.agentId, name: pick.skill!.name, score: 0 };
+  await appendCard(tx, user.id, "assistant", extendCard(k, {
+    taskText: o.taskText, ...(o.agentId ? { agentId: o.agentId } : {}), ...(await startOf(tx, k.subagentId)),
+    ...(pick.action ? { orderAction: pick.action } : {}), extra: pick.extra ?? [], ...(pick.repeatCount !== undefined ? { repeatCount: pick.repeatCount } : {}),
+  }), { chatId });
+}
 
 /** CORE3-VALS: the skill's own start page, for the known card's [learn again] (learning starts on the skill's site and page). */
 async function startOf(tx: Tx, subagentId: string): Promise<{ startUrl?: string }> {
@@ -1253,6 +1287,9 @@ const OFFER_CLOSED = "This offer is closed: a run already started from it.";
 async function closeKnownCards(tx: Tx, chatId: string): Promise<void> {
   await tx.execute(sql`update messages set card = jsonb_set(card, '{data,known,closed}', 'true'::jsonb)
     where chat_id = ${chatId} and card->'data'->'known' is not null and card->'data'->'known'->'closed' is null`);
+  // EXT: the extend card is the same kind of offer: once a run started here it is over (a second press is refused).
+  await tx.execute(sql`update messages set card = jsonb_set(card, '{data,extend,closed}', 'true'::jsonb)
+    where chat_id = ${chatId} and card->'data'->'extend' is not null and card->'data'->'extend'->'closed' is null`);
 }
 
 /**
@@ -1466,6 +1503,8 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
       await appendCard(tx, user.id, "assistant", textCard(`Used “${x.quote}” from your order as ${x.label}.`), { chatId });
     }
   }
+  // EXT: after the values are filled (as the re-learn does): the plan of the saved steps, the loop, the explorer's guide.
+  if (t.extend && !demo) await beginExtend(tx, user, runId, t.extend);
   if (t.guide) await putSessionText(tx, user, { sessionId: session.id, name: "file.guide", fileName: t.guide.fileName, text: t.guide.text });
   if (t.relearn && !demo) {
     // D-core2-2e: after the run's values are scoped, so they are masked out of the old intents (R2).
@@ -1905,9 +1944,12 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
       }
 
       // ── M12 hands lane (J3, D-cc2): the approve gate ──
-      case "approve_click":
+      case "approve_click": {
         // D-cc2: [Yes] = approve with its gate id, through the controller (an old card's gate is refused there).
-        return runButton(a.runId, where, { intent: "approve", gateId: a.gateId }, { id: `approve:${a.gateId}` });
+        // EXT: `cover` is a boolean (an old card's marked gate id is split by splitCover); it goes on as a boolean.
+        const y = splitCover(a.gateId, a.cover);
+        return runButton(a.runId, where, { intent: "approve", gateId: y.gateId, ...(y.cover ? { cover: true as const } : {}) }, { id: `approve:${y.gateId}${y.cover ? ":all" : ""}` });
+      }
       case "reject_click":
         // No, do this instead: decline with the words (checked like any guidance); the gate closes unclicked.
         return runButton(a.runId, where, { intent: "decline", gateId: a.gateId, ...(a.words?.trim() ? { instead: a.words.trim().slice(0, 200) } : {}) }, { id: `decline:${a.gateId}` });
@@ -1947,6 +1989,32 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         });
         if (!out) return { error: "This question is closed." };
         return paths({ status: out });
+      }
+
+      case "extend_start": {
+        // EXT: [Use skill + learn the extra]. The order, the kinds of "more" and the count come from the stored card, checked here
+        // BEFORE any model call (a refusal rolls back no ai_usage row, I10); then training starts as the re-learn does, and
+        // startTraining plans the saved steps (beginExtend). A closed card refuses a second press.
+        const r = await inChat(async (tx, user, c) => {
+          const read = await readExtendOffer(tx, c, a.subagentId);
+          if (!read.ok) {
+            await appendCard(tx, user.id, "assistant", textCard(read.why), { chatId: c });
+            return { error: read.why };
+          }
+          const { offer } = read;
+          const start = await startOf(tx, offer.subagentId);
+          return startTraining(tx, user, c, {
+            taskText: offer.taskText, agentId: offer.agentId, startUrl: start.startUrl ?? offer.startUrl, ...(offer.orderAction ? { orderAction: offer.orderAction } : {}),
+            extend: { extendOf: offer.subagentId, ...(read.repeatCount !== undefined ? { repeatCount: read.repeatCount } : {}) },
+          });
+        });
+        return paths(r);
+      }
+
+      case "extend_finish": {
+        // EXT: the end card: finishExtend writes (update / new) or nothing (none) once; a second press, or a run with no draft, is a plain message.
+        const r = await inChat((tx, user) => finishExtendFlow(tx, a.runId, a.choice, a.name, user.id));
+        return r.ok ? paths({ status: r.status }) : { error: r.error };
       }
 
       case "teach_start": {

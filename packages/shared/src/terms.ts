@@ -1023,3 +1023,44 @@ export const CONTROL_TERMS = {
     save: "save it", question: "ask me something",
   },
 } as const;
+
+/**
+ * EXT (lane X): "use a skill and extend it". The extend card (an order that asks for more than a saved skill does) and the
+ * end card that shows what changed. Labels only, never a value (R2).
+ */
+export const EXTEND_TERMS = {
+  /** "I know **name**. Your order asks for more: <extra>." `extra` = the words of `extraWords`. */
+  intro: (name: string, extra: string) => `I know **${name}**. Your order asks for more: ${extra}.`,
+  /** The plain words of one kind of "more". `repeat` says the count when the model read one. */
+  extra: {
+    repeat: (n?: number) => (n ? `do it ${n} times` : "do it more than once"),
+    add_step: "an extra step after it",
+    other: "something more",
+  },
+  none: "something more",
+  use: "Use skill + learn the extra",
+  scratch: "Learn from scratch",
+  replay: "Just replay",
+  closed: "This question is over. Use the newest card.",
+  /** Over the cap or no number: the same words as the loop's own ask (engine/repeat.ts), said before any model call. */
+  askCount: (max: number) => `Tell me how many times, a whole number from 1 to ${max}. I do at most ${max} at once.`,
+  /** The end card. */
+  result: {
+    head: (name: string) => `I did the order. Here is what changed in **${name}**:`,
+    unchanged: (n: number) => `${n} saved ${n === 1 ? "step stays" : "steps stay"} as they are.`,
+    more: (n: number) => `and ${n} more`,
+    loop: "It repeats the send, so it is a new task.",
+    update: (name: string) => `Update ${name}`,
+    saveNew: "Save as new skill",
+    nameLabel: "Name of the new skill",
+    dont: "Don't save",
+    ops: { add: "add", change: "change", remove: "remove" },
+    was: "was",
+    done: {
+      update: (name: string) => `Saved: **${name}** is updated. The old one is kept.`,
+      new: (name: string) => `Saved as a new skill: **${name}**. The old skill is unchanged.`,
+      none: "OK, I saved nothing.",
+    },
+    refused: "I could not save it. Try again.",
+  },
+} as const;

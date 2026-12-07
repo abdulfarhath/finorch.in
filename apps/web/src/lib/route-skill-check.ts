@@ -3,11 +3,35 @@
  * never trusts the model's pick. A skill is picked only when its id is in the real list, the order's site (the model's
  * reading of the order, never a word list) is one of the skill's sites, and the order's action is the skill's action.
  */
+import { REPEAT_MAX } from "./engine/extend-types";
+
 export const ROUTE_ACTIONS = ["send_message", "send_email", "pay", "play", "search", "fill_form", "download", "other"] as const;
 export type RouteAction = (typeof ROUTE_ACTIONS)[number];
 
 export type RouteSkillEntry = { id: string; agentId: string; name: string; agent: string; sites: string[]; params: string[] };
-export type RouteSkillOut = { skill_id: string; site: string; order_action: RouteAction; skill_action: RouteAction };
+/** EXT (lane X): how the order sits next to the picked skill: the same task, the skill plus more, or another task. */
+export const ROUTE_FITS = ["same", "extends", "unrelated"] as const;
+export type RouteFit = (typeof ROUTE_FITS)[number];
+/** EXT: the kinds of "more" an order may ask for on top of a saved skill (a closed list; the model picks, code checks the shape). */
+export const ROUTE_EXTRAS = ["repeat", "add_step", "other"] as const;
+export type RouteExtra = (typeof ROUTE_EXTRAS)[number];
+
+/** `fit`, `extra` and `repeat_count` are read as unknown: code checks their shape (checkFit), a bad one never fails the call. */
+export type RouteSkillOut = { skill_id: string; site: string; order_action: RouteAction; skill_action: RouteAction; fit?: unknown; extra?: unknown; repeat_count?: unknown };
+
+/**
+ * EXT (lane X): the model's reading of how the order fits the skill, checked by shape only (no word lists):
+ * an unknown or missing `fit` counts as "same" (today's behaviour); `extra` keeps only the enum kinds (once each, at most 3);
+ * `repeat_count` must be a whole number from 1 to REPEAT_MAX, else it is dropped. A valid count adds the `repeat` kind.
+ */
+export function checkFit(out: Pick<RouteSkillOut, "fit" | "extra" | "repeat_count">): { fit: RouteFit; extra: RouteExtra[]; repeatCount?: number } {
+  const fit = (ROUTE_FITS as readonly unknown[]).includes(out.fit) ? (out.fit as RouteFit) : "same";
+  const extra = [...new Set((Array.isArray(out.extra) ? out.extra : []).filter((x): x is RouteExtra => (ROUTE_EXTRAS as readonly unknown[]).includes(x)))].slice(0, 3);
+  const n = out.repeat_count;
+  const repeatCount = typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= REPEAT_MAX ? n : undefined;
+  if (repeatCount !== undefined && !extra.includes("repeat")) extra.unshift("repeat");
+  return { fit, extra, ...(repeatCount !== undefined ? { repeatCount } : {}) };
+}
 
 /** A plain host name ("web.whatsapp.com"), lower case, or null ("none", a URL with a path is cut to its host). */
 export function orderHost(raw: string | null | undefined): string | null {
@@ -38,21 +62,24 @@ const FOLLOWS: Partial<Record<RouteAction, readonly RouteAction[]>> = { play: ["
 
 export function checkRoutePick(
   out: RouteSkillOut, skills: readonly RouteSkillEntry[], chatSite?: string | null, prev?: RouteAction | null,
-): { skill: RouteSkillEntry | null; site: string | null; action: RouteAction; askApp: boolean } {
+): { skill: RouteSkillEntry | null; site: string | null; action: RouteAction; askApp: boolean; fit?: RouteFit; extra?: RouteExtra[]; repeatCount?: number } {
   const site = orderHost(out.site);
   const chat = orderHost(chatSite);
   const action = out.order_action;
-  const s = skills.find((x) => x.id === out.skill_id);
+  const f = checkFit(out);
+  // EXT: "unrelated" = the model says the skill is for another task: no pick (the order learns, as with no skill).
+  const s = f.fit === "unrelated" ? undefined : skills.find((x) => x.id === out.skill_id);
+  const r = <T extends { skill: RouteSkillEntry | null }>(x: T) => (x.skill ? { ...x, fit: f.fit, extra: f.extra, ...(f.repeatCount !== undefined ? { repeatCount: f.repeatCount } : {}) } : x);
   const acts = !!s && action !== "other" && action === out.skill_action;
-  if (site) return { skill: acts && s!.sites.some((h) => sameHost(h, site)) ? s! : null, site, action, askApp: false };
-  if (acts && chat && s!.sites.some((h) => sameHost(h, chat))) return { skill: s!, site: null, action, askApp: false };
+  if (site) return r({ skill: acts && s!.sites.some((h) => sameHost(h, site)) ? s! : null, site, action, askApp: false });
+  if (acts && chat && s!.sites.some((h) => sameHost(h, chat))) return r({ skill: s!, site: null, action, askApp: false });
   const same = !!prev && prev !== "other" && action !== "other" && (action === prev || (FOLLOWS[prev] ?? []).includes(action));
   // D-rev28: the chat's own action with no site named ("play the next one" in a YouTube chat) stays on the chat's
   // site, before a skill of another site that does the same action (a Spotify skill) is considered.
-  if (chat && same) return { skill: null, site: null, action, askApp: false };
+  if (chat && same) return r({ skill: null, site: null, action, askApp: false });
   const other = acts ? orderHost(s!.sites[0]) : null;
-  if (acts && other) return { skill: s!, site: other, action, askApp: false };
-  return { skill: null, site: null, action, askApp: !!chat };
+  if (acts && other) return r({ skill: s!, site: other, action, askApp: false });
+  return r({ skill: null, site: null, action, askApp: !!chat });
 }
 
 /**

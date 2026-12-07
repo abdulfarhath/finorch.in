@@ -8,6 +8,7 @@
  */
 import type { CodeTool } from "@orchesh/ai-proxy";
 import { z } from "zod";
+import { REPEAT_MAX } from "../engine/extend-types";
 import { zIntent, type Intent, type IntentName } from "./intent";
 import { stateKey, type ControllerState, type StateKey } from "./state";
 
@@ -72,6 +73,7 @@ export function intentProperty(allowed: readonly IntentName[]): Record<string, u
       intent: { type: "string", enum: [...allowed] },
       option: { type: "integer", minimum: 1, maximum: 10, description: "answer: the number of the chosen option." },
       hint: { type: "string", maxLength: 200, description: "steer: a short instruction, no values." },
+      repeat_count: { type: "integer", minimum: 1, maximum: REPEAT_MAX, description: "steer: only when the user names how many times to repeat (\"stop after 5\"): that number. No number named: leave out." },
       step: { type: "integer", minimum: 1, maximum: 500, description: "retry_step: the step number, if the user named one." },
       instead: { type: "string", maxLength: 200, description: "decline: what to do instead." },
       order: { type: "string", maxLength: 400, description: "new_order / side_task: the task in the user's own words." },
@@ -98,10 +100,22 @@ export function intentTool(allowed: readonly IntentName[]): CodeTool {
   };
 }
 
+/**
+ * EXT: an intent's `repeat_count` that is not a whole number 1..REPEAT_MAX is dropped (the steer still goes on as plain words),
+ * never a reason to lose the whole answer, and never clamped. Only `steer` may carry one.
+ */
+export function dropBadCount(raw: unknown): unknown {
+  const i = raw as Record<string, unknown> | null | undefined;
+  if (!i || typeof i !== "object" || !("repeat_count" in i)) return raw;
+  const n = i.repeat_count;
+  const { repeat_count: _drop, ...rest } = i;
+  return i.intent === "steer" && typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= REPEAT_MAX ? i : rest;
+}
+
 const zOut = z.object({ reply: z.string().trim().min(1).max(REPLY_MAX), intent: zIntent });
 
 /** The model's answer, checked: a valid intent from `allowed`, or null (the controller then runs nothing). */
 export function parseIntentOut(raw: unknown, allowed: readonly IntentName[]): { intent: Intent; reply: string } | null {
-  const p = zOut.safeParse(raw);
+  const p = zOut.safeParse(raw && typeof raw === "object" ? { ...(raw as object), intent: dropBadCount((raw as { intent?: unknown }).intent) } : raw);
   return p.success && allowed.includes(p.data.intent.intent) ? p.data : null;
 }

@@ -7,7 +7,7 @@ import { parseMarkdown, type Inline } from "../markdown";
 import type { TextData } from "../schemas";
 import { TERMS } from "../shared-shim";
 import { Btn, type RendererProps } from "../ui";
-import { OTHER_CHAT_TERMS } from "@orchesh/shared";
+import { EXTEND_TERMS, OTHER_CHAT_TERMS } from "@orchesh/shared";
 
 // loop 9.6: table, chart, compare and file_card are no longer shown; old messages of those kinds use OldCard.
 
@@ -31,6 +31,8 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
   const [instead, setInstead] = useState<Extract<TemplateAction, { type: "reject_click" | "reject_tool" }> | null>(null);
   const [words, setWords] = useState("");
   const insteadId = useId();
+  // EXT (lane X): the end card's name field (the new skill's name); it starts as "<skill> extended".
+  const [newName, setNewName] = useState(`${data.extendResult?.name ?? ""} extended`.trim().slice(0, 40));
   const sendInstead = (e: FormEvent) => {
     e.preventDefault();
     if (!instead) return;
@@ -109,6 +111,25 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
           </Btn>
         </div>
       )}
+      {data.extend && !data.extend.closed && (
+        <div className="btns">
+          <Btn primary onClick={() => onAction({ type: "extend_start", subagentId: data.extend!.subagentId })}>{EXTEND_TERMS.use}</Btn>
+          <Btn
+            onClick={() => onAction({
+              type: "teach_start", mode: "training", taskText: data.extend!.taskText,
+              ...(data.extend!.agentId ? { agentId: data.extend!.agentId } : {}),
+              ...(data.extend!.startUrl ? { startUrl: data.extend!.startUrl } : {}),
+              ...(data.extend!.orderAction ? { orderAction: data.extend!.orderAction } : {}),
+            })}
+          >
+            {EXTEND_TERMS.scratch}
+          </Btn>
+          <Btn onClick={() => onAction({ type: "run_start", subagentId: data.extend!.subagentId, taskText: data.extend!.taskText, ...(data.extend!.orderAction ? { orderAction: data.extend!.orderAction } : {}) })}>
+            {EXTEND_TERMS.replay}
+          </Btn>
+        </div>
+      )}
+      {data.extendResult && <ExtendResult r={data.extendResult} name={newName} setName={setNewName} onAction={onAction} />}
       {/* M10 I2: the brain's reply buttons (code-made template actions); one small row, the first primary.
           M12 J8: ask_choice options (`say`) are equal answers: none is drawn as the main one. */}
       {data.buttons && (
@@ -139,3 +160,38 @@ export function Text({ data, onAction }: RendererProps<TextData>) {
     </article>
   );
 }
+
+/** EXT (lane X): the diff of an extend run (labels only) and the three choices; the one code picked is the main button. */
+function ExtendResult({ r, name, setName, onAction }: { r: NonNullable<TextData["extendResult"]>; name: string; setName: (s: string) => void; onAction: OnAction }) {
+  const nameId = useId();
+  const said = (s: { act: string; value?: string | undefined; target?: string | undefined }) => [s.act, s.value, s.target ? `on ${s.target}` : undefined].filter(Boolean).join(" ");
+  const choose = (choice: "update" | "new" | "none") => onAction({ type: "extend_finish", runId: r.runId, choice, ...(choice === "new" && name.trim().length >= 2 ? { name: name.trim().slice(0, 40) } : {}) });
+  if (r.decided) {
+    const d = r.decided;
+    return <p className="tpl-wrap">{d.choice === "update" ? EXTEND_TERMS.result.done.update(r.name) : d.choice === "new" ? EXTEND_TERMS.result.done.new(d.name ?? r.name) : EXTEND_TERMS.result.done.none}</p>;
+  }
+  return (
+    <>
+      <ul className="tpl-list" aria-label="What changed">
+        {r.rows.map((row, i) => (
+          <li key={i}>
+            <strong>{EXTEND_TERMS.result.ops[row.op]}</strong> {said(row.step)}
+            {row.was ? <> ({EXTEND_TERMS.result.was} {said(row.was)})</> : null}
+          </li>
+        ))}
+        {r.more ? <li>{EXTEND_TERMS.result.more(r.more)}</li> : null}
+      </ul>
+      <p className="tpl-wrap">{EXTEND_TERMS.result.unchanged(r.kept)}{r.loop ? ` ${EXTEND_TERMS.result.loop}` : ""}</p>
+      <div className="tpl-inline">
+        <label htmlFor={nameId} className="tpl-sr-only">{EXTEND_TERMS.result.nameLabel}</label>
+        <input id={nameId} className="input" type="text" autoComplete="off" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+      </div>
+      <div className="btns">
+        <Btn primary={r.def === "update"} onClick={() => choose("update")}>{EXTEND_TERMS.result.update(r.name)}</Btn>
+        <Btn primary={r.def === "new"} onClick={() => choose("new")} disabled={name.trim().length < 2}>{EXTEND_TERMS.result.saveNew}</Btn>
+        <Btn onClick={() => choose("none")}>{EXTEND_TERMS.result.dont}</Btn>
+      </div>
+    </>
+  );
+}
+type OnAction = (a: TemplateAction) => void;

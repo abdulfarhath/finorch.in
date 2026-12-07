@@ -50,6 +50,11 @@ const zTemplateOwnAction = [
     /** D-rev32 (5): the order's action the router read, stored on the learning run. */
     orderAction: z.enum(ROUTE_ACTIONS).optional(),
   }),
+  // EXT (lane X): the extend card's [Use skill + learn the extra]. The card (stored by the server) holds the order, the kinds of
+  // "more" and the count: nothing of it comes from the client. [Learn from scratch] is teach_start, [Just replay] is run_start.
+  z.strictObject({ type: z.literal("extend_start"), subagentId: Id }),
+  // EXT (lane X): the end card of an extend run: update the skill, save a new one (`name`), or save nothing.
+  z.strictObject({ type: z.literal("extend_finish"), ...runId, choice: z.enum(["update", "new", "none"]), name: z.string().trim().min(2).max(40).optional() }),
   z.strictObject({ type: z.literal("teach_upload_guide"), taskText: z.string().max(200), agentId: Id.optional() }),
   // run_progress / your_turn
   z.strictObject({ type: z.literal("focus_tab"), ...runId }),
@@ -122,6 +127,7 @@ const zTemplateOwnAction = [
   z.strictObject({ type: z.literal("task_words"), runId: Id, as: z.enum(["steer", "answer", "new"]), text: z.string().trim().min(1).max(400) }),
   // ── M12 hands lane (J3, D-cc2): the approve gate "Click <label> on <site>?" (code-built buttons only) ──
   // Yes: the server checks the gate is still open and SUBMIT, then the extension clicks the recorded element.
+  // EXT (D-cc2, 7 Dec): `cover` = [Yes, N]: one Yes for the N sends of the run's loop. A flag only: the count is the run's own, never the click's.
   z.strictObject({ type: z.literal("approve_click"), ...runId, gateId: Id, cover: z.boolean().optional() }),
   // No, do this instead: the card shows a small text box; `words` (optional) go to steer; the gate closes unclicked.
   z.strictObject({ type: z.literal("reject_click"), ...runId, gateId: Id, words: z.string().trim().max(400).optional() }),

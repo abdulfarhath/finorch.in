@@ -9,7 +9,8 @@ import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
 import { agents, and, desc, eq, isNotNull, loadVerifiedSkill, rules, skills, subagents, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
-import { checkRoutePick, ROUTE_ACTIONS, type RouteAction, type RouteSkillEntry } from "./route-skill-check";
+import { checkRoutePick, ROUTE_ACTIONS, ROUTE_EXTRAS, ROUTE_FITS, type RouteAction, type RouteExtra, type RouteFit, type RouteSkillEntry } from "./route-skill-check";
+import { REPEAT_MAX } from "./engine/extend-types";
 import { cleanHost } from "./site-check";
 
 /** Saved skills listed at most (the newest first). */
@@ -21,17 +22,22 @@ const tool = (ids: string[]): CodeTool => ({
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["skill_id", "site", "order_action", "skill_action"],
+    required: ["skill_id", "site", "order_action", "skill_action", "fit"],
     properties: {
       skill_id: { type: "string", enum: [...ids, "none"] },
       site: { type: "string", maxLength: 253 },
       order_action: { type: "string", enum: [...ROUTE_ACTIONS] },
       skill_action: { type: "string", enum: [...ROUTE_ACTIONS] },
+      fit: { type: "string", enum: [...ROUTE_FITS], description: "same: the skill does exactly this order. extends: the skill does it and the order asks for more. unrelated: another task." },
+      extra: { type: "array", maxItems: 3, items: { type: "string", enum: [...ROUTE_EXTRAS] }, description: "extends: the kinds of more the order asks for." },
+      repeat_count: { type: "integer", minimum: 1, maximum: REPEAT_MAX, description: "extra repeat: how many times, as the order says it." },
     },
   },
 });
 const zOut = z.object({
   skill_id: z.string().max(80), site: z.string().max(253), order_action: z.enum(ROUTE_ACTIONS), skill_action: z.enum(ROUTE_ACTIONS),
+  // EXT: loose on purpose: code checks the shape (checkFit); a bad answer counts as "same", it never fails the call.
+  fit: z.unknown().optional(), extra: z.unknown().optional(), repeat_count: z.unknown().optional(),
 });
 
 /** The user's saved (approved, signed, verified) skills: id, name, agent, sites, param names. RLS: the caller's own. */
@@ -54,7 +60,11 @@ export async function savedSkillList(tx: Tx): Promise<RouteSkillEntry[]> {
 }
 
 /** `failed`: the model call failed (D-rev27: a site-less order is then asked about, never continued on a guess). */
-export type RouteSkillResult = { skill: RouteSkillEntry | null; site: string | null; action?: RouteAction; askApp?: boolean; failed?: true };
+export type RouteSkillResult = {
+  skill: RouteSkillEntry | null; site: string | null; action?: RouteAction; askApp?: boolean; failed?: true;
+  /** EXT: how the order fits the picked skill (checked by code). `extends` offers the extend card. */
+  fit?: RouteFit; extra?: RouteExtra[]; repeatCount?: number;
+};
 
 /** One call. No skill and `needSite` false: no call (nothing to pick). An AI failure: no pick, no site. */
 export async function routeSkill(

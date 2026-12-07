@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ENUMS } from "./shared-shim";
 import { zTemplateAction } from "./actions";
-import { ROUTE_ACTIONS } from "../../lib/route-skill-check";
+import { ROUTE_ACTIONS, ROUTE_EXTRAS } from "../../lib/route-skill-check";
 
 /**
  * The 17 answer templates (docs/product/TEMPLATES.md §3), v1.
@@ -380,6 +380,10 @@ export const fileCard = withFacts(
   }),
 );
 
+// EXT (lane X): one row of the end card's diff (engine/step-diff.ts): the op, the value's label, the target's label.
+const zDiffStep = z.strictObject({ act: Short, value: Short.optional(), target: Short.optional() });
+const zDiffRow = z.strictObject({ op: z.enum(["add", "change", "remove"]), step: zDiffStep, was: zDiffStep.optional(), atEnd: z.literal(true).optional() });
+
 // ---- 3.17 text ----
 // M6 E3: no guessing fields (`newOrder` "stop it and do my new order" and `newTask` "new task" are gone): a new
 // order is a new chat. `otherChat` (M6 E4) / `pageLoad` (M3 C3) / `memory` / `known`: see below.
@@ -411,6 +415,37 @@ const textBase = withFacts(
       orderAction: z.enum(ROUTE_ACTIONS).optional(),
       /** CORE3-VALS: a run started in this chat, so the offer is over: both buttons are hidden. */
       closed: z.literal(true).optional(),
+    }).optional(),
+    /**
+     * EXT (lane X): the order asks for MORE than the saved skill does: [Use skill + learn the extra] (extend_start),
+     * [Learn from scratch] (teach_start) and [Just replay] (run_start). Code only; it never starts a run by itself.
+     * `repeatCount` is read by code on the server at the press (a stored number, never the client's).
+     */
+    extend: z.strictObject({
+      subagentId: Id,
+      name: Short,
+      taskText: z.string().min(1).max(200),
+      agentId: Id.optional(),
+      startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+      orderAction: z.enum(ROUTE_ACTIONS).optional(),
+      extra: z.array(z.enum(ROUTE_EXTRAS)).max(3),
+      repeatCount: z.number().int().min(1).max(1000).optional(),
+      /** A run started in this chat: the offer is over, the buttons are hidden (closeKnownCards). */
+      closed: z.literal(true).optional(),
+    }).optional(),
+    /**
+     * EXT (lane X): the end card of an extend run: what changed (labels only, R2) and [Update] / [Save as new skill] /
+     * [Don't save] (extend_finish). `def` = the button code highlights (engine/step-diff.ts). `decided` = the choice made.
+     */
+    extendResult: z.strictObject({
+      runId: Id,
+      name: Short,
+      kept: z.number().int().min(0).max(1000),
+      rows: z.array(zDiffRow).max(12),
+      more: z.number().int().min(0).max(1000).optional(),
+      loop: z.literal(true).optional(),
+      def: z.enum(["update", "new"]),
+      decided: z.strictObject({ choice: z.enum(["update", "new", "none"]), name: Short.optional(), version: z.number().int().min(1).optional() }).optional(),
     }).optional(),
   }),
   z.strictObject({}),

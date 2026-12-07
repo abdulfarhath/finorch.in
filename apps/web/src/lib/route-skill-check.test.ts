@@ -1,7 +1,7 @@
 // D-rev21: code checks the route_skill answer (A7): real id, the order's site is the skill's site, same action.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkRoutePick, orderHost, sameTaskOf, siteVerdict, type RouteSkillEntry } from "./route-skill-check.ts";
+import { checkFit, checkRoutePick, orderHost, sameTaskOf, siteVerdict, type RouteSkillEntry } from "./route-skill-check.ts";
 
 const WA: RouteSkillEntry = { id: "s1", agentId: "a1", name: "message a contact", agent: "WhatsApp", sites: ["web.whatsapp.com"], params: ["session.contact", "session.message"] };
 
@@ -92,4 +92,36 @@ test("CORE3 A3c: the remembered [for this task] only turns unknown into same_tas
   assert.equal(sameTaskRemembered("unknown", null, "send_email", true), "unknown", "no stored action and a clear action: still asked");
   assert.equal(sameTaskRemembered("unknown", null, "other", true), "same_task");
   assert.equal(sameTaskRemembered("unknown", "play", "other", false), "unknown", "not remembered: asked");
+});
+
+// ── EXT (lane X): fit, extra, repeat_count are checked by shape ───────────────────────────────────────────────────────
+const BASE = { skill_id: "s1", site: "web.whatsapp.com", order_action: "send_message", skill_action: "send_message" } as const;
+
+test("EXT: a missing, bad or unknown fit counts as same", () => {
+  assert.equal(checkRoutePick({ ...BASE }, [WA]).fit, "same", "no fit (an old answer)");
+  for (const fit of ["EXTENDS", "more", 3, null, {}, ""]) assert.equal(checkRoutePick({ ...BASE, fit }, [WA]).fit, "same", `fit ${JSON.stringify(fit)}`);
+  assert.equal(checkRoutePick({ ...BASE, fit: "extends" }, [WA]).fit, "extends");
+});
+
+test("EXT: unrelated drops the pick (the order learns); no pick is unrelated too", () => {
+  const r = checkRoutePick({ ...BASE, fit: "unrelated" }, [WA]);
+  assert.equal(r.skill, null);
+  assert.equal(checkRoutePick({ ...BASE, skill_id: "s9", fit: "extends" }, [WA]).skill, null, "an id not in the list: no skill, so no extend");
+});
+
+test("EXT: repeat_count is a whole number 1..REPEAT_MAX, else dropped", () => {
+  const ok = (n: unknown) => checkFit({ fit: "extends", extra: ["repeat"], repeat_count: n }).repeatCount;
+  assert.equal(ok(10), 10);
+  assert.equal(ok(1), 1);
+  assert.equal(ok(20), 20);
+  for (const n of [0, -3, 21, 25, 2.5, "10", null, NaN, Infinity]) assert.equal(ok(n), undefined, `${String(n)} is dropped`);
+  assert.equal(checkRoutePick({ ...BASE, fit: "extends", extra: ["repeat"], repeat_count: 10 }, [WA]).repeatCount, 10);
+  assert.equal("repeatCount" in checkRoutePick({ ...BASE, fit: "extends", extra: ["repeat"], repeat_count: 25 }, [WA]), false);
+});
+
+test("EXT: extra keeps only the enum kinds, once each; a valid count adds repeat", () => {
+  assert.deepEqual(checkFit({ extra: ["add_step", "nonsense", "add_step", 4, "other"] }).extra, ["add_step", "other"]);
+  assert.deepEqual(checkFit({ extra: "repeat" }).extra, [], "not a list");
+  assert.deepEqual(checkFit({ extra: ["add_step"], repeat_count: 3 }).extra, ["repeat", "add_step"]);
+  assert.equal(checkFit({ extra: ["repeat", "repeat", "add_step", "other", "repeat"] }).extra.length, 3);
 });

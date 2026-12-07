@@ -144,7 +144,7 @@ export function quietLine(m: CardMsg, q: Quiet): string {
 
 /** Text card fields that carry buttons (other chat, page load, done ask, known subagent, a rule to keep, brain buttons). */
 const hasTextButtons = (d: Record<string, unknown>) =>
-  !!(d.otherChat || d.pageLoad || d.doneAsk || d.known)
+  !!(d.otherChat || d.pageLoad || d.doneAsk || d.known || d.extend || (d.extendResult && !(d.extendResult as { decided?: unknown }).decided))
   || (d.memory as { ask?: unknown } | undefined)?.ask === "keep"
   || (Array.isArray(d.buttons) && d.buttons.length > 0);
 

@@ -17,6 +17,7 @@ import { scanPii } from "@orchesh/ai-proxy";
 import { CONTROL_TERMS, type ControlAction } from "@orchesh/shared";
 import { looksLikeSecretReply, SECRET_NOT_KEPT } from "../brain/context";
 import { hintHasSecret } from "../engine/hints";
+import { dropBadCount } from "./brain-context";
 import { bare, zIntent, type Intent, type IntentName } from "./intent";
 import { checkWait, waitFacts, type CheckWait } from "./check-wait";
 import { deriveState, stateKey, type ControllerFacts, type ControllerState } from "./state";
@@ -98,11 +99,12 @@ export interface Effects {
   /** engine/training.ts pageLoadAgain:1514 + the start again (chat/actions.ts load_retry:1192). */
   pageLoadAgain(runId: string): Promise<EffectOut>;
   /** engine/training.ts steerRun:1459 (keep / take as a hint on a stuck step / reopen; aborts the act in flight). */
-  steerRun(runId: string, words: string): Promise<EffectOut>;
+  steerRun(runId: string, words: string, repeatCount?: number): Promise<EffectOut>;
   /** engine/training.ts abortCurrentStep:1147. */
   abortCurrentStep(runId: string): Promise<boolean>;
   /** D-cc2: engine/approve.ts approveCheck:19 (this open SUBMIT gate) + the approve_click frame (chat/actions.ts:1338). */
-  approveClick(runId: string, gateId: string): Promise<EffectOut>;
+  /** `cover` (EXT, D-cc2): the card's [Yes, N]: one Yes for the N sends of the run's loop (the count is the run's own). */
+  approveClick(runId: string, gateId: string, cover?: boolean): Promise<EffectOut>;
   /** wait:review "yes": the values are right: chat/actions.ts confirmFieldReview (the approve card comes next; no click). */
   confirmReview(runId: string): Promise<EffectOut>;
   /** engine/training.ts declineSubmit:1122. */
@@ -359,7 +361,7 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
   if (!out) return { reply: CONTROL_TERMS.noThink, thinkFailed: true };
   // CORE3 A3: a failed call (cap, AiError) says why in one fixed line; it is never the which-task question.
   if ("failed" in out) return { reply: CONTROL_TERMS.thinkFailed[out.failed] ?? CONTROL_TERMS.thinkFailed.other!, thinkFailed: true };
-  const p = zIntent.safeParse(out.intent);
+  const p = zIntent.safeParse(dropBadCount(out.intent));
   // The tool enum holds only `allowed`; a pick outside it (or a broken one) runs nothing (I8: never a false promise).
   if (!p.success || !allowed.includes(p.data.intent)) return { reply: notNow(allowed) };
   return {
@@ -415,7 +417,7 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
     case "reask": return fx.repost(chatId, id);
     case "start_again": return id ? fx.sendStart(id) : fx.repost(chatId, null);
     case "steer":
-    case "keep_hint": return id ? fx.steerRun(id, hint) : no;
+    case "keep_hint": return id ? (intent.intent === "steer" && intent.repeat_count !== undefined ? fx.steerRun(id, hint, intent.repeat_count) : fx.steerRun(id, hint)) : no;
     case "hint_retry":
       if (!id) return no;
       return s.name === "needs_repair" ? fx.heal(id, hint) : fx.steerRun(id, hint);
@@ -431,7 +433,7 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       if (!back.ok || kind === "resume") return back;
       return kind === "resume_check" ? fx.checkPost(id, "step") : fx.redoStep(id);
     }
-    case "approve_click": return id && s.gateId ? fx.approveClick(id, s.gateId) : no;
+    case "approve_click": return id && s.gateId ? (intent.intent === "approve" && intent.cover === true ? fx.approveClick(id, s.gateId, true) : fx.approveClick(id, s.gateId)) : no;
     case "confirm_review": return id ? fx.confirmReview(id) : no;
     case "decline": return id ? fx.declineSubmit(id, intent.intent === "decline" ? intent.instead : undefined) : no;
     case "answer": {

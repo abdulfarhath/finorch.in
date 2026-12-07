@@ -787,3 +787,24 @@ test("D-rev32 (4): decline with `instead` at the approve card: words of another 
   await handleUserEvent("chat-1", say("no, change the message to hello"), s.deps);
   assert.equal(s.calls.find((c) => c[0] === "declineSubmit")![2], "change the message to hello");
 });
+
+// ── EXT (lane X): the cover flag and the steer count pass through as checked data ─────────────────────────────────────
+test("EXT: [Yes, N] reaches approveClick as the boolean true; a plain Yes passes none", async () => {
+  const w = world(ROWS["wait:approve"], () => null);
+  await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-submit", cover: true }), w.deps);
+  assert.deepEqual(w.calls.find((c) => c[0] === "approveClick"), ["approveClick", "run-1", "g-submit", true]);
+  const p = world(ROWS["wait:approve"], () => null);
+  await handleUserEvent("chat-1", press({ intent: "approve", gateId: "g-submit" }), p.deps);
+  assert.deepEqual(p.calls.find((c) => c[0] === "approveClick"), ["approveClick", "run-1", "g-submit"]);
+});
+
+test("EXT: the brain's steer repeat_count (1..20) goes to the run; another number is dropped and the steer goes on", async () => {
+  const good = world(ROWS.running, () => ({ intent: "steer", hint: "stop after 5", repeat_count: 5 }) as Intent);
+  await handleUserEvent("chat-1", say("stop after 5"), good.deps);
+  assert.deepEqual(good.calls.find((c) => c[0] === "steerRun"), ["steerRun", "run-1", "stop after 5", 5]);
+  for (const bad of [25, 0, -1, 2.5, "5"]) {
+    const w = world(ROWS.running, () => ({ intent: "steer", hint: "stop after 25", repeat_count: bad }) as unknown as Intent);
+    await handleUserEvent("chat-1", say("stop after 25"), w.deps);
+    assert.deepEqual(w.calls.find((c) => c[0] === "steerRun"), ["steerRun", "run-1", "stop after 25"], `${String(bad)} dropped`);
+  }
+});

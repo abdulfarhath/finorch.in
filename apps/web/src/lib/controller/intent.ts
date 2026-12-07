@@ -7,6 +7,7 @@
  * user types stays in the raw message and goes to the vault path, not into an intent.
  */
 import { z } from "zod";
+import { REPEAT_MAX } from "../engine/extend-types";
 
 export const INTENT_NAMES = [
   "answer", "steer", "confirm_done", "retry_step", "approve", "decline", "new_order", "side_task",
@@ -22,7 +23,11 @@ export const zIntent = z.discriminatedUnion("intent", [
   /** A reply to the open question: a value (kept from the raw words by code), a choice (`option`, 1-based), a rule card. */
   z.object({ intent: z.literal("answer"), option: z.number().int().min(1).max(10).optional() }),
   /** Guidance for the run ("search for chinnu first"). */
-  z.object({ intent: z.literal("steer"), hint: words(200) }),
+  z.object({
+    intent: z.literal("steer"), hint: words(200),
+    /** EXT: "stop after 5": how many times the run's loop goes on (a whole number 1..REPEAT_MAX; the brain's other numbers are dropped, brain-context.ts). */
+    repeat_count: z.number().int().min(1).max(REPEAT_MAX).optional(),
+  }),
   /** "its done", "ok sorted", "I pressed Send", the card's main button, the panel's continue. */
   z.object({ intent: z.literal("confirm_done") }),
   /** "type it again", "try again". `step`: 1-based step number, when the user named one. */
@@ -31,7 +36,11 @@ export const zIntent = z.discriminatedUnion("intent", [
    * "yes", "send it" on the approve card (D-cc2). `gateId`: the card's gate; a [Yes] button always carries it and an
    * old card (another gate) is refused. Words have none: they mean the card open now.
    */
-  z.object({ intent: z.literal("approve"), gateId: gateId.optional() }),
+  z.object({
+    intent: z.literal("approve"), gateId: gateId.optional(),
+    /** EXT (D-cc2, 7 Dec): the card's [Yes, N]: one Yes for the N sends of the run's loop. A flag only; the count is the run's own. */
+    cover: z.boolean().optional(),
+  }),
   /** "no", "no, change the message to hello": `instead` = the words of what to do instead. `gateId` as for approve. */
   z.object({ intent: z.literal("decline"), instead: words(200).optional(), gateId: gateId.optional() }),
   /** A new, unrelated order (A7: a new chat while a run is open here). */

@@ -10,7 +10,8 @@ import { routeOrder, type RouteResult, type RouteSkill } from "./route-order";
 import { tokens } from "./orchestrator-keywords";
 import { savedSkillHosts } from "./site-check";
 import { relearnDue } from "./engine/relearn";
-import type { RouteAction } from "./route-skill-check";
+import type { RouteAction, RouteExtra } from "./route-skill-check";
+import { EXTEND_TERMS } from "@orchesh/shared";
 
 /** Saved subagents read at most (the saved list is small). */
 const MAX_SAVED = 200;
@@ -88,6 +89,32 @@ export function knownCard(k: KnownSubagent, learn: { taskText: string; agentId?:
         ...(learn.agentId ? { agentId: learn.agentId } : {}),
         ...(learn.startUrl ? { startUrl: learn.startUrl } : {}),
         ...(learn.orderAction ? { orderAction: learn.orderAction } : {}), // D-rev28: rides to the run [run it] starts
+      },
+    },
+  };
+}
+
+/**
+ * EXT (lane X): "I know **<skill>**. Your order asks for more: <extra>." with [Use skill + learn the extra] (extend_start),
+ * [Learn from scratch] (teach_start) and [Just replay] (run_start). It NEVER starts a run by itself. The card holds the kinds of
+ * "more" and the count the model read (already checked by code); extend_start reads them again from the stored card.
+ */
+export function extendCard(
+  k: KnownSubagent,
+  o: { taskText: string; agentId?: string; startUrl?: string; orderAction?: RouteAction; extra: readonly RouteExtra[]; repeatCount?: number },
+): TemplateCardValue {
+  const name = k.name.slice(0, 120);
+  const words = o.extra.map((x) => (x === "repeat" ? EXTEND_TERMS.extra.repeat(o.repeatCount) : EXTEND_TERMS.extra[x]));
+  return {
+    t: "text", v: 1,
+    data: {
+      markdown: EXTEND_TERMS.intro(name, words.join(", ") || EXTEND_TERMS.none),
+      extend: {
+        subagentId: k.subagentId, name, taskText: o.taskText.slice(0, 200), extra: [...o.extra],
+        ...(o.agentId ? { agentId: o.agentId } : {}),
+        ...(o.startUrl ? { startUrl: o.startUrl } : {}),
+        ...(o.orderAction ? { orderAction: o.orderAction } : {}),
+        ...(o.repeatCount !== undefined ? { repeatCount: o.repeatCount } : {}),
       },
     },
   };
