@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -24,10 +25,24 @@ export const requireUser = cache(async (): Promise<SessionUser> => {
 const benchUser = () =>
   (globalThis as { orcheshBenchUser?: { getStore(): SessionUser | undefined } }).orcheshBenchUser?.getStore() ?? null;
 
+/**
+ * D-core2-2d: a paired device acts for its user (the side panel frames on the run socket, /api/extension/runs). The
+ * device was checked (requireDevice / the socket's run token) before `asDeviceUser`; inside it the request user is
+ * that user, so the controller's chat path runs under RLS as the run owner. Never set from a client value.
+ */
+const deviceUser = new AsyncLocalStorage<SessionUser>();
+
+export function asDeviceUser<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const now = new Date(0);
+  return deviceUser.run({ id: userId, email: "", name: "", emailVerified: true, createdAt: now, updatedAt: now, image: null, twoFactorEnabled: null }, fn);
+}
+
 /** The signed-in user of this request, or null (for routes that answer 401 instead of redirecting). */
 export const sessionUser = cache(async (): Promise<SessionUser | null> => {
   const bench = benchUser();
   if (bench) return bench;
+  const device = deviceUser.getStore();
+  if (device) return device;
   const h = await headers(); // first, so pages are dynamic and never prerendered with auth
   if (devAuthBypass()) return devBypassUser(); // dev-only login bypass (src/lib/dev-auth.ts)
   const session = await getAuth().api.getSession({ headers: h, query: { disableRefresh: true } });

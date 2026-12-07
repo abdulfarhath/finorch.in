@@ -135,7 +135,8 @@ export const OrderBox = forwardRef<OrderBoxHandle, Props>(function OrderBox(
     setText("");
     onSent?.(t);
     start(async () => {
-      const r = await giveOrder({ text: t, ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(chatId ?? reserved.current ? { chatId: chatId ?? reserved.current! } : {}) });
+      // D-rev22 (5): one id per submit, so a double submit is one message and one event.
+      const r = await giveOrder({ text: t, messageId: crypto.randomUUID(), ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(chatId ?? reserved.current ? { chatId: chatId ?? reserved.current! } : {}) });
       if (r.error) {
         setText((now) => now || t);
         onSent?.(null);

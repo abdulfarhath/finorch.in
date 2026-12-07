@@ -29,3 +29,13 @@ test("review fix 8: 'new task' drops the starts held in the old chat only (this 
   assert.ok(heldStart("u1", "mail.google.com", "c2"));
   assert.ok(heldStart("u2", "www.amazon.in", "c1"));
 });
+
+test("D-rev22 (4): hasHeldStartIn sees a start held in this chat only", async () => {
+  const { hasHeldStartIn, holdStart, takeHeldStart } = await import("./held-start");
+  holdStart("u-held", "site.test", "chat-a", { taskText: "x" });
+  assert.equal(hasHeldStartIn("u-held", "chat-a"), true);
+  assert.equal(hasHeldStartIn("u-held", "chat-b"), false);
+  assert.equal(hasHeldStartIn("u-other", "chat-a"), false);
+  takeHeldStart("u-held", "site.test", "chat-a");
+  assert.equal(hasHeldStartIn("u-held", "chat-a"), false);
+});

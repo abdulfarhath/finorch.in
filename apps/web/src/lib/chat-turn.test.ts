@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as turnModule from "./chat-turn";
+import { nextRunSite } from "./chat-turn";
 import { chatTurn, followUpGuide, keptGoal, NOT_KEPT, siteStartUrl } from "./chat-turn";
 
 const now = new Date("2026-12-06T10:00:00Z");
@@ -98,4 +99,18 @@ test("C1: the next run's start page is the task's site (host or origin), https o
   assert.equal(siteStartUrl("http://web.whatsapp.com"), undefined);
   assert.equal(siteStartUrl("localhost"), undefined);
   assert.equal(siteStartUrl("not a host!"), undefined);
+});
+
+test("D-core2-2g: a WhatsApp order in a YouTube chat is a new site (its own start page and tab), never the old pin", () => {
+  const yt = { site: "youtube.test", newSite: false };
+  assert.deepEqual(nextRunSite(yt, "whatsapp.test"), { site: "whatsapp.test", newSite: true });
+  assert.deepEqual(nextRunSite({ site: "http://localhost:3999", newSite: false }, "whatsapp.test"), { site: "whatsapp.test", newSite: true });
+  // The same site (or a subdomain), or no site in the order: the chat's site, the follow-up in its tab.
+  assert.deepEqual(nextRunSite(yt, "www.youtube.test"), yt);
+  assert.deepEqual(nextRunSite(yt, null), yt);
+  // No chat site yet: the order's site.
+  assert.deepEqual(nextRunSite({ site: null, newSite: false }, "whatsapp.test"), { site: "whatsapp.test", newSite: true });
+  // A host the message itself names already decided (chatTurn): kept.
+  const named = { site: "portal.test", newSite: true };
+  assert.equal(nextRunSite(named, "whatsapp.test"), named);
 });

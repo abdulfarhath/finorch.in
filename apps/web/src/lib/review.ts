@@ -5,6 +5,7 @@
  * source and whether it passed its check when it was saved. The AI never sees any of this (R2, R3).
  * Every fact comes from the database (R13).
  */
+import { runName } from "./list-format";
 import { eq, loadVerifiedSkill, runSteps, runs, skills, subagents, type Tx } from "@orchesh/db";
 import { zStepMethod, type RunStatus } from "@orchesh/shared";
 import { runFieldMeta, type SessionValueSource } from "./session-values";
@@ -40,13 +41,13 @@ export class ReviewError extends Error {}
 /** The run's header facts, under RLS. Only runs of a saved soldier have a review. */
 async function runFacts(tx: Tx, runId: string) {
   const [r] = await tx
-    .select({ status: runs.status, sessionId: runs.sessionId, skillId: runs.skillId, startedAt: runs.startedAt, subagentName: subagents.name })
+    .select({ status: runs.status, sessionId: runs.sessionId, skillId: runs.skillId, startedAt: runs.startedAt, goal: runs.goal, skillStatus: skills.status, subagentName: subagents.name })
     .from(runs)
-    .innerJoin(skills, eq(skills.id, runs.skillId))
-    .innerJoin(subagents, eq(subagents.id, skills.subagentId))
+    .leftJoin(skills, eq(skills.id, runs.skillId))
+    .leftJoin(subagents, eq(subagents.id, skills.subagentId))
     .where(eq(runs.id, runId));
-  if (!r || !r.skillId) throw new ReviewError("Run not found.");
-  return { ...r, skillId: r.skillId };
+  if (!r) throw new ReviewError("Run not found.");
+  return r;
 }
 
 /** Value names the verified skill fills: first recipe step per name, in recipe order. Throws SkillIntegrityError (fail closed). */
@@ -62,7 +63,9 @@ async function filledBinds(tx: Tx, skillId: string) {
 /** Builds the review of one run. */
 export async function loadReview(tx: Tx, runId: string): Promise<Review> {
   const run = await runFacts(tx, runId);
-  const { binds, fieldmap } = await filledBinds(tx, run.skillId);
+  // CORE2-2 (§6.3 REVIEW: never "Run not found"): a learning run's draft is not a signed skill yet: its review has the
+  // run's facts and no field rows (the verified fieldmap exists only after Save).
+  const { binds, fieldmap } = run.skillId && run.skillStatus === "approved" ? await filledBinds(tx, run.skillId) : { binds: new Map<string, { stepId: string; page: string }>(), fieldmap: {} as Record<string, never> };
   const values = await runFieldMeta(tx, runId); // CORE2-1: the run's own values, then the profile's (V-3)
   const steps = new Map(
     (await tx.select({ stepId: runSteps.stepId, ok: runSteps.ok, method: runSteps.method })
@@ -98,7 +101,7 @@ export async function loadReview(tx: Tx, runId: string): Promise<Review> {
     runId,
     status: run.status,
     sessionId: run.sessionId,
-    subagentName: run.subagentName,
+    subagentName: run.subagentName ?? runName({ goal: run.goal }),
     pages: [...pages].map(([page, rows]) => ({ page, rows })),
     summary: {
       total: rows.length,

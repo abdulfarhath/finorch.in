@@ -44,6 +44,9 @@ const approval = () => ({
  * looked at last, the off-page wait count. Step ids and page signatures only, never values.
  */
 export interface RunLoopState {
+  /** D-rev28: the action of the order that started this run (ROUTE_ACTIONS word), stored at creation; words for the
+   *  live run are compared with it (same task / another task). Copied by retry and run again. */
+  orderAction?: string;
   /** SUBMIT steps whose field_review stop was taken (F-09: the user checks fields before submit). */
   reviewed?: string[];
   /** New page signatures already paused on (portal release, docs/04 §3). */
@@ -108,6 +111,8 @@ export interface TrainingLoopState {
   reset?: boolean;
   /** CORE2-3 follow-up: text hashes of the list rows code already typed a search for before a click (once per row per run). */
   searched?: string[];
+  /** D-rev25 (3): this learning run re-learns that saved skill (subagent id): a save is its next version. */
+  relearnOf?: string;
   /** Hosts the run opened (start URL, OPEN acts): the recipe's domains. */
   domains: string[];
   startUrl?: string;

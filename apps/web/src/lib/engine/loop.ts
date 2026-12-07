@@ -35,7 +35,7 @@ import { dbCacheStore } from "@orchesh/resolver/server";
 import {
   mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
-  SKILL_MSG_TERMS, NEEDS_REPAIR_LINE,
+  SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS,
 } from "@orchesh/shared";
 import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
 import { lostLook } from "./snap-fail";
@@ -47,6 +47,7 @@ import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
 import { CLOSE, closeRun, sendToRun, setRunHandler, type InFrame } from "../ws/gateway";
 import { isHumanDoneStep } from "./human-done";
+import { forgetApproval, markApproved, wasApproved } from "./approvals";
 import { autoGoOnWords } from "@/components/templates/handoff";
 import { textCard } from "../orchestrator-chat";
 import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
@@ -56,7 +57,7 @@ import {
   errorCard, fieldReviewCard, missingDataCard, missingType, progressCard, resultCard, sameTurnCard, writeReplayCard, yourTurnCard,
   type MissingItem, type ReviewField,
 } from "./replay-cards";
-import { approveCard, clickedWords, reaskWords } from "./hands-cards";
+import { approveCard, clickedWords, controlWords, reaskWords } from "./hands-cards";
 import { approveTargetOf } from "./step-saver";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
@@ -180,6 +181,8 @@ interface RunState {
   needsRepair?: string;
   /** Durable (CORE2-3, RC-5): the page signature a format 4 approve gate opened on. */
   approveSig?: string;
+  /** D-rev28: the order's action, stored at the run's creation; kept by every save of the loop state. */
+  orderAction?: string;
   /** CORE2-3 follow-up: what a format 3 replay saw (pages, acted labels), for its upgrade to format 4 at the end. */
   seen?: Seen;
   /** Durable: the chat's plan (the run card's checklist) and the items done (CORE2-4: a step whose check passed). */
@@ -209,6 +212,7 @@ const saveState = (t: Tx, st: RunState) => {
     draftSkillId: st.drafted && st.drafted !== "none" ? st.drafted : undefined,
     reset: st.reset, needsRepair: st.needsRepair, approveSig: st.approveSig,
     ...(st.plan ? { plan: st.plan, planDone: st.planDone ?? 0 } : {}),
+    ...(st.orderAction ? { orderAction: st.orderAction } : {}),
   };
   return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
 };
@@ -415,6 +419,7 @@ async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promis
  * gate state and refuses every act until Continue (R1), the run just gets no new row.
  */
 async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean; why?: string } = {}) {
+  let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   const status = await tx(st, async (t) => {
     if (opts.row && stepId) {
       await rec(t, st, stepId, opts.row);
@@ -439,7 +444,10 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // clicks it without the user's Yes. One card per gate opened.
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
     if (approve && st.v4 && st.snap) { st.approveSig = st.snap.page_sig; await saveState(t, st); }
-    if (prev?.kind !== kind && approve) await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0]));
+    if (prev?.kind !== kind && approve) {
+      await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, gate.id, approve, st.host ?? st.recipe.domains[0]));
+      approveGate = gate.id;
+    }
     // One your_turn card per gate opened (openGate keeps an open gate of the same kind: no second card).
     else if (prev?.kind !== kind) {
       const intent = st.recipe.steps.find((s) => s.id === stepId)?.intent;
@@ -453,7 +461,10 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   if (!status) return;
   notify(st.runId, status);
   brainEventLater(st.userId, st.runId, "gate", `${kind}|${stepId ?? ""}`); // M10 I8
-  if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
+  // D-core2-2d: an approve gate is announced with its id (also when the extension found the gate itself), so the
+  // side panel's main button is the chat's [Yes] for that gate.
+  if (approveGate) sendToRun(st.runId, { t: "gate", gate: kind, gate_id: approveGate, approve: true });
+  else if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
 }
 
 /**
@@ -465,7 +476,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
 async function gatePost(st: RunState, step: RecipeStep, snap: Snapshot, at: ReadonlySet<string> | undefined): Promise<"pass" | "poll" | "fail"> {
   const post = gateStepPost(step);
   if (!st.v4 || !post) return "pass";
-  const moved = post.kind === "submit" && !!at && !at.has(step.page);
+  const moved = post.kind === "submit" && !!at && at.size > 0 && !at.has(step.page);
   const hashes = await tx(st, (t) => paramHashes(t, st.runId, st.v4!.params));
   const v = moved ? { pass: true } : checkPost(post, { snap, ...(st.host ? { host: st.host } : {}), hashes, pages: st.v4.pages });
   if (v.pass) { st.postPolls = 0; return "pass"; }
@@ -486,7 +497,8 @@ async function postHolds(st: RunState, step: RecipeStep, snap: Snapshot): Promis
 /** CORE2-4 (6.1 WAIT_APPROVE): the page does not show the gate step done: the gate is asked again (no tick, no row). */
 async function notDone(st: RunState, kind: HandoverKind, step: RecipeStep) {
   const k = gateStepPost(step)?.kind;
-  await tx(st, (t) => writeReplayCard(t, st.userId, st.sessionId, textCard(k === "send"
+  // D-rev29: the one reply to the user's done (the controller says nothing at an approve wait); then [Yes] is asked again.
+  await tx(st, (t) => writeReplayCard(t, st.userId, st.sessionId, textCard(mayApprove(kind) ? CONTROL_TERMS.waitNotDone(kind, "approve", approveTargetOf(step) ? controlWords(approveTargetOf(step)!) : undefined, !(st.v4 && k)) : k === "send"
     ? "I do not see the message sent in the chat yet: the message box still holds text, or the message is not there."
     : k === "submit" ? "I do not see the result page yet." : "I still see that step on the page.")));
   return handToHuman(st, kind, step.id);
@@ -598,11 +610,15 @@ async function steps(st: RunState): Promise<void> {
     const gk = gateOf(st, step);
     if (gk) {
       const g0 = v.lastGate;
-      if (g0?.stepId === step.id && g0.closedAt) {
+      // D-rev22 (1): a SUBMIT / SEND step is done only after [Yes] (the extension clicked) or a send seen on the page.
+      // D-rev29: a format 4 step has its own `post` (gateStepPost): a chat done at the wait, with no [Yes], is judged by it
+      // (pass = the user sent it by hand; fail = notDone reopens the wait with a reply). Format 3: the old humanDone.
+      if (g0?.stepId === step.id && g0.closedAt && (!mayApprove(gk) || wasApproved(st.runId, step.id) || (st.v4 && !!gateStepPost(step)) || humanDone(step, snap))) {
         // CORE2-4 (SPEC-5 §5.3): a Send / Submit is done when the page shows it, not when the gate closed.
         const post = await gatePost(st, step, snap, at);
         if (post === "poll") return;
         if (post === "fail") return notDone(st, gk, step);
+        forgetApproval(st.runId);
         await confirmHuman(st, [step], snap.page_sig);
         continue;
       }
@@ -611,6 +627,9 @@ async function steps(st: RunState): Promise<void> {
       // F-09: the user checks the fields (field_review) once before final submit. Resume → the SUBMIT gate.
       if (gk === G.SUBMIT && (await reviewStop(st, step.id))) return;
       if (st.stale) return poll(st, 0); // Continue came in meanwhile: look at the page again first
+      // D-rev30: a Send / Submit gate the user closed with no [Yes] and no send the page shows (format 3, or no `post`):
+      // one reply (waitNotDone), then [Yes] is asked again. Never silent.
+      if (g0?.stepId === step.id && g0.closedAt && g0.kind === gk && mayApprove(gk) && !wasApproved(st.runId, step.id)) return notDone(st, gk, step);
       return handToHuman(st, gk, step.id);
     }
 
@@ -1181,7 +1200,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
-    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig,
+    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig, orderAction: ls.orderAction,
     seen: old?.skillId === skillId ? old.seen : undefined,
     ...(ls.plan ? { plan: ls.plan, planDone: ls.planDone ?? 0 } : {}),
   };
@@ -1362,9 +1381,11 @@ async function onApproved(st: RunState, ok: boolean) {
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
     const target = g && mayApprove(g.kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === g.stepId)) : undefined;
     if (!g || !target) return;
+    if (ok && g.stepId) markApproved(st.runId, g.stepId);
     if (ok) return writeReplayCard(t, st.userId, st.sessionId, textCard(clickedWords(target)));
     await writeReplayCard(t, st.userId, st.sessionId, textCard(reaskWords(target)));
     await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, g.id, target, st.host ?? st.recipe.domains[0]));
+    sendToRun(st.runId, { t: "gate", gate: g.kind as HandoverKind, gate_id: g.id, approve: true }); // D-core2-2d: asked again
   }).catch((e: unknown) => logErr("approved", st.runId, e));
 }
 

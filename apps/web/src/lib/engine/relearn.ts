@@ -6,7 +6,7 @@
  * loop marked a step it could not do after self-heal (`loop_state.needsRepair`, kept when the user then stops it).
  * Names, statuses and intents only; never a value.
  */
-import { and, desc, eq, isNotNull, loadVerifiedSkill, runs, skills, type Tx } from "@orchesh/db";
+import { and, desc, eq, isNotNull, loadVerifiedSkill, runs, skills, sql, type Tx } from "@orchesh/db";
 import type { TagOf } from "@orchesh/resolver";
 import type { Recipe } from "@orchesh/shared";
 import { normaliseSteps, tagsOfRun } from "./learn-v4";
@@ -14,7 +14,7 @@ import { normaliseSteps, tagsOfRun } from "./learn-v4";
 /** Replays in a row that end in repair before the next order learns again. */
 export const RELEARN_AFTER = 2;
 
-type ReplayRow = { status: string; loopState: { needsRepair?: string } | null };
+type ReplayRow = { status: string; loopState: { needsRepair?: string } | null; createdAt?: Date };
 
 /** True when a replay run ended in repair (failed, needs_repair, or a step it could not do after self-heal). */
 export const endedInRepair = (r: ReplayRow) =>
@@ -31,16 +31,37 @@ export const relearnFrom = (newestFirst: readonly ReplayRow[]) =>
  * RLS: the caller's own rows.
  */
 export async function relearnDue(tx: Tx, subagentId: string): Promise<boolean> {
+  return (await relearnState(tx, subagentId)) !== "none";
+}
+
+/**
+ * D-rev25 (3): `due` (two replays in a row ended in repair: learn again), `tried` (due, but a re-learn of this skill
+ * ran after those replays and was not saved: ask the user once, [learn again] [stop], never re-learn forever), `none`.
+ * A saved re-learn is a new version of the skill (finish.ts writeDraft `relearnOf`): it has no failed replays.
+ */
+export type RelearnState = "none" | "due" | "tried";
+
+export function relearnStateOf(newestReplays: readonly ReplayRow[], relearns: readonly { createdAt: Date }[]): RelearnState {
+  if (!relearnFrom(newestReplays)) return "none";
+  const last = newestReplays[0]?.createdAt;
+  return last && relearns.some((r) => r.createdAt > last) ? "tried" : "due";
+}
+
+export async function relearnState(tx: Tx, subagentId: string): Promise<RelearnState> {
   const [live] = await tx.select({ id: skills.id }).from(skills)
     .where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)))
     .orderBy(desc(skills.version)).limit(1);
-  if (!live) return false;
-  const rows = await tx.select({ status: runs.status, loopState: runs.loopState }).from(runs)
+  if (!live) return "none";
+  const rows = await tx.select({ status: runs.status, loopState: runs.loopState, createdAt: runs.createdAt }).from(runs)
     .where(and(eq(runs.mode, "replay"), eq(runs.skillId, live.id))).orderBy(desc(runs.createdAt)).limit(RELEARN_AFTER);
-  return relearnFrom(rows as ReplayRow[]);
+  if (!relearnFrom(rows as ReplayRow[])) return "none";
+  const relearns = await tx.select({ createdAt: runs.createdAt }).from(runs)
+    .where(and(eq(runs.mode, "training"), sql`${runs.loopState}->'training'->>'relearnOf' = ${subagentId}`))
+    .orderBy(desc(runs.createdAt)).limit(1);
+  return relearnStateOf(rows as ReplayRow[], relearns);
 }
 
-// shortcut: the re-learning run starts from the order (routing skips the skill), without the old recipe as its guide: the chat routing that would pass `relearnGuideOf` as the guide is the other chat's (CORE2-5 routeChatOrder) — upgrade: routeChatOrder returns { learn, guide: await relearnGuideOf(tx, subagentId, runId) } when relearnDue
+// D-core2-2e: the chat routing (chat/actions.ts nextRun) learns a due skill again with `relearnGuideOf` as the guide.
 /**
  * The guide of the re-learning run (RC-9), for the chat routing to pass as the learning run's guide when `relearnDue`
  * (routeChatOrder, the other chat's file, calls it): the old recipe's step intents and its start page. Value-blind:
@@ -51,7 +72,32 @@ export async function relearnDue(tx: Tx, subagentId: string): Promise<boolean> {
 export function relearnGuide(recipe: Pick<Recipe, "steps" | "start">, tagOf: TagOf = () => undefined): string {
   const steps = normaliseSteps(recipe.steps, tagOf).map((s, i) => `${i + 1}. ${s.intent}`).join("\n");
   return [`The saved steps of this task no longer work on the site. They were:`, steps,
-    recipe.start ? `Start from ${recipe.start.url}.` : ""].filter(Boolean).join("\n").slice(0, 1500);
+    recipe.start ? `Start from ${relearnStartUrl(recipe)}.` : ""].filter(Boolean).join("\n").slice(0, 1500);
+}
+
+/**
+ * D-rev25 (4, 5) / D-rev26: the old recipe's start page as its origin only (a query, a fragment or a results path may
+ * hold the learned order's value, e.g. /results?search_query=…: R2), or undefined. Learning starts from the site.
+ */
+export function relearnStartUrl(recipe: Pick<Recipe, "start">): string | undefined {
+  const raw = recipe.start?.url;
+  if (!raw || !URL.canParse(raw)) return undefined;
+  const u = new URL(raw);
+  return u.protocol === "https:" || u.protocol === "http:" ? `${u.origin}/` : undefined;
+}
+
+/** D-rev25 (4): the start page of a re-learn: the live version's start (origin + path), or undefined. */
+export async function relearnStartOf(tx: Tx, subagentId: string): Promise<string | undefined> {
+  const recipe = await liveRecipe(tx, subagentId);
+  return recipe ? relearnStartUrl(recipe) : undefined;
+}
+
+async function liveRecipe(tx: Tx, subagentId: string): Promise<Recipe | undefined> {
+  const [live] = await tx.select({ id: skills.id }).from(skills)
+    .where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)))
+    .orderBy(desc(skills.version)).limit(1);
+  if (!live) return undefined;
+  return tx.transaction(async (sp) => (await loadVerifiedSkill(sp, live.id)).recipe).catch(() => undefined);
 }
 
 /**
@@ -60,11 +106,7 @@ export function relearnGuide(recipe: Pick<Recipe, "steps" | "start">, tagOf: Tag
  * values are masked out of the old intents before the guide reaches the explorer model.
  */
 export async function relearnGuideOf(tx: Tx, subagentId: string, runId: string): Promise<string | undefined> {
-  const [live] = await tx.select({ id: skills.id }).from(skills)
-    .where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature)))
-    .orderBy(desc(skills.version)).limit(1);
-  if (!live) return undefined;
-  const recipe = await tx.transaction(async (sp) => (await loadVerifiedSkill(sp, live.id)).recipe).catch(() => undefined);
+  const recipe = await liveRecipe(tx, subagentId);
   if (!recipe) return undefined;
   return relearnGuide(recipe, await tagsOfRun(tx, runId));
 }

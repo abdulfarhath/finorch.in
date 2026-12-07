@@ -15,6 +15,7 @@ import { devAuthBypass } from "./src/lib/dev-auth.ts";
 import { getBuild } from "./src/lib/build-info.ts";
 import "./src/lib/engine/loop.ts"; // B4.3: registers the run handler on the gateway at boot
 import "./src/lib/engine/training.ts"; // FX5.2: registers the training handler on the gateway at boot
+import "./src/lib/controller/panel.ts"; // D-core2-2d: side panel presses go through the controller
 import "./src/lib/jobs/index.ts"; // B9.1: retention timer (advisory-locked)
 
 const dev = process.env.NODE_ENV !== "production";

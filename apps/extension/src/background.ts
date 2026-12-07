@@ -50,7 +50,8 @@ import {
 import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
 import { ruleMatch } from "@orchesh/resolver";
 import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
-import { type GateView, clearGate, getGate, onGate, pauseGate } from "./gate-ui.ts";
+import { type GateView, clearGate, getGate, onGate, pauseGate, setGateApprove } from "./gate-ui.ts";
+import { clickDone } from "./click-done.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, updateRunView } from "./run-ui.ts";
 import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab, type TabSeen } from "./tab-pin.ts";
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
@@ -279,6 +280,15 @@ async function onPanel(msg: PanelMessage): Promise<PanelReply> {
   if (msg.t === "continue") {
     if (!runId) return { ok: true };
     await continueGate(runId, false);
+    return { ok: true };
+  }
+  if (msg.t === "approve") {
+    // D-core2-2d (D-cc2): [Yes] at an approve gate. The gate stays open here: the server answers with approve_click
+    // (which needs our SUBMIT gate), and after the click our own continue closes it.
+    const g = await getGate();
+    if (!runId || g?.kind !== "SUBMIT" || !g.approveId) return { ok: true };
+    stopAutoWatch();
+    await sendDurable(runId, { t: "approve", gate_id: g.approveId });
     return { ok: true };
   }
   if (msg.t === "pause") {
@@ -1500,11 +1510,12 @@ function queued(job: () => Promise<void>): Promise<void> {
 setFrameHandler((msg, raw) => {
   if (msg.t === "gate") {
     // Queued behind the act in flight, so a final-submit gate is captured (moment 2) before it opens.
-    const { run_id, gate, step_id } = msg;
+    const { run_id, gate, step_id, gate_id, approve } = msg;
     void queued(async () => {
       await stopStuckRecorder(); // a gate wins over a human step
       await updateRunView(run_id, (v) => (v.phase === "stuck" ? { ...v, phase: "running", stuck: undefined } : v));
       await openGate(run_id, [gate], step_id ?? lastStep, false, step_id);
+      if (approve && gate_id) await setGateApprove(gate, gate_id); // D-core2-2d: the panel's button is [Yes]
     });
     return;
   }
@@ -1638,8 +1649,16 @@ async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): 
     failure = "no_page";
   }
   if (failure) return void send({ t: "approved", ok: false, failure });
-  send({ t: "approved", ok: true });
-  await continueGate(runId, false); // the gate is done: continue, then a fresh snapshot of the next page
+  // D-rev24 (2): approved and the click's own continue (after_click) both durable; then a fresh snapshot.
+  await clickDone(runId, {
+    sendDurable,
+    gateDone: async (r) => {
+      stopAutoWatch();
+      autoSent = undefined;
+      await gateDoneLocal(r);
+    },
+  });
+  void queued(() => sendFresh(runId));
 }
 
 /**

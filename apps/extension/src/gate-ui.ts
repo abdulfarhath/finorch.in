@@ -16,6 +16,11 @@ const zGateView = z.strictObject({
    * the page's button; `nav` = open the next page through its link or tab. Absent: the page shows the gate itself.
    */
   guard: z.enum(["declaration", "nav"]).optional(),
+  /**
+   * D-core2-2d (D-cc2): the server's gate id when the chat asks "Click <label>?" [Yes] [No] for this SUBMIT gate. The
+   * panel's main button is then that [Yes]: it sends `approve` with this id; the server clicks only for this gate.
+   */
+  approveId: z.string().min(1).max(64).optional(),
 });
 export type GateView = z.infer<typeof zGateView>;
 
@@ -26,6 +31,12 @@ export async function onGate(kind: HandoverKind, guard?: GateView["guard"]): Pro
   const view: GateView = { kind, at: open?.kind === kind ? open.at : Date.now(), paused: open?.kind === kind ? open.paused : false };
   if (guard) view.guard = guard;
   await chrome.storage.session.set({ [GATE_KEY]: view });
+}
+
+/** Worker: the server announced the open SUBMIT gate as an approve gate (its id). Another kind: nothing. */
+export async function setGateApprove(kind: HandoverKind, gateId: string): Promise<void> {
+  const open = await getGate();
+  if (open?.kind === kind && kind === "SUBMIT") await chrome.storage.session.set({ [GATE_KEY]: { ...open, approveId: gateId } satisfies GateView });
 }
 
 /** Worker: the user pressed Pause. */

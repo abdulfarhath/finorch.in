@@ -82,3 +82,18 @@ export function siteStartUrl(site: string): string | undefined {
   if (u.protocol === "https:" ? local || !u.hostname.includes(".") : !(u.protocol === "http:" && local && u.port)) return undefined;
   return `${u.origin}/`;
 }
+
+/**
+ * D-core2-2g: where the next run of a chat works. The new order's own site (the model's reading of the order,
+ * route_skill) wins over the chat's site: another host is a new site (its start page, its own tab), never the last
+ * run's pinned tab. No site in the order, or the same host: the chat's site, as before.
+ */
+export function nextRunSite(
+  cur: { site: string | null; newSite: boolean }, orderSite: string | null,
+): { site: string | null; newSite: boolean } {
+  if (cur.newSite || !orderSite) return cur;
+  const here = cur.site ? siteHost(cur.site) : null;
+  const there = siteHost(orderSite);
+  if (!there) return cur;
+  return here && sameSite(here, there) ? cur : { site: there, newSite: true };
+}

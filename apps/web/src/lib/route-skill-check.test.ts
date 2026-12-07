@@ -1,7 +1,7 @@
 // D-rev21: code checks the route_skill answer (A7): real id, the order's site is the skill's site, same action.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkRoutePick, orderHost, type RouteSkillEntry } from "./route-skill-check.ts";
+import { checkRoutePick, orderHost, sameTaskOf, siteVerdict, type RouteSkillEntry } from "./route-skill-check.ts";
 
 const WA: RouteSkillEntry = { id: "s1", agentId: "a1", name: "message a contact", agent: "WhatsApp", sites: ["web.whatsapp.com"], params: ["session.contact", "session.message"] };
 
@@ -15,7 +15,6 @@ test("D-rev21: an unknown id, another site, no site or another action is never a
   const base = { skill_id: "s1", site: "web.whatsapp.com", order_action: "send_message", skill_action: "send_message" } as const;
   assert.equal(checkRoutePick({ ...base, skill_id: "s9" }, [WA]).skill, null, "not in the real list");
   assert.equal(checkRoutePick({ ...base, site: "signal.org" }, [WA]).skill, null, "send hi to ravi on signal");
-  assert.equal(checkRoutePick({ ...base, site: "none" }, [WA]).skill, null);
   assert.equal(checkRoutePick({ ...base, order_action: "pay" }, [WA]).skill, null, "send money to ravi");
   assert.equal(checkRoutePick({ ...base, order_action: "send_email", skill_action: "send_email" }, [WA]).skill?.id, "s1",
     "the model's two actions agree, so code keeps it (the site and id still hold)");
@@ -29,10 +28,58 @@ test("D-rev21: the order's site is a plain host or null", () => {
   assert.equal(orderHost("check amazon"), null);
 });
 
-test("D-rev21: an order with no site is checked against the chat's site only", () => {
+test("D-rev27: an order with no site: the chat's site first, else the ONE skill that does the action, on any site", () => {
   const out = { skill_id: "s1", site: "none", order_action: "send_message", skill_action: "send_message" } as const;
   assert.equal(checkRoutePick(out, [WA], "web.whatsapp.com").skill?.id, "s1");
-  assert.equal(checkRoutePick(out, [WA], "web.whatsapp.com").site, null, "the order's own site stays none");
-  assert.equal(checkRoutePick(out, [WA], "youtube.com").skill, null);
-  assert.equal(checkRoutePick(out, [WA]).skill, null, "a new chat with no site: no pick");
+  assert.equal(checkRoutePick(out, [WA], "web.whatsapp.com").site, null, "on the chat's own site the order's site stays none");
+  const yt = checkRoutePick(out, [WA], "youtube.com", "play");
+  assert.equal(yt.skill?.id, "s1", "message chinnu saying hi in a YouTube chat: the WhatsApp skill");
+  assert.equal(yt.site, "web.whatsapp.com");
+  assert.equal(yt.askApp, false);
+  assert.equal(yt.action, "send_message", "the order's action is kept (stored with the run it starts)");
+  assert.equal(checkRoutePick(out, [WA]).site, "web.whatsapp.com", "a new chat: the skill's site");
+  assert.equal(checkRoutePick({ ...out, order_action: "pay" }, [WA], "youtube.com").skill, null);
+});
+
+test("D-rev27: no site and no skill: ask which app unless it is the chat's stored action (never a model guess)", () => {
+  const none = { skill_id: "none", site: "none", order_action: "send_message", skill_action: "other" } as const;
+  assert.deepEqual(checkRoutePick(none, [], "youtube.com", "play"), { skill: null, site: null, action: "send_message", askApp: true });
+  assert.equal(checkRoutePick({ ...none, order_action: "play" }, [], "youtube.com", "play").askApp, false, "a real follow-up goes on");
+  assert.equal(checkRoutePick({ ...none, order_action: "search" }, [], "youtube.com", "play").askApp, false, "search after play goes on");
+  assert.equal(checkRoutePick(none, [], "youtube.com", null).askApp, true, "no stored action: unclear, ask");
+  assert.equal(checkRoutePick({ ...none, order_action: "other" }, [], "youtube.com", "play").askApp, true, "an unclear action: ask");
+  assert.equal(checkRoutePick(none, []).askApp, false, "a new chat: no site to type into");
+  assert.equal(checkRoutePick({ ...none, site: "whatsapp.com" }, [], "youtube.com", "play").askApp, false, "the order names its site");
+});
+
+test("D-rev28: a follow-up of the chat's own action with no site stays on the chat's site (not another site's skill)", () => {
+  const SPOTIFY: RouteSkillEntry = { id: "s2", agentId: "a2", name: "play a song", agent: "Spotify", sites: ["open.spotify.com"], params: ["session.song"] };
+  const next = { skill_id: "s2", site: "none", order_action: "play", skill_action: "play" } as const;
+  const r = checkRoutePick(next, [SPOTIFY], "youtube.com", "play");
+  assert.equal(r.skill, null, "play the next one: stays on YouTube");
+  assert.equal(r.site, null);
+  assert.equal(r.askApp, false);
+  // Another action than the chat's: the skill's site, as before.
+  assert.equal(checkRoutePick({ ...next, order_action: "play", skill_action: "play" }, [SPOTIFY], "youtube.com", "send_message").skill?.id, "s2");
+});
+
+test("D-rev28: sameTaskOf: the brain's task action vs the run's stored one", () => {
+  assert.equal(sameTaskOf("send_message", "send_message"), "same_task", "search the name first (for the message task)");
+  assert.equal(sameTaskOf("play", "search"), "same_task");
+  assert.equal(sameTaskOf("play", "send_message"), "order", "message chinnu saying hi while YouTube plays");
+  assert.equal(sameTaskOf(null, "send_message"), "unknown", "no stored action");
+  assert.equal(sameTaskOf("play", null), "unknown", "the brain gave none");
+  assert.equal(sameTaskOf("play", "other"), "unknown");
+});
+
+test("D-rev32 (3): the brain's site by name: a known host's name, else unknown (ask); never skipped", () => {
+  const known = ["web.whatsapp.com", "music.youtube.com", "youtube.com"];
+  assert.equal(siteVerdict("whatsapp", "youtube.com", known), "other", "a name, not a host");
+  assert.equal(siteVerdict("WhatsApp", "youtube.com", known), "other");
+  assert.equal(siteVerdict("YouTube", "youtube.com", known), "same");
+  assert.equal(siteVerdict("YouTube Music", "youtube.com", known), "same", "the same site (a subdomain)");
+  assert.equal(siteVerdict("whatsapp.com", "youtube.com", known), "other");
+  assert.equal(siteVerdict("Signal", "youtube.com", known), "unknown", "a name the app does not know: ask");
+  assert.equal(siteVerdict(undefined, "youtube.com", known), "none");
+  assert.equal(siteVerdict("", "youtube.com", known), "none");
 });

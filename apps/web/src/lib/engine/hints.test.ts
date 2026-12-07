@@ -295,3 +295,13 @@ test("reopenHint: at the field review the words become guidance, the run explore
   assert.equal(tr.hints?.at(-1), "type it again");
   assert.equal(reopenHint(tr, "again"), false, "only from the field review");
 });
+
+test("D-rev22 (1): reopenHint at the SUBMIT wait only for a redo (atGate); another gate or plain words keep the wait", () => {
+  const at = (kind: string) => ({ phase: "gate", gate: { kind }, hints: [], acts: 4, tries: 1, recent: [] }) as unknown as Parameters<typeof reopenHint>[0];
+  const submit = at("SUBMIT");
+  assert.equal(reopenHint(submit, "do the last step again", { atGate: true }), true);
+  assert.equal(submit.phase, "explore");
+  assert.equal(submit.gate, undefined);
+  assert.equal(reopenHint(at("SUBMIT"), "do the last step again"), false, "no redo: the wait stays (R4)");
+  assert.equal(reopenHint(at("OTP"), "do the last step again", { atGate: true }), false, "never at a user gate");
+});

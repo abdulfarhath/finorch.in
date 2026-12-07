@@ -30,7 +30,7 @@ import {
 import {
   isSecretName, labelOfName, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
   type RecipeStep, type RuleVerdict, type RunStatus,
-  SKILL_MSG_TERMS
+  SKILL_MSG_TERMS, CONTROL_TERMS
 } from "@orchesh/shared";
 import { diffSnapshots, scanGates, textHash, urlPattern, type DetectedGate, type GateScan, type SnapEl, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
@@ -72,7 +72,7 @@ import { keepRule } from "../memory/server";
 import { brainEventLater } from "../brain/events";
 import { planDoneAfter, planDoneAfterAct } from "../brain/plan";
 import { ruleAskWords, siteKey } from "../memory/memory";
-import { approveCard, clickedWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
+import { approveCard, clickedWords, controlWords, filledLoginCard, passwordLabel, reaskWords } from "./hands-cards";
 import { pageHost, secretSaveOk } from "./hands-rules";
 import { progressFrame, type ProgressStep } from "./progress-frame";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
@@ -1086,6 +1086,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   const host = pageHost(l.host);
   let review = false;
   let secret: string | null = null; // M12 J4: in memory only until the one secret_fill frame leaves
+  let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
     const held = kind === "SUBMIT" && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
@@ -1123,6 +1124,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     // in the site and say so (the continue / done words): the gate stays an ordinary SUBMIT gate on the server.
     if (mayApprove(kind) && g?.target) {
       await appendRunCard(t, l.userId, l.sessionId, approveCard(l.runId, gate.id, g.target, site), l.runId);
+      approveGate = gate.id;
       return;
     }
     if (pw && host && g && !g.filled) {
@@ -1151,9 +1153,9 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   await notify(l);
   brainEventLater(l.userId, l.runId, "gate", kind); // M10 I8
   if (!review && o.announce) {
-    sendToRun(l.runId, { t: "gate", gate: kind });
+    sendToRun(l.runId, approveGate ? { t: "gate", gate: kind, gate_id: approveGate, approve: true } : { t: "gate", gate: kind });
     sendToRun(l.runId, { t: "focus_tab" });
-  }
+  } else if (approveGate) sendToRun(l.runId, { t: "gate", gate: kind, gate_id: approveGate, approve: true }); // D-core2-2d
   if (secret !== null && snap && host) {
     const value = secret;
     secret = null;
@@ -1399,6 +1401,9 @@ async function gateChecked(l: Live, snap: Snapshot) {
   // CORE2-4 (SPEC-5 §5.3, 6.1 WAIT_APPROVE): Send / Submit is done only when the page shows it (the message in the
   // chat and an empty box; a new page or a receipt). "I pressed Send" or a Yes click is not the proof.
   const post = g0.kind === "SUBMIT" ? sendPost(cur.tr, g0) : undefined;
+  // D-rev30: a SUBMIT with no postcondition (the message was typed by hand: no value of the run to look for) is never
+  // saved on words. Only the user's Yes (the extension clicked, `clicked`) or a new page is proof; else it is asked again.
+  if (g0.kind === "SUBMIT" && !post && !g0.clicked && snap.page_sig === g0.sig) return notSent(l, "unknown", g0);
   if (post) {
     const v = await db(l, async (t) => post.kind === "submit"
       ? (snap.page_sig !== g0.sig ? { pass: true as const } : checkPost(post, await postPage(l, t, snap)))
@@ -1406,7 +1411,7 @@ async function gateChecked(l: Live, snap: Snapshot) {
     const n = l.polls ?? 0;
     if (!v.pass && n < POST_POLL_MS.length) { l.polls = n + 1; askSnapshot(l, POST_POLL_MS[n]); return; }
     l.polls = 0;
-    if (!v.pass) return notSent(l, post.kind);
+    if (!v.pass) return notSent(l, post.kind, g0);
   }
   const still = after.next;
   await db(l, async (t) => {
@@ -1484,7 +1489,13 @@ function sendPost(tr: TrainingLoopState, g: NonNullable<TrainingLoopState["gate"
  * CORE2-4 (6.1 WAIT_APPROVE, "I pressed Send"): the page does not show the Send / Submit done: no step is saved, no
  * tick, the run waits again at the same place (the user presses it in the site, then "I pressed Send" again).
  */
-async function notSent(l: Live, kind: string) {
+async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState["gate"]>) {
+  // D-rev30: an approve gate with a target is asked again ([Yes] works): one reply with the line that fits, then the card.
+  if (g0?.kind === "SUBMIT" && g0.target) {
+    const target = g0.target;
+    await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, textCard(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", controlWords(target), kind === "unknown")), l.runId));
+    return openTrainingGate(l, "SUBMIT", { announce: true, reviewed: true, target: target as unknown as SnapEl });
+  }
   await db(l, async (t) => {
     await updateTraining(t, l.runId, (tr) => { tr.phase = "review"; });
     await moveTo(l, t, S.ready_to_submit);
@@ -1728,7 +1739,7 @@ type SteerResult =
  * unless it is in the order, and on a page with a password field only a sentence (hintOkOnSecretPage). Never logs the
  * words. The brain's `steer` tool calls this (or turnTraining).
  */
-export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean } = {}): Promise<SteerResult> {
+export async function steerRun(tx: Tx, runId: string, words: string, o: { resumeOnly?: boolean; redo?: boolean } = {}): Promise<SteerResult> {
   const hint = cleanHint(words);
   if (!hint || hintHasSecret(hint)) return { took: "no", why: "refused" };
   const [r] = await tx.select({ userId: runs.userId, mode: runs.mode, status: runs.status, sessionId: runs.sessionId, goal: runs.goal, ls: runs.loopState }).from(runs).where(eq(runs.id, runId));
@@ -1744,8 +1755,14 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   if (hintHasValue(hint, isValue, r.goal)) return { took: "no", why: "refused" };
   // Re-checked under the run lock: the phase may have moved since the read above (takeHint: only on a stuck step;
   // a pending user-recorded step is kept, R7).
-  const done = await updateTraining(tx, runId, (tr, ls): SteerWay => {
+  const done = await updateTraining(tx, runId, (tr, ls): SteerWay | "cancel" => {
     const now = steerWay({ mode: r.mode, status: r.status, phase: tr.phase, openGate });
+    // D-rev22 (1): "type it again" at the "Click Send?" wait: the SUBMIT wait is cancelled and the step is done again
+    // (then Send is asked again). Only a redo does this; other words at that wait are kept as a hint (R4).
+    if (o.redo && tr.phase === "gate" && openGate === "SUBMIT" && reopenHint(tr, hint, { atGate: true })) {
+      if (ls.planDone) ls.planDone -= 1;
+      return "cancel";
+    }
     if (now === "resume") return takeHint(tr, hint) ? "resume" : "no";
     if (now === "reopen") {
       if (!reopenHint(tr, hint)) return "no";
@@ -1757,6 +1774,7 @@ export async function steerRun(tx: Tx, runId: string, words: string, o: { resume
   });
   if (done === "resume") return { took: "resumed", run: await closeGate(tx, runId) };
   if (done === "reopen") return { took: "reopened", run: await transition(tx, runId, S.running) };
+  if (done === "cancel") return { took: "reopened", run: await closeGate(tx, runId) };
   if (done === "keep") {
     await abortCurrentStep(tx, runId); // M12 J6: the step that runs now is cut; the next one follows the words
     return { took: "kept", state: steerState(r.status) };

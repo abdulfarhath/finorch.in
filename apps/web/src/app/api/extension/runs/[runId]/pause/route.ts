@@ -1,4 +1,4 @@
-/** POST /api/extension/runs/:runId/pause — side panel pause (CONTRACT.md, Bearer device token). */
-import { deviceRunControl } from "@/lib/runs";
+/** POST /api/extension/runs/:runId/pause — side panel pause (CONTRACT.md, Bearer device token); D-core2-2d: through the controller. */
+import { controlledDeviceControl } from "../control";
 
-export const POST = deviceRunControl("pause");
+export const POST = controlledDeviceControl("pause");

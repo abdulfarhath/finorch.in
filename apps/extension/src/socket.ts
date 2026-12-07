@@ -4,6 +4,7 @@
 // at its last confirmed step. Frames the user caused (continue, manual_step, control) are never lost to a closed
 // socket: they wait in storage.session `outbox` and go out first on the next open.
 // shortcut: no heartbeat frame (the kit schema has none), so in a silent wait the worker may sleep and the 30 s tick alarm reconnects — upgrade: add a `ping` frame to ext-messages.schema.json and send it every 20 s while a run is open
+import { withPressId } from "./press-id.ts";
 import { z } from "zod";
 import { WS_ORIGIN } from "./config.ts";
 import { type Conn, authFetch, drop, getSession, setSession } from "./device.ts";
@@ -149,7 +150,9 @@ export function send(frame: OutFrame): boolean {
 const zOutbox = z.object({ runId: z.string(), frames: z.array(z.record(z.string(), z.unknown())).max(OUTBOX_MAX) });
 
 /** Send now, or keep it for the next open of this run's socket (worker asleep, network drop). */
-export async function sendDurable(id: string, frame: OutFrame): Promise<void> {
+export async function sendDurable(id: string, raw: OutFrame): Promise<void> {
+  // D-rev24 (1): a user press gets its id here, once; the outbox keeps it with the frame (a resend is the same press).
+  const frame = withPressId(raw) as OutFrame;
   if (runId === id && send(frame)) return;
   const got = zOutbox.safeParse((await chrome.storage.session.get(OUTBOX_KEY))[OUTBOX_KEY]);
   const frames = got.success && got.data.runId === id ? got.data.frames : [];

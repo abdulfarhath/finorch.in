@@ -237,7 +237,8 @@ export function Chat({
           if (err) return setStatus(`${f.name}: ${err}`);
         }
       }
-      const r = await runAction(a, where);
+      // D-rev22 (5): the card's message id makes the press one event (a double click is claimed once).
+      const r = await runAction(a, { ...where, messageId: id });
       if (!r.error && !r.start && r.status) setAnswered((m) => new Map(m).set(id, r.status!));
       await after(r);
     });

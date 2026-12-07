@@ -739,8 +739,8 @@
             "words:connector-value-name-not-secret"
           ],
           "owner_chat": "finorch-claude-code-agent-plan",
-          "passes": false,
-          "notes": ""
+          "passes": true,
+          "notes": "D-core2-2d: all acceptance rows pass (words:buttons-and-side-panel-same-path knownRed removed)."
         },
         {
           "id": "CORE2-3",

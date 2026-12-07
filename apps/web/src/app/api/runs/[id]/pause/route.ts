@@ -1,4 +1,4 @@
 /** POST /api/runs/:id/pause — from the web app. */
-import { userRunControl } from "@/lib/runs";
+import { controlledRunControl } from "../control";
 
-export const POST = userRunControl("pause");
+export const POST = controlledRunControl("pause");

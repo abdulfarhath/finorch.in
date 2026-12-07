@@ -15,6 +15,7 @@ import { gatewayIdle, startGateway } from "@/lib/ws/gateway";
 import { laterIdle } from "@/lib/later";
 import "@/lib/engine/loop";
 import "@/lib/engine/training";
+import "@/lib/controller/panel"; // D-core2-2d: the side panel presses go through the controller (as server.ts)
 import { benchDb, type BenchDb } from "./db";
 import { brainPolicy, orderSitePolicy, orderValuesPolicy, resolverPolicy, routePolicy, routeSkillPolicy, summaryPolicy, tidyPolicy, type BrainWords } from "./brain-policy";
 import { liteScript, siteScript, whatsappScript, youtubeScript, type ExplorerScript } from "./explorer-policy";
@@ -126,8 +127,8 @@ export class World {
 
   // ── reads for scenarios (owner role: every row of the bench user) ──────────────────────────────────────────
 
-  async chatMessages(chatId: string): Promise<{ role: string; card: { t: string; data: Record<string, unknown> } }[]> {
-    return (await this.db.owner.select({ role: messages.role, card: messages.card }).from(messages)
+  async chatMessages(chatId: string): Promise<{ id: string; role: string; card: { t: string; data: Record<string, unknown> } }[]> {
+    return (await this.db.owner.select({ id: messages.id, role: messages.role, card: messages.card }).from(messages)
       .where(eq(messages.chatId, chatId)).orderBy(asc(messages.createdAt), asc(messages.id))) as never;
   }
 

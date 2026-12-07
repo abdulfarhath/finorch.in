@@ -7,7 +7,6 @@
  * (`typedValues`, I4) before anything else sees the message. The prompt holds names, labels and step intents only.
  */
 import { findPii, maskPii, scanPii } from "@orchesh/ai-proxy";
-import { normaliseDone } from "../done-words";
 import { hintHasSecret, hintHasValue } from "../engine/hints";
 
 export type IsValue = (words: string) => boolean;
@@ -173,7 +172,18 @@ export function secretWaitOpen(r: BrainRun | null | undefined): boolean {
   return !!r!.secretField || (r!.waitingFor?.kind === "gate" && SECRET_GATES.has(r!.waitingFor.gate));
 }
 
-/** Short chat words that are a command or a plain reply, never a password (normalised like the done words). */
+/** A short reply, normalised: lower case, marks and extra spaces gone, curly quotes straight (letters and digits stay). */
+export function normaliseShort(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/[^\p{L}\p{N}'\s]/gu, " ")
+    .replace(/(^|\s)'+|'+(?=\s|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Short chat words that are a command or a plain reply, never a password (normalised: normaliseShort). */
 const KNOWN_SHORT: ReadonlySet<string> = new Set([
   "stop", "stop it", "stop now", "pause", "pause it", "resume", "resume it", "continue", "go on", "go ahead", "carry on",
   "keep going", "wait", "hold on", "please wait", "wait please", "cancel", "help", "help me", "yes", "no", "yes please",
@@ -182,7 +192,16 @@ const KNOWN_SHORT: ReadonlySet<string> = new Set([
   "skip", "skip it", "start", "restart", "start again", "status", "hmm", "sorry", "sure", "fine", "great", "cool",
   "nice", "good", "not yet", "later", "go", "proceed", "login", "log in", "logged in", "signed in", "captcha", "otp",
   "password", "stuck", "its stuck", "it's stuck", "hurry", "faster", "slow", "why slow",
+  // D-rev19b: one-word "I did it" replies: they go to the brain (confirm_done), never taken as the secret.
+  "done", "paid", "sorted", "sent", "submitted", "finished", "completed", "did", "entered", "typed", "verified",
+  // D-rev22: two-word "I did it" / status replies, so the 1-2 word secret rule lets them reach the brain.
+  "its done", "it's done", "ok done", "all done", "done now", "ok sorted", "all sorted", "sorted now", "i paid", "paid now",
+  "i did", "i did it", "did it", "done it", "not received", "no code", "code sent", "not working", "logged out", "signed out",
+  "stop please", "please stop", "no wait", "wait now", "resend otp", "resend code", "resend it", "send again", "new otp",
 ]);
+
+/** D-rev19b: a known short word or command ("paid", "stop"), never a password (the R2 guard lets it reach the brain). */
+export const isKnownShort = (raw: string) => KNOWN_SHORT.has(normaliseShort(raw));
 
 /**
  * D-rev10 (review bug 1): while a login / OTP / captcha waits, a message of 1 or 2 words that is not a done word or a
@@ -191,7 +210,7 @@ const KNOWN_SHORT: ReadonlySet<string> = new Set([
 export function looksLikeSecretReply(raw: string): boolean {
   const words = raw.trim().split(/\s+/).filter(Boolean);
   if (!words.length || words.length > 2) return false;
-  const n = normaliseDone(raw);
+  const n = normaliseShort(raw);
   return !n || !KNOWN_SHORT.has(n);
 }
 
@@ -224,7 +243,7 @@ export function cardLine(card: { t?: unknown; data?: unknown }, isValue?: IsValu
 const GATE_WORDS: Record<string, string> = {
   LOGIN: "the user to log in", CAPTCHA: "the user to type the captcha", OTP: "the user to enter the OTP",
   AADHAAR: "the user to enter the Aadhaar OTP", DSC: "the user to sign with DSC", EVC: "the user to verify with EVC",
-  PAYMENT: "the user to pay", SUBMIT: "the user to press the final submit / send", MISSING_DATA: "a value from the user",
+  PAYMENT: "the user to pay", SUBMIT: "the user's Yes on the approve card; then the app clicks the final submit / send", MISSING_DATA: "a value from the user",
 };
 
 function waitLine(w: BrainWait, isValue?: IsValue): string {
@@ -241,8 +260,10 @@ function waitLine(w: BrainWait, isValue?: IsValue): string {
 const STATUS_WORDS: Record<string, string> = {
   queued: "starting", running: "working", waiting_human: "waiting for the user", paused: "paused",
   ready_to_submit: "waiting for the user's check before submit", done: "done", failed: "failed", stopped: "stopped by the user",
+  // CORE2-2 / A1: a replay that could not do a step on a changed page; it waits for a hint, one more try or the user's step.
+  needs_repair: "stopped at a step that needs repair (the page changed)",
 };
-const OPEN = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit"]);
+const OPEN = new Set(["queued", "running", "waiting_human", "paused", "ready_to_submit", "needs_repair"]);
 
 /** True when the run can still take steer / pause / resume / stop. */
 export const runIsOpen = (r: BrainRun | null | undefined) => !!r && OPEN.has(r.status);

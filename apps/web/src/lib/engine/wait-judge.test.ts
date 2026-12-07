@@ -65,3 +65,9 @@ test("gateStepPost: send / submit as stored, other gates = that gate gone, non-g
   assert.equal(gateStepPost(step({ gate: "OTP" })), undefined);
   assert.equal(gateStepPost(step({ op: "CLICK", post: { kind: "open_item", header: "{contact}" } } as Partial<RecipeStep>)), undefined);
 });
+
+test("CORE2-2f: no fresh look (the gate is open in the extension, no socket) = unknown, never a fail on the old page", async () => {
+  const page = snap([{ role: "textbox", label: "Type a message", state: "filled" }], []);
+  const r = await judgeWait({ post: sendPost, page: () => ({ snap: page }), look: async () => undefined, hashes }, sleeps([]));
+  assert.equal(r.state, "unknown");
+});

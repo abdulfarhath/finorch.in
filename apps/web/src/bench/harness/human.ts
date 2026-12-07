@@ -87,18 +87,21 @@ export class Human {
     return undefined;
   }
 
-  /** Presses a card button (the newest one with this label). */
+  /** Presses a card button (the newest one with this label), with its card's message id (as Chat.tsx sends it). */
   async click(label: string | RegExp, o: { chatId?: string } = {}): Promise<ChatResult> {
     const chatId = o.chatId ?? this.chatId;
-    const b = await this.button(label, chatId);
-    if (!b) throw new Error(`bench: no button "${String(label)}" in the chat`);
-    return this.action(b.action, chatId);
+    const msgs = chatId ? await this.w.chatMessages(chatId) : [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const b = ((msgs[i]!.card.data.buttons ?? []) as Button[]).find((x) => (typeof label === "string" ? x.label === label : label.test(x.label)));
+      if (b) return this.action(b.action, chatId, msgs[i]!.id);
+    }
+    throw new Error(`bench: no button "${String(label)}" in the chat`);
   }
 
-  /** Any card action (what a card's button sends). */
-  async action(action: Record<string, unknown>, chatId = this.chatId): Promise<ChatResult> {
+  /** Any card action (what a card's button sends); `messageId`: the card's message (a press of a real card). */
+  async action(action: Record<string, unknown>, chatId = this.chatId, messageId?: string): Promise<ChatResult> {
     if (action.type === "use_tab") this.rePins.push({ runId: String(action.runId), at: tick() });
-    const r = await this.w.as(() => runAction(action, chatId ? { chatId } : {}));
+    const r = await this.w.as(() => runAction(action, { ...(chatId ? { chatId } : {}), ...(messageId ? { messageId } : {}) }));
     return this.after(`action ${String(action.type)}`, r);
   }
 

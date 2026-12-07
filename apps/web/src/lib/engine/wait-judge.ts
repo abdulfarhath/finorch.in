@@ -33,14 +33,18 @@ const nap = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 export async function judgeWait(j: WaitJudge, sleep: (ms: number) => Promise<void> = nap): Promise<WaitCheck> {
   if (!j.post) return { state: "pass" };
   const at = async (ms: number) => {
-    if (j.look) return (await j.look(ms)) ?? j.page();
+    // CORE2-2f: no fresh look came (the extension refuses a look while its gate is open, a closed socket): the held page
+    // is from before the user's step, so it proves nothing. unknown (the engine checks the page after the gate closes).
+    if (j.look) return (await j.look(ms)) ?? { stale: true as const };
     if (ms) await sleep(ms);
     return j.page();
   };
   let waited = 0;
   let reason = "the page was not seen";
   for (let i = 0; ; i++) {
-    const { snap, host } = await at(i === 0 ? 0 : POST_POLL_MS[i - 1]!);
+    const seen = await at(i === 0 ? 0 : POST_POLL_MS[i - 1]!);
+    if ("stale" in seen) return { state: "unknown", reason: "no fresh look at the page" };
+    const { snap, host } = seen;
     if (!snap) return { state: "unknown", reason: "no page was seen for this run" };
     if (j.moved?.(snap)) return { state: "pass" };
     const v = checkPost(j.post, { snap, ...(host ? { host } : {}), hashes: j.hashes, ...(j.pages ? { pages: j.pages } : {}) });

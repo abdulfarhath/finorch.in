@@ -20,3 +20,10 @@ test("the panel's one button says what the user did, as in the app", () => {
   assert.equal(handoffWords("BLOCKED", "example.org").button, "done");
   assert.equal(workingLine("open chinnu chat"), "opening chinnu chat…");
 });
+
+test("D-core2-2d: an approve gate's panel words are the chat's [Yes] (Send on a message site, else Submit)", async () => {
+  const { approveWords } = await import("./handoff-words.ts");
+  assert.equal(approveWords("web.whatsapp.com").button, "Yes, click Send");
+  assert.equal(approveWords("portal.example.in").button, "Yes, click Submit");
+  assert.match(approveWords("web.whatsapp.com").line, /Press Yes and FINORCH clicks it/);
+});

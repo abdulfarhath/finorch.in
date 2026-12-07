@@ -1,4 +1,6 @@
-import { OTHER_CHAT_BUSY } from "../../../lib/other-chat";
+import { OTHER_CHAT_TERMS } from "@orchesh/shared";
+
+const OTHER_CHAT_BUSY = OTHER_CHAT_TERMS.busy;
 
 /**
  * M4 W1 (owner, 6 Dec 2026: "like WhatsApp"): consecutive messages from the same side form one group.

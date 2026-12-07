@@ -754,6 +754,18 @@ export const FEEDBACK_TERMS = {
 } as const;
 
 /** D-167: run and save messages that name a skill (moved here from the engine and actions so the word is in one place). */
+/** D-rev25: a saved skill whose last 2 replays needed repair (RC-9) is learned again, never replayed a third time. */
+export const RELEARN_TERMS = {
+  start: (name: string) => `Re-learning ${name}: the old steps stopped working. I learn it again from the start page.`,
+  ask: (name: string) => `${name}: its saved steps stopped working, and the last re-learn was not saved. Learn it again?`,
+  due: (name: string) => `${name}: its saved steps stopped working (2 runs in a row needed repair). Learn it again?`,
+  learnAgain: "learn again",
+  stop: "stop",
+  refused: "This saved task needs to be learned again: its last 2 runs needed repair. Give the order in the chat.",
+  /** D-rev26: an order with no site whose action is not this chat's (and no saved skill does it). */
+  whichApp: "Which app should I use?",
+} as const;
+
 export const SKILL_MSG_TERMS = {
   notFound: `${TERMS.subagent[0]!.toUpperCase()}${TERMS.subagent.slice(1)} not found.`,
   noSavedToRunAgain: `This run has no saved ${TERMS.subagent} to run again.`,
@@ -892,4 +904,102 @@ export const BUILD_TERMS = {
   app: "app",
   appUnreachable: "app not reachable",
   updateExt: (min: string) => `update the extension (the app needs ${min} or newer)`,
+} as const;
+
+/**
+ * CORE2-2 (D-core2-2a): the controller's one reply per user message (apps/web/src/lib/controller/handle.ts). `done`:
+ * the line after an action worked (the brain's own words replace it when the model gave some). Plain words, no code
+ * words; a reply never promises what did not happen.
+ */
+/** M6 E4 / RN-4: an old "your other chat is still working" card (no longer written, CORE2-2): its words and [go to it]. */
+export const OTHER_CHAT_TERMS = { busy: "Your other chat is still working: ", go: "go to it" } as const;
+
+export const CONTROL_TERMS = {
+  /** D-rev28: words for a live run whose task is not known: never handed to the run on a guess. */
+  whichTask: (name: string) => `Is this for the running ${name} task, or a new task?`,
+  forThisTask: "for this task",
+  newTask: "new task",
+  done: {
+    start: "On it.",
+    new_chat: "I started it in a new chat. This task goes on here.",
+    park_and_start: "I paused this task and started the new one. I ask you to go back to it after.",
+    check_step: "I checked the page. Going on.",
+    check_wait: "I checked the page. Going on.",
+    redo_step: "I do the last step again.",
+    refill_login: "I filled the login again. Type the captcha and press Login in the tab.",
+    reask: "Here is the question again.",
+    start_again: "I start it again.",
+    steer: "Got it. I use this from the next step.",
+    keep_hint: "Got it. I use this after your step.",
+    hint_retry: "Got it. I try again with your words.",
+    stop: "Stopped.",
+    pause: "Paused. Say resume when you want me to go on.",
+    resume: "Going on.",
+    resume_check: "Going on. I check the page first.",
+    resume_retry: "Going on. I do the last step again.",
+    approve_click: "Clicking it.",
+    confirm_review: "Thanks. Next I ask you before I click Send.",
+    decline: "OK, I will not click it.",
+    answer: "Thanks. Going on.",
+    say: "OK.",
+    summary: "This task has ended.",
+    run_again: "I run it again with the same details.",
+    heal: "I try that step again.",
+    repair_note: "Thanks. I keep how you did it for next time.",
+    keep_rule: "Keep this as a rule for next time? Press keep this on the card.",
+    save_skill: "Saved.",
+    end_recording: "I stopped watching. I make the steps from what you did.",
+    record_again: "Show me again. I watch from the start.",
+    step_by_you: "Marked as done by you. Next step.",
+    show_copy_card: "Here are the values to copy again.",
+  },
+  /** An action that could not run now (the effect said no and gave no words). */
+  failed: "I could not do that now.",
+  /** The model gave no answer (no key, cap, network). */
+  /** REVIEW / ENDED: the run's end in one line (never "Run not found"). */
+  endDone: (name: string) => `The task ${name} is done. Its summary is on the result card above; name it and press Save to keep it.`,
+  endStopped: (name: string) => `The task ${name} was stopped by you before the end.`,
+  endFailed: (name: string) => `The task ${name} stopped with a problem before the end. Say "try again" to run it again.`,
+  noThink: "I could not think about that just now. Please say it again in a moment.",
+  /** A disallowed intent: what the user can do now instead (`can` = the allowed intents in plain words). */
+  notNow: (can: string) => `I cannot do that now. You can ${can}.`,
+  /**
+   * D-rev19: 1-2 unknown words while a login / code / payment step waits: maybe the secret itself, so not kept, not
+   * passed on, and nothing closes. The buttons under it: [done] and [stop] (`buttons`).
+   */
+  typeOnPage: "I did not keep that, in case it is a password or code. Type it in the site tab, then say done or press done.",
+  /**
+   * CORE2-2f (CORE2-4 wait postcondition): [done] or a typed done, but the page does not show the wait done yet. One short
+   * line by the wait kind; value-blind (never a value, a name or a code). Nothing closes; the user may press again.
+   * `gate` = the open gate's kind (SUBMIT, LOGIN, OTP, CAPTCHA, PAYMENT ...) or null.
+   */
+  waitNotDone: (gate: string | null, wait: string | null, label?: string, noCheck?: boolean): string => {
+    if (wait === "review") return "I do not see it sent yet. Press \"I pressed Send\" on the card after you send it.";
+    // `label` = the button the Yes card names (Send, Submit ...); none = no [Yes] to press.
+    // `noCheck` = the page can show nothing about this step (no postcondition): sending by hand cannot be told, so only [Yes].
+    if ((gate === "SUBMIT" || wait === "approve") && noCheck && label) return `I cannot see from the page whether it was sent. Press Yes and I click ${label}.`;
+    if (gate === "SUBMIT" || wait === "approve") return label ? `I do not see it done yet. Press Yes and I click ${label}. Or do it yourself in the tab, then say done.` : "I do not see it sent yet. Send it in the tab, then say done.";
+    if (gate === "LOGIN" || wait === "login") return "I still see the login on the page. Please finish the login in the tab, then say done.";
+    if (gate === "OTP" || gate === "CAPTCHA" || wait === "code") return "I still see the code step on the page. Please finish it in the tab, then say done.";
+    if (gate === "PAYMENT") return "I do not see the payment finished yet. Please finish it in the tab, then say done.";
+    if (wait === "answer") return "I still need your answer. Please give it, then say done.";
+    return "I do not see that step done on the page yet. Please finish it in the tab, then say done.";
+  },
+  /** D-rev31: a done at an approve wait while this process does not hold the run: nothing can check the page, nothing closes. */
+  engineAway: "I check the page when the run is back. Press Yes and I click Send.",
+  /** D-rev19: a [Yes] / [No] of an older card (another question, another tab). */
+  oldQuestion: "This question is old. Use the newest card.",
+  /** D-rev19: the task changed while I read your message (checked again under the lock): nothing was done. */
+  movedOn: "The task changed just now, so I did nothing. Look at the newest card and say it again.",
+  /** Button labels of the controller's own replies. */
+  buttons: { done: "done", stop: "stop" },
+  /** No model (ORCHESH_BRAIN=0) and no command: the buttons are the way. */
+  useButtons: "Use the buttons on the card, or type a command that starts with /, for example /done or /stop.",
+  /** The allowed intents in plain words (for notNow). */
+  intent: {
+    answer: "answer the question", steer: "tell me how to do a step", confirm_done: "tell me you did it",
+    retry_step: "ask me to do it again", approve: "say yes", decline: "say no", new_order: "give a new task",
+    side_task: "give a task to do first", stop: "stop", pause: "pause", resume: "resume", rule: "teach me a rule",
+    save: "save it", question: "ask me something",
+  },
 } as const;

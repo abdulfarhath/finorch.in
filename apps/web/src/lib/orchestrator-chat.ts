@@ -73,20 +73,22 @@ export async function appendCard(
   userId: string,
   role: ChatRole,
   card: TemplateCardValue,
-  meta: { by?: CardBy; tok?: number; chatId?: string; order?: true } = {},
+  meta: { by?: CardBy; tok?: number; chatId?: string; order?: true; id?: string } = {},
 ) {
   const r = parseTemplate(card);
   if (!r.ok) throw new Error(`appendCard: invalid ${card.t} card: ${r.error.slice(0, 200)}`);
   const stored = role === "assistant" ? await enrichCard(tx, r.card) : r.card;
   const chatId = meta.chatId ?? (await ensureChat(tx, userId));
   // clock_timestamp, not now(): a user message and its reply share one tx, and now() is the tx start time.
+  // D-rev22 (5): `id` = the client's message id (one order box submit): sent twice, it is stored once.
   await tx.insert(messages).values({
+    ...(meta.id ? { id: meta.id } : {}),
     userId, chatId, role, createdAt: sql`clock_timestamp()`,
     card: {
       ...stored, by: meta.by ?? "code", tok: meta.tok ?? 0, enriched_at: new Date().toISOString(),
       ...(meta.order ? { [ORDER_MARK]: true } : {}),
     },
-  });
+  }).onConflictDoNothing();
 }
 
 /** Text card helper (code-made). */

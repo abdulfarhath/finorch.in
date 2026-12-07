@@ -9,7 +9,7 @@ import { APP_ORIGIN, SITE_ACCESS_ALL } from "./config.ts";
 import { type FieldState, boxKey, slashFocuses, zFieldState } from "@orchesh/shared";
 import { type Session, getSession } from "./device.ts";
 import { type GateView, getGate } from "./gate-ui.ts";
-import { handoffWords, workingLine } from "./handoff-words.ts";
+import { approveWords, handoffWords, workingLine } from "./handoff-words.ts";
 import {
   PREPARE_CHECK,
   type PanelMessage,
@@ -140,6 +140,8 @@ async function runHost(v: RunView | undefined): Promise<string | undefined> {
 function wordsOf(screen: Screen, s: Session, g: GateView | undefined, v: RunView | undefined, host: string | undefined): { line: string; button?: string } {
   if (screen === "none") return { line: s.device ? "No run. Give an order in the FINORCH app." : "Open the FINORCH app in this browser to connect." };
   if (screen === "turn" && g) {
+    // D-core2-2d (D-cc2): an approve gate: the same question and [Yes] as the chat card; FINORCH clicks on Yes.
+    if (g.approveId && !g.guard) return approveWords(host);
     const w = handoffWords(g.kind, host);
     return { line: g.guard ? GUARD_LINE[g.guard] : w.line, button: g.guard ? "done" : w.button };
   }
@@ -200,7 +202,8 @@ function control(msg: PanelMessage, pending: string, done: string): void {
 primary.addEventListener("click", () => {
   void Promise.all([getSession(), getGate(), getRunView()]).then(([s, g, v]) => {
     const screen = screenOf(s, g, v);
-    if (screen === "turn") control({ t: "continue" }, "Continuing…", "Sent. FINORCH goes on from the next page.");
+    if (screen === "turn" && g?.approveId && !g.guard) control({ t: "approve" }, "Clicking…", "FINORCH clicks it now.");
+    else if (screen === "turn") control({ t: "continue" }, "Continuing…", "Sent. FINORCH goes on from the next page.");
     else if (screen === "stuck") control({ t: "stuck_done" }, "Saving your step…", "Your step is saved. The AI goes on from this page.");
     else control({ t: "resume" }, "Handing back…", "The AI goes on from the page as it is now.");
   });

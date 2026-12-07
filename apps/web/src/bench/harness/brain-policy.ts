@@ -4,9 +4,10 @@
  * summary (`chat_summary`), the site resolver (`order_site`) and replay repair (`act`, resolver.md). Each answers from
  * the request text only (the <message>, <state>, <order>, <user> blocks the prompt holds).
  *
- * The brain plays a good model with TODAY's tool list: an order -> `start` with a value-free plan; in a run, the words
- * the bench sends go to the tool a careful model would pick ("type it again" -> steer). When CORE2-2 gives the brain
- * the allowed intents, this policy reads them from the tool schema (`intentsOf`).
+ * The brain plays a good model with CORE2-2's tool: ONE intent from the allowed list it reads in the tool schema
+ * (`intentsOf`): an order -> new_order with a value-free plan; the owner's words go to the intent a careful model would
+ * pick ("its done" -> confirm_done, "type it again" -> retry_step). An intent outside the list is never picked: the
+ * words are then a question (talk only).
  */
 import type { ModelRequest, Policy } from "./model";
 import { sectionOf, tagOf } from "./model";
@@ -57,23 +58,82 @@ export function intentsOf(req: ModelRequest): string[] {
 
 export type BrainWords = (msg: string, state: string, req: ModelRequest) => unknown | null;
 
+/** The intent a careful model gives the owner's words (args too), before the allowed-list check. */
+function wordsIntent(msg: string): Record<string, unknown> {
+  const o = orderOf(msg);
+  if (o) return { intent: "new_order", order: msg };
+  if (/^(its done|it's done|ok sorted|sorted|done|did it|i pressed send|logged in|paid)\b/i.test(msg)) return { intent: "confirm_done" };
+  if (/^(type it again|try again)\b/i.test(msg)) return { intent: "retry_step" };
+  if (/^(yes|send it)\b/i.test(msg)) return { intent: "approve" };
+  if (/^no\b/i.test(msg)) return { intent: "decline" };
+  if (/^(always|never|remember)\b/i.test(msg)) return { intent: "rule", rule: msg };
+  if (/^(stop|cancel)\b/i.test(msg)) return { intent: "stop" };
+  if (/^(wait|pause)\b/i.test(msg)) return { intent: "pause" };
+  if (/^(go on|resume|continue)\b/i.test(msg)) return { intent: "resume" };
+  if (/^(first|meanwhile)\b/i.test(msg)) return { intent: "side_task", order: msg.replace(/^(first|meanwhile)\s+/i, "") };
+  return { intent: "question" };
+}
+
+const REPLIES: Record<string, string> = {
+  new_order: "OK, I start now.", confirm_done: "OK, I check the page.", retry_step: "I do it again.", approve: "OK, I click it.",
+  decline: "OK, I do not click it.", rule: "I keep that as a rule.", stop: "I stop the task.", pause: "I pause the task.",
+  resume: "I go on.", side_task: "OK, I do that first.", question: "I am on your task. Here is where it is.",
+};
+
+/**
+ * An order's site and action as a careful model reads them: the site is named before the message body, or as the
+ * order's last words after it ("... saying hi on whatsapp"); a site word inside the body ("saying check amazon") is not.
+ */
+export function readOrderText(text: string): { site: string; action: string } {
+  const order = text.toLowerCase().trim();
+  const head = order.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!;
+  const where = `${head} ${/\s(?:on|in|via|using)\s+([\w.]+)\s*$/.exec(order)?.[1] ?? ""}`;
+  const site = /\bwhatsapp\b/.test(where) ? "whatsapp.test" : /\byoutube\b/.test(where) ? "youtube.test"
+    : /\b(portal|lite)\b/.test(where) ? "portal.test" : /\bsignal\b/.test(where) ? "signal.org" : "none";
+  const action = /\b(e-?mail|mail)\b/.test(head) ? "send_email"
+    : /\b(money|rupees|rs\.?|pay)\b/.test(head) ? "pay"
+    : /^(play|watch|listen)\b/.test(head) ? "play"
+    : /^(search|find|look up)\b/.test(head) ? "search"
+    : /^(register|apply|file)\b/.test(head) ? "fill_form"
+    : /\bsms\b/.test(head) ? "other"
+    : /^(message|send|text|write|tell|ping)\b/.test(head) ? "send_message" : "other";
+  return { site, action };
+}
+
+/**
+ * D-rev28: `task_action` / `site` of the brain's tool, as a careful model fills them: an order gives its own action and
+ * the site it names; advice or an answer for the open task ("search the name first", "the first one") gives the open
+ * task's action (the <state>'s "Task of this chat") and no site.
+ */
+export function taskRead(msg: string, state: string): { task_action?: string; site?: string } {
+  const own = readOrderText(msg);
+  const advice = /\b(first|then|instead|before|after)\b/i.test(msg) && own.site === "none";
+  if (own.action !== "other" && !advice) return { task_action: own.action, ...(own.site !== "none" ? { site: own.site } : {}) };
+  const goal = /Task of this chat: (.*)/.exec(state)?.[1];
+  const of = goal ? readOrderText(goal).action : "other";
+  return { task_action: of, ...(own.site !== "none" ? { site: own.site } : {}) };
+}
+
+/** A brain_reply with this intent, or `question` when the tool's list does not allow it. */
+export function intentReply(req: ModelRequest, intent: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const allowed = intentsOf(req);
+  const pick = allowed.length && !allowed.includes(String(intent.intent)) ? { intent: "question" } : intent;
+  const task = /task_action/.test(JSON.stringify(req.toolSchema ?? {})) ? taskRead(tagOf(req.text, "message"), tagOf(req.text, "state")) : {};
+  return { reply: REPLIES[String(pick.intent)] ?? "OK.", intent: pick, tools: [], ...task, ...extra };
+}
+
 /** The default brain. `words` (scenario) may answer a message first. */
 export function brainPolicy(words?: BrainWords): Policy {
   return (req) => {
     const msg = tagOf(req.text, "message");
     const state = tagOf(req.text, "state");
     const event = tagOf(req.text, "event");
-    if (msg === "(none)" || !msg) return { reply: event && event !== "(none)" ? "Here is where the task is." : "OK.", tools: [] };
+    if (msg === "(none)" || !msg) return { reply: event && event !== "(none)" ? "Here is where the task is." : "OK.", intent: { intent: "question" }, tools: [] };
     const own = words?.(msg, state, req);
     if (own) return own;
+    const intent = wordsIntent(msg);
     const o = orderOf(msg);
-    if (o) return { reply: "OK, I start now.", steps: o.plan, tools: [{ name: "start", goal: msg }] };
-    if (/^type it again|^try again/i.test(msg)) return { reply: "I type it again.", tools: [{ name: "steer", guidance: "type the message again" }] };
-    if (/^(always|never|remember)\b/i.test(msg)) return { reply: "I keep that as a rule.", tools: [{ name: "remember", rule: msg }] };
-    if (/^(stop|cancel)\b/i.test(msg)) return { reply: "I stop the task.", tools: [{ name: "stop" }] };
-    if (/^(wait|pause)\b/i.test(msg)) return { reply: "I pause the task.", tools: [{ name: "pause" }] };
-    if (/^(go on|resume|continue)\b/i.test(msg)) return { reply: "I go on.", tools: [{ name: "resume" }] };
-    return { reply: "OK.", tools: [] };
+    return intentReply(req, intent, o && intent.intent === "new_order" ? { steps: o.plan } : {});
   };
 }
 
@@ -162,17 +222,8 @@ export const resolverPolicy: Policy = (req) => {
  * the same site. "send money to ravi", "write an email to ravi" and "send hi to ravi on signal" pick no skill.
  */
 export const routeSkillPolicy: Policy = (req) => {
-  const order = tagOf(req.text, "order").toLowerCase().trim();
-  const head = order.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!;
-  const site = /\bwhatsapp\b/.test(head) ? "whatsapp.test" : /\byoutube\b/.test(head) ? "youtube.test"
-    : /\b(portal|lite)\b/.test(head) ? "portal.test" : /\bsignal\b/.test(head) ? "signal.org" : "none";
-  const action = /\b(e-?mail|mail)\b/.test(head) ? "send_email"
-    : /\b(money|rupees|rs\.?|pay)\b/.test(head) ? "pay"
-    : /^(play|watch|listen)\b/.test(head) ? "play"
-    : /^(search|find|look up)\b/.test(head) ? "search"
-    : /^(register|apply|file)\b/.test(head) ? "fill_form"
-    : /\bsms\b/.test(head) ? "other"
-    : /^(message|send|text|write|tell|ping)\b/.test(head) ? "send_message" : "other";
+  // D-core2-2g: the order's site and action as a careful model reads them (readOrderText).
+  const { site, action } = readOrderText(tagOf(req.text, "order"));
   const skills = tagOf(req.text, "skills").split("\n").map((l) => /^- id=(\S+) .* sites: ([^;]*); params: (.*)$/.exec(l.trim()))
     .filter((m): m is RegExpExecArray => !!m)
     .map((m) => {
@@ -182,7 +233,10 @@ export const routeSkillPolicy: Policy = (req) => {
         : /session\.search_query|session\.song/.test(params) ? (sites.some((x) => /youtube/.test(x)) ? "play" : "search") : "fill_form";
       return { id: m[1]!, sites, kind };
     });
+  // D-rev27: the prompt's rule 3, read literally: with no site named, the ONE skill of the same action on any site
+  // (only while the prompt says so; an older prompt without the rule picks none).
+  const anySite = /The order names no site: pick the ONE skill that does the same action, on any site\./.test(req.text);
   const pick = action === "other" ? undefined
-    : skills.find((s) => s.kind === action && (site === "none" || s.sites.some((x) => x === site || x.endsWith(`.${site}`))));
+    : skills.find((s) => s.kind === action && ((site === "none" && anySite) || s.sites.some((x) => x === site || x.endsWith(`.${site}`))));
   return { skill_id: pick?.id ?? "none", site, order_action: action, skill_action: pick?.kind ?? "other" };
 };

@@ -27,6 +27,8 @@
  * State lives on globalThis: server.ts loads this file through tsx, while route code bundled by Next may
  * import it again for sendToRun / setRunHandler; both copies must share one connection map.
  */
+import { randomUUID } from "node:crypto";
+import { panelAct, panelEventId, type PanelAct } from "./panel-act";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { RawData, WebSocket, WebSocketServer } from "ws";
@@ -52,7 +54,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 /** Extension -> server frames the replay loop handles. */
 export type InFrame = Extract<ClientFrame, { t: "snapshot" | "result" | "gate" | "continue" | "approved" }>;
 /** Extension -> server frames the training loop handles (control goes to onControl). */
-export type TrainingInFrame = Exclude<ClientFrame, { t: "control" }>;
+export type TrainingInFrame = Exclude<ClientFrame, { t: "control" | "approve" }>;
 /** Server -> extension frames; the gateway adds `run_id` and `seq`. */
 export type OutFrame = DistributiveOmit<ServerFrame, "run_id" | "seq">;
 
@@ -65,8 +67,18 @@ interface RunHandler<F = InFrame> {
   onControl?(runId: string, action: ControlAction): void | Promise<void>;
 }
 
+/**
+ * Registered by lib/controller/panel.ts: the act as a controller event of the run's chat, as the device's user.
+ * "pass": the run's loop handles the frame as before (the controller allowed it and the loop's handler is its bound
+ * effect, or the run is not its chat's current run); "done": the controller handled or refused it.
+ */
+export type { PanelAct };
+export type PanelHandler = (userId: string, runId: string, eventId: string, act: PanelAct) => Promise<"pass" | "done">;
+
 type Conn = {
   ws: WebSocket; runId: string; userId: string; deviceId: string; training: boolean; inSeq: number; outSeq: number;
+  /** D-rev24 (1): this connection's own id (an older extension's press has no press id: connId + seq is its event id). */
+  connId: string;
   /** CORE2-5 A4: the run's pinned tab once read or written (runs.tab_id; null = none yet); undefined = not read yet. */
   pin?: number | null;
   /** D-rev20 (review 6): this connection's frames, handled one after another in arrival order. */
@@ -78,6 +90,7 @@ type GatewayState = {
   conns: Map<string, Conn>;
   handler?: RunHandler;
   training?: RunHandler<TrainingInFrame>;
+  panel?: PanelHandler;
   /** Runs whose advisory lock this process holds, on `lockConn`. */
   held: Set<string>;
   lockConn?: Promise<PoolClient>;
@@ -128,6 +141,11 @@ export function setRunHandler(handler: RunHandler): void {
 }
 
 /** The training loop's handler (FX5.2). */
+/** D-core2-2d: the side panel's acts go through the controller (lib/controller/panel.ts registers it at boot). */
+export function setPanelHandler(handler: PanelHandler): void {
+  state.panel = handler;
+}
+
 export function setTrainingHandler(handler: RunHandler<TrainingInFrame>): void {
   state.training = handler;
 }
@@ -250,11 +268,28 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
     await holdRun(c.userId, c.runId, "tab");
     return dispatch(c, { ...m, ...held }, { ...r, ...held });
   }
+  // D-core2-2d: a side panel press is a controller event of the run's chat (event id = the frame's run id + seq, so
+  // a resent frame runs once). Awaited here, so the frames behind it keep their order (the fresh snapshot after it).
+  const act = panelAct(m);
+  if (act && state.panel) {
+    const panel = state.panel;
+    const p = panel(c.userId, c.runId, panelEventId(c.runId, c.connId, m), act).catch((e: unknown) => {
+      console.error(`ws: panel event failed for run ${c.runId}:`, e instanceof Error ? e.name : "error");
+      return "done" as const;
+    });
+    const tracked = p.then(() => undefined);
+    pending.add(tracked);
+    const out = await p.finally(() => pending.delete(tracked));
+    if (out === "pass" && m.t !== "approve") dispatch(c, m, r);
+    return;
+  }
+  if (m.t === "approve") return; // no controller (a tool without the app): a panel [Yes] clicks nothing
   dispatch(c, m, r);
 }
 
 /** Hands a checked frame to the run's loop (training or replay) or applies a side panel control. */
 function dispatch(c: Conn, m: ClientFrame, r: Record<string, unknown>): void {
+  if (m.t === "approve") return; // D-core2-2d: the controller's (approve_click); never a loop frame
   if (c.training) {
     const h = state.training;
     if (!h) return;
@@ -311,6 +346,7 @@ async function startFrame(c: Conn, mode: RunMode): Promise<OutFrame> {
 export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): void {
   const c: Conn = {
     ws, runId: claims.run_id, userId: claims.user_id, deviceId: claims.ext_session_id, training: mode === "training", inSeq: 0, outSeq: 0,
+    connId: randomUUID(),
     queue: frameQueue((e: unknown) => console.error(`ws: frame failed for run ${claims.run_id}:`, e instanceof Error ? e.name : "error")),
   };
   state.conns.get(c.runId)?.ws.close(CLOSE.done, "replaced");

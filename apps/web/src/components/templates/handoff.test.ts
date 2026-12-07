@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { autoGoOnWords, handoffChatLine, handoffWords, siteName, workingLine } from "./handoff";
+import { zTemplateAction } from "./actions";
 import { REGISTRY } from "./registry";
 
 const ID = "00000000-0000-4000-8000-000000000001";
@@ -220,4 +221,13 @@ test("D-rev21 (R2): a stuck step card never shows the resolver's detail line (pa
   assert.match(html, /needs repair: step 3\./);
   assert.doesNotMatch(html, /ABCPE1234F/);
   assert.doesNotMatch(html, /error after/);
+});
+
+test("D-rev28: [run it] sends the order action the card carries (stored on the run it starts)", () => {
+  const data = { markdown: "I know this one: play a song.", known: { subagentId: ID, name: "play a song", taskText: "play husn song", orderAction: "play" } };
+  const card = REGISTRY.text.versions[1]!.data.safeParse(data);
+  assert.ok(card.success, "the card keeps the router's action");
+  const ok = zTemplateAction.safeParse({ type: "run_start", subagentId: ID, taskText: "play husn song", orderAction: "play" });
+  assert.ok(ok.success);
+  assert.equal(zTemplateAction.safeParse({ type: "run_start", subagentId: ID, orderAction: "dance" }).success, false, "only ROUTE_ACTIONS");
 });
