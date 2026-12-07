@@ -50,13 +50,17 @@ export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: stri
       super(url, { headers: { Origin: o.extOrigin } });
     }
   }
+  // Every timer the worker makes is cleared when the session closes (its reconnect timers must not outlive it).
+  const timers = new Set<NodeJS.Timeout>();
+  let closed = false;
+  const track = (t: NodeJS.Timeout) => (closed ? (clearTimeout(t), clearInterval(t), t) : (timers.add(t), t));
   const sandbox: Record<string, unknown> = {
     chrome: shim.chrome,
     fetch: hostFetch,
     WebSocket: HostWebSocket,
     URL, URLSearchParams, AbortSignal, AbortController, TextEncoder, TextDecoder, Headers, Response, Request, Blob, FormData,
     crypto: globalThis.crypto, atob, btoa, structuredClone, performance, queueMicrotask,
-    setTimeout, clearTimeout, setInterval, clearInterval,
+    setTimeout: (f: () => void, ms?: number) => track(setTimeout(f, ms)), clearTimeout, setInterval: (f: () => void, ms?: number) => track(setInterval(f, ms)), clearInterval,
     console: { log() {}, info() {}, debug() {}, warn() {}, error: (...a: unknown[]) => console.error("[worker]", ...a.map((x) => (x instanceof Error ? x.message : typeof x))) },
     // The device label in the app's device list: "FINORCH browser" (device.ts browserLabel reads the user-agent brands).
     navigator: { userAgent: "FINORCH-browser", userAgentData: { brands: [{ brand: "FINORCH" }] } },
@@ -71,6 +75,10 @@ export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: stri
     app: (m) => shim.external(m, o.appOrigin),
     panel: (m) => shim.panel(m),
     storage: shim.session.data,
-    close: () => browser.close(),
+    close: () => {
+      closed = true;
+      for (const t of timers) (clearTimeout(t), clearInterval(t));
+      browser.close();
+    },
   };
 }
