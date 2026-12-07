@@ -122,6 +122,16 @@ function pressOn(tab: Tab, target: Element): void {
   }
 }
 
+const NESTED_SEL = "h1,h2,h3,h4,h5,h6,img,picture,video,li";
+const CONTROL_SEL = "button,input[type=submit],input[type=button],input[type=image],[role=button],[role=tab],[role=link],a[href]";
+const GUARD_SEL = "form, dialog, [role=dialog], [role=alertdialog]";
+
+/** Mirror of execute.ts rowHoldsGate. */
+function rowHoldsGate(tab: Tab, row: Element): boolean {
+  if (gateOfControl("button", `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}`.trim(), false, true) !== undefined) return true;
+  return Array.from(row.querySelectorAll(CONTROL_SEL)).slice(0, 30).some((c) => looksLikeGate(tab, c));
+}
+
 function looksLikeGate(tab: Tab, el: Element): boolean {
   const w = tab.window;
   const input = el instanceof w.HTMLInputElement;
@@ -129,8 +139,19 @@ function looksLikeGate(tab: Tab, el: Element): boolean {
   return gateOfFacts({
     tag: el.tagName, type: input ? el.type : null, role: el.getAttribute("role"),
     labels: [el.getAttribute("aria-label"), el.getAttribute("title"), own],
-    nested: !input && el.querySelector("h1,h2,h3,h4,h5,h6,img,picture,video,li") !== null,
+    nested: !input && el.querySelector(NESTED_SEL) !== null,
   }) !== undefined;
+}
+
+/** Mirror of execute.ts retryInfo: a row wrapper is guarded when it holds a real gate control (rowHoldsGate). */
+function retryInfo(tab: Tab, el: Element, row: Element | null, editable: boolean): Parameters<typeof mayRetry>[0] {
+  const rowName = row && row !== el ? `${row.getAttribute("aria-label") ?? ""} ${row.getAttribute("title") ?? ""}` : "";
+  const guarded = [el, row].some((n) => !!n && !!n.closest(GUARD_SEL)) || (!!row && row !== el && rowHoldsGate(tab, row));
+  return {
+    tag: el.tagName, type: el.getAttribute("type"), role: roleOf(el),
+    name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${(el.textContent ?? "").slice(0, 200)} ${rowName}`.trim(),
+    inForm: !!el.closest("form"), editable, guarded,
+  };
 }
 
 async function click(tab: Tab, el: Element): Promise<ExecReply> {
@@ -139,11 +160,7 @@ async function click(tab: Tab, el: Element): Promise<ExecReply> {
   const a = aimTarget(el, hitOf(el));
   const row = (el.closest("[tabindex]") as HTMLElement | null) ?? null;
   const editable = !!el.closest('[contenteditable="true"]') || !!el.querySelector('input,textarea,[contenteditable="true"]');
-  const retry = mayRetry({
-    tag: el.tagName, type: el.getAttribute("type"), role: roleOf(el),
-    name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${(el.textContent ?? "").slice(0, 200)}`.trim(),
-    inForm: !!el.closest("form"), editable, guarded: !!el.closest("form,[role=dialog],[role=alertdialog]") || looksLikeGate(tab, el),
-  });
+  const retry = mayRetry(retryInfo(tab, el, row, editable));
   const ways = clickWays({ retry, otherTarget: a.usedHit, space: [el, row].some((n) => n && (roleOf(n) === "button" || roleOf(n) === "checkbox")) });
   const self = [el, ...(row ? [row] : [])];
   const startUrl = tab.url;
@@ -275,9 +292,14 @@ export async function approvedClick(tab: Tab, target: ApproveTarget, pageSig: st
   const el = at.refs[m.id];
   if (!el) return { ok: false, failure: "not_found" };
   const w = tab.window;
-  const own = el instanceof w.HTMLInputElement ? el.value : (el.textContent ?? "").slice(0, 200);
-  const role = el instanceof w.HTMLAnchorElement ? "link" : "button";
-  const kind = gateOfControl(role, `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${own}`)?.kind;
+  const input = el instanceof w.HTMLInputElement;
+  if (input && !["submit", "button", "reset", "image"].includes(el.type)) return { ok: false, failure: "gate" };
+  // Same call as the extension's approvedClick (execute.ts): each own label judged alone, an approved target is a button.
+  const kind = gateOfFacts({
+    tag: el.tagName, type: input ? el.type : null, role: input || el instanceof w.HTMLAnchorElement ? null : "button",
+    labels: [el.getAttribute("aria-label"), el.getAttribute("title"), input ? el.value : (el.textContent ?? "").slice(0, 200)],
+    nested: !input && el.querySelector(NESTED_SEL) !== null,
+  })?.kind;
   if (!mayApprovedClick(kind)) return { ok: false, failure: "refused" };
   pressOn(tab, el);
   await tab.settle();

@@ -58,7 +58,7 @@ export function stop(): void {
 }
 
 /** The run is over or no longer this device's: forget it. */
-async function endRun(): Promise<void> {
+export async function endRun(): Promise<void> {
   stop();
   await endRunSession([OUTBOX_KEY]); // A4: forgets the run and starts the idle clock now
 }

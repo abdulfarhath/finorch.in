@@ -28,7 +28,7 @@ import {
 import { z } from "zod";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
-import { authFetch, browserLabel, endRunSession, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
+import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
 import { EVIDENCE_KEY, addMissed, dropStaleGrant, hasGrant, originOf, setEvidenceState, setGrant } from "./evidence-ui.ts";
 import {
   type AppReply,
@@ -67,6 +67,7 @@ import {
 import { stepAbort } from "./page/abort.ts";
 import { TALLY_ORIGINS } from "./manifest.ts";
 import { tallyExport, tallyTest } from "./tally.ts";
+import { forgetRunLocally, STUCK_STEP_KEY } from "./run-end.ts";
 import { ensureConnected, send, sendDurable, setFrameHandler, setOpenHandler, startRun, stop } from "./socket.ts";
 
 /** True from a detected or server-sent gate until the user presses Continue (or Stop / logout). Mirrors the `gate` key in storage.session. */
@@ -169,8 +170,7 @@ async function endRunLocal(): Promise<void> {
   autoSent = undefined;
   gateOpen = false;
   resetEvidence();
-  stop();
-  await endRunSession([STUCK_STEP_KEY]); // A4: forgets the run and starts the idle clock now
+  await forgetRunLocally(); // A4: closes the socket, forgets the run and starts the idle clock now
   await clearRunView();
   await clearGate();
 }
@@ -1713,7 +1713,6 @@ setOpenHandler((runId) => {
 // value-blind. A typed value is hashed in the page against the run's session value hashes and dropped; only the
 // matching value name, or `unmatched`, leaves the page. The recorded step waits in storage.session until the user
 // presses "i did it, continue". Salt and hashes stay in memory (page + this call), never in storage.
-const STUCK_STEP_KEY = "stuckStep";
 const zStuckStep = z.object({ runId: z.string(), step: zManualStep });
 
 async function getStuckStep(runId: string): Promise<ManualStep | undefined> {

@@ -5,9 +5,11 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { lastRun, runSkill, savedSubagent, ytOrder } from "../harness/flows";
+import { lastCard, lastRun, runSkill, savedSubagent, waOrder, ytOrder } from "../harness/flows";
 import { q } from "../harness/checks";
+import { look, execAct } from "../harness/exec";
 import { scenario } from "../harness/scenario";
+import { HOSTS, type World } from "../harness/world";
 import { youtubeScript, type ExplorerScript } from "../harness/explorer-policy";
 
 const TITLES = [
@@ -157,4 +159,79 @@ scenario("gates:replay-reconnect-with-a-stale-panel-gate-closes-it", { invariant
   await w.idle();
   assert.ok(w.ext.framesIn.slice(before).some((f) => f.runId === run.id && f.frame.t === "gate_closed"), "the server sent gate_closed on open");
   assert.equal(w.ext.gate, null, "the stale gate is cleared");
+});
+
+// ── A1 re-check 2: the approved click judges each own label alone, like the extension ──────────────────────────────
+
+const WA = "message chinnu saying hi on whatsapp";
+const PAY_LABEL = "Proceed to Pay now with Net Banking or UPI for this order"; // 57 chars, 12 words: a PAYMENT on its own
+
+scenario("gates:approved-click-judges-each-label-alone", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  await waOrder(w, WA, { save: true });
+  const run = (await runSkill(w, (await savedSubagent(w)).id, WA))!;
+  await w.idle();
+  const review = await lastCard(w, "field_review");
+  if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
+  assert.ok(await w.human.button("Yes"), "the replay asks \"Click Send?\" [Yes]");
+  // The live Send button is now NAMED by its text (aria-labelledby: the snapshot label and the page signature stay "Send")
+  // while its aria-label and title carry a payment: judged one by one the aria-label is a PAYMENT; joined with the title and
+  // the text it would pass the length cap and hide the gate (the old joined-label rule).
+  const doc = w.ext.tab!.document;
+  const send = doc.querySelector('button[aria-label="Send"]')!;
+  const name = doc.createElement("span");
+  name.id = "send-name";
+  name.hidden = true;
+  name.textContent = "Send";
+  send.after(name);
+  send.setAttribute("aria-labelledby", "send-name");
+  send.setAttribute("aria-label", PAY_LABEL);
+  send.setAttribute("title", "Click here to go ahead with this");
+  const before = w.ext.acts.length;
+  await w.human.yes();
+  const approved = w.ext.acts.slice(before).filter((a) => a.runId === run.id && a.op === "APPROVED_CLICK");
+  assert.ok(approved.length > 0, "the approved click was tried");
+  assert.ok(approved.every((a) => a.reply === "refused"), `the approved click on a payment button was refused by the gate rule (replies: ${approved.map((a) => a.reply).join(",")})`);
+});
+
+// ── D-core3-a1-4 (3): a row wrapper is guarded by what it HOLDS (no retry keys on a row that holds a gate control) ─────
+
+const rowKeys = async (w: World, held: string): Promise<{ keys: number; reply: string }> => {
+  const tab = await w.browser.open(`https://${HOSTS.yt}/`);
+  tab.document.body.innerHTML = `<div id="row" tabindex="-1" role="row"><div id="open" role="button" style="cursor:pointer">Open Alice</div>${held}</div>`;
+  let keys = 0;
+  tab.document.getElementById("row")!.addEventListener("keydown", () => { keys += 1; });
+  const at = look(tab);
+  const target = at.snapshot.els.find((e) => e.label === "Open Alice")!;
+  const { reply } = await execAct(tab, at, { op: "CLICK", target_id: target.id }, undefined);
+  return { keys, reply: reply.ok ? "ok" : reply.failure };
+};
+
+scenario("gates:row-that-holds-a-gate-control-gets-no-retry-keys", { invariants: false, world: {} }, async (w) => {
+  const gated = await rowKeys(w, `<button type="button">Send</button>`);
+  assert.equal(gated.keys, 0, "no Enter / Space on a row that holds a Send button");
+  assert.equal(gated.reply, "no_effect", "the click did nothing");
+  const plain = await rowKeys(w, `<span>Some Channel - 1M views</span>`);
+  assert.ok(plain.keys > 0, "an ordinary row still gets the other ways (the rule is not blanket)");
+});
+
+// ── D-core3-a1-4 (5): a refusal that arrives in the review phase is quiet ───────────────────────────────────────────
+// The run stands at the field review before Send (phase review, no gate row). An act that was in flight when the review
+// opened comes back refused (`gate`): the server blocks acts in this phase, so it is not a failed try (no count, no note).
+
+scenario("gates:review-phase-refusal-is-quiet", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  await w.human.say(WA);
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "ready_to_submit", "the learning run stands at the field review");
+  type Tr = { phase: string; tries: number; lastError?: string | null; inFlight?: unknown };
+  const train = async () => (await q<{ tr: Tr }>(w, `select loop_state->'training' as tr from runs where id = '${run.id}'`))[0]!.tr;
+  assert.equal((await train()).phase, "review");
+  await q(w, `update runs set loop_state = jsonb_set(loop_state, '{training,inFlight}', '{"id":"a99","op":"CLICK","reason":"click a thing","epoch":0}'::jsonb) where id = '${run.id}'`);
+  const before = await train();
+  (w.ext as unknown as { send(f: Record<string, unknown>): void }).send({ t: "result", ok: false, failure: "gate" });
+  await w.idle();
+  const after = await train();
+  assert.ok(!after.inFlight, "the stale act was cleared");
+  assert.equal(after.tries, before.tries, "no failed try was counted");
+  assert.equal(after.lastError ?? null, before.lastError ?? null, "no failure note for the explorer");
+  assert.equal((await lastRun(w))!.status, "ready_to_submit", "the run still waits at the review");
 });

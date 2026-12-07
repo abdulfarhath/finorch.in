@@ -107,22 +107,37 @@ test("ext-build:no-idle-logout-during-run", async () => {
   g.chrome = {
     storage: {
       session: {
-        get: async (keys: string[]) => Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]])),
+        get: async (keys: string | string[]) => Object.fromEntries([keys].flat().filter((k) => k in store).map((k) => [k, store[k]])),
         set: async (patch: Record<string, unknown>) => void Object.assign(store, patch),
         remove: async (keys: string | string[]) => void [keys].flat().forEach((k) => delete store[k]),
       },
     },
   };
-  const { endRunSession, getSession, idleExpired } = await import("../../../../extension/src/device");
+  const { getSession, idleExpired } = await import("../../../../extension/src/device");
+  const { endRun } = await import("../../../../extension/src/socket");
+  const { forgetRunLocally, STUCK_STEP_KEY } = await import("../../../../extension/src/run-end");
   const device = { token: "t", label: "b" };
   const stale = Date.now() - IDLE_MS - 60_000; // 31 minutes of the user's silence
   assert.equal(idleExpired({ device, lastActivity: stale }), true, "an idle device with no run is logged out");
   assert.equal(idleExpired({ device, lastActivity: stale, runId: "run-1" }), false, "a live run pauses the idle timer");
-  // A run longer than 30 minutes ends (socket.ts endRun / background.ts endRunLocal call endRunSession).
-  Object.assign(store, { device, lastActivity: stale, runId: "run-1", conn: "open", extra: 1 });
-  await endRunSession(["extra"]);
-  const s = await getSession();
-  assert.equal(s.runId, undefined, "the run is forgotten");
-  assert.equal("extra" in store, false, "the caller's own keys go too");
-  assert.equal(idleExpired(s), false, "right after a long run the owner is not logged out: the clock restarted");
+  // A run longer than 30 minutes ends by either real path; each must forget the run AND restart the idle clock.
+  const ends: [string, () => Promise<void>, string][] = [
+    ["socket.ts endRun (the server closed with 1000 / 4004, or the token route said 403 / 404 / 409 / 410)", endRun, "outbox"],
+    ["run-end.ts forgetRunLocally (the stop button, background.ts endRunLocal)", forgetRunLocally, STUCK_STEP_KEY],
+  ];
+  for (const [name, end, ownKey] of ends) {
+    for (const k of Object.keys(store)) delete store[k];
+    Object.assign(store, { device, lastActivity: stale, runId: "run-1", conn: "open", [ownKey]: { runId: "run-1" } });
+    await end();
+    const s = await getSession();
+    assert.equal(s.runId, undefined, `${name}: the run is forgotten`);
+    assert.equal(ownKey in store, false, `${name}: the path's own key goes too`);
+    assert.equal(idleExpired(s), false, `${name}: right after a long run the owner is not logged out: the clock restarted`);
+  }
+  // Neither end may bypass the shared helper with a bare session.remove of the run keys (the old code, no clock restart).
+  const { readFileSync } = await import("node:fs");
+  for (const f of ["socket.ts", "background.ts"]) {
+    const src = readFileSync(new URL(`../../../../extension/src/${f}`, import.meta.url), "utf8");
+    assert.ok(!/session\.remove\(\s*\[\s*"runId"/.test(src), `${f} does not remove runId by hand`);
+  }
 });
