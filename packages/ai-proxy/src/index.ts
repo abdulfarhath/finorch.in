@@ -1,4 +1,4 @@
-export { AiError, type AiErrorCode, type CallCtx, call, setModelTransport, type ModelTransport } from "./call.ts";
+export { AiError, BRAIN_DAY_CAP, tokens as weightedTokens, runCapUsed, type AiErrorCode, type CallCtx, call, setModelTransport, type ModelTransport } from "./call.ts";
 export { sealApiKey, testApiKey, testStoredApiKey as testStoredKey } from "./keys.ts";
 // loadPrompt / render / strings: the eval runner builds the exact request call() sends (dry run, no API call).
 export { loadPrompt, render, type CodeTool, type PromptName } from "./prompts.ts";

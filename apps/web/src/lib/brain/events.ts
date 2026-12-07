@@ -7,14 +7,13 @@
  * humanStep (stuck), finish (done / failed), pauseWith (failed); engine/loop.ts the replay your_turn (gate),
  * missing_data (value), result (done) and paused error (failed) cards. Use `brainEventLater(userId, runId, kind)`
  * there. D-rev10: facts are read in one short tx, the model call has its own tx (call() needs one for the caps and
- * the ai_usage row; the run's `runId` is in it, so the run's token cap counts it), the card goes in a second short
+ * the ai_usage row; the run's `runId` is in it for the ai_usage row; CORE3 A3: brain calls never charge the run's cap), the card goes in a second short
  * tx. A pause for a token limit or a missing key gets no sentence (it would spend or fail one more call).
  */
 import { AiError } from "@orchesh/ai-proxy";
 import { chatOfRun, eq, runs, withUser, type Tx } from "@orchesh/db";
 import { appDb } from "../db";
 import { later } from "../later";
-import { runTokenCap } from "../engine/explorer";
 import { appendCard, textCard } from "../orchestrator-chat";
 import { brainOn, modelThink } from "./brain";
 import type { BrainEventKind } from "./context";
@@ -38,9 +37,8 @@ function realSteps(userId: string, runId: string): EventSteps {
     think: (f) => async (vars, allowed) => {
       // An AiError is caught inside the tx so it commits: the failed request's ai_usage row is kept (call.ts note).
       const r = await db(async (tx) => {
-        const cap = f.mode === "training" ? await runTokenCap(tx, userId) : undefined;
         try {
-          return { ok: await modelThink({ tx, userId, runId, sessionId: f.sessionId, ...(cap ? { runTokenCap: cap } : {}) })(vars, allowed) };
+          return { ok: await modelThink({ tx, userId, runId, sessionId: f.sessionId })(vars, allowed) };
         } catch (e) {
           if (e instanceof AiError) return { err: e };
           throw e;

@@ -198,7 +198,7 @@ export interface HandleDeps {
    * values saved and masked) and returns its pick: an intent from `allowed` and its words. null: no answer.
    */
   /** D-rev28: + the brain's reading of the message as a task: `action` (ROUTE_ACTIONS) and the `site` it names. */
-  classify(chatId: string, text: string, view: { state: ControllerState; allowed: IntentName[] }): Promise<{ intent: unknown; reply: string; tools?: readonly unknown[]; action?: string; site?: string } | null>;
+  classify(chatId: string, text: string, view: { state: ControllerState; allowed: IntentName[] }): Promise<{ intent: unknown; reply: string; tools?: readonly unknown[]; action?: string; site?: string } | { failed: string } | null>;
   /** Stores the user's words when no model call does it ("/" command, brain off, a secret not kept). */
   appendUser(chatId: string, text: string): Promise<void>;
   /** The one reply to a chat message (with the controller's own buttons, when it gives some). */
@@ -261,9 +261,6 @@ export function secretGuard(s: ControllerState, text: string): boolean {
   if (text.includes("?")) return false;
   return looksLikeSecretReply(text) || namesSecret(text);
 }
-
-/** D-rev28: states where a run is live: words may be for it. */
-const LIVE: ReadonlySet<string> = new Set(["running", "waiting_user", "needs_repair"]);
 
 /** "Is this for the running <name> task, or a new task?" with [for this task] [new task] (the words carried again). */
 async function whichTask(chatId: string, text: string, as: "steer" | "answer", deps: HandleDeps): Promise<{ reply: string; buttons: ReplyButton[] }> {
@@ -360,6 +357,8 @@ async function pick(chatId: string, ev: UserEvent, s: ControllerState, allowed: 
   }
   const out = await deps.classify(chatId, text, { state: s, allowed });
   if (!out) return { reply: CONTROL_TERMS.noThink, thinkFailed: true };
+  // CORE3 A3: a failed call (cap, AiError) says why in one fixed line; it is never the which-task question.
+  if ("failed" in out) return { reply: CONTROL_TERMS.thinkFailed[out.failed] ?? CONTROL_TERMS.thinkFailed.other!, thinkFailed: true };
   const p = zIntent.safeParse(out.intent);
   // The tool enum holds only `allowed`; a pick outside it (or a broken one) runs nothing (I8: never a false promise).
   if (!p.success || !allowed.includes(p.data.intent)) return { reply: notNow(allowed) };
@@ -501,10 +500,7 @@ export async function handleUserEvent(chatId: string, event: UserEvent, deps: Ha
   };
 
   const picked = await pick(chatId, event, view, allowed, deps);
-  // D-rev28: the brain call failed while a run is live: its words never go to the run on a guess; one question.
-  if ("reply" in picked && picked.thinkFailed && words && LIVE.has(view.name) && deps.sameTask) {
-    return done(view, { intent: null, action: null, ok: false, ...(await whichTask(chatId, event.text, view.wait === "answer" ? "answer" : "steer", deps)) });
-  }
+  // CORE3 A3: a failed brain call is one honest line (pick): its words never go to the run and never raise the which-task question.
   if ("reply" in picked) return done(view, { intent: null, action: null, ok: false, reply: picked.reply, ...(picked.buttons ? { buttons: picked.buttons } : {}) });
   // D-rev28: words for the live run (a steer; an answer at wait:answer, not a site or rule card's) go to it only when
   // they are the same task. Another task or another named site: a new order (A7: its own chat). Not known: ask.

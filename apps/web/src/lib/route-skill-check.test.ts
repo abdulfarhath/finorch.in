@@ -83,3 +83,13 @@ test("D-rev32 (3): the brain's site by name: a known host's name, else unknown (
   assert.equal(siteVerdict(undefined, "youtube.com", known), "none");
   assert.equal(siteVerdict("", "youtube.com", known), "none");
 });
+
+test("CORE3 A3c: the remembered [for this task] only turns unknown into same_task; a clear other action stays an order or a question", async () => {
+  const { sameTaskRemembered } = await import("./route-skill-check");
+  assert.equal(sameTaskRemembered("unknown", "play", "other", true), "same_task");
+  assert.equal(sameTaskRemembered("unknown", "play", null, true), "same_task");
+  assert.equal(sameTaskRemembered("order", "play", "send_email", true), "order", "an order is never changed");
+  assert.equal(sameTaskRemembered("unknown", null, "send_email", true), "unknown", "no stored action and a clear action: still asked");
+  assert.equal(sameTaskRemembered("unknown", null, "other", true), "same_task");
+  assert.equal(sameTaskRemembered("unknown", "play", "other", false), "unknown", "not remembered: asked");
+});

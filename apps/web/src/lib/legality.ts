@@ -363,6 +363,7 @@ const AI_ERROR: Record<AiError["code"], string> = {
   pii_blocked: "The terms text still looked like personal data, so it was not sent to the AI. No rule was proposed.",
   no_key: "Add your Anthropic API key in Settings first.",
   cap_month: "The monthly AI token limit is reached. Raise it in Settings.",
+  cap_brain: "The chat budget for today is used. Try again tomorrow.",
   cap_run: "The AI token limit is reached.",
   cap_turns: "The AI turn limit is reached.",
   invalid_output: "The AI answer did not match the rule format. No rule was proposed. Try again.",

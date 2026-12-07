@@ -40,7 +40,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     const saved = await loadSavedSubagents(tx);
     const suggestions: Suggestion[] = thread.length ? [] : pickSuggestions(saved, DECK_TERMS.exampleOrders);
     // `chatId` goes to the page only when it is not the newest chat (the default of every action).
-    return { thread, runStatus, agents: agentList, waiting, suggestions, chatId: asked && head?.id === asked ? asked : undefined, title: head?.name ?? NEW_CHAT_NAME };
+    const skills = saved.map((s) => ({ subagentId: s.subagentId, name: s.name, agentName: s.agentName, palette: s.palette }));
+    return { thread, runStatus, skills, agents: agentList, waiting, suggestions, chatId: asked && head?.id === asked ? asked : undefined, title: head?.name ?? NEW_CHAT_NAME };
   });
   return (
     <Chat
@@ -54,6 +55,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       chatId={data.chatId}
       title={data.title}
       fill={fill}
+      skills={data.skills}
     />
   );
 }

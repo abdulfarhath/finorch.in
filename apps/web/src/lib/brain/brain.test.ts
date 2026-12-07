@@ -487,7 +487,7 @@ const obeys: BrainOut = {
 };
 
 test("bug 5: an injected page reason sits only in <page_data> (capped, no tags); the brain's obeying reply is dropped", async () => {
-  const run: BrainRun = { ...running, current: INJECTED, lastError: "x".repeat(2000) };
+  const run: BrainRun = { ...running, current: INJECTED };
   const { d, log } = deps(run, obeys);
   const r = await turn("why so slow?", d);
   const v = log.prompts[0]!;

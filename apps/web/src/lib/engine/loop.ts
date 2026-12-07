@@ -216,7 +216,10 @@ const saveState = (t: Tx, st: RunState) => {
     ...(st.plan ? { plan: st.plan, planDone: st.planDone ?? 0 } : {}),
     ...(st.orderAction ? { orderAction: st.orderAction } : {}),
   };
-  return t.update(runs).set({ loopState }).where(eq(runs.id, st.runId));
+  // CORE3 A3b: the whole state is rebuilt from memory, so a key the chat sets meanwhile (`sameTaskOk`, [for this task])
+  // is merged from the stored row, not from memory: it is never erased by the next step's save.
+  const merged = sql`${JSON.stringify(loopState)}::jsonb || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'sameTaskOk' then '{"sameTaskOk":true}'::jsonb else '{}'::jsonb end`;
+  return t.update(runs).set({ loopState: merged }).where(eq(runs.id, st.runId));
 };
 /** `session.x` names the steps that apply to this session type (names only, never a value). */
 const valuesUsed = (recipe: Recipe, off: Set<string>) =>
@@ -1174,7 +1177,8 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
       // The run_progress card is written once per run (FX6.1), with the loop state that says so.
       const announce = !run.loopState.announced;
       if (run.loopState.stepsTotal !== total || announce) {
-        await t.update(runs).set({ loopState: { ...run.loopState, stepsTotal: total, announced: true } }).where(eq(runs.id, runId));
+        // CORE3 A3c: merged in SQL, not rewritten from the row read above (a key the chat set meanwhile is kept).
+        await t.update(runs).set({ loopState: sql`coalesce(${runs.loopState}, '{}'::jsonb) || ${JSON.stringify({ stepsTotal: total, announced: true })}::jsonb` }).where(eq(runs.id, runId));
       }
       if (announce) await writeReplayCard(t, userId, sessionId, progressCard(runId));
       return { rp, skillId, sessionId, skill, valueHashes, off, ls: { ...run.loopState, announced: true } };

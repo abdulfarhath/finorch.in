@@ -48,7 +48,7 @@ import { runName } from "@/lib/list-format";
 import { fillFromOrder } from "@/lib/order-values";
 import { knownCard } from "@/lib/known-subagent";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
-import { orderHost, ROUTE_ACTIONS, sameTaskOf, siteVerdict, type RouteAction } from "@/lib/route-skill-check";
+import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
@@ -73,7 +73,6 @@ import { chatContext, siteKey } from "@/lib/memory/memory";
 import { keepRule, userTextsOf, valueCheck } from "@/lib/memory/server";
 import { SessionActionError, addAskedValue, filledValueNames } from "@/lib/sessions";
 import { scopeRunValues } from "@/lib/start-values";
-import { runTokenCap } from "@/lib/engine/explorer";
 import { putSessionText, submitMissingData } from "@/lib/sessions-api";
 import { cleanHost, extractHosts, MAX_HOSTS, ruleCardAgain, siteCards, savedSkillHosts } from "@/lib/site-check";
 import { guessStartUrl, subagentStartUrl, trainingStartUrl } from "@/lib/start-url";
@@ -285,6 +284,7 @@ function liveDeps(out: ControlOut): HandleDeps {
       const facts = async () => (loaded ??= await loadBrainFacts(tx, chatId));
       const sessionOf = async () => (await facts()).sessionId ?? (await userSession(tx, user.id)).id;
       const openRun = () => (loaded && runIsOpen(loaded.facts.run) ? loaded.runId : null);
+      let failCode: string | undefined;
       const pick = await brainTurn(text, {
         // D-rev10: + the value names the session already holds (a typed value never replaces one without claim words).
         facts: async () => {
@@ -301,14 +301,15 @@ function liveDeps(out: ControlOut): HandleDeps {
           return r.filled;
         },
         appendUser: (t, o) => appendCard(tx, user.id, "user", textCard(t), { chatId, ...(o.order ? { order: true as const } : {}), ...(out.msgId ? { id: out.msgId } : {}) }),
-        // D-rev10: the open run's id (and its cap) in ctx, so brain calls count against the run's token cap.
+        // CORE3 A3: the open run's id is in ctx so the ai_usage row names the run (R11), but brain chat calls never
+        // charge the run's token cap (call.ts): they have their own daily budget (BRAIN_DAY_CAP).
         think: async (vars, allowed) => {
           const runId = openRun();
-          const cap = runId && loaded?.facts.run?.mode === "training" ? await runTokenCap(tx, user.id) : undefined;
-          return modelThink({ tx, userId: user.id, sessionId: await sessionOf(), ...(runId ? { runId } : {}), ...(cap ? { runTokenCap: cap } : {}) })(vars, allowed);
+          return modelThink({ tx, userId: user.id, sessionId: await sessionOf(), ...(runId ? { runId } : {}) })(vars, allowed);
         },
+        onThinkFail: (code) => { failCode = code; },
       }, { controller: controllerText(view.state, view.allowed), allowed: view.allowed });
-      if (!pick) return null;
+      if (!pick) return failCode ? { failed: failCode } : null;
       out.plan = pick.steps;
       out.tok = pick.tok;
       return { intent: pick.intent, reply: pick.reply, tools: pick.tools, ...(pick.action ? { action: pick.action } : {}), ...(pick.site ? { site: pick.site } : {}) };
@@ -328,7 +329,9 @@ function liveDeps(out: ControlOut): HandleDeps {
       if (site === "unknown") return "unknown";
       const prev = await chatOrderAction(tx, chatId);
       const now = said.action && (ROUTE_ACTIONS as readonly string[]).includes(said.action) ? (said.action as RouteAction) : null;
-      return sameTaskOf(prev, now);
+      // CORE3 A3b: [for this task] only answers the question; another action still starts a new order (D-rev28).
+      const v = sameTaskOf(prev, now);
+      return sameTaskRemembered(v, prev, now, await runSameTaskOk(tx, chatId));
     }),
     runName: (chatId) => withRequestUser(async (tx) => {
       const runId = (await chatTaskStateOf(tx, chatId))?.runId;
@@ -766,6 +769,17 @@ async function noteOrderAction(tx: Tx, out: { start?: { run_id?: string }; site?
 }
 
 /** The chat's stored order action (its current run's), or null. */
+/** CORE3 A3: loop_state.sameTaskOk, set by [for this task]; read for the chat's live run. */
+async function runSameTaskOk(tx: Tx, chatId: string): Promise<boolean> {
+  const runId = (await chatTaskStateOf(tx, chatId))?.runId;
+  if (!runId) return false;
+  const [r] = await tx.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
+  return (r?.ls as { sameTaskOk?: boolean } | null)?.sameTaskOk === true;
+}
+async function rememberSameTask(tx: Tx, runId: string): Promise<void> {
+  await tx.execute(sql`update runs set loop_state = jsonb_set(coalesce(loop_state, '{}'::jsonb), '{sameTaskOk}', 'true'::jsonb, true) where id = ${runId}`);
+}
+
 async function chatOrderAction(tx: Tx, chatId: string): Promise<RouteAction | null> {
   const runId = (await chatTaskStateOf(tx, chatId))?.runId;
   if (!runId) return null;
@@ -965,6 +979,30 @@ export async function newChat(input?: unknown): Promise<{ chatId?: string; error
   revalidate("/");
   revalidate("/agents");
   return { chatId };
+}
+
+/**
+ * The menu's home icon with a chat open: home is "the chat", and it shows the newest chat, so when the open chat is the
+ * newest one a plain link to "/" changes nothing. Home must show a fresh order box: a new empty chat is made unless the
+ * newest chat is already empty (clicking home twice makes one chat, not two). `from` is the newest chat before this
+ * call, so the page can put the chat's own address (`/?chat=`) in the history first and back returns to it.
+ */
+export async function openHome(input?: unknown): Promise<{ from?: string; error?: string }> {
+  const open = zWhere.safeParse(input ?? {}).data?.chatId;
+  const from = await withRequestUser(async (tx, user) => {
+    const newest = await currentChatId(tx);
+    const used = newest ? (await tx.select({ n: sql<number>`count(*)::int` }).from(messages).where(eq(messages.chatId, newest)))[0]!.n > 0 : false;
+    if (newest && !used) return undefined;
+    for (const old of new Set([newest, open].filter((x): x is string => !!x))) {
+      siteAsks.delete(askKey(user.id, old));
+      dropHeldStarts(user.id, old);
+    }
+    await newOrderChat(tx, { userId: user.id });
+    return newest ?? undefined;
+  });
+  revalidate("/");
+  revalidate("/agents");
+  return { from: from ?? undefined };
 }
 
 // ── refusals ───────────────────────────────────────────────────────────────
@@ -1743,6 +1781,8 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
           const d = zOrder.safeParse({ text: a.text, ...(where.chatId ? { chatId: where.chatId } : {}), ...(where.sessionId ? { sessionId: where.sessionId } : {}) });
           return d.success ? giveOrder(d.data) : { error: "Invalid action." };
         };
+        // CORE3 A3: [for this task] is remembered on the run (loop_state.sameTaskOk).
+        if (a.as !== "new") await inChat((tx) => rememberSameTask(tx, a.runId));
         return runButton(a.runId, where, intent, { text: a.text, ...(a.as === "new" ? { other: asOrder } : {}) });
       }
 

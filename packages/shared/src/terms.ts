@@ -919,6 +919,22 @@ export const CONTROL_TERMS = {
   whichTask: (name: string) => `Is this for the running ${name} task, or a new task?`,
   /** D-rev33: the which-task question when the words look like a secret or personal data: no buttons carry them. Value-blind. */
   sayAgainNoSecret: "Please say it again without the secret (I type secrets from your saved values).",
+  /**
+   * CORE3 A3: the brain could not answer. One honest line that names the reason in plain words, chosen by the AiError
+   * code. Never the which-task question; the user's words never go to the run on a failed call.
+   */
+  thinkFailed: {
+    cap_run: "I hit this task's token limit, so I cannot answer now. Raise the limit in Settings.",
+    cap_month: "I hit your monthly token limit, so I cannot answer now. Raise it in Settings.",
+    cap_brain: "I used my chat budget for today, so I cannot answer now. Try again tomorrow.",
+    cap_turns: "I used all my tries for this step, so I cannot answer now.",
+    no_key: "I have no AI key to use. Add one in Settings.",
+    api: "The AI service did not answer. Say it again in a moment.",
+    api_rejected: "The AI service refused my request. Check your key in Settings.",
+    invalid_output: "The AI service gave me an answer I could not use. Say it again.",
+    pii_blocked: "I did not send that to the AI: it looks like personal data.",
+    other: "I could not think about that just now. Say it again in a moment.",
+  } as Record<string, string>,
   forThisTask: "for this task",
   newTask: "new task",
   done: {

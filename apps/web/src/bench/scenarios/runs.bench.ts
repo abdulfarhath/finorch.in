@@ -5,6 +5,7 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
+import { sql } from "@orchesh/db";
 import { hasColumn } from "../harness/checks";
 import { approveSend, lastCard, lastRun, savedSubagent, waOrder, ytOrder } from "../harness/flows";
 import { i4 } from "../harness/invariants";
@@ -67,6 +68,19 @@ scenario("runs:second-order-in-chat-replays", { world: { wa: { rotate: false, ne
   const second = (await lastRun(w))!;
   assert.equal(second.mode, "replay", "the second matching order in the chat replays the chat's skill");
   assert.equal(w.model.byTool("explore_act").length, asked, "no explorer call");
+});
+
+scenario("runs:replay-keeps-same-task-flag-after-a-step", { world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  // CORE3 A3b: the replay loop rebuilds loop_state at every save; a key the chat set meanwhile must survive it.
+  await waOrder(w, WA, { save: "message a contact" });
+  await w.human.say("message husn saying hello on whatsapp");
+  const rep = (await lastRun(w))!;
+  assert.equal(rep.mode, "replay");
+  await w.db.owner.execute(sql`update runs set loop_state = jsonb_set(loop_state, '{sameTaskOk}', 'true'::jsonb, true) where id = ${rep.id}`);
+  await approveSend(w);
+  const after = (await w.allRuns()).find((r) => r.id === rep.id)!;
+  assert.notEqual(after.status, rep.status, "the replay went on (a step was saved)");
+  assert.equal((after.loopState as { sameTaskOk?: boolean }).sameTaskOk, true, "the flag is still true");
 });
 
 scenario("runs:skill-saved-under-chat-agent", {}, async (w) => {
