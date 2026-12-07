@@ -78,7 +78,7 @@ scenario("stuck-enters-ladder", {
   await ytOrder(w, YT);
   assert.equal(stuckFrames(w), 0, "STUCK did not open a human step");
   assert.match(watching(w), /^Now playing/);
-  const stuckAnswers = explorerCalls(w).filter((r) => /did not run|FIRST visible/.test(r.user)).length;
+  const stuckAnswers = explorerCalls(w).filter((r) => /did not run|FIRST visible/.test(r.msgs.at(-1)!)).length;
   assert.ok(stuckAnswers >= 1, "the model was asked again with the ladder's note");
 });
 
@@ -188,7 +188,7 @@ scenario("ladder-reask-gets-full-table-and-failure-note", { world: { yt: { deadS
   assert.ok(sees.includes(false), "the normal table was trimmed: the last link is not in it");
   const reask = calls.find((r, i) => sees[i]);
   assert.ok(reask, "the re-ask saw the last link: the table was the full one");
-  assert.match(reask!.user, /Code already pressed it another way/, "the re-ask carries the failure note");
+  assert.match(reask!.msgs.at(-1)!, /Code already pressed it another way/, "the re-ask carries the failure note");
   assert.ok(dos(w).filter((a) => a.op === "CLICK").length >= 4, "the model's two presses and both other buttons ran");
 });
 

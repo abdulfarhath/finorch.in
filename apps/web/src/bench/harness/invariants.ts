@@ -134,12 +134,19 @@ export function noEmptySend(w: World): string[] {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The page table's row lines `[id] role "label" state` with the quoted label blanked (R3: labels are visible to the explorer). */
+/**
+ * The page table's row lines `[id] role "label" state` with the quoted label blanked (R3: labels are visible to the explorer).
+ * Only the LAST full table and the page changes after it (the table the model reads now); older tables stay checked
+ * (CORE3 B2b: a value known later must never stay raw in the chat history).
+ */
 function withoutRowLabels(text: string): string {
-  // CORE3 B2: the explorer's chat keeps every page table it was sent, so each <page> block is blanked (the same allowance
-  // as for the one table of a stateless request; nothing else in the request is excused).
-  return text.replace(/<page>[\s\S]*?<\/page>/g, (page) =>
-    page.split("\n").map((l) => l.replace(/^(\[\d+\] \w+) "(?:[^"\\]|\\.)*"/, "$1")).join("\n"));
+  const blocks = [...text.matchAll(/<page>[\s\S]*?<\/page>/g)];
+  let from = blocks.length - 1;
+  while (from > 0 && /^<page>\s*page change/.test(blocks[from]![0])) from--;
+  if (from < 0) return text;
+  const start = blocks[from]!.index!;
+  const page = text.slice(start).split("\n").map((l) => l.replace(/^(\[\d+\] \w+) "(?:[^"\\]|\\.)*"/, "$1")).join("\n");
+  return text.slice(0, start) + page;
 }
 
 /**

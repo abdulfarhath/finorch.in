@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
 import { bindHash } from "@orchesh/db";
-import { DIFF_MARK, diffTable, explorerVars, newPageType, pickTier, SESSION_TAG_NOTE, startsWithTags, valueNamesBlock, withoutSessionText } from "./explorer";
+import { DIFF_MARK, MAX_HISTORY_TOKENS, diffTable, explorerVars, newPageType, overHistoryCap, pickTier, SESSION_TAG_NOTE, startsWithTags, valueNamesBlock, withoutSessionText } from "./explorer";
 import { RULES_HEADING } from "../memory/memory";
 
 test("the value names block explains the [session.x] tag and never holds a value", () => {
@@ -123,12 +123,29 @@ test("B2: the explorer is small by default and large only on one of four trigger
   assert.deepEqual(pickTier({ ...none, schemaFailed: true }), { tier: "large", why: "schema" });
 });
 
-test("B2: a new page type is a new page_sig on an address that already had another one in this run", () => {
+test("B2b: a new page type is a new page_sig on a known address with a dialog or mostly new content, not a chat switch", () => {
   const seen = new Map([["/", new Set(["a"])]]);
-  assert.equal(newPageType(seen, { page_sig: "b", url_path: "/" }), true);
-  assert.equal(newPageType(seen, { page_sig: "a", url_path: "/" }), false, "a known page type");
-  assert.equal(newPageType(seen, { page_sig: "c", url_path: "/results" }), false, "a first visit of an address is plain navigation");
-  assert.equal(newPageType(new Map(), { page_sig: "a", url_path: "/" }), false);
+  const snap = (sig: string, path: string, layer = false) => ({ page_sig: sig, url_path: path, els: layer ? [{ id: 0, role: "button" as const, label: "x", layer: true as const }] : [], text_hashes: [] });
+  assert.equal(newPageType(seen, snap("b", "/", true)), true, "an open dialog on a known address");
+  assert.equal(newPageType(seen, snap("b", "/"), { newPage: true }), true, "most of the page is new");
+  assert.equal(newPageType(seen, snap("b", "/"), { newPage: false }), false, "a chat switch: only the sig changed");
+  assert.equal(newPageType(seen, snap("a", "/", true)), false, "a known page type");
+  assert.equal(newPageType(seen, snap("c", "/results", true)), false, "a first visit of an address is plain navigation");
+  assert.equal(newPageType(new Map(), snap("a", "/", true)), false);
+});
+
+test("B2b: the history is capped in tokens, not in messages", () => {
+  const small = [{ role: "user" as const, content: "x".repeat(400) }];
+  assert.equal(overHistoryCap(small), false);
+  const big = Array.from({ length: 3 }, () => ({ role: "user" as const, content: "x".repeat(MAX_HISTORY_TOKENS * 2) }));
+  assert.equal(overHistoryCap(big), true);
+});
+
+test("B2b: a table with an open dialog is sent whole (the section lines carry the dialog)", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => `[${i}] link "Clip number ${i} with a long title"`);
+  const prev = new Map(rows.map((l, i) => [i, l] as const));
+  const table = ["page_sig: s  url_path: /", "open dialog / new elements (on top of the page; act here first):", '[30] button "Close" new', "rest of the page:", ...rows.slice(1)].join("\n");
+  assert.equal(diffTable(prev, table), undefined);
 });
 
 test("B2: the page change lists only rows that are new or differ, the ids that went away, and no unchanged row", () => {

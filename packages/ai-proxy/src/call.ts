@@ -33,7 +33,7 @@ const MAX_TOKENS: Record<PromptName, number> = {
  * (D-102). An API that rejects the option (HTTP 400 naming it) gets the request again without it, once per process.
  */
 const EFFORT: Partial<Record<PromptName, "low" | "medium">> = { explorer: "low" };
-let effortRejected = false;
+const effortRejected = new Set<string>(); // by model: one model refusing the option does not take it from the others
 /** L10: backoff on 429/5xx, max 2 retries. */
 const HTTP_RETRIES = 2;
 /** One retry when the tool input fails its schema. */
@@ -175,9 +175,13 @@ const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCt
 
 /** ai_models row for the purpose, else env by the prompt's model class (A-08). */
 const pickModel = async (tx: Tx, purpose: AiPurpose, modelClass: "small" | "large", forced = false) => {
-  // `forced`: code chose the tier (CORE3 B2), so a purpose row (one model for all) does not override it.
-  const row = forced ? undefined : await tx.query.aiModels.findFirst({ columns: { modelId: true }, where: (t, { eq }) => eq(t.purpose, purpose) });
-  const model = row?.modelId ?? process.env[modelClass === "large" ? "MODEL_LARGE" : "MODEL_SMALL"];
+  const row = await tx.query.aiModels.findFirst({ columns: { modelId: true }, where: (t, { eq }) => eq(t.purpose, purpose) });
+  const env = process.env;
+  // `forced`: code chose the tier (CORE3 B2b). The owner's purpose row (Settings) is the LARGE choice; the small tier is
+  // MODEL_SMALL. Whatever is set is used: an unset small falls back to the row, then to the large one.
+  const model = !forced ? row?.modelId ?? env[modelClass === "large" ? "MODEL_LARGE" : "MODEL_SMALL"]
+    : modelClass === "large" ? row?.modelId ?? env.MODEL_LARGE ?? env.MODEL_SMALL
+    : env.MODEL_SMALL ?? row?.modelId ?? env.MODEL_LARGE;
   if (!model) throw new AiError("api", `no model for ${purpose}: set MODEL_SMALL / MODEL_LARGE`);
   return model;
 };
@@ -324,7 +328,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
       model = await pickModel(ctx.tx, req.purpose, tierNow, true);
       tool_choice = choiceFor(tierNow);
     }
-    const effort = effortRejected ? undefined : EFFORT[req.prompt];
+    const effort = effortRejected.has(model) ? undefined : EFFORT[req.prompt];
     // CORE3-A2 (plan row 9): PII shapes are masked ("[number]"), not refused; a canary (a real value) still blocks below.
     const built: MessageCreateParamsNonStreaming = {
       model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages: req.conv ? withTail(messages) : messages,
@@ -341,7 +345,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
       res = await send(client, params, ctx, req.purpose);
     } catch (e) {
       if (effort && rejectsEffort(e)) {
-        effortRejected = true; // this model / API does not take the option: send the same request without it
+        effortRejected.add(model); // this model / API does not take the option: send the same request without it
         delete params.output_config;
         res = await send(client, params, ctx, req.purpose);
       } else {
@@ -364,7 +368,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     const parsed = block ? req.schema.safeParse(block.input) : undefined;
     if (parsed?.success) {
       return { output: parsed.data, turns: turn, usage, model,
-        ...(req.conv && block ? { conv: { messages: [...messages, { role: "assistant" as const, content: res.content }], toolUseId: block.id } } : {}) };
+        ...(req.conv && block ? { conv: { messages: maskRequest({ messages: [...messages, { role: "assistant" as const, content: res.content }] }).params.messages as MessageParam[], toolUseId: block.id } } : {}) };
     }
     issues = parsed ? z.prettifyError(parsed.error) : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`;
     // CORE3 A3b: say WHY an answer failed its schema: field paths and issue codes only, never a value (R2/R3).

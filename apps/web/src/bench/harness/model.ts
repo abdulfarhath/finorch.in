@@ -21,7 +21,7 @@ export interface ModelRequest {
   tool: string;
   /** System + every message, as plain text (what the model reads). */
   text: string;
-  /** The prompt's variables and every later message of the conversation (CORE3 B2: the whole chat the model reads, as text). */
+  /** The first user message only (the prompt's variables). Later turns of the explorer chat: `msgs`. */
   user: string;
   /** CORE3 B2: every message of the request as plain text, in order (the growing explorer conversation). */
   msgs: string[];
@@ -133,7 +133,7 @@ export class ScriptedModel {
     // A fix request of call() (schema error) is the last message; in the growing explorer chat later messages are plain turns.
     const retry = params.messages.length > 1 && /Invalid tool input|tool now with your answer/.test(msgs.at(-1) ?? "") ? msgs.slice(1).join("\n") : "";
     const req: ModelRequest = {
-      n: this.log.length + 1, at: tick(), system, purpose, tool: name, text: [system, ...msgs].join("\n"), user: msgs.join("\n"), msgs, model: params.model, retry, toolSchema: tool?.input_schema,
+      n: this.log.length + 1, at: tick(), system, purpose, tool: name, text: [system, ...msgs].join("\n"), user: msgs[0] ?? "", msgs, model: params.model, retry, toolSchema: tool?.input_schema,
     };
     this.log.push(req);
     const p = this.policies.get(name);

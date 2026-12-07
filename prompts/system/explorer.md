@@ -62,9 +62,6 @@ every step that works, so next time the task replays with no AI.
 15. If a TYPE did not show in the box (`last_error` says so), CLICK the box first, then TYPE again.
 16. If the goal shows a numbered plan, set `plan_step` to the number of the plan item this action
     belongs to.
-17. Your chat can go on over many turns. A later message may show "page change (the same page; ids as in the table
-    above)": then the rows listed replace the rows with the same id in the table before, "no longer shown" ids are
-    gone, and every other row is unchanged. Act only on ids that are in the table or in a change that follows it.
 
 # Goal
 {{goal}}
