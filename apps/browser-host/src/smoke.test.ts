@@ -52,14 +52,13 @@ async function run(host: BrowserHost, engine: Awaited<ReturnType<typeof fakeEngi
   const s = await host.session("user-1");
   const frames: { at: number }[] = [];
   const t0 = Date.now();
-  let viewer: Viewer;
   const out = (m: ViewerOut) => {
     if (m.t === "frame") {
       frames.push({ at: Date.now() - t0 });
       void viewer.onClient({ k: "ack", seq: m.seq });
     }
   };
-  viewer = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => s.takeover });
+  const viewer: Viewer = new Viewer({ cdp: s.cdp, session: () => s.worker.browser.front()?.sessionId, out, takeover: () => s.takeover });
   await viewer.refresh();
 
   await engine.waitFor((f) => f.t === "hello"); // the worker opened its run socket

@@ -26,7 +26,10 @@ export class Cdp implements CdpLike {
       if (m.id !== undefined) {
         const p = this.pending.get(m.id);
         this.pending.delete(m.id);
-        if (p) m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result);
+        if (p) {
+          if (m.error) p.reject(new Error(m.error.message));
+          else p.resolve(m.result);
+        }
       } else if (m.method) for (const h of this.handlers) h({ method: m.method, params: m.params ?? {}, ...(m.sessionId ? { sessionId: m.sessionId } : {}) });
     });
     ws.on("close", () => {

@@ -72,7 +72,11 @@ export async function fakeEngine(port: number, o: { extOrigin: string; hosts: st
       ws.on("message", (d) => {
         const f = JSON.parse(String(d)) as Record<string, unknown>;
         got.push(f);
-        for (const w of [...waiters]) if (w.pred(f)) (waiters.splice(waiters.indexOf(w), 1), w.res(f));
+        for (const w of [...waiters]) {
+          if (!w.pred(f)) continue;
+          waiters.splice(waiters.indexOf(w), 1);
+          w.res(f);
+        }
       });
       o.onOpen?.(eng);
     });

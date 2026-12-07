@@ -151,7 +151,8 @@ export class Browser {
   }
 
   private async onEvent(e: CdpEvent): Promise<void> {
-    const p = e.params as Record<string, any>; // CDP payloads, validated by use
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- CDP event payloads, read field by field and checked by use
+    const p = e.params as Record<string, any>;
     if (e.method === "Target.attachedToTarget") {
       if (p.targetInfo?.type === "page") await this.setup(p.sessionId, p.targetInfo);
       else void this.cdp.send("Runtime.runIfWaitingForDebugger", {}, p.sessionId).catch(() => undefined);

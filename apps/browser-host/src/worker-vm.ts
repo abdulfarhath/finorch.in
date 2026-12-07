@@ -77,7 +77,10 @@ export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: stri
     storage: shim.session.data,
     close: () => {
       closed = true;
-      for (const t of timers) (clearTimeout(t), clearInterval(t));
+      for (const t of timers) {
+        clearTimeout(t);
+        clearInterval(t);
+      }
       browser.close();
     },
   };
