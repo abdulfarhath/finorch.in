@@ -24,6 +24,7 @@ import { FakeExtension } from "./ext";
 import { installClock, sleepReal, timersPending } from "./clock";
 import { ScriptedModel, type Policy } from "./model";
 import { Human } from "./human";
+import { setSearchTemplates } from "@/lib/engine/search-template";
 
 export const HOSTS = { wa: "whatsapp.test", yt: "youtube.test", lite: "portal.test" } as const;
 
@@ -34,6 +35,8 @@ export interface WorldOptions {
   brainWords?: BrainWords;
   /** Extra / replacement model policies by tool name. */
   model?: Record<string, Policy>;
+  /** D-core3-b5: extra search templates (rows of search-template.ts) for the test hosts. */
+  searchTemplates?: { host: string; url: string }[];
   /** The user's profile values (CORE2-1: profile_values, written by the user's own path; canary-like test values only). */
   values?: Record<string, { value: string; label: string }>;
 }
@@ -157,6 +160,7 @@ export class World {
   async close(): Promise<void> {
     await this.idle().catch(() => undefined);
     this.model.uninstall();
+    setSearchTemplates([]);
     for (const t of this.browser.liveTabs()) this.browser.close(t);
     // The process's database stays for the next scenario (benchDb); this world's rows stay under its own user.
   }
@@ -200,6 +204,7 @@ export async function world(o: WorldOptions = {}): Promise<World> {
   const w = new World(db, s.user, s.deviceId, o);
   w.agents = s.agents;
   w.model.install();
+  setSearchTemplates(o.searchTemplates ?? []);
   if (o.values) await w.human.setValues(o.values);
   return w;
 }

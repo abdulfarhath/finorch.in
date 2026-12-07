@@ -81,6 +81,8 @@ import { handSeenOf, handSent, refreshSeen } from "./hand-send";
 import { isSearchBox, isValueOf, normaliseSteps, PAGES_MAX, pageSeen, markFacts, savedLabel, searchBoxOf, searchFirst, searchItemName, searchNameFrom, tagsOfRun, toFormat4 } from "./learn-v4";
 import { asPost, checkPost, POST_POLL_MS, templateOf, type Post, type PostResult } from "@orchesh/resolver";
 import { paramHashes } from "./replay-v4";
+import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
+import { LocatorCache } from "./locator-cache"; // D-core3-b5
 
 const S = zRunStatus.enum;
 /** TRAINING_LOOP §2: the per-run step cap (acts sent, working or not). The token cap (runTokenCap) is the other brake. */
@@ -146,6 +148,13 @@ interface Live {
   postVerdict?: PostResult;
   /** CORE3-A2: the act decide() is about to send is a rung of the retry ladder. */
   rung?: boolean;
+  /** D-core3-b5: the same-run locator cache (in memory) and the key of the act in flight (page_sig + the plan item it works on). */
+  locate?: LocatorCache;
+  loc?: { sig: string; intent: string; cached?: boolean };
+  /** The act decide() is about to send came from the cache (it is not remembered again). */
+  fromCache?: boolean;
+  /** D-core3-b5: code already tried the site's direct search address once in this run. */
+  directTried?: boolean;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -359,6 +368,31 @@ async function advance(l: Live): Promise<void> {
       lastError = (await current(l))?.tr.lastError; // the note the ladder just stored (tr above is from before it)
     }
 
+    // D-core3-b5: the plan's next item is "Search the <noun>", the site has a search template, the page has a search box and the
+    // run holds that value: code does the search itself (decide() checks it like any act; send() fills the address). No model call.
+    if (snap && !l.directTried && !full && !tr.batch && !tr.ladder && !tr.lastError && tr.tries === 0) {
+      const act = await directSearchAct(l, snap, cur.ls.plan?.slice(cur.ls.planDone ?? 0) ?? [], tr);
+      if (act) {
+        l.directTried = true;
+        const decided = await decide(l, snap, act);
+        if (decided === "again") continue;
+        return;
+      }
+    }
+
+    // D-core3-b5: the same-run locator cache. A hit is only a proposal: it goes through decide() (gate, loop guard, R1) like the
+    // explorer's own act, on the element found in THIS snapshot. No model call. A refused hit is dropped, the explorer is asked.
+    if (snap && !full && !tr.batch && !tr.ladder && !tr.lastError && tr.tries === 0 && l.locate) {
+      const hit = cacheHit(l, snap, cur.ls.plan?.[cur.ls.planDone ?? 0]);
+      if (hit) {
+        l.fromCache = true;
+        const decided = await decide(l, snap, hit.act);
+        l.fromCache = undefined;
+        if (decided === "again") { l.locate.drop(snap.page_sig, hit.intent); continue; }
+        return;
+      }
+    }
+
     // B3 (CORE3-A2): only a MODEL call counts toward the idle cap. A code rung of the ladder or a batched entry is bounded by
     // its own state and must not use up the calls the re-ask needs.
     if (snap) {
@@ -446,6 +480,31 @@ async function takeBatched(l: Live, snap: Snapshot, tr: TrainingLoopState): Prom
 }
 
 const dropBatch = (tr: TrainingLoopState) => { tr.batch = undefined; };
+
+/** D-core3-b5: the TYPE of the plan's search item into the page's search box, when the site has a search template (else undefined). */
+async function directSearchAct(l: Live, snap: Snapshot, undone: readonly string[], tr: TrainingLoopState): Promise<ExploreAct | undefined> {
+  // The first plan item still open that is not an "Open ..." item must be the search (the page is already open when the run starts).
+  const item = undone.find((x) => !/^open\b/i.test(x.trim()));
+  const name = item ? searchItemName([item]) : undefined;
+  if (!name || !l.host || !searchTemplateFor(l.host).ok || tr.steps.some((x) => x.op === "TYPE" && x.value === name)) return undefined;
+  const box = searchBoxOf(snap);
+  if (!box || box.search !== true || (box.role !== "textbox" && box.role !== "combobox")) return undefined;
+  const had = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
+  // Not in the run yet: look in the order once (the same extraction decide() would do); a value that is not there is the explorer's to ask.
+  if (!had?.filled && (await fromOrder(l, [{ name, label: labelOfName(name) }])).length) return undefined;
+  const known = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
+  if (!known?.filled || !known.valid) return undefined;
+  return { op: "TYPE", target_id: box.id, value: name, reason: `search the ${name.slice(8).replace(/_/g, " ")}` };
+}
+
+/** D-core3-b5: a cached CLICK for this page_sig + plan item as an act on THIS snapshot (found by role + label, once, no gate, not just done). */
+function cacheHit(l: Live, snap: Snapshot, intent: string | undefined): { act: ExploreAct; intent: string } | undefined {
+  if (!intent || !l.locate) return undefined;
+  const gates = scanGates(snap).controls;
+  const hit = l.locate.find(snap, intent, (id) => gates.get(id) ?? (snap.els.find((e) => e.id === id)?.secret ? "LOGIN" : undefined));
+  if (!hit) return undefined;
+  return { act: { op: "CLICK", target_id: hit.id, reason: hit.row.reason }, intent };
+}
 
 /**
  * CORE3-A2 (plan row 3): the next rung after a failed click: other way to press it, the same label elsewhere, then the
@@ -757,7 +816,13 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   const a = clean.data;
   const extra: Record<string, unknown> = {};
   // CORE2-4 (SPEC-5 §5.3): what the page must show after this act (templates only); checked before the step is saved.
-  const post = o.post ?? (await learnPost(l, snap, a));
+  // D-core3-b5: a TYPE of a session tag into a search box goes straight to the site's own search address when the site has a
+  // template (data: search-template.ts) for the host the run is on. The AI named only the tag; the filled address lives in
+  // this function (the frame) and nowhere else. The step stays the TYPE (the replay types), so inFlight has no url.
+  const tpl = a.op === "TYPE" && a.submit && a.value && l.host ? searchTemplateFor(l.host) : undefined;
+  const direct: { url?: string } = {};
+  const post = o.post ?? (tpl?.ok ? undefined : await learnPost(l, snap, a));
+  let planItem: string | undefined;
   const sent = await db(l, async (t) => {
     const [run] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)).for("update");
     const [open] = await t.select({ id: gateEvents.id }).from(gateEvents).where(and(eq(gateEvents.runId, l.runId), isNull(gateEvents.closedAt))).limit(1);
@@ -766,7 +831,8 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     if (a.op === "TYPE" || (a.op === "SELECT" && a.value)) {
       const v = await valueToType(t, { runId: l.runId }, a.value!);
       if (v === null) return "missing" as const;
-      extra.value = v; // PRIVACY: in memory until the frame leaves, then dropped
+      if (tpl?.ok) direct.url = fillChecked(tpl.template, tpl.host, v);
+      if (!direct.url) extra.value = v; // PRIVACY: in memory until the frame leaves, then dropped
     }
     // M12 J10: the "what I see" line (page heading, the control's label); OPEN leaves the page, so nothing of it.
     const held = snap && a.op !== "OPEN" ? await runValueHashes(t, l.runId) : undefined;
@@ -782,6 +848,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
         ...(post ? { post: post as { kind: string } } : {}), ...(o.heal ? { heal: true as const } : {}),
         ...(a.submit ? { submit: true as const } : {}), ...(search && tgt?.role === "button" ? { search: true as const } : {}), ...(o.ladder ? { ladder: true as const } : {}),
       };
+      planItem = ls.plan?.[ls.planDone ?? 0];
       if (act.plan_step && ls.plan) ls.planAt = Math.min(act.plan_step, ls.plan.length);
       tr.seen = seen;
       if (a.value) ls.valuesUsed = [...new Set([...(ls.valuesUsed ?? []), a.value])].slice(0, 200);
@@ -792,14 +859,16 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   });
   if (sent === "missing") { await askFor(l, [{ name: a.value!, label: labelOfName(a.value!) }], intent); return "done"; }
   if (!sent) return "done";
-  if (a.target_id !== undefined && l.epoch !== undefined) extra.epoch = l.epoch;
+  if (a.target_id !== undefined && l.epoch !== undefined && !direct.url) extra.epoch = l.epoch;
+  l.loc = planItem && snap && !o.heal && !o.ladder ? { sig: snap.page_sig, intent: planItem, ...(l.fromCache ? { cached: true } : {}) } : undefined;
   if (a.op === "WAIT") extra.wait_ms = 1000;
   l.before = snap;
   l.result = undefined;
   l.relooks = 0;
   l.polls = 0;
   l.postVerdict = undefined;
-  const ok = sendToRun(l.runId, { t: "do", act: a, value_ttl_ms: VALUE_TTL_MS }, extra);
+  const ok = sendToRun(l.runId, { t: "do", act: direct.url ? { op: "OPEN", reason: a.reason, url: direct.url } : a, value_ttl_ms: VALUE_TTL_MS }, extra);
+  direct.url = undefined; // D-core3-b5: the filled address leaves once, like the value
   extra.value = undefined; // B4.4: the value leaves once
   if (ok) l.sent.push("act");
   if (!ok) {
@@ -1114,6 +1183,11 @@ async function settleAct(l: Live, after: Snapshot) {
       // CORE2-4 (PC-4): the checked postcondition goes with the step (templates only), so the replay checks the same.
       if (post) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");
+      // D-core3-b5: a verified CLICK on a plain element is remembered for this page_sig + plan item (target only, never a value or a gate).
+      if (l.loc && !l.loc.cached && inf.op === "CLICK" && found && !echo && label === found.label && !inf.ladder && l.loc.sig === (inf.beforeSig ?? "")) {
+        (l.locate ??= new LocatorCache()).put(l.loc.sig, l.loc.intent, { op: "CLICK", role: found.role, label: found.label ?? "", reason: inf.reason }, before ? scanGates(before).controls.get(found.id) ?? (found.secret ? "LOGIN" : undefined) : "UNKNOWN");
+      }
+      l.loc = undefined;
       const hint = ruleAskDue(tr, Number(inf.id.slice(1)) || undefined); // I6: only an act sent after the hint
       const host = siteKey(ls.site ?? tr.domains[0]);
       if (hint && host) ask = { hint, host };
