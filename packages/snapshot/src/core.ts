@@ -364,7 +364,11 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     if (r.search) el.search = true;
     if (r.search && r.enter) el.enter = true;
     if (r.search && r.action !== undefined) {
-      try { const a = urlPattern(new URL(r.action, opts.url).href); if (a.length <= 200) el.action = a; } catch { /* no usable action: unknown */ }
+      try {
+        // Same origin only (another origin: unknown), the path alone: no query, no fragment.
+        const u = new URL(r.action, opts.url);
+        if (u.origin === new URL(opts.url).origin) { const a = urlPattern(`${u.origin}${u.pathname}`); if (a.length <= 200 && /^\/[^?#]*$/.test(a)) el.action = a; }
+      } catch { /* no usable action: unknown */ }
     }
     if (r.secret) return { ...el, secret: true };
     if (r.key && el.label === undefined && CONTROL_ROLES.has(r.role) && !looksLikeValue(r.key)) el.key = r.key;

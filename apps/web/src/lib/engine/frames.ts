@@ -34,7 +34,7 @@ const zEl = z.strictObject({
   /** CORE3-B5: on a search box: Enter may be pressed here (@orchesh/snapshot `SnapEl.enter`, the shared `mayPressEnterOn`). */
   enter: z.literal(true).optional(),
   /** CORE3-B5: on a search box: the path its form sends to (@orchesh/snapshot `SnapEl.action`). */
-  action: z.string().max(200).optional(),
+  action: z.string().max(200).regex(/^\/[^?#]*$/).optional(),
   /** Stable site-written id of a control with no label (@orchesh/snapshot `SnapEl.key`, D-150). */
   key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
 }).transform((el) => {

@@ -237,7 +237,7 @@ const zTraceSnapshot = z.strictObject({
         /** CORE3-B5: on a search box: Enter may be pressed here (`SnapEl.enter`, the shared `mayPressEnterOn`). */
         enter: z.literal(true).optional(),
         /** CORE3-B5: on a search box: the path its form sends to (`SnapEl.action`). */
-        action: z.string().max(200).optional(),
+        action: z.string().max(200).regex(/^\/[^?#]*$/).optional(),
       }),
     )
     .max(5000),

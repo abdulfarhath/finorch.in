@@ -354,3 +354,20 @@ test("CORE3-B5: a recorded snapshot of a page with a search box (enter flag) pas
   const r = zTraceEvent.safeParse({ type: "NAVIGATE", host: "x.test", page_sig: snap.page_sig, snapshot: { ...snap, text_hashes: [] } });
   assert.equal(r.success, true, r.success ? "" : JSON.stringify(r.error.issues[0]));
 });
+
+test("CORE3-B5: a search box's form action becomes a bare same-origin path (no query, id kept as :id, no fragment); another origin gives none; the trace schema takes it", () => {
+  const withAction = (action: string): DomLike => ({
+    ...el("input", { type: "search", "aria-label": "Search" }), type: "search", form: { querySelector: () => null, getAttribute: (n: string) => (n === "action" ? action : null) },
+  });
+  const actionOf = (action: string) => {
+    const { snapshot: snap } = snapshot(fromDom(el("main", {}, [withAction(action)])), { url: "https://x.test/home" });
+    const r = zTraceEvent.safeParse({ type: "NAVIGATE", host: "x.test", page_sig: snap.page_sig, snapshot: { ...snap, text_hashes: [] } });
+    assert.equal(r.success, true, r.success ? "" : JSON.stringify(r.error.issues[0]));
+    return snap.els.find((e) => e.search)?.action;
+  };
+  assert.equal(actionOf("/s?k=secretword&ref=1"), "/s", "the query is dropped");
+  assert.equal(actionOf("/s/ref=nb_sb_noss_2"), "/s/:id", "an id segment is masked");
+  assert.equal(actionOf("/app#/route/12345"), "/app", "the fragment is dropped");
+  assert.equal(actionOf("https://evil.test/s"), undefined, "another origin is unknown");
+  assert.equal(actionOf("https://x.test/s?q=1#frag"), "/s", "the same origin is kept as a path");
+});
