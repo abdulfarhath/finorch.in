@@ -11,6 +11,8 @@ export interface FakeEngine {
   /** Send a server frame (seq and run_id are added). */
   send(frame: Record<string, unknown>): void;
   waitFor(pred: (f: Record<string, unknown>) => boolean, ms?: number): Promise<Record<string, unknown>>;
+  /** The next frame (after this call) that matches. */
+  next(pred: (f: Record<string, unknown>) => boolean, ms?: number): Promise<Record<string, unknown>>;
   paired: number;
   close(): Promise<void>;
 }
@@ -35,6 +37,13 @@ export async function fakeEngine(port: number, o: { extOrigin: string; hosts: st
       return new Promise((res, rej) => {
         const t = setTimeout(() => rej(new Error("timeout waiting for a frame")), ms);
         waiters.push({ pred, res: (f) => (clearTimeout(t), res(f)) });
+      });
+    },
+    next(pred, ms = 15_000) {
+      const from = got.length;
+      return new Promise((res, rej) => {
+        const t = setTimeout(() => rej(new Error("timeout waiting for the next frame")), ms);
+        waiters.push({ pred: (f) => got.indexOf(f) >= from && pred(f), res: (f) => (clearTimeout(t), res(f)) });
       });
     },
     async close() {

@@ -40,7 +40,7 @@ export class Viewer {
   private seq = 0;
   private inflight: { seq: number; ackId: number; at: number; session: string } | undefined;
   private ended = false;
-  private lastAdapt = 0;
+  private lastAdapt = Number.NEGATIVE_INFINITY;
   private off: () => void;
   private readonly now: () => number;
 
