@@ -26,7 +26,7 @@ import {
   PROTOCOL_VERSION,
 } from "@orchesh/shared";
 import { z } from "zod";
-import { createCdpInput, type CdpAsk, type CdpReply, type DebuggerApi } from "./cdp-input.ts";
+import { createCdpInput, mayAsk, type CdpAsk, type CdpReply, type DebuggerApi } from "./cdp-input.ts";
 import { fetchAllowlist, isAllowedUrl, originPattern } from "./allowlist.ts";
 import { APP_ORIGIN, EXT_BUILD, SITE_ACCESS_ALL } from "./config.ts";
 import { authFetch, browserLabel, getSession, idleExpired, logout, pair, setSession } from "./device.ts";
@@ -256,17 +256,15 @@ const cdp = createCdpInput(chrome.debugger as unknown as DebuggerApi);
 chrome.debugger.onDetach.addListener((src) => {
   if (src.tabId !== undefined) cdp.forget(src.tabId); // the user cancelled the bar, or the tab went
 });
-/** True only while the worker itself runs the user-approved click (D-cc2): it alone may use CDP while the SUBMIT gate is held. */
-let approvingClick = false;
 
 /** One trusted input from the run tab's top frame. R1 again here: while a gate / pause / human step is held, no CDP at all. */
 async function onCdp(m: z.infer<typeof zCdpMessage>, sender: chrome.runtime.MessageSender): Promise<CdpReply> {
   const tabId = sender.tab?.id;
-  if (tabId === undefined || sender.frameId !== 0 || tabId !== (await findRunTab())) return { ok: false, reason: "refused" };
+  if (!mayAsk({ tabId, frameId: sender.frameId, runTabId: await findRunTab() }) || tabId === undefined) return { ok: false, reason: "refused" };
   const held = (await heldBy(await getRunView())) !== undefined;
   const { t: _t, ...ask } = m;
   void _t;
-  return cdp.run(tabId, ask as CdpAsk, { held, approving: approvingClick });
+  return cdp.run(tabId, ask as CdpAsk, { held, isHeld: () => gateOpen }); // approving: the worker's own approved click (cdp.approvingClick) only
 }
 
 /** D-rev11: the content script saw the user's own input (isTrusted) in `tabId`. Counts only in the watched run tab. */
@@ -1674,15 +1672,12 @@ async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): 
   const part = "id" in m ? partOf(look.snap, m.id) : undefined;
   if (!("id" in m) || !part) return void send({ t: "approved", ok: false, failure: "id" in m ? "not_found" : m.failure });
   let failure: string | undefined;
-  approvingClick = true;
   try {
-    const r = zExecReply.safeParse(await chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch }, { frameId: part.frameId }));
+    // D-cc2: only inside this call may CDP run while the SUBMIT gate is held; the flag is cleared and the bar goes after, even on a throw.
+    const r = zExecReply.safeParse(await cdp.approvingClick(() => chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch }, { frameId: part.frameId })));
     failure = !r.success ? "no_page" : r.data.ok ? undefined : r.data.failure;
   } catch {
     failure = "no_page";
-  } finally {
-    approvingClick = false;
-    void cdp.release(); // the one approved click is done: the bar goes
   }
   if (failure) return void send({ t: "approved", ok: false, failure });
   // D-rev24 (2): approved and the click's own continue (after_click) both durable; then a fresh snapshot.

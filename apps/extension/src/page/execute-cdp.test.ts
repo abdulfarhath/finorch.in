@@ -15,7 +15,8 @@ for (const k of ["window", "document", "location", "HTMLInputElement", "HTMLText
 for (const k of ["addEventListener", "removeEventListener"]) Object.defineProperty(globalThis, k, { value: (w[k] as (...a: unknown[]) => void).bind(w), configurable: true, writable: true });
 Object.defineProperty(globalThis, "innerWidth", { value: 800, configurable: true });
 Object.defineProperty(globalThis, "innerHeight", { value: 600, configurable: true });
-const { click, type } = await import("./execute.ts");
+const { click, type, approvedClick } = await import("./execute.ts");
+const snap = await import("./snapshot.ts");
 const { setCdpSender } = await import("./cdp-client.ts");
 
 /** The page's element at the point (jsdom has no layout). */
@@ -36,7 +37,7 @@ function page(html: string, id: string) {
 }
 
 /** A fake chrome.debugger whose mouse press / insertText act on the page as trusted input. */
-function rig(o: { attachFails?: boolean; held?: boolean } = {}) {
+function rig(o: { attachFails?: boolean; held?: boolean; inertText?: boolean } = {}) {
   const calls: string[] = [];
   const api: DebuggerApi = {
     attach: async () => { calls.push("attach"); if (o.attachFails) throw new Error("denied"); },
@@ -48,7 +49,7 @@ function rig(o: { attachFails?: boolean; held?: boolean } = {}) {
         trustedNow = true;
         try { at?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); } finally { trustedNow = false; }
       }
-      if (m === "Input.insertText") (document.activeElement as HTMLInputElement).value = (p as { text: string }).text;
+      if (m === "Input.insertText" && !o.inertText) (document.activeElement as HTMLInputElement).value = (p as { text: string }).text;
       return {};
     },
   };
@@ -129,4 +130,109 @@ test("TYPE goes through Input.insertText (trusted) and is read back; a password 
   assert.deepEqual(r.commands(), ["Input.insertText:"]);
   assert.deepEqual(await type(document.getElementById("p") as HTMLInputElement, req("secret")), { ok: false, failure: "gate" });
   assert.equal(r.commands().length, 1);
+});
+
+const treq = (v: string, submit = false) => ({ type: "do", act: { op: "TYPE", target_id: 0, reason: "x", submit }, value: v, deadline: Date.now() + 30_000 }) as unknown as Parameters<typeof type>[1];
+
+test("a date / number / month / time box is set the synthetic way even when CDP is up and insertText does nothing", async () => {
+  for (const [t, v] of [["date", "2026-12-07"], ["number", "42"], ["month", "2026-12"], ["time", "10:30"], ["datetime-local", "2026-12-07T10:30"]] as const) {
+    document.body.innerHTML = `<input id="d" type="${t}">`;
+    const el = document.getElementById("d") as HTMLInputElement;
+    const r = rig({ inertText: true });
+    assert.deepEqual(await type(el, treq(v)), { ok: true }, t);
+    assert.equal(el.value, v, `${t}: the value is really there`);
+    assert.deepEqual(r.commands(), [], `${t}: no CDP command`);
+  }
+});
+
+test("TYPE with a gate held: failure gate, the value is dropped, no synthetic typing", async () => {
+  document.body.innerHTML = '<input id="q" type="text">';
+  const el = document.getElementById("q") as HTMLInputElement;
+  let keys = 0;
+  el.addEventListener("keydown", () => keys++);
+  const r = rig({ held: true });
+  const rq = treq("husn");
+  assert.deepEqual(await type(el, rq), { ok: false, failure: "gate" });
+  assert.equal(el.value, "");
+  assert.equal(keys, 0);
+  assert.equal((rq as { value?: string }).value, undefined, "the request no longer holds the value");
+  assert.deepEqual(r.calls, []);
+});
+
+test("Enter with a gate held: failure gate, no synthetic Enter, no submit", async () => {
+  document.body.innerHTML = '<form><input id="q" type="text"></form>';
+  const el = document.getElementById("q") as HTMLInputElement;
+  let keys = 0, submits = 0;
+  el.addEventListener("keydown", () => keys++);
+  document.querySelector("form")?.addEventListener("submit", (e) => { submits++; e.preventDefault(); });
+  // the text goes in (not held), then the gate opens before the Enter
+  const asks: string[] = [];
+  setCdpSender(async (a) => { asks.push(a.op); if (a.op === "text") { el.value = (a as { text: string }).text; return { ok: true }; } return { ok: false, reason: "held" }; });
+  assert.deepEqual(await type(el, treq("husn", true)), { ok: false, failure: "gate" });
+  assert.deepEqual(asks, ["text", "enter"]);
+  assert.equal(keys, 0);
+  assert.equal(submits, 0);
+});
+
+test("a held reply on the press after a good move: failure gate, no synthetic click", async () => {
+  const { el, log } = page('<button id="b" aria-expanded="false">Details</button>', "b");
+  setCdpSender(async (a) => (a.op === "move" ? { ok: true } : { ok: false, reason: "held" }));
+  assert.deepEqual(await click(el), { ok: false, failure: "gate" });
+  assert.equal(log.clicks + log.untrusted, 0);
+});
+
+/** An approved-click page: a Submit button the snapshot knows, so approvedClick finds it by id. */
+function approvedPage() {
+  (Element.prototype as unknown as { getClientRects: () => unknown[] }).getClientRects = () => [{}]; // jsdom has no layout: every element has a box
+  (Element.prototype as unknown as { checkVisibility: () => boolean }).checkVisibility = () => true;
+  (Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => undefined;
+  document.body.innerHTML = '<main><button id="s">Submit</button></main>';
+  const el = document.getElementById("s") as HTMLElement;
+  at = el;
+  el.getBoundingClientRect = () => ({ left: 10, top: 10, width: 100, height: 30, right: 110, bottom: 40, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+  const log = { synthetic: 0 };
+  el.addEventListener("click", () => log.synthetic++);
+  snap.takeSnapshot({ type: "snapshot", staticSet: [] } as never);
+  const id = snap.refs.indexOf(el);
+  assert.ok(id >= 0, "the button is in the snapshot");
+  return { el, log, req: { type: "approved_click" as const, target_id: id, epoch: snap.epoch } };
+}
+
+test("approved click: the point is on the button, CDP press is used with approved:true and no synthetic click", async () => {
+  const { log, req } = approvedPage();
+  const asks: CdpAsk[] = [];
+  setCdpSender(async (a) => { asks.push(a); return { ok: true }; });
+  assert.deepEqual(await approvedClick(req), { ok: true });
+  assert.deepEqual(asks.map((a) => `${a.op}:${(a as { approved?: boolean }).approved}`), ["move:true", "press:true"]);
+  assert.equal(log.synthetic, 0);
+});
+
+test("approved click: another element covers the point (landsOn fails): no CDP ask, the synthetic pointer way", async () => {
+  const { el, log, req } = approvedPage();
+  let n = 0;
+  (document as unknown as { elementFromPoint: () => Element | null }).elementFromPoint = () => (n++ === 0 ? el : document.body); // the occlusion check sees the button, the aim a cover
+  const asks: CdpAsk[] = [];
+  setCdpSender(async (a) => { asks.push(a); return { ok: true }; });
+  assert.deepEqual(await approvedClick(req), { ok: true });
+  assert.deepEqual(asks, []);
+  assert.ok(log.synthetic >= 1);
+  (document as unknown as { elementFromPoint: () => Element | null }).elementFromPoint = () => at;
+});
+
+test("approved click refused by the worker (no Yes / no attach): the synthetic way is used once", async () => {
+  for (const reason of ["refused", "no_attach"] as const) {
+    const { log, req } = approvedPage();
+    setCdpSender(async () => ({ ok: false, reason }));
+    assert.deepEqual(await approvedClick(req), { ok: true }, reason);
+    assert.ok(log.synthetic >= 1, reason);
+  }
+});
+
+test("approved click: a press that may have reached the page (reply lost, release errored) is never clicked a second time (D-108)", async () => {
+  for (const reason of ["error", "no_api"] as const) {
+    const { log, req } = approvedPage();
+    setCdpSender(async (a) => (a.op === "move" ? { ok: true } : { ok: false, reason }));
+    assert.deepEqual(await approvedClick(req), { ok: true }, reason);
+    assert.equal(log.synthetic, 0, `${reason}: no second click`);
+  }
 });

@@ -2,7 +2,8 @@
 // (Chrome DevTools Protocol Input.*), so the page sees `isTrusted` events like a user's (as Claude for Chrome and Skyvern
 // do). The content script keeps every check (R1 gate, looksLikeGate, D-cc2 approved click, R2 values) and asks this
 // module only AFTER them; the worker repeats the held check here, so no CDP command is ever sent while a gate is held.
-// Attach once per tab per run; detach at run end or when a gate opens (the yellow bar shows only while acting).
+// Attach on demand; detach when a gate opens, at run end, after the approved click, or after a short idle (the bar shows only while acting).
+// R1 is live: release() bumps a generation, and every run re-checks it (and the optional live `isHeld`) after the attach and before each command.
 // Pure: the `chrome.debugger` api is passed in (a fake in the tests).
 
 export interface DebuggerApi {
@@ -27,60 +28,139 @@ export function cdpDecision(c: { held: boolean; approved: boolean; approving: bo
 }
 
 const PROTOCOL = "1.3";
+const COMMAND_MS = 5_000; // a dialog or a hidden tab can stall Input.*: give up, never hang the act
+const IDLE_MS = 4_000;
 
-export function createCdpInput(api: DebuggerApi) {
+/** Only the run tab's top frame may ask for input. Pure, so the worker's rule is tested. */
+export function mayAsk(s: { tabId: number | undefined; frameId: number | undefined; runTabId: number | undefined }): boolean {
+  return s.tabId !== undefined && s.frameId === 0 && s.tabId === s.runTabId;
+}
+
+export interface CdpOptions {
+  commandMs?: number;
+  idleMs?: number;
+}
+
+export function createCdpInput(api: DebuggerApi, opt: CdpOptions = {}) {
   const attached = new Set<number>();
+  const pending = new Set<number>(); // attach in flight
+  const commandMs = opt.commandMs ?? COMMAND_MS;
+  const idleMs = opt.idleMs ?? IDLE_MS;
+  let gen = 0; // bumped by release(): an ask that started before it must not send
+  let approving = false;
+  let busy = 0;
+  let idle: ReturnType<typeof setTimeout> | undefined;
 
-  async function ensure(tabId: number): Promise<boolean> {
-    if (attached.has(tabId)) return true;
+  const alreadyAttached = (e: unknown) => /already attached/i.test(e instanceof Error ? e.message : String(e));
+
+  async function ensure(tabId: number, g: number): Promise<"yes" | "no" | "stale"> {
+    if (attached.has(tabId)) return "yes";
+    pending.add(tabId);
     try {
-      await api.attach({ tabId }, PROTOCOL);
+      try {
+        await api.attach({ tabId }, PROTOCOL);
+      } catch (e) {
+        if (!alreadyAttached(e)) throw e;
+        // Ours from before a worker restart, or devtools'. Detach is allowed only for our own: then attach again; else fall back.
+        await api.detach({ tabId });
+        await api.attach({ tabId }, PROTOCOL);
+      }
     } catch {
-      return false; // devtools open, chrome:// page, denied: the caller falls back to synthetic events
+      return "no"; // devtools open, chrome:// page, denied: the caller falls back to synthetic events
+    } finally {
+      pending.delete(tabId);
+    }
+    if (g !== gen) {
+      await api.detach({ tabId }).catch(() => undefined); // a gate opened / the run ended while attaching: undo it
+      return "stale";
     }
     attached.add(tabId);
-    return true;
+    return "yes";
   }
 
-  async function send(tabId: number, method: string, params: object): Promise<void> {
-    await api.sendCommand({ tabId }, method, params);
+  function send(tabId: number, method: string, params: object): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stall = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error("timeout")), commandMs); });
+    return Promise.race([api.sendCommand({ tabId }, method, params), stall]).finally(() => clearTimeout(timer));
+  }
+
+  function scheduleIdle(): void {
+    if (idle) clearTimeout(idle);
+    idle = undefined;
+    if (busy > 0 || idleMs <= 0) return;
+    idle = setTimeout(() => void release(), idleMs);
+    (idle as { unref?: () => void }).unref?.();
+  }
+
+  /** Detach one tab (a gate opened) or all (run end). Never throws. Also stops asks and attaches still in flight. */
+  async function release(tabId?: number): Promise<void> {
+    gen++;
+    const ids = tabId === undefined ? [...attached] : attached.has(tabId) ? [tabId] : [];
+    for (const id of ids) {
+      attached.delete(id);
+      await api.detach({ tabId: id }).catch(() => undefined);
+    }
   }
 
   return {
     attached: (tabId: number) => attached.has(tabId),
-    /** Run one ask on `tabId`. The decision (gate / approved) comes first: a refused ask sends nothing, not even an attach. */
-    async run(tabId: number, ask: CdpAsk, ctx: { held: boolean; approving: boolean }): Promise<CdpReply> {
-      const d = cdpDecision({ held: ctx.held, approved: ask.op !== "text" && ask.op !== "enter" && ask.approved === true, approving: ctx.approving, op: ask.op });
-      if (d !== "go") return { ok: false, reason: d };
-      if (!(await ensure(tabId))) return { ok: false, reason: "no_attach" };
+    /** Run `fn` as the worker's own approved click (D-cc2): only now may an `approved` ask pass. Cleared and detached after, even on a throw. */
+    async approvingClick<T>(fn: () => Promise<T>): Promise<T> {
+      approving = true;
       try {
-        if (ask.op === "move") await send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: ask.x, y: ask.y });
-        else if (ask.op === "press") {
-          const at = { x: ask.x, y: ask.y, button: "left", clickCount: 1 };
-          await send(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...at });
-          await send(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...at });
-        } else if (ask.op === "text") await send(tabId, "Input.insertText", { text: ask.text });
-        else {
-          const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
-          await send(tabId, "Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...key });
-          await send(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...key });
+        return await fn();
+      } finally {
+        approving = false;
+        await release();
+      }
+    },
+    /**
+     * Run one ask on `tabId`. The decision (gate / approved) comes first: a refused ask sends nothing, not even an attach.
+     * `isHeld` (optional) is read live after the attach and before every command.
+     */
+    async run(tabId: number, ask: CdpAsk, ctx: { held: boolean; approving?: boolean; isHeld?: () => boolean }): Promise<CdpReply> {
+      const isApproved = ask.op !== "text" && ask.op !== "enter" && ask.approved === true;
+      const d = cdpDecision({ held: ctx.held, approved: isApproved, approving: ctx.approving === true || approving, op: ask.op });
+      if (d !== "go") return { ok: false, reason: d };
+      const g = gen;
+      const stale = (): boolean => g !== gen || (!isApproved && ctx.isHeld?.() === true);
+      busy++;
+      if (idle) clearTimeout(idle);
+      try {
+        const e = await ensure(tabId, g);
+        if (e === "no") return { ok: false, reason: "no_attach" };
+        if (e === "stale") return { ok: false, reason: "held" };
+        const cmd = async (method: string, params: object): Promise<boolean> => {
+          if (stale()) return false;
+          await send(tabId, method, params);
+          return true;
+        };
+        let sent = true;
+        try {
+          if (ask.op === "move") sent = await cmd("Input.dispatchMouseEvent", { type: "mouseMoved", x: ask.x, y: ask.y });
+          else if (ask.op === "press") {
+            const at = { x: ask.x, y: ask.y, button: "left", clickCount: 1 };
+            sent = (await cmd("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...at })) && (await cmd("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...at }));
+          } else if (ask.op === "text") sent = await cmd("Input.insertText", { text: ask.text });
+          else {
+            const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+            sent = (await cmd("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...key })) && (await cmd("Input.dispatchKeyEvent", { type: "keyUp", ...key }));
+          }
+        } catch {
+          attached.delete(tabId); // the bar was cancelled, the tab went, or the command stalled: attach again on the next ask
+          return { ok: false, reason: "error" };
         }
-        return { ok: true };
-      } catch {
-        attached.delete(tabId); // the bar was cancelled or the tab went: attach again on the next ask
-        return { ok: false, reason: "error" };
+        return sent ? { ok: true } : { ok: false, reason: "held" };
+      } finally {
+        busy--;
+        scheduleIdle();
       }
     },
     /** The browser detached (user cancelled the bar, tab closed): forget it. */
     forget: (tabId: number) => void attached.delete(tabId),
-    /** Detach one tab (a gate opened) or all (run end). Never throws. */
-    async release(tabId?: number): Promise<void> {
-      const ids = tabId === undefined ? [...attached] : attached.has(tabId) ? [tabId] : [];
-      for (const id of ids) {
-        attached.delete(id);
-        await api.detach({ tabId: id }).catch(() => undefined);
-      }
-    },
+    release,
+    /** Tabs whose attach has not resolved yet (for tests). */
+    pending: () => pending.size,
   };
 }
 export type CdpInput = ReturnType<typeof createCdpInput>;

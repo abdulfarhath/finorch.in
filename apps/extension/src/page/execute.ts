@@ -461,13 +461,14 @@ export function mayPressEnter(el: Element): boolean {
   return !el.form?.querySelector('input[type="password"]');
 }
 
-async function pressEnter(el: HTMLInputElement): Promise<void> {
+async function pressEnter(el: HTMLInputElement): Promise<"done" | "gate"> {
   el.focus();
   // B1: a trusted Enter submits the form natively (implicit submission): no requestSubmit after it.
   const key = cdpAvailable() ? await cdpAsk({ op: "enter" }) : undefined;
-  if (key && (key.ok || key.reason === "held")) {
+  if (key && !key.ok && key.reason === "held") return "gate"; // R1: no Enter was pressed, and no synthetic one either
+  if (key?.ok) {
     await new Promise<void>((r) => setTimeout(r, 120));
-    return;
+    return "done";
   }
   let handled = false;
   for (const k of keyEvents("Enter")) {
@@ -477,6 +478,7 @@ async function pressEnter(el: HTMLInputElement): Promise<void> {
   }
   if (!handled && el.form?.isConnected) el.form.requestSubmit();
   await new Promise<void>((r) => setTimeout(r, 120));
+  return "done";
 }
 
 /** Exported for the unit test of the Enter path (execute-enter.test.ts). */
@@ -489,9 +491,12 @@ export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecRep
   if ("failure" in v) return fail(v.failure);
   el.focus();
   el.select(); // the new text replaces what is there, as when a user selects all and types
-  if (cdpAvailable()) return typeTrusted(el, req, v);
+  if (cdpAvailable() && !SET_ONLY_TYPES.has(el.type)) return typeTrusted(el, req, v);
   return finishType(el, req, v, typeSynthetic(el, v));
 }
+
+/** Boxes Chrome does not fill through Input.insertText (pickers, spinners): the synthetic native-value setter only. */
+const SET_ONLY_TYPES = new Set(["number", "date", "month", "time", "datetime-local"]);
 
 const readBack = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean =>
   textHas(el.value, value) || el.type === "number" || el.type.startsWith("date") || el.type === "month" || el.type === "time";
@@ -512,7 +517,7 @@ async function typeTrusted(el: HTMLInputElement | HTMLTextAreaElement, req: Exec
     v.value = "";
     return fail("gate");
   }
-  const took = r.ok && readBack(el, v.value);
+  const took = r.ok && textHas(el.value, v.value); // a real read-back: only text-like boxes reach here
   return finishType(el, req, v, took || typeSynthetic(el, v));
 }
 
@@ -520,7 +525,7 @@ function finishType(el: HTMLInputElement | HTMLTextAreaElement, req: ExecRequest
   v.value = "";
   if (!took) return fail("not_typed");
   el.dispatchEvent(new Event("change", { bubbles: true }));
-  if (req.act.submit && el instanceof HTMLInputElement && mayPressEnter(el)) return pressEnter(el).then(() => OK); // CORE3-A2: no blur: the page reads the box
+  if (req.act.submit && el instanceof HTMLInputElement && mayPressEnter(el)) return pressEnter(el).then((r) => (r === "gate" ? fail("gate") : OK)); // CORE3-A2: no blur: the page reads the box
   el.blur(); // portals often validate on blur
   return OK;
 }
@@ -687,7 +692,7 @@ const zSecretFill = z.strictObject({
  * plain button by its own label (never PAYMENT / OTP / LOGIN / signing, never a password box), the pointer way only:
  * no second way, no Enter (a repeat could send twice, D-108).
  */
-async function approvedClick(req: z.infer<typeof zApprovedClick>): Promise<ExecReply> {
+export async function approvedClick(req: z.infer<typeof zApprovedClick>): Promise<ExecReply> {
   if (req.epoch !== epoch) return fail("stale_target");
   const el = refs[req.target_id];
   if (!el?.isConnected) return fail("stale_target");
@@ -706,7 +711,14 @@ async function approvedClick(req: z.infer<typeof zApprovedClick>): Promise<ExecR
   // B1: the one approved click is a trusted click when the point is on the button; else the synthetic pointer way.
   if (cdpAvailable()) {
     const a = aim(el);
-    if (landsOn(el, a.hit) && (await cdpAsk({ op: "move", x: a.x, y: a.y, approved: true })).ok && (await cdpAsk({ op: "press", x: a.x, y: a.y, approved: true })).ok) return OK;
+    if (landsOn(el, a.hit) && (await cdpAsk({ op: "move", x: a.x, y: a.y, approved: true })).ok) {
+      const p = await cdpAsk({ op: "press", x: a.x, y: a.y, approved: true });
+      if (p.ok) return OK;
+      // D-108: once a trusted press may have reached the page (reply lost, release errored on a navigation) never click a second time:
+      // the worker takes a fresh snapshot and sees. Synthetic only when the worker refused before any press command.
+      if (p.reason === "held") return fail("gate"); // stopped before any press command
+      if (p.reason !== "no_attach" && p.reason !== "refused") return OK;
+    }
   }
   press(el);
   return OK;
