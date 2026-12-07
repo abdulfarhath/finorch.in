@@ -18,9 +18,9 @@ export function mayPressEnterOn(f: { isInput: boolean; type: string; formHasPass
 
 /**
  * CORE3-B5: the HTTP status of the main document (the extension's `responseStatus` of the navigation entry) says the page
- * is not the one asked for: 401 / 403 (a sign-in wall) or a 3xx (a redirect that was not followed to a page). No status
+ * is not the one asked for: 401 / 403 (a sign-in wall) or a 3xx (a redirect that was not followed to a page; 304 is a cached page, so it is landed). No status
  * (an older extension, an in-page change): false, the other checks decide.
  */
 export function statusNotLanded(status: number | undefined): boolean {
-  return status !== undefined && (status === 401 || status === 403 || (status >= 300 && status < 400));
+  return status !== undefined && (status === 401 || status === 403 || (status >= 300 && status < 400 && status !== 304));
 }

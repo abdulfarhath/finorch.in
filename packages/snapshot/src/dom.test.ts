@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { snapshot, textHash, toBudgetTable, toTable } from "./core.ts";
 import { dirOfRects, fromDom, bubbleBox, type DomLike } from "./dom.ts";
 import { scanGates } from "./gates.ts";
+import { zTraceEvent } from "@orchesh/shared";
 
 const txt = (s: string): DomLike => ({ nodeType: 3, nodeValue: s, textContent: s, childNodes: [] });
 
@@ -344,4 +345,12 @@ test("CORE3-B5: a search box says whether the shared Enter rule allows Enter in 
   assert.equal(fromDom(box("input", "text", true)).enter, false, "a form with a password box");
   assert.equal(fromDom(box("textarea", "textarea", false)).enter, false, "not an input");
   assert.equal(fromDom(el("input", { type: "text" })).enter, undefined, "no search flag: not asked");
+});
+
+test("CORE3-B5: a recorded snapshot of a page with a search box (enter flag) passes the strict trace schema (Teach)", () => {
+  const box: DomLike = { ...el("input", { type: "search", "aria-label": "Search" }), type: "search", form: { querySelector: () => null } };
+  const { snapshot: snap } = snapshot(fromDom(el("main", {}, [box])), { url: "https://x.test/" });
+  assert.equal(snap.els.find((e) => e.search)?.enter, true, "the box carries the flag");
+  const r = zTraceEvent.safeParse({ type: "NAVIGATE", host: "x.test", page_sig: snap.page_sig, snapshot: { ...snap, text_hashes: [] } });
+  assert.equal(r.success, true, r.success ? "" : JSON.stringify(r.error.issues[0]));
 });

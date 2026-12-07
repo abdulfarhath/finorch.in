@@ -297,7 +297,7 @@ const send = async (client: Anthropic, params: MessageCreateParamsNonStreaming, 
 /** Tokens of one call(), summed over its requests (for the caller's one-line log; ai_usage has the rows). */
 type CallUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
-export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage; model: string; conv?: { messages: MessageParam[]; toolUseId: string } }> {
+export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): Promise<{ output: z.output<S>; turns: number; usage: CallUsage; model: string; tier: "small" | "large"; conv?: { messages: MessageParam[]; toolUseId: string } }> {
   const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
   let tierNow: "small" | "large" = req.tier ?? p.modelClass;
@@ -367,7 +367,7 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     const block = res.content.find((b): b is ToolUseBlock => b.type === "tool_use" && b.name === p.tool.name);
     const parsed = block ? req.schema.safeParse(block.input) : undefined;
     if (parsed?.success) {
-      return { output: parsed.data, turns: turn, usage, model,
+      return { output: parsed.data, turns: turn, usage, model, tier: tierNow,
         ...(req.conv && block ? { conv: { messages: maskRequest({ messages: [...messages, { role: "assistant" as const, content: res.content }] }).params.messages as MessageParam[], toolUseId: block.id } } : {}) };
     }
     issues = parsed ? z.prettifyError(parsed.error) : `no ${p.tool.name} call (stop_reason ${res.stop_reason})`;

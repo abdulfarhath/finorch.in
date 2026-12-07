@@ -376,9 +376,13 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   if (hostKey !== undefined) {
     // B2 L-d: a small start that ended on the large model (a retry inside call(), or a large call right after a small one) is one escalation.
     const h = mem.hosts.get(hostKey) ?? { last: "large" as Tier, escalations: 0 };
-    const largeModel = process.env.MODEL_LARGE;
-    const wentLarge = tier === "large" || (!!largeModel && out.model === largeModel && out.model !== process.env.MODEL_SMALL);
-    if (wentLarge && (h.last === "small" || tier === "small")) h.escalations += 1;
+    // Only a real small-model failure counts: a retry inside call() that ended on the large tier, or a large tier chosen for a
+    // ladder, STUCK or schema reason right after a small call. Never new_page or the host rule itself; never when there is no
+    // separate small model (MODEL_SMALL unset or the same as MODEL_LARGE).
+    const separate = !!process.env.MODEL_SMALL && process.env.MODEL_SMALL !== process.env.MODEL_LARGE;
+    const wentLarge = out.tier === "large";
+    const failedSmall = (tier === "small" && wentLarge) || (tier === "large" && h.last === "small" && (why === "ladder" || why === "stuck" || why === "schema"));
+    if (separate && failedSmall) h.escalations += 1;
     h.last = wentLarge ? "large" : "small";
     mem.hosts.set(hostKey, h);
   }

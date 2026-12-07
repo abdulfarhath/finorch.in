@@ -12,5 +12,5 @@ test("Enter: only a text input in a form with no password box", () => {
 
 test("a 401, a 403 or a 3xx main document is not landed; 200, 404 and no status leave the other checks to decide", () => {
   for (const s of [401, 403, 300, 302, 399]) assert.equal(statusNotLanded(s), true, String(s));
-  for (const s of [200, 204, 404, 500, undefined]) assert.equal(statusNotLanded(s), false, String(s));
+  for (const s of [200, 204, 304, 404, 500, undefined]) assert.equal(statusNotLanded(s), false, String(s));
 });

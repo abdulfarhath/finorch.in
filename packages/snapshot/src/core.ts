@@ -33,6 +33,8 @@ export interface SnapNode<R = unknown> {
    * `role=search` landmark. Page markup only (no label word decides it). Not part of the page signature.
    */
   search?: boolean;
+  /** CORE3-B5: the raw `action` attribute of the search box's form (adapter); core turns it into a value-blind path. */
+  action?: string;
   /** CORE3-B5: Enter may be pressed in this box (shared `mayPressEnterOn` on the live element; adapter, search boxes only). */
   enter?: boolean;
   /**
@@ -93,6 +95,11 @@ export interface SnapEl {
    * password box). The server's direct search types only into a box that says so; absent = no (typed the normal way).
    */
   enter?: true;
+  /**
+   * CORE3-B5: on a search box whose form names an `action`: the path that form sends to (`urlPattern`, no query, ids as ":id").
+   * The server's direct search goes only where this equals the template's own path. Absent = unknown.
+   */
+  action?: string;
   /**
    * A control with no kept label: its stable site-written id (`SnapNode.key`). The step saver stores it as `#<key>`
    * so replay does not depend on position. Never in the page signature, never in the AI's tables (D-150).
@@ -268,6 +275,7 @@ interface Raw<R> {
   row?: boolean;
   search?: boolean;
   enter?: boolean;
+  action?: string;
   key?: string;
   dir?: "in" | "out";
   reg?: string;
@@ -294,7 +302,7 @@ function walk<R>(n: SnapNode<R>, out: Raw<R>[], quiet: boolean, inLayer = false)
     const icon = n.iconName === true && !!n.label && name === n.label;
     const row = n.row === true && role === "button";
     const search = n.search === true && !secret && (role === "textbox" || role === "combobox" || role === "button");
-    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, search, enter: search && n.enter === true, key: n.key, ref: n.ref });
+    out.push({ role, name, isLabel, state, secret, options: n.options, ariaOptions: n.ariaOptions, selected: n.selected, layer, icon, row, search, enter: search && n.enter === true, action: search ? n.action : undefined, key: n.key, ref: n.ref });
     // Error containers with own text may wrap other content; every other role owns its subtree.
     if (role === "error" && n.attrs.role !== "alert") for (const c of n.children) walk(c, out, quiet, layer);
     return;
@@ -355,6 +363,9 @@ export function snapshot<R>(root: SnapNode<R>, opts: SnapshotOptions): SnapshotR
     if (el.role === "text") { if (r.dir) el.dir = r.dir; if (r.reg !== undefined) el.reg = r.reg; }
     if (r.search) el.search = true;
     if (r.search && r.enter) el.enter = true;
+    if (r.search && r.action !== undefined) {
+      try { const a = urlPattern(new URL(r.action, opts.url).href); if (a.length <= 200) el.action = a; } catch { /* no usable action: unknown */ }
+    }
     if (r.secret) return { ...el, secret: true };
     if (r.key && el.label === undefined && CONTROL_ROLES.has(r.role) && !looksLikeValue(r.key)) el.key = r.key;
     if (r.state) el.state = r.state;

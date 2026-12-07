@@ -434,7 +434,9 @@ async function advance(l: Live): Promise<void> {
     // D-core3-b5: the same-run locator cache. A hit is only a proposal: it goes through decide() (gate, loop guard, R1) like the
     // explorer's own act, on the element found in THIS snapshot. No model call. A refused hit is dropped, the explorer is asked.
     if (snap && !full && !tr.batch && !tr.ladder && !tr.lastError && tr.tries === 0 && l.locate) {
-      const hit = cacheHit(l, snap, cur.ls.plan?.[cur.ls.planDone ?? 0] ?? SEARCH_INTENT); // no plan item: the search-submit key (CORE3-B5 (7))
+      // No plan item: the search-submit key (CORE3-B5 (7)), served only right after a TYPE into this page's search box.
+      const planItem = cur.ls.plan?.[cur.ls.planDone ?? 0];
+      const hit = cacheHit(l, snap, planItem ?? (typedSearchOn(tr.steps, snap.page_sig) && oneSearchButton(snap) ? SEARCH_INTENT : undefined));
       if (hit) {
         l.fromCache = true;
         const decided = await decide(l, snap, hit.act);
@@ -482,8 +484,8 @@ async function advance(l: Live): Promise<void> {
     }
     const first = await planBatch(l, snap, res.acts);
     l.ownAct = true; // CORE3-B5 (7): send() may turn the explorer's own search into the site's direct address
-    const decided = await decide(l, snap, first);
-    l.ownAct = undefined;
+    let decided: Awaited<ReturnType<typeof decide>>;
+    try { decided = await decide(l, snap, first); } finally { l.ownAct = undefined; }
     if (decided === "again") continue;
     return;
   }
@@ -538,8 +540,20 @@ const dropBatch = (tr: TrainingLoopState) => { tr.batch = undefined; };
  * CORE3-B5 (6): the box the server may type a direct search into: a search box by markup, and the extension's own Enter rule
  * (shared `mayPressEnterOn`, sent as `SnapEl.enter`) allows Enter in it. Else the search is typed the normal way.
  */
-export const directBoxOk = (e: Pick<SnapEl, "role" | "search" | "secret" | "enter"> | undefined): boolean =>
-  !!e && e.search === true && !e.secret && (e.role === "textbox" || e.role === "combobox") && e.enter === true;
+export const directBoxOk = (e: Pick<SnapEl, "role" | "search" | "secret" | "enter" | "action"> | undefined, tplPath?: string): boolean =>
+  !!e && e.search === true && !e.secret && (e.role === "textbox" || e.role === "combobox") && e.enter === true
+  // CORE3-B5 (3): a search box whose form sends somewhere else than the template's own path (an orders search, a comment search) is typed.
+  && (e.action === undefined || tplPath === undefined || e.action === tplPath);
+
+/** CORE3-B5 (7): the newest saved step is a TYPE (with Enter) into a search box of the page `sig`. */
+const oneSearchButton = (snap: Snapshot): boolean => snap.els.filter((e) => isSearchSubmit(e) && !e.secret).length === 1;
+const typedSearchOn = (steps: readonly RecipeStep[], sig: string | undefined): boolean => {
+  const last = steps.at(-1);
+  return !!last && sig !== undefined && last.op === "TYPE" && last.submit === true && last.page === sig;
+};
+
+/** The path of a template's results address (the slot filled with a stand-in), as the snapshot's `action` and `url_path` spell it. */
+const templatePath = (template: string) => urlPattern(template.replace(/\{session\.[a-z0-9_]+\}/, "x"));
 
 /** D-core3-b5: the TYPE of the plan's search item into the page's search box, when the site has a search template (else undefined). */
 async function directSearchAct(l: Live, snap: Snapshot, undone: readonly string[], tr: TrainingLoopState): Promise<ExploreAct | undefined> {
@@ -548,7 +562,8 @@ async function directSearchAct(l: Live, snap: Snapshot, undone: readonly string[
   const name = item ? searchItemName([item]) : undefined;
   if (!name || !l.host || !searchTemplateFor(l.host).ok || tr.steps.some((x) => x.op === "TYPE" && x.value === name)) return undefined;
   const box = searchBox(snap); // by markup (SnapEl.search), no label word
-  if (!box || !directBoxOk(box)) return undefined;
+  const tp = searchTemplateFor(l.host);
+  if (!box || !tp.ok || !directBoxOk(box, templatePath(tp.template))) return undefined;
   const had = (await db(l, (t) => runValueInfo(t, l.runId))).find((v) => v.name === name);
   // Not in the run yet: look in the order once (the same extraction decide() would do); a value that is not there is the explorer's to ask.
   if (!had?.filled && (await fromOrder(l, [{ name, label: labelOfName(name) }])).length) return undefined;
@@ -883,7 +898,8 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   // CORE3-B5 (7): the explorer's own TYPE into a search box (markup flag, a session tag as value) goes the same way when no direct search
   // was tried in this run: a run with no plan gets it too. (6): and only into a box the shared Enter rule allows.
   const own = l.ownAct === true && !l.directAct && !l.fromCache && !o.heal && !o.ladder && !l.directTried;
-  const tpl = (l.directAct || own) && !l.directFailed && a.op === "TYPE" && a.submit && a.value && l.host && directBoxOk(tgt) ? searchTemplateFor(l.host) : undefined;
+  const cand = (l.directAct || own) && !l.directFailed && a.op === "TYPE" && a.submit && a.value && l.host ? searchTemplateFor(l.host) : undefined;
+  const tpl = cand && (!cand.ok || directBoxOk(tgt, templatePath(cand.template))) ? cand : undefined;
   if (own && tpl?.ok) l.directTried = true;
   l.directAct = undefined;
   l.ownAct = undefined;
@@ -1293,7 +1309,10 @@ async function settleAct(l: Live, after: Snapshot) {
       if (post) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");
       // D-core3-b5: a verified CLICK on a plain element is remembered for this page_sig + plan item (target only, never a value or a gate).
-      if (l.loc && !l.loc.cached && inf.op === "CLICK" && found && !echo && label === found.label && !inf.ladder && l.loc.sig === (inf.beforeSig ?? "")) {
+      // CORE3-B5 (7): the search-submit key is for the click that came right after the TYPE into THIS page's search box and moved the address.
+      // Two search-flagged buttons on the page (Search and Clear) are ambiguous: not stored, not served.
+      const searchKeyOk = l.loc?.intent !== SEARCH_INTENT || (typedSearchOn(tr.steps.slice(0, -1), inf.beforeSig) && !!before && after.url_path !== before.url_path && oneSearchButton(before));
+      if (l.loc && !l.loc.cached && searchKeyOk && inf.op === "CLICK" && found && !echo && label === found.label && !inf.ladder && l.loc.sig === (inf.beforeSig ?? "")) {
         if (l.locate && l.locHints !== (tr.hints ?? []).join("\n")) l.locate.clear();
         l.locHints = (tr.hints ?? []).join("\n");
         (l.locate ??= new LocatorCache()).put(l.loc.sig, l.loc.intent, { op: "CLICK", role: found.role, label: found.label ?? "", reason: inf.reason }, before ? scanGates(before).controls.get(found.id) ?? (found.secret ? "LOGIN" : undefined) : "UNKNOWN");

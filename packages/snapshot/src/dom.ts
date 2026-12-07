@@ -16,7 +16,7 @@ export interface DomLike {
   labels?: ArrayLike<DomLike> | null;
   value?: string;
   type?: string;
-  form?: { querySelector?(selector: string): unknown } | null;
+  form?: { querySelector?(selector: string): unknown; getAttribute?(name: string): string | null } | null;
   checked?: boolean;
   disabled?: boolean;
   files?: { length: number } | null;
@@ -303,6 +303,7 @@ export function fromDom(
   if ((tag === "input" && (attrs.type ?? "").toLowerCase() === "search") || role === "searchbox" || el.closest?.('[role="search"]')) node.search = true;
   // CORE3-B5: the shared Enter rule, asked of this box now (the server's direct search reads the answer from the snapshot).
   if (node.search) node.enter = mayPressEnterOn({ isInput: tag === "input", type: el.type ?? (attrs.type ?? "text").toLowerCase(), formHasPassword: !!el.form?.querySelector?.('input[type="password"]') });
+  if (node.search) { const action = el.form?.getAttribute?.("action"); if (action) node.action = action; }
   if (hid === "self") node.hiddenSelf = true;
   if (dirOf && !valueBearing && squash(text)) { const d = dirOf(el); if (d) { if (d.dir) node.dir = d.dir; node.reg = d.reg; } }
   if (iconName) node.iconName = true;

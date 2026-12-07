@@ -2,7 +2,8 @@
  * CORE3 LOW items, round 2 (STATUS "Low items left from CORE3"). Rows:
  *  B2 L-d: host-remembers-two-escalations, host-memory-is-per-host-and-ends-with-the-run, host-large-uses-the-owner-model
  *  B5 (6): direct-search-needs-the-shared-enter-rule
- *  B5 (7): no-plan-run-still-goes-direct, no-plan-run-still-uses-the-cache
+ *  B5 (7): no-plan-run-still-goes-direct, no-plan-run-still-uses-the-cache, a-cached-submit-never-fires-before-the-type, a-clear-button-is-never-served-from-the-cache
+ *  B5 (3): a-search-box-of-another-form-on-the-site-is-typed
  *  B5 (8): a-403-main-document-is-not-landed, a-missing-status-changes-nothing
  */
 import "../harness/env";
@@ -29,9 +30,9 @@ const direct = (w: World) => opens(w).filter((u) => u.includes("search_query"));
 
 // ── B2 L-d: per-host memory of escalations ───────────────────────────────────────────────────────────────────
 
-const page = (sig: string): Snapshot => ({
+const page = (sig: string, layer = false): Snapshot => ({
   page_sig: sig, url_path: "/a", text_hashes: [],
-  els: [{ id: 0, role: "textbox", label: "Search", state: "empty" }, { id: 1, role: "link", label: "Clip" }],
+  els: [{ id: 0, role: "textbox", label: "Search", state: "empty" }, { id: 1, role: "link", label: "Clip" }, ...(layer ? [{ id: 2, role: "button" as const, label: "Close", layer: true as const }] : [])],
 });
 async function aRun(w: World) {
   await ytOrder(w, YT);
@@ -40,9 +41,17 @@ async function aRun(w: World) {
   return { id: run.id, sessionId: run.sessionId! };
 }
 let done = 0;
-async function ask(w: World, run: { id: string; sessionId: string }, site: string | undefined) {
+async function ask(w: World, run: { id: string; sessionId: string }, site: string | undefined, snap: Snapshot = page("sigA")) {
   done += 1;
-  return ex.explore(w.db.owner as never, { runId: run.id, userId: w.user.id, sessionId: run.sessionId, goal: "find the clip", done: Array.from({ length: done }, (_, i) => `s${i}`), snap: page("sigA"), ...(site ? { site } : {}) });
+  return ex.explore(w.db.owner as never, { runId: run.id, userId: w.user.id, sessionId: run.sessionId, goal: "find the clip", done: Array.from({ length: done }, (_, i) => `s${i}`), snap, ...(site ? { site } : {}) });
+}
+/** The tier line of the explorer's log ("small(default)", "large(host)" ...) for each call made by `fn`. */
+async function tiersOf(fn: () => Promise<void>): Promise<string[]> {
+  const out: string[] = [];
+  const keep = console.log;
+  console.log = (...a: unknown[]) => { const m = /^explore: run \S+ step \d+ (\w+\(\w+\))/.exec(a.map(String).join(" ")); if (m) out.push(m[1]!); else keep(...a); };
+  try { await fn(); } finally { console.log = keep; }
+  return out;
 }
 /** The model says STUCK on every small call and answers on every large one: each step costs a small, then a large call. */
 const stuckOnSmall = (w: World) => w.model.use({ explore_act: (req) => (req.model === SMALL ? { acts: [{ op: "STUCK", reason: "unsure" }] } : { acts: [{ op: "CLICK", target_id: 1, reason: "go" }] }) });
@@ -70,6 +79,30 @@ scenario("host-memory-is-per-host-and-ends-with-the-run", {}, async (w) => {
   await ask(w, run, "youtube.test");
   assert.equal(models(w).at(-1), SMALL, "the memory ended with the run");
   assert.ok(calls(w).length > before);
+});
+
+scenario("a-new-page-type-never-counts-as-an-escalation", {}, async (w) => {
+  // Large for a new page type is a rule of the page, not a small-model failure: it must not make the host large.
+  const run = await aRun(w);
+  w.model.use({ explore_act: () => ({ acts: [{ op: "CLICK", target_id: 1, reason: "go" }] }) });
+  const tiers = await tiersOf(async () => {
+    for (const snap of [page("sigA"), page("sigB", true), page("sigA"), page("sigC", true), page("sigA")]) await ask(w, run, "youtube.test", snap);
+  });
+  assert.deepEqual(tiers, ["small(default)", "large(new_page)", "small(default)", "large(new_page)", "small(default)"]);
+});
+
+scenario("no-separate-small-model-no-host-memory", {}, async (w) => {
+  // MODEL_SMALL equal to MODEL_LARGE (or unset): a "small" call is the large model, nothing escalated, nothing remembered.
+  const keep = process.env.MODEL_SMALL;
+  try {
+    for (const small of [process.env.MODEL_LARGE, undefined]) {
+      if (small === undefined) delete process.env.MODEL_SMALL; else process.env.MODEL_SMALL = small;
+      const run = await aRun(w);
+      stuckOnSmall(w);
+      const tiers = await tiersOf(async () => { for (let i = 0; i < 6; i++) await ask(w, run, "youtube.test"); });
+      assert.ok(!tiers.some((t) => t.includes("(host)")), `no host rule (${tiers.join(",")})`);
+    }
+  } finally { if (keep === undefined) delete process.env.MODEL_SMALL; else process.env.MODEL_SMALL = keep; }
 });
 
 scenario("host-large-uses-the-owner-model", {}, async (w) => {
@@ -111,35 +144,81 @@ scenario("no-plan-run-still-goes-direct", { world: { searchTemplates: [TPL], ...
   assert.match(watching(w), /^Now playing husn/i);
 });
 
-/** A walker like core3-b5's: list -> detail -> list ... but its buttons sit in a search landmark (the markup flag, no plan item needed). */
-function chain(w: World) {
+/**
+ * A site with a search form (role=search): type, press Search (Enter is ignored by the page), results, "Search again" back home. With
+ * `clear` the form also has a Clear button that moves to /cleared. The script types, clears once (if asked), then presses Search.
+ */
+function searchSite(w: World, o: { clear?: boolean; action?: string } = {}) {
+  const home = `<!doctype html><html><body><header><form role="search" action="${o.action ?? "/results"}" method="get"><input type="text" name="q" aria-label="Search"><button type="submit">Search</button>${o.clear ? `<button type="submit" form="clr">Clear</button>` : ""}</form>${o.clear ? `<form id="clr" action="/cleared" method="get"></form>` : ""}</header><main><h1>Home</h1></main><script>document.querySelector("form").addEventListener("submit", (e) => { if (!e.submitter) e.preventDefault(); });</script></body></html>`;
   w.browser.serve("youtube.test", ({ url }) => {
-    if (url.pathname === "/results") return { html: `<!doctype html><html><body><main><h1>List</h1><form role="search" action="/d/1" method="get"><button type="submit">Open item</button></form><a href="/watch?v=1" aria-label="Play now">Play now</a></main></body></html>` };
-    if (url.pathname.startsWith("/d/")) return { html: `<!doctype html><html><body><main><h1>Detail</h1><form role="search" action="/results" method="get"><button type="submit">Back to list</button></form><a href="/watch?v=1" aria-label="Play now">Play now</a></main></body></html>` };
+    if (url.pathname === "/") return { html: home };
+    if (url.pathname === "/cleared") return { html: `<!doctype html><html><body><main><h1>Cleared</h1><a href="/" aria-label="Back home">Back home</a></main></body></html>` };
+    if (url.pathname === "/results") return { html: `<!doctype html><html><body><main><h1>Results</h1><a href="/" aria-label="Search again">Search again</a><a href="/watch?v=1" aria-label="Play">Play</a></main></body></html>` };
     if (url.pathname === "/watch") return { html: `<!doctype html><html><body><main><h1 id="now">Now playing husn song</h1></main></body></html>` };
     return ytPage(w.yt, url.pathname + url.search);
   });
 }
-const walker = (v: ExplorerView): ExploreAnswer => {
-  if (v.url === "/results" || v.url.startsWith("/d/")) {
-    const play = v.rows.find((r) => r.role === "link" && r.label === "Play now");
-    if (v.done.filter((d) => /open the item/i.test(d)).length >= 2 && play) return { op: "CLICK", target_id: play.id, reason: "play the video" };
-    const open = v.rows.find((r) => r.role === "button" && r.label === "Open item");
-    const back = v.rows.find((r) => r.role === "button" && r.label === "Back to list");
-    if (open) return { op: "CLICK", target_id: open.id, reason: "open the item" };
-    return back ? { op: "CLICK", target_id: back.id, reason: "back to the list" } : { op: "STUCK", reason: "no button" };
+const siteScript = (clear: boolean) => (v: ExplorerView): ExploreAnswer => {
+  const row = (role: string, label: string) => v.rows.find((r) => r.role === role && r.label === label);
+  const n = (re: RegExp) => v.done.filter((d) => re.test(d)).length;
+  if (v.noPage) return { op: "OPEN", url: "https://youtube.test/", reason: "open the site" };
+  if (v.url === "/") {
+    const box = v.rows.find((r) => r.role === "textbox");
+    if (!/type the query/.test(v.done.at(-1) ?? "") && box) return { op: "TYPE", target_id: box.id, value: "session.song", reason: "type the query" };
+    const clearBtn = row("button", "Clear");
+    if (clear && clearBtn && n(/clear the box/) === 0) return { op: "CLICK", target_id: clearBtn.id, reason: "clear the box" };
+    return { op: "CLICK", target_id: row("button", "Search")!.id, reason: "search click" };
   }
-  return youtubeScript()(v);
+  if (v.url === "/cleared") return { op: "CLICK", target_id: row("link", "Back home")!.id, reason: "go back home" };
+  if (v.url === "/results") return n(/search click/) >= 2 ? { op: "CLICK", target_id: row("link", "Play")!.id, reason: "play it" } : { op: "CLICK", target_id: row("link", "Search again")!.id, reason: "search again" };
+  return { op: "DONE", reason: "plays" };
 };
+const acts = (w: World) => w.ext.acts.filter((a) => a.op !== "OPEN").map((a) => `${a.op}:${a.label ?? ""}`);
 
-scenario("no-plan-run-still-uses-the-cache", { world: { explorer: { yt: walker } } }, async (w) => {
+scenario("no-plan-run-still-uses-the-cache", { world: { explorer: { yt: siteScript(false) } } }, async (w) => {
+  // Home twice: the second time the model types and the Search click comes from the cache (key: the click right after a TYPE).
   noPlan(w);
-  chain(w);
+  searchSite(w);
   await ytOrder(w, YT);
-  const onChain = calls(w).filter((r) => /^\/(d\/|results)/.test(viewOf(r).url)).length;
-  assert.equal(onChain, 3, "model calls on the two pages: 3 (without a plan item the cache had no key: 5)");
-  assert.equal(w.ext.acts.filter((a) => a.op === "CLICK" && a.label === "Play now").length, 1, "the video was played at the end");
+  const home = calls(w).filter((r) => viewOf(r).url === "/").length;
+  assert.equal(home, 3, "model calls on the home page: type, search, type (the second Search click is cached; without a key: 4)");
+  assert.deepEqual(acts(w).slice(0, 5), ["TYPE:Search", "CLICK:Search", "CLICK:Search again", "TYPE:Search", "CLICK:Search"], "the TYPE comes before the cached click");
 });
+
+scenario("a-cached-submit-never-fires-before-the-type", { world: { explorer: { yt: siteScript(false) } } }, async (w) => {
+  noPlan(w);
+  searchSite(w);
+  await ytOrder(w, YT);
+  const a = acts(w);
+  const second = a.indexOf("CLICK:Search again") + 1;
+  assert.equal(a[second], "TYPE:Search", "on the second visit the first act is the TYPE, never a cached Search click");
+});
+
+scenario("a-clear-button-is-never-served-from-the-cache", { world: { explorer: { yt: siteScript(true) } } }, async (w) => {
+  // Two search-flagged buttons (Search, Clear) on one page_sig: the key would be ambiguous, so nothing is cached or served.
+  noPlan(w);
+  searchSite(w, { clear: true });
+  await ytOrder(w, YT);
+  const a = acts(w);
+  assert.equal(a.filter((x) => x === "CLICK:Clear").length, 1, "Clear was pressed once, by the model, never again from the cache");
+  const back = a.indexOf("CLICK:Back home");
+  assert.equal(a[back + 1], "TYPE:Search", "the next visit starts with the TYPE");
+});
+
+// ── B5 (6)/(3): the box's own form decides, not just the site ──────────────────────────────────────────────
+
+for (const withPlan of [true, false]) {
+  scenario(`a-search-box-of-another-form-on-the-site-is-typed-${withPlan ? "plan" : "no-plan"}`, { invariants: false, world: { searchTemplates: [TPL], ...SONG } }, async (w) => {
+    // The page's search form sends to /orders, not to the template's /results (an orders search on the same site): never the direct address.
+    if (!withPlan) noPlan(w);
+    w.browser.serve("youtube.test", ({ url }) => url.pathname === "/"
+      ? { html: `<!doctype html><html><body><header><form role="search" action="/orders" method="get"><input type="text" name="q" aria-label="Search"><button type="submit">Search</button></form></header><main><h1>Home</h1></main></body></html>` }
+      : ytPage(w.yt, url.pathname + url.search));
+    await ytOrder(w, YT);
+    assert.deepEqual(direct(w), [], "no direct address");
+    assert.ok(w.ext.acts.some((a) => a.op === "TYPE" && a.label === "Search"), "typed in the box");
+  });
+}
 
 // ── B5 (8): the HTTP status of the main document ────────────────────────────────────────────────────────────
 

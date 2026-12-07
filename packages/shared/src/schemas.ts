@@ -234,6 +234,10 @@ const zTraceSnapshot = z.strictObject({
         reg: z.string().max(32).optional(),
         /** CORE3-A2: a search box / search-form button by markup (@orchesh/snapshot `SnapEl.search`). */
         search: z.literal(true).optional(),
+        /** CORE3-B5: on a search box: Enter may be pressed here (`SnapEl.enter`, the shared `mayPressEnterOn`). */
+        enter: z.literal(true).optional(),
+        /** CORE3-B5: on a search box: the path its form sends to (`SnapEl.action`). */
+        action: z.string().max(200).optional(),
       }),
     )
     .max(5000),
