@@ -21,8 +21,12 @@ export interface ModelRequest {
   tool: string;
   /** System + every message, as plain text (what the model reads). */
   text: string;
-  /** The first user message only (the prompt's variables). */
+  /** The prompt's variables and every later message of the conversation (CORE3 B2: the whole chat the model reads, as text). */
   user: string;
+  /** CORE3 B2: every message of the request as plain text, in order (the growing explorer conversation). */
+  msgs: string[];
+  /** The model the request named (bench-small / bench-large). */
+  model: string;
   /** The schema error of a retry turn (empty on a first turn). */
   retry: string;
   /** The tool schema sent (the brain's intent list lives here after CORE2-2). */
@@ -89,27 +93,60 @@ export class ScriptedModel {
     return this.log.filter((r) => r.tool === tool);
   }
 
+  /** The last request text per model: the prefix cache the fake API keeps (CORE3 B2). */
+  private lastByModel = new Map<string, string>();
+
+  /**
+   * Prompt caching as the API does it, in characters / 4: the text up to the last `cache_control` block is the cached
+   * prefix; the part shared with the previous request of the SAME model is a cache read, the rest of it a cache write;
+   * what follows the last breakpoint is plain input. No breakpoint: all input.
+   */
+  private cacheUsage(params: MessageCreateParamsNonStreaming, tool: string) {
+    type B = { cache_control?: unknown };
+    const parts: { t: string; cc: boolean }[] = [];
+    const add = (c: unknown) => {
+      const bs = typeof c === "string" ? [{ type: "text", text: c } as unknown] : Array.isArray(c) ? c : [];
+      for (const b of bs as (B & { type?: string; text?: string; content?: unknown; input?: unknown })[]) {
+        const t = b.type === "text" ? b.text ?? "" : b.type === "tool_result" ? blockText(b.content) : b.type === "tool_use" ? JSON.stringify(b.input) : "";
+        parts.push({ t, cc: !!b.cache_control });
+      }
+    };
+    add(params.system);
+    for (const m of params.messages) add(m.content);
+    const full = parts.map((p) => p.t).join("\n");
+    const last = parts.map((p) => p.cc).lastIndexOf(true);
+    const prefix = last < 0 ? "" : parts.slice(0, last + 1).map((p) => p.t).join("\n");
+    const key = `${params.model}:${tool}`;
+    const prev = this.lastByModel.get(key) ?? "";
+    this.lastByModel.set(key, full);
+    let common = 0;
+    while (common < prefix.length && common < prev.length && prefix[common] === prev[common]) common++;
+    const tok = (n: number) => Math.ceil(n / 4);
+    return { inTok: tok(full.length - prefix.length), readTok: tok(common), writeTok: tok(prefix.length - common) };
+  }
+
   private answer(purpose: AiPurpose, params: MessageCreateParamsNonStreaming): Message {
     const tool = params.tools?.[0] as { name: string; input_schema: unknown } | undefined;
     const name = tool?.name ?? "none";
     const system = typeof params.system === "string" ? params.system : (params.system ?? []).map((b) => b.text).join("\n");
     const msgs = params.messages.map((m) => blockText(m.content));
-    const retry = params.messages.length > 1 ? msgs.slice(1).join("\n") : "";
+    // A fix request of call() (schema error) is the last message; in the growing explorer chat later messages are plain turns.
+    const retry = params.messages.length > 1 && /Invalid tool input|tool now with your answer/.test(msgs.at(-1) ?? "") ? msgs.slice(1).join("\n") : "";
     const req: ModelRequest = {
-      n: this.log.length + 1, at: tick(), system, purpose, tool: name, text: [system, ...msgs].join("\n"), user: msgs[0] ?? "", retry, toolSchema: tool?.input_schema,
+      n: this.log.length + 1, at: tick(), system, purpose, tool: name, text: [system, ...msgs].join("\n"), user: msgs.join("\n"), msgs, model: params.model, retry, toolSchema: tool?.input_schema,
     };
     this.log.push(req);
     const p = this.policies.get(name);
     if (!p) throw new Error(`bench model: no policy for tool ${name} (purpose ${purpose})`);
     const input = p(req);
     req.answer = input;
-    const inTok = Math.ceil(req.text.length / 4);
     const outTok = Math.ceil(JSON.stringify(input ?? {}).length / 4);
+    const { inTok, readTok, writeTok } = this.cacheUsage(params, name);
     return {
       id: `msg_bench_${req.n}`, type: "message", role: "assistant", model: params.model, container: null,
       content: [{ type: "tool_use", id: `toolu_bench_${req.n}`, name, input: input as Record<string, unknown> }],
       stop_reason: "tool_use", stop_sequence: null,
-      usage: { input_tokens: inTok, output_tokens: outTok, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, server_tool_use: null, service_tier: null },
+      usage: { input_tokens: inTok, output_tokens: outTok, cache_read_input_tokens: readTok, cache_creation_input_tokens: writeTok, server_tool_use: null, service_tier: null },
     } as unknown as Message;
   }
 }

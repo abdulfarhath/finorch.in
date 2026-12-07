@@ -12,9 +12,9 @@
  * PRIVACY (R2, R3): inputs are names, labels, intents and the snapshot table (no text_hashes, no values). The guide
  * text and the goal are PII-scanned by call() (fail closed: pii_blocked).
  */
-import { call, explorerTable, injectionNote } from "@orchesh/ai-proxy";
+import { AiError, call, explorerTable, injectionNote, weightedTokens, type ConvBlock, type ConvMessage } from "@orchesh/ai-proxy";
 import { sayRulesUsed } from "../brain/rule-use-post";
-import { and, audit, eq, isNotNull, rules, rulesFor, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
+import { aiUsage, and, audit, eq, isNotNull, rules, rulesFor, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
 import { isSecretName, zAiPurpose } from "@orchesh/shared";
 import { diffSnapshots, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
 import { zExploreActs, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
@@ -129,6 +129,108 @@ export function explorerVars(
   };
 }
 
+// ── CORE3 B2: small model by default, one growing conversation, page changes as diffs ────────────────────────────
+
+export type Tier = "small" | "large";
+export type TierWhy = "default" | "ladder" | "stuck" | "new_page" | "schema";
+
+/**
+ * CODE decides the model class, never the model. Large only on: a retry-ladder rung (the re-ask carries `full` or a
+ * failed-try note), a STUCK answer last turn, a page type new in this run, or a schema failure of the last answer.
+ */
+export function pickTier(f: { ladder: boolean; stuck: boolean; newPage: boolean; schemaFailed: boolean }): { tier: Tier; why: TierWhy } {
+  if (f.ladder) return { tier: "large", why: "ladder" };
+  if (f.stuck) return { tier: "large", why: "stuck" };
+  if (f.schemaFailed) return { tier: "large", why: "schema" };
+  if (f.newPage) return { tier: "large", why: "new_page" };
+  return { tier: "small", why: "default" };
+}
+
+/**
+ * A page type new in this run: this page_sig was not seen yet AND its URL path already had another page_sig in this
+ * run (same address, other structure: a dialog, an error, a changed layout, a surprise). The first visit to an address
+ * is plain navigation (home, results, video) and stays on the small model.
+ */
+// shortcut: "new page type" = a new page_sig on a URL path already seen in this run (a first visit of a path is plain navigation) — upgrade: also treat a page_sig never seen by earlier runs of the site (page_signatures is written by the jobs role, not readable per run yet)
+export function newPageType(paths: ReadonlyMap<string, ReadonlySet<string>>, snap: Pick<Snapshot, "page_sig" | "url_path">): boolean {
+  const seen = paths.get(snap.url_path);
+  return !!seen && seen.size > 0 && !seen.has(snap.page_sig);
+}
+
+const ROW_LINE = /^\[(\d+)\] /;
+const rowsOf = (table: string): Map<number, string> => {
+  const m = new Map<number, string>();
+  for (const l of table.split("\n")) {
+    const r = ROW_LINE.exec(l);
+    if (r) m.set(Number(r[1]), l.replace(/ new$/, ""));
+  }
+  return m;
+};
+const idRanges = (ids: number[]) => ids.join(", ");
+export const DIFF_MARK = "page change (the same page; ids as in the table above):";
+
+/**
+ * The page change after an act, as text: only the rows that are new or differ from the table the model already has
+ * (same id, other line), the ids that went away, and the notes. Built from the already masked table lines, so it
+ * carries no value (R2/R3). Undefined when a diff would not be smaller (the caller sends the full table).
+ */
+export function diffTable(prev: ReadonlyMap<number, string>, table: string): string | undefined {
+  const now = rowsOf(table);
+  const lines = table.split("\n");
+  const out = [DIFF_MARK, lines[0]!];
+  for (const l of lines.slice(1)) if (l.startsWith("since your last action") || l.startsWith("(+")) out.push(l);
+  const changed = lines.filter((l) => { const r = ROW_LINE.exec(l); return r && prev.get(Number(r[1])) !== l.replace(/ new$/, ""); });
+  out.push(changed.length ? "changed or new rows:" : "no row changed.", ...changed);
+  const gone = [...prev.keys()].filter((id) => !now.has(id)).sort((a, b) => a - b);
+  if (gone.length) out.push(`no longer shown: ${idRanges(gone)}`);
+  out.push("Every other row is the same as in the table above (same id, same text).");
+  const text = out.join("\n");
+  return text.length < table.length * 0.7 ? text : undefined;
+}
+
+interface Conv {
+  messages: ConvMessage[];
+  toolUseId: string;
+  lastSig: string | undefined;
+  lastRows: Map<number, string>;
+  doneCount: number;
+  sent: { guide: string; value_names: string; file_names: string; allowed_sites: string };
+  lastOp: string;
+}
+interface RunMem { convs: Map<string, Conv>; paths: Map<string, Set<string>>; schemaFailed: boolean }
+// shortcut: the growing conversation of a run lives in this process's memory (lost on restart: the run then starts a fresh conversation, only the cache is lost) — upgrade: keep it in the run row
+const memory = new Map<string, RunMem>();
+const MEMORY_RUNS = 50;
+const MAX_HISTORY = 40;
+const memOf = (runId: string): RunMem => {
+  let m = memory.get(runId);
+  if (!m) {
+    m = { convs: new Map(), paths: new Map(), schemaFailed: false };
+    memory.set(runId, m);
+    if (memory.size > MEMORY_RUNS) memory.delete(memory.keys().next().value!);
+  }
+  return m;
+};
+/** Tests: forget a run's conversation. */
+export const forgetRun = (runId: string) => { memory.delete(runId); };
+
+/** CORE3 B2: per run, the explorer's model calls, the real-cost (weighted) tokens and the cache-read share, from ai_usage. */
+export async function runAiStats(tx: Tx, runId: string) {
+  const rows = await tx.select().from(aiUsage).where(and(eq(aiUsage.runId, runId), eq(aiUsage.purpose, "explore")));
+  const large = process.env.MODEL_LARGE;
+  const calls = rows.length;
+  const largeCalls = rows.filter((r) => r.model === large).length;
+  const weighted = rows.reduce((n, r) => n + weightedTokens(r), 0);
+  const read = rows.reduce((n, r) => n + r.cacheReadT, 0);
+  const all = rows.reduce((n, r) => n + r.inputT + r.cacheReadT + r.cacheWriteT, 0);
+  return { calls, largeCalls, smallCalls: calls - largeCalls, weighted, cacheReadShare: all ? Math.round((read / all) * 100) / 100 : 0 };
+}
+
+const H_GUIDE = "# Guide from the user (taught rules and guidance, may be empty)";
+const H_VALUES = "# Values you may name (name: label)";
+const H_FILES = "# Files you may name (name: label)";
+const H_SITES = "# Allowed sites";
+
 /** One explorer turn. Throws AiError (the caller counts it as a failed try or pauses on caps). */
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: ExploreAct[]; turns: number }> {
   // M12 J4 (D-cc1): a secret (password) is not even named to the AI: code fills it at the login gate.
@@ -149,13 +251,70 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   const taught = await rulesFor(tx, { site: input.site ?? null });
   await sayRulesUsed(tx, input, taught); // M12 J9: "using your rule: …" once per rule per run (savepoint, never throws)
   const vars = explorerVars(input, { values, files, sites, rules: taught, table: table?.text });
-  const out = await call(
-    { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreActs },
-    { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },
-  );
+
+  // CORE3 B2: the run's one growing conversation (per goal), the tier code picks, and the full table or the diff.
+  const mem = memOf(input.runId);
+  const goalKey = vars.goal;
+  let conv = mem.convs.get(goalKey);
+  if (conv && (input.done.length < conv.doneCount || conv.messages.length > MAX_HISTORY)) conv = undefined;
+  const { tier, why } = pickTier({
+    ladder: !!input.full || !!input.lastError,
+    stuck: conv?.lastOp === "STUCK",
+    newPage: input.snap ? newPageType(mem.paths, input.snap) : false,
+    schemaFailed: mem.schemaFailed,
+  });
+  const sameSig = !!conv && !!input.snap && !!input.before && conv.lastSig === input.snap.page_sig;
+  const diff = tier === "small" && sameSig && table ? diffTable(conv!.lastRows, table.text) : undefined;
+  const fullRows = table ? rowsOf(table.text) : new Map<number, string>();
+
+  let follow: ConvBlock[] | undefined;
+  if (conv) {
+    const upd: string[] = [];
+    if (vars.guide !== conv.sent.guide) upd.push(`${H_GUIDE}\n<guide>\n${vars.guide}\n</guide>`);
+    // The static tag note stays as the first message has it: an update names the values only.
+    if (vars.value_names !== conv.sent.value_names) upd.push(`${H_VALUES}\n${vars.value_names.replace(`\n${SESSION_TAG_NOTE}`, "")}`);
+    if (vars.file_names !== conv.sent.file_names) upd.push(`${H_FILES}\n${vars.file_names}`);
+    if (vars.allowed_sites !== conv.sent.allowed_sites) upd.push(`${H_SITES}\n${vars.allowed_sites}`);
+    const fresh = input.done.slice(conv.doneCount).map((d, i) => `${conv!.doneCount + i + 1}. ${d}`);
+    follow = [
+      { type: "tool_result", tool_use_id: conv.toolUseId, content: "Code did your action. What follows is the state now." },
+      { type: "text", text: [
+        ...upd,
+        `# Steps already done (intents only)\n${fresh.length ? fresh.join("\n") : "(no new steps)"}`,
+        `# Last error (empty if none)\n${vars.last_error}`,
+        `# Current page\n<page>\n${diff ?? vars.snapshot}\n</page>`,
+      ].join("\n\n") },
+    ];
+  }
+  let out;
+  try {
+    out = await call(
+      { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreActs, tier, escalateOnInvalid: tier === "small",
+        conv: { history: conv?.messages ?? [], ...(follow ? { follow } : {}) } },
+      { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },
+    );
+  } catch (e) {
+    if (e instanceof AiError && e.code === "invalid_output") mem.schemaFailed = true; // the next answer comes from the large model
+    throw e;
+  }
+  mem.schemaFailed = false;
+  if (out.conv) {
+    mem.convs.set(goalKey, {
+      messages: out.conv.messages, toolUseId: out.conv.toolUseId, lastSig: input.snap?.page_sig, lastRows: fullRows,
+      doneCount: input.done.length, lastOp: out.output.acts[0]?.op ?? "",
+      sent: { guide: vars.guide, value_names: vars.value_names, file_names: vars.file_names, allowed_sites: vars.allowed_sites },
+    });
+  }
+  if (input.snap) {
+    const seen = mem.paths.get(input.snap.url_path) ?? new Set<string>();
+    seen.add(input.snap.page_sig);
+    mem.paths.set(input.snap.url_path, seen);
+  }
   // One line per explorer call (D-102): counts only, never page content or a value.
   const u = out.usage;
-  console.log(`explore: run ${input.runId} step ${input.done.length + 1} in ${u.input} cache_read ${u.cacheRead} cache_write ${u.cacheWrite} out ${u.output} els ${table ? `${table.sent}/${table.total}` : "no page"}`);
+  const st = await runAiStats(tx, input.runId);
+  console.log(`explore: run ${input.runId} step ${input.done.length + 1} ${tier}(${why}) ${diff ? "diff" : "full"} in ${u.input} cache_read ${u.cacheRead} cache_write ${u.cacheWrite} out ${u.output} els ${table ? `${table.sent}/${table.total}` : "no page"}`
+    + ` | run: ${st.calls} calls (${st.smallCalls} small, ${st.largeCalls} large), ${st.weighted} weighted tokens, cache-read share ${st.cacheReadShare}`);
   return { acts: out.output.acts, turns: out.turns };
 }
 

@@ -136,10 +136,10 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The page table's row lines `[id] role "label" state` with the quoted label blanked (R3: labels are visible to the explorer). */
 function withoutRowLabels(text: string): string {
-  const i = text.lastIndexOf("<page>");
-  if (i < 0) return text;
-  const page = text.slice(i).split("\n").map((l) => l.replace(/^(\[\d+\] \w+) "(?:[^"\\]|\\.)*"/, "$1")).join("\n");
-  return text.slice(0, i) + page;
+  // CORE3 B2: the explorer's chat keeps every page table it was sent, so each <page> block is blanked (the same allowance
+  // as for the one table of a stateless request; nothing else in the request is excused).
+  return text.replace(/<page>[\s\S]*?<\/page>/g, (page) =>
+    page.split("\n").map((l) => l.replace(/^(\[\d+\] \w+) "(?:[^"\\]|\\.)*"/, "$1")).join("\n"));
 }
 
 /**

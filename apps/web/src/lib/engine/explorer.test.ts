@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { textHash, toBudgetTable, type Snapshot } from "@orchesh/snapshot";
 import { bindHash } from "@orchesh/db";
-import { explorerVars, SESSION_TAG_NOTE, startsWithTags, valueNamesBlock, withoutSessionText } from "./explorer";
+import { DIFF_MARK, diffTable, explorerVars, newPageType, pickTier, SESSION_TAG_NOTE, startsWithTags, valueNamesBlock, withoutSessionText } from "./explorer";
 import { RULES_HEADING } from "../memory/memory";
 
 test("the value names block explains the [session.x] tag and never holds a value", () => {
@@ -109,4 +109,38 @@ test("H1: a value shorter than 3 characters never prefix-matches; a multi-word v
 
 test("H1: the note tells the AI to judge by the tags, not by visible text", () => {
   assert.match(SESSION_TAG_NOTE, /A field you typed shows as filled; you never see its text\. Judge by the \[session\.x\] \/ \[starts with session\.x\] tags, not by visible text\./);
+});
+
+// ── CORE3 B2: tier, new page type, page change ───────────────────────────────────────────────────────────────
+
+const none = { ladder: false, stuck: false, newPage: false, schemaFailed: false };
+
+test("B2: the explorer is small by default and large only on one of four triggers decided by code", () => {
+  assert.deepEqual(pickTier(none), { tier: "small", why: "default" });
+  assert.deepEqual(pickTier({ ...none, ladder: true }), { tier: "large", why: "ladder" });
+  assert.deepEqual(pickTier({ ...none, stuck: true }), { tier: "large", why: "stuck" });
+  assert.deepEqual(pickTier({ ...none, newPage: true }), { tier: "large", why: "new_page" });
+  assert.deepEqual(pickTier({ ...none, schemaFailed: true }), { tier: "large", why: "schema" });
+});
+
+test("B2: a new page type is a new page_sig on an address that already had another one in this run", () => {
+  const seen = new Map([["/", new Set(["a"])]]);
+  assert.equal(newPageType(seen, { page_sig: "b", url_path: "/" }), true);
+  assert.equal(newPageType(seen, { page_sig: "a", url_path: "/" }), false, "a known page type");
+  assert.equal(newPageType(seen, { page_sig: "c", url_path: "/results" }), false, "a first visit of an address is plain navigation");
+  assert.equal(newPageType(new Map(), { page_sig: "a", url_path: "/" }), false);
+});
+
+test("B2: the page change lists only rows that are new or differ, the ids that went away, and no unchanged row", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => `[${i}] link "Clip number ${i} with a long title"`);
+  const before = ["page_sig: s  url_path: /", ...rows, '[30] textbox "Search" state=empty'];
+  const after = ["page_sig: s  url_path: /", "since your last action: nothing new appeared, 1 element(s) went away.", ...rows.slice(0, 29), '[29] textbox "Search" state=filled'];
+  const prev = new Map<number, string>();
+  for (const l of before) { const m = /^\[(\d+)\] /.exec(l); if (m) prev.set(Number(m[1]), l); }
+  const d = diffTable(prev, after.join("\n"))!;
+  assert.ok(d.startsWith(DIFF_MARK));
+  assert.match(d, /\[29\] textbox "Search" state=filled/);
+  assert.match(d, /no longer shown: 30/);
+  assert.doesNotMatch(d, /Clip number 5 /, "an unchanged row is not sent again");
+  assert.equal(diffTable(prev, ["page_sig: s  url_path: /", '[0] link "x"'].join("\n")), undefined, "a diff that is not smaller is not used");
 });
