@@ -8,7 +8,10 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { controllerEvents, messages } from "@orchesh/db";
 import { lastRun, runSkill, savedSubagent, typedOn, ytOrder } from "../harness/flows";
-import { liteScript, siteScript, viewOf, whatsappScript, youtubeScript, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
+import { intentReply } from "../harness/brain-policy";
+import { sectionOf } from "../harness/model";
+import { sql } from "@orchesh/db";
+import { viewOf, youtubeScript, type ExploreAnswer, type ExplorerView } from "../harness/explorer-policy";
 import { i9 } from "../harness/invariants";
 import { scenario } from "../harness/scenario";
 import { ytPage } from "../../../../simulator/src/fixtures/index";
@@ -144,4 +147,82 @@ scenario("stale-cache-entry-asks-the-model", { world: script }, async (w) => {
   assert.equal(clicks(w, "Play now"), 1, "the video was played at the end");
 });
 
-void liteScript; void siteScript; void whatsappScript;
+
+
+// ── Review fixes (D-core3-b5b) ────────────────────────────────────────────────────────────────────────────────
+
+const SONG = { explorer: { yt: youtubeScript({ query: "session.song" }) } };
+const serveAlso = (w: World, host: string) => w.browser.serve(host, ({ url }) => ytPage(w.yt, url.pathname + url.search));
+
+scenario("www-and-bare-are-one-site", { world: { searchTemplates: [{ host: "www.youtube.test", url: "https://www.youtube.test/results?search_query={session.q}" }], ...SONG } }, async (w) => {
+  // The tab is on youtube.test, the template row on www.youtube.test: the shared rule (same in the extension) says one site.
+  serveAlso(w, "www.youtube.test");
+  await ytOrder(w, YT);
+  assert.deepEqual(typedOn(w, "youtube.test"), [], "nothing typed");
+  assert.deepEqual(opens(w).filter((u) => u.includes("search_query")), ["https://www.youtube.test/results?search_query=husn%20song"]);
+});
+
+scenario("refused-direct-open-falls-back-to-typing", { world: { searchTemplates: [TPL], ...SONG } }, async (w) => {
+  // The browser refuses the direct OPEN (not granted for the site). Not a failed try, no hang: a fresh look, then the search is typed.
+  w.ext.refuseOpen = { failure: "open_not_granted", match: /search_query/ };
+  await ytOrder(w, YT);
+  assert.deepEqual(typedOn(w, "youtube.test"), ["husn song"], "the search was typed after the refusal");
+  assert.equal((await lastRun(w))?.status, "done");
+  assert.match(watching(w), /^Now playing husn/i);
+});
+
+scenario("long-value-is-typed-not-opened", { invariants: false, world: { searchTemplates: [TPL], ...SONG } }, async (w) => {
+  // A value that makes the address longer than the extension takes (500) is typed.
+  const long = "é".repeat(90); // 90 letters = 540 characters once encoded: over the 500 the extension takes
+  await ytOrder(w, `play ${long} on youtube`);
+  assert.equal(typedOn(w, "youtube.test").length, 1, "typed once");
+  assert.equal(typedOn(w, "youtube.test")[0], long, "typed in the box");
+  assert.equal(opens(w).filter((u) => u.includes("search_query")).length, 0);
+});
+
+scenario("wrong-page-after-direct-open-is-not-saved", { world: { searchTemplates: [{ host: "youtube.test", url: "https://youtube.test/nowhere?search_query={session.q}" }], ...SONG } }, async (w) => {
+  // The template leads to a page that does not show the search: the step is not saved as passed; the run types the search.
+  await ytOrder(w, YT);
+  assert.ok(opens(w).some((u) => u.includes("/nowhere")), "the direct address was tried");
+  assert.deepEqual(typedOn(w, "youtube.test"), ["husn song"], "then the search was typed");
+  assert.match(watching(w), /^Now playing husn/i);
+});
+
+scenario("a-hint-ends-the-cache", { invariants: false, world: script }, async (w) => {
+  // The model is unsure on the detail page (STUCK, the user is asked) until the user says "not that one". After that
+  // hint the cached click of the list page is NOT used: the model is asked on the list again.
+  chain(w);
+  const base = w.model.policy("brain_reply")!;
+  w.model.use({
+    explore_act: (req) => {
+      const v = viewOf(req);
+      const hinted = /not that one/i.test(sectionOf(req.user, "Guide from the user (taught rules and guidance, may be empty)"));
+      return v.url.startsWith("/d/") && !hinted && !v.done.some((d) => /back to the list/.test(d)) ? { op: "STUCK", reason: "unsure" } : walker(2)(v);
+    },
+    brain_reply: (req) => /not that one/.test(req.text.slice(req.text.lastIndexOf("<message>")))
+      ? intentReply(req, { intent: "steer", hint: "not that one" }) : base(req),
+  });
+  await w.human.say(YT);
+  await w.human.say("not that one");
+  const lists = explorerCalls(w).filter((r) => viewOf(r).url === "/results").map((r) => viewOf(r).done.length);
+  assert.deepEqual(lists.slice(0, 2), [1, 3], "after the hint the model is asked on the list again (3 steps done), not served from the cache (5)");
+});
+
+scenario("direct-url-is-in-no-state-write", { world: { searchTemplates: [TPL], ...SONG } }, async (w) => {
+  // Every write of runs.loop_state is copied by a trigger; the filled address is in none of them, nor in run_steps or ai_usage.
+  await w.db.owner.execute(sql`create table if not exists bench_loop_audit (run_id uuid, at timestamptz default clock_timestamp(), loop_state text)`);
+  await w.db.owner.execute(sql`grant all on bench_loop_audit to public`);
+  await w.db.owner.execute(sql`create or replace function bench_loop_audit_fn() returns trigger language plpgsql security definer as $$ begin insert into bench_loop_audit (run_id, loop_state) values (new.id, new.loop_state::text); return new; end $$`);
+  await w.db.owner.execute(sql`drop trigger if exists bench_loop_audit_t on runs`);
+  await w.db.owner.execute(sql`create trigger bench_loop_audit_t after update on runs for each row execute function bench_loop_audit_fn()`);
+  try {
+    await ytOrder(w, "play ZQX song 42 on youtube");
+    const copies = (await w.db.owner.execute(sql`select loop_state from bench_loop_audit`)) as unknown as { rows: { loop_state: string }[] };
+    assert.ok(copies.rows.length > 5, "the trigger saw the run's state writes");
+    const all = JSON.stringify(copies.rows) + JSON.stringify(await w.db.owner.execute(sql`select * from run_steps`)) + JSON.stringify(await w.db.owner.execute(sql`select * from ai_usage`));
+    assert.equal(/ZQX%20song|search_query=|youtube\.test\/results\?/.test(all), false, "the filled address is in no state write");
+    assert.deepEqual(opens(w).filter((u) => u.includes("ZQX%20song%2042")).length, 1, "it was sent to the tab once");
+  } finally {
+    await w.db.owner.execute(sql`drop trigger if exists bench_loop_audit_t on runs`);
+  }
+});

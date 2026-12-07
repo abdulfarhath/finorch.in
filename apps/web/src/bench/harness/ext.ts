@@ -19,7 +19,7 @@
 import { withPressId } from "../../../../extension/src/press-id";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import { PROTOCOL_VERSION, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
+import { PROTOCOL_VERSION, sameSite, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
@@ -76,6 +76,8 @@ export class FakeExtension {
   helloAs: ExtHello | null = { protocol: PROTOCOL_VERSION, build: "nogit@1207-000000" };
   readonly framesOut: { runId: string; frame: ClientFrame; ok: boolean }[] = [];
   readonly acts: ActLog[] = [];
+  /** Bench hook (D-core3-b5b): every OPEN `do` is answered with this failure (e.g. open_not_granted). */
+  refuseOpen?: { failure: "open_not_granted" | "open_not_allowed" | "invalid_act"; match: RegExp };
   readonly progress: ProgressLog[] = [];
   /** Contract breaks the fake saw (server frame schema / seq): contract.bench.ts asserts none. */
   readonly violations: string[] = [];
@@ -332,7 +334,7 @@ export class FakeExtension {
     if (!URL.canParse(url)) return { ok: false, failure: "open_bad_url" };
     const u = new URL(url);
     if (u.username || u.password || !(u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "localhost"))) return { ok: false, failure: "open_bad_url" };
-    if (!hosts.includes(u.hostname)) return { ok: false, failure: "open_not_allowed", host: u.hostname };
+    if (!hosts.some((h) => sameSite(h, u.hostname))) return { ok: false, failure: "open_not_allowed", host: u.hostname }; // mirrors allowlist.ts isAllowedUrl (D-core3-b5b)
     return { ok: true };
   }
 
@@ -387,6 +389,7 @@ export class FakeExtension {
       return this.send({ t: "result", ok: false, failure: "tab_gone" });
     }
     if (act.op === "OPEN") {
+      if (this.refuseOpen?.match.test(act.url ?? "")) return this.send({ t: "result", ok: false, failure: this.refuseOpen.failure }); // a bench hook: the browser refuses an OPEN (not granted, ...)
       const hosts = await this.allowed();
       const u = this.checkUrl(act.url ?? "", hosts);
       if (!u.ok) return this.send({ t: "result", ok: false, failure: u.failure });

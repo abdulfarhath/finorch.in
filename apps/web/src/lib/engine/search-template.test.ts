@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fillChecked, fillTemplate, searchTemplateFor } from "./search-template";
+import { fillChecked, fillTemplate, MAX_URL, searchTemplateFor } from "./search-template";
 
 test("a real site has a template; an unknown host has none", () => {
   const r = searchTemplateFor("www.youtube.com");
@@ -26,4 +26,20 @@ test("www and bare host are the same site; the slot must sit in the query", () =
 test("the filled address is checked again", () => {
   assert.ok(fillChecked("https://a.test/s?q={session.q}", "a.test", "x@evil.test/\\y"));
   assert.equal(fillChecked("https://a.test/s?q={session.q}", "other.test", "v"), undefined);
+});
+test("host check 1: a template on another host than its row is refused, everything else valid", () => {
+  assert.deepEqual(searchTemplateFor("a.test", [{ host: "a.test", url: "https://b.test/s?q={session.q}" }]), { ok: false, why: "refused" });
+  assert.equal(searchTemplateFor("a.test", [{ host: "a.test", url: "https://www.a.test/s?q={session.q}" }]).ok, false, "www is another host for the address");
+});
+test("host check 2: the filled address must still be on the host", () => {
+  assert.equal(fillChecked("https://a.test/s?q={session.q}", "b.test", "v"), undefined);
+  assert.ok(fillChecked("https://a.test/s?q={session.q}", "a.test", "v"));
+});
+test("a filled address over the extension's limit is refused (the search is typed)", () => {
+  assert.equal(fillChecked("https://a.test/s?q={session.q}", "a.test", "x".repeat(MAX_URL)), undefined);
+  assert.ok(fillChecked("https://a.test/s?q={session.q}", "a.test", "x".repeat(100)));
+});
+test("a tab on the www or bare host of a row uses the row (one shared rule)", () => {
+  assert.equal(searchTemplateFor("youtube.com").ok, true);
+  assert.equal(searchTemplateFor("m.youtube.com").ok, false);
 });

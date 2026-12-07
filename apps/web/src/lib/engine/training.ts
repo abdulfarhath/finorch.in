@@ -155,6 +155,14 @@ interface Live {
   fromCache?: boolean;
   /** D-core3-b5: code already tried the site's direct search address once in this run. */
   directTried?: boolean;
+  /** D-core3-b5b: the act decide() is about to send is the direct search code made (the only act that may go as a direct OPEN). */
+  directAct?: boolean;
+  /** The template's host while a direct OPEN is in flight (names the site in messages; never the filled address). */
+  directSent?: string;
+  /** A direct OPEN failed in this run: every search is typed from now on. */
+  directFailed?: boolean;
+  /** The user's hints when the cache rows were stored: a new hint empties the cache. */
+  locHints?: string;
 }
 
 const g = globalThis as unknown as { orcheshTraining?: Map<string, Live> };
@@ -370,11 +378,16 @@ async function advance(l: Live): Promise<void> {
 
     // D-core3-b5: the plan's next item is "Search the <noun>", the site has a search template, the page has a search box and the
     // run holds that value: code does the search itself (decide() checks it like any act; send() fills the address). No model call.
-    if (snap && !l.directTried && !full && !tr.batch && !tr.ladder && !tr.lastError && tr.tries === 0) {
+    // M3: a user hint in the run (e.g. "not that one") ends the cache and the direct search: the model reads it.
+    const hintsNow = (tr.hints ?? []).join("\n");
+    if (l.locate && l.locHints !== hintsNow) { l.locate.clear(); l.locHints = hintsNow; }
+    if (snap && !l.directTried && !l.directFailed && !hintsNow && !full && !tr.batch && !tr.ladder && !tr.lastError && tr.tries === 0) {
       const act = await directSearchAct(l, snap, cur.ls.plan?.slice(cur.ls.planDone ?? 0) ?? [], tr);
       if (act) {
         l.directTried = true;
+        l.directAct = true;
         const decided = await decide(l, snap, act);
+        l.directAct = undefined;
         if (decided === "again") continue;
         return;
       }
@@ -819,9 +832,11 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   // D-core3-b5: a TYPE of a session tag into a search box goes straight to the site's own search address when the site has a
   // template (data: search-template.ts) for the host the run is on. The AI named only the tag; the filled address lives in
   // this function (the frame) and nowhere else. The step stays the TYPE (the replay types), so inFlight has no url.
-  const tpl = a.op === "TYPE" && a.submit && a.value && l.host ? searchTemplateFor(l.host) : undefined;
+  // Only the act the direct search made (l.directAct) may go as an OPEN; the explorer's own TYPEs, ladder steps and retries are typed.
+  const tpl = l.directAct && !l.directFailed && a.op === "TYPE" && a.submit && a.value && l.host ? searchTemplateFor(l.host) : undefined;
+  l.directAct = undefined;
   const direct: { url?: string } = {};
-  const post = o.post ?? (tpl?.ok ? undefined : await learnPost(l, snap, a));
+  const post = o.post ?? (await learnPost(l, snap, a)); // the direct path keeps the typed path's postcondition (and settleAct checks it shows the search, M1)
   let planItem: string | undefined;
   const sent = await db(l, async (t) => {
     const [run] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, l.runId)).for("update");
@@ -868,6 +883,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
   l.polls = 0;
   l.postVerdict = undefined;
   const ok = sendToRun(l.runId, { t: "do", act: direct.url ? { op: "OPEN", reason: a.reason, url: direct.url } : a, value_ttl_ms: VALUE_TTL_MS }, extra);
+  l.directSent = direct.url && tpl?.ok ? tpl.host : undefined;
   direct.url = undefined; // D-core3-b5: the filled address leaves once, like the value
   extra.value = undefined; // B4.4: the value leaves once
   if (ok) l.sent.push("act");
@@ -1045,6 +1061,15 @@ async function onResult(l: Live, msg: Extract<TrainingInFrame, { t: "result" }>)
   const failure = msg.ok ? undefined : (zExecFailure.safeParse(msg.failure).data ?? "exec_error");
   const check = msg.check ? zCheck.safeParse(msg.check).data : undefined;
   l.result = { ok: msg.ok, failure, check };
+  // D-core3-b5b (H1): the extension refused the direct OPEN (host not allowed / not granted / bad address / invalid act): not a
+  // failed try. From now on the search is typed; a fresh look at the page, then the explorer.
+  if (failure && l.directSent && inf.op === "TYPE" && (failure.startsWith("open_") || failure === "invalid_act")) {
+    l.directSent = undefined;
+    l.directFailed = true;
+    await clearInFlight(l, undefined, false);
+    l.snap = undefined;
+    return askSnapshot(l);
+  }
   if (!failure || !NO_SNAPSHOT.has(failure)) return; // the snapshot follows
   // No snapshot follows (CONTRACT §5.3): decide now.
   // The act did not run; the `gate` frame (sent before this result) opened the gate. D-core3-a1-2: no gate open means
@@ -1102,6 +1127,8 @@ async function settleAct(l: Live, after: Snapshot) {
       const inf = tr.inFlight;
       if (!inf) return;
       tr.inFlight = undefined;
+      const wasDirect = !!l.directSent;
+      l.directSent = undefined;
       const clicked = before?.els.find((e) => e.id === inf.targetId);
       const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check, { search: isSearchSubmit(clicked) }) : undefined;
       let verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
@@ -1113,6 +1140,16 @@ async function settleAct(l: Live, after: Snapshot) {
       if (postFailed && post?.kind === "open_item" && !inf.heal && typeof post.header === "string") {
         const p = /^\{([a-z][a-z0-9_]{0,39})\}$/.exec(post.header);
         if (p) tr.heal = { name: `session.${p[1]}`, intent: inf.reason, kind: post.kind };
+      }
+      // D-core3-b5b (M1): a direct search address must land on a page that shows the search (some label holds the value, masked as
+      // [session.x] in the table). The OPEN itself proves nothing: a wrong address is a page too. Not saved; the search is typed next.
+      if (wasDirect && verdict.pass) {
+        const tags = await sessionValueTags(t, l.runId);
+        const masked = withoutSessionText(after, tags.exact, tags.prefix);
+        if (!masked.els.some((e) => /\[(?:starts with )?session\.[a-z0-9_]+\]/.test(e.label ?? ""))) {
+          verdict = { pass: false, why: "the page after the search address does not show the search" };
+          l.directFailed = true;
+        }
       }
       // A click that ran but showed no effect is not saved (no proof it worked), and it is remembered like an act
       // that ran: the loop guard then stops the explorer from pressing the same control again and again.
@@ -1185,6 +1222,8 @@ async function settleAct(l: Live, after: Snapshot) {
       await saveStep(t, l, tr, ls, step, "ai");
       // D-core3-b5: a verified CLICK on a plain element is remembered for this page_sig + plan item (target only, never a value or a gate).
       if (l.loc && !l.loc.cached && inf.op === "CLICK" && found && !echo && label === found.label && !inf.ladder && l.loc.sig === (inf.beforeSig ?? "")) {
+        if (l.locate && l.locHints !== (tr.hints ?? []).join("\n")) l.locate.clear();
+        l.locHints = (tr.hints ?? []).join("\n");
         (l.locate ??= new LocatorCache()).put(l.loc.sig, l.loc.intent, { op: "CLICK", role: found.role, label: found.label ?? "", reason: inf.reason }, before ? scanGates(before).controls.get(found.id) ?? (found.secret ? "LOGIN" : undefined) : "UNKNOWN");
       }
       l.loc = undefined;

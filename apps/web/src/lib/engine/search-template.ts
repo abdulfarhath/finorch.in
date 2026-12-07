@@ -7,6 +7,8 @@
  *
  * Pure parts only (checked here, tested in search-template.test.ts). The act is wired in the training loop.
  */
+import { sameSite } from "@orchesh/shared";
+
 export interface SearchTemplate { host: string; url: string }
 
 /** Real sites. Tests and benches pass their own rows (`extra`) for their test hosts. */
@@ -16,8 +18,9 @@ export const SEARCH_TEMPLATES: readonly SearchTemplate[] = [
   { host: "www.amazon.in", url: "https://www.amazon.in/s?k={session.q}" },
 ];
 
+/** The most the extension takes for an OPEN url (zRunAct.url); longer: code types the search instead. */
+export const MAX_URL = 500;
 const SLOT = /\{session\.[a-z][a-z0-9_]{0,39}\}/g;
-const bare = (h: string) => h.trim().toLowerCase().replace(/^www\./, "");
 
 /** Bench / test seam (like setModelTransport): extra rows for test hosts. Real sites live in SEARCH_TEMPLATES. */
 let seam: readonly SearchTemplate[] = [];
@@ -27,9 +30,10 @@ export function setSearchTemplates(rows: readonly SearchTemplate[]): void { seam
  * The template for `host` (the host the run's tab is on), or why there is none. A row is used only for its own host (or
  * the same site with or without "www."). Refused: not https, no or several slots, the slot not in a query value of the
  * template's own path, user:password in it, or an address on another host than the row's own host (no open redirect).
+ * "Same site" is the one shared rule (@orchesh/shared sameSite), the same the extension's allow-list check uses.
  */
 export function searchTemplateFor(host: string, extra: readonly SearchTemplate[] = seam): { ok: true; template: string; host: string } | { ok: false; why: "none" | "refused" } {
-  const row = [...extra, ...SEARCH_TEMPLATES].find((r) => bare(r.host) === bare(host));
+  const row = [...extra, ...SEARCH_TEMPLATES].find((r) => sameSite(r.host, host));
   if (!row) return { ok: false, why: "none" };
   const slots = row.url.match(SLOT) ?? [];
   const q = row.url.indexOf("?");
@@ -50,6 +54,6 @@ export function fillChecked(template: string, host: string, value: string): stri
   const url = fillTemplate(template, value);
   try {
     const u = new URL(url);
-    return u.protocol === "https:" && u.host === host && !u.username && !u.password ? url : undefined;
+    return url.length <= MAX_URL && u.protocol === "https:" && u.host === host && !u.username && !u.password ? url : undefined;
   } catch { return undefined; }
 }
