@@ -426,7 +426,12 @@ scenario("replay:approve-done-with-nothing-sent-keeps-the-wait", { invariants: f
 // postcondition). "its done" with NOTHING sent never closes the gate or saves the step: [Yes] is asked again, once.
 scenario("training:approve-hand-typed-nothing-sent-done-keeps-the-wait", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
   const run = (await enter(w, "WAIT_APPROVE"))!;
-  await q(w, `update runs set loop_state = replace(loop_state::text, '"value":"session.', '"value":"hand.')::jsonb where id = '${run.id}'`);
+  // The run's typed values are made a hand-typed text: no send postcondition (no TYPE with a session value is left).
+  const [row] = await q<{ ls: { training: { steps: { op: string; value?: string }[] } } }>(w, `select loop_state as ls from runs where id = '${run.id}'`);
+  for (const st of row!.ls.training.steps) if (st.op === "TYPE" && st.value?.startsWith("session.")) st.value = "hand.text";
+  await q(w, `update runs set loop_state = '${JSON.stringify(row!.ls).replaceAll("'", "''")}'::jsonb where id = '${run.id}'`);
+  const [chk] = await q<{ ls: { training: { steps: { op: string; value?: string }[] } } }>(w, `select loop_state as ls from runs where id = '${run.id}'`);
+  assert.ok(!chk!.ls.training.steps.some((x) => x.op === "TYPE" && x.value?.startsWith("session.")), "no session TYPE value is left");
   const sent = w.sent().length;
   const from = (await w.human.cards()).length;
   await w.human.say("its done");
@@ -435,10 +440,28 @@ scenario("training:approve-hand-typed-nothing-sent-done-keeps-the-wait", { invar
   assert.ok(!["done", "stopped", "failed"].includes(now.status), `the wait stays (${now.status})`);
   const steps = ((now.loopState as { training?: { steps: { gate?: string; post?: unknown }[] } }).training?.steps ?? []);
   assert.ok(!steps.some((x) => x.gate === "SUBMIT"), "no SUBMIT step is saved on words");
-  assert.match((await w.human.cards()).slice(from).map(textOf).join(" "), /not see it/i, "one reply says it is not done");
+  assert.match((await w.human.cards()).slice(from).map(textOf).join(" "), /cannot see from the page whether it was sent/i, "one reply says the page cannot show it");
   assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
   await w.human.yes();
   assert.equal(w.sent().length, sent + 1, "[Yes] sends it once");
+});
+
+// D-rev31: the same hand-typed gate, but the user DID send it by hand: nothing on the page can prove it here, so the
+// reply offers only [Yes] (never "do it yourself": that could not pass) and the wait stays.
+scenario("training:approve-no-check-hand-send-done-offers-only-yes", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const run = (await enter(w, "WAIT_APPROVE"))!;
+  const [row] = await q<{ ls: { training: { steps: { op: string; value?: string }[] } } }>(w, `select loop_state as ls from runs where id = '${run.id}'`);
+  for (const st of row!.ls.training.steps) if (st.op === "TYPE" && st.value?.startsWith("session.")) st.value = "hand.text";
+  await q(w, `update runs set loop_state = '${JSON.stringify(row!.ls).replaceAll("'", "''")}'::jsonb where id = '${run.id}'`);
+  const sent = w.sent().length;
+  await w.human.pressInPage('button[aria-label="Send"]');
+  assert.equal(w.sent().length, sent + 1, "the user sent it by hand");
+  const from = (await w.human.cards()).length;
+  await w.human.say("its done");
+  const texts = (await w.human.cards()).slice(from).map(textOf).join(" ");
+  assert.match(texts, /cannot see from the page whether it was sent/i);
+  assert.doesNotMatch(texts, /yourself/i, "no \"do it yourself\" where it can never pass");
+  assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
 });
 
 // D-rev22 (5): a card press is one event (its card's message id + the action): a double click runs it once.

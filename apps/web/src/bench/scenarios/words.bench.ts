@@ -5,7 +5,9 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { saveTokens, withUser } from "@orchesh/db";
+import { approveAndSign, loadVerifiedSkill, saveTokens, withUser, writeSkillVersion } from "@orchesh/db";
+import type { Recipe, RecipeStep } from "@orchesh/shared";
+import { q } from "../harness/checks";
 import { appDb } from "@/lib/db";
 import { loadReview } from "@/lib/review";
 import { intentReply, intentsOf } from "../harness/brain-policy";
@@ -164,3 +166,50 @@ scenario("words:connector-value-name-not-secret", { invariants: false, world: { 
   void runSkill;
   void savedSubagent;
 });
+
+/**
+ * D-rev31: a saved skill whose Send gate has NO after-check (format 3, or a format 4 step with no `post`): "its done" with
+ * nothing sent is still ONE reply, then [Yes] again, and never "do it yourself" (a hand send cannot pass there).
+ */
+async function resign(w: Parameters<typeof q>[0], subId: string, mutate: (r: Recipe) => Recipe, steps?: RecipeStep[]) {
+  const [k] = await q<{ id: string }>(w, `select id from skills where subagent_id = '${subId}' order by version desc limit 1`);
+  const sk = await withUser(appDb(), w.user.id, (tx) => loadVerifiedSkill(tx, k!.id));
+  const recipe = mutate(steps ? { name: sk.recipe.name, domains: sk.recipe.domains, steps, questions: [] } as Recipe : JSON.parse(JSON.stringify(sk.recipe)) as Recipe);
+  await withUser(appDb(), w.user.id, async (tx) => {
+    const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId: subId, files: { "recipe.json": recipe, "fieldmap.json": sk.fieldmap, "gates.json": sk.gates } });
+    await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
+  });
+}
+
+for (const variant of ["format3", "v4-no-post"] as const) {
+  scenario(`words:one-reply-at-approve-no-after-check-${variant}`, { invariants: false, timeout: 180_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+    const first = await enter(w, "WAIT_APPROVE_REPLAY");
+    await leave(w, first);
+    const [subRow] = await q<{ subagent_id: string }>(w, `select subagent_id from skills where user_id = '${w.user.id}' order by created_at desc limit 1`);
+    const sub = { id: subRow!.subagent_id };
+    if (variant === "format3") {
+      const [train] = await q<{ ls: { training: { steps: RecipeStep[] } } }>(w, `select loop_state as ls from runs where mode = 'training' and user_id = '${w.user.id}' order by created_at desc limit 1`);
+      const literal = JSON.parse(JSON.stringify(train!.ls.training.steps).replaceAll("{contact}", "chinnu").replaceAll("{message}", "hi")) as RecipeStep[];
+      await resign(w, sub.id, (r) => r, literal);
+    } else {
+      // The first replay upgrades the skill to format 4; then the Send gate step loses its `post`.
+      const up = await runSkill(w, sub.id, WA, { approve: true });
+      assert.equal((await w.allRuns()).find((r) => r.id === up!.id)!.status, "done");
+      await resign(w, sub.id, (r) => { for (const st of r.steps) if (st.gate === "SUBMIT") delete (st as { post?: unknown }).post; return r; });
+    }
+    await w.human.newChat();
+    const run = (await runSkill(w, sub.id, WA))!;
+    if (run.status === "ready_to_submit") await w.human.action({ type: "field_review_confirm", runId: run.id });
+    const sent = w.sent().length;
+    const from = (await w.human.cards()).length;
+    await w.human.say("its done");
+    assert.equal(w.sent().length, sent, "nothing is sent");
+    const runCard = (c: { data: Record<string, unknown> }) => ((c.data.buttons ?? []) as { action?: { type?: string } }[]).some((b) => b.action?.type === "approve_click");
+    const replies = (await newCards(w, from)).filter((c) => c.t === "text" && !runCard(c)).map(textOf);
+    assert.equal(replies.length, 1, `one reply: ${replies.join(" / ")}`);
+    assert.doesNotMatch(replies[0]!, /yourself/i, "a hand send cannot pass here: no \"do it yourself\"");
+    assert.match(replies[0]!, /Press Yes/, "[Yes] is the way");
+    assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
+    await leave(w, run);
+  });
+}

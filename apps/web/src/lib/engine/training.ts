@@ -1493,8 +1493,8 @@ async function notSent(l: Live, kind: string, g0?: NonNullable<TrainingLoopState
   // D-rev30: an approve gate with a target is asked again ([Yes] works): one reply with the line that fits, then the card.
   if (g0?.kind === "SUBMIT" && g0.target) {
     const target = g0.target;
-    await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, textCard(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", controlWords(target))), l.runId));
-    return openTrainingGate(l, "SUBMIT", { announce: true, reviewed: true });
+    await db(l, (t) => appendRunCard(t, l.userId, l.sessionId, textCard(CONTROL_TERMS.waitNotDone("SUBMIT", "approve", controlWords(target), kind === "unknown")), l.runId));
+    return openTrainingGate(l, "SUBMIT", { announce: true, reviewed: true, target: target as unknown as SnapEl });
   }
   await db(l, async (t) => {
     await updateTraining(t, l.runId, (tr) => { tr.phase = "review"; });

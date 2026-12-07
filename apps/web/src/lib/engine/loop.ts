@@ -498,7 +498,7 @@ async function postHolds(st: RunState, step: RecipeStep, snap: Snapshot): Promis
 async function notDone(st: RunState, kind: HandoverKind, step: RecipeStep) {
   const k = gateStepPost(step)?.kind;
   // D-rev29: the one reply to the user's done (the controller says nothing at an approve wait); then [Yes] is asked again.
-  await tx(st, (t) => writeReplayCard(t, st.userId, st.sessionId, textCard(mayApprove(kind) ? CONTROL_TERMS.waitNotDone(kind, "approve", approveTargetOf(step) ? controlWords(approveTargetOf(step)!) : undefined) : k === "send"
+  await tx(st, (t) => writeReplayCard(t, st.userId, st.sessionId, textCard(mayApprove(kind) ? CONTROL_TERMS.waitNotDone(kind, "approve", approveTargetOf(step) ? controlWords(approveTargetOf(step)!) : undefined, !(st.v4 && k)) : k === "send"
     ? "I do not see the message sent in the chat yet: the message box still holds text, or the message is not there."
     : k === "submit" ? "I do not see the result page yet." : "I still see that step on the page.")));
   return handToHuman(st, kind, step.id);
@@ -629,7 +629,7 @@ async function steps(st: RunState): Promise<void> {
       if (st.stale) return poll(st, 0); // Continue came in meanwhile: look at the page again first
       // D-rev30: a Send / Submit gate the user closed with no [Yes] and no send the page shows (format 3, or no `post`):
       // one reply (waitNotDone), then [Yes] is asked again. Never silent.
-      if (g0?.stepId === step.id && g0.closedAt && mayApprove(gk) && !wasApproved(st.runId, step.id)) return notDone(st, gk, step);
+      if (g0?.stepId === step.id && g0.closedAt && g0.kind === gk && mayApprove(gk) && !wasApproved(st.runId, step.id)) return notDone(st, gk, step);
       return handToHuman(st, gk, step.id);
     }
 
