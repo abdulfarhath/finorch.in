@@ -1402,8 +1402,9 @@ async function gateChecked(l: Live, snap: Snapshot) {
   // chat and an empty box; a new page or a receipt). "I pressed Send" or a Yes click is not the proof.
   const post = g0.kind === "SUBMIT" ? sendPost(cur.tr, g0) : undefined;
   // D-rev30: a SUBMIT with no postcondition (the message was typed by hand: no value of the run to look for) is never
-  // saved on words. Only the user's Yes (the extension clicked, `clicked`) or a new page is proof; else it is asked again.
-  if (g0.kind === "SUBMIT" && !post && !g0.clicked && snap.page_sig === g0.sig) return notSent(l, "unknown", g0);
+  // saved on words. D-rev33: a changed page signature alone is no proof either (a list reorder, a notification). Only the
+  // user's Yes (the extension clicked, `clicked`) or a real send postcondition counts; else it is asked again.
+  if (g0.kind === "SUBMIT" && !post && !g0.clicked) return notSent(l, "unknown", g0);
   if (post) {
     const v = await db(l, async (t) => post.kind === "submit"
       ? (snap.page_sig !== g0.sig ? { pass: true as const } : checkPost(post, await postPage(l, t, snap)))

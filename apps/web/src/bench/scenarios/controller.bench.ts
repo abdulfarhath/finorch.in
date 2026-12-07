@@ -446,6 +446,27 @@ scenario("training:approve-hand-typed-nothing-sent-done-keeps-the-wait", { invar
   assert.equal(w.sent().length, sent + 1, "[Yes] sends it once");
 });
 
+// D-rev33: at the same hand-typed gate a changed page signature alone (a list reorder, a notification) is no proof of a
+// send: nothing is sent, "its done" -> the wait stays and no SUBMIT step is saved.
+scenario("training:approve-hand-typed-page-changed-nothing-sent-keeps-the-wait", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {
+  const run = (await enter(w, "WAIT_APPROVE"))!;
+  const [row] = await q<{ ls: { training: { steps: { op: string; value?: string }[] } } }>(w, `select loop_state as ls from runs where id = '${run.id}'`);
+  for (const st of row!.ls.training.steps) if (st.op === "TYPE" && st.value?.startsWith("session.")) st.value = "hand.text";
+  await q(w, `update runs set loop_state = '${JSON.stringify(row!.ls).replaceAll("'", "''")}'::jsonb where id = '${run.id}'`);
+  const sent = w.sent().length;
+  // The page changes (the user types in the chat search box) but nothing is sent.
+  await w.human.typeInPage('input[type="text"]', "zz");
+  const from = (await w.human.cards()).length;
+  await w.human.say("its done");
+  assert.equal(w.sent().length, sent, "nothing is sent");
+  const now = (await w.allRuns()).find((r) => r.id === run.id)!;
+  assert.ok(!["done", "stopped", "failed"].includes(now.status), `the wait stays (${now.status})`);
+  const steps = ((now.loopState as { training?: { steps: { gate?: string }[] } }).training?.steps ?? []);
+  assert.ok(!steps.some((x) => x.gate === "SUBMIT"), "no SUBMIT step is saved on a changed page signature");
+  assert.match((await w.human.cards()).slice(from).map(textOf).join(" "), /cannot see from the page whether it was sent/i);
+  assert.ok(await w.human.button("Yes"), "[Yes] is asked again");
+});
+
 // D-rev31: the same hand-typed gate, but the user DID send it by hand: nothing on the page can prove it here, so the
 // reply offers only [Yes] (never "do it yourself": that could not pass) and the wait stays.
 scenario("training:approve-no-check-hand-send-done-offers-only-yes", { invariants: false, timeout: 120_000, world: { wa: { rotate: false, newOnTop: false } } }, async (w) => {

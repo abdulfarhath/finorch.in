@@ -43,7 +43,7 @@ export async function loadControllerFacts(tx: Tx, chatId: string, o: { startAsk?
     run: {
       id: r.id, status: r.status, mode: r.mode,
       ...(tr?.phase ? { phase: tr.phase } : {}),
-      openGate: g ?? null,
+      openGate: g ? { ...g, ...(g.kind === "SUBMIT" && tr?.gate?.target?.label ? { label: tr.gate.target.label.replace(/\s+/g, " ").trim().slice(0, 40) } : {}) } : null,
       ...(tr?.stuck?.load ? { stuckLoad: true } : {}),
       ...(pauseReason ? { pauseReason } : {}),
       ...(open && pageHasSecret(liveSnap(r.id)) ? { secretField: true } : {}),

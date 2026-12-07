@@ -271,7 +271,7 @@ async function whichTask(chatId: string, text: string, as: "steer" | "answer", d
   const t = text.trim().slice(0, 400);
   // D-rev32 (2, R2/I4): the buttons carry the words; a message that looks like a secret or personal data is never
   // put in them (they are stored with the reply). The user says it again instead.
-  if (!t || hintHasSecret(t) || looksLikeSecretReply(t) || scanPii([t]).length) return { reply: CONTROL_TERMS.whichTask(name), buttons: [] };
+  if (!t || hintHasSecret(t) || looksLikeSecretReply(t) || scanPii([t]).length) return { reply: `${CONTROL_TERMS.whichTask(name)}\n${CONTROL_TERMS.sayAgainNoSecret}`, buttons: [] };
   return {
     reply: CONTROL_TERMS.whichTask(name),
     buttons: [
@@ -395,7 +395,7 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
       // CORE2-2f: the page does not show the wait done (checked before the lock): one line, nothing closes.
       if (waitFailed === "fail") return { ok: false, say: CONTROL_TERMS.waitNotDone(s.gateKind, s.wait) };
       // D-rev31: at an approve wait with no live engine here nothing can check the page: the gate is not closed unverified.
-      if (waitFailed === "away") return { ok: false, say: CONTROL_TERMS.engineAway };
+      if (waitFailed === "away") return { ok: false, say: CONTROL_TERMS.engineAway(s.gateLabel) };
       // D-core2-2d (step 4): check-wait.ts `checkWait` first: ok | not_yet(reason). not_yet = one reply, nothing closes.
       const f = waitFacts(s);
       const c = f ? await check(f) : { ok: true as const };
