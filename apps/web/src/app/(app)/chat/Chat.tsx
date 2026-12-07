@@ -9,6 +9,8 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DECK_TERMS as T, SETTINGS_TERMS, TERMS, liveLines, type DispatchInput, type LiveLine } from "@orchesh/shared";
 import { Avatar } from "@/components/Avatar";
+import { LivePanel, type PanelSkill } from "@/components/chat/LivePanel";
+import { PanelRight } from "lucide-react";
 import { ChatHeaderIcons } from "@/components/shell/ChatHeaderIcons";
 import { OrderBox, type OrderBoxHandle, type OrderAgent } from "@/components/deck/OrderBox";
 import type { Suggestion } from "@/lib/home-suggestions";
@@ -54,7 +56,7 @@ function hrefOf(a: TemplateAction): string | null {
 }
 
 export function Chat({
-  thread, runStatus = {}, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], chatId, title, fill,
+  thread, runStatus = {}, agents, sessionId, extensionId, uploadRoute, waiting, suggestions = [], chatId, title, fill, skills = [],
 }: {
   thread: ThreadMessage[];
   /** M9 H4: status of the runs named by your-turn and other-chat cards (page.tsx); a used card goes quiet. */
@@ -72,6 +74,8 @@ export function Chat({
   title?: string;
   /** Library "use" (menu plan): order text to put in the order box once; the user edits and sends it. */
   fill?: string;
+  /** Saved skills (approved), for the live panel's idle agent graph. */
+  skills?: PanelSkill[];
 }) {
   const orderRef = useRef<OrderBoxHandle>(null);
   useEffect(() => { if (fill) orderRef.current?.fill(fill); }, [fill]);
@@ -101,6 +105,7 @@ export function Chat({
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   // Owner 6 Dec ("these buttons never work"): a card whose button worked shows the result under it, its buttons off.
   const [answered, setAnswered] = useState<ReadonlyMap<string, string>>(new Map());
+  const [panelOpen, setPanelOpen] = useState(false);
   const [dispatch, setDispatch] = useState<{ input: DispatchInput; key: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const { uploads, track, clear } = useUploads();
@@ -260,12 +265,19 @@ export function Chat({
       turnAnchor.set(m.id, runId);
     }
   }
+  // The live panel (right side) shows this chat's newest run: a live one first, else the last run card.
+  const panelRunId = liveRunIds ? liveRunIds.split(",").at(-1)! : (thread.flatMap((m) => (m.card.t === "run_progress" ? [(m.card.data as { runId?: string }).runId ?? ""] : [])).filter(Boolean).at(-1) ?? null);
   return (
+    <div className="chat-wrap">
     <div className="chat-col">
       {/* M6 E5: a thin header with the agent this chat builds; the page's h1 for screen readers too. */}
       <header className="chat-head">
         <h1 className="chat-head-name" title={title}>{title ?? T.chatTitle}</h1>
         {/* D-165 / U4: new chat + previous chats, icons only, top right (like Claude Code in VS Code). */}
+        {/* Under 1280 px the live panel hides; this icon opens it over the chat. */}
+        <button type="button" className="chat-head-icon chat-panel-toggle" aria-label="Live run" title="Live run" aria-expanded={panelOpen} aria-controls="live-panel" onClick={() => setPanelOpen((o) => !o)}>
+          <PanelRight aria-hidden="true" />
+        </button>
         <ChatHeaderIcons chatId={chatId} />
       </header>
       {visible.length === 0 && !outgoing && <EmptyState suggestions={suggestions} onPick={(text, agentId) => orderRef.current?.fill(text, agentId)} />}
@@ -362,6 +374,8 @@ export function Chat({
       <p role="status" aria-live="polite" className={statusErr && !pending ? "small muted" : "tpl-sr-only"} title={pending ? undefined : status || undefined}>
         {pending ? T.working : status}
       </p>
+    </div>
+    <LivePanel id="live-panel" runId={panelRunId} title={title} skills={skills} routedKey={dispatch?.key ?? 0} open={panelOpen} />
     </div>
   );
 }

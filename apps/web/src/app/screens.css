@@ -252,3 +252,73 @@
 .conn-mcp .tpl-form .btn { align-self: flex-start; }
 .conn-mcp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-md); }
 .conn-mcp-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+
+/* ---- Chat page, right side: the live panel (core3-c). Chat column + panel sit in .chat-wrap; the panel has its own scroll. ---- */
+.chat-wrap{display:flex;flex:1;min-height:0;gap:var(--space-lg);position:relative}
+.chat-wrap>.chat-col{min-width:0}
+.live-panel{--pulse:var(--color-accent);flex:none;width:21.25rem;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:none;flex-direction:column;gap:var(--space-sm);padding-left:var(--space-md);border-left:var(--rule-hair) solid var(--color-rule)}
+.chat-panel-toggle{display:grid}
+@media (min-width:80rem){.live-panel{display:flex}.chat-panel-toggle{display:none}}
+@media (max-width:79.99rem){
+  .live-panel.is-open{display:flex;position:absolute;z-index:25;top:36px;right:0;bottom:0;width:min(21.25rem,100%);padding:var(--space-sm) var(--space-md);border:var(--rule-hair) solid var(--color-rule-2);border-radius:10px;background:var(--color-paper-2);box-shadow:0 1px 2px oklch(10% 0.03 290 / .12),0 8px 24px oklch(10% 0.03 290 / .16)}
+}
+.lp-sec{display:flex;flex-direction:column;gap:var(--space-xs);min-width:0}
+.lp-sec+.lp-sec{padding-top:var(--space-md);border-top:var(--rule-hair) solid var(--color-rule)}
+.lp-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-xs)}
+.lp-h{margin:0;font-size:var(--text-xs);line-height:16px;font-weight:500;color:var(--color-muted)}
+.lp-h2{margin:0 0 var(--space-2xs);font-size:var(--text-xs);line-height:16px;font-weight:500;color:var(--color-muted)}
+.lp-quiet{margin:0;font-size:var(--text-sm);line-height:18px;color:var(--color-muted)}
+.lp-rec{display:inline-flex;align-items:center;gap:var(--space-2xs);font-size:var(--text-xs);color:var(--color-ink-2)}
+.lp-rec.is-off{color:var(--color-muted)}
+.lp-rec-dot{width:6px;height:6px;border-radius:50%;background:var(--color-error);animation:lp-blink 1.6s ease-in-out infinite}
+.lp-meta{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-xs);font-size:var(--text-sm);line-height:20px;color:var(--color-ink-2)}
+.lp-site{flex:1}
+.lp-time{flex:none;font-variant-numeric:tabular-nums;color:var(--color-muted)}
+.lp-bar{height:4px;border-radius:2px;background:var(--color-paper-3);overflow:hidden}
+.lp-bar-fill{display:block;height:100%;border-radius:2px;background:var(--color-live);transition:width var(--dur-long) var(--ease-out)}
+.lp-bar-fill.is-open{width:30%;animation:lp-slide 1.8s ease-in-out infinite}
+.lp-count{margin:0;font-size:var(--text-xs);line-height:16px;color:var(--color-muted);font-variant-numeric:tabular-nums}
+.lp-more{margin:0 0 0 28px;font-size:var(--text-xs);line-height:16px;color:var(--color-muted)}
+.lp-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.lp-step{position:relative;display:flex;align-items:flex-start;gap:var(--space-xs);padding-bottom:var(--space-sm);min-width:0}
+.lp-step:last-child{padding-bottom:0}
+.lp-step:not(:last-child)::before{content:"";position:absolute;left:9px;top:20px;bottom:2px;width:1px;background:var(--color-rule-2)}
+.lp-dot{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;border:var(--rule-hair) solid var(--color-rule-2);background:var(--color-paper);color:var(--color-muted)}
+.lp-dot svg{width:12px;height:12px}
+.lp-step.is-done .lp-dot{border-color:var(--color-live);color:var(--color-live)}
+.lp-step.is-running .lp-dot{border-color:var(--color-live);color:var(--color-live)}
+.lp-step.is-running .lp-dot svg{animation:lp-spin 1.2s linear infinite}
+.lp-step.is-you .lp-dot,.lp-step.is-yes .lp-dot{border-color:var(--color-accent);color:var(--color-accent)}
+.lp-step.is-failed .lp-dot{border-color:var(--color-error);color:var(--color-error)}
+.lp-step.is-later{opacity:.6}
+.lp-step-text{display:flex;flex-direction:column;min-width:0;font-size:var(--text-sm);line-height:20px;color:var(--color-ink)}
+.lp-step-word{font-size:var(--text-xs);line-height:16px;color:var(--color-muted)}
+.lp-step.is-you .lp-step-word,.lp-step.is-yes .lp-step-word{color:var(--color-accent)}
+.lp-step.is-failed .lp-step-word{color:var(--color-error)}
+.lp-feed ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2xs)}
+.lp-feed li{display:flex;align-items:center;gap:var(--space-xs);font-size:var(--text-sm);line-height:20px;color:var(--color-ink-2);min-width:0}
+.lp-feed li svg{flex:none;width:14px;height:14px;color:var(--color-muted)}
+.lp-f{flex:none;margin-left:auto;font-size:var(--text-xs);color:var(--color-muted)}
+/* agent graph: nodes sit on a fixed-height box; lines are one SVG in a 0-100 space (non-scaling strokes) */
+.lg-box{position:relative;height:330px}
+.lp-graph.is-idle .lg-box{height:230px}
+.live-panel>.lp-sec:first-child{flex:1 1 auto;min-height:12rem;overflow-y:auto;overscroll-behavior:contain}
+.live-panel>.lp-graph{flex:none}
+.lg-lines{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.lg-line,.lg-pulse{fill:none;vector-effect:non-scaling-stroke}
+.lg-line{stroke:var(--color-rule-2);stroke-width:1.5}
+.lg-pulse{stroke:var(--pulse);stroke-width:2.5;stroke-linecap:round;stroke-dasharray:12 100;stroke-dashoffset:12;animation:lg-run 1s var(--ease-out) forwards}
+.lg-node{position:absolute;z-index:1;transform:translate(-50%,-16px);display:flex;flex-direction:column;align-items:center;gap:var(--space-3xs);width:88px;text-align:center}
+.lg-node.is-small{width:72px}
+.lg-label{max-width:100%;padding:0 var(--space-2xs);background:var(--color-paper);font-size:var(--text-xs);line-height:16px;color:var(--color-ink-2)}
+.lg-chip{padding:0 var(--space-xs);line-height:16px;background:var(--color-paper)}
+@keyframes lg-run{to{stroke-dashoffset:-100}}
+@keyframes lp-spin{to{transform:rotate(360deg)}}
+@keyframes lp-blink{50%{opacity:.35}}
+@keyframes lp-slide{0%{margin-left:0}50%{margin-left:70%}100%{margin-left:0}}
+@keyframes lg-fade{from{opacity:1}to{opacity:0}}
+@media (prefers-reduced-motion:reduce){
+  .lp-rec-dot,.lp-bar-fill.is-open,.lp-step.is-running .lp-dot svg{animation:none}
+  .lp-bar-fill{transition:none}
+  .lg-pulse{stroke-dasharray:none;stroke-dashoffset:0;animation:lg-fade 1.6s linear forwards}
+}

@@ -160,5 +160,5 @@ button.snav-icon { padding: 0; border: 0; background: transparent; font: inherit
 /* Chat page: the shell is exactly one viewport tall and does not scroll; only the message list (.chat-log) does. */
 .shell-scroll:has(.chat-col) { overflow: hidden; }
 .app.shell:has(.chat-col) { height: 100dvh; min-height: 0; grid-template-rows: minmax(0, 1fr); }
-.app.shell main.main:has(> .chat-col) { min-height: 0; overflow: hidden; padding-bottom: var(--space-xs); gap: var(--space-md); }
+.app.shell main.main:has(> .chat-wrap) { min-height: 0; overflow: hidden; padding-bottom: var(--space-xs); gap: var(--space-md); }
 @media (max-width: 60rem) { .app.shell:has(.chat-col) { grid-template-rows: auto minmax(0, 1fr); } }
