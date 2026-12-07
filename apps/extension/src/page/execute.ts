@@ -411,7 +411,30 @@ async function typeEditable(el: HTMLElement, req: ExecRequest): Promise<ExecRepl
   return OK;
 }
 
-function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
+/**
+ * CORE3-A2: Enter after a typed search. Never in a message box, a textarea or a rich editor (Enter there sends, D-108)
+ * and never in a form that holds a password box (a login form: R4 / D-cc1). The key goes to the box first (pages with
+ * their own handler, YouTube); when the page did not take it, the form is submitted the way Enter in a field does.
+ */
+export function mayPressEnter(el: Element): boolean {
+  if (!(el instanceof HTMLInputElement) || !TEXT_TYPES.has(el.type)) return false;
+  return !el.form?.querySelector('input[type="password"]');
+}
+
+async function pressEnter(el: HTMLInputElement): Promise<void> {
+  el.focus();
+  let handled = false;
+  for (const k of keyEvents("Enter")) {
+    const ev = new KeyboardEvent(k.type, k.init);
+    el.dispatchEvent(ev);
+    if (ev.defaultPrevented) handled = true;
+  }
+  if (!handled && el.form?.isConnected) el.form.requestSubmit();
+  await new Promise<void>((r) => setTimeout(r, 120));
+}
+
+/** Exported for the unit test of the Enter path (execute-enter.test.ts). */
+export function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
   if (el instanceof HTMLInputElement && el.type === "password") return fail("gate");
   if (el instanceof HTMLElement && el.isContentEditable && !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return typeEditable(el, req);
   if (!(el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type)))) return fail("no_match");
@@ -430,6 +453,7 @@ function type(el: Element, req: ExecRequest): ExecReply | Promise<ExecReply> {
   v.value = "";
   if (!took) return fail("not_typed");
   el.dispatchEvent(new Event("change", { bubbles: true }));
+  if (req.act.submit && el instanceof HTMLInputElement && mayPressEnter(el)) return pressEnter(el).then(() => OK); // CORE3-A2: no blur: the page reads the box
   el.blur(); // portals often validate on blur
   return OK;
 }

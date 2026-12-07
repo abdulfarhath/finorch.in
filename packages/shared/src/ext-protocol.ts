@@ -42,6 +42,8 @@ export const zRunAct = z
     option: z.string().min(1).max(120).optional(),
     file: zFileName.optional(),
     url: z.string().min(1).max(500).optional(),
+    /** CORE3-A2: TYPE into a search box, then Enter (the executor refuses it in message boxes, textareas and forms with a password). */
+    submit: z.literal(true).optional(),
     reason: z.string().max(120),
   })
   .superRefine((a, ctx) => {

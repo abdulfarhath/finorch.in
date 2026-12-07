@@ -33,6 +33,19 @@ export const zExploreAct = z
   });
 export type ExploreAct = z.infer<typeof zExploreAct>;
 
+/** The most acts the explorer may send in one call (CORE3-A2, owner decision: batched safe acts; R7). */
+export const MAX_BATCH = 8;
+
+/**
+ * CORE3-A2: the explorer's answer is a LIST of acts. A single act object (an older prompt, a model that forgot the
+ * list) is read as a list of one, so nothing breaks while both shapes exist.
+ */
+export const zExploreActs = z.preprocess(
+  (v) => (v && typeof v === "object" && !Array.isArray(v) && "op" in v && !("acts" in v) ? { acts: [v] } : v),
+  z.strictObject({ acts: z.array(zExploreAct).min(1).max(MAX_BATCH) }),
+);
+export type ExploreActs = z.infer<typeof zExploreActs>;
+
 export const zTidy = z.strictObject({
   name: z.string().max(40),
   steps: z.array(z.strictObject({ id: z.string().max(64), intent: z.string().max(60), idempotent: z.boolean() })).max(200),

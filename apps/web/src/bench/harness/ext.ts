@@ -374,7 +374,7 @@ export class FakeExtension {
     const held = this.held();
     if (held) return this.send({ t: "result", ok: false, failure: held });
     // `act` is a loose object in zServerFrame (CONTRACT §5.1 checks it in the page); the executor checks its fields.
-    const act = f.act as { op: string; target_id?: number; url?: string; option?: string };
+    const act = f.act as { op: string; target_id?: number; url?: string; option?: string; submit?: boolean };
     const prepare = this.mode === "prepare" || this.mode === "demo";
     if (prepare && act.op !== "WAIT") return this.send({ t: "result", ok: false, failure: "invalid_act" });
     let tab = await this.findRunTab();

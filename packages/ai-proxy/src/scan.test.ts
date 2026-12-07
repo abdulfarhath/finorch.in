@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CANARY, gstinCheckChar, verhoeffCheckDigit } from "@orchesh/shared";
-import { findPii, maskPii, scanPii } from "./scan.ts";
+import { findPii, maskPii, maskRequest, scanPii } from "./scan.ts";
 
 /** Synthetic PAN with a valid entity character (4th = P) and one with an invalid one (4th = D). */
 const PAN_OK = "ABCPE1234F";
@@ -144,4 +144,31 @@ test("findPii: kinds follow the checks; a gstin with a bad check and a good PAN 
 test("context words keep their distance when a machine id sits between", () => {
   const uuid = "3f2b8c1e-9a4d-4e7b-8c21-5d6e7f809a1b";
   assert.deepEqual(scanPii([`pan ${uuid} ${PAN_BAD_ENTITY}`]), []);
+});
+
+// CORE3-A2 (plan row 9): an outgoing request is masked, not refused.
+test("maskRequest masks a long number and an email in system and user text; assistant turns stay", () => {
+  const { params, masked } = maskRequest({
+    system: "rules",
+    messages: [
+      { role: "user", content: "order 482190635712 mail a.b@example.com" },
+      { role: "assistant", content: [{ type: "thinking", signature: "123456789012345" }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ref 9876543210123" }] },
+    ],
+  });
+  const text = JSON.stringify(params.messages);
+  assert.ok(masked >= 3);
+  assert.ok(text.includes("[number]") && text.includes("[email]"));
+  assert.ok(!text.includes("482190635712") && !text.includes("9876543210123"));
+  assert.ok(text.includes("123456789012345"), "the signature in an assistant turn is untouched");
+  assert.deepEqual(scanPii([text.replace("123456789012345", "x")]), [], "nothing left to block");
+});
+
+test("a canary is never sent: masked when it has a PII shape, else the scan still refuses it", () => {
+  for (const c of [CANARY.CANARY_NAME_1, CANARY.CANARY_PAN_1, CANARY.CANARY_ACCOUNT_1]) {
+    const text = JSON.stringify(maskRequest({ messages: [{ role: "user", content: `value ${c}` }] }).params);
+    assert.ok(!text.includes(c) || scanPii([text]).includes("canary"), c);
+  }
+  const name = JSON.stringify(maskRequest({ messages: [{ role: "user", content: CANARY.CANARY_NAME_1 }] }).params);
+  assert.ok(scanPii([name]).includes("canary"), "a name canary has no PII shape: it stays and the scan refuses");
 });

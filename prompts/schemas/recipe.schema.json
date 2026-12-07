@@ -305,6 +305,9 @@
             "gate"
           ]
         },
+        "submit": {
+          "const": true
+        },
         "selectors": {
           "type": "array",
           "maxItems": 4,

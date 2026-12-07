@@ -135,6 +135,9 @@ export async function buildDo(tx: Tx, run: DoContext, act: Act, fieldmap: Fieldm
   if (act.target_id !== undefined) clean.target_id = act.target_id;
   if (act.bind !== undefined) clean.bind = act.bind;
   if (act.file !== undefined) clean.file = act.file;
+  // CORE3-A2: a saved search step presses Enter after typing, as the learning run did (not a Send: no Yes). Only from the
+  // signed step, never from the resolver's act.
+  if (act.op === zActOp.enum.TYPE && run.step?.submit === true) clean.submit = true;
 
   const extra: DoExtra = {};
   // v3 saved step (FX6.1): a SELECT of a static option label (`option`, page text recorded in training, never a
