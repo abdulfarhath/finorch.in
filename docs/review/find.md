@@ -1,4 +1,4 @@
-STATUS: READY fe69309
+STATUS: READY 90b8161
 
 # lane/find review (cloud agent, 8 Dec 2026)
 
@@ -104,3 +104,13 @@ STATUS names the last code commit (fe69309); the docs commit after it only chang
 
 ### Open items
 Shortcut 315 (draft placeholder delete), 312 (value with no slot, not AI-facing), 310 (freeMode stub). Not pushed (the coordinator pushes).
+
+
+## Round 3 (Opus round-2 review: READY with LOWs)
+STATUS names the last code commit (90b8161); the docs commit after it only changes this file.
+- **LOW-1** `apps/web/.bak` removed (`git rm`).
+- **LOW-2** `routeSkill`: a past phrasing replaces the model's pick only when the model's pick was refused or the model is not "high"; when both are valid and the model is high on another skill, the user is asked (own phrasing first, model's pick second); a model "none" is never overridden (code). Rows `review3-past-phrasing-never-silently-beats-a-sure-model-pick` (also: a medium model loses to the phrasing) and `review3-none-from-the-model-is-never-overridden`; proofs: confidence rule off, and `none` guard off, both not ok. `user-pick-saved-no-ask-next-time` now uses a not-sure (medium) model for its second order (the rule changed there; its meaning, the user's pick wins, is kept).
+- **LOW-3** `startSubagentRun` and `startTraining` read the subagent row FOR SHARE (merge locks FOR UPDATE, then checks active runs). `draftFromNotes` returns null and `upgradeSkill` writes nothing for a merged skill. Row `review3-merged-skill-is-out-of-every-list-and-takes-no-version` (draftFromNotes: proof not ok without the guard). Not tested: `upgradeSkill` (needs a format 3 replay) and the FOR SHARE lock (harness runs in series).
+- **LOW-4** `isNull(subagents.mergedInto)` in `loadCatalog` (now exported), `routeCandidates`, `suggestPlacement`, `draftPlace`, `rankPlacement`. Same row tests loadCatalog and routeCandidates (proofs not ok); the three placement lists are not tested separately.
+- **Nit** the describe-backfill trigger row creates its function inside the try.
+- Decision: D-find-review3. Gate: typecheck green, eslint clean, extension build ok, all 30 bench files alone 0 failures (find.bench.ts 34 pass), packages/db 67, packages/shared 76, web unit tests 117, all pass.
