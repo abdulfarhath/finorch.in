@@ -1,4 +1,4 @@
-STATUS: READY 2f85c16
+STATUS: READY fe69309
 
 # lane/find review (cloud agent, 8 Dec 2026)
 
@@ -72,3 +72,35 @@ D-find (the finder), D-find-review (fixes 1-5), D-find-journal (idx / when). Sho
 - Shortcuts 311-314: local hit uses the skill's own action as the order's action; a value with no slot stays as words in a template; the ask card drops the extend/repeat count; merge does not check a live run of the dropped skill.
 - A pick the user confirms wrongly is remembered as a phrasing (that is the design: the press is the user's answer); there is no "forget this phrasing" button yet.
 - The describe backfill runs on the /agents page render (up to 3 calls per listing); fine with the quality-first owner decision, but it is a write on a GET.
+
+
+## Round 2 (Opus review)
+STATUS names the last code commit (fe69309); the docs commit after it only changes this file.
+
+### Findings and fixes
+- **MED-1 (treated as HIGH): a local hit skipped the model's action / fit / count checks.** Fix: layers 1 and 2 only rank. `routeSkill` always calls `route_skill`; `checkRoutePick` runs with the MODEL's order_action, site, fit and repeat_count. A local hit that the model's checked pick confirms is sure; the user's own phrasing (layer 1) may replace a different model pick only through the same check against the skill's stored action; a phrasing tie is asked with the model's pick first (same site / chat-site checks as any pick); on a model failure a local hit is only asked about (site-checked), never run. The ask card now stores `fit`, `extra`, `repeatCount` and shows the site; [Yes] gives the extend offer, or a replay with the count for a looping skill (closes shortcuts 311 and 313). Rows: `review2-local-hit-with-a-count-still-offers-extend`, `review2-local-hit-for-another-action-is-refused` (pay), `review2-local-hit-for-another-site-is-refused` (telegram), `review2-ask-card-keeps-the-count-and-yes-offers-extend`.
+- **MED-2: a merged-away skill came back.** Fix: `isNull(subagents.mergedInto)` in `savedSkillList`, `similarSkill`, `startSubagentRun`; `startTraining` and `teach_start` refuse relearn / extend of it; `writeDraft` relearnOf falls back to a new skill; `finishExtend`, `saveDraft`, `updateFromDraft` refuse it. A merge is refused while a run of the dropped skill (replay, re-learn or extend) is active (closes shortcut 314). Rows: `review2-merged-away-skill-cannot-come-back` (also with a signed approved version forced back on the merged skill), `review2-merge-refused-while-a-run-of-the-dropped-skill-is-active`.
+- **LOW-1** (store.ts: a value with no slot stays as plain words in a stored template): kept as shortcut 312. It is NOT AI-facing: templates are read by code only (score.ts), never put in a prompt; `templateIsClean` and the hash backstop still refuse numbers, id-like words and every value the run or the user holds.
+- **LOW-2** describe backfill on `/agents` GET: a savepoint per skill, and a savepoint around the write alone so the ai_usage row (R11, invariant I10) is kept. Row `review2-describe-backfill-error-does-not-abort-the-transaction` (a trigger makes the write fail).
+- **LOW-3** refused describes retried forever: a refused or failed describe sets `described_at` with no description; the backfill waits 6 hours (`DESCRIBE_BACKOFF_MS`). No migration. Row `describe-answer-with-a-value-is-refused` (changed: it asserted "tries again at the next listing"; now it asserts the record and no second call).
+- **LOW-4** ask card says "Use **X** on <site>?" (`FIND_TERMS.ask(name, site)`; terms test green). Row `close-tie-asks-user` (regex now expects the site).
+- **LOW-5** double press [Learn new]: `resolvePick` (row locked FOR UPDATE) and `startTraining` now run in ONE transaction; the second press waits, then finds the card closed. Row `review2-double-press-learn-new-starts-one-run`.
+- **LOW-6** `updateFromDraft` still hard-deletes the never-signed draft placeholder (a retired ghost subagent would show in the agents list): logged as shortcut 315 with the reason; nothing signed is lost.
+
+### Existing rows changed on purpose (the contract changed: the model always reads the order)
+`past-phrasing-matches-instantly-no-ai`, `hinglish-phrasing-learned-after-one-pick`, `description-examples-match-new-skill`, `close-tie-asks-user`, `user-pick-saved-no-ask-next-time` now expect exactly one model call instead of zero (and a stub model where the default one cannot read the order); the tie rows stub the model. `accuracy-table` asserts one call per order before and after, and fewer questions after the picks (it asserted fewer calls). No row was skipped or deleted; each still checks its no-ask / no-run / card outcome.
+
+### Fail-without-fix proofs (break, run `--test-name-pattern`, restore)
+- Local hit returned without the model: `review2-local-hit-with-a-count...`, `...another-action...`, `...another-site...` all not ok.
+- `askMore` returns nothing: `review2-ask-card-keeps-the-count...` not ok.
+- Refusal of relearn in `teach_start` / `startTraining` off: `review2-merged-away...` not ok. `savedSkillList` filter off: not ok. `startSubagentRun` filter off: not ok.
+- Active-run check off: `review2-merge-refused-while...` not ok.
+- Savepoint around the describe write off: `review2-describe-backfill...` not ok (I10: 14 requests, 13 ai_usage rows with a whole-call savepoint; page tx aborted without one).
+- Refusal marking off: `describe-answer-with-a-value-is-refused` not ok. Site off the card: `close-tie-asks-user` not ok.
+- Double press: with `closePickCards` a no-op the row is not ok. The FOR UPDATE lock itself could not be proven: the bench harness runs the two presses in series (and the chat's one-run slot also stops a second run), so removing the lock alone leaves the row green. Stated honestly; the lock is defence in depth.
+
+### Gate (worktree /home/user/wt-find)
+`pnpm typecheck` green; eslint clean on every changed file; `APP_URL=http://localhost:3100 node apps/extension/build.mjs` built; all 30 bench files alone: 0 failures (find.bench.ts 31 pass); unit: packages/shared 76, packages/db 67, find.test, save-subagent, route-skill-check, route-pick, templates tests 102, all pass.
+
+### Open items
+Shortcut 315 (draft placeholder delete), 312 (value with no slot, not AI-facing), 310 (freeMode stub). Not pushed (the coordinator pushes).
