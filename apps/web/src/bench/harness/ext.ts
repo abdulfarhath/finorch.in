@@ -20,6 +20,7 @@ import { withPressId } from "../../../../extension/src/press-id";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
 import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
+import { findNext, readSource, scanStructure, urlPattern, type DomLike } from "@orchesh/snapshot";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
@@ -291,6 +292,7 @@ export class FakeExtension {
         return;
       }
       case "do": return this.runDo(f, raw, value);
+      case "extract": return this.runExtract(f);
       case "gate":
         this.phase = this.phase === "stuck" ? "running" : this.phase;
         this.gate = f.gate;
@@ -440,6 +442,43 @@ export class FakeExtension {
     const ms = clampMs(Date.now() - t0); // B3: the speed metric, as the real worker sends it
     this.send(failure ? { t: "result", ok: false, failure, check, ms } : { t: "result", ok: true, check, ms });
     this.afterSnapshot(tab, after);
+  }
+
+  /**
+   * Feature #7: the server's `extract` frame, answered as the real relay (apps/extension/src/extract-relay.ts) and the
+   * content script (page/extract.ts) do, on the jsdom page: scan = the value-blind structure, read = the mapped
+   * source's cells (for the server's code only), next = a click on the map's next-page control through the same fake
+   * executor as every other click (it refuses a gate control). The log never holds a cell value.
+   */
+  private async runExtract(f: Extract<ServerFrame, { t: "extract" }>): Promise<void> {
+    const fail = (error: string) => this.send({ t: "extract_reply", req_id: f.req_id, ok: false, error });
+    if (f.op !== "scan" && !f.map) return fail("bad_request");
+    if (f.op === "next" && this.gate) return fail("gate");
+    const tab = await this.findRunTab();
+    if (!tab?.dom) return fail("no_page");
+    const runId = this.runId!;
+    const root = tab.document.body as unknown as DomLike;
+    const log = (op: string, reply: string) => this.acts.push({ runId, tabId: tab.id, url: tab.url, op, reply, at: tick() });
+    if (f.op === "scan") {
+      log("EXTRACT_SCAN", "ok");
+      return this.send({ t: "extract_reply", req_id: f.req_id, ok: true, structure: scanStructure(root, { url_path: urlPattern(tab.url) }) });
+    }
+    if (f.op === "read") {
+      log("EXTRACT_READ", "ok");
+      return this.send({ t: "extract_reply", req_id: f.req_id, ok: true, result: readSource(root, f.map!) });
+    }
+    const el = findNext(root, f.map!) as unknown as Element | undefined;
+    if (!el) {
+      log("EXTRACT_NEXT", "absent");
+      return this.send({ t: "extract_reply", req_id: f.req_id, ok: true, clicked: false });
+    }
+    const at = look(tab);
+    const id = at.refs.indexOf(el);
+    const r = id < 0 ? { reply: { ok: false as const, failure: "no_match" } } : await execAct(tab, at, { op: "CLICK", target_id: id }, undefined);
+    log("EXTRACT_NEXT", r.reply.ok ? "ok" : r.reply.failure);
+    if (!r.reply.ok) return r.reply.failure === "gate" ? fail("gate") : this.send({ t: "extract_reply", req_id: f.req_id, ok: true, clicked: false });
+    await tab.settle();
+    this.send({ t: "extract_reply", req_id: f.req_id, ok: true, clicked: true });
   }
 
   private afterSnapshot(tab: Tab, at: Look): void {
