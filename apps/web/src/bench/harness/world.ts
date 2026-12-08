@@ -21,6 +21,7 @@ import { benchDb, type BenchDb } from "./db";
 import { brainPolicy, orderSitePolicy, orderProposePolicy, orderValuesPolicy, resolverPolicy, routePolicy, routeSkillPolicy, summaryPolicy, tidyPolicy, type BrainWords } from "./brain-policy";
 import { liteScript, siteScript, whatsappScript, youtubeScript, type ExplorerScript } from "./explorer-policy";
 import { extractMapPolicy } from "./extract-policy";
+import { memoryFileStore, setExtractFileStore } from "@/lib/extract/file-store";
 import { Browser, type Tab } from "./browser";
 import { FakeExtension } from "./ext";
 import { installClock, sleepReal, timersPending } from "./clock";
@@ -215,6 +216,7 @@ export async function world(o: WorldOptions = {}): Promise<World> {
   const w = new World(db, s.user, s.deviceId, o);
   w.agents = s.agents;
   w.model.install();
+  setExtractFileStore(memoryFileStore()); // feature #7: the written files live in memory in the bench (the file-store seam)
   setSearchTemplates(o.searchTemplates ?? []);
   if (o.values) await w.human.setValues(o.values);
   return w;
