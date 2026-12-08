@@ -162,7 +162,7 @@ export async function deleteExpiredTrails(db: Db, now = new Date()): Promise<num
     const cutoff = trailCutoff(d ?? undefined, now, TRAIL_RETENTION_DAYS);
     if (!cutoff) continue;
     const who = d === null
-      ? sql`not ((u.settings->>'trailRetentionDays') ~ '^[0-9]+$')`
+      ? sql`not coalesce((u.settings->>'trailRetentionDays') ~ '^[0-9]+$', false)`
       : sql`(u.settings->>'trailRetentionDays') ~ '^[0-9]+$' and (u.settings->>'trailRetentionDays')::int = ${d}`;
     for (let b = 0; b < MAX_BATCHES; b++) {
       const { rows } = await db.execute<{ id: string }>(sql`
