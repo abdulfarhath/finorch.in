@@ -72,7 +72,7 @@ export function PasswordManagers({ sources, loginSource }: { sources: readonly P
                 <button type="button" className="btn btn--secondary" disabled={pending} onClick={() => void run(s.provider, () => disconnectPasswordManager(s.provider), T.disconnected)}>{T.disconnect}</button>
               </div>
             ) : (
-              <form onSubmit={(e) => { e.preventDefault(); void run(s.provider, () => connectPasswordManager(s.provider, values[s.provider] ?? {}), T.saved); }}>
+              <form className="form-col form-col--tight" onSubmit={(e) => { e.preventDefault(); void run(s.provider, () => connectPasswordManager(s.provider, values[s.provider] ?? {}), T.saved); }}>
                 {s.fields.map((f) => {
                   const id = `pm-${s.provider}-${f.key}`;
                   return (

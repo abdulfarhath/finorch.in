@@ -11,6 +11,7 @@
  *
  * R2: the token and any value never go into an Error, a label or a log (no console.* here). Errors are PmError only.
  */
+import { PWMGR_TERMS } from "@orchesh/shared";
 import { z } from "zod";
 import { PM_TIES_MAX, PmError, type PmAdapter, type PmCallOpts, type PmConn, type PmLogin } from "./types";
 import { pmGetJson } from "./http";
@@ -80,9 +81,9 @@ export const onepassword: PmAdapter = {
   name: "1Password",
   server: (config) => config.server,
   fields: [
-    { key: "server", label: "Connect server URL", secret: false, placeholder: "https://connect.example.com" },
-    { key: "token", label: "Connect token", secret: true },
-    { key: "vault", label: "Vault id (empty = every vault)", secret: false, optional: true },
+    { key: "server", label: PWMGR_TERMS.fields.opServer, secret: false, placeholder: "https://connect.example.com" },
+    { key: "token", label: PWMGR_TERMS.fields.opToken, secret: true },
+    { key: "vault", label: PWMGR_TERMS.fields.opVault, secret: false, optional: true },
   ],
 
   parseConnect(input) {

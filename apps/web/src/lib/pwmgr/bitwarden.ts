@@ -11,6 +11,7 @@
  *
  * R2: no console.*, no response body, secret, username or password in any error or label. Errors are PmError only.
  */
+import { PWMGR_TERMS } from "@orchesh/shared";
 import { z } from "zod";
 import { pmGetJson } from "./http";
 import { topMatches } from "./match";
@@ -72,8 +73,8 @@ export const bitwarden: PmAdapter = {
   name: "Bitwarden",
   server: (config) => config.baseUrl,
   fields: [
-    { key: "baseUrl", label: "Vault server address (bw serve)", secret: false, placeholder: "http://localhost:8087" },
-    { key: "secret", label: "Proxy secret (only if a proxy guards it)", secret: true, optional: true },
+    { key: "baseUrl", label: PWMGR_TERMS.fields.bwBaseUrl, secret: false, placeholder: "http://localhost:8087" },
+    { key: "secret", label: PWMGR_TERMS.fields.bwSecret, secret: true, optional: true },
   ],
   parseConnect,
   async test(conn, o) {

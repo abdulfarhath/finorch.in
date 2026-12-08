@@ -869,6 +869,13 @@ export const PWMGR_TERMS = {
   saved: "Saved.",
   testOk: "It works.",
   disconnected: "Disconnected. The token is deleted.",
+  fields: {
+    bwBaseUrl: "Vault server address (bw serve)",
+    bwSecret: "Proxy secret (needed unless bw serve runs on this computer)",
+    opServer: "Connect server URL",
+    opToken: "Connect token",
+    opVault: "Vault id (empty = every vault)",
+  },
   why: {
     bad_input: "Check the address and the token.",
     unauthorized: "The password manager refused the token, or the vault is locked.",
