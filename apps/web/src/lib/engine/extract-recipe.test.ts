@@ -63,7 +63,7 @@ test("explorer act EXTRACT: format is optional (the map model reads it from the 
 });
 
 test("D-ext8: the EXTRACT rule rides on the goal of an extract or download order only", async () => {
-  const { withExtract } = await import("./training");
+  const { withExtract } = await import("../extract/goal");
   assert.match(withExtract("g", "extract"), /use op `EXTRACT`/);
   assert.match(withExtract("g", "download"), /use op `EXTRACT`/);
   assert.match(withExtract("g", "download"), /If the site gives the asked file itself/, "a download order prefers the site's own file (round-5 MED-1)");

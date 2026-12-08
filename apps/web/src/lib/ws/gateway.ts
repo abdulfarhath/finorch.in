@@ -50,7 +50,7 @@ import { tabCheck } from "./tab-check";
 import { frameQueue, type FrameQueue } from "./frame-queue";
 import { BROWSER_GRACE_MS, heldResult } from "./socket-gone";
 import { holdRun, resumeFromHold, tellNextInQueue } from "./browser-hold";
-import { dropExtractWaits, extractReplied } from "./extract-port";
+import { dropExtractWaits, extractReplied, setExtractSender } from "./extract-port";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
 
@@ -198,6 +198,7 @@ export function sendToRun(runId: string, frame: OutFrame, extra: Record<string, 
   c.ws.send(JSON.stringify({ ...extra, ...msg.data, seq }));
   return true;
 }
+setExtractSender(sendToRun); // feature #7: the extract port sends through this gateway
 
 /** Closes the run's socket (1000 run finished, 4004 run not active). */
 export function closeRun(runId: string, code: number): void {

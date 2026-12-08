@@ -65,6 +65,7 @@ import { MAX_BATCH } from "./explore-schema";
 import { extractOnce } from "../extract/step";
 import { EXTRACT_LOST_MAX } from "./extract-limits";
 import { setOrderAction } from "../order-action";
+import { withExtract } from "../extract/goal";
 import { gatewayExtractPort } from "../ws/extract-port";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
@@ -1601,18 +1602,6 @@ async function askFor(l: Live, all: { name: string; label: string }[], intent: s
   if (cur) sendProgress(l, cur.tr); // side panel: "waiting for data in the chat" (no frame of its own, CONTRACT §8 c)
   return true;
 }
-
-/**
- * Feature #7 (D-ext8): the EXTRACT rule rides on the goal of a run whose order the route model read as `extract` or `download` (an AI
- * reading of the order, no word list), not in the explorer's system prompt: every other run's prompt stays as short as
- * before (core3-b2 cost rows).
- */
-export const withExtract = (goal: string, orderAction: string | undefined) =>
-  orderAction === "download"
-    ? `${goal}\n\nIf the site gives the asked file itself (its own download or export button), use that. Only to copy data the page shows that the site gives no file for: use op \`EXTRACT\` on that page (code reads the data and writes the file; you never see it), then \`DONE\`.`
-    : orderAction === "extract"
-    ? `${goal}\n\nTo get data the page shows (a table, list or fields) into a file, use op \`EXTRACT\` on the page that shows it (code reads the data and writes the file; you never see it), then \`DONE\`.`
-    : goal;
 
 /** The goal with the chat's plan under it, numbered, so the explorer can say which item an act belongs to (`plan_step`). */
 const withPlan = (goal: string, plan: readonly string[] | undefined) =>

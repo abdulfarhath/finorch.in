@@ -10,7 +10,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { EXTRACT_TIMEOUTS, PortLost, zPageStructure, zReadResult, type ClientFrame, type ExtractionMap, type ExtractPort, type ReadResult } from "@orchesh/shared";
-import { sendToRun } from "./gateway";
+/** The gateway's `sendToRun` (registered by gateway.ts on load: this module never imports the gateway, so it loads light). */
+type SendToRun = typeof import("./gateway").sendToRun; // a type only: erased at runtime
+let sender: SendToRun | undefined;
+export function setExtractSender(s: SendToRun | undefined): void { sender = s; }
+const sendToRun: SendToRun = (runId, frame) => (sender ? sender(runId, frame) : false);
 
 export type ExtractReply = Extract<ClientFrame, { t: "extract_reply" }>;
 type Wait = { resolve: (f: ExtractReply | undefined) => void; timer: ReturnType<typeof setTimeout>; run: string };
