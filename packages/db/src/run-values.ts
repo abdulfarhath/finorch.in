@@ -283,7 +283,7 @@ export async function readProfileValueForTyping(tx: Tx, userId: string, name: st
  */
 // shortcut: kept in this process's memory (bounded, oldest run dropped first): after a restart a page echo of the manager's user name is not masked until code types it again — upgrade: a hash-only column on runs written by the typing path
 // Kept on globalThis: server.ts (tsx) and the Next bundle each load their own copy of this module (review 2 MED-5).
-type PmHashes = { h: string; b: string };
+type PmHashes = { h: string; b: string; salt: string; userId: string };
 const PM_TYPED = ((globalThis as { finorchPmTyped?: Map<string, PmHashes[]> }).finorchPmTyped ??= new Map<string, PmHashes[]>());
 const PM_TYPED_RUNS = 5000;
 /**
@@ -294,7 +294,7 @@ export async function notePmValue(tx: Tx, runId: string, value: string): Promise
   if (!value.trim()) return;
   const { userId } = await runOf(tx, runId);
   const salt = (await profileSession(tx, userId)).bindSalt;
-  const one = { h: textHash(value), b: bindHash(salt, value) };
+  const one = { h: textHash(value), b: bindHash(salt, value), salt, userId };
   let list = PM_TYPED.get(runId);
   if (!list) {
     if (PM_TYPED.size >= PM_TYPED_RUNS) PM_TYPED.delete(PM_TYPED.keys().next().value!);
@@ -410,6 +410,8 @@ export async function anyValueCheck(tx: Tx, userId?: string): Promise<(words: st
   const old = await tx.select({ salt: workSessions.bindSalt, h: sessionValues.bindHash }).from(sessionValues)
     .innerJoin(workSessions, eq(workSessions.id, sessionValues.sessionId)).where(userId ? eq(sessionValues.userId, userId) : undefined);
   for (const r of old) add(r.salt, r.h);
+  // #12 (review 4 MED-1): a value code typed from a password manager is held too (chat hints, memory rules refuse it).
+  for (const list of PM_TYPED.values()) for (const x of list) if (!userId || x.userId === userId) add(x.salt, x.b);
   return (w) => [...bySalt].some(([s, hs]) => hs.has(bindHash(s, w)));
 }
 

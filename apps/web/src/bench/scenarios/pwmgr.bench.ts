@@ -9,7 +9,7 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after } from "node:test";
-import { getPmSource, listPmSources, openPmSecret, passwordSources, runValueCheck, runValueHashes, runValueTags, PM_VALUE_TAG, savePmSource, setLoginSource, sql, withUser, type Tx } from "@orchesh/db";
+import { getPmSource, listPmSources, openPmSecret, passwordSources, anyValueCheck, runValueCheck, runValueHashes, runValueTags, PM_VALUE_TAG, savePmSource, setLoginSource, sql, withUser, type Tx } from "@orchesh/db";
 import { startsWithTags, textHash } from "@orchesh/snapshot";
 import { appDb } from "@/lib/db";
 import { loginCtxFor } from "@/lib/engine/swapin";
@@ -176,6 +176,8 @@ scenario("pm-fill-by-code-like-vault", { world: { values: VALUES }, invariants: 
   const line = startsWithTags(`Welcome, ${PM_USER} (GSTIN 29ABCDE1234F1Z5)`, tags.prefix);
   assert.ok(!line.includes(PM_USER), `the echo is masked: ${line.replace(PM_USER, "<leak>")}`);
   assert.equal((await withUser(appDb(), w.user.id, (tx) => runValueCheck(tx, runId)))(PM_USER), true, "a held value for brain / memory words");
+  // Review 4 MED-1: chat hints and memory rules (anyValueCheck) refuse it like a vault value.
+  assert.equal((await withUser(appDb(), w.user.id, (tx) => anyValueCheck(tx, w.user.id)))(PM_USER), true, "a held value for hints and memory rules");
   // Nothing from the manager is kept in the vault (no session / profile / run value).
   assert.deepEqual(await tablesHolding(w, PM_PASS), [], "the manager's password is not stored anywhere");
   await finishLearning(w);

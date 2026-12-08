@@ -1220,7 +1220,7 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
   let built;
   try {
     const loginUser = loginHost
-      ? await loginUserToType((fn) => tx(st, fn), st.userId, { runId: st.runId, ...(st.defaults ? { defaults: st.defaults } : {}) }, loginHost, st.snap?.url_path).catch(() => null) // a failed read = the vault path (asks when empty)
+      ? await loginUserToType((fn) => tx(st, fn), st.userId, { runId: st.runId, ...(st.defaults ? { defaults: st.defaults } : {}) }, loginHost, st.snap?.url_path).catch(() => undefined) // a failed read = the vault path, as before (review 4 LOW-1)
       : undefined;
     if (loginUser) {
       // #12 (R2): its hashes mask a page echo like a vault value, and the run's cached held set knows it (review 3 MED-B:
