@@ -1,7 +1,7 @@
 // A real Chrome + the real extension worker + a stand-in engine + one static page, for the gate and vault tests.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BrowserHost, type UserSession } from "../host.ts";
@@ -27,13 +27,13 @@ export interface Rig {
   close(): Promise<void>;
 }
 
-export async function makeRig(o: { enginePort: number; pagePort: number; html: string; mode?: "training" | "replay" }): Promise<Rig> {
+export async function makeRig(o: { enginePort: number; pagePort: number; html: string; mode?: "training" | "replay"; /** Own page routes (downloads, uploads); default: `html` for every URL. */ handler?: (q: IncomingMessage, r: ServerResponse) => void; files?: Record<string, { mime: string; body: Buffer }> }): Promise<Rig> {
   const work = mkdtempSync(join(tmpdir(), "finorch-rig-"));
   const dist = join(work, "dist");
   execFileSync("node", [join(import.meta.dirname, "../../../extension/build.mjs")], { env: { ...process.env, APP_URL: `http://localhost:${o.enginePort}`, EXT_OUT_DIR: dist }, stdio: "ignore" });
-  const page = createServer((_q, r) => (r.writeHead(200, { "content-type": "text/html" }), r.end(o.html)));
+  const page = createServer(o.handler ?? ((_q, r) => (r.writeHead(200, { "content-type": "text/html" }), r.end(o.html))));
   await new Promise<void>((r) => page.listen(o.pagePort, "127.0.0.1", r));
-  const engine = await fakeEngine(o.enginePort, { extOrigin: EXT_ORIGIN, hosts: ["localhost"], runId: RUN });
+  const engine = await fakeEngine(o.enginePort, { extOrigin: EXT_ORIGIN, hosts: ["localhost"], runId: RUN, ...(o.files ? { files: o.files } : {}) });
   const sent: Rig["sent"] = [];
   const host = new BrowserHost({
     profileRoot: join(work, "profiles"),

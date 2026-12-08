@@ -7,6 +7,7 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { Cdp, type CdpLike } from "./cdp.ts";
 import { launchChrome } from "./chrome-launch.ts";
+import { downloadDirFor } from "./downloads.ts";
 import { Viewer, type ViewerOut } from "./viewer.ts";
 import { type Dist, type Worker, startWorker } from "./worker-vm.ts";
 
@@ -73,7 +74,7 @@ export class BrowserHost {
           const l = await launchChrome(this.cfg.profileRoot, userId);
           return { cdp: await Cdp.connect(l.wsUrl), kill: l.kill };
         })();
-    const worker = await startWorker(c.cdp, this.cfg.dist, { appOrigin: this.cfg.appOrigin, extOrigin: this.cfg.extOrigin, ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.engineUrl ? { engineUrl: this.cfg.engineUrl } : {}) });
+    const worker = await startWorker(c.cdp, this.cfg.dist, { appOrigin: this.cfg.appOrigin, extOrigin: this.cfg.extOrigin, downloadDir: downloadDirFor(this.cfg.profileRoot, userId), ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.engineUrl ? { engineUrl: this.cfg.engineUrl } : {}) });
     const s = new UserSession(userId, c.cdp, worker, c.kill);
     this.sessions.set(userId, s);
     return s;
