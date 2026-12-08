@@ -23,13 +23,13 @@ const col = (header: string, field: string, type: "text" | "number" | "money" | 
 
 const INVOICES = `
 <h2>Open invoices</h2>
-<table><thead><tr><th>Invoice</th><th>Date</th><th>Amount</th></tr></thead><tbody>
+<table aria-label="Open invoices"><thead><tr><th>Invoice</th><th>Date</th><th>Amount</th></tr></thead><tbody>
 <tr><td>INV7781</td><td>12/01/2026</td><td>₹1,200.50</td></tr>
 <tr><td>INV7782</td><td>13 Jan 2026</td><td>(300.00)</td></tr>
 <tr><td>INV7783</td><td></td><td>77</td></tr>
 </tbody></table>`;
 
-test("thead table: headers, caption from the heading, shapes", () => {
+test("thead table: headers, caption from aria-label, shapes", () => {
   const st = scanStructure(body(INVOICES), { url_path: "/inv" });
   zPageStructure.parse(st);
   assert.equal(st.sources.length, 1);
@@ -80,8 +80,8 @@ test("dl fields and 2-column th/td fields", () => {
   assert.deepEqual(r.rows, [["Active", "Acme Traders"]]);
 });
 
-test("list: labelled items by aria-label and label+sibling, and free text gives #1", () => {
-  const html = `<ul><li><span aria-label="Party">Acme</span><span aria-label="Due">500</span></li><li><span aria-label="Party">Beta</span><span aria-label="Due">700</span></li></ul>
+test("list: labelled items by label+sibling, and free text gives #1", () => {
+  const html = `<ul><li><label>Party</label><b>Acme</b><label>Due</label><b>500</b></li><li><label>Party</label><b>Beta</b><label>Due</label><b>700</b></li></ul>
     <ul><li><label>City</label><b>Pune</b></li><li><label>City</label><b>Agra</b></li></ul>
     <ul><li>just words</li><li>more words</li></ul>`;
   const st = scanStructure(body(html));
@@ -138,7 +138,7 @@ test("source is found by header overlap, not by position", () => {
 });
 
 test("ties go to the caption, then to the nearest index", () => {
-  const t = (cap: string) => `<h3>${cap}</h3><table><tr><th>K</th></tr><tr><td>${cap}</td></tr></table>`;
+  const t = (cap: string) => `<table aria-label="${cap}"><tr><th>K</th></tr><tr><td>${cap}</td></tr></table>`;
   const html = t("First") + t("Second");
   const map = mk({ source: { kind: "table", headers: ["K"], caption: "Second", index: 0 }, columns: [col("K", "k")] });
   assert.deepEqual(readSource(body(html), map).rows, [["Second"]]);
@@ -237,4 +237,95 @@ test("number and date shapes are structural", () => {
   for (const v of ["abc", "12/01/2026", "", "1.2.3", "--"]) assert.ok(!isNumeric(v), v);
   for (const v of ["12/01/2026", "2026-01-12", "12-01-2026", "12.01.2026", "12 Jan 2026", "12-Janvier-26", "2026-01-12T10:30:00"]) assert.ok(isDateShape(v), v);
   for (const v of ["Jan", "123456", "hello world"]) assert.ok(!isDateShape(v), v);
+});
+
+const GROUPED = `<table><thead><tr><th rowspan="2">Invoice</th><th colspan="2">Amount</th></tr><tr><th>Net</th><th>Tax</th></tr></thead>
+<tbody><tr><td>Zed</td><td>100</td><td>18</td></tr><tr><td>Yak</td><td>200</td><td>36</td></tr></tbody></table>`;
+
+test("H1 grouped multi-row headers: path of header texts, cells placed by grid position", () => {
+  const st = scanStructure(body(GROUPED));
+  assert.deepEqual(st.sources[0]!.headers, ["Invoice", "Amount / Net", "Amount / Tax"]);
+  const map = mk({ source: { kind: "table", headers: ["Invoice", "Amount / Net", "Amount / Tax"], index: 0 }, columns: [col("Amount / Tax", "t"), col("Invoice", "i"), col("Amount / Net", "n")] });
+  assert.deepEqual(readSource(body(GROUPED), map).rows, [["18", "Zed", "100"], ["36", "Yak", "200"]]);
+});
+
+test("H1 data rowspan + colspan are placed by grid position", () => {
+  const html = `<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td rowspan="2">a1</td><td colspan="2">b1</td></tr><tr><td>b2</td><td>c2</td></tr></table>`;
+  const map = mk({ source: { kind: "table", headers: ["A", "B", "C"], index: 0 }, columns: [col("A", "a"), col("B", "b"), col("C", "c")] });
+  assert.deepEqual(readSource(body(html), map).rows, [["a1", "b1", "b1"], ["a1", "b2", "c2"]]);
+});
+
+test("H2 controls inside data rows are not listed; controls in header, caption and tfoot are", () => {
+  const html = `<table><caption><a href="/c">Help</a></caption><thead><tr><th>K<button>Sort</button></th></tr></thead>
+    <tbody><tr><td>x<a href="/v">View</a></td></tr><tr><td>y<button>Delete</button></td></tr></tbody>
+    <tfoot><tr><td><button>More</button></td></tr></tfoot></table>`;
+  const st = scanStructure(body(html));
+  assert.deepEqual(st.controls.map((c) => c.label).sort(), ["Help", "More", "Sort"]);
+  assert.equal(st.sources[0]!.rows, 2);
+});
+
+test("H2 a pager written as a list of links is still found", () => {
+  const html = `<table><tr><th>K</th></tr><tr><td>a</td></tr></table><ul><li><a href="/p1">Previous</a></li><li><a href="/p2">Next</a></li></ul>`;
+  const d = body(html);
+  assert.ok(findNext(d, pmap("Next", "link")));
+  assert.deepEqual(scanStructure(d).controls.map((c) => c.label), ["Previous", "Next"]);
+});
+
+test("H3 value-like captions, headers and control labels are hidden; no heading caption", () => {
+  const html = `<h2>Acme Traders</h2><table aria-label="27AAPFU0939F1ZV"><tr><th>2024-01-05</th><th>Name</th><th>Q1</th><th>1,200</th></tr><tr><td>a</td><td>b</td><td>c</td><td>d</td></tr></table><button>12/01/2026</button><button>INV7781</button><button>Next</button>`;
+  const st = scanStructure(body(html));
+  assert.equal(st.sources[0]!.caption, undefined);
+  assert.deepEqual(st.sources[0]!.headers, ["#1", "Name", "#3", "#4"]);
+  assert.deepEqual(st.controls.map((c) => c.label), ["Next"]);
+  assert.ok(!JSON.stringify(st).includes("Acme Traders"));
+});
+
+test("H3 list aria-label on a non-label element (avatar) is not a column label", () => {
+  const html = `<ul><li><span aria-label="Priya Sharma">PS</span><b>Acme</b></li><li><span aria-label="Ravi Kumar">RK</span><b>Beta</b></li></ul>`;
+  const st = scanStructure(body(html));
+  assert.deepEqual(st.sources[0]!.headers, ["#1"]);
+  assert.ok(!JSON.stringify(st).includes("Priya"));
+});
+
+test("H3 placeholder headers do not count when matching the source", () => {
+  const html = `<table><tr><th>2024</th><th>2025</th><th>Name</th></tr><tr><td>1</td><td>2</td><td>a</td></tr></table>
+    <table><tr><th>X</th><th>Y</th><th>Name</th></tr><tr><td>1</td><td>2</td><td>b</td></tr></table>`;
+  const map = mk({ source: { kind: "table", headers: ["#1", "#2", "Name"], index: 0 }, columns: [col("Name", "n")] });
+  // both tables match only by "Name" (1 of 1 real header); the nearest index wins, placeholders never score
+  assert.deepEqual(readSource(body(html), map).rows, [["a"]]);
+  const map2 = mk({ source: { kind: "table", headers: ["#1", "#2", "Name"], index: 1 }, columns: [col("Name", "n")] });
+  assert.deepEqual(readSource(body(html), map2).rows, [["b"]]);
+});
+
+const TWO = `<table><tr><th>K</th></tr><tr><td>a</td></tr></table><button>Next</button>
+  <table><tr><th>L</th></tr><tr><td>b</td></tr></table><button disabled>Next</button>`;
+test("H4 several Next controls: the one nearest after the mapped source wins; no cap", () => {
+  const m1 = mk({ source: { kind: "table", headers: ["K"], index: 0 }, columns: [col("K", "k")], pagination: { next: { role: "button", label: "Next" }, max_pages: 5 } });
+  const m2 = mk({ source: { kind: "table", headers: ["L"], index: 1 }, columns: [col("L", "l")], pagination: { next: { role: "button", label: "Next" }, max_pages: 5 } });
+  assert.equal(readSource(body(TWO), m1).next, "enabled");
+  assert.equal(readSource(body(TWO), m2).next, "disabled");
+  // 100 buttons before the pager: the cap of listed controls does not hide it
+  const many = Array.from({ length: 100 }, (_, i) => `<button>Opt${String.fromCharCode(97 + (i % 26))}${"z".repeat(1 + Math.floor(i / 26))}</button>`).join("");
+  const d = body(`${many}<table><tr><th>K</th></tr><tr><td>a</td></tr></table><button>Next</button>`);
+  assert.ok(findNext(d, pmap("Next")));
+  assert.ok(scanStructure(d).controls.length <= 80);
+});
+
+test("H4 nearest before the source is the fallback", () => {
+  const d = body(`<button>Next</button><table><tr><th>K</th></tr><tr><td>a</td></tr></table>`);
+  assert.equal(readSource(d, pmap("Next")).next, "enabled");
+});
+
+test("M10 tfoot rows are not data", () => {
+  const html = `<table><thead><tr><th>K</th></tr></thead><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody><tfoot><tr><td>Total</td></tr></tfoot></table>`;
+  assert.deepEqual(readSource(body(html), mk({ columns: [col("K", "k")] })).rows, [["a"], ["b"]]);
+  assert.equal(scanStructure(body(html)).sources[0]!.rows, 2);
+});
+
+test("M7 rows stop at the JSON budget and the read is cut", () => {
+  const big = "x".repeat(1500);
+  const rows = Array.from({ length: 2000 }, () => `<tr><td>${big}</td><td>${big}</td><td>${big}</td></tr>`).join("");
+  const r = readSource(body(`<table><tr><th>K</th><th>L</th><th>M</th></tr>${rows}</table>`), mk({ columns: [col("K", "k")] }));
+  assert.equal(r.cut, true);
+  assert.ok(r.rows.length < 2000 && r.rows.length > 100);
 });
