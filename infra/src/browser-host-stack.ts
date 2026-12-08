@@ -82,10 +82,10 @@ export class BrowserHostStack extends cdk.Stack {
     });
     const linux = new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512 });
     // The host process is root only to start Chrome as the `chrome` user (uid 1001) and to own its profile dirs. It keeps just
-    // the capabilities for that and drops the rest of Docker's default set: SETUID, SETGID (switch user), CHOWN, FOWNER,
-    // DAC_OVERRIDE (the profile dirs), KILL (stop Chrome). Chrome itself has none. A root launcher would let the host run
+    // the capabilities for that and drops the rest of Docker's default set: SETUID, SETGID (switch user), CHOWN,
+    // DAC_OVERRIDE (open files in the chrome-owned profile dir; FOWNER is not needed: chmod runs before chown), KILL (stop Chrome). Chrome itself has none. A root launcher would let the host run
     // unprivileged (SHORTCUTS 321).
-    for (const c of [ecs.Capability.FSETID, ecs.Capability.MKNOD, ecs.Capability.NET_RAW, ecs.Capability.NET_BIND_SERVICE, ecs.Capability.SETFCAP, ecs.Capability.SETPCAP, ecs.Capability.SYS_CHROOT, ecs.Capability.AUDIT_WRITE]) linux.dropCapabilities(c);
+    for (const c of [ecs.Capability.FOWNER, ecs.Capability.FSETID, ecs.Capability.MKNOD, ecs.Capability.NET_RAW, ecs.Capability.NET_BIND_SERVICE, ecs.Capability.SETFCAP, ecs.Capability.SETPCAP, ecs.Capability.SYS_CHROOT, ecs.Capability.AUDIT_WRITE]) linux.dropCapabilities(c);
     const container = task.addContainer("host", {
       image: ecs.ContainerImage.fromDockerImageAsset(image),
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "browser-host", logRetention: logs.RetentionDays.SIX_MONTHS }),
@@ -95,7 +95,7 @@ export class BrowserHostStack extends cdk.Stack {
         HOST_BIND: "0.0.0.0",
         HOST_PORT: String(HOST_PORT),
         PROFILE_ROOT: "/data/profiles",
-        // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: non-root user, all capabilities dropped, private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with a seccomp profile (chrome.json) and the sandbox ON, or one task per user.
+        // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: non-root user, all capabilities dropped, private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with the SYS_ADMIN capability (Docker's default seccomp profile) and the sandbox ON, or one task per user.
         CHROME_NO_SANDBOX: "1",
       },
       portMappings: [{ containerPort: HOST_PORT }],
@@ -110,7 +110,7 @@ export class BrowserHostStack extends cdk.Stack {
     // Not deployed: nothing here has been synthesized against a real account.
     task.addVolume({ name: "secret" });
     const init = task.addContainer("secret-init", {
-      // TODO(owner): pin this image by digest (busybox@sha256:...). The digest was not looked up (no downloads without the owner's yes).
+      // TODO(owner): pin this image by digest (busybox@sha256:...). The digest cannot be determined offline (needs the registry); look it up with `docker buildx imagetools inspect` and paste it.
       image: ecs.ContainerImage.fromRegistry("public.ecr.aws/docker/library/busybox:1.37"),
       essential: false,
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "browser-host-secret-init" }),

@@ -103,3 +103,65 @@ test("egress proxy: EGRESS_EXTRA_PORTS opens a port; the connection cap closes t
     echo.close();
   }
 });
+
+// egress-crash-paths
+test("egress proxy: a malformed request line, a header flood and half-open CONNECTs never crash it; it keeps answering", async () => {
+  const p = await startEgressProxy({ allowPrivate: true, resolve: async () => ["127.0.0.1"], headerMs: 150, maxHeaderBytes: 2048, connectMs: 200 });
+  const port = Number(new URL(p.url).port);
+  const alive = async () => assert.match(await raw(port, "CONNECT example.com:9 HTTP/1.1\r\nHost: x\r\n\r\n"), /^HTTP\/1.1 403/, "still answering");
+  const crashes: unknown[] = [];
+  const onCrash = (e: unknown) => void crashes.push(e);
+  process.on("uncaughtException", onCrash);
+  try {
+    for (const bad of ["\x00\x01\x02garbage\r\n\r\n", "CONNECT\r\n\r\n", "GET\r\n\r\n", "CONNECT :::: HTTP/1.1\r\n\r\n", "CONNECT [::1 HTTP/1.1\r\n\r\n", "GET http://[bad/ HTTP/1.1\r\nHost: x\r\n\r\n", "\r\n\r\n\r\n", "CONNECT a:443 HTTP/9.9\r\n\r\n"]) {
+      await raw(port, bad);
+      await alive();
+    }
+    // header flood: far more than maxHeaderBytes is refused (4xx or closed), never buffered without bound
+    const flood = await raw(port, `GET http://example.com/ HTTP/1.1\r\nHost: x\r\nX-Pad: ${"a".repeat(100_000)}\r\n\r\n`);
+    assert.ok(flood === "" || /^HTTP\/1.1 4\d\d/.test(flood), `flood refused, got ${flood.slice(0, 20)}`);
+    const many = Array.from({ length: 500 }, (_, i) => `X-${i}: ${"b".repeat(20)}`).join("\r\n");
+    const flood2 = await raw(port, `GET http://example.com/ HTTP/1.1\r\n${many}\r\n\r\n`);
+    assert.ok(flood2 === "" || /^HTTP\/1.1 4\d\d/.test(flood2), "many headers refused");
+    await alive();
+    // half-open: a client that sends part of a request line / headers and then nothing is dropped by the header timeout
+    for (const part of ["CONNECT example.com:443 HTTP/1.1\r\nHost: x\r\n", "CONNECT exam", "GET http://example.com/ HTTP/1.1\r\n"]) {
+      const closed = await new Promise<boolean>((res) => {
+        const c = connect(port, "127.0.0.1", () => c.write(part));
+        const t = setTimeout(() => (c.destroy(), res(false)), 3000);
+        c.on("close", () => (clearTimeout(t), res(true)));
+        c.on("error", () => undefined);
+        c.on("data", () => undefined);
+      });
+      assert.equal(closed, true, `half-open "${part.slice(0, 12)}" is closed by the proxy`);
+    }
+    // a client that vanishes right after CONNECT (before the upstream answers) and one that resets mid-tunnel
+    const hang = createServer(); // accepts and never answers
+    await new Promise<void>((r) => hang.listen(0, "127.0.0.1", r));
+    const hp = (hang.address() as { port: number }).port;
+    const p2 = await startEgressProxy({ allowPrivate: true, resolve: async () => ["127.0.0.1"], extraPorts: [hp], idleMs: 100 });
+    try {
+      const c = connect(Number(new URL(p2.url).port), "127.0.0.1", () => c.write(`CONNECT 127.0.0.1:${hp} HTTP/1.1\r\nHost: x\r\n\r\n`));
+      c.on("error", () => undefined);
+      c.on("data", () => c.resetAndDestroy());
+      await new Promise((r) => setTimeout(r, 300));
+      assert.match(await raw(Number(new URL(p2.url).port), "CONNECT example.com:9 HTTP/1.1\r\nHost: x\r\n\r\n"), /^HTTP\/1.1 403/);
+    } finally {
+      await p2.close();
+      hang.closeAllConnections();
+      hang.close();
+    }
+    // a DNS lookup that never returns gives 403 after the connect time, not a hang
+    const slow = await startEgressProxy({ resolve: () => new Promise<string[]>(() => undefined), connectMs: 150 });
+    try {
+      assert.match(await raw(Number(new URL(slow.url).port), "CONNECT hang.example:443 HTTP/1.1\r\nHost: x\r\n\r\n"), /^HTTP\/1.1 403/);
+    } finally {
+      await slow.close();
+    }
+    await alive();
+  } finally {
+    process.off("uncaughtException", onCrash);
+    await p.close();
+  }
+  assert.deepEqual(crashes, [], "no uncaught exception");
+});

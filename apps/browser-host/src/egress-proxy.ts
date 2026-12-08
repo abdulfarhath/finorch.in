@@ -21,6 +21,10 @@ export interface EgressOptions {
   connectMs?: number;
   idleMs?: number;
   maxConns?: number;
+  /** A request line + headers must arrive within this time (a half-open client is dropped). Default 10 s. */
+  headerMs?: number;
+  /** The most bytes of request line + headers (default 16 KiB; more gets 431 and the socket closes). */
+  maxHeaderBytes?: number;
 }
 
 export const extraPortsFromEnv = (env: NodeJS.ProcessEnv = process.env): number[] =>
@@ -32,6 +36,7 @@ export async function startEgressProxy(o: EgressOptions = {}): Promise<EgressPro
   const connectMs = o.connectMs ?? 10_000;
   const idleMs = o.idleMs ?? 120_000;
   const maxConns = o.maxConns ?? 256;
+  const headerMs = o.headerMs ?? 10_000;
   const portOk = (p: string | number): number | null => {
     const n = typeof p === "number" ? p : /^\d{1,5}$/.test(p) ? Number(p) : NaN;
     return Number.isInteger(n) && ports.has(n) ? n : null;
@@ -39,12 +44,12 @@ export async function startEgressProxy(o: EgressOptions = {}): Promise<EgressPro
   /** The one address to connect to, or null when the target must be refused. */
   const pick = async (host: string): Promise<string | null> => {
     const h = host.replace(/^\[|\]$/g, "");
-    const addrs = /^[\d.]+$|:/.test(h) ? [h] : await resolve(h).catch(() => []);
+    const addrs = /^[\d.]+$|:/.test(h) ? [h] : await Promise.race([resolve(h).catch(() => [] as string[]), new Promise<string[]>((r) => setTimeout(() => r([]), connectMs).unref())]); // a DNS lookup that hangs refuses the name
     if (addrs.length === 0) return null;
     if (!o.allowPrivate && addrs.some(isBlockedIp)) return null; // any private answer refuses the name
     return addrs[0]!;
   };
-  const server: Server = createServer((req, res) => {
+  const server: Server = createServer({ maxHeaderSize: o.maxHeaderBytes ?? 16_384, headersTimeout: headerMs, requestTimeout: headerMs * 3, connectionsCheckingInterval: Math.max(50, Math.min(headerMs / 2, 5_000)) }, (req, res) => {
     void (async () => {
       try {
         let u: URL;

@@ -32,14 +32,19 @@ services:
       - "127.0.0.1:4300:4300"
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # Chrome's sandbox (--no-sandbox is OFF) needs user namespaces, which Docker's default seccomp profile blocks. The widely
-    # used Chrome profile opens them without giving the container SYS_ADMIN (so no cap_add). NOT run here yet: if Chrome does not
-    # start in the container, the fallback is `cap_add: [SYS_ADMIN]` with the default profile (and tell the owner).
+    # Chrome's sandbox (--no-sandbox is OFF) needs user namespaces. Docker's DEFAULT seccomp profile allows clone/unshare with
+    # new namespaces only when the container has CAP_SYS_ADMIN, so we add that one capability (documented trade-off, SHORTCUTS 322):
+    # it is in the container's bounding set, but Chrome runs as uid 1001 and keeps no capability across the uid switch, and the
+    # host (root) never runs page content. No custom seccomp profile is shipped (owner decision, 8 Dec 2026).
+    # no-new-privileges is kept: it only blocks gaining privilege by exec-ing a setuid / file-capability binary. The host
+    # (already root, with SETUID/SETGID) switches the Chrome child's uid inside spawn() BEFORE exec, which no-new-privileges
+    # does not forbid; Chrome's own sandbox is the user-namespace one, not the setuid chrome-sandbox helper.
     security_opt:
-      - "seccomp=./apps/browser-host/chrome.json"
       - "no-new-privileges:true"
     # The host process is root only to start Chrome as the `chrome` user and to own its profile dirs: it keeps just the
-    # capabilities for that (SETUID/SETGID to switch user, CHOWN/FOWNER/DAC_OVERRIDE for the profile dirs, KILL to stop Chrome).
+    # capabilities for that: SETUID/SETGID (switch user), CHOWN (give the profile dir to uid 1001), DAC_OVERRIDE (root must open
+    # files inside the 700 profile dir that the chrome uid owns: DevToolsActivePort), KILL (stop Chrome), SYS_ADMIN (above).
+    # FOWNER is NOT kept: chmod runs BEFORE chown (chrome-launch.ts), so root never chmods a file it no longer owns.
     # shortcut: a root launcher process would let the host itself run unprivileged (SHORTCUTS 321); not done yet.
     cap_drop:
       - ALL
@@ -47,9 +52,9 @@ services:
       - SETUID
       - SETGID
       - CHOWN
-      - FOWNER
       - DAC_OVERRIDE
       - KILL
+      - SYS_ADMIN
     mem_limit: 1536m
     shm_size: 512m
     environment:

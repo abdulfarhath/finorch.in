@@ -21,8 +21,8 @@ FROM base AS runtime
 # CAP_SETUID/SETGID to start Chrome as the unprivileged `chrome` user (uid 1001). Chrome therefore cannot read the secret
 # file, /proc/<host pid>/environ or memory, and cannot read the host's files. (delete process.env.X would NOT hide a secret
 # from environ; the file and the other uid do.) Each user's profile dir is made 700 and owned by `chrome` by the host.
-# No CHROME_NO_SANDBOX: Chrome's own sandbox is ON. It needs user namespaces: docker-compose.yml gives the container
-# the Chrome seccomp profile (apps/browser-host/chrome.json); ECS Fargate cannot, and sets CHROME_NO_SANDBOX=1 on purpose.
+# No CHROME_NO_SANDBOX: Chrome's own sandbox is ON. It needs user namespaces: docker-compose.yml keeps Docker's default
+# seccomp profile and adds cap_add SYS_ADMIN (which lets that profile allow namespaces); ECS Fargate cannot, and sets CHROME_NO_SANDBOX=1 on purpose.
 # HOST_BIND defaults to loopback: a deployment that must listen on the network (compose publishes 127.0.0.1 only, ECS has
 # a security group) sets HOST_BIND=0.0.0.0 itself.
 ENV NODE_ENV=production CHROME_BIN=/usr/bin/chromium PROFILE_ROOT=/data/profiles EXT_DIST=/app/ext-dist \

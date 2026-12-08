@@ -90,8 +90,9 @@ export async function launchChrome(profileRoot: string, userId: string, bin = pr
   const fsOps = o.fsOps ?? { chown: chownSync, chmod: chmodSync };
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // One profile dir per user, owner-only: with a chrome uid it belongs to that uid, so the host's own files stay out of reach.
-  if (ids) fsOps.chown(dir, ids.uid, ids.gid);
+  // chmod BEFORE chown: once the dir belongs to the chrome uid, root (no CAP_FOWNER) could not chmod it any more.
   fsOps.chmod(dir, 0o700);
+  if (ids) fsOps.chown(dir, ids.uid, ids.gid);
   rmSync(join(dir, "DevToolsActivePort"), { force: true });
   const proc = spawnFn(bin, chromeArgs(dir, { noSandbox: sandboxOff(), ...(o.proxy ? { proxy: o.proxy } : {}) }), { stdio: "ignore", env: chromeEnv(dir), ...(ids ? { uid: ids.uid, gid: ids.gid } : {}) });
   const file = join(dir, "DevToolsActivePort");

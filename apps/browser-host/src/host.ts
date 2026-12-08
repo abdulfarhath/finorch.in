@@ -124,8 +124,9 @@ export class BrowserHost {
       if (!view?.runId || view.runId !== runId) return false;
       const r = (await s.worker.panel({ t: "take_over" }).catch(() => undefined)) as { ok?: boolean } | undefined;
       if (r?.ok === false) return false;
+      // A repeated "take over" while held is a no-op for the clock: only the FIRST one starts the max hold (it cannot be renewed).
+      if (!this.takeovers.has(key) || !this.holdUntil.has(key)) this.startHold(userId, runId);
       this.takeovers.add(key);
-      this.startHold(userId, runId);
       for (const v of s.viewers.get(runId) ?? []) v.notify({ t: "takeover", on: true, until: this.holdUntil.get(key)! }); // the page shows the time left
     } else {
       this.takeovers.delete(key);

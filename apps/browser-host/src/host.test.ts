@@ -464,3 +464,68 @@ test("takeover: released after the longest hold even while a viewer keeps reconn
   v2.close();
   await host.closeAll();
 });
+
+// egress-seam-unreachable
+test("egress extra ports: not settable from a request body, the page, the worker vm or Chrome's env", async () => {
+  const r = rig();
+  const server = createControlServer(r.host);
+  await new Promise<void>((res) => server.listen(0, "127.0.0.1", res));
+  const port = (server.address() as { port: number }).port;
+  const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", body: JSON.stringify(body), headers: { "x-host-secret": SECRET } });
+  try {
+    for (const key of ["egressExtraPorts", "EGRESS_EXTRA_PORTS", "extraPorts", "allowPrivate"]) {
+      assert.equal((await post("/sessions/start", { userId: "u1", start: {}, [key]: [25, 5432] })).status, 400, `start refuses ${key}`);
+      assert.equal((await post("/sessions/takeover", { userId: "u1", runId: RUN1, on: true, [key]: [25] })).status, 400, `takeover refuses ${key}`);
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise((res) => server.close(res));
+  }
+  // Chrome (and so a page that breaks into it) never gets the variable; the worker's context has no process or env
+  assert.equal(chromeEnv("/p", { PATH: "/a", EGRESS_EXTRA_PORTS: "25", BROWSER_ALLOW_PRIVATE: "1" }).EGRESS_EXTRA_PORTS, undefined);
+  const { membraneContext } = await import("./membrane.ts");
+  const ctx = membraneContext({ fetch: (u: string) => fetch(u), chrome: {} });
+  for (const code of ["typeof process", "typeof globalThis.process", `fetch.constructor.constructor("return typeof process")()`, `this.constructor.constructor("return typeof process")()`]) assert.equal(vm.runInContext(code, ctx), "undefined", code);
+  // and the proxy reads the variable once, when it starts: a later change does not open a port
+  const { startEgressProxy } = await import("./egress-proxy.ts");
+  delete process.env.EGRESS_EXTRA_PORTS;
+  const p = await startEgressProxy({ allowPrivate: true, resolve: async () => ["127.0.0.1"] });
+  try {
+    process.env.EGRESS_EXTRA_PORTS = "25";
+    const a = await new Promise<string>((res) => {
+      const c = netMod.connect(Number(new URL(p.url).port), "127.0.0.1", () => c.write("CONNECT example.com:25 HTTP/1.1\r\nHost: x\r\n\r\n"));
+      c.on("data", (d: Buffer) => (res(String(d)), c.destroy()));
+    });
+    assert.match(a, /^HTTP\/1.1 403/);
+  } finally {
+    delete process.env.EGRESS_EXTRA_PORTS;
+    await p.close();
+  }
+});
+
+// chmod-before-chown
+test("chrome launch: chmod runs BEFORE chown (root keeps no CAP_FOWNER), and the 700 mode is set either way", async () => {
+  const order: string[] = [];
+  const fakeSpawn = ((_b: string, args: string[]) => {
+    writeFileSync(join(args.find((a) => a.startsWith("--user-data-dir="))!.slice(16), "DevToolsActivePort"), "1\n/x\n");
+    return { exitCode: null, kill() {} };
+  }) as never;
+  const root = mkdtempSync(join(tmpdir(), "finorch-order-"));
+  await launchChrome(root, "user-1", "/bin/chrome", fakeSpawn, { ids: { uid: process.getuid!() + 1, gid: 7 }, fsOps: { chown: (() => void order.push("chown")) as never, chmod: ((p: string, m: number) => (order.push("chmod"), chmodSync(p, m))) as never } });
+  assert.deepEqual(order, ["chmod", "chown"]);
+});
+
+// takeover-hold-not-renewable
+test("takeover: asking again while held does NOT restart the 30 minute clock", async () => {
+  const r = rig();
+  const host = new BrowserHost({ takeoverGraceMs: 10_000, takeoverMaxMs: 120, profileRoot: "/x", dist: { extId: "a".repeat(32), version: "1", background: "", content: "", hook: "" }, appOrigin: "http://localhost", extOrigin: `chrome-extension://${"a".repeat(32)}`, secret: SECRET });
+  const s = { userId: "u1", lastActive: Date.now(), viewers: new Map(), touch() {}, get viewerCount() { return 0; }, cdp: { send: async () => ({}), on: () => () => undefined, close() {} }, worker: { panel: async (m: { t: string }) => (r.log.push(`panel:${m.t}`), { ok: true }), close() {}, browser: { front: () => ({ sessionId: "S1" }) }, storage: new Map([["run", { runId: RUN1 }]]) }, kill() {} };
+  host.sessions.set("u1", s as never);
+  await host.setTakeover("u1", RUN1, true);
+  await new Promise((res) => setTimeout(res, 70));
+  await host.setTakeover("u1", RUN1, true); // a second click / retried request
+  await new Promise((res) => setTimeout(res, 100)); // 170 ms after the first: past the 120 ms max
+  assert.equal(host.takeovers.size, 0, "released at the original deadline");
+  assert.ok(r.log.includes("panel:resume"));
+  await host.closeAll();
+});
