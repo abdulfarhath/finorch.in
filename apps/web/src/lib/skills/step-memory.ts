@@ -105,8 +105,10 @@ export async function recallStep(tx: Tx, userId: string, site: string, stepKey: 
 }
 
 /** The best remembered element that worked on THIS page (the stored page signature equals the page's). */
-export const preferFor = (mem: Pick<Recalled, "candidates">, pageSig: string): Prefer | undefined =>
-  mem.candidates.find((c) => c.pageSig !== undefined && c.pageSig === pageSig);
+export const preferFor = (
+  mem: Pick<Recalled, "candidates">, pageSig: string, saved?: { role: string; label: string[] } | undefined,
+): Prefer | undefined => // a candidate equal to the saved target is no swap: the next one is tried
+  mem.candidates.find((c) => c.pageSig !== undefined && c.pageSig === pageSig && !(saved && c.role === saved.role && saved.label.some((l) => norm(l) === norm(c.label))));
 
 /** All rows of a site (tests and the bench's "no values stored" scan). */
 export const siteRows = (tx: Tx, site: string) => tx.select().from(siteStepMemory).where(sql`${siteStepMemory.site} = ${site.toLowerCase()}`);
