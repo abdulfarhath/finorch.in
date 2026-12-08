@@ -14,6 +14,7 @@ import {
   deletePmSource, getLoginSource, getPmSource, listPmSources, openPmSecret, savePmSource, setPmStatus, touchPmSource,
   type LoginSource, type PmSourceInfo, type Tx,
 } from "@orchesh/db";
+import { McpError, checkResolved, type Lookup } from "../connections/mcp";
 import { bitwarden } from "./bitwarden";
 import { onepassword } from "./onepassword";
 import { PM_PROVIDERS, PmError, type PmAdapter, type PmConn, type PmConnectInput, type PmLogin, type PmProvider, type PmWhy } from "./types";
@@ -26,7 +27,27 @@ export const isPmProvider = (p: unknown): p is PmProvider => typeof p === "strin
 /** Runs `fn` in one RLS transaction of the user (withUser / withRequestUser) and commits it. */
 export type PmRunner = <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 
-type Deps = { fetch?: typeof fetch; timeoutMs?: number };
+type Deps = { fetch?: typeof fetch; timeoutMs?: number; lookup?: Lookup };
+
+/**
+ * A manager on the owner's own machine (`bw serve` on localhost) is reached only outside production with
+ * FINORCH_PM_ALLOW_LOCAL=1 (dev, the bench). In production every server must be a public https name.
+ */
+export const pmAllowLocal = (): boolean => process.env.NODE_ENV !== "production" && process.env.FINORCH_PM_ALLOW_LOCAL === "1";
+
+/**
+ * No SSRF: before EVERY call the manager's server address is checked again and its name resolved; a private, local
+ * or link-local address (169.254.169.254, 10.x, ::1 …) is refused (the MCP rule, D-rev14). Throws PmError.
+ */
+// shortcut: same DNS-rebinding gap as connections/mcp.ts checkMcpUrl (checked, then fetch resolves again) — upgrade: pin the checked address with an undici Agent connect.lookup
+export async function checkPmServer(url: string | undefined, d: Deps = {}): Promise<void> {
+  if (!url) throw new PmError("bad_input");
+  try {
+    await checkResolved(url, { allowLocal: pmAllowLocal(), ...(d.lookup ? { lookup: d.lookup } : {}) });
+  } catch (e) {
+    throw new PmError(e instanceof McpError && e.why === "no_answer" ? "unreachable" : "bad_input");
+  }
+}
 
 // shortcut: tests swap the manager's fetch through this one module seam (bench rows run the real training code) — upgrade: pass deps through the Live run context
 let testFetch: typeof fetch | undefined;
@@ -59,6 +80,7 @@ export async function connectSource(run: PmRunner, provider: unknown, input: PmC
     return { ok: false, why: whyOf(e) === "unreachable" ? "bad_input" : whyOf(e) };
   }
   try {
+    await checkPmServer(a.server(parsed.config), d);
     const t = await a.test({ secret: parsed.secret, config: parsed.config }, callOpts(d));
     const label = (t.label ?? parsed.label).slice(0, 120);
     await run((tx) => savePmSource(tx, provider, parsed.secret, { config: parsed.config, label }));
@@ -85,6 +107,7 @@ export async function testSource(run: PmRunner, provider: unknown, d: Deps = {})
   const conn = await openSource(run, provider).catch(() => null);
   if (!conn) return { ok: false, why: "not_found" };
   try {
+    await checkPmServer(PM_ADAPTERS[provider].server(conn.config), d);
     const t = await PM_ADAPTERS[provider].test(conn, callOpts(d));
     await run((tx) => setPmStatus(tx, provider, "connected", t.label));
     return { ok: true };
@@ -112,6 +135,7 @@ export async function pmLoginFor(run: PmRunner, pageUrl: string, d: Deps = {}): 
     const conn = await openSource(run, provider).catch(() => null);
     if (!conn) continue;
     try {
+      await checkPmServer(PM_ADAPTERS[provider].server(conn.config), d);
       const login = await PM_ADAPTERS[provider].findLogin(conn, pageUrl, callOpts(d));
       if (login && login.password) {
         await run((tx) => touchPmSource(tx, provider)).catch(() => undefined);

@@ -84,6 +84,7 @@ async function call(conn: PmConn, path: string, o: PmCallOpts): Promise<unknown>
 export const bitwarden: PmAdapter = {
   id: "bitwarden",
   name: "Bitwarden",
+  server: (config) => config.baseUrl,
   fields: [
     { key: "baseUrl", label: "Vault server address (bw serve)", secret: false, placeholder: "http://localhost:8087" },
     { key: "secret", label: "Proxy secret (only if a proxy guards it)", secret: true, optional: true },

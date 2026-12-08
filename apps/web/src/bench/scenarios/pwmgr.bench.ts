@@ -17,6 +17,8 @@ import { lastCard, lastRun, runSkill, savedSubagent } from "../harness/flows";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
+// The fake `bw serve` runs on the owner's own machine (localhost): allowed only by the dev switch (never in production).
+process.env.FINORCH_PM_ALLOW_LOCAL = "1";
 const BW = "http://localhost:8087";
 // Fake credentials (bench-only canaries; never a real account).
 const PROXY_TOKEN = "pm-canary-token-7f3a9c";

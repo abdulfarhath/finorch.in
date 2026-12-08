@@ -61,6 +61,8 @@ export interface PmAdapter {
   name: string;
   /** The connect form's fields (settings UI renders them; `secret: true` = a masked input). */
   fields: readonly { key: string; label: string; secret: boolean; optional?: boolean; placeholder?: string }[];
+  /** The server address in `config` every call goes to (source.ts checks it is public before each call: no SSRF). */
+  server(config: Record<string, string>): string | undefined;
   /** Validates the form (trust boundary). Throws PmError("bad_input"). */
   parseConnect(input: PmConnectInput): PmConnect;
   /** One cheap authenticated call. Resolves on success (an optional label update); throws PmError. */

@@ -99,6 +99,7 @@ function seg(id: string): string {
 export const onepassword: PmAdapter = {
   id: "1password",
   name: "1Password",
+  server: (config) => config.server,
   fields: [
     { key: "server", label: "Connect server URL", secret: false, placeholder: "https://connect.example.com" },
     { key: "token", label: "Connect token", secret: true },
