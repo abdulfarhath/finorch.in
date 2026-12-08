@@ -74,7 +74,10 @@ export async function fileSlotNames(tx: Tx, sessionId: string, check?: ValueChec
   // fix3 H-A: slots come from ALL the user's runs, so they are checked against ALL the user's values (the caller's RLS view).
   // fix7 (MED-2, D-dl-fix7-2): the listing runs every explorer turn: the cheap check (slots were made by the guarded builder).
   const budget = { left: LIST_CHECK_CAP };
-  return [...session, ...stored.filter((s) => slotListSafe(s.slot, holds, budget)).map((s) => ({ name: s.slot, label: aiFileName(s.name) }))];
+  // round 5 MED-A (D-dl-fix8-1): only a slot that only downloads made (the guarded builder) gets the cheap check; a slot of a
+  // picked or uploaded row (its name came from a recipe or the owner's file name) gets the full check. Few such slots exist.
+  const safe = (s: { slot: string; guarded: boolean }) => (s.guarded ? slotListSafe(s.slot, holds, budget) : !slotHoldsValue(s.slot, holds));
+  return [...session, ...stored.filter(safe).map((s) => ({ name: s.slot, label: aiFileName(s.name) }))];
 }
 
 export class PickFileError extends Error {}

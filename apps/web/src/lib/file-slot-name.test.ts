@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LIST_CHECK_CAP, fileSlotFromLabel, memoCheck, slotHoldsValue, slotListSafe, valueFreeWords } from "./file-slot-name";
+import { LIST_CHECK_CAP, fileSlotFromLabel, manualUploadSlot, memoCheck, slotHoldsValue, slotListSafe, valueFreeWords } from "./file-slot-name";
 
 // The real check (anyValueCheck) ignores case and runs of spaces: this stand-in does the same over plain values.
 const norm = (w: string) => w.toLowerCase().replace(/\s+/g, " ").trim();
@@ -111,4 +111,15 @@ test("fix7 MED-2: listing check is cheap: 50 realistic slots stay under a bounde
   // past the shared budget the remaining slots are not listed (fail closed)
   const tiny = { left: 3 };
   assert.equal(slotListSafe("file.a_b_c_d", () => false, tiny), false, "budget spent: unsafe");
+});
+
+test("round 5 MED-A: a hand-done upload's slot is the owner's file name only when it holds no value", () => {
+  const vals = checkOf("ramesh@corp.in", "R. K. Sharma");
+  assert.equal(manualUploadSlot([{ name: "file.gstr2b" }], "Upload GSTR-2B", vals, 4), "file.gstr2b", "a clean file name is kept");
+  for (const bad of ["file.ramesh_corp_in_statement", "file.r_k_sharma_invoice"]) {
+    const slot = manualUploadSlot([{ name: bad }], "Upload statement", vals, 4);
+    assert.ok(!/ramesh|corp|sharma/.test(slot), `${bad} -> ${slot}`);
+    assert.equal(slot, "file.upload_statement");
+  }
+  assert.equal(manualUploadSlot([], "Upload statement", vals, 4), "file.upload_statement", "no file: named from the label");
 });

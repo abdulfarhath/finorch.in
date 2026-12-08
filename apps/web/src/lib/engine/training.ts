@@ -25,7 +25,7 @@ import {
   and, anyValueCheck, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition,
   updateTraining, withUser,
   type RunLoopState, type TrainingLoopState, type Tx,
-  runValueHashes, runFileSlots, detachStepFiles,
+  runValueHashes, runFileSlots, detachStepFiles, dbNowMs,
 } from "@orchesh/db";
 import {
   isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
@@ -54,7 +54,7 @@ import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { stepLabel } from "../step-label";
 import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
 import { hasFileSlot } from "../file-slots";
-import { fileSlotFromLabel, memoCheck, slotGuard, slotHoldsValue } from "../file-slot-name";
+import { manualUploadSlot, memoCheck, slotGuard, slotHoldsValue } from "../file-slot-name";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, isSearchSubmit, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   approveTargetFor, manualLabels, nameFrom, stepIdOf, skillFilesOf,
@@ -1008,12 +1008,13 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     const held = snap && a.op !== "OPEN" ? await runValueHashes(t, l.runId) : undefined;
     const seen = held ? seenOf(snap, a.target_id, (s) => held.has(textHash(s))) : {};
     let actStep: string | undefined;
+    const sentAt = await dbNowMs(t); // round 5 L1: the DB clock, as stored_files.created_at
     const sentOk = await updateTraining(t, l.runId, (tr, ls) => {
       const id = `a${tr.acts + 1}`;
       tr.acts += 1;
       actStep = stepIdOf(tr.nextNo);
       tr.inFlight = {
-        id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch, sentAt: Date.now(),
+        id, op: a.op, reason: a.reason, beforeSig: snap?.page_sig, epoch: l.epoch, sentAt,
         ...(a.target_id !== undefined ? { targetId: a.target_id } : {}), ...(a.value ? { value: a.value } : {}),
         ...(a.option !== undefined ? { option: a.option } : {}), ...(a.file ? { file: a.file } : {}), ...(a.url ? { url: a.url } : {}),
         ...(act.plan_step && ls.plan ? { planStep: Math.min(act.plan_step, ls.plan.length) } : {}),
@@ -2109,7 +2110,10 @@ async function onManualStep(l: Live, step: ManualStep) {
   if (step.op === "UPLOAD") {
     const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
     // fix5 M-1: the guard (user-wide check + the explorer's label masking) is built only when a slot is made from the label.
-    file = files.length === 1 ? files[0]!.name : fileSlotFromLabel(labels[0] ?? "upload", await db(l, (t) => slotGuard(t, l.userId, l.runId)), cur.tr.nextNo); // H1 / fix3 H-A: no value of the user in the slot name
+    // H1 / fix3 H-A: no value of the user in the slot name. Round 5 MED-A: the one session file's name is the owner's own
+    // file name ("ramesh@corp.in statement.pdf"): it becomes the recipe's slot only when the full check finds no value in it.
+    const guard = await db(l, (t) => slotGuard(t, l.userId, l.runId));
+    file = manualUploadSlot(files, labels[0], guard, cur.tr.nextNo);
     const slot = file;
     if (!(await db(l, (t) => hasFileSlot(t, { runId: l.runId, sessionId: l.sessionId, slot })))) ask.push({ name: file, label: labels[0] ?? "File" });
   }

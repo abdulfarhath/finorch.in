@@ -196,3 +196,13 @@ export function slotListSafe(slot: string, check: ValueCheck, budget: { left: nu
   }
   return true;
 }
+
+/**
+ * Round 5 MED-A: the slot a step the owner did by hand (UPLOAD) is saved with. The one session file's name is the owner's
+ * own file name ("ramesh@corp.in statement.pdf" -> file.ramesh_corp_in_statement): it is the slot only when the full
+ * check finds no value of the user in it; otherwise (or with 0 or 2+ files) the guarded builder names it from the label.
+ */
+export function manualUploadSlot(files: readonly { name: string }[], label: string | undefined, guard: ValueCheck, position: number): string {
+  if (files.length === 1 && !slotHoldsValue(files[0]!.name, guard)) return files[0]!.name;
+  return fileSlotFromLabel(label ?? "upload", guard, position);
+}

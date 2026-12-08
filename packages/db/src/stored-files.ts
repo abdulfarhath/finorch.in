@@ -172,12 +172,19 @@ export async function runSlotFiles(tx: Tx, runId: string, slot: string): Promise
 }
 
 /** Slot names the user has a live, client-less file in (the same files latestInSlot(null) finds; names + the newest file's name per slot; never bytes). For the explorer's list. */
-export async function liveSlots(tx: Tx, limit = 50): Promise<{ slot: string; name: string }[]> {
-  const rows = await tx.select({ slot: storedFiles.slot, name: storedFiles.name }).from(storedFiles)
+export async function liveSlots(tx: Tx, limit = 50): Promise<{ slot: string; name: string; guarded: boolean }[]> {
+  const rows = await tx.select({ slot: storedFiles.slot, name: storedFiles.name, source: storedFiles.source }).from(storedFiles)
     .where(and(isNull(storedFiles.deletedAt), isNull(storedFiles.clientRef), sql`${storedFiles.slot} is not null`)).orderBy(desc(storedFiles.createdAt)).limit(500);
-  const seen = new Map<string, string>();
-  for (const r of rows) if (r.slot && !seen.has(r.slot)) seen.set(r.slot, r.name);
-  return [...seen].slice(0, limit).map(([slot, name]) => ({ slot, name }));
+  const seen = new Map<string, { name: string; guarded: boolean }>();
+  for (const r of rows) {
+    if (!r.slot) continue;
+    const had = seen.get(r.slot);
+    // round 5 MED-A: `guarded` = every row of the slot is a download (its name was made by the guarded builder from the
+    // explorer-masked label). A picked or uploaded row's slot came from elsewhere (a recipe, the owner's file name).
+    if (!had) seen.set(r.slot, { name: r.name, guarded: r.source === "download" });
+    else if (r.source !== "download") had.guarded = false;
+  }
+  return [...seen].slice(0, limit).map(([slot, v]) => ({ slot, name: v.name, guarded: v.guarded }));
 }
 
 /**
@@ -203,4 +210,14 @@ export async function evidenceTwinDeleted(tx: Tx, evidenceId: string): Promise<b
   const [r] = await tx.select({ id: storedFiles.id }).from(storedFiles)
     .where(and(eq(storedFiles.evidenceId, evidenceId), sql`${storedFiles.deletedAt} is not null`)).limit(1);
   return !!r;
+}
+
+/**
+ * Round 5 L1: the database clock in ms (Postgres `now()`, the transaction start: the same clock `created_at` uses), so a
+ * training act's `sentAt` and a file's `created_at` compare on one clock (no app/DB clock skew).
+ */
+export async function dbNowMs(tx: Tx): Promise<number> {
+  const [r] = await tx.select({ ms: sql<number>`(extract(epoch from now()) * 1000)::float8` }).from(sql`(select 1) as one`);
+  const ms = Number(r?.ms);
+  return Number.isFinite(ms) ? ms : Date.now();
 }

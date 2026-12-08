@@ -393,3 +393,27 @@ scenario("downloads-up:explorer-check-built-lazily", { invariants: false }, asyn
   assert.equal(built, 1, "two slots: built once");
   assert.equal(names.length, 2);
 });
+
+// Round 5 MED-A (D-dl-fix8-1): a picked row's slot came from a recipe / the owner's file name, not the guarded builder, so
+// the explorer listing runs the FULL check on it (punctuated values: "ramesh@corp.in", "R. K. Sharma"); a slot only
+// downloads made keeps the cheap check and stays listed.
+scenario("downloads-up:picked-slot-with-value-not-listed", { invariants: false }, async (w) => {
+  const { fileSlotNames } = await import("@/lib/file-slots");
+  await setup(w, [UPLOAD_STEP]);
+  const run = (await w.allRuns())[0]!;
+  const row = (slot: string, source: "picked" | "download") => ({
+    userId: w.user.id, runId: run.id, stepId: null, clientRef: null, slot, source, name: "statement.pdf", size: NEW.length,
+    mime: "application/pdf", type: "pdf", sha256: createHash("sha256").update(NEW).digest("hex"), s3Key: `u/${w.user.id}/r/${run.id}/p/${uuidv7()}`,
+  });
+  const names = await withUser(appDb(), w.user.id, async (tx) => {
+    await putRunValue(tx, { userId: w.user.id, runId: run.id, name: "session.email", value: "ramesh@corp.in", source: "you", label: "Email" });
+    await putRunValue(tx, { userId: w.user.id, runId: run.id, name: "session.client_name", value: "R. K. Sharma", source: "you", label: "Client" });
+    await insertStoredFile(tx, row("file.ramesh_corp_in_statement", "picked"));
+    await insertStoredFile(tx, row("file.r_k_sharma_invoice", "picked"));
+    await insertStoredFile(tx, row("file.download_gstr_2b", "download"));
+    return fileSlotNames(tx, (await userSession(tx, w.user.id)).id);
+  });
+  const listed = names.map((n) => n.name);
+  assert.ok(!listed.some((n) => /ramesh|corp|sharma/.test(n)), `no picked slot holding a value is listed: ${listed.join(",")}`);
+  assert.ok(listed.includes("file.download_gstr_2b"), `a download slot stays listed: ${listed.join(",")}`);
+});
