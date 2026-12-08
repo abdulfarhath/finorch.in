@@ -94,7 +94,7 @@ import { approveCheck } from "./approve";
 import { approveTargetOf } from "./step-saver";
 import { learnSaved } from "../skills/step-learn";
 import { zRecipe } from "@orchesh/shared";
-import { loadVerifiedSkill, notePmTyped } from "@orchesh/db";
+import { loadVerifiedSkill, notePmValue } from "@orchesh/db";
 import { fillChecked, searchTemplateFor } from "./search-template"; // D-core3-b5
 import { LocatorCache, SEARCH_INTENT } from "./locator-cache"; // D-core3-b5
 
@@ -1009,7 +1009,7 @@ async function send(l: Live, snap: Snapshot | undefined, act: ExploreAct, intent
     if (a.op === "TYPE" || (a.op === "SELECT" && a.value)) {
       const v = pmUser !== undefined ? pmUser : await valueToType(t, { runId: l.runId }, a.value!);
       if (v === null) return "missing" as const;
-      if (pmUser) notePmTyped(l.runId, pmUser); // #12 (R2): its hash masks a page echo, like a vault value
+      if (pmUser) await notePmValue(t, l.runId, pmUser); // #12 (R2): its hashes mask a page echo, like a vault value
       if (a.op === "TYPE" && snap?.els.some((e) => e.secret)) loginTyped = v; // #12: typed on a login page (any name)
       if (tpl?.ok) direct.url = fillChecked(tpl.template, tpl.host, v);
       if (!direct.url) extra.value = v; // PRIVACY: in memory until the frame leaves, then dropped
@@ -1563,7 +1563,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   // #12 (D-cc1): the password comes from the source that wins (FINORCH vault or a password manager, Settings), read
   // BEFORE the transaction (a manager is a network call), from the same account as the user name typed before it.
   const pre = pw && host ? await loginCtxOf(l, host, snap).then((c) => (c ? loginPassword(pmRun(l), l.userId, c) : undefined)) : undefined;
-  if (pre) notePmTyped(l.runId, pre); // R2: a page that shows it back is masked too
+  if (pre) await db(l, (t) => notePmValue(t, l.runId, pre)); // R2: a page that shows it back is masked too
   let review = false;
   let secret: string | null = null; // M12 J4: in memory only until the one secret_fill frame leaves
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]

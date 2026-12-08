@@ -25,7 +25,7 @@ import {
   loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, runValueMeta, sessionNames,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
-import { notePmTyped } from "@orchesh/db";
+import { notePmValue } from "@orchesh/db";
 import {
   FAILURE_GATE, FAILURES, POST_POLL_MS, asPost, checkExpect, checkPost, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
 } from "@orchesh/resolver";
@@ -1222,7 +1222,12 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
     const loginUser = loginHost
       ? await loginUserToType((fn) => tx(st, fn), st.userId, { runId: st.runId, ...(st.defaults ? { defaults: st.defaults } : {}) }, loginHost, st.snap?.url_path).catch(() => null) // a failed read = the vault path (asks when empty)
       : undefined;
-    if (loginUser) notePmTyped(st.runId, loginUser); // #12 (R2): its hash masks a page echo, like a vault value
+    if (loginUser) {
+      // #12 (R2): its hashes mask a page echo like a vault value, and the run's cached held set knows it (review 3 MED-B:
+      // page-text stores and repair notes never keep it).
+      await tx(st, (t) => notePmValue(t, st.runId, loginUser));
+      st.valueHashes.add(textHash(loginUser));
+    }
     built = await tx(st, async (t) => {
       const [run] = await t.select({ status: runs.status, mode: runs.mode }).from(runs).where(eq(runs.id, st.runId));
       const [open] = await t.select({ id: gateEvents.id }).from(gateEvents)

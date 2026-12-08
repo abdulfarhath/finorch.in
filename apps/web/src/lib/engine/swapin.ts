@@ -156,6 +156,9 @@ async function swapIn(tx: Tx, run: DoContext, step: RecipeStep | undefined, act:
   // L5 + R2: the act's bind must be this step's bind and in the signed fieldmap.
   if (!bind || !step || bind !== step.value || !Object.hasOwn(fieldmap, bind)) throw new SwapInError("bad_bind");
   if (isSecretName(bind)) throw new SwapInError("bad_bind"); // M12 J4: a secret goes only into the secret_fill frame
+  // #12 (review 3 LOW-3): a manager is connected but gave no one account (several, or none known): asked, never the
+  // profile's one-for-every-site user name typed silently.
+  if (bind === PM_USERNAME_NAME && run.loginUser === null) throw new SwapInError("missing_data");
   const field = bind === PM_USERNAME_NAME && typeof run.loginUser === "string"
     ? { value: run.loginUser, valid: true }
     : await readValue(tx, run.runId, bind, run.defaults).catch(() => null);
