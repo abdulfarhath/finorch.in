@@ -219,6 +219,24 @@ export type ControlAction = z.infer<typeof zControlAction>;
 /** B3: an act duration for the `result` frame, always inside the schema (a metric never loses the frame). */
 export const clampMs = (n: number): number => (Number.isFinite(n) ? Math.max(0, Math.min(600_000, Math.round(n))) : 0);
 
+/**
+ * Q6 (D-vision): a masked screenshot of the snapshot's page, sent with the snapshot in quality mode. `png` = base64 PNG
+ * of the visible tab AFTER the content script covered every input, textarea, select, contenteditable, password / OTP /
+ * card field, iframe, canvas and every text that holds a typed value with an opaque black box (`rects`, CSS px, viewport),
+ * and the worker checked those boxes are black in the image. `masked_ids` = snapshot ids the boxes cover. The server
+ * checks all of it again before any model sees the image (lib/ai/shot.ts); a frame that fails is dropped, never kept.
+ */
+export const zShot = z.object({
+  png: z.string().max(6_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  w: z.int().min(1).max(8000), h: z.int().min(1).max(8000),
+  dpr: z.number().min(0.5).max(8),
+  rects: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).max(5000),
+  masked_ids: z.array(z.int().min(0)).max(20_000),
+  epoch: z.int().min(0),
+  page_sig: z.string().regex(/^[0-9a-f]{16}$/),
+});
+export type Shot = z.infer<typeof zShot>;
+
 export const zClientFrame = z.discriminatedUnion("t", [
   /**
    * A4 (D-core3-a4-1): the first frame of every socket. Which wire protocol (shared ext-build.ts PROTOCOL_VERSION) and
@@ -233,6 +251,8 @@ export const zClientFrame = z.discriminatedUnion("t", [
     tab_id: z.int().min(0).optional(),
     /** CORE3-B5: HTTP status of the tab's main document (`responseStatus`), when the browser gives one. Additive: absent = unknown. */
     status: z.int().min(100).max(599).optional(),
+    /** Q6: a masked, verified screenshot of this page (quality mode). Additive; a bad value parses to absent. */
+    shot: zShot.optional().catch(undefined),
   }),
   z.object({
     t: z.literal("result"),

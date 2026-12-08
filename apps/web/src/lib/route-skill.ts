@@ -6,6 +6,7 @@
  * action of the order and of the skill. Code checks it all (route-skill-check.ts) and decides.
  */
 import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
+import { modelOpt } from "./ai/models";
 import { agents, and, desc, eq, isNotNull, loadVerifiedSkill, rules, skills, subagents, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import { z } from "zod";
@@ -78,7 +79,7 @@ export async function routeSkill(
   const skillsVar = list.map((s) => `- id=${s.id} name=${q(s.name)} agent=${q(s.agent)} sites: ${s.sites.join(", ") || "-"}; params: ${s.params.join(", ") || "-"}`).join("\n") || "(none)";
   try {
     const { output } = await call(
-      { purpose: zAiPurpose.enum.route, prompt: "route-skill", schema: zOut, tool: tool(list.map((s) => s.id)), vars: {
+      { purpose: zAiPurpose.enum.route, prompt: "route-skill", schema: zOut, ...modelOpt("route"), tool: tool(list.map((s) => s.id)), vars: {
         order: text, skills: skillsVar, sites: allowed.map((r) => r.domain).slice(0, 40).join(", ") || "(none)",
       } },
       { tx, userId: ctx.userId, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) },

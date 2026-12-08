@@ -19,6 +19,7 @@
  * Cards go through ONE adapter (replay-cards.ts) in the template format {t, v, data}.
  */
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
+import { modelOpt } from "../ai/models";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
   loadVerifiedSkill, openGate, pageSignatures, rulesFor, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, runValueMeta, sessionNames,
@@ -1154,7 +1155,7 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
           st.hidden = undefined;
         }
         try {
-          const o = await call({ purpose: "repair", prompt: "resolver", vars, schema: zAct }, { tx: t, userId: st.userId, runId: st.runId, stepTurns: st.stepTurns });
+          const o = await call({ purpose: "repair", prompt: "resolver", vars, schema: zAct, ...modelOpt("heal") }, { tx: t, userId: st.userId, runId: st.runId, stepTurns: st.stepTurns });
           st.stepTurns += o.turns;
           await saveState(t, st); // with the ai_usage rows: a restart cannot hand the step fresh turns
           return o;

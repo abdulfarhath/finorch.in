@@ -21,6 +21,9 @@ import { diffSnapshots, type PageDelta, type PrefixTags, type Snapshot } from "@
 import { zExploreActs, zTidy, type ExploreAct, type Tidy } from "./explore-schema";
 import { runValueNames, sessionFileNames } from "../sessions";
 import { guideWithRules } from "../memory/memory";
+import { qualityFirst } from "../policy";
+import { modelFor } from "../ai/models";
+import { acceptShot } from "../ai/shot";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
 const TRAINING_TOKEN_CAP = 120_000;
@@ -59,7 +62,17 @@ export interface ExplorerInput {
   site?: string;
   /** CORE3-A2: the retry ladder's re-ask: the full table (a larger budget), not the trimmed one. */
   full?: boolean;
+  /** Q1/Q5: `heal` = a replay step's repair (Opus in quality mode); default `page` (page reading). */
+  role?: "page" | "heal";
+  /** Q6: the extension's masked screenshot frame of this page, UNCHECKED: explore() runs it through acceptShot; a failed one is dropped. */
+  shot?: unknown;
 }
+
+/** Q6: one line after the table when a masked screenshot is attached (it never replaces the table: ids come from the table). */
+export const SHOT_NOTE = "A screenshot of this page is attached. Every input box and every text that holds a typed value is covered by a black box. Use it to see the layout; act only on ids from the table.";
+
+/** Q3: the quality-mode table budget: only the model's context cuts (about 120k tokens of table). */
+export const QUALITY_TABLE_CHARS = 480_000;
 
 /** CORE3-A2: the re-ask's table budget (the normal budget is EXPLORER_TABLE_CHARS, ~7k). */
 const FULL_TABLE_CHARS = 24_000;
@@ -133,7 +146,7 @@ export function explorerVars(
 // ── CORE3 B2: small model by default, one growing conversation, page changes as diffs ────────────────────────────
 
 export type Tier = "small" | "large";
-export type TierWhy = "default" | "ladder" | "stuck" | "new_page" | "schema" | "host";
+export type TierWhy = "quality" | "default" | "ladder" | "stuck" | "new_page" | "schema" | "host";
 
 /** B2 L-d: after this many small-to-large escalations on one host in a run, later steps on that host start on the large model. */
 export const HOST_ESCALATIONS = 2;
@@ -298,7 +311,10 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   // P2 (D-144): page text aimed at the agent is hidden first, then session values are masked (R2), then the budget table
   // (@orchesh/ai-proxy explorerTable, shared with the simulator's explorer evals; SPEC-3 M11.3).
   const tags = await sessionValueTags(tx, input.runId);
-  const table = input.snap ? explorerTable(input.snap, tags, delta, input.full ? FULL_TABLE_CHARS : undefined) : undefined;
+  const quality = qualityFirst();
+  const table = input.snap ? (quality
+    ? explorerTable(input.snap, tags, delta, QUALITY_TABLE_CHARS, true) // Q3: every element, ranked, cut only at the context limit
+    : explorerTable(input.snap, tags, delta, input.full ? FULL_TABLE_CHARS : undefined)) : undefined;
   if (table?.reasons.length) {
     // The run's note: one audit row per call that hid something (counts and code words only, never page text).
     await audit(tx, { userId: input.userId, actor: "system", action: "run.page_text_hidden", target: input.runId, detail: injectionNote(table.reasons) });
@@ -309,6 +325,10 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   const taught = await rulesFor(tx, { site: input.site ?? null });
   await sayRulesUsed(tx, input, taught); // M12 J9: "using your rule: …" once per rule per run (savepoint, never throws)
   const vars = explorerVars(input, { values, files, sites, rules: taught, table: table?.text });
+  const verdict = quality && input.shot && input.snap ? acceptShot(input.shot, input.snap, tags) : undefined;
+  const shot = verdict?.ok ? verdict.shot : undefined;
+  if (verdict && !verdict.ok) console.warn(`explore: screenshot dropped (${verdict.reason})`); // a code word only
+  if (shot) vars.snapshot += `\n${SHOT_NOTE}`; // Q6: static text only; the table above stays the source of ids
 
   // CORE3 B2 / B2b: the tier code picks; a small model on a long page keeps one chat (cached history, page changes as
   // diffs); a large call or a small page is a plain, fresh request (it never writes the history again at 1.25x).
@@ -328,13 +348,16 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   if (conv) mem.convs.set(goalKey, conv); else mem.convs.delete(goalKey);
 
   const hostKey = input.site || undefined;
-  const { tier, why } = pickTier({
+  const picked = pickTier({
     ladder: !!input.full || !!input.lastError,
     stuck: mem.stuck,
     newPage: input.snap ? newPageType(mem.paths, input.snap, delta, mem.lastAt.get(input.snap.url_path)) : false,
     schemaFailed: mem.schemaFailed,
     hostLarge: hostKey !== undefined && (mem.hosts.get(hostKey)?.escalations ?? 0) >= HOST_ESCALATIONS,
   });
+  // Q1: in quality mode there is no small-first ladder: one model per role (lib/ai/models.ts), plain requests (no growing chat).
+  const model = modelFor(input.role ?? "page");
+  const { tier, why }: { tier: Tier; why: TierWhy } = quality && model ? { tier: "large", why: "quality" } : picked;
   const fullRows = table ? rowsOf(table.text) : new Map<number, string>();
   // A chat pays only where several acts follow on ONE long page (a form: two or more fields); its first turn costs a 1.25x write.
   const fields = input.snap?.els.filter((e) => FIELD_ROLES.has(e.role)).length ?? 0;
@@ -365,6 +388,8 @@ export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: Exp
   try {
     out = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "explorer", vars, schema: zExploreActs, tier, escalateOnInvalid: tier === "small",
+        ...(model ? { model } : {}),
+        ...(shot ? { images: [{ mediaType: "image/png" as const, data: shot.png }] } : {}),
         ...(chat ? { conv: { history: reuse ? conv!.messages : [], ...(follow ? { follow } : {}) } } : {}) },
       { tx, userId: input.userId, runId: input.runId, sessionId: input.sessionId, runTokenCap: await runTokenCap(tx, input.userId) },
     );

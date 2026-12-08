@@ -80,6 +80,8 @@ const CANARIES = CANARY_VALUES.map((v) => v.toLowerCase());
 /** Every string leaf of a value (request params, tool input). */
 export function* strings(v: unknown): Generator<string> {
   if (typeof v === "string") yield v;
+  // Q6: an image block is base64 of a verified masked PNG (apps/web lib/ai/shot.ts); its text is not words to scan.
+  else if (v && typeof v === "object" && (v as { type?: unknown }).type === "image") return;
   else if (v && typeof v === "object") for (const x of Object.values(v)) yield* strings(x);
 }
 

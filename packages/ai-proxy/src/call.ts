@@ -81,6 +81,16 @@ interface CallReq<S extends z.ZodType> {
    * new page type, a failed schema). Replaces the prompt's `model_class` and the ai_models row. Never the model's choice.
    */
   tier?: "small" | "large";
+  /**
+   * Quality mode (Q1, apps/web lib/ai/models.ts): the exact model id CODE chose for this role. Replaces the tier / ai_models
+   * pick, sends the tool as `auto` (the big models reject a forced tool) and no `low` effort. Unset = today's pick.
+   */
+  model?: string;
+  /**
+   * Quality mode (Q6): masked screenshots (PNG, base64) added to the first user message. The caller has verified every
+   * one (apps/web lib/ai/shot.ts); call() only sends them. Their tokens are in the API's usage, so in the ai_usage row (R11).
+   */
+  images?: { mediaType: "image/png"; data: string }[];
   /** CORE3 B2: with `tier: "small"`, a schema failure sends the one fix retry to the large model. */
   escalateOnInvalid?: boolean;
   /**
@@ -301,15 +311,16 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
   const p = loadPrompt(req.prompt, req.tool);
   const { system, user } = render(p, req.vars);
   let tierNow: "small" | "large" = req.tier ?? p.modelClass;
-  let model = await pickModel(ctx.tx, req.purpose, tierNow, req.tier !== undefined);
+  let model = req.model ?? await pickModel(ctx.tx, req.purpose, tierNow, req.tier !== undefined);
+  const imageBlocks: ContentBlockParam[] = (req.images ?? []).map((i) => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
   const messages: MessageParam[] = req.conv?.history.length && req.conv.follow
     ? [...req.conv.history, { role: "user", content: req.conv.follow }]
-    : [{ role: "user", content: user }];
+    : [{ role: "user", content: imageBlocks.length ? [...user, ...imageBlocks] : user }];
   // Large-model prompts (explorer, recipe-writer, legality) and prompts with extended thinking use tool_choice auto:
   // the large models (Sonnet 5.5+) reject a forced tool (HTTP 400), and thinking needs auto. The switch is the
   // model class, not only `extended_thinking`, because explorer.md is large without thinking. An answer without
   // the tool call is retried once below (A-87). Small-model prompts keep the forced tool.
-  const choiceFor = (cls: "small" | "large") => p.thinking || cls === "large"
+  const choiceFor = (cls: "small" | "large") => p.thinking || cls === "large" || req.model !== undefined
     ? { type: "auto", disable_parallel_tool_use: true } as const
     : { type: "tool", name: p.tool.name, disable_parallel_tool_use: true } as const;
   let tool_choice = choiceFor(tierNow);
@@ -322,13 +333,13 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
     if (ctx.stepTurns !== undefined && ctx.stepTurns + turn > MAX_TURNS_PER_STEP)
       throw new AiError("cap_turns", `step used ${MAX_TURNS_PER_STEP} AI turns`);
     await checkCaps(ctx, req.purpose);
-    if (turn > 1 && req.escalateOnInvalid && tierNow === "small") {
+    if (turn > 1 && req.escalateOnInvalid && tierNow === "small" && !req.model) {
       // B2: the small model's answer failed its schema: the fix retry goes to the large model (code decides).
       tierNow = "large";
       model = await pickModel(ctx.tx, req.purpose, tierNow, true);
       tool_choice = choiceFor(tierNow);
     }
-    const effort = effortRejected.has(model) ? undefined : EFFORT[req.prompt];
+    const effort = effortRejected.has(model) || req.model ? undefined : EFFORT[req.prompt];
     // CORE3-A2 (plan row 9): PII shapes are masked ("[number]"), not refused; a canary (a real value) still blocks below.
     const built: MessageCreateParamsNonStreaming = {
       model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages: req.conv ? withTail(messages) : messages,

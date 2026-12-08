@@ -10,6 +10,7 @@
  */
 import { AiError, call, type CallCtx } from "@orchesh/ai-proxy";
 import { zAiPurpose } from "@orchesh/shared";
+import { modelOpt } from "../ai/models";
 import { hintHasSecret } from "../engine/hints";
 import type { IntentName } from "../controller/intent";
 import { asksForSecret, brainVars, SECRET_IN_CHAT, SECRET_NOT_KEPT, typedValues, type BrainFacts, type IsValue } from "./context";
@@ -36,7 +37,7 @@ const SECRET_FOR_BRAIN = "(the user typed something that looked like a password 
 export function modelThink(ctx: CallCtx): Think {
   return async (vars, allowed) => {
     const tool = allowed ? brainToolFor(allowed) : brainTool;
-    const { output, usage } = await call({ purpose: zAiPurpose.enum.chat, prompt: "brain", vars, schema: zBrainOut, tool }, ctx);
+    const { output, usage } = await call({ purpose: zAiPurpose.enum.chat, prompt: "brain", vars, schema: zBrainOut, tool, ...modelOpt("brain") }, ctx);
     return { out: output, tok: usage.input + usage.output + usage.cacheRead + usage.cacheWrite };
   };
 }
