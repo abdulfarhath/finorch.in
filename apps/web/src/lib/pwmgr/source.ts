@@ -15,6 +15,7 @@ import {
   type LoginSource, type PmSourceInfo, type Tx,
 } from "@orchesh/db";
 import { McpError, checkResolved, type Lookup } from "../connections/mcp";
+import { textHash } from "@orchesh/snapshot";
 import { bitwarden } from "./bitwarden";
 import { onepassword } from "./onepassword";
 import { PM_PROVIDERS, PmError, type PmAdapter, type PmConn, type PmConnectInput, type PmLogin, type PmProvider, type PmWhy } from "./types";
@@ -124,20 +125,17 @@ export async function disconnectSource(tx: Tx, provider: unknown): Promise<boole
   return isPmProvider(provider) ? deletePmSource(tx, provider) : false;
 }
 
-/** What a lookup found: one login, several the code cannot tell apart, or none. */
-export type PmFound = { login: PmLogin; provider: PmProvider } | "ambiguous" | null;
-
 const LOOKUP_MS = 20_000; // one bound for a whole lookup (every call of every manager)
 const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+/** A user name's comparison key: a hash of its trimmed lower-case text (what code remembers; never the name). */
+const userKey = (u: string) => textHash(u.trim().toLowerCase());
 
 /**
- * THE lookup for a site login: the first connected manager (PM_ADAPTERS order) with logins for `pageUrl`'s site.
- * `wantUser` (the user name this login already uses: typed earlier in the run, or the vault's) picks among them by
- * equality (code, never the AI); not among them = none. Several logins and no `wantUser` = "ambiguous" (a CA firm's
- * clients on one portal): never the first one blindly. A manager that refuses its token is marked `error` and skipped;
- * one that does not answer is skipped.
+ * THE lookup for a site: the logins of the first connected manager (PM_ADAPTERS order) that has any for `pageUrl`'s
+ * site, best match first (match.ts siteMatches: every item that matches, not only the top tier). A manager that
+ * refuses its token is marked `error` and skipped; one that does not answer is skipped. [] = none.
  */
-export async function pmLoginFor(run: PmRunner, pageUrl: string, d: Deps & { wantUser?: string | null } = {}): Promise<PmFound> {
+export async function pmLoginsFor(run: PmRunner, pageUrl: string, d: Deps = {}): Promise<PmLogin[]> {
   const rows = await run((tx) => listPmSources(tx)).catch(() => [] as PmSourceInfo[]);
   const deadline = Date.now() + LOOKUP_MS;
   for (const provider of PM_PROVIDERS) {
@@ -148,72 +146,124 @@ export async function pmLoginFor(run: PmRunner, pageUrl: string, d: Deps & { wan
       await checkPmServer(PM_ADAPTERS[provider].server(conn.config), d);
       const all = (await PM_ADAPTERS[provider].findLogins(conn, pageUrl, { ...callOpts(d), deadline })).filter((x) => x.password && x.password.length <= 4096);
       if (!all.length) continue;
-      const pick = d.wantUser ? all.filter((x) => same(x.username, d.wantUser)) : all;
-      if (!pick.length) continue;
-      const users = new Set(pick.map((x) => x.username?.trim().toLowerCase() ?? ""));
-      const pws = new Set(pick.map((x) => x.password));
-      if (users.size > 1 || pws.size > 1) return "ambiguous";
       await run((tx) => touchPmSource(tx, provider)).catch(() => undefined);
-      return { login: pick[0]!, provider };
+      return all;
     } catch (e) {
       if (whyOf(e) === "unauthorized") await run((tx) => setPmStatus(tx, provider, "error")).catch(() => undefined);
     } finally {
       conn.secret = {};
     }
   }
-  return null;
+  return [];
 }
 
-// shortcut: the user name code typed for a run's login is remembered in this process's memory (bounded) so the
-// password comes from the same account — upgrade: keep it (hash + source) on the run's loop state
-const TYPED_USER = new Map<string, string>();
-const TYPED_MAX = 5000;
-const typedKey = (runId: string, host: string) => `${runId}|${host.toLowerCase()}`;
-function rememberUser(runId: string, host: string, user: string) {
-  if (TYPED_USER.size >= TYPED_MAX) TYPED_USER.delete(TYPED_USER.keys().next().value!);
-  TYPED_USER.set(typedKey(runId, host), user.slice(0, 4096));
+/** One account among `logins` (filtered by `want` when given): its user name, "ambiguous" (several), or null (none). */
+function oneAccount(logins: readonly PmLogin[], want: string | null): PmLogin | "ambiguous" | null {
+  const pick = want ? logins.filter((x) => same(x.username, want)) : logins;
+  const users = new Set(pick.map((x) => (x.username ? userKey(x.username) : "")));
+  if (users.size > 1) return "ambiguous";
+  return pick[0] ?? null; // same account twice (a stale copy): the best match first
 }
 
 /**
- * D-cc1 + #12: the value one login needs (`pick`: the user name the AI named, or the gate's password), with BOTH
- * values of a login from ONE source and ONE account (never the vault's user name with a manager's password):
- * - the source that wins (users.settings.loginSource) is used when it has this login; else the other one;
- * - the vault "has" a login when it holds the site's password (`vaultPassword`);
- * - a manager's account is the one whose user name equals the one already typed in this run (or the vault's user
- *   name); several accounts and none known = null: the user is asked (the user name card), never a guess.
- * The manager is asked only when needed (the vault wins and has it: no call). PRIVACY: values stay in memory only.
+ * D-cc1 + #12: what one run decided for one site's login, kept across the tsx and Next module copies (globalThis,
+ * like `lives`): the source of the user name code typed (`src`, `user` = its hash) and the hashes of every value code
+ * typed on a page with a password box (`typed`: a login id typed under another name, `session.pan`, `session.email`).
+ * Hashes only: never a user name or a password.
  */
-export async function loginValue(
-  run: PmRunner, userId: string,
-  o: { runId: string; host: string; pageUrl: string; pick: "password" | "username"; vaultUser: () => Promise<string | null>; vaultPassword: () => Promise<string | null> },
-  d: Deps = {},
-): Promise<string | null> {
-  const pref: LoginSource = await run((tx) => getLoginSource(tx, userId)).catch(() => "vault" as const);
-  const vUser = await o.vaultUser();
-  const typed = TYPED_USER.get(typedKey(o.runId, o.host)) ?? null;
-  const want = o.pick === "password" ? (typed ?? vUser) : vUser;
-  const vault = async (): Promise<string | null> => {
-    if (o.pick === "username") return vUser;
-    // The vault's password belongs to the vault's account: not used when the typed user name came from elsewhere.
-    return typed && vUser && !same(typed, vUser) ? null : o.vaultPassword();
-  };
-  const fromPm = async (): Promise<string | null | "ambiguous"> => {
-    const f = await pmLoginFor(run, o.pageUrl, { ...d, wantUser: want });
-    if (f === "ambiguous") return f;
-    if (!f) return null;
-    return o.pick === "password" ? f.login.password : (f.login.username && f.login.username.length <= 4096 ? f.login.username : null);
-  };
-  let v: string | null;
-  if (pref === "vault") {
-    const hasVault = (await o.vaultPassword()) !== null;
-    const pm = hasVault ? null : await fromPm();
-    v = pm === "ambiguous" ? null : (pm ?? (await vault()));
-  } else {
-    const pm = await fromPm();
-    v = pm === "ambiguous" ? null : (pm ?? (await vault()));
+// shortcut: in process memory (bounded, oldest dropped): after a restart the password gate knows no earlier choice and asks for the password unless the vault wins and has it — upgrade: the same hashes on the run's loop state
+type LoginRec = { src?: "vault" | "pm"; user?: string; typed: string[] };
+const G = globalThis as { finorchPmLogins?: Map<string, LoginRec> };
+const RECS = (G.finorchPmLogins ??= new Map<string, LoginRec>());
+const RECS_MAX = 5000;
+const recKey = (runId: string, host: string) => `${runId}|${host.toLowerCase()}`;
+function recOf(runId: string, host: string): LoginRec {
+  const k = recKey(runId, host);
+  let r = RECS.get(k);
+  if (!r) {
+    if (RECS.size >= RECS_MAX) RECS.delete(RECS.keys().next().value!);
+    r = { typed: [] };
+    RECS.set(k, r);
   }
-  if (o.pick === "username" && v) rememberUser(o.runId, o.host, v);
-  return v;
+  return r;
+}
+
+/** Code typed `value` on this site's login page (a page with a password box), under any name. Hash only. */
+export function noteLoginTyped(runId: string, host: string, value: string): void {
+  if (!value.trim()) return;
+  const r = recOf(runId, host);
+  const h = userKey(value);
+  if (!r.typed.includes(h)) r.typed = [...r.typed, h].slice(-10);
+}
+
+/**
+ * What the vault holds for this login, by NAME only (nothing decrypted to decide): the site's password, and the
+ * `session.username` value with its scope (`run`: given for this run or order; `other`: the profile's, one name for
+ * every site). `readUser` / `readPassword` decrypt only when that value is the one typed.
+ */
+export interface LoginCtx {
+  runId: string;
+  host: string;
+  pageUrl: string;
+  hasPassword: boolean;
+  userScope: "run" | "other" | null;
+  readUser: () => Promise<string | null>;
+  readPassword: () => Promise<string | null>;
+}
+
+/**
+ * D-cc1 + #12: the user name the AI named (`session.username`) for a site login, from ONE source:
+ * - the vault wins (default) and holds this login (a user name and the site's password): the vault's user name;
+ * - else the manager: its one account for the site (filtered by a user name given for THIS run, never the profile's
+ *   one-for-every-site name); several accounts = null (the user is asked which, never the first);
+ * - else the vault's user name. The choice is remembered (hash) so the password follows the same source and account.
+ */
+export async function loginUsername(run: PmRunner, userId: string, c: LoginCtx, d: Deps = {}): Promise<string | null> {
+  const pref: LoginSource = await run((tx) => getLoginSource(tx, userId)).catch(() => "vault" as const);
+  const rec = recOf(c.runId, c.host);
+  const fromVault = async () => {
+    const v = await c.readUser();
+    if (v) { rec.src = "vault"; rec.user = userKey(v); }
+    return v;
+  };
+  if (pref === "vault" && c.hasPassword && c.userScope) return fromVault();
+  const want = c.userScope === "run" ? await c.readUser() : null;
+  const pm = oneAccount(await pmLoginsFor(run, c.pageUrl, d), want);
+  if (pm && pm !== "ambiguous" && pm.username && pm.username.length <= 4096) {
+    rec.src = "pm";
+    rec.user = userKey(pm.username);
+    return pm.username;
+  }
+  if (pm === "ambiguous" && (pref === "password_manager" || !c.userScope)) return null; // which account: the user says
+  return fromVault();
+}
+
+/**
+ * D-cc1 + #12: the password for the login gate, from the SAME source and account as the user name:
+ * - the user name came from the vault: the vault's password (as before);
+ * - from a manager: that account's password (equal user name); the manager does not answer = null (asked), never a
+ *   vault password of another account;
+ * - nothing typed through `session.username`: the vault's password when the vault wins and has it; else a manager
+ *   account whose user name code typed on this page (`typed`), or the one account when nothing was typed; else the
+ *   vault's password when the manager has none.
+ */
+export async function loginPassword(run: PmRunner, userId: string, c: LoginCtx, d: Deps = {}): Promise<string | null> {
+  const rec = recOf(c.runId, c.host);
+  if (rec.src === "vault") return c.readPassword();
+  if (rec.src === "pm") {
+    const hit = (await pmLoginsFor(run, c.pageUrl, d)).find((x) => x.username && userKey(x.username) === rec.user);
+    return hit?.password ?? null;
+  }
+  const pref: LoginSource = await run((tx) => getLoginSource(tx, userId)).catch(() => "vault" as const);
+  if (pref === "vault" && c.hasPassword) return c.readPassword();
+  const logins = await pmLoginsFor(run, c.pageUrl, d);
+  const typed = new Set(rec.typed);
+  const mine = typed.size ? logins.filter((x) => x.username && typed.has(userKey(x.username))) : logins;
+  const one = oneAccount(mine, null);
+  if (one && one !== "ambiguous") return one.password;
+  // The manager has no login for the site, or none for the account code typed: the vault's password (as before).
+  if (c.hasPassword && (!logins.length || (typed.size > 0 && !mine.length))) return c.readPassword();
+  return null;
 }
 
 // shortcut: per-process rate limit for connect / test (no shared store) — upgrade: the app's shared rate limiter

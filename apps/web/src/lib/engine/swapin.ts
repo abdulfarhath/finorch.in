@@ -7,14 +7,14 @@
  * sendToRun and then drop `extra.value`.
  */
 import {
-  eq, pageSignatures, readProfileValueForTyping, readRunValueForTyping, readValueForTyping as readSessionValue, runs, runValueHashes, workSessions, type Tx,
+  eq, pageSignatures, readProfileValueForTyping, runValueRows, readRunValueForTyping, readValueForTyping as readSessionValue, runs, runValueHashes, workSessions, type Tx,
 } from "@orchesh/db";
 import { FIELD_VALIDATORS, evalWhen, isSecretName, secretNameFor, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import type { OutFrame } from "../ws/gateway";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { repeatCountOf } from "./repeat";
 import { freeMode } from "../policy";
-import { PM_USERNAME_NAME, loginValue, type PmRunner } from "../pwmgr/source";
+import { PM_USERNAME_NAME, hasPmSource, loginUsername, type LoginCtx, type PmRunner } from "../pwmgr/source";
 
 export const VALUE_TTL_MS = 30_000;
 
@@ -52,15 +52,28 @@ export async function valueToType(tx: Tx, scope: ValueScope, name: string): Prom
 const VALUE_MAX = 4096;
 
 /**
- * #12 (D-cc1): the login's user name (`session.username`) for a replay step on `host`, from the source that wins (the
- * vault: this run's value; or a password manager). Called before the step's transaction: a manager is a network call.
+ * #12 (D-cc1): the login context for a site when a password manager is connected (null = none connected: the vault
+ * path exactly as before, nothing new is read). Decided by value NAMES only (runValueRows: no decrypt); the user name
+ * and the site's password are decrypted only when that value is the one code types (pwmgr/source.ts).
  */
-export function loginUserToType(run: PmRunner, userId: string, scope: { runId: string; defaults?: ReadonlyMap<string, string> }, host: string, urlPath: string | undefined): Promise<string | null> {
-  return loginValue(run, userId, {
-    runId: scope.runId, host, pageUrl: `https://${host}${urlPath?.startsWith("/") ? urlPath : "/"}`, pick: "username",
-    vaultUser: () => run((t) => valueToType(t, scope, PM_USERNAME_NAME)),
-    vaultPassword: () => run((t) => valueToType(t, scope, secretNameFor(host))),
-  });
+export async function loginCtxFor(run: PmRunner, scope: { runId: string; defaults?: ReadonlyMap<string, string> }, host: string, urlPath: string | undefined): Promise<LoginCtx | null> {
+  if (!(await run((t) => hasPmSource(t)))) return null;
+  const rows = await run((t) => runValueRows(t, scope.runId));
+  const has = (n: string) => rows.find((r) => r.name === n && r.filled && r.valid);
+  const u = has(PM_USERNAME_NAME);
+  const pw = secretNameFor(host);
+  return {
+    runId: scope.runId, host, pageUrl: `https://${host}${urlPath?.startsWith("/") ? urlPath : "/"}`,
+    hasPassword: !!has(pw), userScope: u ? (u.scope === "run" ? "run" : "other") : null,
+    readUser: () => run((t) => valueToType(t, scope, PM_USERNAME_NAME)),
+    readPassword: () => run((t) => valueToType(t, scope, pw)),
+  };
+}
+
+/** #12: a replay step that types `session.username`: the user name from the login source (undefined = no manager: as before). */
+export async function loginUserToType(run: PmRunner, userId: string, scope: { runId: string; defaults?: ReadonlyMap<string, string> }, host: string, urlPath: string | undefined): Promise<string | null | undefined> {
+  const c = await loginCtxFor(run, scope, host, urlPath);
+  return c ? loginUsername(run, userId, c) : undefined;
 }
 const STEP_ID = /^[a-zA-Z0-9_.-]{1,64}$/;
 

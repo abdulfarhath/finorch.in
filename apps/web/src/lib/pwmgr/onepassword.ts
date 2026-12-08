@@ -15,7 +15,7 @@ import { PWMGR_TERMS } from "@orchesh/shared";
 import { z } from "zod";
 import { PM_TIES_MAX, PmError, type PmAdapter, type PmCallOpts, type PmConn, type PmLogin } from "./types";
 import { pmGetJson } from "./http";
-import { topMatches } from "./match";
+import { siteMatches } from "./match";
 
 const ID = /^[a-z0-9]{26}$/i;
 const MAX_VAULTS = 20;
@@ -117,7 +117,7 @@ export const onepassword: PmAdapter = {
     }
     // Only the top-score items are fetched (at most PM_TIES_MAX); one with no PASSWORD-purpose value does not count.
     const out: PmLogin[] = [];
-    for (const best of topMatches(cands, (c) => c.urls, pageUrl, PM_TIES_MAX)) {
+    for (const best of siteMatches(cands, (c) => c.urls, pageUrl, PM_TIES_MAX)) {
       const item = parsed(Item, await call(conn, `/v1/vaults/${seg(best.vault)}/items/${seg(best.id)}`, o));
       const val = (p: string) => item.fields?.find((f) => f.purpose === p && f.value)?.value;
       const password = val("PASSWORD");

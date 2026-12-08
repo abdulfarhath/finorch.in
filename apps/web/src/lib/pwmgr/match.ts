@@ -49,3 +49,17 @@ export function topMatches<T>(items: readonly T[], urlsOf: (t: T) => readonly st
   const top = Math.max(0, ...scored.map((x) => x.s));
   return top > 0 ? scored.filter((x) => x.s === top).map((x) => x.it).slice(0, max) : [];
 }
+
+/**
+ * Every candidate that matches the site (score > 0), best score first, the manager's order kept within a score, at most
+ * `max`. Review round 2: ambiguity is judged over ALL of them, not only the top tier (client A saved as the exact host
+ * and clients B, C as the parent domain are three accounts, not one).
+ */
+export function siteMatches<T>(items: readonly T[], urlsOf: (t: T) => readonly string[], pageUrl: string, max: number): T[] {
+  return items
+    .map((it, i) => ({ it, i, s: Math.max(0, ...urlsOf(it).map((u) => siteScore(u, pageUrl))) }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((x) => x.it)
+    .slice(0, max);
+}

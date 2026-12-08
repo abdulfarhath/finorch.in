@@ -10,8 +10,8 @@
  * an item value.
  */
 
-/** At most this many tied logins are read for one site. */
-export const PM_TIES_MAX = 5;
+/** At most this many logins are read for one site (a CA firm's clients on one portal). */
+export const PM_TIES_MAX = 10;
 
 export const PM_PROVIDERS = ["bitwarden", "1password"] as const;
 export type PmProvider = (typeof PM_PROVIDERS)[number];
@@ -73,10 +73,9 @@ export interface PmAdapter {
   /** One cheap authenticated call. Resolves on success (an optional label update); throws PmError. */
   test(conn: PmConn, o: PmCallOpts): Promise<{ label?: string }>;
   /**
-   * The logins whose saved URL best matches `pageUrl`'s site (match.ts topMatches: same host beats a parent domain),
-   * ALL of the top score, in the manager's order, at most PM_TIES_MAX, each with a non-empty password. Several = the
-   * owner keeps more than one account for the site (a CA firm's clients): source.ts never picks one blindly. None: [].
-   * Throws PmError on a failed call.
+   * Every login whose saved URL matches `pageUrl`'s site (match.ts siteMatches), best match first (same host before a
+   * parent domain), at most PM_TIES_MAX, each with a non-empty password. Several accounts = the owner keeps more than
+   * one for the site: source.ts never picks one blindly. None: []. Throws PmError on a failed call.
    */
   findLogins(conn: PmConn, pageUrl: string, o: PmCallOpts): Promise<PmLogin[]>;
 }

@@ -98,10 +98,15 @@ test("findLogin: exact host beats parent, one detail fetch, purpose-based fields
       login(I("d"), ["https://services.gst.gov.in/login"]),
     ]),
     [`/v1/vaults/${V1}/items/${I("d")}`]: detail(pwFields),
+    [`/v1/vaults/${V1}/items/${I("c")}`]: detail(pwFields),
   });
   const r = await firstLogin(conn(), "https://services.gst.gov.in/services/login", { fetch: f });
   assert.deepEqual(r, { username: USER, password: PASS });
-  assert.equal(calls.filter((c) => /items\/[a-z0-9]{26}$/.test(c.url)).length, 1);
+  // Review round 2 MED-3: every matching account is read (the parent-domain one too), so several clients are never
+  // mistaken for one; the exact host still comes first. Only matching items are fetched.
+  const details = calls.filter((c) => /items\/[a-z0-9]{26}$/.test(c.url)).map((c) => c.url);
+  assert.equal(details.length, 2);
+  assert.ok(details[0]!.endsWith(I("d")), "the exact host first");
 });
 
 test("findLogin: non-LOGIN ignored; no password ignored; no match null", async () => {

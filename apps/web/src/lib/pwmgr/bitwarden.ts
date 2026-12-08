@@ -14,7 +14,7 @@
 import { PWMGR_TERMS } from "@orchesh/shared";
 import { z } from "zod";
 import { pmGetJson } from "./http";
-import { topMatches } from "./match";
+import { siteMatches } from "./match";
 import { PM_TIES_MAX, PmError, type PmAdapter, type PmCallOpts, type PmConn, type PmConnect, type PmConnectInput, type PmLogin } from "./types";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -87,11 +87,11 @@ export const bitwarden: PmAdapter = {
     let page: URL;
     try { page = new URL(pageUrl); } catch { throw new PmError("bad_input"); }
     // Only the page's origin goes to the owner's server (never its path: it may hold a client id). The server's own
-    // filter is not trusted: topMatches scores every returned item again.
+    // filter is not trusted: siteMatches scores every returned item again.
     const r = itemsShape.safeParse(await call(conn, `/list/object/items?url=${encodeURIComponent(page.origin)}`, o));
     if (!r.success || !r.data.success) throw new PmError("bad_answer");
     const logins = r.data.data.data.filter((i) => i.type === 1 && i.login && !!i.login.password);
-    return topMatches(logins, (i) => (i.login?.uris ?? []).map((x) => x.uri ?? ""), pageUrl, PM_TIES_MAX)
+    return siteMatches(logins, (i) => (i.login?.uris ?? []).map((x) => x.uri ?? ""), pageUrl, PM_TIES_MAX)
       .map((i) => ({ username: i.login!.username || null, password: i.login!.password! }));
   },
 };

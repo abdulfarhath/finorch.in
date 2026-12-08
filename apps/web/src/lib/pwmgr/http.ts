@@ -21,9 +21,12 @@ export async function pmGetJson(url: string, headers: Record<string, string>, o:
     } catch {
       throw new PmError("unreachable");
     }
-    if (res.status === 401 || res.status === 403) throw new PmError("unauthorized");
-    if (res.status === 404) throw new PmError(on404);
-    if (!res.ok) throw new PmError(res.status >= 500 ? "unreachable" : "bad_answer");
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => undefined); // free the connection (never awaited: a cancel can wait on another reader)
+      if (res.status === 401 || res.status === 403) throw new PmError("unauthorized");
+      if (res.status === 404) throw new PmError(on404);
+      throw new PmError(res.status >= 500 ? "unreachable" : "bad_answer");
+    }
     const text = await readCapped(res);
     try {
       return JSON.parse(text) as unknown;

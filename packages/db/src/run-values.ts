@@ -282,7 +282,8 @@ export async function readProfileValueForTyping(tx: Tx, userId: string, name: st
  * (a "Welcome, <user>" line) masked and treated as held, exactly like a vault value (runValueHashes / runValueTags).
  */
 // shortcut: kept in this process's memory (bounded, oldest run dropped first): after a restart a page echo of the manager's user name is not masked until code types it again — upgrade: a hash-only column on runs written by the typing path
-const PM_TYPED = new Map<string, Set<string>>();
+// Kept on globalThis: server.ts (tsx) and the Next bundle each load their own copy of this module (review 2 MED-5).
+const PM_TYPED = ((globalThis as { finorchPmTyped?: Map<string, Set<string>> }).finorchPmTyped ??= new Map<string, Set<string>>());
 const PM_TYPED_RUNS = 5000;
 export function notePmTyped(runId: string, value: string): void {
   if (!value.trim()) return;
@@ -342,6 +343,8 @@ export async function runValueCheck(tx: Tx, runId: string): Promise<(words: stri
 
 /** The tag a value of ANOTHER run (or an old session value) gets in a model's page table: masked, but not a name to type. */
 export const EARLIER_VALUE_TAG = "a value of an earlier order";
+/** #12: the tag of a value code typed from a password manager (masked; not a value name a step may bind to). */
+export const PM_VALUE_TAG = "a value from your password manager";
 
 /**
  * R2 backstop masks (D-143) for a run: textHash -> tag (exact) and bindHash -> tag with the user's value salt
@@ -361,7 +364,7 @@ export async function runValueTags(tx: Tx, runId: string): Promise<{ exact: Map<
   const own = await tx.select({ name: runValues.name, h: runValues.textHash, b: runValues.bindHash }).from(runValues)
     .where(and(eq(runValues.runId, runId), isNotNull(runValues.textHash)));
   for (const r of own) put(r.h, r.b, r.name);
-  for (const h of pmTypedOf(runId)) put(h, null, "session.username"); // #12: the manager's user name (exact match)
+  for (const h of pmTypedOf(runId)) put(h, null, PM_VALUE_TAG); // #12: a manager's value (exact match; no name to map a step to)
   for (const p of await tx.select({ name: profileValues.name, h: profileValues.textHash, b: profileValues.bindHash }).from(profileValues).where(eq(profileValues.userId, userId))) {
     put(p.h, p.b, sessionNameOf(p.name));
   }
