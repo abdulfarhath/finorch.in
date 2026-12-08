@@ -127,9 +127,13 @@ export function gateOfControl(role: Role, label: string, secret = false, derived
     if (kind && TEXTBOX_KINDS.has(kind)) return { kind, opens: true };
     return PASSWORD.test(label) ? { kind: K.LOGIN, opens: true } : undefined;
   }
-  // Money in a button's label (or a short checkbox / radio's) is a payment even when the label is long or nested (content around
-  // an amount): then it only guards its own control (opens:false), and the SEND fallback below is never reached for it.
-  if (!own && !kind && MONEY_RE.test(label) && (role === "button" || ((role === "checkbox" || role === "radio") && label.length <= CHOICE_LABEL_MAX))) return { kind: K.PAYMENT, opens: false };
+  // Money in a button's label is a payment even when the label is long or nested (content around an amount): then it only
+  // guards its own control (opens:false), and the SEND fallback below is never reached for it. (A checkbox / radio is always
+  // "own", so its money label is judged by kindOf below.)
+  if (!own && !kind && role === "button" && MONEY_RE.test(label)) return { kind: K.PAYMENT, opens: false };
+  // A long link with an amount that starts like a send or names a pay act ("Send ₹500 to Chinnu"): old portals use <a> as the
+  // submit button. A product link ("iPhone 15 – ₹79,900") names no act and stays ordinary.
+  if (!own && !kind && role === "link" && MONEY_RE.test(label) && (SEND.test(label) || PAYMENT_PHRASE_RE.test(label))) return { kind: K.PAYMENT, opens: false };
   // A checkbox / radio with a long label is a row of content (Gmail names each inbox row's checkbox with the mail's
   // sender and subject: "… Submit your talk …"). A gate word in such a label is content, not a gate.
   if ((role === "checkbox" || role === "radio") && label.length > CHOICE_LABEL_MAX && !DECLARATION.test(label)) return undefined;
@@ -211,7 +215,7 @@ export function scanGates(snapshot: Snapshot): GateScan {
     const first = RULES.find((r) => found.has(r.kind))?.kind ?? K.SUBMIT;
     for (const el of live) {
       if (controls.has(el.id)) continue;
-      const kind = isOwnLabel(normLabel(el.label ?? ""), el.role, !!(el.icon || el.row)) ? kindOf(el.label ?? "") : undefined;
+      const kind = isOwnLabel(el.label ?? "", el.role, !!(el.icon || el.row)) ? kindOf(el.label ?? "") : undefined;
       const gate = el.role === "button" ? kind ?? first
         : el.role === "link" || el.role === "tab" ? kind
         : el.role === "combobox" && found.has(K.DSC) && CERTIFICATE.test(el.label ?? "") ? K.DSC
@@ -296,4 +300,19 @@ export function gateOfFacts(f: ControlFacts): { kind: GateKind; opens: boolean }
     if (!best || rank(g.kind) < rank(best.kind) || (rank(g.kind) === rank(best.kind) && g.opens && !best.opens)) best = g;
   }
   return best;
+}
+
+/**
+ * Round 5 (MED-2): the LIVE page says payment. A saved SUBMIT step whose button now shows money ("Send" became "Send ₹500") must
+ * never be approved by code (free mode or an owner's loop Yes): the live label decides, not the saved gate. Any control the
+ * rules call a payment that opens a gate, or that holds the saved approve label, counts. Then the owner is asked as usual.
+ */
+export function livePaymentOnPage(snap: Snapshot | undefined, approveLabel: string | undefined): boolean {
+  if (!snap) return false;
+  const want = (approveLabel ?? "").trim().toLowerCase();
+  return snap.els.some((e) => {
+    if (e.state === "disabled" || (e.role !== "button" && e.role !== "checkbox" && e.role !== "radio")) return false;
+    const g = gateOfControl(e.role, e.label ?? "", e.secret, !!(e.icon || e.row));
+    return g?.kind === "PAYMENT" && (g.opens || (!!want && (e.label ?? "").toLowerCase().includes(want)));
+  });
 }

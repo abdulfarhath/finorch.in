@@ -23,6 +23,10 @@ Head: WIP 9567e01 (round 4 paused, NOT gated). Last gated: 4663047 (round 3). Ba
 - HIGH-1 own-label cap ran before money / SEND fallback: fixed (normalised label first; money in a non-own button = PAYMENT opens:false). MED-1 soft checkbox declaration: fixed. MED-2 replay of a saved SUBMIT step with a live money label: `livePaymentOnPage` makes it ask. LOW: `500 INR` shape; money checkbox guards only itself.
 - Proofs: gates.test.ts 3 new tests red on the f12d7f9 gates.ts; bench `free-mode-nested-send-with-amount-asks` red on old gates.ts; `free-mode-replay-live-label-with-amount-still-asks` red with livePay forced false.
 
+### Round 5c (Opus OK of 48c6f6d with one MED; gated locally)
+- MED: a long `<a>` with an amount that sends or pays is PAYMENT opens:false. LOW: replay with a live payment opens a PAYMENT gate (pay turn card), `livePaymentOnPage` unit tested in the snapshot package, dead code removed.
+- Proofs: link rule removed -> gates test and bench `free-mode-link-send-with-amount-asks` red; pay-turn line disabled -> `free-mode-replay-live-label-with-amount-still-asks` red. Note: the snapshot hides a label that holds an amount from the AI (link label null), so the bench script picks the page's one link.
+
 ## Conditions to land
 - Round 4 finished, gated (typecheck; snapshot gates tests; free-mode, whatsapp, controller, recipes, values benches each alone; memory/gov unit; eslint; extension build), and a short Opus delta review OK.
 - Land first in the queue (before fixg).

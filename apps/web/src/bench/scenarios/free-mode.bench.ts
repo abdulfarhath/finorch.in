@@ -357,6 +357,24 @@ scenario("free-mode-nested-send-with-amount-asks", { invariants: { skip: ["I6"] 
   assert.equal((await autoRows(w, "run.approve_click")).length, 0);
 });
 
+// Round 5c: an old portal's <a> with an amount and 4+ words is the submit button: free mode must not click it.
+scenario("free-mode-link-send-with-amount-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  await setFree(w, true);
+  const html = `<!doctype html><html><head><title>Old portal</title></head><body><main><h1>Friends</h1>
+<a href="#" onclick="window.__fixture.log('clicked', {}); return false">Send ₹500 to Chinnu</a></main></body></html>`;
+  w.browser.serve("oldp.test", () => ({ html }));
+  w.model.use({ explore_act: (req) => {
+    const v = viewOf(req);
+    if (v.noPage) return { op: "OPEN", url: v.req.text.match(/https:\/\/[a-z.]+\//)?.[0] ?? "", reason: "open the page" };
+    const b = v.rows.find((r) => r.role === "link"); // the snapshot hides a label that holds an amount: the page has one link
+    return b && !v.done.length ? { op: "CLICK", target_id: b.id, reason: "press the link" } : { op: "DONE", reason: "done" };
+  } });
+  const id = await startOn(w, "oldp.test", "send the money on oldp.test");
+  assert.equal(w.browser.events.filter((e) => e.kind === "clicked").length, 0, "the Send ₹500 link was never pressed by code");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
+  assert.equal((await autoRows(w, "run.approve_click")).length, 0);
+});
+
 // Round 5b (MED-2): learned on a plain "Submit" page (saved SUBMIT step); on replay the live button says "Submit ₹500": code must ask.
 scenario("free-mode-replay-live-label-with-amount-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
   let label = "Submit";
@@ -381,6 +399,10 @@ scenario("free-mode-replay-live-label-with-amount-still-asks", { invariants: { s
   const run = await runSkill(w, sub.id, "file the return on amt.test");
   await w.idle();
   assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, submitted, "the replay did not press the money button by code");
+  assert.ok(!(await cards(w)).some((c) => ((c.data.buttons ?? []) as { action?: { type?: string; runId?: string } }[]).some((b) => b.action?.type === "approve_click" && b.action.runId === run!.id)), "no Click Submit? [Yes] for the replay: it is a pay turn");
+  const [open] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, run!.id), isNull(gateEvents.closedAt)));
+  assert.equal(open?.kind, "PAYMENT", "a PAYMENT gate is open");
+  assert.ok((await cards(w)).some((c) => c.t === "your_turn" && /PAYMENT/.test(JSON.stringify(c.data))), "a your-turn PAYMENT card");
   assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
   assert.notEqual((await runById(w, run!.id))?.status, "done", "the run did not finish by itself");
 });

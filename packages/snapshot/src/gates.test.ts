@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SnapEl, Snapshot } from "./core.ts";
-import { gateKindOfText, gateOfControl, gateOfFacts, scanGates } from "./gates.ts";
+import { gateKindOfText, gateOfControl, gateOfFacts, livePaymentOnPage, scanGates } from "./gates.ts";
 
 const page = (els: Omit<SnapEl, "id">[]): Snapshot => ({ page_sig: "p", url_path: "/login", text_hashes: [], els: els.map((e, id) => ({ ...e, id })) });
 const user = (state: "empty" | "filled"): Omit<SnapEl, "id"> => ({ role: "textbox", label: "User name", state });
@@ -225,4 +225,21 @@ test("gates: a soft PAYMENT checkbox is not a declaration; a money filter checkb
   assert.equal(f.controls.has(2), false);
   const d = scanGates({ els: [{ id: 1, role: "checkbox", label: "I hereby declare the details are true" }, { id: 2, role: "button", label: "Next" }] } as never);
   assert.equal(d.controls.get(2), "SUBMIT", "a real declaration still guards the buttons");
+});
+
+test("gates: a long link that sends or pays an amount is PAYMENT (guard only); a product link is ordinary (round 5c)", () => {
+  for (const l of ["Send ₹500 to Chinnu", "Pay ₹500 to Chinnu Kumar", "Send ₹500 to Chinnu Kumar for the dinner at the Bandra station last night"]) {
+    assert.deepEqual(gateOfControl("link", l), { kind: "PAYMENT", opens: false }, l);
+    assert.equal(gateOfFacts({ tag: "a", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
+  }
+  for (const l of ["iPhone 15 – ₹79,900", "Cheap phones under ₹500 this week", "Send feedback to the team about this page"]) assert.equal(gateOfControl("link", l), undefined, l);
+});
+test("gates: livePaymentOnPage (the live page says payment at a saved approve step)", () => {
+  const snap = (els: object[]) => ({ els } as never);
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Send ₹500" }]), "Send"), true, "an own money button");
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Send ₹500 to Rahul Sharma at the flat number 12 near the Bandra station" }]), "Send"), true, "a long one holding the saved label");
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Send" }]), "Send"), false);
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Upgrade to Pro" }, { id: 2, role: "button", label: "Send" }]), "Send"), false, "a soft banner is not the target");
+  assert.equal(livePaymentOnPage(snap([{ id: 1, role: "button", label: "Send ₹500", state: "disabled" }]), "Send"), false, "disabled controls do not count");
+  assert.equal(livePaymentOnPage(undefined, "Send"), false);
 });

@@ -40,7 +40,7 @@ import {
 import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
 import { lostLook } from "./snap-fail";
 import { later } from "../later";
-import { gateOfControl, textHash, type Snapshot } from "@orchesh/snapshot";
+import { livePaymentOnPage, textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
 import { ActNotAllowedError, assertActAllowed, freeHostsOk, runModeFor, setRunMode } from "../gov";
 import { freeMode, FREE_ACTOR, FREE_DETAIL, rulesForUser } from "../policy";
@@ -437,6 +437,8 @@ async function setupWait(st: RunState, reason: string, extra: ((t: Tx) => Promis
  * gate state and refuses every act until Continue (R1), the run just gets no new row.
  */
 async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | null, opts: { row?: StepRecord; repair?: boolean; announce?: boolean; ext?: boolean; why?: string } = {}) {
+  // Round 5c: a saved Submit / Send step whose LIVE page now says payment is a PAYMENT turn ("your turn: pay"), not "Click Submit?".
+  if (kind === G.SUBMIT && stepId && livePaymentOnPage(st.snap, approveTargetOf(st.recipe.steps.find((s) => s.id === stepId))?.label)) kind = G.PAYMENT;
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   let covered: { gateId: string; used: number; free?: boolean } | undefined; // EXT: this Send is covered by the owner's one Yes for N; free = approved by code (D-free)
   const status = await tx(st, async (t) => {
@@ -509,21 +511,6 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
   else if (covered) sendToRun(st.runId, { t: "gate", gate: kind }); // covered: the worker learns the gate is open; no approve button
   else if (opts.announce !== false) sendToRun(st.runId, { t: "gate", gate: kind });
   if (covered) await coverClick(st, covered.gateId, covered.free === true);
-}
-
-/**
- * Round 5 (MED-2): the LIVE page says payment. A saved SUBMIT step whose button now shows money ("Send" became "Send ₹500") must
- * never be approved by code (free mode or an owner's loop Yes): the live label decides, not the saved gate. Any control the
- * rules call a payment that opens a gate, or that holds the saved approve label, counts. Then the owner is asked as usual.
- */
-export function livePaymentOnPage(snap: Snapshot | undefined, approveLabel: string | undefined): boolean {
-  if (!snap) return false;
-  const want = (approveLabel ?? "").trim().toLowerCase();
-  return snap.els.some((e) => {
-    if (e.state === "disabled" || (e.role !== "button" && e.role !== "checkbox" && e.role !== "radio")) return false;
-    const g = gateOfControl(e.role, e.label ?? "", e.secret, !!(e.icon || e.row));
-    return g?.kind === "PAYMENT" && (g.opens || (!!want && (e.label ?? "").toLowerCase().includes(want)));
-  });
 }
 
 /** EXT: the covered Send's own approval: the same check and the same frame as the owner's Yes, with its own audit row. */
