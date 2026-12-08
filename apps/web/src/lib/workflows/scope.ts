@@ -5,7 +5,7 @@
  * input, an e-mail body); nothing here logs or returns it to a model (R2).
  */
 import { putSessionValue, readValueForTyping, sessionFile, type Tx } from "@orchesh/db";
-import { isSessionFileName, isSessionValueName } from "@orchesh/shared";
+import { isSecretName, isSessionFileName, isSessionValueName } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import type { WorkflowScope } from "./types";
 
@@ -23,7 +23,8 @@ export class ScopeError extends Error {
 export function sessionScope(tx: Tx, o: { userId: string; sessionId: string }): WorkflowScope {
   return {
     async get(name) {
-      if (!isSessionValueName(name)) return null;
+      // J4: a secret (a password, a PIN) never leaves through a workflow block; the skill's own login fill types it (D-cc1).
+      if (!isSessionValueName(name) || isSecretName(name)) return null;
       const v = await readValueForTyping(tx, o.sessionId, name);
       return v && v.value !== "" ? v.value : null;
     },

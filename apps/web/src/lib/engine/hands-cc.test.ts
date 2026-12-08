@@ -83,7 +83,9 @@ test("J4: only the typing paths decrypt a value (and so a secret)", () => {
     "apps/web/src/lib/connections/server.ts", // C1 (D-conn1): a connector send tool's value, typed by code: refuses a secret (below)
     "apps/web/src/lib/engine/swapin.ts", // replay swap-in: refuses a secret bind (below); training's valueToType
     "apps/web/src/lib/engine/training.ts", // the AI's TYPE (never a secret name) and the login fill (secret_fill only)
+    "apps/web/src/lib/workflows/scope.ts", // D-wf1: a workflow block's value by name, read by code: refuses a secret (below)
   ]);
+  assert.match(src("apps/web/src/lib/workflows/scope.ts"), /if \(!isSessionValueName\(name\) \|\| isSecretName\(name\)\) return null;\n\s*const v = await readValueForTyping/);
   assert.match(src("apps/web/src/app/api/extension/runs/[runId]/sheet/copy/route.ts"), /isSecretName\(bind\)/);
   assert.match(src("apps/web/src/lib/engine/swapin.ts"), /isSecretName\(bind\)\) throw new SwapInError/);
   assert.match(src("apps/web/src/lib/connections/server.ts"), /getValue: \(name\) => \(isSecretName\(name\) \? Promise\.resolve\(null\) : run\(\(tx\) => valueToType\(/); // D-rev13: one short tx per read
