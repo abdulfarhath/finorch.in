@@ -323,10 +323,15 @@ export interface UserSettings {
   sessionRetentionDays?: number;
   /** D-free: free mode (lib/policy.ts). Absent = the default (ON, unless FINORCH_FREE_DEFAULT=off). */
   freeMode?: boolean;
+  /** Lane rules #11: run trail rows older than this many days are deleted by the retention job. 0 = only while the run exists. */
+  trailRetentionDays?: number;
 }
 
 /** Default for `UserSettings.sessionRetentionDays`. */
 export const SESSION_RETENTION_DAYS = 90;
+
+/** Default for `UserSettings.trailRetentionDays`. */
+export const TRAIL_RETENTION_DAYS = 90;
 
 // ── Account ────────────────────────────────────────────────────────────────
 
@@ -636,6 +641,33 @@ export const runSteps = pgTable("run_steps", {
   position: integer("position"), // index of step_id in the run's recipe: the run page lists steps in recipe order
   savedStepId: text("saved_step_id"), // training: the saved skill step this step became (TRAINING_LOOP §3)
 }, (t) => [unique().on(t.runId, t.stepId)]); // recordStep is idempotent on (run_id, step_id)
+
+/**
+ * Lane rules #11 (0033): the audit trail of a run, one row per step event. Names and labels only: `valueName` is a
+ * `session.x` / `file.x` name, never a value (R2); `targetLabel` is the step's saved label (R3). Written only through
+ * `addTrail` (trail.ts), which refuses anything value-like. Rows go with the run (cascade) and by the user's
+ * `trailRetentionDays`.
+ */
+export const runTrail = pgTable("run_trail", {
+  ...owned(),
+  runId: uuid("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  seq: integer("seq").notNull(),
+  stepId: text("step_id"),
+  action: text("action").notNull(),
+  targetLabel: text("target_label"),
+  valueName: text("value_name"),
+  outcome: text("outcome").notNull(),
+  ms: integer("ms"),
+  at: ts("at").notNull().defaultNow(),
+  repairNote: text("repair_note"),
+  // reserved: masked step screenshot, filled only when lane/quality's masking is merged; never an unmasked image
+  shotKey: text("shot_key"),
+  shotMasked: boolean("shot_masked").notNull().default(false),
+}, (t) => [
+  unique().on(t.runId, t.seq),
+  index("run_trail_user_at_idx").on(t.userId, t.at),
+  check("run_trail_shot_masked", sql`${t.shotKey} is null or ${t.shotMasked}`),
+]);
 
 export const gateEvents = pgTable("gate_events", {
   ...owned(),

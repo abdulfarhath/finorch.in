@@ -67,6 +67,7 @@ import { approveCard, clickedWords, controlWords, reaskWords } from "./hands-car
 import { approveTargetOf } from "./step-saver";
 import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./replay-repair";
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
+import { trailOfStep, writeTrail } from "./trail-hook";
 import { sessionValueTags } from "./explorer";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
@@ -255,8 +256,12 @@ const valuesUsed = (recipe: Recipe, off: Set<string>) =>
 /** Saved steps that apply to this session (the shell shows "steps done of stepsTotal"). */
 const stepsTotal = (recipe: Recipe, off: Set<string>) => recipe.steps.filter((s) => !off.has(s.id)).length;
 /** recordStep with the step's recipe position (run page order). */
-const rec = (t: Tx, st: RunState, stepId: string, row: StepRecord) =>
-  recordStep(t, st.runId, stepId, { ...row, position: st.recipe.steps.findIndex((s) => s.id === stepId) });
+const rec = async (t: Tx, st: RunState, stepId: string, row: StepRecord) => {
+  const out = await recordStep(t, st.runId, stepId, { ...row, position: st.recipe.steps.findIndex((s) => s.id === stepId) });
+  // Lane rules #11: the run's audit trail, one row per logged step (names and labels only).
+  await writeTrail(t, st.runId, st.userId, trailOfStep(st.recipe.steps.find((s) => s.id === stepId), stepId, row, st.valueHashes));
+  return out;
+};
 const logErr = (what: string, runId: string, e: unknown) =>
   console.error(`engine: ${what} failed for run ${runId}:`, e instanceof Error ? e.name : "error");
 /** prepare_check wins over autofill (R11, fail closed). */
@@ -474,6 +479,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // not "waiting for you". The gate row names the step; continue (done by hand) goes on.
     const repair = st.mode === M.replay && kind === G.BLOCKED && !!stepId && !opts.ext;
     const gate = await openGate(t, st.runId, { kind, stepId, ...(repair ? { hold: S.needs_repair } : {}) });
+    if (prev?.kind !== kind) await writeTrail(t, st.runId, st.userId, { stepId, action: "GATE", target: kind, outcome: "gate" }); // lane rules #11: one trail row per gate opened
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
     // D-free (8 Dec, "Pay stays mine"): free mode ON approves a Send / Submit / File in code, never a PAYMENT, and never on a government portal (R12).
