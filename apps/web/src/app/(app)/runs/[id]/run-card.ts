@@ -21,6 +21,9 @@ export interface DetailStep {
   thumb: string | null;
 }
 
+/** Feature #7: a file an extract step wrote; `href` is the owner's download route. */
+export interface CardFile { name: string; href: string; note: string }
+
 interface RunCard {
   head: { name: string; fullName: string; status: string; tone: Tone };
   title: string;
@@ -36,6 +39,8 @@ interface RunCard {
   primary: CardButton;
   /** Text buttons after it. */
   texts: CardButton[];
+  /** Feature #7: files to download (a result with extracted data); empty otherwise. */
+  files: CardFile[];
   details: {
     /** Host on one line (ellipsis), the full host in its title. Null hides the row. */
     site: string | null;
@@ -192,6 +197,10 @@ export function runCard(v: RunView, live: LiveExt): RunCard {
   return {
     head: { name: cut(fullName), fullName, status: W.status[v.run.status], tone: STATUS_TONE[v.run.status] },
     ...body(v),
+    files: (v.result?.files ?? []).map((f) => ({
+      name: f.name, href: `/api/extract/${encodeURIComponent(f.id)}`,
+      note: `${f.rows} ${f.rows === 1 ? "row" : "rows"}${f.problems ? `, ${f.problems} to check` : ""}`,
+    })),
     details: {
       site: v.site,
       browser: v.extension.device,

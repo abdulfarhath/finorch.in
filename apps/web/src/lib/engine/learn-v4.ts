@@ -105,6 +105,7 @@ export const isSearchBox = (role: string, name: string | undefined) => (role ===
 
 /** The step kind (SPEC-5 §5.3 table) from what the step does. */
 export function kindOf(s: RecipeStep): StepKind {
+  if (s.extract) return "extract";
   if (s.gate) {
     const l = s.target?.label[0] ?? "";
     if (s.gate !== "SUBMIT") return "gate";

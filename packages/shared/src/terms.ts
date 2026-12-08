@@ -930,6 +930,16 @@ export const BUILD_TERMS = {
 /** M6 E4 / RN-4: an old "your other chat is still working" card (no longer written, CORE2-2): its words and [go to it]. */
 export const OTHER_CHAT_TERMS = { busy: "Your other chat is still working: ", go: "go to it" } as const;
 
+/** Feature #7 (D-ext4): the extract result card's words. The file name and counts come from code (never a cell value). */
+export const EXTRACT_TERMS = {
+  download: "Download",
+  done: (rows: number, pages: number, name: string) => `Saved ${rows} ${rows === 1 ? "row" : "rows"} from ${pages} ${pages === 1 ? "page" : "pages"} to ${name}.`,
+  checked: "No problems found in the data.",
+  problems: "Please check these before you use the file:",
+  repaired: "The page had changed, so I matched the columns again by their names.",
+  cut: "The page had more rows than I can read; the rest was left out.",
+} as const;
+
 export const CONTROL_TERMS = {
   /** D-rev28: words for a live run whose task is not known: never handed to the run on a guess. */
   whichTask: (name: string) => `Is this for the running ${name} task, or a new task?`,

@@ -93,3 +93,12 @@ export function dbFileStore(o: { db?: Db; kp?: KeyProvider } = {}): ExtractFileS
     },
   };
 }
+
+// ── The seam ────────────────────────────────────────────────────────────────
+
+const slot = globalThis as unknown as { orcheshExtractFiles?: ExtractFileStore };
+/** The store the engine, the run page and the download route use. Default: the database. The integrator may wire lane/downloads here; a test sets a memory store. */
+export const extractFileStore = (): ExtractFileStore => (slot.orcheshExtractFiles ??= dbFileStore());
+export function setExtractFileStore(s: ExtractFileStore | undefined): void {
+  slot.orcheshExtractFiles = s;
+}

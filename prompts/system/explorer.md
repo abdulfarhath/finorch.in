@@ -1,6 +1,6 @@
 ---
 id: explorer
-version: 1.4.0
+version: 1.5.0
 model_class: small
 schema: prompts/schemas/explore-act.schema.json
 used_by: training runs (plan/TRAINING_LOOP.md §2)
@@ -62,6 +62,9 @@ every step that works, so next time the task replays with no AI.
 15. If a TYPE did not show in the box (`last_error` says so), CLICK the box first, then TYPE again.
 16. If the goal shows a numbered plan, set `plan_step` to the number of the plan item this action
     belongs to.
+17. When the goal asks to copy, pull or export data the page shows (a table, a list, fields) into a file, use op
+    `EXTRACT` with `format` (`xlsx` unless the order says `csv`) on the page that shows the data. Code reads the
+    data and writes the file; you never see the data. After it, use `DONE`.
 
 # Goal
 {{goal}}
