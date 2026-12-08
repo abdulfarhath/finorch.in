@@ -294,7 +294,10 @@ export class FakeExtension {
         return;
       }
       case "do": return this.runDo(f, raw, value);
-      case "extract": return this.runExtract(f);
+      case "extract":
+        // Test hook: the socket drops while the server waits for this call (no reply), then the worker reconnects.
+        if (this.dropOnExtract && (this.dropOnExtract === "any" || this.dropOnExtract === f.op)) { this.dropOnExtract = undefined; this.socket?.close(4001); return; }
+        return this.runExtract(f);
       case "gate":
         this.phase = this.phase === "stuck" ? "running" : this.phase;
         this.gate = f.gate;
@@ -455,6 +458,8 @@ export class FakeExtension {
    * click, AFTER the reply was sent (as the content script does). The log never holds a cell value.
    */
   private pendingClick?: Promise<void>;
+  /** Bench hook (M1): the next `extract` frame of this op (or any) gets no reply: the socket drops and reconnects. */
+  dropOnExtract?: "scan" | "read" | "next" | "any";
   private async runExtract(f: Extract<ServerFrame, { t: "extract" }>): Promise<void> {
     const tabOf = async () => { const t = await this.findRunTab(); return t?.dom ? t : undefined; };
     const log = (tab: Tab, op: string, reply: string) => this.acts.push({ runId: this.runId!, tabId: tab.id, url: tab.url, op, reply, at: tick() });

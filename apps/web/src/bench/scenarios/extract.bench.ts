@@ -6,14 +6,19 @@
  * writes the file, and the saved skill replays with no AI call. Rows:
  *   extract-map-from-labels-only, values-never-in-prompt, paginated-table-all-rows, type-validation-flags-bad-cells,
  *   replay-extract-no-ai, changed-page-repairs-map.
+ * Fix round 2 (review of 26748ad): moved-columns-code-fit-signed, changed-page-other-table-not-read,
+ *   prepare-mode-extract-first-page, lost-socket-extract-retries.
+ * The fake extension answers `extract` frames through the REAL relay and the real content-script logic (ext.ts).
  */
 import "../harness/env";
 import assert from "node:assert/strict";
 import { invoices, type InvoiceOptions } from "../../../../simulator/src/invoices";
 import { assertNoValues } from "@/lib/extract/leak";
+import { q } from "../harness/checks";
 import { csvRecords, filesOf, skillVersions, unzip, aiRows } from "../harness/extract-helpers";
 import { invoicesScript } from "../harness/explorer-policy";
 import { lastCard, lastRun, runSkill, savedSubagent } from "../harness/flows";
+import { POST as createRunRoute } from "@/app/api/runs/route";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -160,15 +165,104 @@ scenario("changed-page-repairs-map", { world: csvWorld(), invariants: { secrets:
   assert.equal(b.length, 25);
   assert.deepEqual(b.map((r) => r.amount), a.map((r) => r.amount), "the amount field reads the renamed column");
   assert.deepEqual(b.map((r) => r.invoice_no), a.map((r) => r.invoice_no), "the other fields still read their columns");
-  // The repaired map is saved as the next, signed version; the third run needs no AI.
-  const versions = await skillVersions(w, sub.id);
+  // M4: an AI repair is a DRAFT the owner saves (only a code fit is signed at once). The live version is still the first.
+  let versions = await skillVersions(w, sub.id);
+  const live0 = versions.filter((v) => v.status === "approved");
+  assert.equal(live0.length, 1, "one live version before the owner saves");
+  assert.equal(live0[0]!.version, 1, "an AI repair is not signed by itself");
+  assert.ok(live0[0]!.extractMaps[0]!.source.headers.includes("Amount"), "the live map still has the old header");
+  const drafts = versions.filter((v) => v.status === "draft");
+  assert.equal(drafts.length, 1, "the repaired map is one draft");
+  assert.ok(drafts[0]!.extractMaps[0]!.source.headers.includes("Invoice amount"), "the draft points at the new header");
+  assert.match(JSON.stringify((await w.human.cards()).map((c) => c.data)), /matched the columns again/, "the card says the columns were matched again");
+  // The owner saves it: the next, signed version; the third run needs no AI.
+  await w.human.save("invoice table");
+  versions = await skillVersions(w, sub.id);
   const live = versions.filter((v) => v.status === "approved");
   assert.equal(live.length, 1, "one live version");
-  assert.ok(live[0]!.version >= 2 && live[0]!.signed, "the repaired map is a new signed version");
+  assert.ok(live[0]!.version >= 2 && live[0]!.signed, "the saved repair is a new signed version");
   assert.ok(live[0]!.extractMaps[0]!.source.headers.includes("Invoice amount"), "the saved map points at the new header");
   const mark = w.model.log.length;
   const third = (await runSkill(w, sub.id, ORDER))!;
   assert.equal(third.status, "done");
   assert.deepEqual(runCalls(w, mark).map((r) => r.tool), [], "the third run (same new page) made no map, explorer or resolver request");
   assert.equal((await filesOf(w, third.id))[0]?.rows, 25);
+});
+
+scenario("moved-columns-code-fit-signed", { world: csvWorld(), invariants: { secrets: cellValues() } }, async (w) => {
+  const first = await learn(w);
+  const [file1] = await filesOf(w, first.id);
+  await w.human.save("invoice table");
+  const sub = await savedSubagent(w);
+  // The columns moved, no header was renamed: code alone fits the saved map.
+  w.invoices.layout = "v4";
+  const before = w.model.log.length;
+  const replay = (await runSkill(w, sub.id, ORDER))!;
+  assert.equal(replay.status, "done");
+  assert.deepEqual(runCalls(w, before).map((r) => r.tool), [], "zero AI requests for a column move");
+  assert.deepEqual((await aiRows(w, replay.id)).filter((p) => p !== "chat"), [], "no ai_usage row for the run");
+  const [file2] = await filesOf(w, replay.id);
+  assert.deepEqual(csvRecords(file2!.bytes), csvRecords(file1!.bytes), "the same fields, read from the moved columns");
+  const live = (await skillVersions(w, sub.id)).filter((v) => v.status === "approved");
+  assert.equal(live.length, 1);
+  assert.ok(live[0]!.version >= 2 && live[0]!.signed, "a code fit is signed at once as the next version");
+  assert.deepEqual(live[0]!.extractMaps[0]!.source.headers, ["Status", "Invoice No", "Customer", "Date", "Amount"], "the saved map follows the page's order");
+});
+
+scenario("changed-page-other-table-not-read", { world: csvWorld(), invariants: { secrets: cellValues() } }, async (w) => {
+  const first = await learn(w);
+  await w.human.save("invoice table");
+  const sub = await savedSubagent(w);
+  // The Invoices table is gone; a "Credit notes" table with the SAME headers is shown instead.
+  w.invoices.layout = "v3";
+  const before = w.model.log.length;
+  const replay = (await runSkill(w, sub.id, ORDER))!;
+  assert.notEqual(replay.id, first.id);
+  const asked = runCalls(w, before);
+  assert.deepEqual(asked.map((r) => r.tool), ["extraction_map"], "code did not fit it: one labels-only repair request");
+  assert.equal(asked[0]!.purpose, "repair");
+  assert.ok(asked[0]!.user.includes(`caption "Invoices"`) && asked[0]!.user.includes(`caption "Credit notes"`), "the request holds both captions");
+  assert.deepEqual(assertNoValues([asked[0]!.text], cellValues()), [], "no value in the request");
+  assert.deepEqual(await filesOf(w, replay.id), [], "the credit notes were NOT exported as the invoices");
+  assert.equal(replay.status, "needs_repair", "the run needs repair; the owner is asked");
+  assert.deepEqual((await skillVersions(w, sub.id)).filter((v) => v.status !== "retired" && v.version > 1), [], "no new version from a refused repair");
+});
+
+scenario("prepare-mode-extract-first-page", { world: csvWorld(), invariants: { secrets: cellValues() } }, async (w) => {
+  await learn(w);
+  await w.human.save("invoice table");
+  const sub = await savedSubagent(w);
+  // A prepare run (no acts, R12): the extract step reads the first page only and never presses Next page.
+  const res = await w.as(() => createRunRoute(new Request("http://app.bench.test/api/runs", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ subagentId: sub.id }),
+  })));
+  assert.equal(res.status, 201, await res.clone().text());
+  const { run } = (await res.json()) as { run: { id: string } };
+  await w.db.owner.execute(`update runs set mode = 'prepare' where id = '${run.id}'` as never);
+  const before = w.model.log.length;
+  await w.ext.start({ run_id: run.id, mode: "prepare", start_url: "https://invoices.test/invoices" });
+  await w.idle();
+  const got = (await w.allRuns()).find((r) => r.id === run.id)!;
+  assert.equal(got.status, "done", "the prepare run ends (the step is neither ticked by hand nor polled for ever)");
+  assert.deepEqual(w.ext.acts.filter((a) => a.runId === run.id && a.op === "EXTRACT_NEXT"), [], "Next page was never pressed");
+  const [file] = await filesOf(w, run.id);
+  assert.ok(file, "the first page was read into a file");
+  assert.equal(file.rows, 10, "the first page only");
+  assert.ok(file.problems >= 1, "the file is flagged partial");
+  assert.match(JSON.stringify(await w.human.cards()), /only read the first page/, "the owner is told");
+  assert.deepEqual(runCalls(w, before).map((r) => r.tool), [], "no AI call");
+});
+
+scenario("lost-socket-extract-retries", { world: csvWorld(), invariants: { secrets: cellValues() } }, async (w) => {
+  await learn(w);
+  await w.human.save("invoice table");
+  const sub = await savedSubagent(w);
+  // The socket drops while the server waits for the page's read: not "needs repair" and not a human step; it retries.
+  w.ext.dropOnExtract = "read";
+  const replay = (await runSkill(w, sub.id, ORDER))!;
+  assert.equal(replay.status, "done", `the run retried and ended done (status ${replay.status})`);
+  const [file] = await filesOf(w, replay.id);
+  assert.equal(file?.rows, 25, "the retry read the whole table");
+  const flagged = await q<{ n: number }>(w, `select count(*)::int as n from run_steps where run_id = '${replay.id}' and (failure_class is not null or method = 'human')`);
+  assert.equal(flagged[0]!.n, 0, "no failed or human step row");
 });
