@@ -15,7 +15,16 @@ export interface ExtractOutcome {
   stop: "end" | "repeat" | "max_pages" | "limit" | "no_source" | "next_failed" | "bad_map" | "read_failed";
 }
 
-export async function runExtract(port: ExtractPort, map: ExtractionMap, o?: { onPage?: (n: number, rows: number) => void }): Promise<ExtractOutcome> {
+/** Reads after a successful next click before the page is called "the same": the new page may still be loading. */
+export const SETTLE_TRIES = 8;
+const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
+
+export async function runExtract(
+  port: ExtractPort,
+  map: ExtractionMap,
+  o?: { onPage?: (n: number, rows: number) => void; /** Wait between re-reads after a next click (default 500 ms; tests pass 0). */ settleMs?: number },
+): Promise<ExtractOutcome> {
+  const settleMs = o?.settleMs ?? 500;
   const rows: string[][] = [];
   const seen = new Set<string>();
   const missing = new Set<string>();
@@ -23,16 +32,31 @@ export async function runExtract(port: ExtractPort, map: ExtractionMap, o?: { on
   let cut = false;
   const done = (stop: ExtractOutcome["stop"]): ExtractOutcome => ({ rows, pages, cut, missing: [...missing], stop });
 
+  let lastKey: string | undefined;
+  let afterNext = false;
   for (;;) {
-    let r;
-    try {
-      r = await port.read(map);
-    } catch {
-      return done("read_failed"); // the error text is dropped: it could carry page content
+    // After a next click the old page may still be shown (or the new one is loading): re-read until the page differs.
+    const tries = afterNext ? SETTLE_TRIES : 1;
+    let r: Awaited<ReturnType<ExtractPort["read"]>> | undefined;
+    let failed: ExtractOutcome["stop"] | undefined;
+    for (let t = 0; t < tries; t++) {
+      if (t > 0) await sleep(settleMs);
+      failed = undefined;
+      try {
+        r = await port.read(map);
+      } catch {
+        r = undefined;
+        failed = "read_failed"; // the error text is dropped: it could carry page content
+        continue;
+      }
+      for (const m of r.missing) missing.add(m);
+      if (!r.ok) { failed = r.error ?? "read_failed"; continue; }
+      if (!afterNext || r.page_key !== lastKey) break;
     }
-    for (const m of r.missing) missing.add(m);
-    if (!r.ok) return done(r.error ?? "read_failed");
+    if (failed) return done(failed);
+    if (!r || !r.ok) return done("read_failed");
     if (seen.has(r.page_key)) return done("repeat");
+    lastKey = r.page_key;
     seen.add(r.page_key);
     pages++;
     if (r.cut) cut = true;
@@ -55,5 +79,6 @@ export async function runExtract(port: ExtractPort, map: ExtractionMap, o?: { on
       clicked = false;
     }
     if (!clicked) return done("next_failed");
+    afterNext = true;
   }
 }

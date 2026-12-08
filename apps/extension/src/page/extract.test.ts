@@ -53,10 +53,24 @@ test("next: clicks the mapped control, never a gate control", async () => {
   document.getElementById("n")!.addEventListener("click", () => clicks++);
   document.querySelectorAll("button")[1]!.addEventListener("click", () => paid++);
   assert.deepEqual(await call({ type: "extract_next", map }), { ok: true, clicked: true });
+  await new Promise((r) => setTimeout(r, 5)); // the click runs after the reply
   assert.equal(clicks, 1);
   const pay = zExtractionMap.parse({ ...map, pagination: { next: { role: "button", label: "Pay now" }, max_pages: 3 } });
   assert.deepEqual(await call({ type: "extract_next", map: pay }), { ok: true, clicked: false });
   assert.equal(paid, 0);
+});
+
+test("next: the reply is sent before the click (a navigating link must not lose it)", async () => {
+  set(PAGE);
+  const order: string[] = [];
+  document.getElementById("n")!.addEventListener("click", () => order.push("click"));
+  const reply = await new Promise<unknown>((res) => {
+    onExtractMessage({ type: "extract_next", map }, OWN, (r) => { order.push("reply"); res(r); });
+  });
+  assert.deepEqual(reply, { ok: true, clicked: true });
+  assert.deepEqual(order, ["reply"]); // the click has not run yet when the reply is out
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(order, ["reply", "click"]);
 });
 
 test("next: a disabled or absent control is not clicked", async () => {

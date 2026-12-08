@@ -40,6 +40,8 @@ const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 const TABLE_ROLES = new Set(["table", "grid", "treegrid"]);
 const CELL_ROLES = new Set(["cell", "gridcell", "rowheader", "columnheader"]);
 const MIN_LIST_ITEMS = 2;
+const LABEL_TAGS = new Set(["dt", "label", "th", "legend", "caption", ...HEADINGS]);
+const LABEL_ROLES = new Set(["heading", "rowheader", "columnheader", "term"]);
 const ATTR_DEPTH = 12;
 
 export interface TableOpts {
@@ -93,6 +95,9 @@ function makeReader(opts: TableOpts) {
   return { hid, text, sq, byRef };
 }
 type Reader = ReturnType<typeof makeReader>;
+/** Rows are kept up to this many JSON characters (the page could be huge). */
+const ROW_CHARS = 4_000_000;
+type Got = Omit<Raw, "index" | "caption" | "el">;
 
 // ---------- shapes ----------
 
@@ -140,6 +145,10 @@ function shapeOf(rows: readonly (readonly string[])[], col: number): ColShape {
 interface Raw {
   kind: ExtractKind;
   index: number;
+  /** The source element (document order, for the next-page control search). */
+  el: DomLike;
+  /** The DATA elements of the source (rows / items / dd). A control inside one is a row action, never a pager. */
+  data: DomLike[];
   caption?: string;
   /** Display headers (value-like or empty ones replaced by `#<i+1>`). */
   headers: string[];
@@ -150,10 +159,16 @@ interface Raw {
   cut: boolean;
 }
 
+/** Text that is, or looks like, a value (id, number, date, mixed letters + digits): never shown to the AI as a label. */
+const valueLike = (t: string) => looksLikeValue(t) || isNumeric(t) || isDateShape(t) || isIdShape(t);
+// Residual risk (documented, accepted): header cells are treated as page labels, like control labels in core.ts
+// `keep(..., always)`. A pivot table whose column headers are plain names (no digits, no id shape), e.g. one column
+// per client, is still shown as headers. Only value-shaped headers become `#<i+1>`.
 const displayHeader = (raw: string, i: number): string => {
   const t = clipTo(squash(raw), EXTRACT_LIMITS.label);
-  return t === "" || looksLikeValue(t) ? `#${i + 1}` : t;
+  return t === "" || valueLike(t) ? `#${i + 1}` : t;
 };
+const isPlaceholder = (h: string) => /^#\d+$/.test(h);
 
 const cellRole = (c: DomLike) => roleAttr(c);
 const isCellEl = (c: DomLike) => {
@@ -175,18 +190,18 @@ const span = (c: DomLike, a: "colspan" | "rowspan") => {
   return Number.isFinite(v) && v > 1 ? Math.min(v, EXTRACT_LIMITS.cols) : 1;
 };
 
-/** Rows of a table element: tr / role=row below it, not inside a nested table. `thead` rows are flagged. */
-function tableRows(table: DomLike, rd: Reader): { row: DomLike; head: boolean }[] {
-  const out: { row: DomLike; head: boolean }[] = [];
-  const walk = (n: DomLike, head: boolean) => {
+/** Rows of a table element: tr / role=row below it, not inside a nested table. `thead` rows are flagged head, `tfoot` rows foot. */
+function tableRows(table: DomLike, rd: Reader): { row: DomLike; head: boolean; foot: boolean }[] {
+  const out: { row: DomLike; head: boolean; foot: boolean }[] = [];
+  const walk = (n: DomLike, head: boolean, foot: boolean) => {
     for (const c of elKids(n)) {
       if (rd.hid(c) === 1) continue;
-      if (isRowEl(c)) out.push({ row: c, head });
+      if (isRowEl(c)) out.push({ row: c, head, foot });
       else if (isTableEl(c)) continue;
-      else walk(c, head || tagOf(c) === "thead");
+      else walk(c, head || tagOf(c) === "thead", foot || tagOf(c) === "tfoot");
     }
   };
-  walk(table, false);
+  walk(table, false, false);
   return out;
 }
 const cellsOf = (row: DomLike, rd: Reader) => {
@@ -202,69 +217,135 @@ const cellsOf = (row: DomLike, rd: Reader) => {
   return out;
 };
 
-function captionOf(el: DomLike, rd: Reader, heading: string): string | undefined {
+/** A caption from <caption>, aria-label or aria-labelledby only (never a nearby heading: it can hold data). Value-like = dropped. */
+function captionOf(el: DomLike, rd: Reader): string | undefined {
   let cap = "";
   for (const c of elKids(el)) if (tagOf(c) === "caption") { cap = rd.sq(c); break; }
-  cap ||= squash(attr(el, "aria-label") ?? "") || rd.byRef(el) || heading;
+  cap ||= squash(attr(el, "aria-label") ?? "") || rd.byRef(el);
   cap = clipTo(cap, EXTRACT_LIMITS.label);
-  return cap && !looksLikeValue(cap) ? cap : undefined;
+  return cap && !valueLike(cap) ? cap : undefined;
+}
+
+interface Placed { cell: DomLike; r: number; c: number; cs: number; rs: number }
+/** Grid positions of every cell, honoring colspan and rowspan (a spanned position is skipped by the cells after it). */
+function placeGrid(rows: readonly (readonly DomLike[])[]): Placed[][] {
+  const occ = rows.map(() => new Set<number>());
+  return rows.map((cells, r) => {
+    const placed: Placed[] = [];
+    let p = 0;
+    for (const cell of cells) {
+      while (occ[r]!.has(p)) p++;
+      const cs = span(cell, "colspan");
+      const rs = span(cell, "rowspan");
+      placed.push({ cell, r, c: p, cs, rs });
+      for (let rr = r; rr < Math.min(r + rs, rows.length); rr++) for (let cc = p; cc < p + cs; cc++) occ[rr]!.add(cc);
+      p += cs;
+    }
+    return placed;
+  });
+}
+
+/**
+ * A row that holds only controls (a pager written as a list or a row of buttons) is not data: its controls stay
+ * visible to the control search. Any other row / item is data and its controls are row actions.
+ */
+function controlOnly(n: DomLike, rd: Reader): boolean {
+  let found = false;
+  const w = (c: DomLike, depth: number): string => {
+    if (c.nodeType === TEXT) return c.nodeValue ?? "";
+    if (!isEl(c) || depth > 3 * ATTR_DEPTH) return "";
+    if (SKIP_TAGS.has(tagOf(c)) || rd.hid(c) === 1) return "";
+    if (controlOf(c, rd)) { found = true; return ""; }
+    if (VALUE_TAGS.has(tagOf(c))) return "";
+    return kidsOf(c).map((k) => w(k, depth + 1)).join(" ");
+  };
+  const t = squash(kidsOf(n).map((k) => w(k, 0)).join(" "));
+  return found && t === "";
 }
 
 /** Table / grid -> Raw, or a fields source (2-column th/td rows), or undefined (no header, no rows). */
-function readTable(el: DomLike, rd: Reader, maxRows: number): Omit<Raw, "index" | "caption"> | undefined {
+function readTable(el: DomLike, rd: Reader, maxRows: number): Got | undefined {
   const rows = tableRows(el, rd);
-  const info = rows.map((r) => ({ ...r, cells: cellsOf(r.row, rd) })).filter((r) => r.cells.length > 0);
+  const info = rows.filter((r) => !r.foot).map((r) => ({ ...r, cells: cellsOf(r.row, rd) })).filter((r) => r.cells.length > 0);
   if (info.length === 0) return undefined;
   // fields: every row is exactly a label cell then a value cell
   if (info.every((r) => r.cells.length === 2 && isLabelCell(r.cells[0]!) && !isHeaderCell(r.cells[1]!) && !isLabelCell(r.cells[1]!) && !r.head)) {
     const headers = info.map((r, i) => displayHeader(rd.sq(r.cells[0]!), i));
-    return { kind: "fields", headers, rows: [info.map((r) => clipTo(rd.sq(r.cells[1]!), EXTRACT_LIMITS.cell))], rowCount: 1, cut: false };
+    return { kind: "fields", headers, rows: [info.map((r) => clipTo(rd.sq(r.cells[1]!), EXTRACT_LIMITS.cell))], rowCount: 1, cut: false, data: info.map((r) => r.row) };
   }
   const isHeaderRow = (r: (typeof info)[number]) => r.head || r.cells.every(isHeaderCell);
   const firstData = info.findIndex((r) => !isHeaderRow(r));
-  const headRows = info.slice(0, firstData < 0 ? info.length : firstData).filter(isHeaderRow);
-  const head = headRows[headRows.length - 1];
-  if (!head) return undefined;
-  const headCols: { text: string; pos: number }[] = [];
-  let pos = 0;
-  for (const c of head.cells) {
-    headCols.push({ text: rd.sq(c) || squash(attr(c, "aria-label") ?? "") || squash(attr(c, "title") ?? ""), pos });
-    pos += span(c, "colspan");
-  }
-  const headers = headCols.slice(0, EXTRACT_LIMITS.cols).map((h, i) => displayHeader(h.text, i));
-  const out: string[][] = [];
-  let rowCount = 0;
-  const carry = new Map<number, { text: string; left: number }>();
-  for (const r of info.slice(firstData < 0 ? info.length : firstData)) {
-    if (isHeaderRow(r)) continue;
-    const byPos = new Map<number, string>();
-    let p = 0;
-    const put = (k: number, t: string) => { for (let j = 0; j < k; j++) byPos.set(p + j, t); };
-    for (const c of r.cells) {
-      for (let g = carry.get(p); g && g.left > 0; g = carry.get(p)) { byPos.set(p, g.text); g.left--; p++; }
-      const t = clipTo(rd.sq(c), EXTRACT_LIMITS.cell);
-      const cs = span(c, "colspan");
-      put(cs, t);
-      const rs = span(c, "rowspan");
-      if (rs > 1) for (let j = 0; j < cs; j++) carry.set(p + j, { text: t, left: rs - 1 });
-      p += cs;
+  const H = firstData < 0 ? info.length : firstData;
+  if (H === 0) return undefined;
+  const grid = placeGrid(info.map((r) => r.cells));
+  // Header grid over ALL header rows: each column's header is the path of distinct header texts covering it, top to bottom.
+  const cover: (Placed | undefined)[][] = Array.from({ length: H }, () => []);
+  let width = 0;
+  for (let r = 0; r < H; r++) {
+    for (const pl of grid[r]!) {
+      width = Math.max(width, pl.c + pl.cs);
+      for (let rr = r; rr < Math.min(r + pl.rs, H); rr++) for (let cc = pl.c; cc < pl.c + pl.cs; cc++) cover[rr]![cc] = pl;
     }
-    for (let g = carry.get(p); g && g.left > 0; g = carry.get(p)) { byPos.set(p, g.text); g.left--; p++; }
-    rowCount++;
-    if (out.length < maxRows) out.push(headCols.slice(0, headers.length).map((h) => byPos.get(h.pos) ?? ""));
   }
-  return { kind: "table", headers, rows: out, rowCount, cut: rowCount > out.length };
+  const headText = (c: DomLike) => rd.sq(c) || squash(attr(c, "aria-label") ?? "") || squash(attr(c, "title") ?? "");
+  const headCols: { text: string; pos: number }[] = [];
+  for (let c = 0; c < width && headCols.length < EXTRACT_LIMITS.cols; c++) {
+    const bottom = cover[H - 1]![c];
+    if (bottom && bottom === cover[H - 1]![c - 1]) continue; // a colspan in the bottom header row: one column, the first
+    const parts: string[] = [];
+    const seenPl = new Set<Placed>();
+    let any = false;
+    for (let h = 0; h < H; h++) {
+      const pl = cover[h]![c];
+      if (!pl || seenPl.has(pl)) continue;
+      seenPl.add(pl);
+      any = true;
+      const t = clipTo(headText(pl.cell), EXTRACT_LIMITS.label);
+      if (t !== "" && !valueLike(t) && !parts.includes(t)) parts.push(t);
+    }
+    if (any) headCols.push({ text: parts.join(" / "), pos: c });
+  }
+  const headers = headCols.map((h, i) => displayHeader(h.text, i));
+  const out: string[][] = [];
+  const data: DomLike[] = [];
+  let rowCount = 0;
+  let chars = 0;
+  const carry = new Map<number, { text: string; left: number }>();
+  for (let ri = H; ri < info.length; ri++) {
+    const r = info[ri]!;
+    const byPos = new Map<number, string>();
+    for (const [cc, g] of carry) {
+      byPos.set(cc, g.text);
+      if (--g.left <= 0) carry.delete(cc);
+    }
+    if (isHeaderRow(r)) continue;
+    if (!controlOnly(r.row, rd)) data.push(r.row);
+    rowCount++;
+    if (out.length >= maxRows || chars >= ROW_CHARS) continue; // counted, not read
+    for (const pl of grid[ri]!) {
+      const t = clipTo(rd.sq(pl.cell), EXTRACT_LIMITS.cell);
+      for (let cc = pl.c; cc < pl.c + pl.cs; cc++) {
+        byPos.set(cc, t);
+        if (pl.rs > 1) carry.set(cc, { text: t, left: pl.rs - 1 });
+      }
+    }
+    const row = headCols.map((h) => byPos.get(h.pos) ?? "");
+    chars += JSON.stringify(row).length;
+    out.push(row);
+  }
+  return { kind: "table", headers, rows: out, rowCount, cut: rowCount > out.length, data };
 }
 
 /** dl: dt -> dd. Several dd after one dt are joined by a space. */
-function readDl(el: DomLike, rd: Reader): Omit<Raw, "index" | "caption"> | undefined {
+function readDl(el: DomLike, rd: Reader): Got | undefined {
   const pairs: { label: string; value: string }[] = [];
+  const dds: DomLike[] = [];
   const walk = (n: DomLike) => {
     for (const c of elKids(n)) {
       if (rd.hid(c) === 1 || tagOf(c) === "dl") continue;
       const t = tagOf(c);
       if (t === "dt") pairs.push({ label: rd.sq(c), value: "" });
-      else if (t === "dd") { const p = pairs[pairs.length - 1]; if (p) p.value = squash(`${p.value} ${rd.sq(c)}`); }
+      else if (t === "dd") { dds.push(c); const p = pairs[pairs.length - 1]; if (p) p.value = squash(`${p.value} ${rd.sq(c)}`); }
       else walk(c);
     }
   };
@@ -276,6 +357,7 @@ function readDl(el: DomLike, rd: Reader): Omit<Raw, "index" | "caption"> | undef
     rows: [pairs.map((p) => clipTo(p.value, EXTRACT_LIMITS.cell))],
     rowCount: 1,
     cut: false,
+    data: dds,
   };
 }
 
@@ -300,7 +382,9 @@ function itemPairs(item: DomLike, rd: Reader): { label: string; value: string }[
         if (next) { out.push({ label: rd.sq(c), value: rd.sq(next) }); i = ks.indexOf(next); }
         continue;
       }
-      const al = squash(attr(c, "aria-label") ?? "");
+      // An aria-label is a column label only on label-like markup (heading, term, header cell); on any other element it
+      // can name a person or a thing (an avatar), which is data.
+      const al = LABEL_TAGS.has(t) || LABEL_ROLES.has(roleAttr(c)) ? squash(attr(c, "aria-label") ?? "") : "";
       const v = rd.sq(c);
       if (al && v && !VALUE_TAGS.has(t)) { out.push({ label: al, value: v }); continue; }
       walk(c, depth + 1);
@@ -310,7 +394,7 @@ function itemPairs(item: DomLike, rd: Reader): { label: string; value: string }[
   return out;
 }
 
-function readList(el: DomLike, rd: Reader, maxRows: number): Omit<Raw, "index" | "caption"> | undefined {
+function readList(el: DomLike, rd: Reader, maxRows: number): Got | undefined {
   const items: DomLike[] = [];
   const walk = (n: DomLike) => {
     for (const c of elKids(n)) {
@@ -323,7 +407,7 @@ function readList(el: DomLike, rd: Reader, maxRows: number): Omit<Raw, "index" |
   if (items.length < MIN_LIST_ITEMS) return undefined;
   const labels: string[] = [];
   const parsed = items.map((it) => {
-    const pairs = itemPairs(it, rd).filter((p) => squash(p.label) !== "");
+    const pairs = itemPairs(it, rd).filter((p) => squash(p.label) !== "" && !valueLike(clipTo(squash(p.label), EXTRACT_LIMITS.label)));
     return pairs.length > 0 ? pairs : [{ label: "", value: rd.sq(it) }];
   });
   const rawHeaders: string[] = [];
@@ -332,11 +416,14 @@ function readList(el: DomLike, rd: Reader, maxRows: number): Omit<Raw, "index" |
   else rawHeaders.push(...labels.slice(0, EXTRACT_LIMITS.cols));
   const headers = rawHeaders.map((h, i) => displayHeader(h, i));
   const rows: string[][] = [];
+  let chars = 0;
   for (const ps of parsed) {
-    if (rows.length >= maxRows) break;
-    rows.push(rawHeaders.map((h) => clipTo(ps.find((p) => p.label === h)?.value ?? "", EXTRACT_LIMITS.cell)));
+    if (rows.length >= maxRows || chars >= ROW_CHARS) break;
+    const row = rawHeaders.map((h) => clipTo(ps.find((p) => p.label === h)?.value ?? "", EXTRACT_LIMITS.cell));
+    chars += JSON.stringify(row).length;
+    rows.push(row);
   }
-  return { kind: "list", headers, rows, rowCount: items.length, cut: items.length > rows.length };
+  return { kind: "list", headers, rows, rowCount: items.length, cut: items.length > rows.length, data: items.filter((it) => !controlOnly(it, rd)) };
 }
 const isListEl = (n: DomLike) => ["ul", "ol"].includes(tagOf(n)) || roleAttr(n) === "list";
 
@@ -344,23 +431,17 @@ const isListEl = (n: DomLike) => ["ul", "ol"].includes(tagOf(n)) || roleAttr(n) 
 function collect(root: DomLike, opts: TableOpts, maxRows: number): Raw[] {
   const rd = makeReader(opts);
   const out: Raw[] = [];
-  let heading = "";
   const visit = (n: DomLike) => {
     if (!isEl(n) || out.length >= EXTRACT_LIMITS.sources) return;
     const tag = tagOf(n);
     if (SKIP_TAGS.has(tag) || rd.hid(n) === 1) return;
-    if (HEADINGS.has(tag) || roleAttr(n) === "heading") {
-      const h = clipTo(rd.sq(n), EXTRACT_LIMITS.label);
-      heading = looksLikeValue(h) ? "" : h;
-    }
-    const before = heading;
-    let got: Omit<Raw, "index" | "caption"> | undefined;
+    let got: Got | undefined;
     if (isTableEl(n)) got = readTable(n, rd, maxRows);
     else if (tag === "dl") got = readDl(n, rd);
     else if (isListEl(n)) got = readList(n, rd, maxRows);
     if (got && got.headers.length > 0) {
-      const caption = captionOf(n, rd, before);
-      out.push({ ...got, index: out.length, ...(caption ? { caption } : {}) });
+      const caption = captionOf(n, rd);
+      out.push({ ...got, index: out.length, el: n, ...(caption ? { caption } : {}) });
     }
     for (const c of kidsOf(n)) visit(c);
   };
@@ -379,7 +460,7 @@ export function scanStructure(root: DomLike, opts: ScanOpts = {}): PageStructure
     rows: r.rowCount,
     shapes: r.headers.map((_, i) => shapeOf(r.rows, i)),
   }));
-  const controls = listControls(root, opts).map((c) => c.info);
+  const controls = listControls(root, opts, { skip: dataOf(raws) }).map((c) => c.info);
   return { url_path: clipTo(opts.url_path ?? "", 500), sources, controls };
 }
 
@@ -387,10 +468,11 @@ export function scanStructure(root: DomLike, opts: ScanOpts = {}): PageStructure
 
 interface Locatable { kind: ExtractKind; index: number; caption?: string | undefined; headers: readonly string[] }
 
-function matchCount(wanted: readonly string[], have: readonly string[]): number {
-  const pool = have.map(normLabel);
+/** `#k` placeholder headers (value-like or empty) carry no information: they do not count when `skip` is set. */
+function matchCount(wanted: readonly string[], have: readonly string[], skip: boolean): number {
+  const pool = have.map((h) => (skip && isPlaceholder(h) ? "\u0000" : normLabel(h)));
   let n = 0;
-  for (const w of wanted.map(normLabel)) {
+  for (const w of (skip ? wanted.filter((x) => !isPlaceholder(x)) : wanted).map(normLabel)) {
     const i = pool.indexOf(w);
     if (i >= 0) { n++; pool[i] = "\u0000"; }
   }
@@ -400,10 +482,12 @@ function matchCount(wanted: readonly string[], have: readonly string[]): number 
 function pick<T extends Locatable>(items: readonly T[], map: ExtractionMap): T | undefined {
   const want = map.source.headers;
   const cap = map.source.caption === undefined ? undefined : normLabel(map.source.caption);
+  const skip = want.some((w) => !isPlaceholder(w)); // a map of only placeholders can still match by placeholders
+  const need = skip ? want.filter((w) => !isPlaceholder(w)).length : want.length;
   const scored = items
     .filter((s) => s.kind === map.source.kind)
-    .map((s) => ({ s, m: matchCount(want, s.headers) }))
-    .filter((x) => x.m * 2 >= want.length && x.m > 0);
+    .map((s) => ({ s, m: matchCount(want, s.headers, skip) }))
+    .filter((x) => x.m * 2 >= need && x.m > 0);
   if (scored.length === 0) return undefined;
   const best = Math.max(...scored.map((x) => x.m));
   const tied = scored.filter((x) => x.m === best).map((x) => x.s);
@@ -419,7 +503,8 @@ export function findSource(sources: readonly SourceInfo[], map: ExtractionMap): 
 
 // ---------- controls ----------
 
-interface Control { el: DomLike; info: ControlInfo; disabled: boolean }
+interface Control { el: DomLike; info: ControlInfo; disabled: boolean; /** After the end of the mapped source in document order. */ after: boolean }
+const dataOf = (raws: readonly Raw[]) => new Set(raws.flatMap((r) => r.data));
 
 const BUTTON_INPUTS = new Set(["submit", "button"]);
 function controlOf(n: DomLike, rd: Reader): { role: "button" | "link"; labels: string[]; nested: boolean } | undefined {
@@ -452,26 +537,36 @@ function hasNested(n: DomLike, depth: number): boolean {
   return elKids(n).some((c) => HEADINGS.has(tagOf(c)) || ["img", "li", "svg"].includes(tagOf(c)) || hasNested(c, depth + 1));
 }
 
-function listControls(root: DomLike, opts: TableOpts): Control[] {
+interface ListOpts {
+  /** Data rows / items / dd values of the sources: no control inside is listed (row actions are not page controls). */
+  skip?: Set<DomLike>;
+  /** No cap and no dedupe (the next-page search must see every control). */
+  all?: boolean;
+  /** The mapped source: controls met after its subtree get `after`. */
+  src?: DomLike | undefined;
+}
+function listControls(root: DomLike, opts: TableOpts, lo: ListOpts = {}): Control[] {
   const rd = makeReader(opts);
   const out: Control[] = [];
   const seen = new Set<string>();
+  let passed = lo.src === undefined;
   const visit = (n: DomLike) => {
-    if (!isEl(n) || out.length >= EXTRACT_LIMITS.controls) return;
-    if (SKIP_TAGS.has(tagOf(n)) || rd.hid(n) === 1) return;
+    if (!isEl(n) || (!lo.all && out.length >= EXTRACT_LIMITS.controls)) return;
+    if (SKIP_TAGS.has(tagOf(n)) || rd.hid(n) === 1 || lo.skip?.has(n)) return;
     const c = controlOf(n, rd);
     if (c) {
       const label = clipTo(c.labels[0] ?? "", EXTRACT_LIMITS.label);
-      if (label && !looksLikeValue(label)) {
+      if (label && !valueLike(label)) {
         const disabled = attr(n, "disabled") !== null || n.disabled === true || attr(n, "aria-disabled") === "true";
         const key = `${c.role}|${normLabel(label)}|${disabled}`;
-        if (!seen.has(key)) {
+        if (lo.all || !seen.has(key)) {
           seen.add(key);
-          out.push({ el: n, disabled, info: { role: c.role, label, ...(disabled ? { disabled: true } : {}) } });
+          out.push({ el: n, disabled, after: passed, info: { role: c.role, label, ...(disabled ? { disabled: true } : {}) } });
         }
       }
     }
     for (const k of kidsOf(n)) visit(k);
+    if (n === lo.src) passed = true;
   };
   visit(root);
   return out;
@@ -486,19 +581,24 @@ function gated(n: DomLike, opts: TableOpts): boolean {
 }
 
 interface NextHit { el: DomLike; disabled: boolean }
-function locateNext(root: DomLike, map: ExtractionMap, opts: TableOpts): NextHit | undefined {
+/**
+ * The next-page control of the map: every control is searched (no cap); controls inside data rows are ignored. With
+ * several matches the one nearest AFTER the mapped source in document order wins, then the nearest before it.
+ */
+function locateNext(root: DomLike, map: ExtractionMap, opts: TableOpts, raws: readonly Raw[]): NextHit | undefined {
   const next = map.pagination?.next;
   if (!next) return undefined;
   const want = normLabel(next.label);
-  const hits = listControls(root, opts)
+  const src = pick(raws, map);
+  const hits = listControls(root, opts, { skip: dataOf(raws), all: true, src: src?.el })
     .filter((c) => c.info.role === next.role && normLabel(c.info.label) === want && !gated(c.el, opts));
-  const live = hits.find((h) => !h.disabled) ?? hits[0];
+  const live = hits.find((h) => h.after) ?? hits[hits.length - 1];
   return live ? { el: live.el, disabled: live.disabled } : undefined;
 }
 
 /** The enabled next-page control the map names (role + exact normalized label), or undefined (absent, disabled, a gate). */
 export function findNext(root: DomLike, map: ExtractionMap, opts: TableOpts = {}): DomLike | undefined {
-  const hit = locateNext(root, map, opts);
+  const hit = locateNext(root, map, opts, collect(root, opts, 0));
   return hit && !hit.disabled ? hit.el : undefined;
 }
 
@@ -512,7 +612,8 @@ const emptyResult = (error: "no_source" | "bad_map" | "read_failed"): ReadResult
 export function readSource(root: DomLike, map: ExtractionMap, opts: ReadOpts = {}): ReadResult {
   try {
     const maxRows = Math.min(opts.maxRows ?? EXTRACT_LIMITS.rowsPerPage, EXTRACT_LIMITS.rowsPerPage);
-    const src = pick(collect(root, opts, maxRows), map);
+    const raws = collect(root, opts, maxRows);
+    const src = pick(raws, map);
     if (!src) return emptyResult("no_source");
     const used = new Set<number>();
     const missing: string[] = [];
@@ -524,7 +625,7 @@ export function readSource(root: DomLike, map: ExtractionMap, opts: ReadOpts = {
       return i;
     });
     const rows = src.rows.map((r) => idx.map((i) => (i < 0 ? "" : r[i] ?? "")));
-    const hit = map.pagination ? locateNext(root, map, opts) : undefined;
+    const hit = map.pagination ? locateNext(root, map, opts, raws) : undefined;
     return {
       ok: true,
       missing,

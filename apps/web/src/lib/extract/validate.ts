@@ -7,7 +7,7 @@
 import type { ExtractColType, MapColumn } from "@orchesh/shared";
 
 export type ProblemKind =
-  | "empty_row" | "duplicate_row" | "bad_number" | "bad_date" | "bad_percent" | "bad_id" | "empty_cell" | "cut" | "no_rows" | "missing_column";
+  | "empty_row" | "duplicate_row" | "bad_number" | "bad_date" | "bad_percent" | "bad_id" | "empty_cell" | "cut" | "no_rows" | "missing_column" | "partial" | "ambiguous_date";
 /** `row` is the 1-based data row of the OUTPUT (after empty rows are dropped); `col` is a field name (or a header for missing_column). */
 export interface Problem { kind: ProblemKind; row?: number; col?: string; count?: number }
 /** number for number / money / percent (percent as shown: 18 for "18%"), "YYYY-MM-DD" for date, string otherwise, null for empty. */
@@ -81,13 +81,50 @@ function iso(y: number, m: number, d: number): string | undefined {
   return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
-/** dd/mm/yyyy, dd-mm-yyyy, dd.mm.yyyy (day first, India), yyyy-mm-dd, d Mon yyyy, dd-Mon-yyyy. Real calendar dates only. */
-export function parseDate(raw: string): string | undefined {
-  const s = raw.trim();
+/** A trailing time part (HH:MM[:SS[.fff]] [AM/PM] [Z]) is dropped before the date is read, like the page reader's date shape. */
+const TIME_TAIL = /(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\s*(?:[AaPp]\.?[Mm]\.?)?\s*Z?)$/;
+const stripTime = (raw: string) => raw.trim().replace(TIME_TAIL, "").trim();
+const NUMERIC_DATE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/;
+
+export type DateOrder = "dmy" | "mdy";
+/**
+ * Day-first or month-first of a column's numeric dates (dd/mm/yyyy or mm/dd/yyyy). If any first part is above 12 the
+ * column is day-first; else if any second part is above 12 it is month-first; both = a conflict (the minority cells are
+ * bad dates); neither = every cell is ambiguous: day-first (India), reported once.
+ */
+export function dateOrderOf(cells: readonly string[]): { order: DateOrder; conflict: Set<number>; ambiguous: boolean } {
+  let dayEv = 0;
+  let monEv = 0;
+  let amb = false;
+  const parts = cells.map((c) => NUMERIC_DATE.exec(stripTime(c)));
+  for (const m of parts) {
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a > 12) dayEv++;
+    else if (b > 12) monEv++;
+    else if (a !== b) amb = true;
+  }
+  if (dayEv > 0 && monEv > 0) {
+    const order: DateOrder = monEv > dayEv ? "mdy" : "dmy";
+    const conflict = new Set<number>();
+    parts.forEach((m, i) => {
+      if (!m) return;
+      if (order === "dmy" ? Number(m[2]) > 12 && Number(m[1]) <= 12 : Number(m[1]) > 12) conflict.add(i);
+    });
+    return { order, conflict, ambiguous: false };
+  }
+  if (monEv > 0) return { order: "mdy", conflict: new Set(), ambiguous: false };
+  return { order: "dmy", conflict: new Set(), ambiguous: dayEv === 0 && amb };
+}
+
+/** dd/mm/yyyy, dd-mm-yyyy, dd.mm.yyyy (day first, India; `mdy` for a month-first column), yyyy-mm-dd, d Mon yyyy, dd-Mon-yyyy. Real calendar dates only. */
+export function parseDate(raw: string, order: DateOrder = "dmy"): string | undefined {
+  const s = stripTime(raw);
   let m = /^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/.exec(s);
   if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]));
-  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(s);
-  if (m) return iso(year4(m[3]!), Number(m[2]), Number(m[1]));
+  m = NUMERIC_DATE.exec(s);
+  if (m) return order === "dmy" ? iso(year4(m[3]!), Number(m[2]), Number(m[1])) : iso(year4(m[3]!), Number(m[1]), Number(m[2]));
   m = /^(\d{1,2})(?:st|nd|rd|th)?[\s/.-]+(\p{L}+)\.?,?[\s/.-]+(\d{2}|\d{4})$/u.exec(s);
   if (m) {
     const mo = monthOf(m[2]!);
@@ -102,28 +139,38 @@ const BAD: Record<Exclude<ExtractColType, "text">, ProblemKind> = {
   number: "bad_number", money: "bad_number", percent: "bad_percent", date: "bad_date", id: "bad_id",
 };
 
-function parseCell(type: ExtractColType, s: string): Cell | undefined {
+function parseCell(type: ExtractColType, s: string, order: DateOrder = "dmy"): Cell | undefined {
   switch (type) {
     case "text": return s;
     case "number": case "money": return parseNumber(s);
     case "percent": return parsePercent(s);
-    case "date": return parseDate(s);
+    case "date": return parseDate(s, order);
     case "id": return /\s/.test(s) ? undefined : s;
   }
 }
 
-export function validateRows(columns: MapColumn[], raw: string[][], o: { cut?: boolean; missing?: string[] } = {}): Validated {
+/** How the page loop ended (`ExtractOutcome.stop`). Anything but "end" or "limit" means part of the table was not read. */
+export function validateRows(columns: MapColumn[], raw: string[][], o: { cut?: boolean; missing?: string[]; stop?: string } = {}): Validated {
   const all: Problem[] = [];
   const add = (p: Problem) => { all.push(p); };
   if (o.cut) add({ kind: "cut" });
   for (const h of o.missing ?? []) add({ kind: "missing_column", col: h });
+  if (o.stop !== undefined && o.stop !== "end" && o.stop !== "limit") add({ kind: "partial" });
+  // dates: one order per column, decided over all its cells
+  const dates = new Map<number, ReturnType<typeof dateOrderOf>>();
+  columns.forEach((c, i) => {
+    if (c.type !== "date") return;
+    const d = dateOrderOf(raw.map((r) => (r[i] ?? "").trim()));
+    dates.set(i, d);
+    if (d.ambiguous) add({ kind: "ambiguous_date", col: c.field });
+  });
 
   const rows: Cell[][] = [];
   const seen = new Set<string>();
   let emptyRows = 0;
   let dups = 0;
   let badCells = 0;
-  for (const r of raw) {
+  for (const [rawIdx, r] of raw.entries()) {
     const cells = columns.map((_, i) => (r[i] ?? "").trim());
     if (cells.every((c) => c === "")) { emptyRows++; continue; }
     const rowNo = rows.length + 1;
@@ -136,7 +183,8 @@ export function validateRows(columns: MapColumn[], raw: string[][], o: { cut?: b
         if (col.type !== "text") add({ kind: "empty_cell", row: rowNo, col: col.field });
         return null;
       }
-      const v = parseCell(col.type, s);
+      const dt = dates.get(i);
+      const v = dt?.conflict.has(rawIdx) ? undefined : parseCell(col.type, s, dt?.order);
       if (v !== undefined) return v;
       badCells++;
       add({ kind: BAD[col.type as Exclude<ExtractColType, "text">], row: rowNo, col: col.field });
@@ -165,6 +213,8 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 export function problemLines(p: Problem[], max = 8, more = 0): string[] {
   const lines: string[] = [];
   for (const x of p) if (x.kind === "no_rows") lines.push("No rows were found on the page");
+  for (const x of p) if (x.kind === "partial") lines.push("Only part of the table was read: the next page did not open.");
+  for (const x of p) if (x.kind === "ambiguous_date") lines.push(`Dates in ${x.col ?? ""} could be day-first or month-first; read as day-first.`);
   for (const x of p) if (x.kind === "cut") lines.push("The page had more rows than can be read; the rest was cut");
   for (const x of p) if (x.kind === "missing_column") lines.push(`The column "${x.col ?? ""}" was not found on the page`);
   for (const x of p) {
