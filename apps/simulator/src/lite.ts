@@ -5,11 +5,13 @@
 //   /lite/step/3  contact            (Step 3 of 3, Back / Next)
 //   /lite/submit  review + confirm box + the final "Submit" button (R4: the user's gate, or J3 "Click Submit?" Yes)
 //   /lite/result  reference number
+//   /lite/returns, /lite/upload, /lite/download/*  file work (lite-files.ts, feature #8)
 // Synthetic only: never a real portal, never real data. Values live in memory with the session cookie (server.ts).
 import { zEmail, zMobile, zPan, zPin } from "@orchesh/shared";
+import { type FileState, fileRoute } from "./lite-files.ts";
 import { LOGIN, SIM, STATES, button, captchaHtml, esc, fieldsHtml, form, layout, notice, validate, type Field } from "./pages.ts";
 
-type LiteOut = { html: string; status?: number } | { go: string };
+type LiteOut = { html: string; status?: number } | { go: string } | { download: { name: string; type: string; bytes: Buffer } };
 
 interface Lite {
   user: boolean;
@@ -18,13 +20,15 @@ interface Lite {
   done: Set<number>;
   /** Set once the application is submitted; the steps are then closed. */
   ref?: string;
+  /** Feature #8 file pages (lite-files.ts). */
+  files: FileState;
 }
 
 /** Lite state per simulator session (the session object is the key, so it goes with the cookie). */
 const states = new WeakMap<object, Lite>();
 const liteOf = (s: object): Lite => {
   let l = states.get(s);
-  if (!l) states.set(s, (l = { user: false, data: {}, done: new Set() }));
+  if (!l) states.set(s, (l = { user: false, data: {}, done: new Set(), files: {} }));
   return l;
 };
 
@@ -125,10 +129,13 @@ function submit(l: Lite, post: boolean, body: URLSearchParams): LiteOut {
 }
 
 /** /lite/* pages. `s` is the simulator session (its object only keys the lite state). */
-export function liteRoute(s: object, path: string, post: boolean, body: URLSearchParams): LiteOut {
+export function liteRoute(
+  s: object, path: string, post: boolean, body: URLSearchParams,
+  uploads: ReadonlyMap<string, { name: string; bytes: Buffer }> = new Map(), q: URLSearchParams = new URLSearchParams(),
+): LiteOut {
   const l = liteOf(s);
   if (path === "/lite/reset") {
-    states.set(s, { user: false, data: {}, done: new Set() });
+    states.set(s, { user: false, data: {}, done: new Set(), files: {} });
     return go("/lite/login");
   }
   if (path === "/lite/logout") {
@@ -138,6 +145,9 @@ export function liteRoute(s: object, path: string, post: boolean, body: URLSearc
   if (path === "/lite/login") return login(l, post, body);
   if (!l.user) return go("/lite/login");
   if (path === "/lite" || path === "/lite/") return go(l.ref ? "/lite/result" : nextOf(l));
+  // Feature #8: file pages (download / upload) work before and after the application is submitted.
+  const filePage = fileRoute(l.files, path, post, body, uploads, q, (t, m) => page(t, m) as never);
+  if (filePage) return filePage;
   if (l.ref && path !== "/lite/result") return go("/lite/result"); // submitted: the form is closed
   if (path === "/lite/result") {
     if (!l.ref) return go(nextOf(l));
