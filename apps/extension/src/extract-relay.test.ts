@@ -124,11 +124,25 @@ test("a read that timed out right after a next is NOT retried (only fast failure
   await relayExtract(frame("read"), d);
   assert.equal(calls, 1, "one wait, no second one");
   assert.deepEqual(sent, [{ t: "extract_reply", req_id: "req-12345678", ok: false, error: "timeout" }]);
-  // a fast failure first, then a timeout: the retry stops at the timeout
+  // a fast failure first, then a timeout: the retry stops at the timeout (a 700 ms budget for the whole op: room for one retry)
   calls = 0;
   sent.length = 0;
+  d.timeoutMs = 700;
   d.ask = () => { calls++; return calls === 1 ? Promise.reject(new Error("no receiver")) : new Promise(() => undefined); };
   await relayExtract(frame("read"), d);
   assert.equal(calls, 2);
   assert.deepEqual(sent, [{ t: "extract_reply", req_id: "req-12345678", ok: false, error: "timeout" }]);
+});
+
+test("round-4 L1: one deadline for the whole read: a LATE failure is not retried with a fresh full wait", async () => {
+  let t = 3_000_000;
+  const n = deps({ answer: { ok: true, clicked: true }, now: () => t, sleep: async (ms) => { t += ms; } });
+  await relayExtract(frame("next"), n.d);
+  let calls = 0;
+  const sent: OutFrame[] = [];
+  // a 20 s budget; the page answers "no" only after 19.5 s (still inside the retry window after the next): no time is left
+  const d: ExtractDeps = { ...n.d, send: (f) => { sent.push(f); }, timeoutMs: 20_000, ask: async () => { calls++; t += 19_500; throw new Error("late"); } };
+  await relayExtract(frame("read"), d);
+  assert.equal(calls, 1, "no second full wait after a late failure");
+  assert.deepEqual(sent, [{ t: "extract_reply", req_id: "req-12345678", ok: false, error: "no_page" }]);
 });

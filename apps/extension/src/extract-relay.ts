@@ -53,6 +53,10 @@ export async function relayExtract(f: ExtractFrame, d: ExtractDeps): Promise<voi
     ({ t: "extract_reply", req_id: f.req_id, ...extra }) as OutFrame;
   const fail = (error: string) => reply({ ok: false, error });
   let timedOut = false;
+  // Round-4 L1: ONE deadline for the whole op (every retry included): a late failure is not retried with a fresh full
+  // wait, so the relay always answers before the server's own wait ends (EXTRACT_TIMEOUTS.server > relay).
+  const now = d.now ?? Date.now;
+  const deadline = now() + (d.timeoutMs ?? EXTRACT_TIMEOUT_MS[f.op]);
   const attempt = async (): Promise<OutFrame> => {
     timedOut = false;
     try {
@@ -61,7 +65,7 @@ export async function relayExtract(f: ExtractFrame, d: ExtractDeps): Promise<voi
       const tabId = await d.findTab();
       if (tabId === undefined) return fail("no_page");
       const msg = f.op === "scan" ? { type: "extract_scan" } : { type: f.op === "read" ? "extract_read" : "extract_next", map: f.map };
-      const parsed = zPageReply.safeParse(await withTimeout(d.ask(tabId, msg), d.timeoutMs ?? EXTRACT_TIMEOUT_MS[f.op]));
+      const parsed = zPageReply.safeParse(await withTimeout(d.ask(tabId, msg), Math.max(0, deadline - now())));
       if (!parsed.success) return fail("bad_reply");
       const r = parsed.data;
       if (!r.ok) return fail(/^[a-z_]{1,40}$/.test(r.error) ? r.error : "read_failed");
@@ -84,6 +88,7 @@ export async function relayExtract(f: ExtractFrame, d: ExtractDeps): Promise<voi
     const sleep = d.sleep ?? defaultSleep;
     // Only a fast failure is retried: after a "timeout" the page is frozen or gone, and another full wait would outlast the server's.
     for (let i = 1; i < READ_RETRIES && "ok" in out && out.ok === false && !timedOut; i++) {
+      if (deadline - now() <= READ_RETRY_MS) break; // no time left for another try: answer now
       await sleep(READ_RETRY_MS);
       out = await attempt();
     }
