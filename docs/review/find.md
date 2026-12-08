@@ -2,9 +2,7 @@ STATUS: READY 2f85c16
 
 # lane/find review (cloud agent, 8 Dec 2026)
 
-Note on the sha: STATUS names the last code commit. The doc commit after it only adds this file. The branch could NOT be pushed from
-this session (the auto-mode classifier denied `git push`); the commits are in the worktree `../wt-find`, local branch `lane/find-work`,
-base `origin/lane/find` 57bcf00. The owner or the caller must run `git push origin lane/find-work:lane/find` (no force needed: it is a fast-forward).
+Note on the sha: STATUS names the last code commit (2f85c16); the later commits only add this file. Pushed to `origin/lane/find` (fast-forward from 57bcf00).
 
 ## History
 - 34b27f0 FIND WIP: finder layers 1-5, ask card, merge, migration 0024, bench. 95018ee, 57bcf00: db test for 0024.
@@ -70,7 +68,6 @@ After `git stash pop` all rows pass. Guards that pass either way: `review-pick-a
 D-find (the finder), D-find-review (fixes 1-5), D-find-journal (idx / when). Shortcuts 311-314 (also as `// shortcut:` comments).
 
 ## Open items
-- Push: not done (classifier denied). See the note at the top.
 - `lib/policy.ts` `freeMode` is still the stub of lane/free (shortcut 310); replace on merge.
 - Shortcuts 311-314: local hit uses the skill's own action as the order's action; a value with no slot stays as words in a template; the ask card drops the extend/repeat count; merge does not check a live run of the dropped skill.
 - A pick the user confirms wrongly is remembered as a phrasing (that is the design: the press is the user's answer); there is no "forget this phrasing" button yet.
