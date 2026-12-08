@@ -1,0 +1,143 @@
+// D-srv viewer: Page.startScreencast JPEG frames to one client, one frame in flight (the next is acked to Chrome only
+// when the client acked the last), quality adapts to the client's round trip. Input (mouse, wheel, keys, paste) goes to
+// Input.* ONLY while the user holds takeover; otherwise it is dropped and counted. The agent's own clicks do not pass
+// here: they come from the extension worker (and its gates).
+import { z } from "zod";
+import type { CdpEvent, CdpLike } from "./cdp.ts";
+
+const num = z.number().finite().min(-100000).max(100000);
+export const zClientMsg = z.discriminatedUnion("k", [
+  z.strictObject({ k: z.literal("ack"), seq: z.int().min(0) }),
+  z.strictObject({ k: z.literal("mouse"), type: z.enum(["move", "down", "up"]), x: num, y: num, button: z.enum(["left", "middle", "right", "none"]).default("none"), clicks: z.int().min(0).max(3).default(0), mods: z.int().min(0).max(15).default(0) }),
+  z.strictObject({ k: z.literal("wheel"), x: num, y: num, dx: num, dy: num }),
+  z.strictObject({ k: z.literal("key"), type: z.enum(["down", "up"]), key: z.string().max(32), code: z.string().max(32), text: z.string().max(8).optional(), mods: z.int().min(0).max(15).default(0), vk: z.int().min(0).max(255).optional() }),
+  z.strictObject({ k: z.literal("paste"), text: z.string().min(1).max(10_000) }),
+]);
+export type ClientMsg = z.infer<typeof zClientMsg>;
+
+export type ViewerOut =
+  | { t: "hello"; w: number; h: number; takeover: boolean }
+  | { t: "frame"; seq: number; data: string; w: number; h: number }
+  | { t: "takeover"; on: boolean }
+  | { t: "end"; why: string };
+
+export interface ViewerDeps {
+  cdp: CdpLike;
+  /** CDP session of the tab to show (the front tab), or undefined. */
+  session: () => string | undefined;
+  out: (m: ViewerOut) => void;
+  takeover: () => boolean;
+  now?: () => number;
+}
+
+const Q_MIN = 30;
+const Q_MAX = 80;
+
+export class Viewer {
+  quality = 60;
+  ignoredInput = 0;
+  private shown: string | undefined; // session the screencast runs on
+  private seq = 0;
+  private inflight: { seq: number; ackId: number; at: number; session: string } | undefined;
+  private ended = false;
+  private lastAdapt = Number.NEGATIVE_INFINITY;
+  private off: () => void;
+  private readonly now: () => number;
+
+  constructor(private readonly d: ViewerDeps) {
+    this.now = d.now ?? Date.now;
+    this.off = d.cdp.on((e) => this.onEvent(e));
+  }
+
+  get isEnded(): boolean {
+    return this.ended;
+  }
+
+  /** Begin (or move to the front tab). Safe to call often. */
+  async refresh(): Promise<void> {
+    if (this.ended) return;
+    const s = this.d.session();
+    if (s === this.shown) return;
+    if (this.shown) await this.d.cdp.send("Page.stopScreencast", {}, this.shown).catch(() => undefined);
+    this.shown = s;
+    this.inflight = undefined;
+    this.waiting = undefined;
+    if (s) await this.d.cdp.send("Page.startScreencast", { format: "jpeg", quality: this.quality, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }, s).catch(() => undefined);
+  }
+
+  private onEvent(e: CdpEvent): void {
+    if (this.ended || e.method !== "Page.screencastFrame" || !e.sessionId || e.sessionId !== this.shown) return;
+    const p = e.params as { data: string; sessionId: number; metadata?: { deviceWidth?: number; deviceHeight?: number } };
+    const frame = { ackId: p.sessionId, session: e.sessionId, data: p.data, w: p.metadata?.deviceWidth ?? 1280, h: p.metadata?.deviceHeight ?? 800 };
+    if (this.inflight) {
+      // One in flight: keep only the newest waiting frame; the older one is acked to Chrome so it keeps sending.
+      if (this.waiting) void this.d.cdp.send("Page.screencastFrameAck", { sessionId: this.waiting.ackId }, this.waiting.session).catch(() => undefined);
+      this.waiting = frame;
+      return;
+    }
+    this.push(frame);
+  }
+
+  private waiting: { ackId: number; session: string; data: string; w: number; h: number } | undefined;
+  private push(f: { ackId: number; session: string; data: string; w: number; h: number }): void {
+    const seq = ++this.seq;
+    this.inflight = { seq, ackId: f.ackId, at: this.now(), session: f.session };
+    this.d.out({ t: "frame", seq, data: f.data, w: f.w, h: f.h });
+  }
+
+  /** A client message (already JSON-parsed). Returns what was done, for the tests. */
+  async onClient(raw: unknown): Promise<"ack" | "input" | "ignored" | "bad"> {
+    const m = zClientMsg.safeParse(raw);
+    if (!m.success || this.ended) return "bad";
+    const c = m.data;
+    if (c.k === "ack") {
+      const f = this.inflight;
+      if (!f || f.seq !== c.seq) return "ack";
+      this.inflight = undefined;
+      this.adapt(this.now() - f.at);
+      await this.d.cdp.send("Page.screencastFrameAck", { sessionId: f.ackId }, f.session).catch(() => undefined);
+      const next = this.waiting;
+      this.waiting = undefined;
+      if (next && !this.ended) this.push(next);
+      return "ack";
+    }
+    // Input: only while the user holds takeover (the engine has paused the agent). Never otherwise.
+    if (!this.d.takeover()) {
+      this.ignoredInput++;
+      return "ignored";
+    }
+    const s = this.shown;
+    if (!s) return "ignored";
+    const mouseType = { move: "mouseMoved", down: "mousePressed", up: "mouseReleased" } as const;
+    if (c.k === "mouse") await this.d.cdp.send("Input.dispatchMouseEvent", { type: mouseType[c.type], x: c.x, y: c.y, button: c.button, clickCount: c.clicks, modifiers: c.mods }, s);
+    else if (c.k === "wheel") await this.d.cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: c.x, y: c.y, deltaX: c.dx, deltaY: c.dy }, s);
+    else if (c.k === "key")
+      await this.d.cdp.send("Input.dispatchKeyEvent", { type: c.type === "down" ? (c.text ? "keyDown" : "rawKeyDown") : "keyUp", key: c.key, code: c.code, modifiers: c.mods, ...(c.text && c.type === "down" ? { text: c.text } : {}), ...(c.vk ? { windowsVirtualKeyCode: c.vk } : {}) }, s);
+    else await this.d.cdp.send("Input.insertText", { text: c.text }, s);
+    return "input";
+  }
+
+  private adapt(rtt: number): void {
+    const t = this.now();
+    if (t - this.lastAdapt < 1500) return;
+    const q = rtt > 350 ? Math.max(Q_MIN, this.quality - 15) : rtt < 120 ? Math.min(Q_MAX, this.quality + 10) : this.quality;
+    if (q === this.quality) return;
+    this.quality = q;
+    this.lastAdapt = t;
+    const s = this.shown;
+    if (s) void this.d.cdp.send("Page.startScreencast", { format: "jpeg", quality: q, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }, s).catch(() => undefined);
+  }
+
+  /** The run is over (or the client left): stop the screencast, send nothing more. */
+  async end(why: string): Promise<void> {
+    if (this.ended) return;
+    this.ended = true;
+    this.off();
+    const s = this.shown;
+    this.shown = undefined;
+    this.inflight = undefined;
+    this.waiting = undefined;
+    if (s) await this.d.cdp.send("Page.stopScreencast", {}, s).catch(() => undefined);
+    this.d.out({ t: "end", why });
+  }
+}

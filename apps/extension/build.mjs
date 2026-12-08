@@ -2,12 +2,13 @@
 import { context, transform } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import process from "node:process";
 import { URL } from "node:url";
 
 const root = import.meta.dirname;
-const out = join(root, "dist");
+// D-srv: the server browser builds its own copy (APP_URL of the engine it talks to) without touching dist/.
+const out = process.env.EXT_OUT_DIR ? resolve(process.env.EXT_OUT_DIR) : join(root, "dist");
 // src/manifest.ts (no imports) is shared with its test: node 22 does not load .ts, so esbuild strips the types here.
 const { finalManifest } = await import(
   `data:text/javascript,${encodeURIComponent((await transform(readFileSync(join(root, "src/manifest.ts"), "utf8"), { loader: "ts", format: "esm" })).code)}`

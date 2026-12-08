@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { CdpEvent, CdpLike } from "./cdp.ts";
+import { chromeArgs, profileName } from "./chrome-launch.ts";
+import { BrowserHost, secretOk } from "./host.ts";
+import { Viewer, type ViewerOut } from "./viewer.ts";
+
+function fake() {
+  const calls: { method: string; params: Record<string, unknown>; sessionId?: string }[] = [];
+  const handlers = new Set<(e: CdpEvent) => void>();
+  const cdp: CdpLike = {
+    send: async (method, params, sessionId) => (calls.push({ method, params: (params ?? {}) as Record<string, unknown>, ...(sessionId ? { sessionId } : {}) }), {}),
+    on: (h) => (handlers.add(h), () => void handlers.delete(h)),
+    close: () => undefined,
+  };
+  const frame = (ackId: number) => handlers.forEach((h) => h({ method: "Page.screencastFrame", sessionId: "S1", params: { data: "AAAA", sessionId: ackId, metadata: { deviceWidth: 1280, deviceHeight: 800 } } }));
+  return { cdp, calls, frame };
+}
+const input = (t: "mouse" | "key" | "paste" | "wheel") =>
+  t === "mouse" ? { k: "mouse", type: "down", x: 5, y: 6, button: "left", clicks: 1 }
+  : t === "key" ? { k: "key", type: "down", key: "a", code: "KeyA", text: "a" }
+  : t === "wheel" ? { k: "wheel", x: 1, y: 1, dx: 0, dy: 100 }
+  : { k: "paste", text: "hello" };
+
+// input-ignored-without-takeover
+test("viewer: mouse, keys, wheel and paste are ignored without takeover and sent with it", async () => {
+  const f = fake();
+  const out: ViewerOut[] = [];
+  let takeover = false;
+  const v = new Viewer({ cdp: f.cdp, session: () => "S1", out: (m) => out.push(m), takeover: () => takeover });
+  await v.refresh();
+  for (const t of ["mouse", "key", "wheel", "paste"] as const) assert.equal(await v.onClient(input(t)), "ignored");
+  assert.equal(f.calls.filter((c) => c.method.startsWith("Input.")).length, 0, "no Input.* command without takeover");
+  assert.equal(v.ignoredInput, 4);
+  takeover = true;
+  for (const t of ["mouse", "key", "wheel", "paste"] as const) assert.equal(await v.onClient(input(t)), "input");
+  assert.deepEqual(f.calls.filter((c) => c.method.startsWith("Input.")).map((c) => c.method), ["Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.dispatchMouseEvent", "Input.insertText"]);
+  assert.equal(await v.onClient({ k: "mouse", type: "down", x: "x" }), "bad", "a malformed message is refused");
+});
+
+// frames-stop-on-run-end
+test("viewer: when the run ends the screencast stops and no frame goes out after", async () => {
+  const f = fake();
+  const out: ViewerOut[] = [];
+  const v = new Viewer({ cdp: f.cdp, session: () => "S1", out: (m) => out.push(m), takeover: () => false });
+  await v.refresh();
+  f.frame(1);
+  assert.equal(out.filter((m) => m.t === "frame").length, 1);
+  await v.end("run_ended");
+  assert.ok(f.calls.some((c) => c.method === "Page.stopScreencast" && c.sessionId === "S1"));
+  f.frame(2);
+  f.frame(3);
+  assert.equal(out.filter((m) => m.t === "frame").length, 1, "no frame after the end");
+  assert.equal(out.at(-1)?.t, "end");
+  assert.equal(await v.onClient({ k: "ack", seq: 1 }), "bad", "nothing is accepted after the end");
+});
+
+test("viewer: one frame in flight; the newest waits and goes out on the ack", async () => {
+  const f = fake();
+  const out: ViewerOut[] = [];
+  const v = new Viewer({ cdp: f.cdp, session: () => "S1", out: (m) => out.push(m), takeover: () => false });
+  await v.refresh();
+  f.frame(1);
+  f.frame(2);
+  f.frame(3);
+  assert.equal(out.filter((m) => m.t === "frame").length, 1);
+  await v.onClient({ k: "ack", seq: 1 });
+  const frames = out.filter((m): m is Extract<ViewerOut, { t: "frame" }> => m.t === "frame");
+  assert.equal(frames.length, 2, "the newest waiting frame goes out");
+  const acks = f.calls.filter((c) => c.method === "Page.screencastFrameAck").map((c) => c.params.sessionId);
+  assert.deepEqual(acks, [2, 1], "the superseded frame is acked to Chrome at once, the shown one when the client acks");
+});
+
+test("viewer: quality drops on a slow client and rises on a fast one", async () => {
+  const f = fake();
+  let now = 0;
+  const v = new Viewer({ cdp: f.cdp, session: () => "S1", out: () => undefined, takeover: () => false, now: () => now });
+  await v.refresh();
+  f.frame(1);
+  now = 800;
+  await v.onClient({ k: "ack", seq: 1 });
+  assert.equal(v.quality, 45);
+  now = 2800;
+  f.frame(2);
+  now = 2850;
+  await v.onClient({ k: "ack", seq: 2 });
+  assert.equal(v.quality, 55);
+});
+
+test("host: idle sessions close after 15 minutes, busy ones stay; the CDP port is 127.0.0.1 only", async () => {
+  let killed = 0;
+  const host = new BrowserHost({ profileRoot: "/x", dist: { extId: "a".repeat(32), version: "1", background: "", content: "", hook: "" }, appOrigin: "http://localhost", extOrigin: "chrome-extension://" + "a".repeat(32), secret: "s".repeat(20) });
+  const mk = (id: string, last: number, viewers = 0) => {
+    const s = { userId: id, lastActive: last, viewerCount: viewers, viewers: new Map(), takeover: false, cdp: { close() {} }, worker: { close() {}, browser: {} }, kill: () => void killed++ };
+    host.sessions.set(id, s as never);
+  };
+  const t = 10_000_000;
+  mk("idle", t - 16 * 60_000);
+  mk("fresh", t - 60_000);
+  mk("watched", t - 60 * 60_000, 1);
+  assert.deepEqual(await host.sweep(t), ["idle"]);
+  assert.equal(killed, 1);
+  assert.deepEqual([...host.sessions.keys()].sort(), ["fresh", "watched"]);
+  const args = chromeArgs("/d", { noSandbox: false }).join(" ");
+  assert.match(args, /--remote-debugging-address=127\.0\.0\.1/);
+  assert.match(args, /--remote-debugging-port=0/);
+  assert.equal(profileName("../../etc/passwd"), "______etc_passwd");
+  assert.equal(secretOk("x".repeat(20), "x".repeat(20)), true);
+  assert.equal(secretOk("y".repeat(20), "x".repeat(20)), false);
+  assert.equal(secretOk(undefined, "x".repeat(20)), false);
+  assert.equal(secretOk("short", "short"), false, "a short secret never authenticates");
+});

@@ -1087,3 +1087,23 @@ export const EXTEND_TERMS = {
     failed: "I could not show the result. What I learned is kept.",
   },
 } as const;
+
+/** D-srv: the browser pane on the run page (our server's Chrome shown live, or "running in your Chrome"). */
+export const BROWSER_TERMS = {
+  where: "Run in",
+  myChrome: "My Chrome",
+  finorchBrowser: "FINORCH browser",
+  runningLocal: "Running in your Chrome",
+  runHere: "Run it in the FINORCH browser",
+  connecting: "Connecting to the browser…",
+  live: "Live view",
+  takeOver: "Take over",
+  giveBack: "Give back",
+  youHaveIt: "You have the browser. The agent is paused.",
+  agentHasIt: "The agent is working. Press Take over to type or click yourself.",
+  ended: "The run is over, so the live view is closed.",
+  lost: "The live view was lost. Trying again…",
+  unavailable: "The browser is not available right now.",
+  canvasLabel: "Live view of the FINORCH browser",
+  stepShot: "Last step",
+} as const;

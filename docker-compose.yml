@@ -14,5 +14,26 @@ services:
       test: ["CMD-SHELL", "pg_isready -U orchesh"]
       interval: 5s
       retries: 10
+  # D-srv: the FINORCH browser host (Chrome for the server browser). Start it with: docker compose --profile browser up -d browser-host
+  # network_mode host: the host reaches the engine as http://localhost:${PORT} (the extension bundle only allows http for localhost);
+  # it binds 127.0.0.1:4300 and Chrome's DevTools port is 127.0.0.1 too, so nothing is reachable from outside this machine.
+  browser-host:
+    profiles: ["browser"]
+    build:
+      context: .
+      dockerfile: apps/browser-host/Dockerfile
+      args:
+        APP_URL: "http://localhost:${APP_PORT:-3100}"
+    network_mode: host
+    mem_limit: 1536m
+    shm_size: 512m
+    environment:
+      BROWSER_HOST_SECRET: "${BROWSER_HOST_SECRET:?set BROWSER_HOST_SECRET (16+ characters) in .env}"
+      APP_URL: "http://localhost:${APP_PORT:-3100}"
+      EXTENSION_ORIGIN: "${EXTENSION_ORIGIN:?set EXTENSION_ORIGIN in .env}"
+      HOST_BIND: "127.0.0.1"
+    volumes:
+      - browser_profiles:/data/profiles
 volumes:
+  browser_profiles:
   pgdata:
