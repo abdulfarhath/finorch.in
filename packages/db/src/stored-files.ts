@@ -8,7 +8,7 @@
  */
 import { and, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "./client.ts";
-import { storedFiles } from "./schema.ts";
+import { storedFiles, users } from "./schema.ts";
 
 /** Retention default (decided by cloud agent, 8 Dec 2026; DECISIONS_LOG D-dl-3): a stored file is kept 365 days. */
 export const STORED_FILE_RETENTION_DAYS = 365;
@@ -43,6 +43,19 @@ export interface NewStoredFile {
   sha256: string;
   s3Key: string;
   evidenceId?: string | null;
+  /** Override of the retention end (default: see `storedFileExpiry`). */
+  expiresAt?: Date;
+}
+
+/**
+ * M2 (D-dl-fix2-2): a file is kept 365 days, or the user's own `sessionRetentionDays` (users.settings, F-17) when that is
+ * shorter. A bad or missing setting means 365.
+ */
+export async function storedFileExpiry(tx: Tx, userId: string, now = new Date()): Promise<Date> {
+  const [u] = await tx.select({ s: users.settings }).from(users).where(eq(users.id, userId)).limit(1);
+  const d = (u?.s as { sessionRetentionDays?: unknown } | undefined)?.sessionRetentionDays;
+  const days = typeof d === "number" && Number.isInteger(d) && d > 0 ? Math.min(d, STORED_FILE_RETENTION_DAYS) : STORED_FILE_RETENTION_DAYS;
+  return new Date(now.getTime() + days * 86_400_000);
 }
 
 /** One new row; returns its id. A bad slot is dropped (never stored), the DB checks the rest. */
@@ -51,6 +64,7 @@ export async function insertStoredFile(tx: Tx, f: NewStoredFile): Promise<string
   const [row] = await tx.insert(storedFiles).values({
     userId: f.userId, runId: f.runId, stepId: f.stepId, clientRef: f.clientRef ?? null, slot, source: f.source,
     name: f.name, size: f.size, mime: f.mime, type: f.type, sha256: f.sha256, s3Key: f.s3Key, evidenceId: f.evidenceId ?? null,
+    expiresAt: f.expiresAt ?? (await storedFileExpiry(tx, f.userId)),
   }).returning({ id: storedFiles.id });
   return row!.id;
 }
@@ -136,4 +150,22 @@ export async function liveSlots(tx: Tx, limit = 50): Promise<{ slot: string; nam
   const seen = new Map<string, string>();
   for (const r of rows) if (r.slot && !seen.has(r.slot)) seen.set(r.slot, r.name);
   return [...seen].slice(0, limit).map(([slot, name]) => ({ slot, name }));
+}
+
+/**
+ * M2: soft delete every live file of these runs (a work session is deleted: its files follow, purged after the 30-day
+ * window like any delete). Call BEFORE the runs go (their `run_id` is set null then). Returns how many.
+ */
+export async function softDeleteRunFiles(tx: Tx, runIds: readonly string[], now = new Date()): Promise<number> {
+  if (!runIds.length) return 0;
+  const r = await tx.update(storedFiles).set({ deletedAt: now })
+    .where(and(inArray(storedFiles.runId, [...runIds]), isNull(storedFiles.deletedAt))).returning({ id: storedFiles.id });
+  return r.length;
+}
+
+/** M1: true when a SOFT-DELETED stored file is the twin of this evidence row (the owner deleted the kept file: the evidence copy is hidden too). */
+export async function evidenceTwinDeleted(tx: Tx, evidenceId: string): Promise<boolean> {
+  const [r] = await tx.select({ id: storedFiles.id }).from(storedFiles)
+    .where(and(eq(storedFiles.evidenceId, evidenceId), sql`${storedFiles.deletedAt} is not null`)).limit(1);
+  return !!r;
 }

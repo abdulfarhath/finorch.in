@@ -12,7 +12,7 @@
  *   - last, blobs older than a day that no row points to (blob written, row insert rolled back) are deleted.
  * Runs on the jobs pool (BYPASSRLS, A-16).
  */
-import { SessionError, asc, audit, blobDeletes, deleteSessionCascade, evidence, expireChatValues, gt, inArray, keysInStoredFiles, purgeDue, sql, storedFiles, workSessions, type Db } from "@orchesh/db";
+import { SessionError, and, asc, audit, blobDeletes, deleteSessionCascade, eq, evidence, expireChatValues, gt, inArray, keysInStoredFiles, purgeDue, sql, storedFiles, workSessions, type Db } from "@orchesh/db";
 import { blobStoreFromEnv, type BlobStore } from "@orchesh/vault";
 
 const BATCH = 1000;
@@ -102,7 +102,10 @@ async function purgeStoredFiles(db: Db): Promise<number> {
       const due = await tx.select({ id: storedFiles.id }).from(storedFiles).where(purgeDue()).limit(BATCH);
       if (!due.length) return 0;
       const rows = await tx.delete(storedFiles).where(inArray(storedFiles.id, due.map((d) => d.id)))
-        .returning({ userId: storedFiles.userId, key: storedFiles.s3Key });
+        .returning({ userId: storedFiles.userId, key: storedFiles.s3Key, evidenceId: storedFiles.evidenceId });
+      // M1 (D-dl-fix2-1): the evidence copy of a kept download goes with its file (same blob key), or the bytes would stay reachable.
+      const twins = rows.flatMap((r) => (r.evidenceId ? [r.evidenceId] : []));
+      if (twins.length) await tx.delete(evidence).where(and(inArray(evidence.id, twins), eq(evidence.kind, "download")));
       const keys = [...new Set(rows.map((r) => r.key))];
       const usedFiles = keys.length ? await tx.select({ k: storedFiles.s3Key }).from(storedFiles).where(inArray(storedFiles.s3Key, keys)) : [];
       const usedEvidence = keys.length ? await tx.select({ k: evidence.s3Key }).from(evidence).where(inArray(evidence.s3Key, keys)) : [];

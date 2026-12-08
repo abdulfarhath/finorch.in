@@ -5,7 +5,7 @@
 import "../../bench/harness/env";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blobDeletes, deleteSessionCascade, evidence, runs, sql, storedFiles, uuidv7, workSessions, eq } from "@orchesh/db";
+import { insertStoredFile, withUser, blobDeletes, deleteSessionCascade, evidence, runs, sql, storedFiles, uuidv7, workSessions, eq } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { benchDb } from "../../bench/harness/db";
 import { retentionJob } from "./retention";
@@ -73,6 +73,27 @@ test("deleting a work session keeps the owner's stored files (run link cleared) 
   const { keys } = await jobs.transaction((tx) => deleteSessionCascade(tx, { id: uid }, ws!.id));
   assert.deepEqual(keys, [kShot], "only the blob no stored file holds is queued for deletion");
   const [f] = await owner.select().from(storedFiles).where(eq(storedFiles.userId, uid));
-  assert.equal(f?.runId, null, "the file lives on, its run link cleared");
+  assert.ok(f?.deletedAt, "M2: the session's file is soft deleted with it (purged after the 30-day window)");
+  assert.equal(f?.runId, null, "the row lives on for the undo window, its run link cleared");
   assert.equal(f?.evidenceId, null);
+});
+
+test("M2: a stored file expires after 365 days, or sooner when the user's own session retention is shorter; M1: purge removes the evidence twin", async () => {
+  const { owner, app } = await benchDb();
+  const mkUser = async (settings: string) => {
+    const uid = uuidv7();
+    await owner.execute(sql`insert into users (id, email, name, email_verified, settings) values (${uid}, ${`x-${uid}@bench.test`}, 'X', true, ${settings}::jsonb)`);
+    return uid;
+  };
+  const add = (uid: string, extra: { evidenceId?: string } = {}) => withUser(app, uid, (tx) => insertStoredFile(tx, {
+    userId: uid, runId: null, stepId: null, source: "download", name: "a.pdf", size: 1, mime: "application/pdf", type: "pdf", sha256: "0".repeat(64), s3Key: `u/${uid}/r/x/${uuidv7()}`, ...extra,
+  }));
+  const days = async (id: string) => {
+    const [r] = await owner.select({ e: storedFiles.expiresAt, c: storedFiles.createdAt }).from(storedFiles).where(eq(storedFiles.id, id));
+    return Math.round((r!.e.getTime() - Date.now()) / DAY);
+  };
+  assert.equal(await days(await add(await mkUser("{}"))), 365, "default 365");
+  assert.equal(await days(await add(await mkUser('{"sessionRetentionDays": 30}'))), 30, "the user's shorter setting wins");
+  assert.equal(await days(await add(await mkUser('{"sessionRetentionDays": 1000}'))), 365, "a longer setting never extends it");
+  assert.equal(await days(await add(await mkUser('{"sessionRetentionDays": "abc"}'))), 365, "a bad setting means 365");
 });

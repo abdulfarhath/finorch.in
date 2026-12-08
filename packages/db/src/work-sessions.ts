@@ -14,7 +14,7 @@ import { textHash } from "@orchesh/snapshot";
 import { decryptField, encrypt, keyProviderFromEnv } from "@orchesh/vault";
 import { vaultSetCiphertext, type Tx } from "./client.ts";
 import { audit } from "./audit.ts";
-import { keysInStoredFiles } from "./stored-files.ts";
+import { keysInStoredFiles, softDeleteRunFiles } from "./stored-files.ts";
 import {
   SESSION_RETENTION_DAYS, aiUsage, chatTaskState, chatValues, evidence, gateEvents, messages, piiVault, profileValues, runFeedback, runSteps, runs, sessionFiles, sessionValues,
   teachSessions, users, workSessions,
@@ -226,6 +226,8 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
   const keys: string[] = [];
   let nMessages = 0;
   let nEvidence = 0;
+  // M2 (D-dl-fix2-2, replaces D-dl-a-2): the session's kept files are soft deleted with it (purged after the 30-day window).
+  const nFiles = await softDeleteRunFiles(tx, runIds);
   if (runIds.length) {
     // Cards name their run by id; messages carry no session link of their own.
     for (const id of runIds) {
@@ -256,7 +258,7 @@ export async function deleteSessionCascade(tx: Tx, user: { id: string }, session
   const counts = { values: values.length, files: files.length, runs: runIds.length, evidence: nEvidence, messages: nMessages };
   await audit(tx, {
     userId: user.id, actor: "user", action: "session.delete", target: sessionId,
-    detail: `${counts.values} values, ${counts.files} files, ${counts.runs} runs, ${counts.evidence} evidence, ${counts.messages} messages`,
+    detail: `${counts.values} values, ${counts.files + nFiles} files, ${counts.runs} runs, ${counts.evidence} evidence, ${counts.messages} messages`,
   });
   return { keys, counts };
 }

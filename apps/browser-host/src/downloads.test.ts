@@ -219,3 +219,34 @@ test("start empties a directory an earlier session left behind", async () => {
   await new ServerDownloads(fakeCdp().cdp, { dir }).start();
   assert.deepEqual(readdirSync(dir), []);
 });
+
+// L4: memory is bounded per user, and a list call never encodes or hands over bytes.
+test("search without an id lists items without bytes and keeps them for search({id})", async () => {
+  const t = await mk();
+  t.emit("Browser.downloadWillBegin", begin());
+  writeFileSync(join(t.dir, G1), PDF);
+  t.emit("Browser.downloadProgress", done());
+  await t.dl.idle();
+  const id = (t.created[0] as { id: number }).id;
+  const list = await t.dl.search();
+  assert.equal(list.length, 1);
+  assert.equal(list[0]!.finalUrl, "about:blank", "no data: URL bytes in a list");
+  assert.ok((await t.dl.search({ id }))[0]!.finalUrl.startsWith("data:application/pdf;base64,"), "a list call did not take the bytes");
+});
+
+test("held bytes are capped per user: the oldest finished file loses its bytes (file_unread), the newest keeps them", async () => {
+  const big = (c: string) => Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(400, c)]);
+  const t = await mk({ maxHeldBytes: 1000 }); // three files of ~409 bytes: the third pushes the first out
+  const guids = ["aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002", "aaaaaaaa-0000-4000-8000-000000000003"];
+  for (const [i, g] of guids.entries()) {
+    const b = big(String(i));
+    t.emit("Browser.downloadWillBegin", begin(g));
+    writeFileSync(join(t.dir, g), b);
+    t.emit("Browser.downloadProgress", done(g, b.length));
+    await t.dl.idle();
+  }
+  const ids = t.created.map((c) => (c as { id: number }).id);
+  assert.equal((await t.dl.search({ id: ids[0]! }))[0]!.finalUrl, "about:blank", "oldest: bytes dropped");
+  assert.ok((await t.dl.search({ id: ids[1]! }))[0]!.finalUrl.startsWith("data:"), "second still held");
+  assert.ok((await t.dl.search({ id: ids[2]! }))[0]!.finalUrl.startsWith("data:"), "newest still held");
+});

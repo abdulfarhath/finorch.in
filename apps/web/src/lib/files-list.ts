@@ -3,7 +3,7 @@
  * masked screenshots) across the user's sessions. Tx from `withRequestUser` (RLS). File metadata only: session
  * values are never read here (R2, R3).
  */
-import { and, desc, eq, evidence, inArray, isNotNull, isNull, listStoredFiles, runs, sessionFiles, skills, storedFiles, workSessions, type Tx } from "@orchesh/db";
+import { and, desc, eq, evidence, inArray, isNotNull, isNull, listStoredFiles, runs, sessionFiles, skills, sql, storedFiles, workSessions, type Tx } from "@orchesh/db";
 
 export const FILE_FILTERS = ["all", "uploads", "receipts", "evidence", "kept"] as const;
 export type FileFilter = (typeof FILE_FILTERS)[number];
@@ -66,7 +66,9 @@ export async function loadFiles(tx: Tx, filter: FileFilter, opts: { subagentId?:
       id: evidence.id, kind: evidence.kind, at: evidence.createdAt, runId: evidence.runId, sessionId: workSessions.id, sessionTitle: workSessions.title,
     }).from(evidence).innerJoin(runs, eq(runs.id, evidence.runId)).innerJoin(workSessions, eq(workSessions.id, runs.sessionId))
       .leftJoin(skills, eq(skills.id, runs.skillId))
-      .where(and(inArray(evidence.kind, [...kinds]), opts.subagentId ? eq(skills.subagentId, opts.subagentId) : undefined))
+      // M1: a kept download is listed once, as the stored file; its evidence twin (live or deleted) is not listed.
+      .where(and(inArray(evidence.kind, [...kinds]), opts.subagentId ? eq(skills.subagentId, opts.subagentId) : undefined,
+        sql`not exists (select 1 from stored_files sf where sf.evidence_id = ${evidence.id})`))
       .orderBy(desc(evidence.createdAt)).limit(FILES_LIMIT);
     // shortcut: evidence size is not stored (only the blob has it) — upgrade: add a size column when evidence is written (FX7.4)
     for (const r of rows) out.push({ ...r, fileName: null, size: null, source: "evidence" });

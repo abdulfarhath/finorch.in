@@ -53,7 +53,9 @@ export const KIND_LABEL: Record<string, string> = { screenshot: "Screenshot", re
 export const listEvidence = (tx: Tx, runId: string) =>
   tx.select({ id: evidence.id, kind: evidence.kind, stepId: evidence.stepId, sha256: evidence.sha256, s3Key: evidence.s3Key, createdAt: evidence.createdAt })
     .from(evidence)
-    .where(eq(evidence.runId, runId))
+    // M1: the evidence copy of a kept file the owner deleted is hidden (the stored file's delete wins).
+    .where(and(eq(evidence.runId, runId),
+      sql`not exists (select 1 from stored_files sf where sf.evidence_id = ${evidence.id} and sf.deleted_at is not null)`))
     .orderBy(asc(evidence.createdAt));
 
 /** Why an evidence moment has no screenshot (mirrors zEvidenceMissing in apps/extension/src/messages.ts). */

@@ -29,6 +29,8 @@ export const MEMORY_TTL_MS = 120_000;
 export const DISK_TTL_MS = 30 * 60_000;
 /** Downloads remembered per user (the oldest go first). */
 const MAX_ITEMS = 50;
+/** L4: bytes held in memory per user at once; over it the oldest finished files lose their bytes (the worker then notes `file_unread`). */
+export const MAX_HELD_BYTES = 30 * 1024 * 1024;
 
 /** The per-user download directory: next to, never inside, any Chrome profile. */
 export const downloadDirFor = (profileRoot: string, userId: string): string => join(profileRoot, "_downloads", profileName(userId));
@@ -70,6 +72,8 @@ export interface DownloadsOptions {
   /** true = refuse this URL (SSRF rules). A refused download is cancelled and never shown to the worker. */
   blocked?: (url: string) => Promise<boolean>;
   maxBytes?: number;
+  /** Total bytes of finished files held in memory (default MAX_HELD_BYTES). */
+  maxHeldBytes?: number;
   memoryTtlMs?: number;
   diskTtlMs?: number;
 }
@@ -81,6 +85,7 @@ export class ServerDownloads {
   readonly onChanged = event<[Delta]>();
   private readonly dir: string;
   private readonly max: number;
+  private readonly heldMax: number;
   private readonly memTtl: number;
   private readonly diskTtl: number;
   private readonly entries = new Map<number, Entry>();
@@ -93,6 +98,7 @@ export class ServerDownloads {
   constructor(private readonly cdp: CdpLike, private readonly o: DownloadsOptions) {
     this.dir = resolve(o.dir);
     this.max = o.maxBytes ?? DOWNLOAD_MAX_BYTES;
+    this.heldMax = o.maxHeldBytes ?? MAX_HELD_BYTES;
     this.memTtl = o.memoryTtlMs ?? MEMORY_TTL_MS;
     this.diskTtl = o.diskTtlMs ?? DISK_TTL_MS;
   }
@@ -131,20 +137,36 @@ export class ServerDownloads {
     return this.chain.then(() => undefined);
   }
 
-  /** chrome.downloads.search({id}). The bytes of a finished file are handed over once, as a data: URL (see file header). */
+  /**
+   * chrome.downloads.search. Only `search({id})` (one item) hands over a finished file's bytes, once, as a data: URL
+   * (see file header). A search without an id lists the items and never encodes or releases any bytes (L4).
+   */
   async search(q: { id?: number } = {}): Promise<DownloadItem[]> {
-    const all = q.id === undefined ? [...this.entries.values()] : [this.entries.get(q.id)].filter((x): x is Entry => !!x);
+    const one = q.id !== undefined;
+    const all = one ? [this.entries.get(q.id!)].filter((x): x is Entry => !!x) : [...this.entries.values()];
     return all.map((en) => {
       const out: DownloadItem = { ...en.item };
       if (en.item.state === "complete") {
         const mime = en.item.mime || "application/octet-stream";
-        // Bytes held: the worker reads them from this URL (readWay "data"). Not held (taken already, expired, unreadable,
-        // too big): a URL it can never fetch, so the host makes no request and the worker notes `file_unread`.
-        out.finalUrl = en.bytes ? `data:${mime};base64,${en.bytes.toString("base64")}` : "about:blank";
-        if (en.bytes) this.release(en);
+        // Bytes held and asked for by id: the worker reads them from this URL (readWay "data"). Otherwise (taken already,
+        // expired, evicted, unreadable, too big, or a list call): a URL it can never fetch, so the host makes no request.
+        out.finalUrl = one && en.bytes ? `data:${mime};base64,${en.bytes.toString("base64")}` : "about:blank";
+        if (one && en.bytes) this.release(en);
       }
       return out;
     });
+  }
+
+  /** L4: keep the held bytes of all finished files under the cap, dropping the oldest first (the entry stays, without bytes). */
+  private evictBytes(): void {
+    let held = 0;
+    for (const e of this.entries.values()) held += e.bytes?.length ?? 0;
+    for (const e of this.entries.values()) {
+      if (held <= this.heldMax) break;
+      if (!e.bytes) continue;
+      held -= e.bytes.length;
+      this.release(e);
+    }
   }
 
   // ── events ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -205,6 +227,7 @@ export class ServerDownloads {
       en.item.fileSize = size;
     }
     en.item.state = "complete";
+    this.evictBytes();
     clearTimeout(en.timer);
     en.timer = setTimeout(() => void this.expire(en, false), this.memTtl);
     en.timer.unref();
