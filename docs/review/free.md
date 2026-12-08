@@ -8,7 +8,7 @@ Head: WIP 9567e01 (round 4 paused, NOT gated). Last gated: 4663047 (round 3). Ba
 - Round 2 (4e37584): OK, MEDs on false/missed payment labels.
 - Round 3 (4663047): OK to merge. One MED regression found.
 
-## Pending (round 4, in the WIP commit, unfinished)
+## Round 4 (done in code, awaiting Opus delta review; items below were the pending list)
 1. MED: short-word anchor in `packages/snapshot/src/gates.ts` misses labels with a prefix/suffix: "🔒 Buy now", "🛒 Checkout", "Buy now - ₹499", "Secure checkout", "Proceed to checkout", "Subscribe to channel", "Upgrade to Pro", "Book now and save". Fix: allow a leading run of non-letters (`^[^\p{L}]*`, u flag), a separator before the price, and phrases "(proceed to|secure|express|go to) check ?out", "subscribe to …", "upgrade to …". Negatives must stay negative ("Check out this video", "Transfer chat", "Payments"). Unit test each.
 2. LOW: `submit(ting)?` in PAY_PHRASE so the rule "ask before submitting the order" is kept in free mode (memory test).
 3. LOW: bench row: training starts on a non-gov host, snapshot host becomes x.gov.in, Submit still asks in free mode (must fail if training.ts:1562 uses a constant host).
