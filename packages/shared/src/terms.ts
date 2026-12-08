@@ -843,6 +843,38 @@ export const PAGES_TERMS = {
   helpValues: "The AI never sees your values. It only names them; code types them into the page.",
 } as const;
 
+/**
+ * Lane rules #11: the run's audit trail (timeline on the run page, the HTML / PDF file, the retention setting).
+ * Names and labels only: a value shows as its name (session.x), never as the value.
+ */
+export const TRAIL_TERMS = {
+  title: "Run trail",
+  heading: "Trail",
+  empty: "No steps logged yet.",
+  noValues: "Values show only as their names. Nothing you typed is kept here.",
+  runLine: (id: string, status: string) => `Run ${id}, ${status}`,
+  madeLine: (at: string) => `Made ${at}`,
+  colNo: "No",
+  colTime: "Time",
+  colAction: "Action",
+  colTarget: "Target",
+  colValue: "Value name",
+  colOutcome: "Outcome",
+  colMs: "Took",
+  colNote: "Note",
+  downloadHtml: "Download as page",
+  downloadPdf: "Download as PDF",
+  retention: {
+    heading: "Run trail",
+    label: "Keep the trail of each run for",
+    help: "The trail lists each step with its target and outcome. It never holds what you typed. It is deleted with its run.",
+    days: (n: number) => `${n} days`,
+    withRun: "only while the run exists",
+    saved: "Saved.",
+    failed: "Could not save. Try again.",
+  },
+} as const;
+
 /** D-free (8 Dec 2026): the one switch on Settings › Profile. Words only; the rule is lib/policy.ts. */
 export const FREE_TERMS = {
   heading: "Free mode",

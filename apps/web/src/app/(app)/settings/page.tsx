@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
+import { eq, TRAIL_RETENTION_DAYS, users } from "@orchesh/db";
 import { SETTINGS_TERMS, SHELL_TERMS } from "@orchesh/shared";
 import { requireUser, withRequestUser } from "@/lib/session";
 import { freeMode } from "@/lib/policy";
 import { FreeModeToggle } from "./FreeModeToggle";
 import { OldAnchor } from "./OldAnchor";
 import { SavedDetails } from "./SavedDetails";
+import { TrailRetention } from "./TrailRetention";
 import { ThemeChoice } from "./ThemeChoice";
 
 export const metadata: Metadata = { title: SETTINGS_TERMS.pageTitle };
@@ -19,6 +21,10 @@ const T = SHELL_TERMS.settings;
 export default async function SettingsProfilePage() {
   const user = await requireUser();
   const free = await withRequestUser((tx, u) => freeMode(tx, u.id));
+  const trailDays = await withRequestUser(async (tx, u) => {
+    const [row] = await tx.select({ s: users.settings }).from(users).where(eq(users.id, u.id)).limit(1);
+    return row?.s.trailRetentionDays ?? TRAIL_RETENTION_DAYS;
+  });
   return (
     <>
       <OldAnchor />
@@ -31,6 +37,7 @@ export default async function SettingsProfilePage() {
       </section>
       <FreeModeToggle initial={free} />
       <SavedDetails />
+      <TrailRetention initial={trailDays} />
       <ThemeChoice />
     </>
   );

@@ -18,6 +18,7 @@ export * from "./skills.ts";
 export * from "./teach.ts";
 export * from "./work-sessions.ts";
 export * from "./run-values.ts";
+export { TRAIL_LABEL_MAX, TrailError, addTrail, guardTrail, trailCutoff, trailRows, type TrailInput, type TrailRow } from "./trail.ts";
 export * from "./chats.ts";
 export { listRunFeedback, saveRunFeedback } from "./feedback.ts";
 export {

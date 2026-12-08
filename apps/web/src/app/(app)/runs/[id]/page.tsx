@@ -5,8 +5,10 @@ import { RunError } from "@orchesh/db";
 import { TERMS } from "@orchesh/shared";
 import { extensionId } from "@/lib/extension-id";
 import { loadRunView } from "@/lib/run-view";
+import { loadTrail } from "@/lib/run-trail";
 import { withRequestUser } from "@/lib/session";
 import { RunLive } from "./RunLive";
+import { RunTrail } from "./RunTrail";
 
 import "./run.css";
 
@@ -20,10 +22,15 @@ export const metadata: Metadata = { title: TERMS.run };
 export default async function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const id = z.uuid().safeParse((await params).id);
   if (!id.success) notFound();
-  const view = await withRequestUser((tx) => loadRunView(tx, id.data)).catch((e: unknown) => {
+  const view = await withRequestUser(async (tx) => ({ view: await loadRunView(tx, id.data), trail: await loadTrail(tx, id.data) })).catch((e: unknown) => {
     if (e instanceof RunError) return null;
     throw e;
   });
   if (!view) notFound();
-  return <RunLive initial={view} extensionId={extensionId()} />;
+  return (
+    <>
+      <RunLive initial={view.view} extensionId={extensionId()} />
+      <RunTrail runId={id.data} rows={view.trail.rows} />
+    </>
+  );
 }

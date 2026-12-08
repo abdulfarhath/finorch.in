@@ -93,3 +93,11 @@
 .run-where { display: inline-flex; align-items: center; gap: var(--space-2xs); flex: none; font-size: var(--text-sm); color: var(--color-ink-2); }
 .run-where select { min-height: var(--control-xs); border-radius: 8px; border: 0; background: var(--color-paper-3); color: var(--color-ink); padding: 0 var(--space-xs); font: inherit; }
 .run-where select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* Lane rules #11: the run trail timeline (small, folded). */
+.run-trail { width: 100%; max-width: 640px; margin: var(--space-sm) auto 0; }
+.run-trail__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.run-trail__row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }
+.run-trail__row time { color: var(--muted, #666); font-variant-numeric: tabular-nums; }
+.run-trail__row.is-failed .run-note { color: var(--err, #b42318); }
+.run-trail__dl { font-size: 13px; }
