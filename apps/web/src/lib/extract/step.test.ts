@@ -136,3 +136,55 @@ test("a next page that does not open is shown to the owner as a partial read", a
   assert.equal(r.pages, 1);
   assert.ok(r.lines.some((l) => /only part of the table/i.test(l)), r.lines.join(" | "));
 });
+
+test("lost and stopped are their own failures (M1, L3): no file, no card, no map call", async () => {
+  const store = memoryFileStore();
+  setExtractFileStore(store);
+  const { PortLost } = await import("@orchesh/shared");
+  const { asks, mapAsk } = rig();
+  const gone: ExtractPort = { scan: async () => { throw new PortLost(); }, read: async () => { throw new PortLost(); }, next: async () => true };
+  assert.deepEqual(await extractOnce({ ...base, port: gone, map: answer() as ExtractionMap, mapAsk: mapAsk({}) }), { ok: false, why: "lost" });
+  const mid: ExtractPort = { ...port().p, read: async () => { throw new PortLost(); } };
+  assert.deepEqual(await extractOnce({ ...base, port: mid, map: answer() as ExtractionMap, mapAsk: mapAsk({}) }), { ok: false, why: "lost" });
+  assert.deepEqual(await extractOnce({ ...base, port: port().p, alive: async () => false, map: answer() as ExtractionMap, mapAsk: mapAsk({}) }), { ok: false, why: "stopped" });
+  assert.equal(asks.length, 0);
+  assert.deepEqual(await store.listForRun("u1", "r1"), []);
+});
+
+test("M4: a code fit (columns moved) is by code with zero AI; a re-pointed header is by ai", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { asks, mapAsk } = rig();
+  const moved: PageStructure = { ...structure(), sources: [{ ...structure().sources[0]!, headers: ["Amount", "Invoice No"], shapes: structure().sources[0]!.shapes.slice().reverse() }] };
+  const m = { ...(answer() as ExtractionMap), source: { kind: "table" as const, headers: ["Invoice No", "Amount"], index: 0, caption: "Invoices" } };
+  const p: ExtractPort = { ...port().p, scan: async () => moved, read: async (mm) => ({ ok: true, missing: [], rows: [mm.columns.map(() => "x")], next: "absent", page_key: KEY(5) }) };
+  const a = await extractOnce({ ...base, port: p, map: m, mapAsk: mapAsk({ none_reason: "not asked" }) });
+  assert.ok(a.ok && a.repaired && a.by === "code");
+  assert.equal(asks.length, 0);
+  const b = await extractOnce({ ...base, port: port("Invoice amount").p, map: answer() as ExtractionMap, mapAsk: mapAsk(answer("Invoice amount")) });
+  assert.ok(b.ok && b.repaired && b.by === "ai");
+});
+
+test("M3: a changed table place or caption counts as repaired, with a note; a caption the map never had does not", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const m = answer() as ExtractionMap;
+  const withCap = { ...m, source: { ...m.source, caption: "Invoices" } };
+  const s2: PageStructure = { ...structure(), sources: [{ ...structure().sources[0]!, index: 2 }] };
+  const a = await extractOnce({ ...base, port: { ...port().p, scan: async () => s2 }, map: withCap, mapAsk: mapAsk({}) });
+  assert.ok(a.ok && a.repaired && a.by === "code");
+  const b = await extractOnce({ ...base, port: port().p, map: m, mapAsk: mapAsk({}) }); // saved without caption, page has one
+  assert.ok(b.ok && !b.repaired);
+});
+
+test("D-ext7: firstPageOnly never presses next and says the file is partial", async () => {
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  let nexts = 0;
+  const p = port().p;
+  const r = await extractOnce({ ...base, port: { ...p, next: async () => { nexts++; return true; } }, firstPageOnly: true, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
+  assert.ok(r.ok);
+  assert.equal(nexts, 0);
+  assert.equal(r.pages, 1);
+  assert.ok(r.lines.some((l) => /only part of the table/i.test(l)));
+  assert.match((r.card.data as { markdown: string }).markdown, /only read the first page/);
+});
