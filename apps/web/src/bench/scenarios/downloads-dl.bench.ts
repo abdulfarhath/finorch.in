@@ -212,6 +212,7 @@ scenario("downloads:slot-from-other-run-holds-no-value", { world: { values: VALU
   assert.ok(w.model.log.length > before, "run B asked the explorer");
   const slotLines = seen.split("\n").filter((l) => /file\./.test(l)).join("\n");
   assert.ok(!/ramesh|kumar/i.test(slotLines), `run B's explorer never sees client A's name in a slot: ${slotLines.slice(0, 200)}`);
+  assert.ok(!/ramesh|kumar/i.test(seen), "no part of run B's model requests holds client A's name");
 });
 
 // fix3 M-B: the extension sends the id the step WILL get (stepIdOf(nextNo)); the act in flight is `a<n>`. A download that lands
