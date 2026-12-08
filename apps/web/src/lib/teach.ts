@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { AiError, call } from "@orchesh/ai-proxy";
 import {
   type TeachDraft, type TeachPlacement, type TeachStatus, type Tx,
-  agents, and, desc, eq, inArray, loadVerifiedSkill, profileBindHashes, profileValueRows, sessionNameOf, sessionNames, skills, subagents, teachSessions, withUser,
+  agents, and, desc, eq, inArray, isNull, loadVerifiedSkill, profileBindHashes, profileValueRows, sessionNameOf, sessionNames, skills, subagents, teachSessions, withUser,
 } from "@orchesh/db";
 import { type Binds, isSecretName, type Recipe, zAiPurpose, zBinds, zRecipe, zTrace, type Trace } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
@@ -156,7 +156,7 @@ async function liveDomains(tx: Tx, subagentIds: string[]): Promise<Map<string, s
  * (`agentId` null: ask once; until that card exists the caller falls back as before). lib/route-order.ts placeSkill.
  */
 export async function suggestPlacement(tx: Tx, recipe: Recipe, chatAgentId: string | null = null): Promise<TeachPlacement> {
-  const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId }).from(subagents);
+  const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId }).from(subagents).where(isNull(subagents.mergedInto));
   const domains = await liveDomains(tx, subs.map((s) => s.id));
   const onSite = subs.filter((s) => (domains.get(s.id) ?? []).some((d) => recipe.domains.includes(d)));
   const p = placeSkill({ chatAgentId, siteAgentIds: onSite.map((s) => s.agentId) });
@@ -171,7 +171,7 @@ export async function suggestPlacement(tx: Tx, recipe: Recipe, chatAgentId: stri
  * user has no agent yet. Names are for the result card's choice (ids and names only).
  */
 export async function draftPlace(tx: Tx, recipe: Recipe, chatAgentId: string | null) {
-  const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId }).from(subagents);
+  const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId }).from(subagents).where(isNull(subagents.mergedInto));
   const domains = await liveDomains(tx, subs.map((s) => s.id));
   const onSite = subs.filter((s) => (domains.get(s.id) ?? []).some((d) => recipe.domains.includes(d)));
   const all = await tx.select({ id: agents.id, name: agents.name }).from(agents).orderBy(desc(agents.createdAt));

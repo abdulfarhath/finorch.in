@@ -1192,7 +1192,7 @@ async function relearnStart(
  */
 async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, subagentId: string, order?: string, keepRunId?: string, action?: string): Promise<ExtStart | null> {
   // A skill merged into another is retired: no run starts on it (round 2, MED-2).
-  const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(and(eq(subagents.id, subagentId), isNull(subagents.mergedInto))).limit(1);
+  const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(and(eq(subagents.id, subagentId), isNull(subagents.mergedInto))).for("share").limit(1); // FOR SHARE: a merge (FOR UPDATE) and a start cannot race
   if (!s) throw new RunError("not_found", SKILL_MSG_TERMS.notFound);
   // D-rev25 (2, RC-9): [run it], the skill page's [Run], [run again]: a skill whose last 2 replays needed repair is not
   // replayed a third time. One line with [learn again] (carrying the skill) and [stop]; no run.
@@ -1507,7 +1507,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   // Round 2 (MED-2): a skill merged into another is retired. No re-learn and no extend of it (its next version would come back).
   for (const id of [t.relearn, t.extend?.extendOf]) {
     if (!id) continue;
-    const [m] = await tx.select({ into: subagents.mergedInto }).from(subagents).where(eq(subagents.id, id)).limit(1);
+    const [m] = await tx.select({ into: subagents.mergedInto }).from(subagents).where(eq(subagents.id, id)).for("share").limit(1);
     if (m?.into) throw new RunError("not_found", FIND_TERMS.gone);
   }
   const named = extractHosts(t.taskText)[0] ?? null;

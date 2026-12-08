@@ -32,9 +32,9 @@ export async function draftFromNotes(
   tx: Tx,
   r: { userId: string; runId: string; sessionId: string | null; skillId: string; before: SkillContent; notes: RepairNote[]; sign?: boolean },
 ): Promise<string | null> {
-  const [s] = await tx.select({ subagentId: skills.subagentId, name: subagents.name, agentId: subagents.agentId })
+  const [s] = await tx.select({ subagentId: skills.subagentId, name: subagents.name, agentId: subagents.agentId, merged: subagents.mergedInto })
     .from(skills).innerJoin(subagents, eq(subagents.id, skills.subagentId)).where(eq(skills.id, r.skillId)).limit(1);
-  if (!s) return null;
+  if (!s || s.merged) return null; // a merged-away skill takes no new version (round 3)
   const after = applyNotes(r.before, r.notes);
   const checked = parseCandidate(pretty(after));
   if ("errors" in checked) {

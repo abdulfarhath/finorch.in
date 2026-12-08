@@ -192,7 +192,7 @@ async function rankPlacement(tx: Tx, recipe: Recipe, excludeSubagentId?: string)
   const rows = await tx.select({ id: agents.id, name: agents.name, keywords: agents.keywords }).from(agents);
   const subs = (await tx.select({
     id: subagents.id, agentId: subagents.agentId, name: subagents.name, keywords: subagents.keywords, examples: subagents.examples,
-  }).from(subagents)).filter((s) => s.id !== excludeSubagentId);
+  }).from(subagents).where(isNull(subagents.mergedInto))).filter((s) => s.id !== excludeSubagentId);
   const domains = new Map<string, string[]>();
   for (const s of subs) {
     const live = await liveFiles(tx, s.id);

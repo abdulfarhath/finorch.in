@@ -19,6 +19,9 @@ import { aiUsage, and, approveAndSign, auditLog, eq, loadVerifiedSkill, orderPhr
 import { textHoldsValue } from "@orchesh/shared";
 import { appDb } from "@/lib/db";
 import { savedSkillList, routeSkill } from "@/lib/route-skill";
+import { loadCatalog } from "@/lib/orchestrator";
+import { routeCandidates } from "@/lib/known-subagent";
+import { draftFromNotes } from "@/lib/engine/replay-repair";
 import { describeInput, describeMissing } from "@/lib/skills/find/describe";
 import { MergeRefused, mergeSkills } from "@/lib/skills/find/merge";
 import { notePhrasing } from "@/lib/skills/find/store";
@@ -256,6 +259,7 @@ scenario("user-pick-saved-no-ask-next-time", {}, async (w) => {
   const again = await w.human.action({ type: "skill_pick", choice: "yes" }, w.human.chatId, ask.id);
   assert.match(String(again.error), /over/i);
   await w.human.newChat();
+  w.model.use({ route_skill: picks(NAME, "medium") }); // round 3: the user's pick wins only where the model is not sure (a sure, valid model pick is asked about)
   const before = modelCalls(w);
   await w.human.say("msg sunil how are you");
   assert.equal(modelCalls(w), before + 1, "the model reads the order once (round 2)");
@@ -601,17 +605,17 @@ scenario("review2-describe-backfill-error-does-not-abort-the-transaction", {}, a
   await w.db.owner.update(skills).set({ describedAt: null, description: null }).where(eq(skills.subagentId, sub.id));
   w.model.use({ skill_describe: describes });
   // A database error inside the describe (the write of the description is refused by a trigger).
-  await w.db.owner.execute(sql`create or replace function pg_temp_fail() returns trigger language plpgsql as $$ begin if new.description is not null then raise exception 'describe write refused'; end if; return new; end $$`);
-  await w.db.owner.execute(sql`create trigger describe_fail before update on skills for each row execute function pg_temp_fail()`);
   try {
+    await w.db.owner.execute(sql`create or replace function pg_temp_fail() returns trigger language plpgsql as $$ begin if new.description is not null then raise exception 'describe write refused'; end if; return new; end $$`);
+    await w.db.owner.execute(sql`create trigger describe_fail before update on skills for each row execute function pg_temp_fail()`);
     await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
       const n = await describeMissing(tx, { userId: w.user.id });
       assert.equal(n, 0, "the failed describe counts for nothing");
       assert.equal((await tx.select({ id: subagents.id }).from(subagents)).length > 0, true, "the caller's transaction still works (the page does not fail)");
     }));
   } finally {
-    await w.db.owner.execute(sql`drop trigger describe_fail on skills`);
-    await w.db.owner.execute(sql`drop function pg_temp_fail()`);
+    await w.db.owner.execute(sql`drop trigger if exists describe_fail on skills`);
+    await w.db.owner.execute(sql`drop function if exists pg_temp_fail()`);
   }
 });
 
@@ -626,6 +630,59 @@ scenario("review2-double-press-learn-new-starts-one-run", {}, async (w) => {
   assert.equal((await w.allRuns()).length, runs0 + 1, "one learning run, not two");
   assert.match(String(r1!.error ?? r2!.error), /over/i, "the second press is answered as a closed question (the card row stays locked until the first start commits)");
   await approveSend(w);
+});
+
+
+// ── round 3 (Opus review) ───────────────────────────────────────────────────────────────────────────────────────
+
+scenario("review3-past-phrasing-never-silently-beats-a-sure-model-pick", {}, async (w) => {
+  const a = await learn(w); // "Chat message sending": the user's phrasing points here
+  const b = await cloneSkill(w, a.id, { name: "Send a photo", description: "Sends a photo on WhatsApp.", examples: ["send a photo", "photo bhejo", "whatsapp a picture"] });
+  await ownPhrasing(w, a.id);
+  await w.human.newChat();
+  w.model.use({ route_skill: reads({ name: "Send a photo", confidence: "high" }) }); // the model is sure of B, the phrasing says A
+  const runs0 = (await w.allRuns()).length;
+  await w.human.say("msg ravi hello");
+  assert.equal(await newest(w, "known"), undefined, "A is not offered as if it were sure");
+  assert.equal((await w.allRuns()).length, runs0, "no replay");
+  const ask = await newest(w, "pick");
+  assert.ok(ask, "the user is asked");
+  assert.equal(ask.data.subagentId, a.id, "their own phrasing first");
+  assert.deepEqual((ask.data.others as { subagentId: string }[])[0]?.subagentId, b, "the model's pick second");
+  // Where the model is not sure, the user's own phrasing still wins.
+  await w.human.newChat();
+  w.model.use({ route_skill: reads({ name: "Send a photo", confidence: "medium" }) });
+  await w.human.say("msg sunil hi");
+  assert.equal((await newest(w, "known"))?.data.subagentId, a.id, "a model that is not sure does not beat the user's own phrasing");
+});
+
+scenario("review3-none-from-the-model-is-never-overridden", {}, async (w) => {
+  const a = await learn(w);
+  await ownPhrasing(w, a.id);
+  await w.human.newChat();
+  w.model.use({ route_skill: () => ({ skill_id: "none", site: "whatsapp.test", order_action: "send_message", skill_action: "send_message", fit: "same", confidence: "low" }) });
+  await w.human.say("msg ravi hello");
+  assert.equal(await newest(w, "known"), undefined, "the model said no skill: a past phrasing does not bring one back");
+  assert.equal(await newest(w, "pick"), undefined);
+  assert.ok((await w.allRuns()).every((r) => r.mode !== "replay"));
+});
+
+scenario("review3-merged-skill-is-out-of-every-list-and-takes-no-version", {}, async (w) => {
+  const a = await learn(w);
+  const x = await cloneSkill(w, a.id, { name: "Skill X", description: "Sends a note X.", examples: ["send note x", "note x please", "x note bhejo"] });
+  await w.as(() => withUser(appDb(), w.user.id, (tx) => mergeSkills(tx, w.user.id, { keepId: x, dropId: a.id })));
+  // Defence in depth: a signed approved version is left on the merged skill.
+  await w.db.owner.update(skills).set({ status: "approved" }).where(eq(skills.subagentId, a.id));
+  await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    assert.ok(!(await loadCatalog(tx)).subagents.some((s) => s.id === a.id), "the keyword router's catalog");
+    assert.ok(!(await routeCandidates(tx, WA, null)).some((s) => s.subagentId === a.id), "the known-skill candidates");
+    const [live] = await tx.select({ id: skills.id }).from(skills).where(eq(skills.subagentId, a.id));
+    const before = await loadVerifiedSkill(tx, live!.id);
+    const n0 = (await tx.select({ id: skills.id }).from(skills).where(eq(skills.subagentId, a.id))).length;
+    const out = await draftFromNotes(tx, { userId: w.user.id, runId: uuidv7(), sessionId: null, skillId: live!.id, before: { recipe: before.recipe, fieldmap: before.fieldmap, gates: before.gates } as never, notes: [], sign: true });
+    assert.equal(out, null, "a self-heal does not sign a new version into a merged skill");
+    assert.equal((await tx.select({ id: skills.id }).from(skills).where(eq(skills.subagentId, a.id))).length, n0, "no version written");
+  }));
 });
 
 // ── no word lists ──────────────────────────────────────────────────────────────────────────────────

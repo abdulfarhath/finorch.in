@@ -3,7 +3,7 @@
  * by lib/intent-match.ts). Call inside `withRequestUser`: RLS keeps other users' rows out. The order text is compared
  * in code only; the card shows the subagent's name, never a value.
  */
-import { and, chatAgentSkill, desc, eq, isNotNull, runs, skills, subagents, type Tx } from "@orchesh/db";
+import { and, chatAgentSkill, desc, eq, isNotNull, isNull, runs, skills, subagents, type Tx } from "@orchesh/db";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { knownMatch } from "./intent-match";
 import { routeOrder, type RouteResult, type RouteSkill } from "./route-order";
@@ -29,6 +29,7 @@ export async function routeCandidates(tx: Tx, order: string, include?: string | 
     id: subagents.id, agentId: subagents.agentId, name: subagents.name, examples: subagents.examples, keywords: subagents.keywords,
   }).from(subagents)
     .innerJoin(skills, and(eq(skills.subagentId, subagents.id), eq(skills.status, "approved"), isNotNull(skills.approvedAt), isNotNull(skills.kmsSignature)))
+    .where(isNull(subagents.mergedInto))
     .limit(MAX_SAVED);
   if (!saved.length) return [];
   // The order each subagent was learned from: the newest training run of any of its versions.

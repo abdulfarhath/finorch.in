@@ -7,7 +7,7 @@
  * keywords and examples only: never a session value (R2/R3).
  */
 import { AiError, type AiErrorCode } from "@orchesh/ai-proxy";
-import { agents, and, eq, isNotNull, skills, sql, subagents, aiUsage, type Tx } from "@orchesh/db";
+import { agents, and, eq, isNotNull, isNull, skills, sql, subagents, aiUsage, type Tx } from "@orchesh/db";
 import { zAiPurpose } from "@orchesh/shared";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import type * as S from "@/components/templates/schemas";
@@ -19,11 +19,11 @@ import { aiPick, keywordPick, type RouteCatalog, type RoutePick } from "./route-
 // ── Catalog (DB, under RLS) ────────────────────────────────────────────────
 
 // shortcut: the whole catalog (agents, sub-agents) is read for every message — upgrade: cache per user
-async function loadCatalog(tx: Tx, agentId?: string | null): Promise<RouteCatalog> {
+export async function loadCatalog(tx: Tx, agentId?: string | null): Promise<RouteCatalog> {
   let a = await tx.select({ id: agents.id, name: agents.name, keywords: agents.keywords }).from(agents);
   let s = await tx.select({
     id: subagents.id, agentId: subagents.agentId, name: subagents.name, keywords: subagents.keywords, examples: subagents.examples,
-  }).from(subagents);
+  }).from(subagents).where(isNull(subagents.mergedInto)); // a skill merged into another is retired: never routed to
   // "officer: auto" = every officer; a chosen officer limits the route to its soldiers.
   if (agentId && a.some((x) => x.id === agentId)) {
     a = a.filter((x) => x.id === agentId);

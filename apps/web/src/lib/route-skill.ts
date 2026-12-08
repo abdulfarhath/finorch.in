@@ -125,14 +125,20 @@ export async function routeSkill(
       { tx, userId: ctx.userId, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) },
     );
     let r = checkRoutePick(output, list, o.chatSite, o.prev); // D-rev27: the chat's stored action, never sent to the model
-    // The user's OWN earlier pick for these words (layer 1) wins over a different pick of the model, but only through the same check:
-    // the model's reading of the order (its action, site, fit, count) against the skill's stored action. A local hit never skips it.
+    // The user's OWN earlier pick for these words (layer 1) may replace the model's pick only where the model is weak: its pick was
+    // refused by checkRoutePick, or it is not sure. A "none" is never overridden (code, not only the prompt). Always through the same
+    // check: the model's reading of the order (action, site, fit, count) against the skill's stored action. If the model is sure of a
+    // DIFFERENT valid skill, the user is asked (their own pick first): a past phrasing never silently beats a sure, valid model pick.
     let ownPick = false;
-    if (local.kind === "hit" && local.layer === "phrasing" && local.skill.id !== r.skill?.id && local.skill.id !== output.skill_id) {
+    if (local.kind === "hit" && local.layer === "phrasing" && output.skill_id !== "none" && local.skill.id !== r.skill?.id && local.skill.id !== output.skill_id) {
       const act = await actionOf(tx, local.skill.id);
-      if (act) {
-        const mine = checkRoutePick({ ...output, skill_id: local.skill.id, skill_action: act }, list, o.chatSite, o.prev);
-        if (mine.skill) { r = mine; ownPick = true; }
+      const mine = act ? checkRoutePick({ ...output, skill_id: local.skill.id, skill_action: act }, list, o.chatSite, o.prev) : null;
+      if (mine?.skill) {
+        if (r.skill && checkConfidence(output.confidence) === "high") {
+          const f = { fit: mine.fit, extra: mine.extra, ...(mine.repeatCount !== undefined ? { repeatCount: mine.repeatCount } : {}) };
+          return { ...mine, skill: null, layer: "phrasing", ask: { candidate: mine.skill, second: r.skill, list }, ...f };
+        }
+        r = mine; ownPick = true;
       }
     }
     if (!r.skill) return r;

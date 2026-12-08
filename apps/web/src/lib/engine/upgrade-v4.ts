@@ -6,7 +6,7 @@
  * writes it as the next version, hashed and signed by code like a self-heal (D-core2-33). The old version stays
  * (retired), so it can be compared and restored. Labels, roles and hashes only; never a value (R2).
  */
-import { approveAndSign, writeSkillVersion, type SkillContent, type Tx } from "@orchesh/db";
+import { and, approveAndSign, eq, isNull, subagents, writeSkillVersion, type SkillContent, type Tx } from "@orchesh/db";
 import type { RecipeStep } from "@orchesh/shared";
 import type { Snapshot } from "@orchesh/snapshot";
 import { auditAs } from "../audit";
@@ -57,6 +57,8 @@ export async function upgradeSkill(t: Tx, r: {
     startUrl: await subagentStartUrl(t, r.subagentId), host: r.host, pageOf: r.seen.pageOf, acted: r.seen.acted, rows: r.seen.rows, tagOf: await tagsOfRun(t, r.runId),
   });
   if (!recipe) return null;
+  const [live] = await t.select({ id: subagents.id }).from(subagents).where(and(eq(subagents.id, r.subagentId), isNull(subagents.mergedInto))).limit(1);
+  if (!live) return null; // a merged-away skill takes no new version (round 3)
   const next = await writeSkillVersion(t, {
     userId: r.userId, subagentId: r.subagentId,
     files: { "recipe.json": recipe, "fieldmap.json": r.before.fieldmap, "gates.json": r.before.gates },
