@@ -64,6 +64,7 @@ import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWi
 import { MAX_BATCH } from "./explore-schema";
 import { extractOnce } from "../extract/step";
 import { EXTRACT_LOST_MAX } from "./extract-limits";
+import { setOrderAction } from "../order-action";
 import { gatewayExtractPort } from "../ws/extract-port";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
@@ -976,6 +977,9 @@ async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: str
       tr.lastError = undefined;
     });
     await appendRunCard(t, l.userId, l.sessionId, r.card, l.runId);
+    // Round-6 MED-A: an order read as `download` that copied a table IS an extract task now: the run's stored action
+    // follows what it did (a code fact), so later words read as `extract` ("make it xlsx") stay with this run.
+    if (cur.ls.orderAction === "download") await setOrderAction(t, l.runId, "extract");
   });
   l.snap = undefined;
   askSnapshot(l);

@@ -403,3 +403,15 @@ scenario("no-format-named-csv-order-writes-csv", {
   assert.match(file!.name, /\.csv$/, "the order asked for CSV");
   assert.equal(csvRecords(file!.bytes).length, 25);
 });
+
+scenario("download-order-that-copied-a-table-is-an-extract-task", { world: csvWorld(), invariants: { secrets: cellValues() } }, async (w) => {
+  // Round-6 MED-A: an order read as `download` whose run copied a table (no file of the site's own) is stored as an extract
+  // task (a code fact), so later words read as `extract` stay with this task.
+  await w.human.say("download the invoice table from the books site");
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "done");
+  assert.match(w.model.byTool("explore_act")[0]!.user, /If the site gives the asked file itself/, "the download order's goal line");
+  const [file] = await filesOf(w, run.id);
+  assert.ok(file, "the table was copied into a file");
+  assert.equal((run.loopState as { orderAction?: string }).orderAction, "extract", "the run's stored action follows what it did");
+});

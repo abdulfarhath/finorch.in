@@ -944,6 +944,8 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
       await rec(t, st, step.id, { pageSig, method, ms, aiTurns: 0, ok: true, failureClass: null });
       await confirmStep(t, st.runId, step.id);
       if (st.inFlight === step.id) st.inFlight = undefined;
+      // Round-6 MED-A: a replay for an order read as `download` that read a table is an extract task (a code fact).
+      if (st.orderAction === "download") st.orderAction = "extract";
       await saveState(t, st);
       if (st.sessionId) await writeReplayCard(t, st.userId, st.sessionId, r.card);
     });

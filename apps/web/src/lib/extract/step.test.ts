@@ -252,9 +252,28 @@ test("round-5 LOW-1: a saved first key of ANOTHER table does not flag this one a
   setExtractFileStore(memoryFileStore());
   const { mapAsk } = rig();
   // the first key was saved while reading another table (the explorer chose this one after a lost read)
-  const progress: { firstKey?: string; source?: string } = { firstKey: KEY(7), source: "table|Credit notes|Note No\u0001Amount" };
+  const progress: { firstKey?: string; source?: string } = { firstKey: KEY(7), source: "table|Note No\u0001Amount" };
   const r = await extractOnce({ ...base, port: port().p, progress, map: answer() as ExtractionMap, mapAsk: mapAsk({}) });
   assert.ok(r.ok);
   assert.ok(!r.lines.some((l) => /starts later/.test(l)), `lines: ${r.lines.join(" | ")}`);
   assert.equal(progress.firstKey, KEY(1), "this table's first key replaces the other table's");
+});
+
+test("round-6 MED-B: the same table with its caption dropped or reworded on a retry is still the same source", async () => {
+  const { sourceIdOf } = await import("./step");
+  const m = answer() as ExtractionMap;
+  const noCaption = { ...m, source: { ...m.source } } as ExtractionMap;
+  delete (noCaption.source as { caption?: string }).caption;
+  const reworded = { ...m, source: { ...m.source, caption: "Invoices, page 2 of 3" } } as ExtractionMap;
+  assert.equal(sourceIdOf(noCaption), sourceIdOf(m));
+  assert.equal(sourceIdOf(reworded), sourceIdOf(m));
+  assert.notEqual(sourceIdOf({ ...m, source: { ...m.source, headers: ["Note No", "Amount"] } } as ExtractionMap), sourceIdOf(m));
+  // a retry of the same table that starts on page 2, its map now without the caption: still flagged
+  setExtractFileStore(memoryFileStore());
+  const { mapAsk } = rig();
+  const progress: { firstKey?: string; source?: string } = { firstKey: KEY(1), source: sourceIdOf(m) };
+  const late: ExtractPort = { ...port().p, read: async (x) => port().p.read(x).then((r) => ({ ...r, page_key: KEY(5), next: "disabled" as const })) };
+  const r = await extractOnce({ ...base, port: late, progress, map: noCaption, mapAsk: mapAsk({}) });
+  assert.ok(r.ok);
+  assert.ok(r.lines.some((l) => /starts later/.test(l)), `lines: ${r.lines.join(" | ")}`);
 });

@@ -36,7 +36,7 @@ export const ORDERS: { re: RegExp; values: (m: RegExpExecArray) => Record<string
   },
   {
     // Feature #7: "pull the invoice table from the books site into Excel". The order gives no value.
-    re: /^(?:pull|copy|export)\b.*\binvoices?\b.*$/i,
+    re: /^(?:pull|copy|export|download)\b.*\binvoices?\b.*$/i,
     values: () => ({}),
     plan: ["Open the invoices page", "Read the invoice table into a file"],
   },
@@ -102,6 +102,7 @@ export function readOrderText(text: string): { site: string; action: string } {
     : /^(search|find|look up)\b/.test(head) ? "search"
     : /^(register|apply|file)\b/.test(head) ? "fill_form"
     : /^(pull|copy|export)\b/.test(head) ? "extract"
+    : /^download\b/.test(head) ? "download"
     : /\bsms\b/.test(head) ? "other"
     : /^(message|send|text|write|tell|ping)\b/.test(head) ? "send_message" : "other";
   return { site, action };
@@ -204,7 +205,7 @@ export const summaryPolicy: Policy = () => ({ summary: "The user gave orders in 
 
 export const orderSitePolicy: Policy = (req) => {
   const order = tagOf(req.text, "order").toLowerCase();
-  const url = /\b(?:pull|copy|export)\b.*\binvoice/i.test(order) ? "https://books.test/invoices" : /whatsapp/.test(order) ? "https://whatsapp.test/" : /youtube/.test(order) ? "https://youtube.test/" : /portal|lite/.test(order) ? "https://portal.test/lite/login" : null;
+  const url = /\b(?:pull|copy|export|download)\b.*\binvoice/i.test(order) ? "https://books.test/invoices" : /whatsapp/.test(order) ? "https://whatsapp.test/" : /youtube/.test(order) ? "https://youtube.test/" : /portal|lite/.test(order) ? "https://portal.test/lite/login" : null;
   return url ? { sites: [{ name: new URL(url).hostname, url, sure: true }] } : { sites: [] };
 };
 

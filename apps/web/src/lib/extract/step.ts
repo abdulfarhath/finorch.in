@@ -120,8 +120,12 @@ const STOP_NOTE: Partial<Record<ExtractOutcome["stop"], string>> = {
   first_page: EXTRACT_TERMS.firstPage, next_failed: EXTRACT_TERMS.nextFailed, max_pages: EXTRACT_TERMS.maxPages, limit: EXTRACT_TERMS.limit,
 };
 
-/** A source's identity across reads of one step (kind, caption, headers; not the page or its place). Labels only. */
-export const sourceIdOf = (m: ExtractionMap) => `${m.source.kind}|${m.source.caption ?? ""}|${m.source.headers.join("\u0001")}`;
+/**
+ * A source's identity across reads of one step: kind and headers, both set by code from the page (checkMap / fitMap).
+ * Not the caption (the AI may drop or reword it when a learning retry makes the map again; a pager caption changes per
+ * page) and not the place. Labels only.
+ */
+export const sourceIdOf = (m: ExtractionMap) => `${m.source.kind}|${m.source.headers.join("\u0001")}`;
 
 export async function extractOnce(i: ExtractIn): Promise<ExtractResult> {
   try {
