@@ -28,6 +28,7 @@ export async function onSkillRunStatus(runId: string, status: string): Promise<v
 const hooked = globalThis as unknown as { finorchWorkflowListenerHooked?: boolean };
 if (!hooked.finorchWorkflowListenerHooked) {
   hooked.finorchWorkflowListenerHooked = true;
+  // shortcut: only in-process run-status listeners tell the engine a skill run ended (as lib/runs.ts) — upgrade: Postgres LISTEN/NOTIFY so any app process resumes the workflow
   onRunStatus((runId, status) => {
     later("workflow resume", () => onSkillRunStatus(runId, status).catch((e: unknown) => console.error(`workflows: resume for run ${runId} failed:`, e instanceof Error ? e.name : "error")));
   });

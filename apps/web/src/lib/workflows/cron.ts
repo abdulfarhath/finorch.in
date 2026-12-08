@@ -100,6 +100,7 @@ export function nextDue(cron: string | Cron, after: Date): Date {
 }
 
 /** For the editor and the API: is this a schedule we can run? */
+// shortcut: no minimum schedule interval (`* * * * *` is allowed) — upgrade: refuse schedules more often than a set minimum (e.g. 15 minutes)
 export function checkCron(line: string): { ok: true } | { ok: false; error: string } {
   try {
     nextDue(line, new Date(0));

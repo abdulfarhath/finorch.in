@@ -11,6 +11,7 @@ import { WORKFLOW_TERMS as T } from "@orchesh/shared";
 import { cosine, embed } from "../skills/similar-core";
 import { workflowStore } from "./store";
 
+// shortcut: the chat match thresholds (0.45, margins 0.1 / 0.05) are fixed and not tuned on real orders — upgrade: tune them on a held-out set of real orders, like the L1 skill match
 export const WORKFLOW_MIN = 0.45;
 export const MARGIN = 0.1;
 export const SKILL_MARGIN = 0.05;
