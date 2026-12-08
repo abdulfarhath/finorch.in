@@ -11,7 +11,7 @@ CREATE TABLE "skill_vectors" (
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
   "user_id" uuid NOT NULL REFERENCES "users"("id"),
   "skill_id" uuid NOT NULL REFERENCES "skills"("id") ON DELETE CASCADE,
-  "subagent_id" uuid NOT NULL,
+  "subagent_id" uuid NOT NULL REFERENCES "subagents"("id") ON DELETE CASCADE,
   "method" text NOT NULL,
   "doc_hash" text NOT NULL,
   "vec" jsonb NOT NULL,

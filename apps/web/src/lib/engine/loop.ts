@@ -64,7 +64,7 @@ import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
-import { learnPost, learnPre, runLabelOf, type LearnCtx } from "../skills/step-learn";
+import { learnPostSafe, learnPreSafe, runLabelOf, type LearnCtx } from "../skills/step-learn";
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
@@ -838,17 +838,17 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   st.aiError = undefined;
   // FX6.1: a value or file the step needs is not in the session: ask first (no act, no AI turn, no cache write).
   if (await askMissing(st, step, false)) return true;
-  const pre = await learnPre(learnCtx(st), step, snap); // L2: the element that worked last time, the learned wait
+  const pre = await learnPreSafe(learnCtx(st), step, snap); // L2: the element that worked last time, the learned wait
   snap = pre.snap;
   const t0 = Date.now();
   const r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), healContext(st, pre.step), pre.step) : deps(st, pre.step));
   const ms = Date.now() - t0;
-  await learnPost(learnCtx(st), pre, step, { ok: r.ok, targetId: r.ok ? r.act.target_id : undefined, tries: r.aiTurns + 1, pageSig: snap.page_sig }); // L2
   // In replay the AI tier is the repair (R6: cache -> label rules -> AI repair -> you).
   const method = r.method === zStepMethod.enum.ai ? zStepMethod.enum.repair : r.method;
   const base = { pageSig: snap.page_sig, method, ms, aiTurns: st.stepTurns };
 
   if (r.ok) {
+    await learnPostSafe(learnCtx(st), pre, step, { ok: true, targetId: r.act.target_id, tries: r.aiTurns + 1, pageSig: snap.page_sig }); // L2
     tick(st, step, "code");
     await tx(st, async (t) => {
       await rec(t, st, step.id, { ...base, ok: true, failureClass: null });
@@ -859,7 +859,8 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
     if (!st.v4) noteSeen((st.seen ??= newSeen()), step, snap, st.host, r.act.target_id); // CORE2-3 follow-up: format 3 -> 4
     // M5 D4: the AI repair found the target under a new label: saved in the draft new version at the end of the run.
     // CORE2-3 (RC-8): a format 4 self-heal: the healed target (its label as a template) is the next skill version.
-    if (method === zStepMethod.enum.repair) {
+    // L2: a swap for a remembered element (the saved one was not on the page) is a repair too: the skill gets a draft.
+    if (method === zStepMethod.enum.repair || pre.swapped) {
       await noteChange(st, st.v4 ? await tx(st, (t) => healNote(t, st.runId, step, snap, r.act.target_id)) : targetNote(step, snap, r.act.target_id, st.valueHashes));
     }
     return false;
@@ -893,6 +894,8 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
       rec(t, st, step.id, { ...base, method: zStepMethod.enum.repair, ok: false, failureClass: "ai_error" }), "KEY_FAILED");
     return true;
   }
+  // L2 (M1): only now, after every pause / halt / gate / missing-data / AI-cap exit: a miss of the element itself counts.
+  await learnPostSafe(learnCtx(st), pre, step, { ok: false, failure: r.failure, execFailure: exec, pageSig: snap.page_sig });
   const failure = exec ?? r.failure;
   // A real change (F-12): a gate the saved steps do not have here, or a field with an error no saved step fills.
   // The user does this one step now; the change becomes a draft new version at the end of the run.

@@ -28,7 +28,6 @@ export const zSave = z.strictObject({
   place: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("agent"), agentId: z.uuid() }),
     z.strictObject({ kind: z.literal("new"), name: z.string().trim().min(2).max(40) }),
-    z.strictObject({ kind: z.literal("update"), subagentId: z.uuid() }),
   ]),
 });
 type SaveInput = z.infer<typeof zSave>;
@@ -65,20 +64,6 @@ export async function saveDraft(
   if (!sub) throw new SaveRefused(T.notFound);
   const others = await tx.select({ id: skills.id, status: skills.status }).from(skills).where(eq(skills.subagentId, sub.id));
   const newVersion = others.some((o) => o.id !== skill.id && o.status !== "draft");
-
-  // L1: [Update <skill>]: this draft (a skill of its own, so far) becomes the next version of a saved skill that means
-  // the same. It moves under that skill, is signed there (older approved version retired), and its empty shell goes.
-  if (place.kind === "update") {
-    if (newVersion || others.length !== 1) throw new SaveRefused(T.notFound);
-    const [old] = await tx.select({ id: subagents.id }).from(subagents).where(eq(subagents.id, place.subagentId)).for("update");
-    if (!old || old.id === sub.id) throw new SaveRefused(T.notFound);
-    const mine = await tx.select({ v: skills.version }).from(skills).where(eq(skills.subagentId, old.id));
-    await tx.update(skills).set({ subagentId: old.id, version: Math.max(0, ...mine.map((m) => m.v)) + 1 }).where(eq(skills.id, skill.id));
-    await tx.delete(subagents).where(eq(subagents.id, sub.id));
-    const signed = await deps.sign(tx, { skillId: skill.id, userId });
-    await auditAs(tx, who, "skill.update", old.id, `v${signed.version} · ${signed.contentHash.slice(0, 12)} · instead of a duplicate`);
-    return { subagentId: old.id, skillId: signed.id, version: signed.version, status: signed.status };
-  }
 
   if (!newVersion) {
     const files = await deps.files(tx, skill);

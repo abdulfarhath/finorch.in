@@ -14,8 +14,6 @@ import { keywordTokens } from "../teach-check";
 import { draftPlace } from "../teach";
 import { appendRunCard, resultCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
-import { sameSkillAs, textsOf } from "../skills/similar";
-import { savedSkillList } from "../route-skill";
 import type { FinishExtend, FinishExtendResult } from "./extend-types";
 import { draftSteps, tagsOfRun, type PageSeen } from "./learn-v4";
 
@@ -89,8 +87,6 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const relearnOf = own?.ls?.training?.relearnOf;
   const [old] = relearnOf ? await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents).where(eq(subagents.id, relearnOf)).limit(1) : [];
   if (old) return relearnDraft(tx, d, recipe, steps, fieldmap, gates, old);
-  // L1: a saved skill of the same meaning on the same site: the card offers [Update <skill>] next to [Save].
-  const similar = await sameSkillAs(tx, d.userId, { name, sites: d.domains, steps }, textsOf(await savedSkillList(tx)));
   const chat = own?.chatId ? await chatAgentSkill(tx, own.chatId) : null;
   const hint = chat?.agentId ?? d.agentId;
   const chatAgent = hint ? (await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, hint)))[0]?.id : undefined;
@@ -116,15 +112,15 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   }).returning({ id: subagents.id });
 
   const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": gates } });
-  return endWithDraft(tx, d, steps, skill.id, { name, agentId, ...(ask ? { ask } : {}), ...(similar ? { similar: { subagentId: similar.id, name: similar.name } } : {}) });
+  return endWithDraft(tx, d, steps, skill.id, { name, agentId, ...(ask ? { ask } : {}) });
 }
 
 /** The run ends `done` with its draft, and the result card with [Save] (the draft's name and agent). */
 async function endWithDraft(
-  tx: Tx, d: DraftInput, steps: Recipe["steps"], skillId: string, o: { name: string; agentId: string; ask?: unknown; similar?: { subagentId: string; name: string } },
+  tx: Tx, d: DraftInput, steps: Recipe["steps"], skillId: string, o: { name: string; agentId: string; ask?: unknown },
 ): Promise<string> {
   const skill = { id: skillId };
-  const { name, agentId, ask, similar } = o;
+  const { name, agentId, ask } = o;
   const [run] = await tx.select({ status: runs.status, loopState: runs.loopState }).from(runs).where(eq(runs.id, d.runId)).for("update");
   if (run && run.status !== "running" && run.status !== "ready_to_submit") await transition(tx, d.runId, "running");
   const ls = { ...(run?.loopState ?? {}), draftSkillId: skill.id, stepsExpected: steps.length };
@@ -136,7 +132,7 @@ async function endWithDraft(
   const description = [`${steps.length} steps saved, ${yours} yours (gates and steps you did).`, d.note].filter(Boolean).join(" ").slice(0, 160);
   // loop 9.6: the learning run's result card carries the name field and [Save] (no save_subagent card).
   const card = await resultCard(tx, d.runId, description);
-  const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : SKILL_MSG_TERMS.nameWithWord(name), agentId, ...(ask ? { choices: ask as never } : {}), ...(similar ? { similar } : {}) };
+  const save = { draftSkillId: skill.id, name: name.length >= 2 ? name : SKILL_MSG_TERMS.nameWithWord(name), agentId, ...(ask ? { choices: ask as never } : {}) };
   await appendRunCard(tx, d.userId, d.sessionId, { ...card, data: { ...(card.data as object), save } });
   return skill.id;
 }

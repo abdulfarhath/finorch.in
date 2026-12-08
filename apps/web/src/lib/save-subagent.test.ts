@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { getTableColumns } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import { skills, subagents, type SkillRow, type Tx } from "@orchesh/db";
-import { saveCardResult, saveDraft, SaveRefused, type SaveDeps } from "./save-subagent";
+import { saveCardResult, saveDraft, SaveRefused, zSave, type SaveDeps } from "./save-subagent";
+import { zTemplateAction } from "../components/templates/actions";
 
 const USER = "0190a000-0000-7000-8000-000000000001";
 const AGENT = "0190a000-0000-7000-8000-000000000002";
@@ -60,4 +61,11 @@ test("a skill that is not a draft is refused and not signed again", async () => 
   const f = fakeDb("approved");
   await assert.rejects(saveDraft(f.db, USER, input, f.deps), (e) => e instanceof SaveRefused);
   assert.equal(f.updates.length, 0);
+});
+
+test("H1: the client cannot name a skill to update (no `update` place): the one update path is lane/fixg's, with server checks", () => {
+  const base = { draftSkillId: DRAFT, name: "Chat message sending" };
+  assert.equal(zSave.safeParse({ ...base, place: { kind: "update", subagentId: SUB } }).success, false, "the save intent refuses it");
+  assert.equal(zTemplateAction.safeParse({ type: "subagent_save", ...base, place: { kind: "update", subagentId: SUB } }).success, false, "the card action refuses it");
+  assert.equal(zSave.safeParse({ ...base, place: { kind: "new", name: "Chat message sending" } }).success, true);
 });
