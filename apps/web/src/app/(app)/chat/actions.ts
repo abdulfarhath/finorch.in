@@ -2095,7 +2095,15 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         const out = await withRequestUser(async (tx, user) => {
           const r = await answerOwnerAsk(tx, user.id, a.askId, a.yes);
           if (!r) return null;
-          for (const x of [r, ...r.also]) await retryBlock(tx, x.workflowRunId, x.blockId); // MED-1: every run that waited on this question
+          // MED-1: every run that waited on this question. Each in its own savepoint: an unexpected throw in one run rolls back
+          // only that run's step, never the answer or the other runs (the name of the error is logged, nothing else).
+          for (const x of [r, ...r.also]) {
+            try {
+              await tx.transaction((sp) => retryBlock(sp, x.workflowRunId, x.blockId));
+            } catch (e) {
+              console.error("workflows: a run could not be resumed after the answer:", e instanceof Error ? e.name : "error");
+            }
+          }
           await auditAs(tx, who(user), a.yes ? "workflow.ask_yes" : "workflow.ask_no", a.askId);
           return a.yes ? EMAIL_HTTP_TERMS.answeredYes : EMAIL_HTTP_TERMS.answeredNo;
         });

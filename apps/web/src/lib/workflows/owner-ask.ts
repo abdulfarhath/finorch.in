@@ -68,7 +68,11 @@ export async function postOwnerAsk(
   return { kind: "ask_owner", askId, note: o.kind === "email" ? "Waiting for you to say yes to a new address." : "Waiting for you to say yes to a new web address." };
 }
 
-export interface OwnerAnswer { workflowRunId: string; workflowId: string; blockId: string; yes: boolean }
+export interface OwnerAnswer {
+  workflowRunId: string; workflowId: string; blockId: string; yes: boolean;
+  /** Free mode was off at answer time: this run was NOT answered, its link was cut; resuming it posts its own card. */
+  reask?: boolean;
+}
 /** The answer, and (MED-1) the other runs of the same workflow that waited on the same question: each is resumed by the caller. */
 export interface OwnerAnswered extends OwnerAnswer { also: OwnerAnswer[] }
 type Hook = (tx: Tx, answer: OwnerAnswer) => Promise<void>;
@@ -107,19 +111,26 @@ export async function answerOwnerAsk(tx: Tx, userId: string, askId: string, yes:
   // the answer is remembered per workflow) any other pending ask whose targets this answer covers. Explicit user_id on top of RLS.
   const covers = sql`${workflowAsks.targetHashes} <@ array[${sql.join(ask.targetHashes.map((h) => sql`${h}`), sql`, `)}]::text[]`;
   const sameQuestion = remember ? and(eq(workflowAsks.kind, ask.kind), covers) : undefined;
-  const others = await tx.update(workflowAsks)
+  // D-cc2 / D-wf8: free mode is off now, so the answer is for THIS run + block only. A run linked to this card was not asked
+  // itself: its link row is dropped and the caller resumes it, which asks it again with a card of its own.
+  const unlinked = remember ? [] : await tx.delete(workflowAsks)
+    .where(and(eq(workflowAsks.userId, userId), eq(workflowAsks.viaAskId, ask.id), eq(workflowAsks.status, "pending"))).returning();
+  const others = remember ? await tx.update(workflowAsks)
     .set({ status: yes ? "yes" : "no", answeredAt: sql`now()`, updatedAt: sql`now()` })
     .where(and(
       eq(workflowAsks.userId, userId), eq(workflowAsks.workflowId, ask.workflowId), eq(workflowAsks.status, "pending"), ne(workflowAsks.id, ask.id),
       or(eq(workflowAsks.viaAskId, ask.id), sameQuestion),
-    )).returning();
+    )).returning() : [];
   const answer: OwnerAnswered = {
     workflowRunId: ask.workflowRunId, workflowId: ask.workflowId, blockId: ask.blockId, yes,
-    also: others.map((o) => ({ workflowRunId: o.workflowRunId, workflowId: o.workflowId, blockId: o.blockId, yes })),
+    also: [
+      ...others.map((o) => ({ workflowRunId: o.workflowRunId, workflowId: o.workflowId, blockId: o.blockId, yes })),
+      ...unlinked.map((o) => ({ workflowRunId: o.workflowRunId, workflowId: o.workflowId, blockId: o.blockId, yes, reask: true })),
+    ],
   };
   for (const h of hooks) {
     await h(tx, answer);
-    for (const o of answer.also) await h(tx, o);
+    for (const o of answer.also) if (!o.reask) await h(tx, o);
   }
   return answer;
 }

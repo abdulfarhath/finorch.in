@@ -14,8 +14,8 @@
  * R8: the signature is verified before the run and again before EACH block. Audit rows hold ids and names only (R2).
  */
 import {
-  afterCommit, audit, createWorkSession, eq, inArray, isTerminal, liveWorkflowVersion, loadVerifiedWorkflow, readProfileValueForTyping, runs, uuidv7,
-  withUser, WorkflowIntegrityError, workflowRuns, workflows, type Tx,
+  afterCommit, and, audit, createWorkSession, eq, inArray, isTerminal, liveWorkflowVersion, loadVerifiedWorkflow, readProfileValueForTyping, runs, uuidv7,
+  withUser, WorkflowIntegrityError, workflowAsks, workflowRuns, workflows, type Tx,
 } from "@orchesh/db";
 import {
   blockOutputs, blockReads, EMAIL_HTTP_TERMS, labelOfName, type WorkflowBlock, type WorkflowBlockState, type WorkflowDefinition, type WorkflowOutcome,
@@ -364,7 +364,10 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: Finished | nu
   await tx.update(workflowRuns).set({
     blocks: states, cursor, status, wakeAt: ended ? null : wakeAt, ...(ended ? { endedAt: d.now() } : {}), updatedAt: new Date(),
   }).where(eq(workflowRuns.id, run.id));
-  if (ended) await audit(tx, { userId: run.userId, actor: "system", action: "workflow.run.end", target: run.id, detail: status });
+  if (ended) {
+    await audit(tx, { userId: run.userId, actor: "system", action: "workflow.run.end", target: run.id, detail: status });
+    await closeRunAsks(tx, run.userId, run.id);
+  }
   return status;
 }
 
@@ -469,6 +472,20 @@ async function outcomeOfRuns(tx: Tx, runIds: string[]): Promise<{ outcome: Workf
   return { outcome: rows.some((r) => r.status === "stopped") ? "stopped" : "failed" };
 }
 
+/**
+ * An ended or stopped run leaves no open question: its pending asks are closed ("no"; the card then does nothing), so a later
+ * run never links to a card nobody can answer. A run that waited on THIS run's card (a link row) is asked again with its own card.
+ */
+async function closeRunAsks(tx: Tx, userId: string, runId: string): Promise<void> {
+  const closed = await tx.update(workflowAsks).set({ status: "no", answeredAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(workflowAsks.userId, userId), eq(workflowAsks.workflowRunId, runId), eq(workflowAsks.status, "pending"))).returning({ id: workflowAsks.id });
+  for (const c of closed) {
+    const orphans = await tx.delete(workflowAsks)
+      .where(and(eq(workflowAsks.userId, userId), eq(workflowAsks.viaAskId, c.id), eq(workflowAsks.status, "pending"))).returning();
+    for (const o of orphans) await retryBlock(tx, o.workflowRunId, o.blockId);
+  }
+}
+
 // ── stop and wake ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The owner stops the run: the block that is going fails as "stopped", the rest are skipped, its skill runs are stopped. */
@@ -489,4 +506,5 @@ export async function stopWorkflowRun(tx: Tx, userId: string, id: string): Promi
   skipRest(states, run.cursor, "Not run: you stopped the workflow.");
   await tx.update(workflowRuns).set({ blocks: states, status: "stopped", wakeAt: null, endedAt: d.now(), updatedAt: new Date() }).where(eq(workflowRuns.id, id));
   await audit(tx, { userId, actor: "user", action: "workflow.run.stop", target: id });
+  await closeRunAsks(tx, userId, id);
 }
