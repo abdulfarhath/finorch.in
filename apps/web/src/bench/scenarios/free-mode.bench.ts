@@ -283,6 +283,7 @@ scenario("free-mode-gov-submit-still-asks", { invariants: { skip: ["I6"] }, worl
 // Round 4: training starts on a clean host, then the page redirects to a government host: the live page host decides, so Submit asks.
 scenario("free-mode-redirect-to-gov-host-submit-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
   await setFree(w, true);
+  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: "x.gov.in", action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
   w.browser.serve("start.test", () => ({ go: "https://x.gov.in/" }));
   w.browser.serve("x.gov.in", () => ({ html: SUBMIT_HTML }));
   script(w, /^submit$/i);
@@ -318,6 +319,32 @@ scenario("free-mode-gov-replay-submit-still-asks", { invariants: { skip: ["I6"] 
     assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
     assert.equal((await autoRows(w, "run.approve_click")).length, 0);
   });
+});
+
+// Round 4: a snapshot that omits its host must not keep the older host: with no known host free mode asks (fail closed).
+scenario("free-mode-snapshot-without-host-submit-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  w.browser.serve("shop.test", () => ({ html: TWO_PAGE_HTML }));
+  w.model.use({ explore_act: (req) => {
+    const v = viewOf(req);
+    if (v.noPage) return { op: "OPEN", url: v.req.text.match(/https:\/\/[a-z.]+\//)?.[0] ?? "", reason: "open the page" };
+    const b = v.rows.find((r) => r.role === "button" && /^(next|submit)$/i.test(r.label ?? "") && !did(v, new RegExp(`press ${r.label}`, "i")));
+    return b ? { op: "CLICK", target_id: b.id, reason: `press ${b.label}`.slice(0, 80) } : { op: "DONE", reason: "done" };
+  } });
+  const id = await startOn(w, "shop.test", "file the return on shop.test");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "learning (free mode OFF) asks at Submit");
+  await w.human.yes();
+  await w.idle();
+  await w.human.save("file the return");
+  const sub = await savedSubagent(w);
+  await setFree(w, true);
+  const submitted = w.browser.events.filter((e) => e.kind === "submitted").length;
+  w.ext.omitHostWhen = (tab) => !!tab.window.document.getElementById("sub"); // the Submit page arrives with no host
+  const run = await runSkill(w, sub.id, "file the return on shop.test");
+  await w.idle();
+  assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, submitted, "the replay did not press Submit by code (host unknown)");
+  assert.equal((await runById(w, run!.id))?.status, "waiting_human", "the replay waits for the owner");
+  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.equal((await autoRows(w, "run.approve_click")).length, 0);
 });
 
 // The switch is one jsonb merge: the user's other settings are kept, and one audit row is written.

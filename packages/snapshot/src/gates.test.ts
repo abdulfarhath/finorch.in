@@ -158,7 +158,7 @@ test("gates: every pay / purchase label is PAYMENT (one test per label)", () => 
 
 test("gates: nav and content labels are NOT payments", () => {
   for (const l of ["Check out this video", "Buy me a coffee", "Payments", "Payment history", "Payment settings", "View payments", "Transfer chat",
-    "Transfer ownership", "Paying", "Add to cart", "Confirm", "Approve", "Proceed", "Continue", "Submit", "Send", "Send message", "Submit feedback", "File return"]) {
+    "Transfer ownership", "Paying", "Check out the new features", "🔒 Check out this video", "Checkout history", "Secure your account", "Upgrade available", "Subscribed", "Buy me a coffee ☕", "Book a demo", "Add to cart", "Confirm", "Approve", "Proceed", "Continue", "Submit", "Send", "Send message", "Submit feedback", "File return"]) {
     assert.notEqual(gateOfControl("button", l)?.kind, "PAYMENT", l);
     assert.notEqual(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
   }

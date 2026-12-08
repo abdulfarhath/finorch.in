@@ -1393,7 +1393,7 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   st.snap = snapshot;
   st.epoch = epoch;
   st.stale = false;
-  if (host) st.host = host;
+  st.host = host; // round 4: a snapshot without a host leaves the host unknown (free mode then asks), never an older one
   if (host && (await newSite(st, host))) {
     if (head?.result) settle(st, head, head.result, snapshot);
     return;
