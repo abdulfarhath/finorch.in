@@ -27,7 +27,7 @@ export interface ExplorerView {
 
 export type ExploreAnswer = {
   op: string; reason: string; target_id?: number; value?: string; option?: string; url?: string;
-  ask?: { name: string; label: string }; gate?: string; plan_step?: number;
+  ask?: { name: string; label: string }; gate?: string; plan_step?: number; format?: "csv" | "xlsx";
 };
 export type ExplorerScript = (v: ExplorerView) => ExploreAnswer;
 
@@ -218,12 +218,24 @@ export function liteScript(o: { start?: string } = {}): ExplorerScript {
   };
 }
 
+// ── invoices.test: pull the invoice table into a file (feature #7) ────────────────────────────────────────────
+
+/** Opens the invoices page, then asks code to EXTRACT (the model never reads a cell), then DONE. */
+export function invoicesScript(o: { format?: "csv" | "xlsx"; start?: string } = {}): ExplorerScript {
+  return (v) => {
+    if (v.noPage) return { op: "OPEN", url: o.start ?? "https://invoices.test/invoices", reason: "open the invoices page" };
+    if (did(v, /pull the invoice|extract/i)) return { op: "DONE", reason: "the table is in the file" };
+    return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table" };
+  };
+}
+
 /** Routes by the site the run is on (the page's url path / the goal words). */
-export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
+export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
   return (req) => {
     const v = viewOf(req);
     const goal = v.goal.toLowerCase();
-    const s = v.url.startsWith("/lite") || /portal|register|lite/.test(goal) ? scripts.lite
+    const s = v.url.startsWith("/invoices") || /invoices?\b/.test(goal) ? (scripts.inv ?? invoicesScript())
+      : v.url.startsWith("/lite") || /portal|register|lite/.test(goal) ? scripts.lite
       : /youtube|play\b|song|video/.test(goal) ? scripts.yt
       : scripts.wa;
     if (!s) return stuck("no script for this site");

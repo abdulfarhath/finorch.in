@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Hand, Loader, Minus, X, type LucideIcon,
 } from "lucide-react";
-import { BROWSER_TERMS as BT, RUN_CARD_TERMS as W, RUN_TERMS as T } from "@orchesh/shared";
+import { BROWSER_TERMS as BT, EXTRACT_TERMS, RUN_CARD_TERMS as W, RUN_TERMS as T } from "@orchesh/shared";
 import { BrowserPane } from "@/components/browser/BrowserPane";
 import { WhereChoice } from "@/components/browser/WhereChoice";
 import { getWhere, SERVER_START_HOOK, startServerRun, type Where } from "@/lib/browser/where";
@@ -261,6 +261,16 @@ export function RunLive({ initial, extensionId }: { initial: RunView; extensionI
         )}
         {c.warn && <p className="run-mark is-err run-warn"><CircleAlert aria-hidden size={14} />{c.warn}</p>}
         {c.note && <p className="run-note" id="run-note">{c.note}</p>}
+        {c.files.length > 0 && (
+          <ul className="run-fields" aria-label={EXTRACT_TERMS.download}>
+            {c.files.map((f) => (
+              <li key={f.href}>
+                <span className="run-field">{f.name} <span className="run-note">{f.note}</span></span>
+                <a className="btn btn--ghost tpl-btn" href={f.href} download>{EXTRACT_TERMS.download}</a>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="btns">
           <CardBtn b={busy(c.primary)} primary run={press} describedBy={c.note ? "run-note" : undefined} />
           {c.texts.map((b) => <CardBtn key={b.words} b={busy(b)} run={press} />)}

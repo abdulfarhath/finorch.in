@@ -59,7 +59,7 @@ export function targetNote(step: RecipeStep, snap: Snapshot, targetId: number | 
 /** Adds a note unless the same change is already noted. True = added. */
 export function addNote(list: RepairNote[], n: RepairNote): boolean {
   const key = (x: RepairNote) => (x.kind === "gate" ? `g|${x.before}|${x.gate}` : x.kind === "site" ? `s|${x.host}`
-    : x.kind === "target" ? `t|${x.before}` : `f|${x.page}|${norm(x.label)}`);
+    : x.kind === "target" ? `t|${x.before}` : x.kind === "extract_map" ? `e|${x.before}` : `f|${x.page}|${norm(x.label)}`);
   if (list.some((x) => key(x) === key(n))) return false;
   list.push(n);
   return true;
@@ -106,6 +106,12 @@ export function applyNotes(before: SkillContent, notes: RepairNote[]): SkillCont
           page.landmarks = page.landmarks.map((l) => (l.role === old.role && norm(l.name) === norm(old.name) ? { role: n.role, name: n.label } : l));
         }
       }
+      continue;
+    }
+    if (n.kind === "extract_map") {
+      // Feature #7: the repaired map (names only) replaces the saved one; the step keeps its id, page and intent.
+      const s = recipe.steps.find((x) => x.id === n.before);
+      if (s?.extract) s.extract = { map: n.map };
       continue;
     }
     if (n.kind === "gate") {

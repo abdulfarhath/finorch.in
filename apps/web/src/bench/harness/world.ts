@@ -10,6 +10,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { agents, asc, chats, eq, messages, rules, runs, sql, uuidv7, type Db } from "@orchesh/db";
 import { liteRoute } from "../../../../simulator/src/lite";
+import { invoicesPage, type InvoiceOptions } from "../../../../simulator/src/invoices";
 import { waPage, waWorld, ytPage, ytWorld, type WaOptions, type WaState, type YtOptions, type YtState } from "../../../../simulator/src/fixtures/index";
 import { gatewayIdle, startGateway } from "@/lib/ws/gateway";
 import { laterIdle } from "@/lib/later";
@@ -19,6 +20,8 @@ import "@/lib/controller/panel"; // D-core2-2d: the side panel presses go throug
 import { benchDb, type BenchDb } from "./db";
 import { brainPolicy, orderSitePolicy, orderProposePolicy, orderValuesPolicy, resolverPolicy, routePolicy, routeSkillPolicy, summaryPolicy, tidyPolicy, type BrainWords } from "./brain-policy";
 import { liteScript, siteScript, whatsappScript, youtubeScript, type ExplorerScript } from "./explorer-policy";
+import { extractMapPolicy } from "./extract-policy";
+import { memoryFileStore, setExtractFileStore } from "@/lib/extract/file-store";
 import { Browser, type Tab } from "./browser";
 import { FakeExtension } from "./ext";
 import { installClock, sleepReal, timersPending } from "./clock";
@@ -27,12 +30,14 @@ import { Human } from "./human";
 import { allowlistHosts } from "@/lib/allowlist-hosts";
 import { setSearchTemplates } from "@/lib/engine/search-template";
 
-export const HOSTS = { wa: "whatsapp.test", yt: "youtube.test", lite: "portal.test" } as const;
+export const HOSTS = { wa: "whatsapp.test", yt: "youtube.test", lite: "portal.test", inv: "invoices.test" } as const;
 
 export interface WorldOptions {
   wa?: WaOptions;
   yt?: YtOptions;
-  explorer?: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript };
+  explorer?: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript };
+  /** Feature #7: the invoices.test page variant the world starts with (change it later with `w.invoices`). */
+  invoices?: InvoiceOptions;
   brainWords?: BrainWords;
   /** Extra / replacement model policies by tool name. */
   model?: Record<string, Policy>;
@@ -53,6 +58,8 @@ export class World {
   readonly browser = new Browser();
   readonly wa: WaState;
   readonly yt: YtState;
+  /** Feature #7: the invoices.test page options; the page reads them on every load (set `layout: "v2"` for a redesign). */
+  invoices: InvoiceOptions;
   readonly ext: FakeExtension;
   readonly model: ScriptedModel;
   agents: Record<"whatsapp" | "youtube" | "gst", string> = { whatsapp: "", youtube: "", gst: "" };
@@ -62,15 +69,19 @@ export class World {
   constructor(readonly db: BenchDb, readonly user: SessionUser, readonly deviceId: string, o: WorldOptions) {
     this.wa = waWorld(o.wa);
     this.yt = ytWorld(o.yt);
+    this.invoices = { ...(o.invoices ?? {}) };
     this.browser.serve(HOSTS.wa, () => ({ html: waPage(this.wa) }));
     this.browser.serve(HOSTS.yt, ({ url }) => ytPage(this.yt, url.pathname + url.search));
     this.browser.serve(HOSTS.lite, ({ method, url, body, tab }) => {
       const r = liteRoute(tab.visitor, url.pathname, method === "POST", body);
       return "go" in r ? { go: r.go } : { html: r.html, status: r.status ?? 200 };
     });
+    // The site root goes to the list (the run opens the site by its address; a real portal redirects the same way).
+    this.browser.serve(HOSTS.inv, ({ url }) => (url.pathname === "/" ? { go: "/invoices" } : invoicesPage(url, this.invoices)));
     const ex = o.explorer ?? {};
     this.model = new ScriptedModel({
-      explore_act: siteScript({ wa: ex.wa ?? whatsappScript(), yt: ex.yt ?? youtubeScript(), lite: ex.lite ?? liteScript() }),
+      explore_act: siteScript({ wa: ex.wa ?? whatsappScript(), yt: ex.yt ?? youtubeScript(), lite: ex.lite ?? liteScript(), ...(ex.inv ? { inv: ex.inv } : {}) }),
+      extraction_map: extractMapPolicy,
       brain_reply: brainPolicy(o.brainWords),
       show_card: routePolicy,
       order_values: orderValuesPolicy,
@@ -206,6 +217,7 @@ export async function world(o: WorldOptions = {}): Promise<World> {
   const w = new World(db, s.user, s.deviceId, o);
   w.agents = s.agents;
   w.model.install();
+  setExtractFileStore(memoryFileStore()); // feature #7: the written files live in memory in the bench (the file-store seam)
   setSearchTemplates(o.searchTemplates ?? []);
   if (o.values) await w.human.setValues(o.values);
   return w;

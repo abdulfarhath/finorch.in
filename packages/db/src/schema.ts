@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn, bigint, boolean, check, customType, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import type { HandoverKind, RecipeStep } from "@orchesh/shared";
+import type { ExtractionMap, HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
 import {
   aiPurposeEnum, evidenceKindEnum, feedbackReasonEnum, feedbackVoteEnum, ruleVerdictEnum, runModeEnum, runStatusEnum, sessionValueSourceEnum, stepMethodEnum,
@@ -312,7 +312,9 @@ export type RepairNote =
    * M5 D4: the AI repair found the step's target under a new label (same intent, the page changed its words): the
    * new label goes in front of the step's labels in the draft version, so the next replay finds it without the AI.
    */
-  | { kind: "target"; before: string; role: string; label: string };
+  | { kind: "target"; before: string; role: string; label: string }
+  /** Feature #7: the extract step's saved map did not fit the page; the repaired map (labels and names only, no value) replaces it in the next version. */
+  | { kind: "extract_map"; before: string; map: ExtractionMap };
 
 export interface UserSettings {
   monthlyTokenLimit: number;

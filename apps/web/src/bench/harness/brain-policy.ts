@@ -35,6 +35,12 @@ export const ORDERS: { re: RegExp; values: (m: RegExpExecArray) => Record<string
     plan: ["Open YouTube", "Search the song", "Play the video"],
   },
   {
+    // Feature #7: "pull the invoice table from the invoices site into Excel". The order gives no value.
+    re: /^(?:pull|copy|export)\b.*\binvoices?\b.*$/i,
+    values: () => ({}),
+    plan: ["Open the invoices page", "Read the invoice table into a file"],
+  },
+  {
     re: /^(register|apply|file)\b.*\b(portal|lite)\b.*$/i,
     values: () => ({}),
     plan: ["Open the portal", "Sign in", "Fill the steps", "Submit"],
@@ -88,7 +94,7 @@ export function readOrderText(text: string): { site: string; action: string } {
   const order = text.toLowerCase().trim();
   const head = order.split(/\s+(?:saying|that says|with the text)\s+|:/)[0]!;
   const where = `${head} ${/\s(?:on|in|via|using)\s+([\w.]+)\s*$/.exec(order)?.[1] ?? ""}`;
-  const site = /\bwhatsapp\b/.test(where) ? "whatsapp.test" : /\byoutube\b/.test(where) ? "youtube.test"
+  const site = /\binvoices?\b/.test(where) ? "invoices.test" : /\bwhatsapp\b/.test(where) ? "whatsapp.test" : /\byoutube\b/.test(where) ? "youtube.test"
     : /\b(portal|lite)\b/.test(where) ? "portal.test" : /\bsignal\b/.test(where) ? "signal.org" : "none";
   const action = /\b(e-?mail|mail)\b/.test(head) ? "send_email"
     : /\b(money|rupees|rs\.?|pay)\b/.test(head) ? "pay"
@@ -197,7 +203,7 @@ export const summaryPolicy: Policy = () => ({ summary: "The user gave orders in 
 
 export const orderSitePolicy: Policy = (req) => {
   const order = tagOf(req.text, "order").toLowerCase();
-  const url = /whatsapp/.test(order) ? "https://whatsapp.test/" : /youtube/.test(order) ? "https://youtube.test/" : /portal|lite/.test(order) ? "https://portal.test/lite/login" : null;
+  const url = /invoice/.test(order) ? "https://invoices.test/invoices" : /whatsapp/.test(order) ? "https://whatsapp.test/" : /youtube/.test(order) ? "https://youtube.test/" : /portal|lite/.test(order) ? "https://portal.test/lite/login" : null;
   return url ? { sites: [{ name: new URL(url).hostname, url, sure: true }] } : { sites: [] };
 };
 

@@ -50,6 +50,7 @@ import { tabCheck } from "./tab-check";
 import { frameQueue, type FrameQueue } from "./frame-queue";
 import { BROWSER_GRACE_MS, heldResult } from "./socket-gone";
 import { holdRun, resumeFromHold, tellNextInQueue } from "./browser-hold";
+import { dropExtractWaits, extractReplied } from "./extract-port";
 
 export const CLOSE = { done: 1000, badJwt: 4001, revoked: 4003, notActive: 4004, protocol: 4400 } as const;
 
@@ -96,7 +97,7 @@ type Conn = {
 /** A4: how long a new socket waits for the extension's `hello` before it counts as a build without one. */
 export const HELLO_WAIT_MS = 3000;
 /** Frames that make the extension touch the page (R1/R2: never to an extension the server cannot vouch for). */
-const ACT_FRAMES: readonly string[] = ["do", "approve_click", "secret_fill"];
+const ACT_FRAMES: readonly string[] = ["do", "approve_click", "secret_fill", "extract"];
 
 // shortcut: connections live in this process only (one app process in v1; a second one is refused per run by the advisory lock below) — upgrade: sticky routing by run_id, or Postgres LISTEN/NOTIFY to reach the process that holds the socket.
 type GatewayState = {
@@ -250,6 +251,8 @@ function receive(c: Conn, data: RawData, isBinary: boolean): void {
   if (m.seq <= c.inSeq) return c.ws.close(CLOSE.protocol, "seq");
   c.inSeq = m.seq;
   if (m.t === "hello") return c.gotHello({ protocol: m.protocol, build: m.build }); // A4: read at once, not queued
+  // Feature #7: an `extract_reply` is read at once, like `hello`: a caller (a loop step) is waiting for it, so it never queues behind a frame.
+  if (m.t === "extract_reply") { extractReplied(c.runId, m); return; }
   const r = raw as Record<string, unknown>;
   // D-rev20 (review 6): queued, so a frame handled at once (a gate) never overtakes the first snapshot's pin write.
   void c.queue(() => handle(c, m, r));
@@ -306,8 +309,8 @@ async function handle(c: Conn, m: ClientFrame, r: Record<string, unknown>): Prom
 /** Hands a checked frame to the run's loop (training or replay) or applies a side panel control. */
 function dispatch(c: Conn, m: ClientFrame, r: Record<string, unknown>): void {
   if (m.t === "result" && m.ms !== undefined) console.log(`ws: run ${c.runId} act ${m.ok ? "ok" : (m.failure ?? "failed")} in ${m.ms} ms`); // B3 speed metric: numbers and a code only
-  // Feature #7: an `extract_reply` answers the extraction driver's own request (lib/extract), never a loop frame. shortcut: dropped here until the integrator wires the driver's reply hook — upgrade: route by req_id to the waiting ExtractPort call
-  if (m.t === "extract_reply") return;
+  // Feature #7: an `extract_reply` answers the driver's own request (see `receive`); never a loop frame.
+  if (m.t === "extract_reply") return; // resolved in `receive`
   if (m.t === "approve" || m.t === "hello") return; // D-core2-2d: the controller's (approve_click); A4: read in `receive`; never a loop frame
   if (c.training) {
     const h = state.training;
@@ -395,6 +398,7 @@ export function attachSocket(ws: WebSocket, claims: RunClaims, mode: RunMode): v
   ws.on("error", () => ws.terminate());
   ws.on("close", () => {
     if (state.conns.get(c.runId) !== c) return; // replaced: the new socket keeps the lock
+    dropExtractWaits(c.runId); // feature #7: an extraction waiting on this socket ends now
     state.conns.delete(c.runId);
     unlockRun(c.runId);
     // D-rev20 (review 1): another chat's run took the browser (or the socket dropped). After a grace time without a

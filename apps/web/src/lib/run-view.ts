@@ -13,6 +13,7 @@ import {
 import { zRunStatus, type AiPurpose, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import type { AvatarWho } from "@/components/Avatar";
 import { listEvidence } from "./evidence";
+import { extractFileStore } from "./extract/file-store";
 import { loadReview, ReviewError } from "./review";
 import { runFieldMeta } from "./session-values";
 import { loadAgents, loadYourTurn, type YourTurnItem } from "./shell-data";
@@ -116,6 +117,8 @@ export interface RunView {
     byMethod: { method: StepMethodWord; n: number }[];
     tokens: { purpose: AiPurpose; calls: number; input: number; output: number; cacheRead: number }[];
     failedStep: string | null;
+    /** Feature #7: the files an extract step wrote in this run (name, kind, counts; never a value). Download: /api/extract/<id>. */
+    files: { id: string; name: string; format: "csv" | "xlsx"; rows: number; problems: number }[];
   } | null;
   draftSkillId: string | null;
   controls: {
@@ -206,7 +209,7 @@ async function loadReviewFields(
 type EvidenceRow = Awaited<ReturnType<typeof listEvidence>>[number];
 
 async function loadResult(
-  tx: Tx, runId: string, steps: RunViewStep[], keys: EngineLoopKeys, rows: EvidenceRow[],
+  tx: Tx, runId: string, userId: string, steps: RunViewStep[], keys: EngineLoopKeys, rows: EvidenceRow[],
 ): Promise<NonNullable<RunView["result"]>> {
   const evidence = rows
     .filter((e) => e.kind === "screenshot" || e.kind === "receipt") // F-18: masked screenshot before submit + receipt
@@ -226,7 +229,18 @@ async function loadResult(
     byMethod: [...counts].map(([method, n]) => ({ method, n })),
     tokens,
     failedStep: steps.find((s) => s.state === "failed")?.intent ?? null,
+    files: await extractFiles(userId, runId),
   };
+}
+
+/** Feature #7: the run's extract files, newest first. A store error is no reason to hide the result (the list is empty). */
+async function extractFiles(userId: string, runId: string): Promise<NonNullable<RunView["result"]>["files"]> {
+  try {
+    return (await extractFileStore().listForRun(userId, runId))
+      .map((f) => ({ id: f.id, name: f.name, format: f.name.endsWith(".csv") ? "csv" as const : "xlsx" as const, rows: f.rows, problems: f.problems }));
+  } catch {
+    return [];
+  }
 }
 
 /** Loads the run page. Throws RunError("not_found") when the run is not the user's. */
@@ -294,7 +308,7 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
     : open ? "your_turn"
     : "progress";
   const review = screen === "field_review" ? await loadReviewFields(tx, run, keys) : null;
-  const result = screen === "result" ? await loadResult(tx, run.id, steps, keys, evidenceRows) : null;
+  const result = screen === "result" ? await loadResult(tx, run.id, run.userId, steps, keys, evidenceRows) : null;
   const can = (to: RunStatus) => RUN_TRANSITIONS[run.status].includes(to);
   const agent = ctx ? agentList.find((o) => o.id === ctx.agentId) : undefined;
 

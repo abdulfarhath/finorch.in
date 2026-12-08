@@ -62,6 +62,8 @@ import { VALUE_TTL_MS, valueToType } from "./swapin";
 import { actionableCount, cantReadCard, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS, repeatNote, stuckGrace, STUCK_GRACE_NOTE } from "./guard";
 import { ladderKey, nextClickRung, searchBox, nextStuckRung, reaskNote, startsWithOnlyRows, STUCK_REASK_NOTE, type Failed } from "./ladder";
 import { MAX_BATCH } from "./explore-schema";
+import { extractOnce } from "../extract/step";
+import { gatewayExtractPort } from "../ws/extract-port";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import {
   cleanHint, guideWithHints, hintHasSecret, hintHasValue, hintOkOnSecretPage, keepHint, pageHasSecret, reopenHint, ruleAskDue, steerState, steerWay, takeHint,
@@ -774,6 +776,8 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       const guard = await repeatGuard(l, snap, act, undefined, intent);
       return guard === "go" ? openStep(l, act, intent) : guard;
     }
+    case "EXTRACT":
+      return extractStep(l, snap!, act, intent);
     default:
       break;
   }
@@ -901,6 +905,43 @@ async function reloads(l: Live, snap: Snapshot, url: string): Promise<boolean> {
   if (path(urlPattern(url)) === path(snap.url_path)) return true;
   const start = (await current(l))?.tr.startUrl;
   return !!start && openHost(start) === l.host && path(urlPattern(start)) === path(urlPattern(url));
+}
+
+/**
+ * Feature #7 (D-ext1): EXTRACT. The explorer asked to copy the page's data into a file. Code does it end to end
+ * (lib/extract/step.ts): scan -> the AI makes a map from labels and shapes only (R3) -> code reads every page (R2) ->
+ * validate -> CSV / XLSX -> the file store. The map is saved as the step (`extract`), so the next run reads with no AI.
+ */
+// shortcut: the learning run awaits the whole extraction (all pages) inside the training chain; a Stop is seen by the run status only after it ends — upgrade: run it off the chain and re-enter with the result
+async function extractStep(l: Live, snap: Snapshot, act: ExploreAct, intent: string): Promise<"again" | "done"> {
+  const cur = await current(l);
+  if (!cur) return "done";
+  if (!cur.tr.domains.length) { await failTry(l, `"${intent}": the site of this tab is not known. Start with OPEN on an allowed site.`); return "again"; }
+  const alive = async () => (await current(l))?.status === S.running;
+  const r = await extractOnce({
+    port: gatewayExtractPort(l.runId, { alive }), db: (fn) => db(l, fn),
+    userId: l.userId, runId: l.runId, sessionId: l.sessionId, goal: l.goal, ask: { reason: intent, format: act.format ?? "xlsx" },
+  });
+  if (!r.ok) {
+    const e = r.aiError;
+    if (e && (e.code === "cap_run" || e.code === "cap_month")) {
+      return pauseWith(l, e.code === "cap_run" ? "The AI token cap for this training run is reached." : "Your monthly AI token limit is reached.", "LIMIT_REACHED", { runCap: e.code === "cap_run" }).then(() => "done" as const);
+    }
+    if (e?.code === "no_key") return pauseWith(l, "Add your Anthropic API key in Settings, then press done.", "KEY_FAILED").then(() => "done" as const);
+    await failTry(l, `"${intent}": no table or list could be read on this page (${r.why}).`);
+    return "again";
+  }
+  await db(l, async (t) => {
+    await updateTraining(t, l.runId, async (tr, ls) => {
+      await saveStep(t, l, tr, ls, { id: stepIdOf(tr.nextNo), intent: intent.slice(0, 80), page: snap.page_sig, extract: { map: r.map }, by: "ai" }, "ai");
+      tr.tries = 0;
+      tr.lastError = undefined;
+    });
+    await appendRunCard(t, l.userId, l.sessionId, r.card, l.runId);
+  });
+  l.snap = undefined;
+  askSnapshot(l);
+  return "done";
 }
 
 async function openStep(l: Live, act: ExploreAct, intent: string): Promise<"again" | "done"> {

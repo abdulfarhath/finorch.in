@@ -399,6 +399,8 @@ const textBase = withFacts(
     otherChat: z.strictObject({ runId: Id, chatId: Id.optional(), taskText: z.string().min(1).max(400) }).optional(),
     /** M3 C3: the run cannot read its page yet: [try again] and [I opened it]. */
     pageLoad: z.strictObject({ runId: Id }).optional(),
+    /** Feature #7 (D-ext4): the file an extract step wrote: one [Download] link to /api/extract/<id> (the owner's own file, RLS). Code only. */
+    extract: z.strictObject({ fileId: z.uuid() }).optional(),
     /** M8 F3: "done" but the page did not change: [yes] continues anyway (done_anyway), [no] keeps waiting. */
     doneAsk: z.strictObject({ runId: Id, stepId: z.string().min(1).max(64).optional() }).optional(),
     /** M5 D3: a rule just kept: [forget] (approved) or [keep this] (proposed from a hint). */
