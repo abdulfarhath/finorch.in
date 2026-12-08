@@ -46,7 +46,7 @@ import { cleanLabel, fillFromOrder } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
 import { checkEffect, qualityPlan } from "./quality";
-import { echoIds } from "../ai/shot";
+import { shotIds } from "../ai/shot";
 import { qualityFirst } from "../policy";
 import { filesNote } from "../evidence-download";
 import type { ExploreAct } from "./explore-schema";
@@ -521,7 +521,7 @@ async function wantShot(l: Live, snap: Snapshot): Promise<boolean> {
   const tags = await db(l, (t) => sessionValueTags(t, l.runId));
   l.shotTries = (l.shotTries ?? 0) + 1;
   l.shotLook = true;
-  askSnapshot(l, 0, { shot_ids: echoIds(snap, tags), shot_sig: snap.page_sig });
+  askSnapshot(l, 0, { shot_ids: shotIds(snap, tags), shot_sig: snap.page_sig });
   return true;
 }
 

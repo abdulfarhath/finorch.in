@@ -59,3 +59,29 @@ q("vision-boxes-moved-after-capture-sends-nothing", {}, async (w) => {
   assert.equal(w.ext.shotsSent.length, 0);
   assert.equal(imageCalls(w).length, 0);
 });
+
+// H1: dynamic page text (the snapshot kept only its shape: a sent bubble, a chat row) is NOT static page text (R3). It must be
+// named to the extension and named covered by it; a shot that skips it reaches no model.
+q("vision-dynamic-text-is-asked-and-must-be-covered", {}, async (w) => {
+  w.ext.shotMode = "ok";
+  await w.human.say(WA);
+  const withDyn = w.ext.shotsSent.filter((s) => s.dyn.length > 0);
+  assert.ok(withDyn.length > 0, "the page had dynamic text (the sent bubble / a chat row)");
+  for (const s of withDyn) {
+    assert.ok(s.dyn.every((id) => s.asked.includes(id)), "every dynamic element is in shot_ids");
+    assert.ok(s.dyn.every((id) => s.ids.includes(id)), "and the frame names each covered");
+  }
+  assert.ok(imageCalls(w).length > 0, "a fully covered shot reaches the page-reading call");
+  const first = imageCalls(w).length;
+  const from = w.model.log.length;
+  w.ext.shotMode = "dyn-skipped"; // covers fields and echoes, skips the dynamic text
+  await w.human.newChat();
+  await w.human.say("message husn saying hello on whatsapp");
+  // Looks whose page has dynamic text were refused; looks of a page without any (the chat list) may still carry a picture.
+  const skippedWithDyn = w.ext.shotsSent.filter((s) => s.mode === "dyn-skipped" && s.dyn.length > 0).length;
+  assert.ok(skippedWithDyn > 0, "the second chat had looks with dynamic text");
+  const second = w.model.log.slice(from).filter((r) => r.images > 0).length;
+  assert.ok(second < first, `a shot that skips dynamic text reaches no model (${second} image calls vs ${first} when covered)`);
+  const cleanLooks = w.ext.shotsSent.filter((s) => s.mode === "dyn-skipped" && s.dyn.length === 0).length;
+  assert.ok(second <= cleanLooks, `only looks with no dynamic text may carry a picture (${second} image calls, ${cleanLooks} such looks)`);
+});

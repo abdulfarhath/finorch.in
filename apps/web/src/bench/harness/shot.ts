@@ -9,12 +9,14 @@ import { captureMasked, type Box, type VisionIo } from "../../../../extension/sr
 
 /** `real:*` modes run the REAL extension orchestration (captureMasked, page/vision.ts) over a fake page; the others fake the frame. */
 export type RealShotMode = "real:ok" | "real:focused-secret" | "real:view-moved" | "real:view-moved-once" | "real:boxes-moved" | "real:boxes-moved-once";
-export type ShotMode = RealShotMode | "ok" | "unmasked" | "partial" | "echo-skipped" | "no-boxes" | "field-skipped" | "other-page" | "bad-png" | "size-mismatch";
+export type ShotMode = RealShotMode | "ok" | "unmasked" | "partial" | "echo-skipped" | "dyn-skipped" | "no-boxes" | "field-skipped" | "other-page" | "bad-png" | "size-mismatch";
 const FIELD = new Set(["textbox", "combobox", "file"]);
 
 export function fakeShot(snap: Snapshot, epoch: number, mode: ShotMode, asked: readonly number[]) {
   const fields = snap.els.filter((e) => FIELD.has(e.role) || e.secret).map((e) => e.id);
-  const covered = [...new Set([...(mode === "field-skipped" ? [] : fields), ...(mode === "echo-skipped" ? [] : asked)])].sort((a, b) => a - b);
+  const dyn = new Set(snap.els.filter((e) => e.shape !== undefined && e.label === undefined).map((e) => e.id));
+  const named = mode === "echo-skipped" ? [] : mode === "dyn-skipped" ? asked.filter((id) => !dyn.has(id)) : asked; // dyn-skipped: covers what echoes, skips the dynamic text
+  const covered = [...new Set([...(mode === "field-skipped" ? [] : fields), ...named])].sort((a, b) => a - b);
   const W = 320, H = Math.max(120, 20 + covered.length * 14);
   const px = new Uint8Array(W * H * 4).fill(255);
   const rects: [number, number, number, number][] = covered.map((_, i) => [10, 10 + i * 14, 120, 10]);

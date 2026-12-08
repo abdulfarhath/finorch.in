@@ -5,7 +5,8 @@
 // up; if not, the worker drops the image. Fail closed: any error = no mask = no screenshot.
 // Replies carry no page text.
 import { z } from "zod";
-import { epoch, refs } from "./snapshot.ts";
+import { textHash } from "@orchesh/snapshot";
+import { epoch, maskView, refs } from "./snapshot.ts";
 import { secretFocus } from "./vision.ts";
 
 const zMaskRequest = z.discriminatedUnion("op", [
@@ -58,12 +59,16 @@ type Box = [number, number, number, number];
 /** Open shadow roots are searched this many levels deep (Flowprint `fields.js` SHADOW_DEPTH). */
 export const SHADOW_DEPTH = 10;
 const TEXT_NODE = 3;
+const ELEMENT_NODE = 1;
 
 /** `querySelectorAll` that also looks inside open shadow roots (ported from Flowprint `queryDeep`). */
 export function queryDeep(root: ParentNode, selector: string, depth = 0): Element[] {
   const out = Array.from(root.querySelectorAll(selector));
   if (depth >= SHADOW_DEPTH) return out;
-  for (const el of Array.from(root.querySelectorAll("*"))) if (el.shadowRoot) out.push(...queryDeep(el.shadowRoot, selector, depth + 1));
+  for (const el of Array.from(root.querySelectorAll("*"))) {
+    const sr = el.shadowRoot ?? rootOf(el); // a closed root is entered where the browser lets a content script (chrome.dom)
+    if (sr) out.push(...queryDeep(sr, selector, depth + 1));
+  }
   return out;
 }
 
@@ -77,7 +82,7 @@ export function textNodesDeep(root: Node): Text[] {
       out.push(n as Text);
       continue;
     }
-    const shadow = (n as Element).shadowRoot;
+    const shadow = (n as Element).shadowRoot ?? (n.nodeType === ELEMENT_NODE ? rootOf(n as Element) : null);
     if (shadow && depth < SHADOW_DEPTH) stack.push([shadow, depth + 1]);
     for (const c of Array.from(n.childNodes)) stack.push([c, depth]);
   }
@@ -105,15 +110,29 @@ const rootOf = (e: Element): ShadowRoot | null => {
  */
 function closedShadowHosts(): Element[] {
   const hasApi = typeof (globalThis as unknown as { chrome?: { dom?: unknown } }).chrome?.dom === "object";
-  return Array.from(document.querySelectorAll("*")).filter((e) => {
-    if (e.shadowRoot) return false; // open: searched through queryDeep
-    if (hasApi) return rootOf(e) !== null;
-    return e.tagName.includes("-") && e.childElementCount === 0 && !(e.textContent ?? "").trim();
-  });
+  const out: Element[] = [];
+  // Every open root is walked too: a closed root can sit inside an open one. With the API a closed root is entered by
+  // queryDeep / textNodesDeep, so its inputs are boxed one by one and the host is covered whole as well (belt and braces);
+  // without it the host is all we can cover.
+  const scan = (root: ParentNode, depth: number): void => {
+    for (const e of Array.from(root.querySelectorAll("*"))) {
+      if (e.shadowRoot) {
+        if (depth < SHADOW_DEPTH) scan(e.shadowRoot, depth + 1);
+      } else if (hasApi ? rootOf(e) !== null : e.tagName.includes("-") && e.childElementCount === 0 && !(e.textContent ?? "").trim()) out.push(e);
+    }
+  };
+  scan(document, 0);
+  return out;
 }
 
 /** Q6: the view the boxes were laid out for: scroll, zoom/pixel ratio, viewport. Any change after the capture drops the image. */
 export const viewSig = (): string => `${scrollX},${scrollY},${devicePixelRatio},${innerWidth},${innerHeight},${globalThis.visualViewport?.scale ?? 1}`;
+
+/** Text the snapshot kept (inside an element it labelled) or whose hash is in the page's static set. Same decision as the snapshot's. */
+function isStaticText(n: Text): boolean {
+  for (let e: Node | null = n.parentNode, d = 0; e && d < 200; e = e.parentNode ?? (e as ShadowRoot).host ?? null, d++) if (maskView.kept.has(e as Element)) return true;
+  return maskView.statics.has(textHash(n.nodeValue ?? ""));
+}
 
 /** Boxes (viewport px) to cover, sorted so two calls can be compared. `vision`: the wider set for a model's screenshot. */
 export function boxes(ids: readonly number[], vision = false): Box[] {
@@ -123,6 +142,7 @@ export function boxes(ids: readonly number[], vision = false): Box[] {
     const el = refs[id];
     if (el) els.add(el);
   }
+  if (vision) for (const el of maskView.dyn) els.add(el); // dynamic page text: never static (R3)
   const out: (Box | null)[] = [];
   for (const el of els) if (el.isConnected) for (const r of Array.from(el.getClientRects())) out.push(rectBox(r));
   const range = document.createRange();
@@ -131,6 +151,13 @@ export function boxes(ids: readonly number[], vision = false): Box[] {
     // short page: the whole body) the "parent", and one value anywhere boxed the entire page (blank receipt).
     if (!n.nodeValue?.trim()) continue;
     const parent = n.parentElement;
+    if (vision && !isStaticText(n)) {
+      // A picture shows only static page text (R3): any text the snapshot did not keep as a label or static hash is boxed.
+      range.selectNodeContents(n);
+      const rs = Array.from(range.getClientRects());
+      for (const r of rs.length ? rs : parent ? Array.from(parent.getClientRects()) : []) out.push(rectBox(r));
+      continue;
+    }
     const whole = parent?.textContent ?? "";
     if (parent && whole.length <= PARENT_TEXT_MAX && looksLikeValue(whole)) {
       for (const r of Array.from(parent.getClientRects())) out.push(rectBox(r));
@@ -219,7 +246,7 @@ function focusKind(): "secret" | "frame" | "none" {
 /** Q6: snapshot ids whose element is covered by a box: the ids the server asked for, and every field-like element. */
 function maskedIds(asked: readonly number[]): number[] {
   const out = new Set<number>(asked);
-  for (const [id, el] of Object.entries(refs)) if (el?.matches?.(VISION_FIELDS)) out.add(Number(id));
+  for (const [id, el] of Object.entries(refs)) if (el?.matches?.(VISION_FIELDS) || (el && maskView.dyn.has(el))) out.add(Number(id));
   return [...out].sort((a, b) => a - b);
 }
 
