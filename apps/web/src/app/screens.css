@@ -341,3 +341,11 @@
   .lg-pulse{stroke-dasharray:none;stroke-dashoffset:0;animation:lg-fade 1.6s linear forwards}
 }
 .lp-skills .lp-f{max-width:45%}
+
+/* Feature #8: kept files (Download, Delete; client filter). Hallmark variables only. */
+.stored-act { display: inline-flex; align-items: center; gap: var(--space-2xs); flex: none; }
+.stored-act a.btn { text-decoration: none; }
+.hm .stored-act .btn { text-transform: lowercase; }
+.stored-err { color: var(--color-error); font-size: var(--text-xs); }
+.files-client{display:flex;align-items:center;gap:var(--space-xs);font-size:var(--text-sm);margin:var(--space-xs) 0}
+.files-client select{min-height:var(--control-sm);font:inherit;color:var(--color-ink);background:var(--color-paper-3);border:var(--rule-hair) solid var(--color-rule);border-radius:8px;padding-inline:var(--space-xs)}
