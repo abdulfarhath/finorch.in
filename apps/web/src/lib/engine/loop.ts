@@ -40,6 +40,8 @@ import {
 import type { SkillRules } from "@orchesh/shared";
 import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
 import { lostLook } from "./snap-fail";
+import { CHECK_POLL_MS, checkFailedMessage, checkVerdict, missingWords } from "./check-rules";
+import { finalCheck } from "./final-check";
 import { later } from "../later";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
@@ -119,6 +121,8 @@ interface RunState {
   recipe: Recipe;
   /** Lane rules (#9, #10): the owner's failure and check rules of this verified version (rules.json, R8-signed). */
   rules?: SkillRules;
+  /** Lane rules (#10): extra looks spent at the end of the run for a check rule's item (memory only; check-rules.ts). */
+  checkLooks?: number;
   /** EXT: the recipe as saved when `recipe` is the loop expanded into plain steps (drafts and upgrades start from this one). */
   base?: Recipe;
   /** EXT: the loop's count is missing, not a whole number or over the cap: nothing runs until the owner gives a good one. */
@@ -608,6 +612,31 @@ async function view(st: RunState) {
   });
 }
 
+/** Lane rules (#10): "go" = every check passed (hook included); "stop" = the run looks again later or ended as failed. */
+async function endCheck(st: RunState, snap: Snapshot): Promise<"go" | "stop"> {
+  const verdict = checkVerdict(st.rules, snap.els, st.checkLooks ?? 0);
+  if (verdict.kind === "look") { st.checkLooks = (st.checkLooks ?? 0) + 1; poll(st, CHECK_POLL_MS); return "stop"; }
+  let missing = verdict.kind === "fail" ? missingWords(verdict.missing) : [];
+  if (verdict.kind === "pass") {
+    const fin = await finalCheck({ runId: st.runId, userId: st.userId, pageLabels: snap.els.flatMap((e) => (e.label && !e.secret ? [e.label] : [])) });
+    if (fin.ok) return "go";
+    missing = fin.missing;
+  }
+  const message = checkFailedMessage(missing);
+  const run = await tx(st, async (t) => {
+    const [cur] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)).for("update");
+    if (!cur || isTerminal(cur.status)) return null;
+    if (cur.status !== S.running) await transition(t, st.runId, S.running);
+    const r = await transition(t, st.runId, S.failed);
+    await t.update(runs).set({ outcome: message.slice(0, 200) }).where(eq(runs.id, st.runId));
+    await audit(t, { userId: st.userId, actor: "system", action: "run.check_failed", target: st.runId, detail: message.slice(0, 500) });
+    await writeReplayCard(t, st.userId, st.sessionId, errorCard(st.runId, "UNKNOWN", message, false));
+    return r;
+  });
+  if (run) { notify(st.runId, run.status); brainEventLater(st.userId, st.runId, "failed", undefined, { pause: "UNKNOWN" }); }
+  return "stop";
+}
+
 async function steps(st: RunState): Promise<void> {
   for (;;) {
     if (states.get(st.runId) !== st) return;
@@ -624,6 +653,9 @@ async function steps(st: RunState): Promise<void> {
     if (signed) { await confirmHuman(st, [signed], snap.page_sig); continue; }
 
     if (!step) {
+      // Lane rules (#10): the owner's check rules and the final-check hook decide before "done". A failed check is not Done.
+      const end = await endCheck(st, snap);
+      if (end === "stop") return;
       // Last step confirmed. Real changes met on the way become one draft new version first (FX6.1), then done + result.
       if (st.repairs.length && !st.drafted) await draftVersion(st);
       else if (!st.v4 && st.seen && !st.repairs.length) await upgradeVersion(st);

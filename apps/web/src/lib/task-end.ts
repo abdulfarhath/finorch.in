@@ -19,6 +19,7 @@ import { backToParked } from "./brain/park";
 import { onRunStatus } from "./runs";
 import { forgetSecrets } from "./sessions";
 import { secretsToForget } from "./engine/hands-rules";
+import { CHECK_FAILED } from "./engine/check-rules";
 
 /** Statuses that get an outcome line: the end, and a run that waits for the user. */
 const OUTCOME_AT = new Set<string>(["done", "failed", "stopped", "waiting_human", "ready_to_submit", "needs_repair"]);
@@ -52,9 +53,10 @@ async function taskEnded(runId: string, status: RunStatus = "done"): Promise<voi
   await withUser(appDb(), r.userId, async (tx) => {
     const ended = isTerminal(status);
     if (OUTCOME_AT.has(status)) {
-      const [run] = await tx.select({ id: runs.id, skillId: runs.skillId, ls: runs.loopState }).from(runs).where(eq(runs.id, runId)).limit(1);
+      const [run] = await tx.select({ id: runs.id, skillId: runs.skillId, ls: runs.loopState, outcome: runs.outcome }).from(runs).where(eq(runs.id, runId)).limit(1);
       if (run) {
-        const line = outcomeLine({
+        // Lane rules (#10): a failed check wrote its own outcome ("Check failed: ..."); it stays.
+        const line = status === "failed" && run.outcome?.startsWith(CHECK_FAILED) ? run.outcome : outcomeLine({
           intents: await runIntents(tx, run), status, waitingFor: status === "waiting_human" ? await waitingFor(tx, run) : undefined, isValue: await valueCheck(tx),
         });
         await tx.update(runs).set({ outcome: line }).where(eq(runs.id, runId));
