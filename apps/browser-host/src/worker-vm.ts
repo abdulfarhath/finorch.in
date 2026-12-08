@@ -7,7 +7,9 @@ import WebSocket from "ws";
 import { Browser } from "./browser.ts";
 import type { CdpLike } from "./cdp.ts";
 import { makeChrome } from "./chrome-shim.ts";
+import { ServerDownloads } from "./downloads.ts";
 import { membraneContext } from "./membrane.ts";
+import { blockedUrl, dnsResolve } from "./ssrf.ts";
 
 export interface Dist {
   extId: string;
@@ -53,10 +55,14 @@ export function engineRewrite(appOrigin: string, engineUrl: string | undefined):
   };
 }
 
-export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: string; extOrigin: string; allowPrivate?: boolean; engineUrl?: string }): Promise<Worker> {
+export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: string; extOrigin: string; allowPrivate?: boolean; engineUrl?: string; downloadDir?: string }): Promise<Worker> {
   const toEngine = engineRewrite(o.appOrigin, o.engineUrl);
   const browser = new Browser(cdp, { extId: dist.extId, content: dist.content, hook: dist.hook }, { ...(o.allowPrivate ? { allowPrivate: true } : {}) });
-  const shim = makeChrome({ extId: dist.extId, version: dist.version, browser });
+  // Files the site downloads (feature #8): Chrome saves into this user's own directory; see downloads.ts.
+  const downloads = o.downloadDir
+    ? new ServerDownloads(cdp, { dir: o.downloadDir, frameUrl: (id) => browser.frameUrl(id), blocked: (u) => (o.allowPrivate ? Promise.resolve(false) : blockedUrl(u, dnsResolve)) })
+    : undefined;
+  const shim = makeChrome({ extId: dist.extId, version: dist.version, browser, ...(downloads ? { downloads } : {}) });
   browser.onContentMessage = (tab, msg, frameId) => shim.fromTab(tab, msg, frameId);
 
   // The engine checks `Origin == EXTENSION_ORIGIN` on every route and on the WebSocket upgrade (CONTRACT.md).
@@ -87,6 +93,7 @@ export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: stri
   };
   // Every value goes in behind the membrane (membrane.ts): nothing in the context reaches the host's `Function` or `process`.
   const ctx = membraneContext(sandbox);
+  await downloads?.start();
   await browser.start();
   new vm.Script(dist.background, { filename: "background.js" }).runInContext(ctx);
   return {
@@ -101,6 +108,7 @@ export async function startWorker(cdp: CdpLike, dist: Dist, o: { appOrigin: stri
         clearInterval(t);
       }
       browser.close();
+      void downloads?.dispose();
     },
   };
 }

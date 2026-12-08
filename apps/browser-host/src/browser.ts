@@ -61,6 +61,13 @@ export class Browser {
     this.off();
   }
 
+  /** URL of a tab's MAIN frame by CDP frame id (the referrer of a download it starts); undefined for any other frame. */
+  // shortcut: only a tab's main frame has a known URL (no per-child-frame tracking) — upgrade: track Page.frameNavigated of child frames
+  frameUrl(frameId: string): string | undefined {
+    for (const t of this.tabs.values()) if (t.mainFrameId === frameId) return t.url;
+    return undefined;
+  }
+
   tabBySession(sessionId: string): Tab | undefined {
     for (const t of this.tabs.values()) if (t.sessionId === sessionId) return t;
     return undefined;

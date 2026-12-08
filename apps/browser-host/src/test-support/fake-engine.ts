@@ -14,10 +14,14 @@ export interface FakeEngine {
   /** The next frame (after this call) that matches. */
   next(pred: (f: Record<string, unknown>) => boolean, ms?: number): Promise<Record<string, unknown>>;
   paired: number;
+  /** Evidence downloads the worker posted (`/evidence/download`): headers and the raw bytes. */
+  uploads: { headers: Record<string, string | string[] | undefined>; body: Buffer }[];
+  /** `/evidence/missing` notes the worker posted. */
+  missing: Record<string, unknown>[];
   close(): Promise<void>;
 }
 
-export async function fakeEngine(port: number, o: { extOrigin: string; hosts: string[]; runId: string; onOpen?: (e: FakeEngine) => void }): Promise<FakeEngine> {
+export async function fakeEngine(port: number, o: { extOrigin: string; hosts: string[]; runId: string; onOpen?: (e: FakeEngine) => void; /** Files the worker may GET at `/runs/:id/files/:key` (an UPLOAD act's file). */ files?: Record<string, { mime: string; body: Buffer }> }): Promise<FakeEngine> {
   const got: Record<string, unknown>[] = [];
   const waiters: { pred: (f: Record<string, unknown>) => boolean; res: (f: Record<string, unknown>) => void }[] = [];
   let sock: WebSocket | undefined;
@@ -27,6 +31,8 @@ export async function fakeEngine(port: number, o: { extOrigin: string; hosts: st
     origin: `http://localhost:${port}`,
     got,
     paired: 0,
+    uploads: [],
+    missing: [],
     server: undefined as unknown as Server,
     send(frame) {
       sock?.send(JSON.stringify({ ...frame, run_id: o.runId, seq: ++seq }));
@@ -62,6 +68,24 @@ export async function fakeEngine(port: number, o: { extOrigin: string; hosts: st
     if (req.url === "/api/extension/allowlist") return json(200, { hosts: o.hosts });
     if (req.url?.startsWith("/api/extension/runs/") && req.url.endsWith("/token")) return json(200, { jwt: "aaa.bbb.ccc" });
     if (req.url === "/api/extension/logout") return json(200, {});
+    const route = /^\/api\/extension\/runs\/[^/]+\/(files\/([^/]+)|evidence\/(download|missing))$/.exec(req.url ?? "");
+    if (route?.[2] && req.method === "GET") {
+      const f = o.files?.[decodeURIComponent(route[2])];
+      if (!f) return json(404, {});
+      res.writeHead(200, { "content-type": f.mime, "content-length": f.body.length });
+      return void res.end(f.body);
+    }
+    if (route?.[3] && req.method === "POST") {
+      const parts: Buffer[] = [];
+      req.on("data", (c: Buffer) => void parts.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(parts);
+        if (route[3] === "download") eng.uploads.push({ headers: req.headers, body });
+        else eng.missing.push(JSON.parse(body.toString() || "{}") as Record<string, unknown>);
+        json(200, { ok: true });
+      });
+      return;
+    }
     json(404, {});
   });
   eng.server = server;

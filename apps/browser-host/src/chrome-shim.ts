@@ -2,9 +2,10 @@
 // worker calls (listed in the plan): storage in memory, alarms as timers, tabs / scripting / debugger on CDP, the rest stubs.
 // The worker's gates (R1 held check in onCdp, R2 values, approve frames) run unchanged: nothing here decides a gate.
 import type { Browser, Tab } from "./browser.ts";
+import type { ServerDownloads } from "./downloads.ts";
 
 type Listener = (...a: never[]) => unknown;
-function event<A extends unknown[]>() {
+export function event<A extends unknown[]>() {
   const ls = new Set<(...a: A) => unknown>();
   return {
     ls,
@@ -70,6 +71,8 @@ export interface ShimOptions {
   version: string;
   /** A content script's message (cdp, user_input, record_events): the worker's own listeners answer it. */
   browser: Browser;
+  /** The server browser's chrome.downloads (downloads.ts). Without it the API is an empty stub. */
+  downloads?: ServerDownloads;
 }
 
 export function makeChrome(o: ShimOptions) {
@@ -196,10 +199,13 @@ export function makeChrome(o: ShimOptions) {
     },
     sidePanel: { async setPanelBehavior() {}, async open() {} },
     action: { onClicked: stub() },
-    downloads: { onCreated: stub(), onChanged: stub(), async search() { return []; } },
+    downloads: o.downloads
+      ? { onCreated: o.downloads.onCreated, onChanged: o.downloads.onChanged, search: (q: { id?: number } = {}) => o.downloads!.search(q) }
+      : { onCreated: stub(), onChanged: stub(), async search(_q?: { id?: number }) { return []; } },
     permissions: {
-      async contains() {
-        return true; // site access `all`: the server allow-list is the only limit (D-96)
+      async contains(_p?: { permissions?: string[]; origins?: string[] }) {
+        // site access `all`: the server allow-list is the only limit (D-96). `downloads` too: the server browser is ours (D-dl-host-1).
+        return true;
       },
       async request() {
         return false;
