@@ -9,6 +9,7 @@
  */
 import { runName } from "../list-format";
 import { planFacts } from "./plan-facts";
+import { listFacts } from "../list/driver";
 import {
   agents, and, asc, desc, eq, gateEvents, isNotNull, isNull, rules, runSteps, runs, sessionFiles, skills, sql, subagents,
   workSessions, type RunLoopState, type Tx,
@@ -319,7 +320,12 @@ const ENRICH: Partial<Record<TemplateCardValue["t"], Enricher>> = {
   // shortcut: named server queries for `table.source` are not built; rows are only what the producer sent — upgrade: whitelist of named queries filling rows
   table: async (_tx, d: S.TableData): Promise<Facts<S.TableData>> => ({ total: d.rows.length }),
   compare: async (): Promise<Facts<S.CompareData>> => ({}),
-  text: async (): Promise<Facts<S.TextData>> => ({}),
+  // #6: a list card reads its rows, counts and map from the DB (RLS); any other text card has no facts.
+  text: async (tx, d: S.TextData): Promise<Facts<S.TextData>> => {
+    if (!d.list) return {};
+    const f = await listFacts(tx, d.list.listId);
+    return f ? { list: f } : {};
+  },
   // shortcut: chart is not enriched here (usage stream produces it) — upgrade: add its enricher next to these
 };
 

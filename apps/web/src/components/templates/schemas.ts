@@ -389,6 +389,21 @@ const zDiffRow = z.strictObject({ op: z.enum(["add", "change", "remove"]), step:
 // ---- 3.17 text ----
 // M6 E3: no guessing fields (`newOrder` "stop it and do my new order" and `newTask` "new task" are gone): a new
 // order is a new chat. `otherChat` (M6 E4) / `pageLoad` (M3 C3) / `memory` / `known`: see below.
+const ListRowStatus = z.enum(["queued", "running", "done", "failed", "needs_you"]);
+/** #6: the list card's facts: names, labels, counts and statuses only (never a cell value, R2). */
+const zListFacts = z.strictObject({
+  name: Short,
+  fileName: Short,
+  status: z.enum(["ready", "running", "paused", "stopped", "done"]),
+  stopOnFail: z.boolean(),
+  total: z.number().int().min(0).max(1000),
+  counts: z.strictObject({ queued: z.number().int().min(0), running: z.number().int().min(0), done: z.number().int().min(0), failed: z.number().int().min(0), needs_you: z.number().int().min(0) }),
+  rows: z.array(z.strictObject({ no: z.number().int().min(1), status: ListRowStatus, note: z.string().max(200).nullable(), runId: Id.nullable() })).max(200),
+  map: z.array(z.strictObject({ header: z.string().max(60), label: z.string().max(60) })).max(50),
+  wantsNext: z.boolean(),
+  ended: z.number().int().min(0),
+});
+
 const textBase = withFacts(
   z.strictObject({
     markdown: z.string().max(1200),
@@ -453,8 +468,13 @@ const textBase = withFacts(
       def: z.enum(["update", "new"]),
       decided: z.strictObject({ choice: z.enum(["update", "new", "none"]), name: Short.optional(), version: z.number().int().min(1).optional() }).optional(),
     }).optional(),
+    /**
+     * #6 loop over a list: the list card ([Start] / [Pause] / [Resume] / [Stop], the row table, the CSV download). Code only
+     * (route-pick CODE_ONLY). The JSON carries the id; the rows, counts and the column map are facts read from the DB.
+     */
+    list: z.strictObject({ listId: Id }).optional(),
   }),
-  z.strictObject({}),
+  z.strictObject({ list: zListFacts.optional() }),
 );
 
 /**

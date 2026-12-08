@@ -44,7 +44,7 @@ export function keywordPick(cat: RouteCatalog, message: string): RoutePick | nul
 }
 
 /** Text card fields only server code may set (their buttons start or stop runs). */
-const CODE_ONLY = ["known", "otherChat", "doneAsk", "buttons"];
+const CODE_ONLY = ["known", "otherChat", "doneAsk", "buttons", "list"]; // #6: the list card is code only
 
 /**
  * The AI's card checked against the catalog (A-40): unknown or not-yet-signed subagents never run; an unknown agent
