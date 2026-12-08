@@ -160,6 +160,8 @@ interface RunState {
   offPage?: { stepId: string; polls: number };
   /** D-fixg: loading waits spent on a page with too few controls (the training back-off, guard.ts); the page whose wait is over. */
   loadWaits?: number;
+  /** L3: how many times the Q4 look found the page moved (the loop then re-checks the new page). */
+  confirmMoves?: number;
   loadedSig?: string;
   noted: Set<string>;
   /** Static text sets by page signature, as last read (sent with WAIT frames). */
@@ -913,6 +915,14 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
   // Q4 (quality mode): confirm the page and the target before acting (never for a gate step, a WAIT or a Prepare run).
   if (qualityFirst() && isAction(step) && !gateOf(st, step) && step.op !== zActOp.enum.WAIT && st.mode !== M.prepare) {
     const seen = await lookWithShot(st, snap);
+    if (seen && seen.snap.page_sig !== snapIn.page_sig) {
+      // L3: the page moved while the look was taken: here(step), the loading wait and the gate checks were done on the old
+      // page. Nothing is resolved on this one: the main loop starts again from the new snapshot (st.snap).
+      if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 3) return false;
+      await handToHuman(st, G.BLOCKED, step.id, { row: { pageSig: seen.snap.page_sig, method: zStepMethod.enum.human, ms: 0, aiTurns: st.stepTurns, ok: false, failureClass: "page_left" }, why: "the page keeps changing" });
+      return true;
+    }
+    st.confirmMoves = undefined;
     if (seen) snap = seen.snap;
     if ((await confirmBefore(st, step, snap, seen?.shot)) === "stop") return true;
   }

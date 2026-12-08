@@ -20,7 +20,7 @@ interface Patch { file: string; find: string; replace: string }
 interface Proof { row: string; break: string; patches: Patch[] }
 
 const P = (file: string, find: string, replace: string): Patch => ({ file, find, replace });
-const MODELS = "src/lib/ai/models.ts", QUALITY = "src/lib/engine/quality.ts", TRAINING = "src/lib/engine/training.ts", LOOP = "src/lib/engine/loop.ts";
+const MODELS = "src/lib/ai/models.ts", QUALITY = "src/lib/engine/quality.ts", TRAINING = "src/lib/engine/training.ts", LOOP = "src/lib/engine/loop.ts", GOV = "src/lib/gov.ts", CONTEXT = "src/lib/brain/context.ts", LOAD = "src/lib/brain/load.ts", SCORECARD = "src/bench/harness/scorecard.ts";
 const EXPLORER = "src/lib/engine/explorer.ts", SHOT = "src/lib/ai/shot.ts", POLICY = "src/lib/policy.ts", REPLAY = "src/lib/engine/replay-v4.ts";
 const CALL = "../../packages/ai-proxy/src/call.ts";
 
@@ -55,6 +55,20 @@ export const PROOFS: Proof[] = [
   { row: "echoed-value-masked", break: "acceptShot skips the echoed-value cover check", patches: [P(SHOT, "if (shotIds(snap, tags).some((id) => !covered.has(id)))", "if (false)")] },
   { row: "vision-dynamic-text-is-asked-and-must-be-covered", break: "server names only echoed elements, not dynamic text, to cover", patches: [P(SHOT, "[...new Set([...dynamicIds(snap), ...echoIds(snap, tags)])]", "[...new Set([...echoIds(snap, tags)])]")] },
   { row: "vision-dynamic-text-is-asked-and-must-be-covered", break: "acceptShot checks only echoed elements, not dynamic text", patches: [P(SHOT, "if (shotIds(snap, tags).some((id) => !covered.has(id)))", "if (echoIds(snap, tags).some((id) => !covered.has(id)))")] },
+  { row: "step-check-no-keeps-the-page-changing-step", break: "a step check \"no\" takes the acted step out again and asks for another way (old stepCheck)", patches: [P(TRAINING, "if (!tr.steps.some((s) => s.id === job.stepId)) return;", "tr.steps = tr.steps.filter((s) => s.id !== job.stepId); tr.tries += 1; tr.batch = undefined;")] },
+  { row: "replay-look-moved-page-is-rechecked", break: "a page that moved under the Q4 look is resolved on at once (no re-check)", patches: [P(LOOP, "if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 3) return false;", "if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 0) return false;")] },
+  { row: "quality-never-approves-a-gate:pay", break: "quality mode closes a payment / captcha / login gate as soon as it opens", patches: [P(TRAINING, 'const gate = await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null });', 'const gate = await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null }); if (qualityFirst() && ["PAYMENT", "CAPTCHA", "LOGIN"].includes(kind)) { await closeGate(t, l.runId); return; }')] },
+  { row: "quality-never-approves-a-gate:captcha", break: "quality mode closes a payment / captcha / login gate as soon as it opens", patches: [P(TRAINING, 'const gate = await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null });', 'const gate = await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null }); if (qualityFirst() && ["PAYMENT", "CAPTCHA", "LOGIN"].includes(kind)) { await closeGate(t, l.runId); return; }')] },
+  { row: "quality-keeps-free-mode-pay-and-gov-rules", break: "quality mode closes a payment / captcha / login gate as soon as it opens", patches: [P(TRAINING, 'const gate = await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null });', 'const gate = await openGate(t, l.runId, { kind, stepId: cur.training?.gate?.stepId ?? null }); if (qualityFirst() && ["PAYMENT", "CAPTCHA", "LOGIN"].includes(kind)) { await closeGate(t, l.runId); return; }')] },
+  { row: "quality-keeps-free-mode-pay-and-gov-rules", break: "quality mode lifts the gov-portal rule", patches: [P(GOV, '  if (!anyGov(hosts)) return wanted; // never affected by the flag', '  if (qualityFirst()) return wanted;\n  if (!anyGov(hosts)) return wanted; // never affected by the flag'), P(GOV, 'import { eq, loadVerifiedSkill, runs, type Tx } from "@orchesh/db";', 'import { eq, loadVerifiedSkill, runs, type Tx } from "@orchesh/db";\nimport { qualityFirst } from "./policy";')] },
+  { row: "quality-never-approves-a-gate:send-replay", break: "quality mode clicks an approve gate (Send) by code", patches: [P(LOOP, '  if (covered) await coverClick(st, covered.gateId);\n}', '  if (covered) await coverClick(st, covered.gateId);\n  else if (approveGate && qualityFirst()) await coverClick(st, approveGate);\n}')] },
+  { row: "quality-never-approves-a-gate:confirm-names-the-gate-button", break: "quality mode clicks an approve gate (Send) by code", patches: [P(LOOP, '  if (covered) await coverClick(st, covered.gateId);\n}', '  if (covered) await coverClick(st, covered.gateId);\n  else if (approveGate && qualityFirst()) await coverClick(st, approveGate);\n}')] },
+  { row: "quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", break: "quality mode clicks an approve gate (Send) by code", patches: [P(LOOP, '  if (covered) await coverClick(st, covered.gateId);\n}', '  if (covered) await coverClick(st, covered.gateId);\n  else if (approveGate && qualityFirst()) await coverClick(st, approveGate);\n}')] },
+  { row: "brain-gets-full-history-and-run-facts", break: "the brain gets only the last turns in quality mode", patches: [P(CONTEXT, "(f.full ? f.turns : f.turns.slice(-BRAIN_TURNS))", "f.turns.slice(-BRAIN_TURNS)")] },
+  { row: "brain-quality-off-keeps-the-last-12-turns", break: "the brain loader ignores the switch (full history when off)", patches: [P(LOAD, "const quality = qualityFirst();", "const quality = true;")] },
+  { row: "brain-history-is-trimmed-oldest-first-and_stays-blind", break: "the full chat is not trimmed to the budget", patches: [P(CONTEXT, "f.full ? fitChat(lines, QUALITY_CHAT_CHARS) : lines.join(\"\\n\")", "lines.join(\"\\n\")")] },
+  { row: "quality-scorecard", break: "the final check never passes (no run is Done)", patches: [P(TRAINING, 'if (fin.happened !== "yes") {', "if (true) {")] },
+  { row: "scorecard-sees-a-weaker-page-reader", break: "the fumble profile is never applied", patches: [P(SCORECARD, "  if (!every || !base) return;", "  return;")] },
   { row: "vault-value-never-in-screenshot-or-prompt", break: "check / confirm table built without the session-value tags", patches: [P(QUALITY, "explorerTable(snap, tags, undefined, QUALITY_TABLE_CHARS, true);", "explorerTable(snap, { exact: new Map() }, undefined, QUALITY_TABLE_CHARS, true);")] },
 ];
 
@@ -101,6 +115,11 @@ function run(env: Record<string, string>, pattern?: string): Run {
   return { ok: r.status === 0, rows };
 }
 
+const INVARIANT = [
+  "quality-off-restores-old-behaviour", "vault-value-never-in-screenshot-or-prompt", "brain-quality-off-keeps-the-last-12-turns",
+  "brain-history-is-trimmed-oldest-first-and_stays-blind", "quality-scorecard",
+  "quality-never-approves-a-gate:", "quality-keeps-free-mode-pay-and-gov-rules", "quality-keeps-free-mode-pay-and-gov-rules:",
+];
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
 const mdOut = process.argv.includes("--md") ? process.argv[process.argv.indexOf("--md") + 1] : undefined;
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -126,7 +145,9 @@ console.log("== QUALITY_PROOF=off ==");
 const off = run({ QUALITY_PROOF: "off" });
 md.push("", "QUALITY_PROOF=off (switch OFF for feature rows; invariant rows keep their mode):", "", "| Row | Kind | Result under off | Expected | First failing assertion |", "|---|---|---|---|---|");
 for (const [name, r] of off.rows) {
-  const invariant = ["quality-off-restores-old-behaviour", "vault-value-never-in-screenshot-or-prompt"].includes(name);
+  // Invariant rows hold in BOTH modes by design (the OFF rows, the value / gate / free-mode / budget guards, the scorecard's
+  // "a working run" floor): they must pass under off. Their proofs are the targeted breaks above.
+  const invariant = INVARIANT.some((x) => (x.endsWith(":") ? name.startsWith(x) : name === x));
   const good = invariant ? r.ok : !r.ok;
   if (!good) bad++;
   console.log(`${good ? "ok  " : "BAD "} ${name} ${invariant ? "invariant" : "feature"} -> ${r.ok ? "pass" : "fail"}`);
