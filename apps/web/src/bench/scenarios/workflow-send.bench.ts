@@ -108,7 +108,7 @@ scenario("email-block-values-by-code-not-ai", { invariants: false }, async (w) =
   assert.match(stored, /session\.client_email/);
   // The AI drafted a text with the real value in it: refused, nothing sent.
   for (const body of [`Dear ${NAME.split(" ")[0]}, the file is attached.`, `Write to ${CLIENT}`]) {
-    const before = sent.length;
+    const before: number = sent.length;
     const bad = await as(w, (tx) => ex.run(tx, ctx, emailBlock({ body }), fakeScope()));
     assert.equal(kind(bad), "ended:failed");
     assert.match(bad.kind === "ended" ? (bad.note ?? "") : "", /real value/);
@@ -256,6 +256,11 @@ scenario("http-block-ssrf-refused", { invariants: false }, async (w) => {
   const ask = await run("https://hooks.example.net/in");
   assert.equal(ask.kind, "ask_owner");
   assert.equal(calls.length, 0);
+  const urlCard = (await ownerCards(w))[0]!;
+  assert.match(String(urlCard.data.markdown), /hooks\.example\.net\/in/, "the owner sees the address");
+  assert.ok(!cardLine(urlCard).includes("example.net"), "the brain view of the card holds no address");
+  await w.human.say("ok");
+  assert.ok(w.model.log.length > 0 && !modelSaw(w, "hooks.example.net"), "no model request holds the web address");
   await w.human.click("Yes");
   const go = await run("https://hooks.example.net/in");
   assert.equal(kind(go), "ended:done");
