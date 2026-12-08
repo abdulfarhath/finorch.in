@@ -69,6 +69,7 @@ import {
   type DownloadInfo, type Pending, PENDING_KEY, belongsToRun, decodeDataUrl, downloadsReply, fromB64, planDownload, readCapped, readWay, serial,
 } from "./downloads.ts";
 import { stepAbort } from "./page/abort.ts";
+import { relayExtract } from "./extract-relay.ts";
 import { TALLY_ORIGINS } from "./manifest.ts";
 import { tallyExport, tallyTest } from "./tally.ts";
 import { forgetRunLocally, STUCK_STEP_KEY } from "./run-end.ts";
@@ -1562,6 +1563,15 @@ setFrameHandler((msg, raw) => {
   // M12 J6: not queued: it must reach the act that is running now (the queue waits for it).
   if (msg.t === "abort_step") return void abortStep(msg.run_id);
   if (msg.t === "approve_click") return void queued(() => onApproveClick(msg));
+  // Feature #7: data extraction (scan / read / next) in the run tab's top frame. Queued: one page action at a time.
+  if (msg.t === "extract") {
+    return void queued(() => relayExtract(msg, {
+      findTab: findRunTab,
+      gateOpen: async () => (await getGate()) !== undefined,
+      ask: (tabId, m) => chrome.tabs.sendMessage(tabId, m, { frameId: 0 }),
+      send: (frame) => void send(frame),
+    }));
+  }
   if (msg.t === "secret_fill") {
     // The value is a top-level extra (as in `do`): taken out of the raw frame at once, used once, dropped.
     const value = typeof raw.value === "string" && raw.value.length > 0 && raw.value.length <= 4096 ? raw.value : undefined;
