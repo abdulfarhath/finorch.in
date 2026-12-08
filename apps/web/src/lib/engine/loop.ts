@@ -37,6 +37,7 @@ import {
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
   SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS,
 } from "@orchesh/shared";
+import type { SkillRules } from "@orchesh/shared";
 import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
 import { lostLook } from "./snap-fail";
 import { later } from "../later";
@@ -116,6 +117,8 @@ interface RunState {
   /** M10 I6: the saved subagent this skill belongs to: its approved rules reach the AI repair. */
   subagentId: string;
   recipe: Recipe;
+  /** Lane rules (#9, #10): the owner's failure and check rules of this verified version (rules.json, R8-signed). */
+  rules?: SkillRules;
   /** EXT: the recipe as saved when `recipe` is the loop expanded into plain steps (drafts and upgrades start from this one). */
   base?: Recipe;
   /** EXT: the loop's count is missing, not a whole number or over the cap: nothing runs until the owner gives a good one. */
@@ -1302,6 +1305,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     recipe: walked, ...(walked !== skill.recipe || skill.recipe.repeat ? { base: skill.recipe } : {}),
     ...(rep && !rep.ok ? { repeatAsk: rep.why } : {}),
     fieldmap: skill.fieldmap, gates: skill.gates, defaults: recipeDefaults(skill.recipe),
+    ...(skill.rules ? { rules: skill.rules } : {}),
     gateAt: gatesOf(walked, skill.gates),
     branchOf: new Map((skill.recipe.branches ?? []).flatMap((b, n) => b.steps.map((id) => [id, n] as const))),
     off,

@@ -4,18 +4,21 @@
  * Resolver cache updates never call writeSkillVersion (R8).
  */
 import { createHash } from "node:crypto";
-import { and, eq, ne, sql } from "drizzle-orm";
-import { type Fieldmap, type Gates, type Recipe, zActOp, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { type Fieldmap, type Gates, type Recipe, type SkillRules, hasRules, zActOp, zFieldmap, zGates, zRecipe, zSkillRules } from "@orchesh/shared";
 import { blobStoreFromEnv, keyProviderFromEnv } from "@orchesh/vault";
 import type { Tx } from "./client.ts";
 import { skillFiles, skills, subagents } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
-const PATHS = ["fieldmap.json", "gates.json", "recipe.json"] as const; // sorted
-type SkillPath = (typeof PATHS)[number];
-const isPath = (p: string): p is SkillPath => (PATHS as readonly string[]).includes(p);
+const PATHS = ["fieldmap.json", "gates.json", "recipe.json"] as const; // sorted, every version has them
+/** Lane rules (#9, #10): the owner's failure and check rules. Optional: a version without rules has no such file. */
+export const RULES_PATH = "rules.json";
+type SkillPath = (typeof PATHS)[number] | typeof RULES_PATH;
+const isPath = (p: string): p is SkillPath => p === RULES_PATH || (PATHS as readonly string[]).includes(p);
 
-export interface SkillContent { recipe: Recipe; fieldmap: Fieldmap; gates: Gates }
+/** `rules` absent = the version has no rules.json (no owner rules). */
+export interface SkillContent { recipe: Recipe; fieldmap: Fieldmap; gates: Gates; rules?: SkillRules }
 export type SkillRow = typeof skills.$inferSelect;
 
 /** Thrown on any integrity or state mismatch. Callers must not run the skill (fail closed). */
@@ -61,6 +64,7 @@ const parseFiles = (files: Record<string, unknown>, fail: (reason: string) => ne
     recipe: parse<Recipe>("recipe.json", zRecipe),
     fieldmap: parse<Fieldmap>("fieldmap.json", zFieldmap),
     gates: parse<Gates>("gates.json", zGates),
+    ...(RULES_PATH in files ? { rules: parse<SkillRules>(RULES_PATH, zSkillRules) } : {}),
   };
   for (const s of content.recipe.steps) {
     // v3: a SELECT by a visible option text (`option`, not a session value) needs no fieldmap entry.
@@ -74,8 +78,22 @@ const parseFiles = (files: Record<string, unknown>, fail: (reason: string) => ne
 };
 
 /**
+ * Lane rules: the rules a new version inherits when its caller passes no rules.json (a repair, an upgrade, a re-learn
+ * keep the owner's rules): those of the sub-agent's live (approved) version, else of its newest version. Verified bytes
+ * only (a tampered file is not carried on).
+ */
+async function inheritedRules(tx: Tx, userId: string, subagentId: string): Promise<SkillRules | undefined> {
+  const [base] = await tx.select().from(skills).where(eq(skills.subagentId, subagentId))
+    .orderBy(sql`case when ${skills.status} = 'approved' then 0 else 1 end`, desc(skills.version)).limit(1);
+  if (!base || base.userId !== userId) return undefined;
+  const fail = (reason: string): never => { throw new SkillIntegrityError(base.id, reason); };
+  return (await readVerifiedFiles(tx, base, fail)).rules;
+}
+
+/**
  * Stores a new draft version: validates every file, takes the next version number under a row lock on the
  * sub-agent, writes canonical bytes to the BlobStore, inserts skills + skill_files. Run inside withUser.
+ * `rules.json`: given = the version's rules (an empty rule set removes them); not given = inherited (inheritedRules).
  */
 export async function writeSkillVersion(
   tx: Tx,
@@ -88,13 +106,17 @@ export async function writeSkillVersion(
   if (!sub || sub.userId !== input.userId) fail("sub-agent not found");
   const [{ max }] = await tx.select({ max: sql<number>`coalesce(max(${skills.version}), 0)::int` })
     .from(skills).where(eq(skills.subagentId, input.subagentId));
+  const rules = RULES_PATH in input.files ? content.rules : await inheritedRules(tx, input.userId, input.subagentId);
 
-  const bytes: Record<SkillPath, Buffer> = {
+  const bytes: Partial<Record<SkillPath, Buffer>> = {
     "recipe.json": Buffer.from(canonicalJson(content.recipe)),
     "fieldmap.json": Buffer.from(canonicalJson(content.fieldmap)),
     "gates.json": Buffer.from(canonicalJson(content.gates)),
+    // An empty rule set is no file: a version with no rules looks like one written before rules existed.
+    ...(hasRules(rules) ? { [RULES_PATH]: Buffer.from(canonicalJson(rules)) } : {}),
   };
-  const rows = PATHS.map((path) => ({ path, sha256: sha256(bytes[path]) }));
+  const paths = Object.keys(bytes).sort() as SkillPath[];
+  const rows = paths.map((path) => ({ path, sha256: sha256(bytes[path]!) }));
   const skillId = uuidv7();
   const [skill] = await tx.insert(skills).values({
     id: skillId, userId: input.userId, subagentId: input.subagentId,
@@ -104,7 +126,7 @@ export async function writeSkillVersion(
   // Blobs last: a failed put throws and rolls the rows back.
   // A tx that rolls back after the puts leaves unreferenced blobs under its fresh skill id; the retention job sweeps such orphan blobs (A-58).
   const blobs = blobStoreFromEnv();
-  for (const path of PATHS) await blobs.put(blobKey(input.userId, skillId, path), bytes[path], "application/json");
+  for (const path of paths) await blobs.put(blobKey(input.userId, skillId, path), bytes[path]!, "application/json");
   return skill!;
 }
 
@@ -112,7 +134,8 @@ export async function writeSkillVersion(
 async function readVerifiedFiles(tx: Tx, skill: SkillRow, fail: (reason: string) => never): Promise<SkillContent> {
   const rows = await tx.select({ path: skillFiles.path, sha256: skillFiles.sha256 }).from(skillFiles)
     .where(eq(skillFiles.skillId, skill.id));
-  if (rows.map((r) => r.path).sort().join() !== PATHS.join()) fail("skill_files paths do not match");
+  const stored = rows.map((r) => r.path).filter((p) => p !== RULES_PATH).sort().join();
+  if (stored !== PATHS.join() || rows.filter((r) => r.path === RULES_PATH).length > 1) fail("skill_files paths do not match");
   const blobs = blobStoreFromEnv();
   const parsed: Record<string, unknown> = {};
   const actual: { path: string; sha256: string }[] = [];
