@@ -242,6 +242,16 @@ export function invoicesTwiceScript(o: { format?: "csv" | "xlsx" } = {}): Explor
   };
 }
 
+/** Two tables on one page (twoTables): the invoices table, then the credit notes table, then DONE. */
+export function invoicesTwoTablesScript(o: { format?: "csv" | "xlsx" } = {}): ExplorerScript {
+  return (v) => {
+    if (v.noPage) return { op: "OPEN", url: "https://invoices.test/invoices", reason: "open the invoices page" };
+    if (did(v, /credit notes/i)) return { op: "DONE", reason: "both tables are in files" };
+    if (did(v, /invoice table/i)) return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the credit notes table" };
+    return { op: "EXTRACT", format: o.format ?? "xlsx", reason: "pull the invoice table" };
+  };
+}
+
 /** Routes by the site the run is on (the page's url path / the goal words). */
 export function siteScript(scripts: { wa?: ExplorerScript; yt?: ExplorerScript; lite?: ExplorerScript; inv?: ExplorerScript }): (req: ModelRequest) => ExploreAnswer {
   return (req) => {

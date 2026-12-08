@@ -13,6 +13,8 @@ export interface InvoiceOptions {
    */
   layout?: "v1" | "v2" | "v3" | "v4";
   bad?: boolean;
+  /** A second table, "Credit notes" (other headers, 3 rows on every page), under the invoices: two sources on one page. */
+  twoTables?: boolean;
   /** Rows on the page (default 25). */
   total?: number;
 }
@@ -69,5 +71,9 @@ export function invoicesPage(url: URL, o: InvoiceOptions = {}): { html: string; 
   const prev = n > 1 ? `<button type="submit" name="page" value="${n - 1}">Previous page</button>` : `<button type="button" disabled>Previous page</button>`;
   const next = n < pages ? `<button type="submit" name="page" value="${n + 1}">Next page</button>` : `<button type="button" disabled>Next page</button>`;
   const nav = `<form method="get" action="/invoices" aria-label="Pages">${prev} <span>Page ${n} of ${pages}</span> ${next}</form>`;
-  return { html: layout("Invoices", `<h1>${title}</h1>${table}${nav}`), status: 200 };
+  const notes = o.twoTables
+    ? `<table><caption>Credit notes</caption><thead><tr>${["Note No", "Issued", "Reason", "Credit"].map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead>` +
+      `<tbody>${[1, 2, 3].map((i) => `<tr>${[`CN-${pad(i, 3)}`, `0${i}/02/2026`, `Return ${i}`, inr(200 * i)].map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+    : "";
+  return { html: layout("Invoices", `<h1>${title}</h1>${table}${notes}${nav}`), status: 200 };
 }

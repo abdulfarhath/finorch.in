@@ -296,7 +296,11 @@ export class FakeExtension {
       case "do": return this.runDo(f, raw, value);
       case "extract":
         // Test hook: the socket drops while the server waits for this call (no reply), then the worker reconnects.
-        if (this.dropOnExtract && (this.dropOnExtract === "any" || this.dropOnExtract === f.op)) { this.dropOnExtract = undefined; this.socket?.close(4001); return; }
+        if (this.dropOnExtract && (this.dropOnExtract === "any" || this.dropOnExtract === f.op)) { this.dropOnExtract = undefined; this.extractDrops++; this.socket?.close(4001); return; }
+        if (this.dropPlan && this.dropPlan.op === f.op) {
+          const n = (this.extractSeen[f.op] = (this.extractSeen[f.op] ?? 0) + 1);
+          if (n > this.dropPlan.after && this.dropPlan.times > 0) { this.dropPlan.times--; this.extractDrops++; this.socket?.close(4001); return; }
+        }
         return this.runExtract(f);
       case "gate":
         this.phase = this.phase === "stuck" ? "running" : this.phase;
@@ -460,6 +464,13 @@ export class FakeExtension {
   private pendingClick?: Promise<void>;
   /** Bench hook (M1): the next `extract` frame of this op (or any) gets no reply: the socket drops and reconnects. */
   dropOnExtract?: "scan" | "read" | "next" | "any";
+  /** Bench hook (fix3): drop the socket on `times` extract frames of `op`, after the first `after` frames of that op passed (counted over the whole run). */
+  dropPlan?: { op: "scan" | "read" | "next"; after: number; times: number };
+  private extractSeen: Partial<Record<"scan" | "read" | "next", number>> = {};
+  /** Bench: how many `extract` frames of an op the fake extension has seen so far (for `dropPlan.after`). */
+  extractSeenCount(op: "scan" | "read" | "next"): number { return this.extractSeen[op] ?? 0; }
+  /** Bench: how many extract frames were dropped by the hooks above (a test asserts the drop really fired). */
+  extractDrops = 0;
   private async runExtract(f: Extract<ServerFrame, { t: "extract" }>): Promise<void> {
     const tabOf = async () => { const t = await this.findRunTab(); return t?.dom ? t : undefined; };
     const log = (tab: Tab, op: string, reply: string) => this.acts.push({ runId: this.runId!, tabId: tab.id, url: tab.url, op, reply, at: tick() });

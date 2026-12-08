@@ -85,8 +85,13 @@ export const extractMapPolicy: Policy = (req) => {
   const p = parseMapRequest(req);
   if (!p.sources.length) return { none_reason: "no table, list or fields on this page" };
   if (!p.old) {
-    const src = [...p.sources].sort((a, b) => b.rows - a.rows || a.index - b.index)[0]!;
-    const next = nextControl(p.controls);
+    const sorted = [...p.sources].sort((a, b) => b.rows - a.rows || a.index - b.index);
+    // A careful model: when the order names a table by its caption (outside the page block), that is the table.
+    const ask = req.user.split(/\nFormat: /)[0]!.split("\n").at(-1)!.toLowerCase(); // the explorer's reason: the last line of the goal block
+    const named = p.sources.find((s) => s.caption && ask.includes(s.caption.toLowerCase()));
+    const src = named ?? sorted[0]!;
+    // The pager belongs to the biggest table; a small table beside it does not page.
+    const next = src === sorted[0] ? nextControl(p.controls) : undefined;
     return {
       v: 1,
       source: { kind: src.kind, headers: src.headers.map((h) => h.h), ...(src.caption ? { caption: src.caption } : {}), index: src.index },

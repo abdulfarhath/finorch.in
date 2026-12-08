@@ -200,8 +200,8 @@ interface RunState {
   reset?: boolean;
   /** Durable (CORE2-3, RC-9): the step this replay could not do after self-heal. */
   needsRepair?: string;
-  /** Feature #7: the extract step's page calls that got no answer (lost): capped, then the owner does the step. In memory only. */
-  extractLost?: { stepId: string; n: number };
+  /** Durable (feature #7): the extract step's lost page calls (capped, then the owner does the step) and its first page's key (W6). */
+  extractTry?: { stepId: string; lost: number; firstKey?: string };
   /** Durable (CORE2-3, RC-5): the page signature a format 4 approve gate opened on. */
   approveSig?: string;
   approveLabel?: string;
@@ -235,6 +235,7 @@ const saveState = (t: Tx, st: RunState) => {
     valuesUsed: valuesUsed(st.recipe, st.off),
     draftSkillId: st.drafted && st.drafted !== "none" ? st.drafted : undefined,
     reset: st.reset, needsRepair: st.needsRepair, approveSig: st.approveSig,
+    ...(st.extractTry ? { extractTry: st.extractTry } : {}),
     ...(st.approveLabel ? { approveLabel: st.approveLabel } : {}),
     ...(st.plan ? { plan: st.plan, planDone: st.planDone ?? 0 } : {}),
     ...(st.orderAction ? { orderAction: st.orderAction } : {}),
@@ -907,26 +908,35 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
   const t0 = Date.now();
   const readOnly = st.mode !== M.replay; // prepare (and demo): no acts, so no next-page click
   const alive = async () => states.get(st.runId) === st && (await tx(st, async (t) => (await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)))[0]?.status === S.running));
+  // shortcut: a retry after a lost connection starts on the page the tab shows and the file is flagged "starts later" (it does not re-open the first page) — upgrade: OPEN the recorded start URL before the retry
+  // W6: the retry state of THIS step (another step starts clean). `progress` keeps the first page's key across attempts.
+  const prev = st.extractTry?.stepId === step.id ? st.extractTry : { stepId: step.id, lost: 0 };
+  const progress: { firstKey?: string } = prev.firstKey ? { firstKey: prev.firstKey } : {};
   const r = await extractOnce({
-    port: gatewayExtractPort(st.runId, { alive }), alive, firstPageOnly: readOnly,
+    port: gatewayExtractPort(st.runId, { alive }), alive, firstPageOnly: readOnly, noRepair: readOnly, progress,
     db: (fn) => tx(st, fn), userId: st.userId, runId: st.runId, sessionId: st.sessionId, goal: st.recipe.name, map,
   });
   const ms = Date.now() - t0;
   // Paused or stopped meanwhile: no step, no card, no confirm. The resume or the stop owns what comes next.
   if (!r.ok && r.why === "stopped") return;
   // The page did not answer (timeout, socket dropped or replaced): not a verdict on the page and not a try (R7). The
-  // resync (onOpen / poll) retries the step; after LOST_MAX answers lost in a row the owner does it (no repair flag).
+  // resync (onOpen / poll) retries the step; after LOST_MAX answers lost in a row (kept in loop_state, so a reopened
+  // socket does not start again) the owner does it (no repair flag).
   if (!r.ok && r.why === "lost") {
-    const n = (st.extractLost?.stepId === step.id ? st.extractLost.n : 0) + 1;
-    st.extractLost = { stepId: step.id, n };
-    if (n < EXTRACT_LOST_MAX) {
+    const lost = prev.lost + 1;
+    st.extractTry = { stepId: step.id, lost, ...(progress.firstKey ? { firstKey: progress.firstKey } : {}) };
+    if (lost < EXTRACT_LOST_MAX) {
       await tx(st, (t) => saveState(t, st));
       return poll(st, WATCH_POLL_MS);
     }
-    st.extractLost = undefined;
+    st.extractTry = undefined;
+    await tx(st, (t) => saveState(t, st));
     return handToHuman(st, G.BLOCKED, step.id, { row: { pageSig, method: zStepMethod.enum.human, ms, aiTurns: st.stepTurns, ok: false, failureClass: "no_match" } });
   }
-  st.extractLost = undefined;
+  // Success or another failure: the count and the first key start again (a failure path saves the state when it holds).
+  const hadTry = st.extractTry !== undefined;
+  st.extractTry = undefined;
+  if (!r.ok && hadTry) await tx(st, (t) => saveState(t, st));
   if (r.ok) {
     const method = r.repaired ? zStepMethod.enum.repair : zStepMethod.enum.replay;
     tick(st, step, "code");
@@ -950,6 +960,10 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
   if (cap === "no_key") {
     return pauseRun(st, "Add your Anthropic API key in Settings, then press done.", (t) =>
       rec(t, st, step.id, { ...base, ok: false, failureClass: "ai_error" }), "KEY_FAILED");
+  }
+  // Prepare mode only looks (no AI repair was asked, nothing is saved): the owner does this step; no repair flag.
+  if (readOnly) {
+    return handToHuman(st, G.BLOCKED, step.id, { row: { ...base, method: zStepMethod.enum.human, ok: false, failureClass: "no_match" } });
   }
   // No table like the saved one (or the page would not answer): the run needs repair; the owner does this step.
   st.needsRepair = step.id;
@@ -1395,7 +1409,7 @@ async function load(runId: string, old: RunState | undefined): Promise<RunState 
     noted: old?.noted ?? new Set(), staticSets: old?.staticSets ?? new Map(), changed: old?.changed ?? new Map(), pathOf: old?.pathOf ?? new Map(),
     reviewed: new Set(ls.reviewed), watched: new Set(ls.watched),
     announced: ls.announced ?? false, repairs: ls.repairs ?? [], drafted: ls.drafted, sitesSeen: old?.sitesSeen ?? new Set(),
-    v4: v4Of(skill.recipe), reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig, approveLabel: ls.approveLabel, orderAction: ls.orderAction,
+    v4: v4Of(skill.recipe), extractTry: ls.extractTry ?? old?.extractTry, reset: ls.reset, needsRepair: ls.needsRepair, approveSig: ls.approveSig, approveLabel: ls.approveLabel, orderAction: ls.orderAction,
     seen: old?.skillId === skillId ? old.seen : undefined,
     ...(ls.plan ? { plan: ls.plan, planDone: ls.planDone ?? 0 } : {}),
   };

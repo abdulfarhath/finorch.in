@@ -165,7 +165,7 @@ test("M3: fitMap does not fit a source with another caption (same headers), nor 
   assert.equal(fitMap(good(), other).ok, false);
   const nocap = page({ sources: [{ ...other.sources[0]!, caption: undefined }], controls: page().controls });
   assert.equal(fitMap(good(), nocap).ok, false, "a saved caption is not met by a source with none");
-  const both = page({ sources: [other.sources[0]!, { ...other.sources[0]!, index: 1, caption: "Invoices" }, { ...other.sources[0]!, index: 2, caption: "invoices " }], controls: page().controls });
+  const both = page({ sources: [other.sources[0]!, { ...other.sources[0]!, index: 2, caption: "Invoices" }, { ...other.sources[0]!, index: 3, caption: "invoices " }], controls: page().controls });
   assert.equal(fitMap(good(), both).ok, false, "two sources with the saved caption fit equally: ambiguous");
   const one = page({ sources: [other.sources[0]!, { ...other.sources[0]!, index: 1, caption: "  INVOICES" }], controls: page().controls });
   const f = fitMap(good(), one);
@@ -173,7 +173,21 @@ test("M3: fitMap does not fit a source with another caption (same headers), nor 
   // no saved caption: two equal sources are ambiguous too
   const m = good();
   delete m.source.caption;
-  assert.equal(fitMap(m, page({ sources: [other.sources[0]!, { ...other.sources[0]!, index: 1 }], controls: page().controls })).ok, false);
+  assert.equal(fitMap(m, page({ sources: [{ ...other.sources[0]!, index: 2 }, { ...other.sources[0]!, index: 3 }], controls: page().controls })).ok, false);
+});
+
+test("fitMap: a tie of same-kind, same-header sources is not ambiguous when exactly one sits at the saved index", () => {
+  const twin = (index: number, caption?: string) => ({ ...page().sources[1]!, index, ...(caption ? { caption } : { caption: undefined }) });
+  // saved index 1: the twin at index 1 is the one (no caption saved)
+  const m = good();
+  delete m.source.caption;
+  const f = fitMap(m, page({ sources: [twin(0), twin(1)], controls: page().controls }));
+  assert.ok(f.ok && f.map.source.index === 1, "the source at the saved index is picked");
+  // two twins, none at the saved index: still ambiguous
+  assert.equal(fitMap(m, page({ sources: [twin(2), twin(3)], controls: page().controls })).ok, false);
+  // same caption on both and one at the saved index
+  const g = fitMap(good(), page({ sources: [twin(0, "Invoices"), twin(1, "Invoices")], controls: page().controls }));
+  assert.ok(g.ok && g.map.source.index === 1);
 });
 
 test("M3: the repair prompt carries the saved caption and the page's captions", () => {
