@@ -534,6 +534,8 @@ export const STORED_FILES_TERMS = {
   noClient: "no client",
   clientLabel: "client name",
   clientSave: "save",
+  clientFailed: "Could not save the client name. Try again.",
+  clientAria: (name: string) => `client name of ${name}`,
   step: (s: string) => `step ${s}`,
   source: { download: "download", upload: "upload", picked: "picked" },
   downloadAria: (name: string) => `download ${name}`,

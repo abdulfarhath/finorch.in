@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { z } from "zod";
 import { FILES_TERMS as T, STORED_FILES_TERMS as ST, TERMS } from "@orchesh/shared";
-import { StoredFileActions } from "@/components/lists/StoredFileActions";
+import { StoredFileActions, StoredFileClient } from "@/components/lists/StoredFileActions";
 import { ListEmpty } from "@/components/states";
 import { FILE_FILTERS, loadClientRefs, loadFiles, type FileFilter, type FileRow } from "@/lib/files-list";
 import { fmtDay, fmtSize, iso, runNo } from "@/lib/list-format";
@@ -92,7 +92,7 @@ export default async function SettingsFilesPage({ searchParams }: { searchParams
                       {f.runId ? <Link className="link" href={`/runs/${f.runId}`}>{`${TERMS.run} ${runNo(f.runId)}`}</Link> : "—"}
                     </td>
                     <td className="readout">{T.kind[f.kind]}</td>
-                    <td className="readout">{f.source === "stored" ? (f.clientRef ?? ST.noClient) : "—"}</td>
+                    <td className="readout">{f.source === "stored" ? <StoredFileClient id={f.id} name={name} clientRef={f.clientRef ?? null} /> : "—"}</td>
                     <td className="num readout">{f.size == null ? "—" : fmtSize(f.size)}</td>
                     <td className="num readout"><time dateTime={iso(f.at)}>{fmtDay(f.at)}</time></td>
                     <td className="act">
