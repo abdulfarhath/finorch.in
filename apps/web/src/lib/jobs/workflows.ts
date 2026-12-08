@@ -48,6 +48,7 @@ export async function workflowsJob(jobs: Db, _intervalMs: number, now: () => Dat
     }
   }
   let swept = 0;
+  // shortcut: the sweep reads at most 200 open runs per tick — upgrade: page through by id, or index runs by "current block ended" so the sweep reads only those
   const going = await jobs.select({ id: workflowRuns.id, userId: workflowRuns.userId, cursor: workflowRuns.cursor, blocks: workflowRuns.blocks }).from(workflowRuns)
     .where(inArray(workflowRuns.status, ["running", "waiting_owner"])).limit(200);
   for (const r of going) {

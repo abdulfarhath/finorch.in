@@ -412,6 +412,7 @@ export async function recoverSends(tx: Tx, id: string, at: Date, o: { intentMs?:
   const st = run?.blocks[run.cursor];
   if (!run || run.status !== "running" || !st?.send || st.send === "sent") return run?.status ?? null;
   const age = at.getTime() - new Date(st.sendAt ?? 0).getTime();
+  // shortcut: stale send thresholds are fixed (intent 2 min, sending 10 min) — upgrade: per-sender timeouts from the transport (mail 30 s, HTTP 10 s) plus a margin, in settings
   if (st.send === "intent" && age >= (o.intentMs ?? 2 * 60_000)) {
     const states = run.blocks.map((s, i) => (i === run.cursor ? { id: s.id, status: "pending" as const } : s));
     await tx.update(workflowRuns).set({ blocks: states, updatedAt: new Date() }).where(eq(workflowRuns.id, id));
