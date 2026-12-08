@@ -25,7 +25,7 @@ import {
   and, anyValueCheck, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition,
   updateTraining, withUser,
   type RunLoopState, type TrainingLoopState, type Tx,
-  runValueHashes,
+  runValueHashes, runFileSlots,
 } from "@orchesh/db";
 import {
   isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
@@ -2525,7 +2525,9 @@ async function finish(l: Live, note?: string) {
   // A step the explorer repeated on the same page is saved once (the loop guard stops repeats; this covers old runs).
   // CORE2-3 (RC-3, RC-10): labels and intents that hold a value become {param} first, so the tidy model never sees one.
   const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
-  const all = normaliseSteps(collapseRepeats(tr.steps), tagOf);
+  // Feature #8: a step whose click the site answered with a download is saved with the file slot (`saves_file`) its file was stored under.
+  const slots = await db(l, (t) => runFileSlots(t, l.runId));
+  const all = normaliseSteps(collapseRepeats(slots.size ? tr.steps.map((s) => (slots.has(s.id) ? { ...s, saves_file: slots.get(s.id) } : s)) : tr.steps), tagOf);
   // Tidy (small model, forced tool). A failure keeps the untidied steps and says so on the card.
   const tidied = await db(l, async (t) => {
     try {

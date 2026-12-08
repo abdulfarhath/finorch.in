@@ -92,3 +92,9 @@ test("frames: toggle message, reply and upload headers are strict", () => {
   assert.ok(!zDownloadHeaders.safeParse({ ...good, length: String(DOWNLOAD_MAX_BYTES + 1) }).success);
   assert.ok(!zDownloadHeaders.safeParse({ ...good, stepId: "s 4" }).success);
 });
+
+test("feature #8: the AI line names the file slot (names only); a bad slot falls back to evidence", () => {
+  assert.equal(downloadAiLine("gstr2b.pdf", "pdf", "s04", "file.download_gstr_2b"), "#.pdf (PDF) saved as file.download_gstr_2b for step 4.");
+  assert.equal(downloadAiLine("receipt.pdf", "pdf", "s04", null), "receipt.pdf (PDF) saved as evidence for step 4.");
+  assert.equal(downloadAiLine("receipt.pdf", "pdf", "s04", "session.pan"), "receipt.pdf (PDF) saved as evidence for step 4.");
+});

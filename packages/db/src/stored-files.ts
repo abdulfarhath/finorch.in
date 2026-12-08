@@ -6,8 +6,8 @@
  * type, sha256, slot) and never the bytes. Only code (the file routes) reads the blob. The AI is told names and slots.
  * Every function takes a `withUser` tx: RLS refuses another user's row (it reads as "not found").
  */
-import { and, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
-import type { Tx } from "./client.ts";
+import { and, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import type { Db, Tx } from "./client.ts";
 import { storedFiles } from "./schema.ts";
 
 /** Retention default (decided by cloud agent, 8 Dec 2026; DECISIONS_LOG D-dl-3): a stored file is kept 365 days. */
@@ -100,4 +100,20 @@ export async function setStoredFileClient(tx: Tx, id: string, clientRef: string 
 export function purgeDue(now = new Date()) {
   const cut = new Date(now.getTime() - STORED_FILE_PURGE_AFTER_DELETE_DAYS * 86_400_000);
   return or(lte(storedFiles.expiresAt, now), and(sql`${storedFiles.deletedAt} is not null`, lte(storedFiles.deletedAt, cut)));
+}
+
+/** Step id -> slot of the run's live files that have both (training end: the step gets `saves_file`). Names only. */
+export async function runFileSlots(tx: Tx, runId: string): Promise<Map<string, string>> {
+  const rows = await tx.select({ stepId: storedFiles.stepId, slot: storedFiles.slot }).from(storedFiles)
+    .where(and(eq(storedFiles.runId, runId), isNull(storedFiles.deletedAt))).orderBy(storedFiles.createdAt);
+  const out = new Map<string, string>();
+  for (const r of rows) if (r.stepId && r.slot) out.set(r.stepId, r.slot);
+  return out;
+}
+
+/** Of these blob keys, the ones some stored_files row (live or soft-deleted) still points to: their blobs stay. */
+export async function keysInStoredFiles(tx: Tx | Db, keys: readonly string[]): Promise<Set<string>> {
+  if (!keys.length) return new Set();
+  const rows = await tx.select({ k: storedFiles.s3Key }).from(storedFiles).where(inArray(storedFiles.s3Key, [...keys]));
+  return new Set(rows.map((r) => r.k));
 }

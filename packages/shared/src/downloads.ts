@@ -123,9 +123,12 @@ export const stepWord = (stepId: string | null | undefined): string => {
   return n ? `step ${n}` : stepId ? `step ${stepId}` : "this run";
 };
 
-/** The line the explorer gets for a kept file: "receipt.pdf (PDF) saved as evidence for step 4." No content, ever. */
-export const downloadAiLine = (name: string, type: DownloadType, stepId: string | null | undefined): string =>
-  `${aiFileName(name)} (${DOWNLOAD_TYPES[type].word}) saved as evidence for ${stepWord(stepId)}.`;
+/**
+ * The line the explorer gets for a kept file: "receipt.pdf (PDF) saved as evidence for step 4." With a file slot (feature
+ * #8): "gstr2b.pdf (PDF) saved as file.download_gstr_2b for step 4." Names only, never content or bytes (R2).
+ */
+export const downloadAiLine = (name: string, type: DownloadType, stepId: string | null | undefined, slot?: string | null): string =>
+  `${aiFileName(name)} (${DOWNLOAD_TYPES[type].word}) saved as ${slot && /^file\.[a-z0-9_]{1,60}$/.test(slot) ? slot : "evidence"} for ${stepWord(stepId)}.`;
 
 /** The line the explorer gets for a skipped file. */
 export const downloadSkipAiLine = (skip: DownloadSkip, stepId: string | null | undefined): string =>
