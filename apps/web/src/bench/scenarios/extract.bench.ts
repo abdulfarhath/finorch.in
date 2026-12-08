@@ -6,7 +6,7 @@
  * writes the file, and the saved skill replays with no AI call. Rows:
  *   extract-map-from-labels-only, values-never-in-prompt, paginated-table-all-rows, type-validation-flags-bad-cells,
  *   replay-extract-no-ai, changed-page-repairs-map.
- * Fix round 2 (review of 26748ad): moved-columns-code-fit-signed, changed-page-other-table-not-read,
+ * Fix round 2 (review of 26748ad): moved-columns-code-fit-signed, extract-same-page-twice-refused, changed-page-other-table-not-read,
  *   prepare-mode-extract-first-page, lost-socket-extract-retries.
  * The fake extension answers `extract` frames through the REAL relay and the real content-script logic (ext.ts).
  */
@@ -16,7 +16,7 @@ import { invoices, type InvoiceOptions } from "../../../../simulator/src/invoice
 import { assertNoValues } from "@/lib/extract/leak";
 import { q } from "../harness/checks";
 import { csvRecords, filesOf, skillVersions, unzip, aiRows } from "../harness/extract-helpers";
-import { invoicesScript } from "../harness/explorer-policy";
+import { invoicesScript, invoicesTwiceScript } from "../harness/explorer-policy";
 import { lastCard, lastRun, runSkill, savedSubagent } from "../harness/flows";
 import { POST as createRunRoute } from "@/app/api/runs/route";
 import { scenario } from "../harness/scenario";
@@ -265,4 +265,16 @@ scenario("lost-socket-extract-retries", { world: csvWorld(), invariants: { secre
   assert.equal(file?.rows, 25, "the retry read the whole table");
   const flagged = await q<{ n: number }>(w, `select count(*)::int as n from run_steps where run_id = '${replay.id}' and (failure_class is not null or method = 'human')`);
   assert.equal(flagged[0]!.n, 0, "no failed or human step row");
+});
+
+scenario("extract-same-page-twice-refused", { world: { explorer: { inv: invoicesTwiceScript({ format: "csv" }) }, invoices: {} }, invariants: { secrets: cellValues() } }, async (w) => {
+  // L4: a second EXTRACT of the same page in one learning run is refused (a failed try with a plain reason), not written twice.
+  const run = await learn(w);
+  assert.equal((await filesOf(w, run.id)).length, 1, "one file, not two");
+  assert.ok(w.model.byTool("explore_act").some((r) => r.user.includes("already copied into a file")), "the explorer was told why");
+  await w.human.save("invoice table");
+  const sub = await savedSubagent(w);
+  const [v] = (await skillVersions(w, sub.id)).filter((x) => x.status === "approved");
+  assert.equal(v!.extractMaps.length, 1, "one extract step saved");
+  assert.equal(w.model.byTool("extraction_map").length, 1, "the refused call did not ask the model again");
 });
