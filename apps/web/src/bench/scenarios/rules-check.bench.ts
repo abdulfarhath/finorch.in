@@ -8,7 +8,7 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { eq, loadVerifiedSkill, skills, SkillIntegrityError, withUser, writeSkillVersion, approveAndSign, auditLog } from "@orchesh/db";
+import { eq, loadVerifiedSkill, skills, SkillIntegrityError, withUser, writeSkillVersion, approveAndSign, auditLog, runTrail } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { appDb } from "@/lib/db";
 import { saveRules } from "@/lib/save-rules";
@@ -49,6 +49,8 @@ scenario("check-rule-blocks-done", {}, async (w) => {
   assert.match(String(err?.data.message), /Check failed: 'Acknowledgement number' was not shown/, "the card lists what was missing");
   const results = (await w.human.cards()).filter((c) => c.t === "result" && c.data.runId === r?.id);
   assert.equal(results.length, 0, "no result card says done for this run");
+  const trail = await w.db.owner.select().from(runTrail).where(eq(runTrail.runId, r!.id));
+  assert.ok(trail.some((t) => t.action === "CHECK" && t.outcome === "check_failed" && /Acknowledgement number/.test(t.repairNote ?? "")), "the trail shows the failed check");
   const audits = await w.db.owner.select({ target: auditLog.target }).from(auditLog).where(eq(auditLog.action, "run.check_failed"));
   assert.ok(audits.some((a) => a.target?.startsWith(r!.id) && a.target.includes("Acknowledgement number")), "the audit log has the failed check");
 });

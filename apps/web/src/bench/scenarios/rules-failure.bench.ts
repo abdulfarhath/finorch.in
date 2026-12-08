@@ -5,7 +5,7 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { eq, runSteps, runs, skills, withUser, loadVerifiedSkill, writeSkillVersion, approveAndSign } from "@orchesh/db";
+import { eq, runSteps, runTrail, runs, skills, withUser, loadVerifiedSkill, writeSkillVersion, approveAndSign } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { ytPage } from "../../../../simulator/src/fixtures/index";
 import { lastCard, runSkill, savedSubagent, ytOrder } from "../harness/flows";
@@ -53,6 +53,8 @@ scenario("failure-rule-stops-with-outcome", {}, async (w) => {
   const card = await lastCard(w, "result");
   assert.match(String(card?.data.summary), /nothing to download/, "the result card says the outcome");
   assert.doesNotMatch(String(card?.data.summary), /all saved steps done/);
+  const trail = await w.db.owner.select().from(runTrail).where(eq(runTrail.runId, run.id));
+  assert.ok(trail.some((t) => t.action === "RULE_END" && t.outcome === "rule_stop" && t.repairNote === "stopped: nothing to download"), "the trail shows the rule stop");
   assert.ok(!w.ext.tab!.url.includes("/watch"), "the steps after the stop were not done");
   assert.ok(!w.ext.acts.slice(acts0).some((a) => a.op === "CLICK"), "no click after the stop (the video was not played)");
   assert.ok((await steps(w, run.id)).filter((s) => s.ok).length < 3, "the remaining steps are not done");

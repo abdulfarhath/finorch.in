@@ -639,6 +639,7 @@ async function endCheck(st: RunState, snap: Snapshot): Promise<"go" | "stop"> {
     const r = await transition(t, st.runId, S.failed);
     await t.update(runs).set({ outcome: message.slice(0, 200) }).where(eq(runs.id, st.runId));
     await audit(t, { userId: st.userId, actor: "system", action: "run.check_failed", target: st.runId, detail: message.slice(0, 500) });
+    await writeTrail(t, st.runId, st.userId, { stepId: null, action: "CHECK", target: null, outcome: "check_failed", repairNote: message.slice(0, 200) }); // lane rules #11
     await writeReplayCard(t, st.userId, st.sessionId, errorCard(st.runId, "UNKNOWN", message, false));
     return r;
   });
@@ -653,6 +654,8 @@ async function endIfRule(st: RunState, rule: FailureRule | undefined, acted?: Re
     const s = await endByRule(t, { runId: st.runId, userId: st.userId, sessionId: st.sessionId, name: st.recipe.name, rule });
     // The step whose act ran (the page it led to matched the rule) is logged as done; the steps after it are not.
     if (s && acted) await rec(t, st, acted.id, { pageSig: st.snap?.page_sig ?? "", method: zStepMethod.enum.rule, ok: true, failureClass: null, ms: 0, aiTurns: 0 });
+    // Lane rules #11: the stop is in the run's trail (the owner's rule text and outcome, never a value).
+    if (s) await writeTrail(t, st.runId, st.userId, { stepId: acted?.id ?? null, action: "RULE_END", target: rule.when.text, outcome: "rule_stop", repairNote: `stopped: ${rule.outcome}`.slice(0, 200) });
     st.inFlight = undefined;
     return s;
   });
