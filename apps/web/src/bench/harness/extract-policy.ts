@@ -1,0 +1,122 @@
+/**
+ * Feature #7 bench: the scripted model for the tool `extraction_map` (prompt extraction-map, lib/extract/map-ai.ts).
+ * Like the other policies it answers from the request text ONLY (the <page> block and, for a repair, the "Saved map to
+ * repair" lines): never from the bench's knowledge of the fixture. It plays a careful model: the source with the most
+ * rows, one field per header (snake_case), the type from the shape counts, the next-page control from the controls.
+ * A repair keeps the old fields, types and order and re-points each old header at the page's header: exact match first,
+ * then the best token overlap among the headers that are left. (Bench script code: heuristics are fine here; the
+ * product has no word lists.)
+ */
+import type { ModelRequest, Policy } from "./model";
+import { tagOf } from "./model";
+
+export interface ParsedSource {
+  index: number; kind: string; caption?: string; rows: number;
+  headers: { h: string; n: number; num: number; date: number; id: number }[];
+}
+export interface ParsedRequest {
+  goal: string; format: string; sources: ParsedSource[]; controls: { role: string; label: string; disabled: boolean }[];
+  old?: { kind: string; headers: string[]; columns: { header: string; field: string; type: string }[]; next?: { role: string; label: string } };
+}
+
+const unq = (s: string) => JSON.parse(s) as string;
+
+/** Reads the request text the model holds (map-ai.ts mapPrompt). */
+export function parseMapRequest(req: ModelRequest): ParsedRequest {
+  const user = req.user;
+  const page = tagOf(user, "page");
+  const sources: ParsedSource[] = [];
+  const controls: ParsedRequest["controls"] = [];
+  let cur: ParsedSource | undefined;
+  let inControls = false;
+  for (const raw of page.split("\n")) {
+    const line = raw.replace(/\s+$/, "");
+    const sm = /^Source (\d+): (\w+)(?:, caption ("(?:[^"\\]|\\.)*"))?, (\d+) rows?$/.exec(line);
+    if (sm) {
+      cur = { index: Number(sm[1]), kind: sm[2]!, ...(sm[3] ? { caption: unq(sm[3]) } : {}), rows: Number(sm[4]), headers: [] };
+      sources.push(cur);
+      continue;
+    }
+    if (line.startsWith("Buttons and links")) { inControls = true; continue; }
+    if (inControls) {
+      const cm = /^- (button|link) ("(?:[^"\\]|\\.)*")( \(disabled\))?$/.exec(line);
+      if (cm) controls.push({ role: cm[1]!, label: unq(cm[2]!), disabled: !!cm[3] });
+      continue;
+    }
+    const hm = /^\s+header ("(?:[^"\\]|\\.)*"): (?:cells (\d+), empty (\d+), number-like (\d+), date-like (\d+), id-like (\d+).*|no shape)$/.exec(line);
+    if (hm && cur) cur.headers.push({ h: unq(hm[1]!), n: Number(hm[2] ?? 0), num: Number(hm[4] ?? 0), date: Number(hm[5] ?? 0), id: Number(hm[6] ?? 0) });
+  }
+  const out: ParsedRequest = { goal: /^Goal: (.*)$/m.exec(user)?.[1] ?? "", format: /^Format: (\w+)$/m.exec(user)?.[1] ?? "csv", sources, controls };
+  const oldAt = user.indexOf("Saved map to repair");
+  if (oldAt >= 0) {
+    const tail = user.slice(oldAt);
+    const head = /^source: (\w+), headers (.*)$/m.exec(tail);
+    const next = /^next-page control: (button|link) ("(?:[^"\\]|\\.)*"), max_pages \d+$/m.exec(tail);
+    out.old = {
+      kind: head?.[1] ?? "table",
+      headers: head ? [...head[2]!.matchAll(/"(?:[^"\\]|\\.)*"/g)].map((m) => unq(m[0])) : [],
+      columns: [...tail.matchAll(/^- header ("(?:[^"\\]|\\.)*") -> field ([a-z0-9_]+), type (\w+)$/gm)].map((m) => ({ header: unq(m[1]!), field: m[2]!, type: m[3]! })),
+      ...(next ? { next: { role: next[1]!, label: unq(next[2]!) } } : {}),
+    };
+  }
+  return out;
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+const tokens = (s: string) => new Set(norm(s).split(/[^a-z0-9]+/).filter(Boolean));
+const overlap = (a: string, b: string) => { const tb = tokens(b); return [...tokens(a)].filter((t) => tb.has(t)).length; };
+const snake = (h: string) => h.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^[^a-z]+/, "").slice(0, 40) || "col";
+
+/** The column type from the header and the shape counts (a careful model's reading of the prompt's rule 4). */
+function typeOf(c: ParsedSource["headers"][number]): string {
+  const half = c.n / 2;
+  if (c.n && c.date >= half) return "date";
+  if (c.n && c.num >= half) return /amount|total|price|value|fee|tax/i.test(c.h) ? "money" : "number";
+  if (c.n && c.id >= half) return "id";
+  return "text";
+}
+
+const nextControl = (controls: ParsedRequest["controls"], want?: { role: string; label: string }) =>
+  (want ? controls.find((c) => c.role === want.role && norm(c.label) === norm(want.label) && !c.disabled) : undefined)
+  ?? controls.find((c) => /next/i.test(c.label));
+
+export const extractMapPolicy: Policy = (req) => {
+  const p = parseMapRequest(req);
+  if (!p.sources.length) return { none_reason: "no table, list or fields on this page" };
+  if (!p.old) {
+    const src = [...p.sources].sort((a, b) => b.rows - a.rows || a.index - b.index)[0]!;
+    const next = nextControl(p.controls);
+    return {
+      v: 1,
+      source: { kind: src.kind, headers: src.headers.map((h) => h.h), ...(src.caption ? { caption: src.caption } : {}), index: src.index },
+      columns: src.headers.map((h) => ({ header: h.h, field: snake(h.h), type: typeOf(h) })),
+      ...(next ? { pagination: { next: { role: next.role, label: next.label }, max_pages: 50 } } : {}),
+      format: p.format,
+    };
+  }
+  // Repair: the page source that shares the most tokens with the old headers; each old header -> exact, then overlap.
+  const old = p.old;
+  const score = (s: ParsedSource) => s.headers.reduce((n, h) => n + Math.max(0, ...old.headers.map((o) => overlap(o, h.h))), 0);
+  const src = p.sources.filter((s) => s.kind === old.kind).sort((a, b) => score(b) - score(a))[0];
+  if (!src) return { none_reason: "no source on the page looks like the saved one" };
+  const free = new Set(src.headers.map((h) => h.h));
+  const pick = new Map<string, string>();
+  for (const c of old.columns) {
+    const hit = [...free].find((h) => norm(h) === norm(c.header));
+    if (hit) { pick.set(c.header, hit); free.delete(hit); }
+  }
+  for (const c of old.columns) {
+    if (pick.has(c.header)) continue;
+    const best = [...free].map((h) => ({ h, n: overlap(c.header, h) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n)[0];
+    if (best) { pick.set(c.header, best.h); free.delete(best.h); }
+  }
+  if (old.columns.some((c) => !pick.has(c.header))) return { none_reason: "a saved column has no header on the page" };
+  const next = old.next ? nextControl(p.controls, old.next) : undefined;
+  return {
+    v: 1,
+    source: { kind: src.kind, headers: src.headers.map((h) => h.h), ...(src.caption ? { caption: src.caption } : {}), index: src.index },
+    columns: old.columns.map((c) => ({ header: pick.get(c.header)!, field: c.field, type: c.type })),
+    ...(next ? { pagination: { next: { role: next.role, label: next.label }, max_pages: 50 } } : {}),
+    format: p.format,
+  };
+};
