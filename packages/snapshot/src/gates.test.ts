@@ -146,7 +146,7 @@ test("the strongest label wins over SUBMIT, whichever label holds it (never firs
 const PAY_LABELS = ["Submit payment", "Submit order", "Place order", "Place your order", "Confirm order", "Confirm payment", "Complete purchase", "Confirm booking",
   "Make payment", "Make a payment", "Continue to payment", "Approve payment", "Authorise payment", "Pay", "Pay now", "Send money", "Transfer money", "Transfer funds",
   "Buy", "Buy now", "Checkout", "Check out", "Book now", "Donate", "Transfer",
-  "🔒 Buy now", "🛒 Checkout", "• Check out", "Buy now - ₹499", "Buy now | $5", "Subscribe: 199", "Buy now ₹499", "Proceed to checkout", "Secure checkout", "Express checkout", "Go to checkout", "Subscribe to Premium", "Upgrade to Pro", "Book now and save", "Submitting the order", "Placing the order",
+  "🔒 Buy now", "🛒 Checkout", "• Check out", "Buy now - ₹499", "Buy now | $5", "Subscribe: 199", "Buy now ₹499", "Proceed to checkout", "Secure checkout", "Express checkout", "Go to checkout", "Submitting the order", "Placing the order",
   "Purchase", "Subscribe", "Subscribe now", "Upgrade", "Upgrade now", "Renew", "Renew now", "Order now", "Start trial", "Start free trial", "Get tickets", "Reserve", "Repay"];
 test("gates: every pay / purchase label is PAYMENT (one test per label)", () => {
   for (const l of PAY_LABELS) {
@@ -168,4 +168,31 @@ test("gates: gateKindOfText keeps rule sentences about purchases as a payment", 
   for (const t of ["ask before Purchase/Subscribe/Renew", "Always ask me before you click Pay", "ask me before you buy anything", "check with me before I upgrade"]) assert.equal(gateKindOfText(t), "PAYMENT", t);
   assert.equal(gateKindOfText("ask before sending messages"), undefined);
   assert.equal(gateKindOfText("always ask before you submit the form"), "SUBMIT");
+});
+
+// Round 5 (Opus review H1/M1/L1): money shape and anchored phrases, never a synonym list.
+const MONEY_LABELS = ["Send ₹500", "Send $50", "Send €5", "Submit transaction", "Confirm transfer", "Initiate payment", "Authorize the transaction", "Proceed to buy", "Confirm subscription",
+  "Buy now ₹ 499", "Buy now Rs 499", "Buy now INR 499", "Buy now $4.99/mo", "Buy now (₹499)", "Checkout (₹499)", "Subscribe for ₹199", "Subscribe ₹199/month", "Buy for ₹499",
+  "Buy Now →", "Checkout →", "Buy · ₹499", "Buy now\u200f", "Buy now with 1-Click", "Send Rs.500", "Transfer 500 ₹", "Pay\u200bnow", "\u2060Pay ₹499", "Buy\u00a0now", "Bu\u00ady now", "ＢＵＹ ＮＯＷ"];
+test("gates: a currency amount or an anchored money phrase in any control label is PAYMENT (H1, M1, L1, L2)", () => {
+  for (const l of MONEY_LABELS) {
+    assert.equal(gateOfControl("button", l)?.kind, "PAYMENT", l);
+    assert.equal(gateOfControl("button", l)?.opens, true, l);
+    assert.equal(gateOfFacts({ tag: "BUTTON", labels: [l] })?.kind, "PAYMENT", `facts: ${l}`);
+  }
+});
+test("gates: sends and submits without money stay ordinary (free mode clicks them)", () => {
+  for (const l of ["Send", "Send message", "Confirm and send", "Submit feedback", "Submit form", "Send 2 files", "Save 3 changes"]) assert.notEqual(gateOfControl("button", l)?.kind, "PAYMENT", l);
+});
+test("gates: soft purchase phrases guard their own control and open no page-wide payment gate (M2)", () => {
+  for (const l of ["Subscribe to newsletter", "Upgrade to Pro", "Book now and save"]) {
+    assert.deepEqual(gateOfControl("button", l), { kind: "PAYMENT", opens: false }, l);
+  }
+  const els = [{ id: 1, role: "button", label: "Upgrade to Pro" }, { id: 2, role: "button", label: "Next" }, { id: 3, role: "button", label: "Save" }] as never;
+  const s = scanGates({ els } as never);
+  assert.equal(s.gates.length, 0, "no gate opens");
+  assert.equal(s.controls.get(1), "PAYMENT", "the Upgrade control itself is guarded (asks)");
+  assert.equal(s.controls.has(2), false, "Next is ordinary");
+  assert.equal(s.controls.has(3), false, "Save is ordinary");
+  assert.deepEqual(gateOfControl("button", "Upgrade to Pro ₹499"), { kind: "PAYMENT", opens: true }, "with an amount it is a hard payment");
 });

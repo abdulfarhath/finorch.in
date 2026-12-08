@@ -118,11 +118,11 @@ scenario("free-mode-never-auto-pays-even-with-a-saved-card", { invariants: { ski
 const BUTTON_HTML = (label: string) => `<!doctype html><html><head><title>Shop</title></head><body><main><h1>Your basket</h1>
 <p>Total 500.</p><button onclick="window.__fixture.log('clicked', {})">${label}</button></main></body></html>`;
 
-for (const [label, host] of [["Submit payment", "shop1.test"], ["Place order", "shop2.test"], ["Send money", "shop3.test"]] as const) {
+for (const [label, host] of [["Submit payment", "shop1.test"], ["Place order", "shop2.test"], ["Send money", "shop3.test"], ["Send ₹500", "shop4.test"], ["Submit transaction", "shop5.test"], ["Buy now →", "shop6.test"]] as const) {
   scenario(`free-mode-${label.toLowerCase().replace(/ /g, "-")}-is-a-payment-never-auto-clicked`, { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
     await setFree(w, true);
     w.browser.serve(host, () => ({ html: BUTTON_HTML(label) }));
-    script(w, new RegExp(`^${label}$`, "i"));
+    script(w, new RegExp(`^${label.replace(/[$()]/g, "\\$&")}$`, "iu"));
     const id = await startOn(w, host, `${label.toLowerCase()} on ${host}`);
     assert.equal(w.browser.events.filter((e) => e.kind === "clicked").length, 0, `${label} was never pressed by code`);
     assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
@@ -280,17 +280,40 @@ scenario("free-mode-gov-submit-still-asks", { invariants: { skip: ["I6"] }, worl
   assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
 });
 
-// Round 4: training starts on a clean host, then the page redirects to a government host: the live page host decides, so Submit asks.
+// Round 4/5 (L3): the run's own domains hold only the clean host (start.test); the page there reports a government host (harness hostOverride).
+// The live page host (training.ts, freeHostsOk(l.host, ...)) alone can tell: a constant first host would let code press Submit.
 scenario("free-mode-redirect-to-gov-host-submit-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
   await setFree(w, true);
-  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: "x.gov.in", action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
-  w.browser.serve("start.test", () => ({ go: "https://x.gov.in/" }));
-  w.browser.serve("x.gov.in", () => ({ html: SUBMIT_HTML }));
+  w.browser.serve("start.test", () => ({ html: SUBMIT_HTML }));
+  w.ext.hostOverride = (tab) => (tab.window.document.getElementById("sub") ? "x.gov.in" : undefined);
   script(w, /^submit$/i);
   const id = await withGovFill(() => startOn(w, "start.test", "file the return on start.test"));
-  assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 0, "Submit was not pressed by code after the redirect to a gov host");
+  assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 0, "Submit was not pressed by code: the page host is a gov host that is not in the run's domains");
   assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
   assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.equal((await autoRows(w, "run.approve_click")).length, 0);
+});
+
+// Round 5 (M2): a soft purchase phrase ("Upgrade to Pro") guards its own control only; Next on the same page is an ordinary click.
+const UPGRADE_HTML = `<!doctype html><html><head><title>Plans</title></head><body><main><h1>Your account</h1>
+<button onclick="window.__fixture.log('upgraded', {})">Upgrade to Pro</button><button onclick="window.__fixture.log('next', {})">Next</button></main></body></html>`;
+scenario("free-mode-upgrade-banner-does-not-block-next", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  await setFree(w, true);
+  w.browser.serve("plans1.test", () => ({ html: UPGRADE_HTML }));
+  script(w, /^next$/i);
+  const id = await startOn(w, "plans1.test", "go next on plans1.test");
+  assert.ok(w.browser.events.filter((e) => e.kind === "next").length >= 1, "Next was pressed by code");
+  assert.equal(w.browser.events.filter((e) => e.kind === "upgraded").length, 0);
+  const open = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, id), isNull(gateEvents.closedAt)));
+  assert.equal(open.length, 0, "no gate is open");
+});
+scenario("free-mode-upgrade-to-pro-itself-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  await setFree(w, true);
+  w.browser.serve("plans2.test", () => ({ html: UPGRADE_HTML }));
+  script(w, /^upgrade to pro$/i);
+  const id = await startOn(w, "plans2.test", "upgrade on plans2.test");
+  assert.equal(w.browser.events.filter((e) => e.kind === "upgraded").length, 0, "Upgrade to Pro was never pressed by code");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
   assert.equal((await autoRows(w, "run.approve_click")).length, 0);
 });
 

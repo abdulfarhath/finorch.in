@@ -30,9 +30,18 @@ const K = zGateKind.enum;
 // count only when they are (nearly) the whole label ("Buy now", "Subscribe", "Check out"), so "Check out this video", "Buy me a
 // coffee", "Payments", "Payment history" and "Transfer chat" are not payments. `payment` counts only inside an action phrase.
 const PAY_SHORT = "buy(?: now)?|check ?out|book now|donate|transfer|purchase|subscribe(?: now)?|upgrade(?: now)?|renew(?: now)?|order now|start (?:free )?trial|get tickets|reserve|repay";
-const PAY_PHRASE = "pay|proceed to pay(?:ment)?|e-?payment|net ?banking|upi|debit card|credit card|payment gateway|(?:make|making|confirm|confirming|complete|completing|submit|submitting|approve|approving|authori[sz]e|authori[sz]ing|continue to|proceed to|send|sending) (?:the |your |a )?payments?|(?:place|placing|confirm|confirming|complete|completing)(?: the| your| an| a)? (?:order|purchase|booking)|(?:submit|submitting) (?:the )?order|(?:make|making|send|sending|transfer|transferring) (?:money|funds)|(?:proceed to|secure|express|go to) check ?out|subscribe to|upgrade to|book now and";
-// A leading run of non-letters (an emoji, a lock, a bullet) and a separator before the price ("Buy now - ₹499") are allowed.
-const PAYMENT_RE = new RegExp(`\\b(?:${PAY_PHRASE})\\b|^[^\\p{L}]*(?:${PAY_SHORT})(?:\\s+(?:now|today))?(?:(?:\\s*[-|:•–—]\\s*|\\s+)[₹$€£]?\\d[\\d.,]*)?[\\s!.]*$`, "iu");
+// Hard phrases: the control opens a page-wide PAYMENT gate. Money shape (a currency sign beside a digit, or Rs / INR + digit) is
+// structural: ANY control label that holds an amount is a payment ("Send ₹500", "Subscribe for ₹199", "Buy now (₹499)").
+const MONEY = "\\p{Sc}\\s?\\d|\\d\\s?\\p{Sc}|\\b(?:rs\\.?|inr)\\s?\\d";
+const PAY_HARD = `pay|proceed to (?:pay(?:ment)?|buy)|e-?payment|net ?banking|upi|debit card|credit card|payment gateway|(?:make|making|confirm|confirming|complete|completing|submit|submitting|approve|approving|authori[sz]e|authori[sz]ing|initiate|initiating|continue to|proceed to|send|sending) (?:the |your |a )?payments?|(?:confirm|confirming|submit|submitting|authori[sz]e|authori[sz]ing|initiate|initiating) (?:the |your |a )?(?:transfers?|transactions?|subscription)|(?:place|placing|confirm|confirming|complete|completing)(?: the| your| an| a)? (?:order|purchase|booking)|(?:submit|submitting) (?:the )?order|(?:make|making|send|sending|transfer|transferring) (?:money|funds)|(?:proceed to|secure|express|go to) check ?out|buy(?: now)? with (?:1|one)[- ]?click`;
+// Soft phrases ("Subscribe to newsletter", "Upgrade to Pro") guard only the control that holds them: no page-wide gate (M2).
+const PAY_SOFT = "subscribe to|upgrade to|book now and";
+// A leading run of non-letters (an emoji, a lock, a bullet) and any trailing non-letters (arrow, price tail, mark) are allowed.
+const SHORT_RE = `^[^\\p{L}]*(?:${PAY_SHORT})(?:\\s+(?:now|today))?[^\\p{L}]*$`;
+const PAYMENT_HARD_RE = new RegExp(`(?:${MONEY})|\\b(?:${PAY_HARD})\\b|${SHORT_RE}`, "iu");
+const PAYMENT_RE = new RegExp(`${PAYMENT_HARD_RE.source}|\\b(?:${PAY_SOFT})\\b`, "iu");
+/** One normal form of a label: NFKC, format characters (zero-width, bidi marks, soft hyphen) removed (U+200B is a word break), all whitespace one space. */
+export const normLabel = (label: string): string => label.normalize("NFKC").replace(/\u200b/g, " ").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
 const PAY_SHORT_WORD = new RegExp(`\\b(?:${PAY_SHORT}|payments?|paying)\\b`, "i"); // rule sentences only: "payment" here is the rule talking about paying
 // Most specific first: a label belongs to the first rule it matches
 // ("Submit with DSC" is DSC, "Aadhaar OTP" is AADHAAR, "Sign In" is LOGIN, a bare "Submit" is SUBMIT).
@@ -50,9 +59,10 @@ const RULES: readonly { kind: GateKind; re: RegExp }[] = [
   { kind: K.LOGIN, re: /\b(log ?in|sign[ -]?in)\b/i },
   { kind: K.SUBMIT, re: /\b(submit|final submission|file (now|return|form)|proceed to file)\b/i },
 ];
-const kindOf = (label: string) => RULES.find((r) => r.re.test(label))?.kind;
+const kindOf = (label: string) => { const n = normLabel(label); return RULES.find((r) => r.re.test(n))?.kind; };
 /** The gate kind the rule set gives to any text (a rule sentence, a label), or undefined. The same RULES, no second list. */
 export const gateKindOfText = (text: string): GateKind | undefined => {
+  text = normLabel(text);
   const k = kindOf(text);
   if (k && k !== K.SUBMIT && k !== K.LOGIN) return k;
   return PAY_SHORT_WORD.test(text) ? K.PAYMENT : k; // a rule sentence ("ask before Purchase / Renew") holds the short words anywhere
@@ -106,6 +116,7 @@ const CONTEXT = new Set<Role>(["heading", "text", "error"]);
 export function gateOfControl(role: Role, label: string, secret = false, derived = false): { kind: GateKind; opens: boolean } | undefined {
   // D-core3-a1-1: only a control's own label names a gate (see isOwnLabel). Long labels of content are not gates.
   const own = (role === "button" || role === "tab" || role === "link") && !secret ? isOwnLabel(label, role, derived) : true;
+  label = normLabel(label);
   const kind = own ? kindOf(label) : undefined;
   if (secret) return { kind: kind ?? K.LOGIN, opens: true }; // password / OTP / captcha input (V6); unnamed secret = password
   if (role === "textbox") {
@@ -117,7 +128,8 @@ export function gateOfControl(role: Role, label: string, secret = false, derived
   if ((role === "checkbox" || role === "radio") && label.length > CHOICE_LABEL_MAX && !DECLARATION.test(label)) return undefined;
   if (role === "button" || role === "checkbox" || role === "radio") {
     // A "Login" button alone is not a gate: a login gate needs a login field (see scanGates).
-    if (kind && kind !== K.LOGIN) return { kind, opens: true };
+    // M2: a soft purchase phrase ("Upgrade to Pro") guards its own control only; it does not make the whole page a payment page.
+    if (kind && kind !== K.LOGIN) return { kind, opens: !(kind === K.PAYMENT && !PAYMENT_HARD_RE.test(label)) };
     if (!kind && role === "button" && SEND.test(label)) return { kind: K.SUBMIT, opens: false };
     // The declaration before filing is the human's to tick; it guards the page's buttons but opens no gate.
     return role === "checkbox" && DECLARATION.test(label) ? { kind: K.SUBMIT, opens: false } : undefined;
