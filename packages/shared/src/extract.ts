@@ -50,6 +50,13 @@ export const EXTRACT_TIMEOUTS = {
 } as const;
 
 /**
+ * The relay's retry of a `read` right after a next click (the tab may navigate: no receiver for a moment). Only a FAST
+ * failure (no receiver / no page) is retried; a "timeout" reply is never retried. `fastFailMs` is the bound the relay
+ * assumes for one fast failure. Worst case of one read: relay.read + tries * (fastFailMs + pauseMs).
+ */
+export const EXTRACT_READ_RETRY = { tries: 5, pauseMs: 600, fastFailMs: 2_000 } as const;
+
+/**
  * The page could not be reached: no reply, a timeout, or the socket dropped or was replaced. NOT a verdict on the page:
  * the run is retried (resync) and the saved step is never marked as needing repair because of it.
  */

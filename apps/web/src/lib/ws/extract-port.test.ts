@@ -83,7 +83,9 @@ test("a socket that is gone fails at once", async () => {
 });
 
 test("server waits are never shorter than the relay's worst case (L2)", async () => {
-  const { EXTRACT_TIMEOUTS } = await import("@orchesh/shared");
+  const { EXTRACT_TIMEOUTS, EXTRACT_READ_RETRY: R } = await import("@orchesh/shared");
   for (const op of ["scan", "read", "next"] as const) assert.ok(EXTRACT_TIMEOUTS.server[op] > EXTRACT_TIMEOUTS.relay[op]);
-  assert.ok(EXTRACT_TIMEOUTS.server.read >= EXTRACT_TIMEOUTS.relay.read + 5 * 600);
+  // The relay's true worst case for a read: one full wait, plus every retry's fast failure and pause.
+  const worst = EXTRACT_TIMEOUTS.relay.read + R.tries * (R.fastFailMs + R.pauseMs);
+  assert.ok(EXTRACT_TIMEOUTS.server.read > worst, `server read ${EXTRACT_TIMEOUTS.server.read} must exceed the relay's worst case ${worst}`);
 });

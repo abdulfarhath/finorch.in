@@ -1,7 +1,7 @@
 // Feature #7 (D-ext1): relays a server `extract` frame to the run tab's content script (page/extract.ts) and answers with
 // `extract_reply`. Dependencies are injected so the logic is testable without chrome.*.
 // The reply may hold cell values (op `read`): they go to the server's code only and are never logged here (R2).
-import { EXTRACT_TIMEOUTS, type OutFrame, type ServerFrame, zPageStructure, zReadResult } from "@orchesh/shared";
+import { EXTRACT_READ_RETRY, EXTRACT_TIMEOUTS, type OutFrame, type ServerFrame, zPageStructure, zReadResult } from "@orchesh/shared";
 import { z } from "zod";
 
 type ExtractFrame = Extract<ServerFrame, { t: "extract" }>;
@@ -27,6 +27,8 @@ export interface ExtractDeps {
   /** Test hooks: the clock and the wait between read retries. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Test hook: replaces the per-op page timeout. */
+  timeoutMs?: number;
 }
 
 const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
@@ -40,8 +42,8 @@ const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
  * receiver. A read within this window of a successful next is retried a few times.
  */
 export const NEXT_WINDOW_MS = 20_000;
-export const READ_RETRIES = 5;
-export const READ_RETRY_MS = 600;
+export const READ_RETRIES = EXTRACT_READ_RETRY.tries;
+export const READ_RETRY_MS = EXTRACT_READ_RETRY.pauseMs;
 let lastNextAt = -Infinity;
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -57,7 +59,7 @@ export async function relayExtract(f: ExtractFrame, d: ExtractDeps): Promise<voi
       const tabId = await d.findTab();
       if (tabId === undefined) return fail("no_page");
       const msg = f.op === "scan" ? { type: "extract_scan" } : { type: f.op === "read" ? "extract_read" : "extract_next", map: f.map };
-      const parsed = zPageReply.safeParse(await withTimeout(d.ask(tabId, msg), EXTRACT_TIMEOUT_MS[f.op]));
+      const parsed = zPageReply.safeParse(await withTimeout(d.ask(tabId, msg), d.timeoutMs ?? EXTRACT_TIMEOUT_MS[f.op]));
       if (!parsed.success) return fail("bad_reply");
       const r = parsed.data;
       if (!r.ok) return fail(/^[a-z_]{1,40}$/.test(r.error) ? r.error : "read_failed");
@@ -77,7 +79,8 @@ export async function relayExtract(f: ExtractFrame, d: ExtractDeps): Promise<voi
   let out = await attempt();
   if (f.op === "read" && (d.now ?? Date.now)() - lastNextAt < NEXT_WINDOW_MS) {
     const sleep = d.sleep ?? defaultSleep;
-    for (let i = 1; i < READ_RETRIES && "ok" in out && out.ok === false; i++) {
+    // Only a fast failure is retried: after a "timeout" the page is frozen or gone, and another full wait would outlast the server's.
+    for (let i = 1; i < READ_RETRIES && "ok" in out && out.ok === false && out.error !== "timeout"; i++) {
       await sleep(READ_RETRY_MS);
       out = await attempt();
     }
