@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { onepassword as op } from "./onepassword";
 import { PmError } from "./types";
 
+/** The contract returns every tied login (findLogins); these rows check the one best (or none). */
+const firstLogin = async (...a: Parameters<typeof op.findLogins>) => (await op.findLogins(...a))[0] ?? null;
+
 const V1 = "a".repeat(26);
 const V2 = "b".repeat(26);
 const I = (n: string) => n.repeat(26).slice(0, 26);
@@ -96,7 +99,7 @@ test("findLogin: exact host beats parent, one detail fetch, purpose-based fields
     ]),
     [`/v1/vaults/${V1}/items/${I("d")}`]: detail(pwFields),
   });
-  const r = await op.findLogin(conn(), "https://services.gst.gov.in/services/login", { fetch: f });
+  const r = await firstLogin(conn(), "https://services.gst.gov.in/services/login", { fetch: f });
   assert.deepEqual(r, { username: USER, password: PASS });
   assert.equal(calls.filter((c) => /items\/[a-z0-9]{26}$/.test(c.url)).length, 1);
 });
@@ -106,16 +109,16 @@ test("findLogin: non-LOGIN ignored; no password ignored; no match null", async (
     "/v1/vaults": [{ id: V1 }],
     [`/v1/vaults/${V1}/items`]: items([login(I("c"), ["https://x.com"], "SECURE_NOTE")]),
   });
-  assert.equal(await op.findLogin(conn(), "https://x.com", { fetch: a.f }), null);
+  assert.equal(await firstLogin(conn(), "https://x.com", { fetch: a.f }), null);
   assert.equal(a.calls.length, 2);
   const b = fake({
     "/v1/vaults": [{ id: V1 }],
     [`/v1/vaults/${V1}/items`]: items([login(I("c"), ["https://x.com"])]),
     [`/v1/vaults/${V1}/items/${I("c")}`]: detail([{ purpose: "USERNAME", value: USER }]),
   });
-  assert.equal(await op.findLogin(conn(), "https://x.com", { fetch: b.f }), null);
+  assert.equal(await firstLogin(conn(), "https://x.com", { fetch: b.f }), null);
   const c = fake({ "/v1/vaults": [{ id: V1 }], [`/v1/vaults/${V1}/items`]: items([login(I("c"), ["https://y.com"])]) });
-  assert.equal(await op.findLogin(conn(), "https://x.com", { fetch: c.f }), null);
+  assert.equal(await firstLogin(conn(), "https://x.com", { fetch: c.f }), null);
 });
 
 test("findLogin: configured vault restricts search; no username gives null", async () => {
@@ -123,14 +126,14 @@ test("findLogin: configured vault restricts search; no username gives null", asy
     [`/v1/vaults/${V2}/items`]: items([login(I("c"), ["https://x.com"])]),
     [`/v1/vaults/${V2}/items/${I("c")}`]: detail([{ purpose: "PASSWORD", value: PASS }]),
   });
-  const r = await op.findLogin(conn({ vault: V2 }), "https://x.com", { fetch: f });
+  const r = await firstLogin(conn({ vault: V2 }), "https://x.com", { fetch: f });
   assert.deepEqual(r, { username: null, password: PASS });
   assert.ok(calls.every((c) => !c.url.endsWith("/v1/vaults") && !c.url.includes(V1)));
 });
 
 test("findLogin: bad server ids refused", async () => {
   const { f } = fake({ "/v1/vaults": [{ id: "../evil" }] });
-  await assert.rejects(op.findLogin(conn(), "https://x.com", { fetch: f }), (e) => (e as PmError).why === "bad_answer");
+  await assert.rejects(firstLogin(conn(), "https://x.com", { fetch: f }), (e) => (e as PmError).why === "bad_answer");
 });
 
 test("R2: errors and label never hold the token or values", async () => {
@@ -138,7 +141,7 @@ test("R2: errors and label never hold the token or values", async () => {
   assert.ok(!c.label.includes(TOKEN));
   for (const r of [401, 500, "timeout" as const]) {
     try {
-      await op.findLogin(conn(), "https://x.com", { fetch: fake({ "/v1/vaults": r }).f, timeoutMs: 20 });
+      await firstLogin(conn(), "https://x.com", { fetch: fake({ "/v1/vaults": r }).f, timeoutMs: 20 });
       assert.fail("should throw");
     } catch (e) {
       const m = String((e as Error).message) + String((e as Error).stack?.split("\n")[0]);

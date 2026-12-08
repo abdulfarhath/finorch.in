@@ -9,7 +9,8 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after } from "node:test";
-import { getPmSource, listPmSources, openPmSecret, passwordSources, savePmSource, setLoginSource, sql, withUser, type Tx } from "@orchesh/db";
+import { getPmSource, listPmSources, openPmSecret, passwordSources, runValueHashes, runValueTags, savePmSource, setLoginSource, sql, withUser, type Tx } from "@orchesh/db";
+import { textHash } from "@orchesh/snapshot";
 import { appDb } from "@/lib/db";
 import { connectSource, disconnectSource, loginValue, pmLoginFor, setPmFetchForTests, type PmRunner } from "@/lib/pwmgr/source";
 import { SIM } from "../../../../simulator/src/pages";
@@ -39,7 +40,10 @@ const VALUES = {
 type FakeCall = { url: string; auth: string | null; redirect: RequestRedirect | undefined };
 
 /** A fake `bw serve` (Vault Management API): unlocked, one login item for portal.test (and one for another site). */
-function fakeBitwarden(o: { requireToken?: string } = {}) {
+type Item = { type: number; login: { uris: { uri: string }[]; username: string; password: string } };
+const PORTAL_ITEM: Item = { type: 1, login: { uris: [{ uri: "http://portal.test/lite/login" }], username: PM_USER, password: PM_PASS } };
+
+function fakeBitwarden(o: { requireToken?: string; items?: Item[] } = {}) {
   const calls: FakeCall[] = [];
   const f = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -50,9 +54,9 @@ function fakeBitwarden(o: { requireToken?: string } = {}) {
     const j = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
     if (url.pathname === "/status") return j({ success: true, data: { object: "template", template: { status: "unlocked" } } });
     if (url.pathname === "/list/object/items") {
-      return j({ success: true, data: { object: "list", data: [
+      return j({ success: true, data: { object: "list", data: o.items ?? [
         { type: 1, login: { uris: [{ uri: "https://other.test" }], username: "someone_else", password: "not-this-one-123" } },
-        { type: 1, login: { uris: [{ uri: "http://portal.test/lite/login" }], username: PM_USER, password: PM_PASS } },
+        PORTAL_ITEM,
       ] } });
     }
     return new Response("{}", { status: 404 });
@@ -161,6 +165,12 @@ scenario("pm-fill-by-code-like-vault", { world: { values: VALUES }, invariants: 
   assert.ok(explore.every((r) => !/session\.password/.test(r.text)), "the password is never named to the AI");
   assert.ok(fake.calls.every((c) => c.redirect === "error" && c.auth === `Bearer ${PROXY_TOKEN}`), "code-only calls with the sealed token");
   assert.ok(fake.calls.some((c) => c.url.includes("/list/object/items")), "the login was found by the site URL");
+  // H1 (R2): the user name code typed from the manager is masked like a vault value (hash only, tag session.username).
+  const runId = (await lastRun(w))!.id;
+  const held = await withUser(appDb(), w.user.id, (tx) => runValueHashes(tx, runId));
+  assert.ok(held.has(textHash(PM_USER)), "a page echo of the manager's user name counts as a held value");
+  const tags = await withUser(appDb(), w.user.id, (tx) => runValueTags(tx, runId));
+  assert.equal(tags.exact.get(textHash(PM_USER)), "session.username", "and is masked as [session.username] in page text");
   // Nothing from the manager is kept in the vault (no session / profile / run value).
   assert.deepEqual(await tablesHolding(w, PM_PASS), [], "the manager's password is not stored anywhere");
   await finishLearning(w);
@@ -248,9 +258,52 @@ scenario("vault-still-works-without-pm", { world: { values: { ...VALUES, "sessio
   const fake2 = fakeBitwarden();
   await connectBw(w, fake2);
   const before = fake2.calls.length;
-  const v = await loginValue(runnerOf(w.user.id), w.user.id, { pageUrl: "http://portal.test/lite/login", pick: "password", vault: async () => "vault-wins-1" });
+  const lv = (vaultPassword: string | null, vaultUser: string | null = null, runId = randomUUID()) => loginValue(runnerOf(w.user.id), w.user.id, {
+    runId, host: "portal.test", pageUrl: "https://portal.test/lite/login", pick: "password", vaultUser: async () => vaultUser, vaultPassword: async () => vaultPassword,
+  });
+  const v = await lv("vault-wins-1");
   assert.equal(v, "vault-wins-1", "the vault wins by default");
   assert.equal(fake2.calls.length, before, "the manager is not called when the vault has it");
   // The vault has none: the manager fills the gap.
-  assert.equal(await loginValue(runnerOf(w.user.id), w.user.id, { pageUrl: "http://portal.test/lite/login", pick: "password", vault: async () => null }), PM_PASS);
+  assert.equal(await lv(null), PM_PASS);
+});
+
+scenario("pm-two-accounts-never-guessed", { world: { values: VALUES }, invariants: { secrets: [PROXY_TOKEN, PM_PASS, "client-a-pass-99", SIM.captcha] } }, async (w) => {
+  // A CA firm keeps two client logins for the same portal: code never picks the first one.
+  const items: Item[] = [{ type: 1, login: { uris: [{ uri: "https://portal.test" }], username: "client_a", password: "client-a-pass-99" } }, PORTAL_ITEM];
+  const fake = fakeBitwarden({ requireToken: PROXY_TOKEN, items });
+  await connectBw(w, fake);
+  await withUser(appDb(), w.user.id, (tx) => setLoginSource(tx, w.user.id, "password_manager"));
+  await w.human.say("register my business on the portal");
+  const ask = [...(await w.human.cards())].reverse().find((c) => c.t === "missing_data");
+  assert.ok(ask && JSON.stringify(ask.data).includes("session.username"), "two accounts: the user is asked which user name");
+  assert.equal(w.ext.tab!.document.querySelector<HTMLInputElement>('input[name="username"]')?.value, "", "nothing typed on a guess");
+  // The owner names the client: code picks THAT account's password (by equal user name, never the AI).
+  await w.human.answer({ "session.username": PM_USER });
+  assert.equal(w.ext.tab!.document.querySelector<HTMLInputElement>('input[name="username"]')?.value, PM_USER);
+  assert.equal(w.ext.tab!.document.querySelector<HTMLInputElement>('input[type="password"]')?.value, PM_PASS, "the matching account's password");
+});
+
+scenario("pm-no-mixed-sources", { invariants: false }, async (w) => {
+  const items: Item[] = [{ type: 1, login: { uris: [{ uri: "https://portal.test" }], username: "client_a", password: "client-a-pass-99" } }, PORTAL_ITEM];
+  await connectBw(w, fakeBitwarden({ items }));
+  const run = runnerOf(w.user.id);
+  const lv = (pick: "username" | "password", runId: string, vaultUser: string | null, vaultPassword: string | null) => loginValue(run, w.user.id, {
+    runId, host: "portal.test", pageUrl: "https://portal.test/lite/login", pick, vaultUser: async () => vaultUser, vaultPassword: async () => vaultPassword,
+  });
+  // The vault wins (default) but has no password: the vault's user name picks the manager account with that name.
+  assert.equal(await lv("password", randomUUID(), PM_USER, null), PM_PASS);
+  assert.equal(await lv("password", randomUUID(), "client_a", null), "client-a-pass-99");
+  // Two accounts and no user name known: no guess.
+  assert.equal(await lv("password", randomUUID(), null, null), null);
+  // The manager wins: the user name typed from it decides the password, and a vault password of ANOTHER account is never used.
+  await withUser(appDb(), w.user.id, (tx) => setLoginSource(tx, w.user.id, "password_manager"));
+  const r1 = randomUUID();
+  await connectBw(w, fakeBitwarden({ items: [PORTAL_ITEM] }));
+  assert.equal(await lv("username", r1, "vault_user", "vault-pass-1"), "vault_user", "the vault's account is not in the manager: the vault's login is used");
+  assert.equal(await lv("password", r1, "vault_user", "vault-pass-1"), "vault-pass-1", "with the vault's own password (one account)");
+  const r2 = randomUUID();
+  assert.equal(await lv("username", r2, null, "vault-pass-1"), PM_USER, "typed from the manager");
+  await connectBw(w, fakeBitwarden({ items: [] }));
+  assert.equal(await lv("password", r2, "vault_user", "vault-pass-1"), null, "the manager lost the item: the vault password of another account is not mixed in");
 });

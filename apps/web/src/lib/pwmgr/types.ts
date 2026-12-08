@@ -10,6 +10,9 @@
  * an item value.
  */
 
+/** At most this many tied logins are read for one site. */
+export const PM_TIES_MAX = 5;
+
 export const PM_PROVIDERS = ["bitwarden", "1password"] as const;
 export type PmProvider = (typeof PM_PROVIDERS)[number];
 
@@ -51,8 +54,10 @@ export interface PmLogin {
 
 export interface PmCallOpts {
   fetch: typeof fetch;
-  /** Milliseconds for each request (default 8000). */
+  /** Milliseconds for each request, headers and body (default 8000). */
   timeoutMs?: number;
+  /** Epoch ms after which no request of this lookup starts or goes on (one bound for a whole findLogins). */
+  deadline?: number;
 }
 
 export interface PmAdapter {
@@ -68,11 +73,12 @@ export interface PmAdapter {
   /** One cheap authenticated call. Resolves on success (an optional label update); throws PmError. */
   test(conn: PmConn, o: PmCallOpts): Promise<{ label?: string }>;
   /**
-   * The login whose saved URL matches `pageUrl`'s site (same host, or a parent domain the item names, e.g. an item
-   * for `gst.gov.in` matches `services.gst.gov.in`). Several matches: the one with the most exact host wins; still a
-   * tie: the first in the manager's order. None: null. Throws PmError on a failed call.
+   * The logins whose saved URL best matches `pageUrl`'s site (match.ts topMatches: same host beats a parent domain),
+   * ALL of the top score, in the manager's order, at most PM_TIES_MAX, each with a non-empty password. Several = the
+   * owner keeps more than one account for the site (a CA firm's clients): source.ts never picks one blindly. None: [].
+   * Throws PmError on a failed call.
    */
-  findLogin(conn: PmConn, pageUrl: string, o: PmCallOpts): Promise<PmLogin | null>;
+  findLogins(conn: PmConn, pageUrl: string, o: PmCallOpts): Promise<PmLogin[]>;
 }
 
 /** The label the AI sees next to `session.username` when a manager is connected (a name, never a value). */

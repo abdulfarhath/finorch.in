@@ -25,6 +25,7 @@ import {
   loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, runValueMeta, sessionNames,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
+import { notePmTyped } from "@orchesh/db";
 import {
   FAILURE_GATE, FAILURES, POST_POLL_MS, asPost, checkExpect, checkPost, fingerprint, resolve, ruleMatch, type AiTurnInput, type CacheStore, type Failure, type ResolveDeps,
 } from "@orchesh/resolver";
@@ -1216,11 +1217,12 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
   // #12 (D-cc1): a saved step that types the login's user name reads it from the source that wins (vault or password
   // manager) before the transaction (a manager is a network call).
   const loginHost = act.op === zActOp.enum.TYPE && act.bind === PM_USERNAME_NAME ? pageHost(st.host) : undefined;
-  const loginUser = loginHost
-    ? await loginUserToType((fn) => tx(st, fn), st.userId, { runId: st.runId, ...(st.defaults ? { defaults: st.defaults } : {}) }, loginHost, st.snap?.url_path)
-    : undefined;
   let built;
   try {
+    const loginUser = loginHost
+      ? await loginUserToType((fn) => tx(st, fn), st.userId, { runId: st.runId, ...(st.defaults ? { defaults: st.defaults } : {}) }, loginHost, st.snap?.url_path).catch(() => null) // a failed read = the vault path (asks when empty)
+      : undefined;
+    if (loginUser) notePmTyped(st.runId, loginUser); // #12 (R2): its hash masks a page echo, like a vault value
     built = await tx(st, async (t) => {
       const [run] = await t.select({ status: runs.status, mode: runs.mode }).from(runs).where(eq(runs.id, st.runId));
       const [open] = await t.select({ id: gateEvents.id }).from(gateEvents)

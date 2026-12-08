@@ -12,8 +12,9 @@
  * R2: no console.*, no response body, secret, username or password in any error or label. Errors are PmError only.
  */
 import { z } from "zod";
-import { bestMatch } from "./match";
-import { PmError, type PmAdapter, type PmCallOpts, type PmConn, type PmConnect, type PmConnectInput, type PmLogin } from "./types";
+import { pmGetJson } from "./http";
+import { topMatches } from "./match";
+import { PM_TIES_MAX, PmError, type PmAdapter, type PmCallOpts, type PmConn, type PmConnect, type PmConnectInput, type PmLogin } from "./types";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
@@ -33,6 +34,8 @@ function parseConnect(input: PmConnectInput): PmConnect {
   const secret: Record<string, string> = {};
   const tok = (input.secret ?? "").trim();
   if (tok.length > 4096) throw new PmError("bad_input");
+  // `bw serve` has no login of its own: off this machine it must sit behind a proxy that checks a secret.
+  if (!tok && !LOOPBACK.has(u.hostname.toLowerCase())) throw new PmError("bad_input");
   if (tok) secret.secret = tok;
   return { secret, config: { baseUrl: u.origin + u.pathname.replace(/\/+$/, "") }, label: u.host };
 }
@@ -59,26 +62,9 @@ const itemsShape = z.object({
 async function call(conn: PmConn, path: string, o: PmCallOpts): Promise<unknown> {
   let base: URL;
   try { base = parseBase(conn.config.baseUrl); } catch { throw new PmError("bad_input"); }
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 8000);
-  let res: Response;
-  try {
-    const headers: Record<string, string> = { accept: "application/json" };
-    if (conn.secret.secret) headers.authorization = `Bearer ${conn.secret.secret}`;
-    res = await o.fetch(base.origin + base.pathname.replace(/\/+$/, "") + path, {
-      method: "GET",
-      headers,
-      redirect: "error", // never follow a redirect with a credential
-      signal: ctl.signal,
-    });
-  } catch {
-    throw new PmError("unreachable");
-  } finally {
-    clearTimeout(timer);
-  }
-  if (res.status === 401 || res.status === 403) throw new PmError("unauthorized");
-  if (!res.ok) throw new PmError("unreachable");
-  try { return await res.json(); } catch { throw new PmError("bad_answer"); }
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (conn.secret.secret) headers.authorization = `Bearer ${conn.secret.secret}`;
+  return pmGetJson(base.origin + base.pathname.replace(/\/+$/, "") + path, headers, o);
 }
 
 export const bitwarden: PmAdapter = {
@@ -96,15 +82,15 @@ export const bitwarden: PmAdapter = {
     if (r.data.data.template.status !== "unlocked") throw new PmError("unauthorized"); // locked vault
     return {};
   },
-  async findLogin(conn, pageUrl, o): Promise<PmLogin | null> {
+  async findLogins(conn, pageUrl, o): Promise<PmLogin[]> {
     let page: URL;
     try { page = new URL(pageUrl); } catch { throw new PmError("bad_input"); }
-    const q = encodeURIComponent(page.origin + page.pathname);
-    const r = itemsShape.safeParse(await call(conn, `/list/object/items?url=${q}`, o));
+    // Only the page's origin goes to the owner's server (never its path: it may hold a client id). The server's own
+    // filter is not trusted: topMatches scores every returned item again.
+    const r = itemsShape.safeParse(await call(conn, `/list/object/items?url=${encodeURIComponent(page.origin)}`, o));
     if (!r.success || !r.data.success) throw new PmError("bad_answer");
     const logins = r.data.data.data.filter((i) => i.type === 1 && i.login && !!i.login.password);
-    const hit = bestMatch(logins, (i) => (i.login?.uris ?? []).map((x) => x.uri ?? ""), pageUrl);
-    if (!hit?.login?.password) return null;
-    return { username: hit.login.username || null, password: hit.login.password };
+    return topMatches(logins, (i) => (i.login?.uris ?? []).map((x) => x.uri ?? ""), pageUrl, PM_TIES_MAX)
+      .map((i) => ({ username: i.login!.username || null, password: i.login!.password! }));
   },
 };

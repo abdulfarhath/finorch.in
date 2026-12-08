@@ -112,7 +112,7 @@ export async function testSource(run: PmRunner, provider: unknown, d: Deps = {})
     await run((tx) => setPmStatus(tx, provider, "connected", t.label));
     return { ok: true };
   } catch (e) {
-    await run((tx) => setPmStatus(tx, provider, "error"));
+    if (whyOf(e) === "unauthorized") await run((tx) => setPmStatus(tx, provider, "error")); // a server that is down stays connected
     return { ok: false, why: whyOf(e) };
   } finally {
     conn.secret = {};
@@ -124,23 +124,37 @@ export async function disconnectSource(tx: Tx, provider: unknown): Promise<boole
   return isPmProvider(provider) ? deletePmSource(tx, provider) : false;
 }
 
+/** What a lookup found: one login, several the code cannot tell apart, or none. */
+export type PmFound = { login: PmLogin; provider: PmProvider } | "ambiguous" | null;
+
+const LOOKUP_MS = 20_000; // one bound for a whole lookup (every call of every manager)
+const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
 /**
- * THE lookup for a site login: the first connected manager (PM_ADAPTERS order) with an item for `pageUrl`'s site.
- * A manager that refuses the token is marked `error` and skipped; one that does not answer is skipped. Null = none.
+ * THE lookup for a site login: the first connected manager (PM_ADAPTERS order) with logins for `pageUrl`'s site.
+ * `wantUser` (the user name this login already uses: typed earlier in the run, or the vault's) picks among them by
+ * equality (code, never the AI); not among them = none. Several logins and no `wantUser` = "ambiguous" (a CA firm's
+ * clients on one portal): never the first one blindly. A manager that refuses its token is marked `error` and skipped;
+ * one that does not answer is skipped.
  */
-export async function pmLoginFor(run: PmRunner, pageUrl: string, d: Deps = {}): Promise<{ login: PmLogin; provider: PmProvider } | null> {
+export async function pmLoginFor(run: PmRunner, pageUrl: string, d: Deps & { wantUser?: string | null } = {}): Promise<PmFound> {
   const rows = await run((tx) => listPmSources(tx)).catch(() => [] as PmSourceInfo[]);
+  const deadline = Date.now() + LOOKUP_MS;
   for (const provider of PM_PROVIDERS) {
     if (!rows.some((r) => r.provider === provider && r.status === "connected")) continue;
     const conn = await openSource(run, provider).catch(() => null);
     if (!conn) continue;
     try {
       await checkPmServer(PM_ADAPTERS[provider].server(conn.config), d);
-      const login = await PM_ADAPTERS[provider].findLogin(conn, pageUrl, callOpts(d));
-      if (login && login.password) {
-        await run((tx) => touchPmSource(tx, provider)).catch(() => undefined);
-        return { login, provider };
-      }
+      const all = (await PM_ADAPTERS[provider].findLogins(conn, pageUrl, { ...callOpts(d), deadline })).filter((x) => x.password && x.password.length <= 4096);
+      if (!all.length) continue;
+      const pick = d.wantUser ? all.filter((x) => same(x.username, d.wantUser)) : all;
+      if (!pick.length) continue;
+      const users = new Set(pick.map((x) => x.username?.trim().toLowerCase() ?? ""));
+      const pws = new Set(pick.map((x) => x.password));
+      if (users.size > 1 || pws.size > 1) return "ambiguous";
+      await run((tx) => touchPmSource(tx, provider)).catch(() => undefined);
+      return { login: pick[0]!, provider };
     } catch (e) {
       if (whyOf(e) === "unauthorized") await run((tx) => setPmStatus(tx, provider, "error")).catch(() => undefined);
     } finally {
@@ -150,22 +164,68 @@ export async function pmLoginFor(run: PmRunner, pageUrl: string, d: Deps = {}): 
   return null;
 }
 
+// shortcut: the user name code typed for a run's login is remembered in this process's memory (bounded) so the
+// password comes from the same account — upgrade: keep it (hash + source) on the run's loop state
+const TYPED_USER = new Map<string, string>();
+const TYPED_MAX = 5000;
+const typedKey = (runId: string, host: string) => `${runId}|${host.toLowerCase()}`;
+function rememberUser(runId: string, host: string, user: string) {
+  if (TYPED_USER.size >= TYPED_MAX) TYPED_USER.delete(TYPED_USER.keys().next().value!);
+  TYPED_USER.set(typedKey(runId, host), user.slice(0, 4096));
+}
+
 /**
- * D-cc1 + #12: the value a login needs (`pick` = the password or the user name), from the source that wins
- * (users.settings.loginSource), else from the other one. `vault` reads the FINORCH vault's value (null = none). The
- * manager is asked only when needed (the vault wins and has it: no call).
+ * D-cc1 + #12: the value one login needs (`pick`: the user name the AI named, or the gate's password), with BOTH
+ * values of a login from ONE source and ONE account (never the vault's user name with a manager's password):
+ * - the source that wins (users.settings.loginSource) is used when it has this login; else the other one;
+ * - the vault "has" a login when it holds the site's password (`vaultPassword`);
+ * - a manager's account is the one whose user name equals the one already typed in this run (or the vault's user
+ *   name); several accounts and none known = null: the user is asked (the user name card), never a guess.
+ * The manager is asked only when needed (the vault wins and has it: no call). PRIVACY: values stay in memory only.
  */
 export async function loginValue(
-  run: PmRunner, userId: string, o: { pageUrl: string; pick: "password" | "username"; vault: () => Promise<string | null> }, d: Deps = {},
+  run: PmRunner, userId: string,
+  o: { runId: string; host: string; pageUrl: string; pick: "password" | "username"; vaultUser: () => Promise<string | null>; vaultPassword: () => Promise<string | null> },
+  d: Deps = {},
 ): Promise<string | null> {
   const pref: LoginSource = await run((tx) => getLoginSource(tx, userId)).catch(() => "vault" as const);
-  const fromPm = async () => {
-    const f = await pmLoginFor(run, o.pageUrl, d);
-    const v = f ? (o.pick === "password" ? f.login.password : f.login.username) : null;
-    return v && v.length <= 4096 ? v : null;
+  const vUser = await o.vaultUser();
+  const typed = TYPED_USER.get(typedKey(o.runId, o.host)) ?? null;
+  const want = o.pick === "password" ? (typed ?? vUser) : vUser;
+  const vault = async (): Promise<string | null> => {
+    if (o.pick === "username") return vUser;
+    // The vault's password belongs to the vault's account: not used when the typed user name came from elsewhere.
+    return typed && vUser && !same(typed, vUser) ? null : o.vaultPassword();
   };
-  if (pref === "vault") return (await o.vault()) ?? (await fromPm());
-  return (await fromPm()) ?? (await o.vault());
+  const fromPm = async (): Promise<string | null | "ambiguous"> => {
+    const f = await pmLoginFor(run, o.pageUrl, { ...d, wantUser: want });
+    if (f === "ambiguous") return f;
+    if (!f) return null;
+    return o.pick === "password" ? f.login.password : (f.login.username && f.login.username.length <= 4096 ? f.login.username : null);
+  };
+  let v: string | null;
+  if (pref === "vault") {
+    const hasVault = (await o.vaultPassword()) !== null;
+    const pm = hasVault ? null : await fromPm();
+    v = pm === "ambiguous" ? null : (pm ?? (await vault()));
+  } else {
+    const pm = await fromPm();
+    v = pm === "ambiguous" ? null : (pm ?? (await vault()));
+  }
+  if (o.pick === "username" && v) rememberUser(o.runId, o.host, v);
+  return v;
+}
+
+// shortcut: per-process rate limit for connect / test (no shared store) — upgrade: the app's shared rate limiter
+const TRIES = new Map<string, number[]>();
+/** At most 10 connect / test calls per user in 10 minutes (each one reaches an outside server). */
+export function pmRateOk(userId: string, now = Date.now()): boolean {
+  const recent = (TRIES.get(userId) ?? []).filter((t) => now - t < 600_000);
+  if (recent.length >= 10) { TRIES.set(userId, recent); return false; }
+  recent.push(now);
+  if (TRIES.size > 10_000) TRIES.delete(TRIES.keys().next().value!);
+  TRIES.set(userId, recent);
+  return true;
 }
 
 /** The one name the AI may type a manager's user name with (R2: it names it, code types it). */

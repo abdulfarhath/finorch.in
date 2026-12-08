@@ -7,7 +7,7 @@
 import { setLoginSource } from "@orchesh/db";
 import { z } from "zod";
 import { auditAs } from "@/lib/audit";
-import { connectSource, disconnectSource, testSource } from "@/lib/pwmgr/source";
+import { connectSource, disconnectSource, pmRateOk, testSource } from "@/lib/pwmgr/source";
 import { PM_PROVIDERS, type PmWhy } from "@/lib/pwmgr/types";
 import { revalidate } from "@/lib/revalidate";
 import { withRequestUser } from "@/lib/session";
@@ -21,6 +21,7 @@ export async function connectPasswordManager(provider: unknown, fields: unknown)
   const p = zProvider.safeParse(provider);
   const f = zFields.safeParse(fields);
   if (!p.success || !f.success) return { ok: false, why: "bad_input" };
+  if (!(await withRequestUser((_tx, user) => Promise.resolve(pmRateOk(user.id))))) return { ok: false, why: "unreachable" }; // each try reaches an outside server
   const r = await connectSource((fn) => withRequestUser((tx) => fn(tx)), p.data, f.data);
   if (r.ok) {
     await withRequestUser((tx, user) => auditAs(tx, { userId: user.id, actor: "user" }, "settings.pm_connect", user.id, p.data));
@@ -32,6 +33,7 @@ export async function connectPasswordManager(provider: unknown, fields: unknown)
 export async function testPasswordManager(provider: unknown): Promise<Answer> {
   const p = zProvider.safeParse(provider);
   if (!p.success) return { ok: false, why: "bad_input" };
+  if (!(await withRequestUser((_tx, user) => Promise.resolve(pmRateOk(user.id))))) return { ok: false, why: "unreachable" };
   const r = await testSource((fn) => withRequestUser((tx) => fn(tx)), p.data);
   revalidate("/settings/security", "page");
   return r;

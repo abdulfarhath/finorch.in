@@ -12,8 +12,9 @@
  * R2: the token and any value never go into an Error, a label or a log (no console.* here). Errors are PmError only.
  */
 import { z } from "zod";
-import { PmError, type PmAdapter, type PmCallOpts, type PmConn, type PmLogin } from "./types";
-import { bestMatch } from "./match";
+import { PM_TIES_MAX, PmError, type PmAdapter, type PmCallOpts, type PmConn, type PmLogin } from "./types";
+import { pmGetJson } from "./http";
+import { topMatches } from "./match";
 
 const ID = /^[a-z0-9]{26}$/i;
 const MAX_VAULTS = 20;
@@ -59,29 +60,7 @@ function parseServer(raw: string | undefined): { base: string; host: string } {
 }
 
 async function call(conn: PmConn, path: string, o: PmCallOpts): Promise<unknown> {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 8000);
-  let res: Response;
-  try {
-    res = await o.fetch(`${conn.config.server}${path}`, {
-      method: "GET",
-      redirect: "error",
-      signal: ctl.signal,
-      headers: { Authorization: `Bearer ${conn.secret.token}`, Accept: "application/json" },
-    });
-  } catch {
-    throw new PmError("unreachable");
-  } finally {
-    clearTimeout(timer);
-  }
-  if (res.status === 401 || res.status === 403) throw new PmError("unauthorized");
-  if (res.status === 404) throw new PmError("not_found");
-  if (res.status >= 500 || !res.ok) throw new PmError(res.status >= 500 ? "unreachable" : "bad_answer");
-  try {
-    return await res.json();
-  } catch {
-    throw new PmError("bad_answer");
-  }
+  return pmGetJson(`${conn.config.server}${path}`, { Authorization: `Bearer ${conn.secret.token}`, Accept: "application/json" }, o, "not_found");
 }
 
 function parsed<T>(schema: z.ZodType<T>, data: unknown): T {
@@ -121,7 +100,7 @@ export const onepassword: PmAdapter = {
     return {};
   },
 
-  async findLogin(conn, pageUrl, o): Promise<PmLogin | null> {
+  async findLogins(conn, pageUrl, o): Promise<PmLogin[]> {
     let vaultIds: string[];
     if (conn.config.vault) vaultIds = [conn.config.vault];
     else vaultIds = parsed(Vaults, await call(conn, "/v1/vaults", o)).map((v) => v.id).slice(0, MAX_VAULTS);
@@ -135,12 +114,14 @@ export const onepassword: PmAdapter = {
         cands.push({ vault: v, id: it.id, urls: (it.urls ?? []).flatMap((u) => (u.href ? [u.href] : [])) });
       }
     }
-    // Only the ONE best item is fetched; with no PASSWORD-purpose value it does not count.
-    const best = bestMatch(cands, (c) => c.urls, pageUrl);
-    if (!best) return null;
-    const item = parsed(Item, await call(conn, `/v1/vaults/${seg(best.vault)}/items/${seg(best.id)}`, o));
-    const val = (p: string) => item.fields?.find((f) => f.purpose === p && f.value)?.value;
-    const password = val("PASSWORD");
-    return password ? { username: val("USERNAME") ?? null, password } : null;
+    // Only the top-score items are fetched (at most PM_TIES_MAX); one with no PASSWORD-purpose value does not count.
+    const out: PmLogin[] = [];
+    for (const best of topMatches(cands, (c) => c.urls, pageUrl, PM_TIES_MAX)) {
+      const item = parsed(Item, await call(conn, `/v1/vaults/${seg(best.vault)}/items/${seg(best.id)}`, o));
+      const val = (p: string) => item.fields?.find((f) => f.purpose === p && f.value)?.value;
+      const password = val("PASSWORD");
+      if (password) out.push({ username: val("USERNAME") ?? null, password });
+    }
+    return out;
   },
 };

@@ -9,7 +9,7 @@
 import {
   eq, pageSignatures, readProfileValueForTyping, readRunValueForTyping, readValueForTyping as readSessionValue, runs, runValueHashes, workSessions, type Tx,
 } from "@orchesh/db";
-import { FIELD_VALIDATORS, evalWhen, isSecretName, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
+import { FIELD_VALIDATORS, evalWhen, isSecretName, secretNameFor, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import type { OutFrame } from "../ws/gateway";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { repeatCountOf } from "./repeat";
@@ -57,8 +57,9 @@ const VALUE_MAX = 4096;
  */
 export function loginUserToType(run: PmRunner, userId: string, scope: { runId: string; defaults?: ReadonlyMap<string, string> }, host: string, urlPath: string | undefined): Promise<string | null> {
   return loginValue(run, userId, {
-    pageUrl: `https://${host}${urlPath?.startsWith("/") ? urlPath : "/"}`, pick: "username",
-    vault: () => run((t) => valueToType(t, scope, PM_USERNAME_NAME)),
+    runId: scope.runId, host, pageUrl: `https://${host}${urlPath?.startsWith("/") ? urlPath : "/"}`, pick: "username",
+    vaultUser: () => run((t) => valueToType(t, scope, PM_USERNAME_NAME)),
+    vaultPassword: () => run((t) => valueToType(t, scope, secretNameFor(host))),
   });
 }
 const STEP_ID = /^[a-zA-Z0-9_.-]{1,64}$/;
