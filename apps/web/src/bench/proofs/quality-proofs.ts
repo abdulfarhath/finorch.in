@@ -15,9 +15,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const BENCH = "src/bench/scenarios/quality.bench.ts";
+const BENCH = "src/bench/scenarios/quality.bench.ts", VISION_BENCH = "src/bench/scenarios/quality-vision.bench.ts";
 interface Patch { file: string; find: string; replace: string }
-interface Proof { row: string; break: string; patches: Patch[] }
+interface Proof { row: string; break: string; patches: Patch[]; /** the bench file of the row (default quality.bench.ts) */ bench?: string }
 
 const P = (file: string, find: string, replace: string): Patch => ({ file, find, replace });
 const MODELS = "src/lib/ai/models.ts", QUALITY = "src/lib/engine/quality.ts", TRAINING = "src/lib/engine/training.ts", LOOP = "src/lib/engine/loop.ts", GOV = "src/lib/gov.ts", CONTEXT = "src/lib/brain/context.ts", LOAD = "src/lib/brain/load.ts", SCORECARD = "src/bench/harness/scorecard.ts";
@@ -89,8 +89,8 @@ function apply(ps: Patch[]): void {
 }
 
 interface Run { ok: boolean; rows: Map<string, { ok: boolean; why: string }> }
-function run(env: Record<string, string>, pattern?: string): Run {
-  const args = ["tsx", "--test", "--test-concurrency=1", ...(pattern ? [`--test-name-pattern=${pattern}`] : []), BENCH];
+function run(env: Record<string, string>, pattern?: string, bench = BENCH): Run {
+  const args = ["tsx", "--test", "--test-concurrency=1", ...(pattern ? [`--test-name-pattern=${pattern}`] : []), bench];
   const r = spawnSync("npx", args, { cwd: WEB, encoding: "utf8", env: { ...process.env, QUALITY_PROOF: "", ...env }, maxBuffer: 1 << 28 });
   const out = `${r.stdout}\n${r.stderr}`;
   const rows = new Map<string, { ok: boolean; why: string }>();
@@ -118,7 +118,9 @@ function run(env: Record<string, string>, pattern?: string): Run {
 const INVARIANT = [
   "quality-off-restores-old-behaviour", "vault-value-never-in-screenshot-or-prompt", "brain-quality-off-keeps-the-last-12-turns",
   "brain-history-is-trimmed-oldest-first-and_stays-blind", "quality-scorecard",
-  "quality-never-approves-a-gate:", "quality-keeps-free-mode-pay-and-gov-rules", "quality-keeps-free-mode-pay-and-gov-rules:",
+  "quality-never-approves-a-gate:pay", "quality-never-approves-a-gate:captcha", "quality-never-approves-a-gate:confirm-names-the-gate-button",
+  // (":send-replay" is a feature row: it also asserts the replay confirm ran, which only quality mode does)
+  "quality-keeps-free-mode-pay-and-gov-rules", "quality-keeps-free-mode-pay-and-gov-rules:",
 ];
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
 const mdOut = process.argv.includes("--md") ? process.argv[process.argv.indexOf("--md") + 1] : undefined;
@@ -132,7 +134,7 @@ for (const p of PROOFS.filter((x) => !only || x.row.includes(only))) {
   let res: { ok: boolean; why: string } | undefined;
   try {
     apply(p.patches);
-    res = run({}, `^${esc(p.row)}$`).rows.get(p.row);
+    res = run({}, `^${esc(p.row)}$`, p.bench ?? (p.row.startsWith("vision-") ? VISION_BENCH : BENCH)).rows.get(p.row);
   } finally { restore(); }
   const failed = res !== undefined && !res.ok;
   if (!failed) bad++;
@@ -143,6 +145,7 @@ for (const p of PROOFS.filter((x) => !only || x.row.includes(only))) {
 
 console.log("== QUALITY_PROOF=off ==");
 const off = run({ QUALITY_PROOF: "off" });
+for (const [k, v] of run({ QUALITY_PROOF: "off" }, undefined, VISION_BENCH).rows) off.rows.set(k, v);
 md.push("", "QUALITY_PROOF=off (switch OFF for feature rows; invariant rows keep their mode):", "", "| Row | Kind | Result under off | Expected | First failing assertion |", "|---|---|---|---|---|");
 for (const [name, r] of off.rows) {
   // Invariant rows hold in BOTH modes by design (the OFF rows, the value / gate / free-mode / budget guards, the scorecard's
