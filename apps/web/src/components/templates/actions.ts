@@ -93,6 +93,7 @@ const zTemplateOwnAction = [
     place: z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("agent"), agentId: Id }),
       z.strictObject({ kind: z.literal("new"), name: z.string().trim().min(2).max(40) }),
+      z.strictObject({ kind: z.literal("update"), subagentId: Id }), // L1: the draft becomes the next version of this saved skill
     ]),
   }),
   // D-fixg: the result card's [Update <skill>]: the draft becomes the next version of that saved skill (never a second skill).

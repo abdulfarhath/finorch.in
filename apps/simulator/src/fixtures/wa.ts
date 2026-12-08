@@ -36,6 +36,11 @@ export interface WaOptions {
    * as WhatsApp Web does (CORE2-3: a learning run reloads its start page first, RC-4).
    */
   openAtLoad?: string;
+  /**
+   * L2: a slow page. The chat list and the search box stay hidden ("Loading chats") until the page has been waited for
+   * this many ms (the extension's WAIT `wait_ms` calls `window.__wake(ms)`; a load starts again from 0). Default 0 = ready.
+   */
+  slowMs?: number;
   /** D-rev36: messages already in every opened chat, oldest first: `["in" | "out", text]`. Default none. */
   history?: readonly (readonly ["in" | "out", string])[];
 }
@@ -52,7 +57,7 @@ export function waWorld(o: WaOptions = {}): WaState {
   return {
     opts: {
       contacts: o.contacts ?? WA_CONTACTS, newOnTop: o.newOnTop ?? true, rotate: o.rotate ?? true, ignoreInput: o.ignoreInput ?? false,
-      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, sendAlways: o.sendAlways ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search", history: o.history ?? [],
+      deadRows: o.deadRows ?? false, deadSend: o.deadSend ?? false, sendAlways: o.sendAlways ?? false, deadSearch: o.deadSearch ?? false, searchLabel: o.searchLabel ?? "Search", history: o.history ?? [], slowMs: o.slowMs ?? 0,
       ...(o.openAtLoad ? { openAtLoad: o.openAtLoad } : {}),
     },
     loads: 0,
@@ -77,7 +82,7 @@ export function waPage(s: WaState): string {
     `<div role="listitem" class="item"><div role="row" tabindex="-1" aria-selected="false" class="row">`
     + `<div role="gridcell" aria-colindex="2" class="cell" style="cursor:pointer" data-i="${i}"><span class="avatar" aria-hidden="true"></span>`
     + `<span class="name" title="${esc(n)}">${esc(n)}</span>${i === 0 && s.opts.newOnTop ? `<span class="unread" aria-label="1 unread message">1</span>` : ""}</div></div></div>`).join("");
-  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, sendAlways: s.opts.sendAlways, deadSearch: s.opts.deadSearch, history: s.opts.history, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
+  const cfg = JSON.stringify({ ignoreInput: s.opts.ignoreInput, deadRows: s.opts.deadRows, deadSend: s.opts.deadSend, sendAlways: s.opts.sendAlways, deadSearch: s.opts.deadSearch, history: s.opts.history, slowMs: s.opts.slowMs, openAtLoad: s.loads === 1 ? s.opts.openAtLoad ?? null : null });
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WhatsApp test</title><style>
 body{font:14px system-ui;margin:0;display:flex;height:100vh}
 #side{width:340px;border-right:1px solid #ccc;overflow:auto}
@@ -94,9 +99,9 @@ body{font:14px system-ui;margin:0;display:flex;height:100vh}
 footer{display:flex;gap:8px;padding:8px;border-top:1px solid #ccc}
 footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4px}
 </style></head><body>
-<nav id="side" aria-label="Chats"><div class="search"><input type="text" aria-label="${esc(s.opts.searchLabel)}" autocomplete="off"></div>
+<nav id="side" aria-label="Chats"${s.opts.slowMs > 0 ? " hidden" : ""}><div class="search"><input type="text" aria-label="${esc(s.opts.searchLabel)}" autocomplete="off"></div>
 <div role="grid" aria-label="Chat list">${rows}</div></nav>
-<main id="main"><div id="pane"><h2 id="intro">WhatsApp test</h2><p>Open a chat to send a message.</p></div></main>
+<main id="main"><div id="pane"><h2 id="intro">${s.opts.slowMs > 0 ? "Loading your chats" : "WhatsApp test"}</h2><p>Open a chat to send a message.</p></div></main>
 <script>
 (() => {
   const cfg = ${cfg};
@@ -210,6 +215,16 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
       log("typed", { box: "search", text: search.value });
     }, 150);
   });
+  // L2: a slow page shows its chats only after it has been waited for cfg.slowMs ms (a test hook: the host calls __wake).
+  let waited = 0;
+  window.__wake = (ms) => {
+    waited += ms;
+    if (cfg.slowMs > 0 && waited >= cfg.slowMs) {
+      document.getElementById("side").hidden = false;
+      const intro = document.getElementById("intro");
+      if (intro) intro.textContent = "WhatsApp test";
+    }
+  };
   if (cfg.openAtLoad) {
     const cell = [...document.querySelectorAll(".cell")].find((c) => c.querySelector(".name").getAttribute("title") === cfg.openAtLoad);
     openChat(cfg.openAtLoad, cell ? cell.parentElement : null);

@@ -66,6 +66,7 @@ import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
+import { learnPost, learnPre, runLabelOf, type LearnCtx } from "../skills/step-learn";
 import { baseId, expandRepeat, loopIds, loopStepOf, repeatAskLabel } from "./repeat";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { approveCheck } from "./approve";
@@ -881,9 +882,12 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   st.aiError = undefined;
   // FX6.1: a value or file the step needs is not in the session: ask first (no act, no AI turn, no cache write).
   if (await askMissing(st, step, false)) return true;
+  const pre = await learnPre(learnCtx(st), step, snap); // L2: the element that worked last time, the learned wait
+  snap = pre.snap;
   const t0 = Date.now();
-  const r = await resolve(step, snap, st.v4 ? await v4Deps(st.v4, deps(st, step), healContext(st, step), step) : deps(st, step));
+  const r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), healContext(st, pre.step), pre.step) : deps(st, pre.step));
   const ms = Date.now() - t0;
+  await learnPost(learnCtx(st), pre, step, { ok: r.ok, targetId: r.ok ? r.act.target_id : undefined, tries: r.aiTurns + 1, pageSig: snap.page_sig }); // L2
   // In replay the AI tier is the repair (R6: cache -> label rules -> AI repair -> you).
   const method = r.method === zStepMethod.enum.ai ? zStepMethod.enum.repair : r.method;
   const base = { pageSig: snap.page_sig, method, ms, aiTurns: st.stepTurns };
@@ -950,6 +954,12 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   });
   return true;
 }
+
+/** L2: what the step memory needs of this run (site, user, the run's transaction, a look, the label as a template). */
+const learnCtx = (st: RunState): LearnCtx => ({
+  userId: st.userId, site: st.recipe.domains[0]?.toLowerCase(), run: (fn) => tx(st, fn), look: (ms) => look(st, ms),
+  labelOf: runLabelOf((fn) => tx(st, fn), st.runId),
+});
 
 /** Notes a real change once (durable in loop_state, so a restart keeps it). */
 async function noteChange(st: RunState, n: RepairNote | undefined) {

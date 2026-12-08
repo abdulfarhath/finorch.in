@@ -15,6 +15,8 @@ import { draftPlace } from "../teach";
 import { appendRunCard, resultCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
 import { similarSkill, type SimilarSkill } from "../similar-skill";
+import { sameSkillAs, textsOf } from "../skills/similar";
+import { savedSkillList } from "../route-skill";
 import type { FinishExtend, FinishExtendResult } from "./extend-types";
 import { draftSteps, tagsOfRun, type PageSeen } from "./learn-v4";
 
@@ -88,6 +90,8 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   const relearnOf = own?.ls?.training?.relearnOf;
   const [old] = relearnOf ? await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name }).from(subagents).where(eq(subagents.id, relearnOf)).limit(1) : [];
   if (old) return relearnDraft(tx, d, recipe, steps, fieldmap, gates, old);
+  // L1: a saved skill of the same meaning on the same site is the update candidate (used below).
+  const meant = await sameSkillAs(tx, d.userId, { name, sites: d.domains, steps }, textsOf(await savedSkillList(tx)));
   const chat = own?.chatId ? await chatAgentSkill(tx, own.chatId) : null;
   const hint = chat?.agentId ?? d.agentId;
   const chatAgent = hint ? (await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, hint)))[0]?.id : undefined;
@@ -113,8 +117,9 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
   }).returning({ id: subagents.id });
 
   const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": gates } });
-  // D-fixg: a saved skill of the same site and the same action already exists: the card offers [Update] / [Save as new].
-  const similar = await similarSkill(tx, { userId: d.userId, domains: d.domains, action: own?.ls?.orderAction, excludeSubagentId: sub!.id });
+  // ONE update path (D-fixg end card): the candidate is learn's meaning match (found before the draft was written), else fixg's same site + same action.
+  const byAction = meant ? null : await similarSkill(tx, { userId: d.userId, domains: d.domains, action: own?.ls?.orderAction, excludeSubagentId: sub!.id });
+  const similar: SimilarSkill | null = meant ? { subagentId: meant.id, name: meant.name.slice(0, 40) } : byAction;
   return endWithDraft(tx, d, steps, skill.id, { name, agentId, ...(ask ? { ask } : {}), ...(similar ? { similar } : {}) });
 }
 
