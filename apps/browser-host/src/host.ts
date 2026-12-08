@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { type WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { Cdp, type CdpLike } from "./cdp.ts";
-import { launchChrome } from "./chrome-launch.ts";
+import { type Launched, launchChrome } from "./chrome-launch.ts";
 import { type EgressProxy, startEgressProxy } from "./egress-proxy.ts";
 import { Viewer, type ViewerOut } from "./viewer.ts";
 import { type Dist, type Worker, startWorker } from "./worker-vm.ts";
@@ -21,6 +21,12 @@ export interface HostConfig {
   idleMs?: number;
   /** After the last viewer of a taken-over run leaves: how long before the agent gets the run back (default 60 s). */
   takeoverGraceMs?: number;
+  /** Ports besides 80 and 443 the egress proxy lets Chrome reach (tests; a deployment sets EGRESS_EXTRA_PORTS). */
+  egressExtraPorts?: number[];
+  /** The longest a takeover may be held, with or without a viewer (default 30 min). */
+  takeoverMaxMs?: number;
+  /** Tests give a fake launcher (the real one starts Chrome). */
+  launch?: typeof launchChrome;
   /** Dev container only: where the engine really is when APP_URL (localhost) is not reachable from inside it. */
   engineUrl?: string;
   /** Dev and tests only: let Chrome load local / private addresses (a test page on 127.0.0.1). Never set in a deployment. */
@@ -51,6 +57,8 @@ export class BrowserHost {
   /** `${userId}:${runId}` of every run whose user holds the takeover (input allowed). */
   readonly takeovers = new Set<string>();
   private readonly graceTimers = new Map<string, NodeJS.Timeout>();
+  private readonly holdTimers = new Map<string, NodeJS.Timeout>();
+  private readonly holdUntil = new Map<string, number>();
   private egress: Promise<EgressProxy> | undefined;
   private readonly opening = new Map<string, Promise<UserSession>>();
   private sweeper: NodeJS.Timeout | undefined;
@@ -77,8 +85,8 @@ export class BrowserHost {
       ? await this.cfg.connect(userId)
       : await (async () => {
           // One egress proxy for every Chrome: it checks the address actually connected to (rebinding, WebSocket).
-          const proxy = await (this.egress ??= startEgressProxy({ ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}) }));
-          const l = await launchChrome(this.cfg.profileRoot, userId, undefined, undefined, { proxy: proxy.url });
+          const proxy = await (this.egress ??= startEgressProxy({ ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.egressExtraPorts ? { extraPorts: this.cfg.egressExtraPorts } : {}) }));
+          const l: Launched = await (this.cfg.launch ?? launchChrome)(this.cfg.profileRoot, userId, undefined, undefined, { proxy: proxy.url });
           return { cdp: await Cdp.connect(l.wsUrl), kill: l.kill };
         })();
     const worker = await startWorker(c.cdp, this.cfg.dist, { appOrigin: this.cfg.appOrigin, extOrigin: this.cfg.extOrigin, ...(this.cfg.allowPrivate ? { allowPrivate: true } : {}), ...(this.cfg.engineUrl ? { engineUrl: this.cfg.engineUrl } : {}) });
@@ -117,13 +125,41 @@ export class BrowserHost {
       const r = (await s.worker.panel({ t: "take_over" }).catch(() => undefined)) as { ok?: boolean } | undefined;
       if (r?.ok === false) return false;
       this.takeovers.add(key);
+      this.startHold(userId, runId);
+      for (const v of s.viewers.get(runId) ?? []) v.notify({ t: "takeover", on: true, until: this.holdUntil.get(key)! }); // the page shows the time left
     } else {
       this.takeovers.delete(key);
+      this.clearHold(key);
       this.refreshViewers(s, runId);
       await s.worker.panel({ t: "resume" }).catch(() => undefined);
     }
     this.refreshViewers(s, runId);
     return true;
+  }
+
+  private clearHold(key: string): void {
+    clearTimeout(this.holdTimers.get(key));
+    this.holdTimers.delete(key);
+    this.holdUntil.delete(key);
+  }
+
+  /** A takeover is never held for ever (a viewer that keeps reconnecting would keep the agent paused): after the max the agent gets the run back. */
+  private startHold(userId: string, runId: string): void {
+    const key = takeoverKey(userId, runId);
+    this.clearHold(key);
+    const ms = this.cfg.takeoverMaxMs ?? 30 * 60_000;
+    this.holdUntil.set(key, Date.now() + ms);
+    const t = setTimeout(() => {
+      this.holdTimers.delete(key);
+      this.holdUntil.delete(key);
+      if (!this.takeovers.has(key)) return;
+      const s = this.sessions.get(userId);
+      void this.setTakeover(userId, runId, false).then(() => {
+        for (const v of s?.viewers.get(runId) ?? []) v.notify({ t: "takeover", on: false });
+      });
+    }, ms);
+    t.unref();
+    this.holdTimers.set(key, t);
   }
 
   private clearGrace(key: string): void {
@@ -154,6 +190,7 @@ export class BrowserHost {
   async endRun(userId: string, runId: string): Promise<void> {
     this.takeovers.delete(takeoverKey(userId, runId));
     this.clearGrace(takeoverKey(userId, runId));
+    this.clearHold(takeoverKey(userId, runId));
     const s = this.sessions.get(userId);
     const set = s?.viewers.get(runId);
     if (!s || !set) return;
@@ -173,7 +210,9 @@ export class BrowserHost {
     const set = s.viewers.get(runId) ?? new Set();
     set.add(v);
     s.viewers.set(runId, set);
-    out({ t: "hello", w: 1280, h: 800, takeover: this.takeovers.has(takeoverKey(userId, runId)) });
+    const held = this.takeovers.has(takeoverKey(userId, runId));
+    const until = this.holdUntil.get(takeoverKey(userId, runId));
+    out({ t: "hello", w: 1280, h: 800, takeover: held, ...(held && until ? { until } : {}) });
     await v.refresh();
     const tick = setInterval(() => void v.refresh(), 500);
     ws.on("message", (data) => {
@@ -210,6 +249,7 @@ export class BrowserHost {
     if (!s) return;
     this.sessions.delete(userId);
     for (const k of [...this.graceTimers.keys()]) if (k.startsWith(`${userId}:`) && !k.slice(userId.length + 1).includes(":")) this.clearGrace(k);
+    for (const k of [...this.holdTimers.keys()]) if (k.startsWith(`${userId}:`) && !k.slice(userId.length + 1).includes(":")) this.clearHold(k);
     for (const k of [...this.takeovers]) if (k.startsWith(`${userId}:`) && !k.slice(userId.length + 1).includes(":")) this.takeovers.delete(k); // run ids are uuids: no ":"
     for (const set of s.viewers.values()) for (const v of set) await v.end("browser_closed");
     s.worker.close();
@@ -221,6 +261,7 @@ export class BrowserHost {
     clearInterval(this.sweeper);
     for (const id of [...this.sessions.keys()]) await this.closeUser(id);
     for (const k of [...this.graceTimers.keys()]) this.clearGrace(k);
+    for (const k of [...this.holdTimers.keys()]) this.clearHold(k);
     await (await this.egress?.catch(() => undefined))?.close();
   }
 }

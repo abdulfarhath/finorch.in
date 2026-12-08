@@ -3,6 +3,11 @@
 import { BrowserHost, createControlServer, takeSecret } from "./host.ts";
 import { readDist } from "./worker-vm.ts";
 
+// A fault in one user's session or in the proxy must never take every user's browser down: log it, keep running.
+// (Only the message is logged: a stack or an error object could carry request data.)
+process.on("unhandledRejection", (e) => console.error("[host] unhandled rejection:", e instanceof Error ? e.message : typeof e));
+process.on("uncaughtException", (e) => console.error("[host] uncaught exception:", e instanceof Error ? e.message : typeof e));
+
 const need = (k: string): string => {
   const v = process.env[k];
   if (!v) throw new Error(`${k} is not set`);

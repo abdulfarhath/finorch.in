@@ -81,9 +81,11 @@ export class BrowserHostStack extends cdk.Stack {
       buildArgs: { APP_URL: props.appUrl },
     });
     const linux = new ecs.LinuxParameters(this, "Linux", { sharedMemorySize: 512 });
-    // NOT "drop ALL": the host process runs as root and needs SETUID / SETGID to start Chrome as the `chrome` user (uid 1001).
-    // Chrome itself runs with no privileges, as another uid: it cannot read the host's secret file or /proc entries.
-    for (const c of [ecs.Capability.NET_RAW, ecs.Capability.MKNOD, ecs.Capability.SETFCAP, ecs.Capability.AUDIT_WRITE, ecs.Capability.SYS_CHROOT]) linux.dropCapabilities(c);
+    // The host process is root only to start Chrome as the `chrome` user (uid 1001) and to own its profile dirs. It keeps just
+    // the capabilities for that and drops the rest of Docker's default set: SETUID, SETGID (switch user), CHOWN, FOWNER,
+    // DAC_OVERRIDE (the profile dirs), KILL (stop Chrome). Chrome itself has none. A root launcher would let the host run
+    // unprivileged (SHORTCUTS 321).
+    for (const c of [ecs.Capability.FSETID, ecs.Capability.MKNOD, ecs.Capability.NET_RAW, ecs.Capability.NET_BIND_SERVICE, ecs.Capability.SETFCAP, ecs.Capability.SETPCAP, ecs.Capability.SYS_CHROOT, ecs.Capability.AUDIT_WRITE]) linux.dropCapabilities(c);
     const container = task.addContainer("host", {
       image: ecs.ContainerImage.fromDockerImageAsset(image),
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "browser-host", logRetention: logs.RetentionDays.SIX_MONTHS }),
@@ -108,6 +110,7 @@ export class BrowserHostStack extends cdk.Stack {
     // Not deployed: nothing here has been synthesized against a real account.
     task.addVolume({ name: "secret" });
     const init = task.addContainer("secret-init", {
+      // TODO(owner): pin this image by digest (busybox@sha256:...). The digest was not looked up (no downloads without the owner's yes).
       image: ecs.ContainerImage.fromRegistry("public.ecr.aws/docker/library/busybox:1.37"),
       essential: false,
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "browser-host-secret-init" }),

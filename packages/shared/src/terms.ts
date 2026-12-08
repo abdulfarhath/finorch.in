@@ -1081,6 +1081,7 @@ export const BROWSER_TERMS = {
   live: "Live view",
   takeOver: "Take over",
   giveBack: "Give back",
+  minLeft: "min left",
   youHaveIt: "You have the browser. The agent is paused.",
   agentHasIt: "The agent is working. Press Take over to type or click yourself.",
   ended: "The run is over, so the live view is closed.",

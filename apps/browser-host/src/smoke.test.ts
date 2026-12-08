@@ -32,7 +32,7 @@ test("smoke: server hands run a 2-step task on a local page and the viewer gets 
   });
   await new Promise<void>((r) => page.listen(PAGE_PORT, "127.0.0.1", r));
   const engine = await fakeEngine(ENGINE_PORT, { extOrigin: EXT_ORIGIN, hosts: ["localhost"], runId: RUN });
-  const host = new BrowserHost({ profileRoot: join(work, "profiles"), dist: readDist(dist, EXT_ORIGIN), appOrigin: engine.origin, extOrigin: EXT_ORIGIN, secret: "s".repeat(20), allowPrivate: true });
+  const host = new BrowserHost({ profileRoot: join(work, "profiles"), dist: readDist(dist, EXT_ORIGIN), appOrigin: engine.origin, extOrigin: EXT_ORIGIN, secret: "s".repeat(20), allowPrivate: true, egressExtraPorts: [PAGE_PORT] });
   try {
     await run(host, engine);
   } finally {

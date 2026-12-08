@@ -37,6 +37,19 @@ services:
     # start in the container, the fallback is `cap_add: [SYS_ADMIN]` with the default profile (and tell the owner).
     security_opt:
       - "seccomp=./apps/browser-host/chrome.json"
+      - "no-new-privileges:true"
+    # The host process is root only to start Chrome as the `chrome` user and to own its profile dirs: it keeps just the
+    # capabilities for that (SETUID/SETGID to switch user, CHOWN/FOWNER/DAC_OVERRIDE for the profile dirs, KILL to stop Chrome).
+    # shortcut: a root launcher process would let the host itself run unprivileged (SHORTCUTS 321); not done yet.
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+      - KILL
     mem_limit: 1536m
     shm_size: 512m
     environment:
