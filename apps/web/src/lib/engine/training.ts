@@ -25,7 +25,7 @@ import {
   and, anyValueCheck, closeGate, eq, gateEvents, inArray, isNull, isTerminal, openGate, recordSavedStep, runs, transition,
   updateTraining, withUser,
   type RunLoopState, type TrainingLoopState, type Tx,
-  runValueHashes, runFileSlots,
+  runValueHashes, runFileSlots, detachStepFiles,
 } from "@orchesh/db";
 import {
   isSecretName, labelOfName, sameSite, statusNotLanded, mayApprove, mayAutoContinue, secretNameFor, zCheck, zRunAct, zRunStatus, type Check, type ControlAction, type GateKind, type HandoverKind, type ManualStep,
@@ -93,6 +93,7 @@ import { coverNames, coverWords, endCover, takeCover } from "./cover";
 import { endExtend } from "./finish";
 import { approveCheck } from "./approve";
 import { approveTargetOf } from "./step-saver";
+import { fileArrived } from "./step-file";
 import { learnSaved } from "../skills/step-learn";
 import { zRecipe } from "@orchesh/shared";
 import { loadVerifiedSkill } from "@orchesh/db";
@@ -1155,7 +1156,8 @@ function dropDirectRetry(l: Pick<Live, "directRetry" | "directRetryOpened" | "di
 async function clearInFlight(l: Live, why: string | undefined, countTry: boolean) {
   clearTimeout(l.timer);
   l.result = undefined;
-  await db(l, (t) => updateTraining(t, l.runId, (tr) => {
+  await db(l, (t) => updateTraining(t, l.runId, async (tr) => {
+    if (tr.inFlight) await detachStepFiles(t, l.runId, stepIdOf(tr.nextNo)); // fix6 (M-2): the act is gone; so is the file's link to a step
     tr.inFlight = undefined;
     l.directSent = undefined; // N3: the act in flight is gone, so is the note that it was a direct OPEN
     dropDirectRetry(l); // D-core3-lows: a gate, a stop or a drop ends the retry; it must not type on the next page that has a box
@@ -1289,6 +1291,13 @@ async function settleAct(l: Live, after: Snapshot) {
   let ask: { hint: string; host: string } | undefined;
   // After a second look the extension's check is about the first one: the page facts come from this snapshot.
   if (r?.check && before && l.relooks) r.check = { ...r.check, page_changed: before.page_sig !== after.page_sig, url_changed: before.url_path !== after.url_path };
+  // fix6 (M-2): a download button does not change the page. A file the site downloads while the click is in flight is the click's
+  // effect: when the click showed none, wait a short while for the file (the extension uploads it a moment after) and let it pass.
+  const flying = (await current(l))?.tr;
+  const stepNow = flying ? stepIdOf(flying.nextNo) : undefined;
+  const noEffect = flying?.inFlight?.op === "CLICK" && !!r && (r.failure === "no_effect"
+    || (r.ok && ["none", "unsettled"].includes(clickEffect(before, after, r.check, { search: isSearchSubmit(before?.els.find((e) => e.id === flying.inFlight!.targetId)) }))));
+  const downloaded = !!stepNow && noEffect && (await fileArrived(l.userId, l.runId, stepNow));
   await db(l, async (t) => {
     await updateTraining(t, l.runId, async (tr, ls) => {
       let triedBefore = 0; // L2: failed tries of this act before it passed (for the step memory)
@@ -1302,10 +1311,13 @@ async function settleAct(l: Live, after: Snapshot) {
       const clicked = before?.els.find((e) => e.id === inf.targetId);
       const effect = inf.op === "CLICK" && r?.ok ? clickEffect(before, after, r.check, { search: isSearchSubmit(clicked) }) : undefined;
       let verdict = r ? expectPasses(inf.op, r.ok, r.check, r.failure, effect) : { pass: false, why: "no result came back" };
+      // fix6 (M-2): the click's effect was a file: it passes (its step gets `saves_file` at the end; replay checks the file, not the page).
+      const viaFile = downloaded && inf.op === "CLICK" && !verdict.pass && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect");
+      if (viaFile) verdict = { pass: true };
       // CORE2-4 (PC-1, PC-3): the act ran but the page does not show its postcondition: the step is NOT done (not
       // saved, no tick). An open_item that failed gets code's one self-heal next (healStep), once per step.
       const post = asPost(inf.post);
-      const postFailed = verdict.pass && !!pv && !pv.pass;
+      const postFailed = verdict.pass && !viaFile && !!pv && !pv.pass;
       if (postFailed) verdict = { pass: false, why: `the page does not show it (${(pv as { reason: string }).reason})` };
       if (postFailed && post?.kind === "open_item" && !inf.heal && typeof post.header === "string") {
         const p = /^\{([a-z][a-z0-9_]{0,39})\}$/.exec(post.header);
@@ -1329,6 +1341,8 @@ async function settleAct(l: Live, after: Snapshot) {
       // that ran: the loop guard then stops the explorer from pressing the same control again and again.
       const ran = !verdict.pass && (effect === "none" || effect === "unsettled" || r?.failure === "no_effect" || postFailed);
       if (!verdict.pass) {
+        // fix6 (M-2): a file that came with an act that failed belongs to no step (the next act is saved under the same id).
+        await detachStepFiles(t, l.runId, stepIdOf(tr.nextNo));
         // CORE3-A2: a failed act ends any batch; a rung of the ladder that failed is not a model try (the ladder counts it).
         tr.batch = undefined;
         if (!inf.ladder) tr.tries += 1;
@@ -1389,11 +1403,11 @@ async function settleAct(l: Live, after: Snapshot) {
         id, intent: inf.reason, page: retryPage ?? inf.beforeSig ?? before?.page_sig ?? after.page_sig, role: el?.role ?? "button",
         labels: labelsOf(before, el ?? (inf.targetId !== undefined ? { id: inf.targetId, role: "button" } : undefined)),
         op: inf.op, value: inf.value, option: inf.option, file: inf.file,
-        expect: expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
+        expect: viaFile ? {} : expectOf(inf.op, inf.beforeSig ?? "", after, r?.check), by: "ai",
       });
       if (inf.submit) step.submit = true; // CORE3-A2: the replay presses Enter after typing, as this run did
       // CORE2-4 (PC-4): the checked postcondition goes with the step (templates only), so the replay checks the same.
-      if (post) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
+      if (post && !viaFile) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");
       await learnSaved(t, l.userId, tr.domains[0], step, before?.page_sig ?? after.page_sig, triedBefore + 1); // L2: site step memory (the page the element was on)
       // D-core3-b5: a verified CLICK on a plain element is remembered for this page_sig + plan item (target only, never a value or a gate).

@@ -37,4 +37,5 @@ CREATE TABLE "stored_files" (
 CREATE INDEX "stored_files_user_idx" ON "stored_files" ("user_id", "created_at");--> statement-breakpoint
 CREATE INDEX "stored_files_run_idx" ON "stored_files" ("run_id");--> statement-breakpoint
 CREATE INDEX "stored_files_slot_idx" ON "stored_files" ("user_id", "slot", "created_at") WHERE "deleted_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "stored_files_evidence_idx" ON "stored_files" ("evidence_id");--> statement-breakpoint
 SELECT orchesh_secure_tables();

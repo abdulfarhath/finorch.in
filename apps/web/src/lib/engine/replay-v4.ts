@@ -24,6 +24,7 @@ import { actionableCount, loadDecision, LOAD_BACKOFF_MS, LOAD_MIN_CONTROLS } fro
 import { explore } from "./explorer";
 import { savedLabel, tagsOfRun } from "./learn-v4";
 import { appDb } from "../db";
+import { fileArrived } from "./step-file";
 
 export interface V4 {
   pages: Readonly<Record<string, RecipePage>>;
@@ -146,13 +147,20 @@ export function healAct(a: { op: string; target_id?: number; value?: string; fil
  */
 export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: RecipeStep): Promise<ResolveDeps> {
   const hashes = await withUser(appDb(), c.userId, (t) => paramHashes(t, c.runId, v4.params));
+  // fix6 (M-2): a step with `saves_file` is done when its file arrived for this step in this run (a download usually changes
+  // no page). The check is sync, so the file is looked for right after the act and after each postcondition look (~5 s in all);
+  // a file that never arrives is `expect_failed`, which goes down the normal ladder (never a silent pass).
+  const file = step.saves_file ? { arrived: false } : undefined;
+  const probe = async () => { if (file && !file.arrived) file.arrived = await fileArrived(c.userId, c.runId, step.id, 0); };
+  const pageCheck = v4Check(v4, c.host, hashes);
   return {
     ...base,
     strict: (st, s) => strictMatch(st, s, hashes),
     cacheKey: targetHasParam(step) ? undefined : { page: step.page, key: stepCacheKey(step) },
-    check: v4Check(v4, c.host, hashes),
+    check: file ? () => (file.arrived ? { ok: true } : { ok: false, failure: "expect_failed", detail: "the file did not arrive" }) : pageCheck,
     aiTurnsMax: HEAL_TURNS,
-    ...(c.look ? { look: c.look } : {}),
+    ...(file ? { execute: async (act: Act) => { file.arrived = false; const snap = await base.execute(act); await probe(); return snap; } } : {}),
+    ...(c.look ? { look: file ? async (ms: number) => { const snap = await c.look!(ms); await probe(); return snap; } : c.look } : {}),
     aiResolve: async (input) => {
       if (!c.sessionId || !input.snapshot) return { op: zActOp.enum.BLOCKED, reason: "no page to look at" };
       const sessionId = c.sessionId;
