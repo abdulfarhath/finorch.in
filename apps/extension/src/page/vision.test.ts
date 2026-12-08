@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { verifyBlack } from "@orchesh/snapshot";
 import { VISION_FIELDS, boxes } from "./mask.ts";
-import { captureMasked, secretFocus, sameBoxes, type Box, type VisionIo } from "./vision.ts";
+import { captureMasked, scaledShot, secretFocus, shotAllowed, sameBoxes, type Box, type VisionIo } from "./vision.ts";
 
 // ── a fake page: elements that answer getClientRects, a document that answers the selector ──
 type Fake = { tag: string; rect: [number, number, number, number]; isConnected: boolean; getClientRects(): DOMRect[]; shadowRoot: null };
@@ -94,4 +94,19 @@ test("a box that is not black in the image: no screenshot (the check is on the p
   for (let y = 5; y < 25; y++) for (let x = 5; x < 25; x++) { const o = (y * w + x) * 4; px[o] = px[o + 1] = px[o + 2] = 0; }
   assert.equal(verifyBlack(px, w, h, [[5, 5, 20, 20]], 1).ok, true);
   assert.equal(verifyBlack(px, w, h, [[5, 5, 30, 30]], 1).ok, false, "a box larger than the black part");
+});
+
+test("NEW-3: gate first: a gate page or a fill-first page takes no screenshot", () => {
+  assert.equal(shotAllowed({ gates: [], fillFirst: false }), true);
+  assert.equal(shotAllowed({ gates: [{ kind: "CAPTCHA" }], fillFirst: false }), false);
+  assert.equal(shotAllowed({ gates: [], fillFirst: true }), false);
+});
+
+test("L-a: a big capture is scaled to the longest edge 1568 and the pixel ratio follows", () => {
+  assert.deepEqual(scaledShot(1200, 800, 1), { w: 1200, h: 800, dpr: 1, scale: 1 });
+  const s = scaledShot(3136, 2000, 2);
+  assert.equal(s.w, 1568);
+  assert.equal(s.h, 1000);
+  assert.equal(s.dpr, 1);
+  assert.ok(s.w / s.dpr === 1568, "css width = image width / dpr is unchanged");
 });

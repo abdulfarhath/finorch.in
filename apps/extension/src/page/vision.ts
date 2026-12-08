@@ -72,3 +72,22 @@ export function secretFocus(f: { tag: string; type?: string; autocomplete?: stri
   const ml = Number(f.maxlength);
   return /^(numeric|decimal|tel)$/i.test(f.inputmode ?? "") && Number.isInteger(ml) && ml >= 1 && ml <= 8;
 }
+
+/**
+ * Gate first: a page with a gate (captcha, OTP, payment, declaration ...) or a fill-first page (captcha + fields) is the
+ * user's: no screenshot of it goes to a model (R4). Decided from the page's gate scan, before any capture.
+ */
+export const shotAllowed = (scan: { gates: readonly unknown[]; fillFirst: boolean }): boolean => scan.gates.length === 0 && !scan.fillFirst;
+
+/** Longest side of a shot that leaves the worker (the server drops bigger ones). */
+export const SHOT_MAX_EDGE = 1568;
+/** Scale (<= 1) that brings a w x h capture to the longest edge `max`; 1 = leave as is. */
+export const shotScale = (w: number, h: number, max = SHOT_MAX_EDGE): number => {
+  const long = Math.max(w, h);
+  return long > max && long > 0 ? max / long : 1;
+};
+/** The size after scaling and the pixel ratio that still maps the (CSS px) boxes onto it. */
+export const scaledShot = (w: number, h: number, dpr: number, max = SHOT_MAX_EDGE): { w: number; h: number; dpr: number; scale: number } => {
+  const k = shotScale(w, h, max);
+  return k === 1 ? { w, h, dpr, scale: 1 } : { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)), dpr: dpr * k, scale: k };
+};

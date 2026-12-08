@@ -64,7 +64,7 @@ import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
-import { captureMasked, type VisionIo } from "./page/vision.ts";
+import { captureMasked, scaledShot, shotAllowed, type VisionIo } from "./page/vision.ts";
 import { scanGates } from "./page/gates.ts";
 import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
 import { approveTargetIn, secretBoxIn } from "./hands.ts";
@@ -1169,12 +1169,13 @@ async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExt
   const host = url && URL.canParse(url) ? new URL(url).host.toLowerCase() : undefined;
   // CORE2-5 A4: the tab id too: the server pins the run to the tab of its first snapshot (runs.tab_id).
   // Q6: a masked screenshot only when the server asked for this very page (quality mode).
-  const shot = x?.shot_ids && x.shot_sig === snap.snapshot.page_sig ? await visionShot(tabId, snap, x.shot_ids).catch(() => undefined) : undefined;
+  // Gate first (R4): the gate scan runs before any capture; a gate page or a fill-first page is never photographed.
+  const scan = scanGates(snap.snapshot);
+  const shot = x?.shot_ids && x.shot_sig === snap.snapshot.page_sig && shotAllowed(scan) ? await visionShot(tabId, snap, x.shot_ids).catch(() => undefined) : undefined;
   // M5: a frame over the server's WebSocket limit would close the socket (1009); the shot is dropped, the snapshot goes alone.
   send(withinFrameLimit({ t: "snapshot" as const, snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(snap.status !== undefined ? { status: snap.status } : {}), ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}), ...(shot ? { shot } : {}) }));
   const shown = snap.snapshot;
   // Gate rules over the merged snapshot (all frames): an OTP box in an iframe is a gate of the page.
-  const scan = scanGates(shown);
   page = { tabId, snapshot: shown, epoch: snap.epoch, parts: snap.parts, scan };
   await notePortalWork(shown, polled);
   if (sheet?.mode === PREPARE_CHECK || (await getRunView())?.mode === "prepare") {
@@ -1392,8 +1393,29 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
       const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }).catch(() => "");
       if (!url.startsWith(PNG_PREFIX)) return null;
       b64 = url.slice(PNG_PREFIX.length);
-      bmp = await createImageBitmap(await (await fetch(url)).blob()).catch(() => undefined);
-      return bmp ?? null;
+      let full = await createImageBitmap(await (await fetch(url)).blob()).catch(() => undefined);
+      if (!full) return null;
+      // L-a: a high-DPI window gives a picture the server drops. Scale to the longest edge the server takes; the pixel
+      // ratio is scaled the same way, so the boxes (CSS px) still land on the same pixels.
+      const sc = scaledShot(full.width, full.height, dpr);
+      if (sc.scale !== 1) {
+        try {
+          const c = new OffscreenCanvas(sc.w, sc.h);
+          const g = c.getContext("2d");
+          if (!g) throw new Error("canvas");
+          g.imageSmoothingEnabled = true;
+          g.drawImage(full, 0, 0, sc.w, sc.h);
+          full.close();
+          b64 = toB64(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
+          full = await createImageBitmap(c);
+          dpr = sc.dpr;
+        } catch {
+          full.close();
+          return null; // fail closed: no shot
+        }
+      }
+      bmp = full;
+      return bmp;
     },
     verify: async (img, boxes) => {
       const c = new OffscreenCanvas(img.width, img.height);
