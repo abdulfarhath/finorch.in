@@ -101,7 +101,8 @@ export async function runNeedsSlot(
   const tr = run.loopState.training;
   if (tr && ((tr.ask ?? []).includes(slot) || tr.inFlight?.file === slot || tr.manual?.file === slot)) return true;
   if (!run.skillId) return false;
-  const recipe = await loadVerifiedSkill(tx, run.skillId).then((k) => k.recipe).catch(() => null); // fail closed
+  // round 7 LOW: in a savepoint, as every other caller, so a failed read never aborts the caller's transaction (fail closed).
+  const recipe = await tx.transaction((sp) => loadVerifiedSkill(sp, run.skillId!)).then((k) => k.recipe).catch(() => null);
   return !!recipe?.steps.some((st) => st.file === slot);
 }
 

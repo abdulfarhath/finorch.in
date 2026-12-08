@@ -112,7 +112,7 @@ Shortcuts: 330, 331 (host), 332 (bench harness download), 340 (done), 341 (runs 
 | 5 | 1 MED (unguarded slot names) | Fixed |
 | 6 | 1 MED (picked-slot check budget) | Fixed |
 
-A final verification of the round-6 fix is recorded below.
+| 7 (verify) | **No HIGH or MED.** 3 LOW: the savepoint around `loadVerifiedSkill` in `runNeedsSlot` is fixed; the other two are open items below | Done |
 
 ## Open items (not blocking)
 
@@ -121,4 +121,6 @@ A final verification of the round-6 fix is recorded below.
 - **Replay ladder re-clicks:** a re-click of a download button that is slower than the post window can store a second copy.
 - **Sub-frame downloads in the server browser** have no referrer (shortcut 331). A download over 10 MB there is cancelled with no `file_size` note (shortcut 330).
 - **Screenshots** in `docs/review/shots/` are isolated renders of the real components. The live page layout is not shot because there is no Postgres in this container.
+- **Picker on the hand-done-upload card:** the picker shows on that card, but a pick there is refused (the slot is only in `tr.manual`, which is cleared on the next snapshot). Upload works; only the pick shortcut does not. Fix: hide the picker on that card, or keep the manual slot as a used slot of the run.
+- **Long picked slots:** a picked slot of 7 or more parts, or beyond the first 10, is not listed to the explorer. This fails closed (D-dl-fix8-3), so the run asks.
 - **Cleanup:** the worktrees `../wt-*` and branches `lane/downloads-*` are local only and can be removed after the merge.
