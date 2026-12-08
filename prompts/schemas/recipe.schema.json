@@ -329,6 +329,10 @@
         "submit": {
           "const": true
         },
+        "saves_file": {
+          "type": "string",
+          "pattern": "^file\\.[a-z0-9_]{1,60}$"
+        },
         "selectors": {
           "type": "array",
           "maxItems": 4,

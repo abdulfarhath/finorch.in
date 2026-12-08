@@ -832,6 +832,33 @@ export const siteStepMemory = pgTable("site_step_memory", {
   lastFailAt: ts("last_fail_at"),
 }, (t) => [unique().on(t.userId, t.site, t.stepKey, t.role, t.label), index("site_step_memory_user_idx").on(t.userId, t.site)]);
 
+/**
+ * Feature #8 (migration 0030): files a run downloaded or the owner picked, per user (RLS) and per client
+ * (`client_ref`, the owner's own label). Linked to run and step. Bytes in the BlobStore at `s3_key` (code only, R2).
+ * `slot` = the file slot a saved skill names (`file.gstr2b`). Soft delete (`deleted_at`); retention: `expires_at`.
+ */
+export const storedFiles = pgTable("stored_files", {
+  ...owned(),
+  runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+  stepId: text("step_id"),
+  clientRef: text("client_ref"),
+  slot: text("slot"),
+  source: text("source").$type<"download" | "upload" | "picked">().notNull(),
+  name: text("name").notNull(),
+  size: bigint("size", { mode: "number" }).notNull(),
+  mime: text("mime").notNull(),
+  type: text("type").notNull(),
+  sha256: text("sha256").notNull(),
+  s3Key: text("s3_key").notNull(),
+  evidenceId: uuid("evidence_id").references(() => evidence.id, { onDelete: "set null" }),
+  expiresAt: ts("expires_at").notNull().default(sql`now() + interval '365 days'`),
+  deletedAt: ts("deleted_at"),
+}, (t) => [
+  index("stored_files_user_idx").on(t.userId, t.createdAt),
+  index("stored_files_run_idx").on(t.runId),
+  index("stored_files_slot_idx").on(t.userId, t.slot, t.createdAt).where(sql`${t.deletedAt} is null`),
+]);
+
 // ── Resolver cache (per user, structure only) ──────────────────────────────
 
 export const resolverCache = pgTable("resolver_cache", {

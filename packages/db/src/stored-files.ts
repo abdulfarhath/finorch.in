@@ -1,0 +1,103 @@
+/**
+ * Feature #8 (migration 0030): files a run downloaded (GSTR-2B, a challan, an acknowledgement PDF) or the owner
+ * picked, per user (RLS on user_id, R1) and per client (`client_ref`, the owner's own label). Linked to run and step.
+ *
+ * PRIVACY (R2, R3): the bytes live only in the BlobStore at `s3_key`; these helpers return metadata (name, size,
+ * type, sha256, slot) and never the bytes. Only code (the file routes) reads the blob. The AI is told names and slots.
+ * Every function takes a `withUser` tx: RLS refuses another user's row (it reads as "not found").
+ */
+import { and, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import type { Tx } from "./client.ts";
+import { storedFiles } from "./schema.ts";
+
+/** Retention default (decided by cloud agent, 8 Dec 2026; DECISIONS_LOG D-dl-3): a stored file is kept 365 days. */
+export const STORED_FILE_RETENTION_DAYS = 365;
+/** A soft-deleted file's blob and row are removed this many days after the delete (undo window). */
+export const STORED_FILE_PURGE_AFTER_DELETE_DAYS = 30;
+/** `file.<snake>`: the slot a saved skill names (same shape as a session file name). */
+export const STORED_FILE_SLOT_RE = /^file\.[a-z0-9_]{1,60}$/;
+
+export type StoredFileSource = "download" | "upload" | "picked";
+export type StoredFileRow = typeof storedFiles.$inferSelect;
+/** What callers outside the file routes may see: everything but the blob key. */
+export type StoredFileMeta = Omit<StoredFileRow, "s3Key" | "orgId" | "updatedAt">;
+
+const META = {
+  id: storedFiles.id, userId: storedFiles.userId, createdAt: storedFiles.createdAt, runId: storedFiles.runId, stepId: storedFiles.stepId,
+  clientRef: storedFiles.clientRef, slot: storedFiles.slot, source: storedFiles.source, name: storedFiles.name, size: storedFiles.size,
+  mime: storedFiles.mime, type: storedFiles.type, sha256: storedFiles.sha256, evidenceId: storedFiles.evidenceId,
+  expiresAt: storedFiles.expiresAt, deletedAt: storedFiles.deletedAt,
+};
+
+export interface NewStoredFile {
+  userId: string;
+  runId: string | null;
+  stepId: string | null;
+  clientRef?: string | null;
+  slot?: string | null;
+  source: StoredFileSource;
+  name: string;
+  size: number;
+  mime: string;
+  type: string;
+  sha256: string;
+  s3Key: string;
+  evidenceId?: string | null;
+}
+
+/** One new row; returns its id. A bad slot is dropped (never stored), the DB checks the rest. */
+export async function insertStoredFile(tx: Tx, f: NewStoredFile): Promise<string> {
+  const slot = f.slot && STORED_FILE_SLOT_RE.test(f.slot) ? f.slot : null;
+  const [row] = await tx.insert(storedFiles).values({
+    userId: f.userId, runId: f.runId, stepId: f.stepId, clientRef: f.clientRef ?? null, slot, source: f.source,
+    name: f.name, size: f.size, mime: f.mime, type: f.type, sha256: f.sha256, s3Key: f.s3Key, evidenceId: f.evidenceId ?? null,
+  }).returning({ id: storedFiles.id });
+  return row!.id;
+}
+
+/** Live (not soft-deleted) files, newest first; optionally of one run or one client. Metadata only. */
+export async function listStoredFiles(tx: Tx, opts: { runId?: string; clientRef?: string; limit?: number } = {}): Promise<StoredFileMeta[]> {
+  return tx.select(META).from(storedFiles).where(and(
+    isNull(storedFiles.deletedAt),
+    opts.runId ? eq(storedFiles.runId, opts.runId) : undefined,
+    opts.clientRef ? eq(storedFiles.clientRef, opts.clientRef) : undefined,
+  )).orderBy(desc(storedFiles.createdAt)).limit(Math.min(opts.limit ?? 200, 500));
+}
+
+/** One live file WITH its blob key (file routes only). null = none, deleted, or another user's (RLS). */
+export async function storedFileForRead(tx: Tx, id: string): Promise<StoredFileRow | null> {
+  const [row] = await tx.select().from(storedFiles).where(and(eq(storedFiles.id, id), isNull(storedFiles.deletedAt))).limit(1);
+  return row ?? null;
+}
+
+/**
+ * The newest live file in `slot` (for a replay's UPLOAD step). With a client, that client's file first, then one with
+ * no client; never another client's file. WITH the blob key (file routes only).
+ */
+export async function latestInSlot(tx: Tx, slot: string, clientRef?: string | null): Promise<StoredFileRow | null> {
+  if (!STORED_FILE_SLOT_RE.test(slot)) return null;
+  const rows = await tx.select().from(storedFiles).where(and(
+    eq(storedFiles.slot, slot), isNull(storedFiles.deletedAt),
+    clientRef ? or(eq(storedFiles.clientRef, clientRef), isNull(storedFiles.clientRef)) : isNull(storedFiles.clientRef),
+  )).orderBy(desc(storedFiles.createdAt)).limit(20);
+  return rows.find((r) => clientRef && r.clientRef === clientRef) ?? rows[0] ?? null;
+}
+
+/** Soft delete. true = a live row of this user was marked. */
+export async function softDeleteStoredFile(tx: Tx, id: string, now = new Date()): Promise<boolean> {
+  const r = await tx.update(storedFiles).set({ deletedAt: now }).where(and(eq(storedFiles.id, id), isNull(storedFiles.deletedAt))).returning({ id: storedFiles.id });
+  return r.length === 1;
+}
+
+/** Set (or clear) the client label of a live file. */
+export async function setStoredFileClient(tx: Tx, id: string, clientRef: string | null): Promise<boolean> {
+  const c = clientRef?.trim() ? clientRef.trim().slice(0, 80) : null;
+  const r = await tx.update(storedFiles).set({ clientRef: c }).where(and(eq(storedFiles.id, id), isNull(storedFiles.deletedAt))).returning({ id: storedFiles.id });
+  return r.length === 1;
+}
+
+/** Rows the retention job removes now: expired, or soft-deleted longer than the purge window (jobs role, all users). */
+export function purgeDue(now = new Date()) {
+  const cut = new Date(now.getTime() - STORED_FILE_PURGE_AFTER_DELETE_DAYS * 86_400_000);
+  return or(lte(storedFiles.expiresAt, now), and(sql`${storedFiles.deletedAt} is not null`, lte(storedFiles.deletedAt, cut)));
+}

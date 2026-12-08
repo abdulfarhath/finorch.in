@@ -123,6 +123,8 @@ export const zRecipeStep = z
     post: z.looseObject({ kind: z.string().max(40) }).optional(),
     /** CORE3-A2: a TYPE into a search box that is followed by Enter (replay sends the same). */
     submit: z.literal(true).optional(),
+    /** Feature #8: the file slot this step's download is stored under (`file.gstr2b`); a later UPLOAD step names it. */
+    saves_file: z.string().regex(/^file\.[a-z0-9_]{1,60}$/).optional(),
   })
   .superRefine((s, ctx) => {
     // oneOf: exactly one of (gate step) or (action step with op + target + expect)
