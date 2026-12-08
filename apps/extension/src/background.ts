@@ -5,6 +5,7 @@
 import {
   type Check,
   type DoExtra,
+  type Shot,
   type DownloadsReply,
   DOWNLOAD_MAX_BYTES,
   type HandoverKind,
@@ -53,7 +54,7 @@ import {
 } from "./messages.ts";
 import { SHEET_STATE_KEY, fetchSheet } from "./prepare.ts";
 import { ruleMatch } from "@orchesh/resolver";
-import { type GateScan, type SnapEl, type Snapshot, mergeFrames } from "@orchesh/snapshot";
+import { type GateScan, type SnapEl, type Snapshot, mergeFrames, verifyBlack } from "@orchesh/snapshot";
 import { type GateView, clearGate, getGate, onGate, pauseGate, setGateApprove } from "./gate-ui.ts";
 import { clickDone } from "./click-done.ts";
 import { RUN_KEY, type RunView, clearRunView, getRunView, humanHeld, updateRunView } from "./run-ui.ts";
@@ -62,6 +63,7 @@ import { needsNavigate, noTabFailure, pinnedTab, startKind, startTab, useThisTab
 import { TEACH_KEY, type TeachView } from "./teach-ui.ts";
 import type { ExecFailure, ExecRequest } from "./page/execute.ts";
 import type { MaskRequest } from "./page/mask.ts";
+import { captureMasked, type VisionIo } from "./page/vision.ts";
 import { scanGates } from "./page/gates.ts";
 import { type AutoWatch, type UserInput, autoContinueStep, noteUserInput } from "./auto-continue.ts";
 import { approveTargetIn, secretBoxIn } from "./hands.ts";
@@ -1165,7 +1167,9 @@ async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExt
   const url = (await chrome.tabs.get(tabId).catch(() => null))?.url;
   const host = url && URL.canParse(url) ? new URL(url).host.toLowerCase() : undefined;
   // CORE2-5 A4: the tab id too: the server pins the run to the tab of its first snapshot (runs.tab_id).
-  send({ t: "snapshot", snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(snap.status !== undefined ? { status: snap.status } : {}), ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}) });
+  // Q6: a masked screenshot only when the server asked for this very page (quality mode).
+  const shot = x?.shot_ids && x.shot_sig === snap.snapshot.page_sig ? await visionShot(tabId, snap, x.shot_ids).catch(() => undefined) : undefined;
+  send({ t: "snapshot", snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(snap.status !== undefined ? { status: snap.status } : {}), ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}), ...(shot ? { shot } : {}) });
   const shown = snap.snapshot;
   // Gate rules over the merged snapshot (all frames): an OTP box in an iframe is a gate of the page.
   const scan = scanGates(shown);
@@ -1272,7 +1276,14 @@ async function openGate(runId: string, kinds: HandoverKind[], stepId: string | u
 // shortcut: evidence trigger state (screenshot taken, pending receipt) is worker memory, lost on a worker restart, so a restart can take a second screenshot — upgrade: keep the flags in storage.session
 const FIELD_ROLES = new Set<string>(["textbox", "combobox", "file"]);
 const FINAL = new Set<HandoverKind>([zHandoverKind.enum.SUBMIT, zHandoverKind.enum.DSC, zHandoverKind.enum.EVC]);
-const zMaskReply = z.object({ ok: z.boolean() });
+const zMaskReply = z.object({
+  ok: z.boolean(),
+  // Q6: the boxes drawn (viewport CSS px), the device pixel ratio, the snapshot ids covered, what has the focus.
+  boxes: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).max(5000).optional(),
+  dpr: z.number().optional(),
+  ids: z.array(z.int().min(0)).optional(),
+  focus: z.enum(["secret", "frame", "none"]).optional(),
+});
 
 /** Last snapshot sent to the server (all frames merged) with its frame parts and gate scan: acts are routed and
  * guarded by it, the mask covers its fields, checked against the page's epoch. */
@@ -1333,6 +1344,69 @@ async function mask(tabId: number, req: MaskRequest): Promise<boolean> {
 }
 
 const PNG_PREFIX = "data:image/png;base64,";
+
+type MaskAnswer = z.infer<typeof zMaskReply>;
+async function maskAsk(tabId: number, req: MaskRequest): Promise<MaskAnswer | null> {
+  try {
+    const r = zMaskReply.safeParse(await chrome.tabs.sendMessage(tabId, req, { frameId: 0 }));
+    return r.success ? r.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Q6 (D-vision): a masked screenshot for the server's models, only when the server asked (`shot_ids` on a look). Black
+ * boxes over every input, frame, canvas and every element that holds a typed value (`ids`), no capture while a secret
+ * field has the focus, boxes checked again after the capture (moved = capture again, then nothing), pixels checked black
+ * in the image before it leaves. Any failure = no screenshot (the snapshot goes alone). The PNG lives in locals only.
+ */
+async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Shot | undefined> {
+  if (gateOpen || (await getGate()) !== undefined) return undefined;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab?.active || tab.status !== "complete" || !isAllowedUrl(tab.url, await loadAllowlist()) || !(await hasGrant(tab))) return undefined;
+  let dpr = 1;
+  let covered: number[] = [];
+  let bmp: ImageBitmap | undefined;
+  let b64 = "";
+  const io: VisionIo<ImageBitmap> = {
+    focus: async () => (await maskAsk(tabId, { type: "mask", op: "focus" }))?.focus ?? "frame",
+    draw: async () => {
+      const r = await maskAsk(tabId, { type: "mask", op: "on", epoch: snap.epoch, ids, vision: true });
+      if (!r?.ok || !r.boxes) return null;
+      dpr = r.dpr ?? 1;
+      covered = r.ids ?? [];
+      return r.boxes;
+    },
+    probe: async () => { const r = await maskAsk(tabId, { type: "mask", op: "probe", vision: true }); return r?.ok ? r.boxes ?? null : null; },
+    remove: async () => { await maskAsk(tabId, { type: "mask", op: "off" }); },
+    capture: async () => {
+      const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }).catch(() => "");
+      if (!url.startsWith(PNG_PREFIX)) return null;
+      b64 = url.slice(PNG_PREFIX.length);
+      bmp = await createImageBitmap(await (await fetch(url)).blob()).catch(() => undefined);
+      return bmp ?? null;
+    },
+    verify: async (img, boxes) => {
+      const c = new OffscreenCanvas(img.width, img.height);
+      const g = c.getContext("2d");
+      if (!g) return false;
+      g.drawImage(img, 0, 0);
+      return verifyBlack(g.getImageData(0, 0, img.width, img.height).data, img.width, img.height, boxes, dpr).ok;
+    },
+  };
+  const r = await captureMasked(io).catch(() => ({ ok: false as const, reason: "capture_failed" as const }));
+  const done = r.ok && bmp ? { w: bmp.width, h: bmp.height, rects: r.boxes.map((b) => [...b] as [number, number, number, number]) } : undefined;
+  bmp?.close();
+  if (!done) { b64 = ""; return undefined; }
+  // A frame's elements are covered by the frame's own box: every id past the top frame counts as covered.
+  const top = snap.parts.find((x) => x.frameId === 0)?.count ?? snap.snapshot.els.length;
+  const all = new Set<number>(covered);
+  for (let i = top; i < snap.snapshot.els.length; i++) all.add(i);
+  const out: Shot = { png: b64, w: done.w, h: done.h, dpr, rects: done.rects, masked_ids: [...all], epoch: snap.epoch, page_sig: snap.snapshot.page_sig };
+  b64 = "";
+  return out;
+}
 
 /** Mask, wait for paint (the page does), capture, unmask, check nothing moved, upload, drop. `quiet` (a step
  * thumbnail, M13.2): a lost image is not counted or reported, there is just no thumbnail (still fail closed). */

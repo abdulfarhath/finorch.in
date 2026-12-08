@@ -6,6 +6,7 @@
 // Replies carry no page text.
 import { z } from "zod";
 import { epoch, refs } from "./snapshot.ts";
+import { secretFocus } from "./vision.ts";
 
 const zMaskRequest = z.discriminatedUnion("op", [
   z.strictObject({
@@ -15,11 +16,17 @@ const zMaskRequest = z.discriminatedUnion("op", [
     epoch: z.int().min(0),
     /** Snapshot ids of value fields (textbox, combobox, file, secret) and of elements whose text the snapshot did not keep. */
     ids: z.array(z.int().min(0)).max(20000),
+    /** Q6: a screenshot for a model: black boxes, every input / frame / canvas, no capture while a secret field has the focus. */
+    vision: z.literal(true).optional(),
   }),
   z.strictObject({ type: z.literal("mask"), op: z.literal("off") }),
+  /** Q6: the boxes as the page lays them out now (layer still up): the worker compares them with the boxes it drew. */
+  z.strictObject({ type: z.literal("mask"), op: z.literal("probe"), vision: z.literal(true) }),
+  /** Q6: what has the focus (secret / frame / none). */
+  z.strictObject({ type: z.literal("mask"), op: z.literal("focus") }),
 ]);
 export type MaskRequest = z.infer<typeof zMaskRequest>;
-type MaskReply = { ok: boolean };
+type MaskReply = { ok: boolean; boxes?: Box[]; dpr?: number; ids?: number[]; focus?: "secret" | "frame" | "none" };
 
 // Same patterns as VALUE_RE in packages/snapshot/src/core.ts (not exported there).
 // shortcut: value regex copied from packages/snapshot — upgrade: export VALUE_RE / looksLikeValue from @orchesh/snapshot and import it
@@ -36,6 +43,11 @@ const looksLikeValue = (t: string) => VALUE_RE.some((re) => re.test(t));
 const FIELDS =
   'input:not([type=hidden i]):not([type=submit i]):not([type=button i]):not([type=reset i]):not([type=image i]):not([type=checkbox i]):not([type=radio i]),' +
   'textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox],[role=searchbox],[role=combobox],[role=listbox],iframe,frame,embed,object';
+// Q6: for a model's screenshot EVERY input is covered (checkbox and radio too), plus canvases (drawn inputs) and role widgets.
+const VISION_FIELDS =
+  'input:not([type=hidden i]):not([type=submit i]):not([type=button i]):not([type=reset i]):not([type=image i]),' +
+  'textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox],[role=searchbox],[role=combobox],[role=listbox],[role=spinbutton],' +
+  'iframe,frame,embed,object,canvas';
 /** A parent whose whole text is at most this long is covered whole when its text looks like a value (values split over tags). */
 const PARENT_TEXT_MAX = 400;
 const PAD = 2;
@@ -77,9 +89,15 @@ const rectBox = (r: DOMRect): Box | null =>
     ? [Math.floor(r.left) - PAD, Math.floor(r.top) - PAD, Math.ceil(r.width) + 2 * PAD, Math.ceil(r.height) + 2 * PAD]
     : null;
 
-/** Boxes (viewport px) to cover, sorted so two calls can be compared. */
-function boxes(ids: readonly number[]): Box[] {
-  const els = new Set<Element>(queryDeep(document, FIELDS));
+/** Q6: custom elements with no light children and no reachable shadow root: a closed shadow root may hold anything, so the whole box is covered. */
+function closedShadowHosts(): Element[] {
+  return Array.from(document.querySelectorAll("*")).filter((e) => e.tagName.includes("-") && !e.shadowRoot && e.childElementCount === 0 && !(e.textContent ?? "").trim());
+}
+
+/** Boxes (viewport px) to cover, sorted so two calls can be compared. `vision`: the wider set for a model's screenshot. */
+function boxes(ids: readonly number[], vision = false): Box[] {
+  const els = new Set<Element>(queryDeep(document, vision ? VISION_FIELDS : FIELDS));
+  if (vision) for (const e of closedShadowHosts()) els.add(e);
   for (const id of ids) {
     const el = refs[id];
     if (el) els.add(el);
@@ -106,6 +124,7 @@ function boxes(ids: readonly number[]): Box[] {
 let host: HTMLElement | null = null;
 let shown = "";
 let shownIds: readonly number[] = [];
+let shownVision = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function remove(): void {
@@ -114,6 +133,7 @@ function remove(): void {
   host = null;
   shown = "";
   shownIds = [];
+  shownVision = false;
 }
 
 const imp = (css: Record<string, string>) =>
@@ -122,9 +142,9 @@ const imp = (css: Record<string, string>) =>
     .join(";");
 
 /** Draw the boxes in the top layer (a manual popover opened last sits above page dialogs). */
-function on(ids: readonly number[]): void {
+function on(ids: readonly number[], vision = false): void {
   remove();
-  const list = boxes(ids);
+  const list = boxes(ids, vision);
   const el = document.createElement("div");
   el.setAttribute("popover", "manual");
   el.setAttribute(
@@ -140,7 +160,7 @@ function on(ids: readonly number[]): void {
     const b = document.createElement("div");
     b.setAttribute(
       "style",
-      imp({ position: "absolute", left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px`, background: "#3f3f46", opacity: "1", display: "block" }),
+      imp({ position: "absolute", left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px`, background: vision ? "#000000" : "#3f3f46", opacity: "1", display: "block" }),
     );
     root.append(b);
   }
@@ -150,12 +170,30 @@ function on(ids: readonly number[]): void {
   host = el;
   shown = JSON.stringify(list);
   shownIds = ids;
+  shownVision = vision;
   timer = setTimeout(remove, AUTO_OFF_MS); // the worker died mid-capture: never leave the page covered
 }
 
 /** Still up, still in the top layer, and the page laid out exactly as when the boxes were drawn. */
 function intact(): boolean {
-  return host !== null && host.isConnected && host.matches(":popover-open") && JSON.stringify(boxes(shownIds)) === shown;
+  return host !== null && host.isConnected && host.matches(":popover-open") && JSON.stringify(boxes(shownIds, shownVision)) === shown;
+}
+
+/** Q6: what has the focus, looking through open shadow roots. A frame hides its own focus, so it counts as unknown. */
+function focusKind(): "secret" | "frame" | "none" {
+  let a: Element | null = document.activeElement;
+  for (let d = 0; a?.shadowRoot?.activeElement && d < SHADOW_DEPTH; d++) a = a.shadowRoot.activeElement;
+  if (!a || a === document.body || a === document.documentElement) return "none";
+  const t = a.tagName.toLowerCase();
+  if (secretFocus({ tag: t, type: (a as HTMLInputElement).type, autocomplete: a.getAttribute("autocomplete") ?? undefined, name: `${a.getAttribute("name") ?? ""} ${a.id}` })) return t === "input" ? "secret" : "frame";
+  return "none";
+}
+
+/** Q6: snapshot ids whose element is covered by a box: the ids the server asked for, and every field-like element. */
+function maskedIds(asked: readonly number[]): number[] {
+  const out = new Set<number>(asked);
+  for (const [id, el] of Object.entries(refs)) if (el?.matches?.(VISION_FIELDS)) out.add(Number(id));
+  return [...out].sort((a, b) => a - b);
 }
 
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
@@ -167,6 +205,18 @@ export function onMaskMessage(msg: unknown, sender: chrome.runtime.MessageSender
   const req = zMaskRequest.safeParse(msg);
   if (!req.success) {
     sendResponse({ ok: false });
+    return false;
+  }
+  if (req.data.op === "focus") {
+    sendResponse({ ok: true, focus: focusKind() });
+    return false;
+  }
+  if (req.data.op === "probe") {
+    try {
+      sendResponse({ ok: host !== null && host.isConnected && host.matches(":popover-open"), boxes: boxes(shownIds, true) });
+    } catch {
+      sendResponse({ ok: false });
+    }
     return false;
   }
   if (req.data.op === "off") {
@@ -184,8 +234,13 @@ export function onMaskMessage(msg: unknown, sender: chrome.runtime.MessageSender
     sendResponse({ ok: false }); // ids belong to another snapshot
     return false;
   }
+  const vision = req.data.vision === true;
+  if (vision && focusKind() !== "none") {
+    sendResponse({ ok: false, focus: focusKind() }); // Q6: no layer, no screenshot while a secret field or a frame has the focus
+    return false;
+  }
   try {
-    on(req.data.ids);
+    on(req.data.ids, vision);
   } catch {
     remove();
     sendResponse({ ok: false });
@@ -194,7 +249,7 @@ export function onMaskMessage(msg: unknown, sender: chrome.runtime.MessageSender
   // Two frames: the boxes are painted before the worker captures.
   void frame()
     .then(frame)
-    .then(() => sendResponse({ ok: intact() }))
+    .then(() => sendResponse(vision ? { ok: intact(), boxes: JSON.parse(shown) as Box[], dpr: devicePixelRatio, ids: maskedIds(req.data.op === "on" ? req.data.ids : []) } : { ok: intact() }))
     .catch(() => sendResponse({ ok: false }));
   return true;
 }

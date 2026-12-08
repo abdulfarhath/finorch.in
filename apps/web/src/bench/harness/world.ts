@@ -80,6 +80,10 @@ export class World {
       order_site: orderSitePolicy,
       route_skill: routeSkillPolicy,
       act: resolverPolicy,
+      // Q2 / Q4 (quality mode only): the plan, the effect check and the replay confirm say yes unless a scenario says otherwise.
+      task_plan: () => ({ steps: ["Open the site", "Do the task", "Check the result shows"] }),
+      effect_check: () => ({ happened: "yes", reason: "the page shows it" }),
+      replay_confirm: () => ({ right_page: "yes", right_target: "yes", reason: "matches" }),
       ...(o.model ?? {}),
     });
     this.ext = new FakeExtension(this.browser, { userId: user.id, deviceId }, () => this.allowedHosts(), (t) => this.probe(t));

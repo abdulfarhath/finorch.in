@@ -45,6 +45,9 @@ import { appendRunCard, runErrorCard as errorCard, sameTurnCard } from "./replay
 import { cleanLabel, fillFromOrder } from "../order-values";
 import { textCard } from "../orchestrator-chat";
 import { allowedHosts, explore, runTokenCap, sessionValueTags, tidy } from "./explorer";
+import { checkEffect, qualityPlan } from "./quality";
+import { echoIds } from "../ai/shot";
+import { qualityFirst } from "../policy";
 import { filesNote } from "../evidence-download";
 import type { ExploreAct } from "./explore-schema";
 import { writeDraft } from "./finish";
@@ -113,6 +116,13 @@ const AWAY_POLL_MS = 3_000;
 const MAX_IDLE_CALLS = 4;
 
 interface Live {
+  /** Q6: the newest snapshot's screenshot frame, UNCHECKED and in memory only (explore() / quality.ts run acceptShot on it). */
+  shot?: unknown;
+  /** Q6: looks asked for a screenshot before this explorer call (at most 2), and whether the look in flight is one (it keeps `changedFrom`). */
+  shotTries?: number;
+  shotLook?: boolean;
+  /** Q2: the plan call was made for this connection (once). */
+  planTried?: boolean;
   runId: string;
   userId: string;
   sessionId: string;
@@ -255,8 +265,8 @@ function sendProgress(l: Live, tr: TrainingLoopState) {
 }
 
 /** `do` WAIT 0: the extension answers with result + a fresh snapshot (no act runs). */
-function askSnapshot(l: Live, waitMs = 0) {
-  if (sendToRun(l.runId, { t: "do", act: { op: "WAIT", reason: "snapshot" }, value_ttl_ms: VALUE_TTL_MS }, { wait_ms: waitMs })) l.sent.push("wait");
+function askSnapshot(l: Live, waitMs = 0, extra: Record<string, unknown> = {}) {
+  if (sendToRun(l.runId, { t: "do", act: { op: "WAIT", reason: "snapshot" }, value_ttl_ms: VALUE_TTL_MS }, { wait_ms: waitMs, ...extra })) l.sent.push("wait");
 }
 
 // ── Cards ──────────────────────────────────────────────────────────────────
@@ -452,6 +462,10 @@ async function advance(l: Live): Promise<void> {
       }
     }
 
+    // Q6: a look that carries a masked screenshot (the extension covers every input and every echoed value), once per explorer call.
+    if (snap && (await wantShot(l, snap))) return;
+    l.shotTries = 0;
+
     // B3 (CORE3-A2): only a MODEL call counts toward the idle cap. A code rung of the ladder or a batched entry is bounded by
     // its own state and must not use up the calls the re-ask needs.
     if (snap) {
@@ -462,6 +476,9 @@ async function advance(l: Live): Promise<void> {
       }));
     }
 
+    // Q2: the plan (Opus), once, before the first act of a run that has none (the chat's own plan wins).
+    if (qualityFirst() && !l.planTried && !cur.ls.plan?.length && !tr.steps.length) await quickPlan(l, tr);
+
     // One explorer call. Its ai_usage rows commit with the tx even when it fails (AiError is caught inside).
     const res = await db(l, async (t) => {
       try {
@@ -469,6 +486,7 @@ async function advance(l: Live): Promise<void> {
           runId: l.runId, userId: l.userId, sessionId: l.sessionId, goal: withPlan(l.goal, cur.ls.plan), guide: guideWithHints(tr.guide, tr.hints),
           site: siteKey(cur.ls.site ?? tr.domains[0]) ?? undefined, // I6: the same key askKeepRule saves a rule under
           ...(full ? { full: true } : {}),
+          ...(qualityFirst() && l.shot ? { shot: l.shot } : {}),
           done: tr.steps.map((s) => s.intent), lastError, snap: snap ?? null, before: l.changedFrom,
           note: [tr.domains.length ? undefined
             : "The site of the current tab is not known: start with OPEN on the https address of the site the goal names (allowed or not: the user is asked to allow a new site once).",
@@ -495,6 +513,45 @@ async function advance(l: Live): Promise<void> {
     if (decided === "again") continue;
     return;
   }
+}
+
+/** Q6: ask the extension for a look with a masked screenshot. True = asked (advance() returns; the snapshot frame brings it back). */
+async function wantShot(l: Live, snap: Snapshot): Promise<boolean> {
+  if (!qualityFirst() || l.shot || (l.shotTries ?? 0) >= 2) return false;
+  const tags = await db(l, (t) => sessionValueTags(t, l.runId));
+  l.shotTries = (l.shotTries ?? 0) + 1;
+  l.shotLook = true;
+  askSnapshot(l, 0, { shot_ids: echoIds(snap, tags), shot_sig: snap.page_sig });
+  return true;
+}
+
+/** Q2: Opus writes a short plan from the order and the step labels so far; it shows on the run card as the checklist (code ticks it). */
+async function quickPlan(l: Live, tr: TrainingLoopState) {
+  l.planTried = true;
+  const steps = await db(l, (t) => qualityPlan(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, l.goal, tr.steps.map((s) => s.intent)));
+  if (!steps?.length) return;
+  await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { if (!ls.plan?.length) { ls.plan = steps; ls.planDone = 0; } }));
+  const now = await current(l);
+  if (now) sendProgress(l, now.tr);
+}
+
+/**
+ * Q2: after a saved step that changed the page: did its intended effect happen? "no" takes the step back out (it is not
+ * proven) and counts one failed try with the reason, so the explorer is asked again (up to 3, then the user: MAX_TRIES).
+ * "unsure" or no answer lets the run go on. Never called for a gate step (those are the user's and have their own paths).
+ */
+async function stepCheck(l: Live, job: { stepId: string; intent: string; after: Snapshot }) {
+  const cur = await current(l);
+  if (!cur) return;
+  const v = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: job.intent, snap: job.after, done: cur.tr.steps.map((s) => s.intent), shot: l.shot }));
+  if (v.happened !== "no") return;
+  await db(l, (t) => updateTraining(t, l.runId, (tr, ls) => {
+    tr.steps = tr.steps.filter((s) => s.id !== job.stepId);
+    if (ls.stepInfo) delete ls.stepInfo[job.stepId];
+    tr.tries += 1;
+    tr.batch = undefined;
+    tr.lastError = `"${job.intent}": the check says the page does not show it (${v.reason.replace(/\s+/g, " ").slice(0, 120)}). Look at the page and do it another way.`.slice(0, 300);
+  }));
 }
 
 /**
@@ -710,6 +767,14 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
       if (errors) { await failTry(l, `"${intent}": DONE refused, the page shows ${errors} error(s).`); return "again"; }
       const ref = snap.els.find((e) => (e.role === "text" || e.role === "heading") && e.label && /\b(arn|reference|acknowledg|order (id|no|number)|receipt)\b/i.test(e.label));
       if (ref?.label) await db(l, (t) => updateTraining(t, l.runId, (_tr, ls) => { ls.receiptRef = ref.label!.slice(0, 120); }));
+      // Q2: "Done" only after a passed final check (Opus: does the page show the task's result?). A "no" or "unsure" is a failed try; 3 of them, then the user.
+      if (qualityFirst()) {
+        const fin = await db(l, (t) => checkEffect(t, { userId: l.userId, runId: l.runId, sessionId: l.sessionId }, { intent: `The whole task is finished: ${l.goal.slice(0, 300)}`, snap, done: cur.tr.steps.map((s) => s.intent), shot: l.shot }));
+        if (fin.happened !== "yes") {
+          await failTry(l, `"${intent}": DONE refused, the final check does not see the result on the page (${fin.reason.replace(/\s+/g, " ").slice(0, 120)}).`);
+          return "again";
+        }
+      }
       await finish(l);
       return "done";
     }
@@ -1274,6 +1339,7 @@ async function settleAct(l: Live, after: Snapshot) {
   const before = l.before;
   l.changedFrom = before;
   let ask: { hint: string; host: string } | undefined;
+  let checkJob: { stepId: string; intent: string; after: Snapshot } | undefined; // Q2: a saved step that changed the page
   // After a second look the extension's check is about the first one: the page facts come from this snapshot.
   if (r?.check && before && l.relooks) r.check = { ...r.check, page_changed: before.page_sig !== after.page_sig, url_changed: before.url_path !== after.url_path };
   await db(l, async (t) => {
@@ -1380,6 +1446,10 @@ async function settleAct(l: Live, after: Snapshot) {
       // CORE2-4 (PC-4): the checked postcondition goes with the step (templates only), so the replay checks the same.
       if (post) step.post = (await learntPost(t, l.runId, post, inf.value, before, after)) as NonNullable<RecipeStep["post"]>;
       await saveStep(t, l, tr, ls, step, "ai");
+      if (qualityFirst() && before) {
+        const d = diffSnapshots(before, after);
+        if (d.fresh.size > 0 || d.gone > 0 || d.newPage) checkJob = { stepId: id, intent: inf.reason, after };
+      }
       // D-core3-b5: a verified CLICK on a plain element is remembered for this page_sig + plan item (target only, never a value or a gate).
       // CORE3-B5 (7): the search-submit key is for the click that came right after the TYPE into THIS page's search box and moved the address.
       // Two search-flagged buttons on the page (Search and Clear) are ambiguous: not stored, not served.
@@ -1396,6 +1466,7 @@ async function settleAct(l: Live, after: Snapshot) {
     });
     if (ask) await askKeepRule(t, l, ask);
   });
+  if (checkJob) await stepCheck(l, checkJob);
 }
 
 /**
@@ -2746,6 +2817,7 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
   l.noPage = false;
   l.host = p.data.host;
   l.status = p.data.status;
+  l.shot = p.data.shot; // Q6: only what the frame carried for THIS snapshot
   const cur = await current(l);
   if (!cur || isTerminal(cur.status)) return;
   if (p.data.host) await siteOf(l, cur.ls, cur.tr, p.data.host);
@@ -2756,7 +2828,8 @@ async function onSnapshot(l: Live, raw: Record<string, unknown>) {
     if (await postPolled(l, cur.tr.inFlight, p.data.snapshot)) return;
     await settleAct(l, p.data.snapshot);
   } else {
-    l.changedFrom = undefined; // a plain fresh look: no act of ours is behind this page
+    if (!l.shotLook) l.changedFrom = undefined; // a plain fresh look: no act of ours is behind this page (a screenshot look keeps what the last act changed)
+    l.shotLook = false;
     if (cur.tr.manual) await manualChecked(l, p.data.snapshot);
     else if (cur.tr.phase === "stuck" && cur.tr.stuck?.done) { if (!(await doneChecked(l, p.data.snapshot))) return; }
     else if (cur.tr.phase === "away") { if ((await backFromAway(l, p.data.snapshot)) === "gate") return; }

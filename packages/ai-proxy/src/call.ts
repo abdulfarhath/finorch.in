@@ -27,6 +27,8 @@ const MAX_TOKENS: Record<PromptName, number> = {
   brain: 900,
   // M12 J9: one summary of <= 600 characters.
   "chat-summary": 300,
+  // Q2 / Q4 (quality mode): a plan of <= 8 short lines; one verdict + a sentence.
+  plan: 700, check: 400, confirm: 300,
 };
 /**
  * `output_config.effort` (SDK 1.8 OutputConfig) per prompt: the explorer picks one small act per turn, so low effort

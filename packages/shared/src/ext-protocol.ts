@@ -65,6 +65,13 @@ export const zDoExtra = z.object({
   static_set: z.array(zHash).max(20000).optional(),
   page_sig: zHash.optional(),
   step_id: zStepId.optional(),
+  /**
+   * Q6 (quality mode): with a WAIT look: attach a masked screenshot to the snapshot that follows. `shot_ids` = snapshot ids
+   * whose text holds a typed value (the server knows them from the value tags): the extension covers them too. `shot_sig` =
+   * the page the server means; another page = no screenshot.
+   */
+  shot_ids: z.array(z.int().min(0)).max(20000).optional(),
+  shot_sig: zHash.optional(),
 });
 export type DoExtra = z.infer<typeof zDoExtra>;
 

@@ -1,0 +1,61 @@
+// Q6 (D-vision: masked screenshots): the pure parts of a screenshot for a model. No DOM, no chrome.* here, so a test can
+// drive every rule with fakes. The content script (mask.ts) draws the boxes; the worker (background.ts) calls
+// `captureMasked` with the real pieces.
+//
+//  - the boxes: every input / textarea / select / contenteditable / password-OTP-card field, every iframe (cross-origin: the
+//    whole frame box), every canvas, every closed-shadow custom element, every element that holds a typed value;
+//  - no screenshot while a secret field (or a frame, which hides its own focus) has the focus: browser autofill UI is
+//    outside the page and not coverable;
+//  - after the capture the boxes are computed AGAIN while still drawn: any box moved or new = the image is dropped and the
+//    page masked and captured once more; still not stable = no screenshot;
+//  - the captured pixels are checked black inside every box (@orchesh/snapshot verifyBlack) before the image leaves the worker.
+
+export type Box = readonly [number, number, number, number];
+export type VisionFail = "focused_secret" | "mask_failed" | "capture_failed" | "moved" | "not_black";
+
+export interface VisionIo<I> {
+  /** What has the focus: a secret field (password / OTP / card), a frame (cannot be inspected), or anything else. */
+  focus(): Promise<"secret" | "frame" | "none">;
+  /** Draw the boxes (an opaque black layer) and return them, or null when drawing failed. */
+  draw(): Promise<Box[] | null>;
+  /** The boxes now, recomputed while the layer is still up (to see moves). */
+  probe(): Promise<Box[] | null>;
+  remove(): Promise<void>;
+  capture(): Promise<I | null>;
+  /** The pixels of every box are black in the image. */
+  verify(img: I, boxes: readonly Box[]): Promise<boolean>;
+}
+
+export const sameBoxes = (a: readonly Box[], b: readonly Box[]) =>
+  a.length === b.length && a.every((x, i) => x.every((v, j) => v === b[i]![j]));
+
+/** Mask, capture, re-check, unmask, verify. At most `tries` captures. Always removes the layer. */
+export async function captureMasked<I>(io: VisionIo<I>, tries = 2): Promise<{ ok: true; img: I; boxes: Box[] } | { ok: false; reason: VisionFail }> {
+  let last: VisionFail = "moved";
+  for (let n = 0; n < tries; n++) {
+    if ((await io.focus()) !== "none") return { ok: false, reason: "focused_secret" };
+    const boxes = await io.draw();
+    if (!boxes) { await io.remove(); return { ok: false, reason: "mask_failed" }; }
+    let img: I | null = null;
+    let again: Box[] | null = null;
+    try {
+      img = await io.capture();
+      again = await io.probe(); // AFTER the capture, layer still up
+    } finally {
+      await io.remove();
+    }
+    if (!img) return { ok: false, reason: "capture_failed" };
+    if (!again || !sameBoxes(boxes, again)) { last = "moved"; continue; } // moved or new boxes: draw again, capture again
+    if (!(await io.verify(img, boxes))) return { ok: false, reason: "not_black" };
+    return { ok: true, img, boxes };
+  }
+  return { ok: false, reason: last };
+}
+
+/** Is this field one whose focus must stop a screenshot (browser autofill UI is outside the page)? Facts only. */
+export function secretFocus(f: { tag: string; type?: string; autocomplete?: string; name?: string }): boolean {
+  if (f.tag === "iframe" || f.tag === "frame" || f.tag === "embed" || f.tag === "object") return true;
+  const type = (f.type ?? "").toLowerCase();
+  const ac = (f.autocomplete ?? "").toLowerCase();
+  return type === "password" || /\b(cc-|one-time-code|current-password|new-password)/.test(ac) || /otp|passcode|pin\b|cvv|cvc|card/i.test(f.name ?? "");
+}

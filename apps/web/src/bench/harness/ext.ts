@@ -22,6 +22,7 @@ import type { WebSocket } from "ws";
 import { PROTOCOL_VERSION, clampMs, zClientFrame, zServerFrame, type ApproveTarget, type ExtHello, type ClientFrame, type HandoverKind, type ServerFrame } from "@orchesh/shared";
 import { attachSocket } from "@/lib/ws/gateway";
 import { tick, type Browser, type Tab } from "./browser";
+import { fakeShot, type ShotMode } from "./shot";
 import { approvedClick, execAct, expectCheck, look, secretFill, type Look } from "./exec";
 import { needsNavigate, noTabFailure, pinnedTab, startTab, useThisTab } from "../../../../extension/src/tab-pin";
 
@@ -74,6 +75,11 @@ export class FakeExtension {
    * unknown commit. A scenario sets another protocol / build, or null = no hello at all (a build from before A4).
    */
   helloAs: ExtHello | null = { protocol: PROTOCOL_VERSION, build: "nogit@1207-000000" };
+  /** Q6 bench hook: send a masked screenshot with the snapshot of a look that asks for one (`shot_ids`), built in this mode. */
+  shotMode?: ShotMode;
+  /** Q6: the screenshot frames this fake sent (png omitted), and the last request it answered. */
+  readonly shotsSent: { mode: ShotMode; ids: number[]; asked: number[]; rects: number[][]; png: string }[] = [];
+  private shotReq?: { ids: number[]; sig: string };
   readonly framesOut: { runId: string; frame: ClientFrame; ok: boolean }[] = [];
   readonly acts: ActLog[] = [];
   /** Bench hook (D-core3-b5b): every OPEN `do` is answered with this failure (e.g. open_not_granted). */
@@ -378,6 +384,7 @@ export class FakeExtension {
     if (held) return this.send({ t: "result", ok: false, failure: held });
     // `act` is a loose object in zServerFrame (CONTRACT §5.1 checks it in the page); the executor checks its fields.
     const act = f.act as { op: string; target_id?: number; url?: string; option?: string; submit?: boolean };
+    this.shotReq = Array.isArray(raw.shot_ids) && typeof raw.shot_sig === "string" ? { ids: raw.shot_ids as number[], sig: raw.shot_sig } : undefined;
     const prepare = this.mode === "prepare" || this.mode === "demo";
     if (prepare && act.op !== "WAIT") return this.send({ t: "result", ok: false, failure: "invalid_act" });
     let tab = await this.findRunTab();
@@ -437,7 +444,11 @@ export class FakeExtension {
 
   private afterSnapshot(tab: Tab, at: Look): void {
     this.lastLook = at;
-    this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, host: tab.host, tab_id: tab.id, ...(tab.status !== undefined ? { status: tab.status } : {}) });
+    const asked = this.shotReq;
+    this.shotReq = undefined;
+    const shot = this.shotMode && asked && asked.sig === at.snapshot.page_sig ? fakeShot(at.snapshot, at.epoch, this.shotMode, asked.ids) : undefined;
+    if (shot) this.shotsSent.push({ mode: this.shotMode!, ids: shot.masked_ids, asked: asked!.ids, rects: shot.rects, png: shot.png });
+    this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, host: tab.host, tab_id: tab.id, ...(tab.status !== undefined ? { status: tab.status } : {}), ...(shot ? { shot } : {}) });
     const gates = this.mode === "training" ? at.scan.gates.filter((g) => g.kind !== "SUBMIT") : at.scan.gates;
     if (gates[0] && !this.gate && !at.scan.fillFirst) {
       this.gate = gates[0].kind;
