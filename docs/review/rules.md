@@ -1,4 +1,4 @@
-STATUS: BLOCKED final gate still running (draft; numbers filled in when it ends)
+STATUS: READY 3d47c29
 
 # lane/rules review — #9 failure rules, #10 check rules, #11 run trail
 
@@ -87,10 +87,10 @@ allowed). Nothing else is blocked.
 - Unit: note regex back to ASCII-only → "any script" test fails; REVOKE removed → grant test fails; retention regex
   unbounded → int overflow test fails; savepoint removed → "failed trail write is swallowed" fails.
 
-## Gate (final, at the head above)
+## Gate (final, at 3d47c29 = the code head; later commits are this doc only)
 - `pnpm typecheck` clean; `npx eslint` on every changed .ts/.tsx clean; `node apps/extension/build.mjs` OK.
-- Every bench file run alone: __BENCH__
-- Unit tests: __UNIT__
+- Every bench file run alone: 34 files, 339 rows, 0 failures (incl. the 8 new rows; `ext-build.bench.ts` once showed 1 row while an extension build ran beside it, 6/6 when rerun alone).
+- Unit tests: 1551 pass, 1 fail (the known `unreachable.test.ts` host-client case below); packages + extension + simulator 473/473, apps/web 1078/1079.
 - Known failures NOT from this lane (same on base `origin/lane/integ`):
   - `apps/web/src/app/(app)/unreachable.test.ts` "no source file links to a removed page" flags
     `apps/web/src/lib/browser/host-client.ts` (`/sessions/start` is the browser host's API path, a false positive).
