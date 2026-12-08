@@ -30,7 +30,7 @@ export async function approveCheck(tx: Tx, runId: string, gateId: string, o: { c
   if (!r || !approveRunOk(r.status, r.ls.training?.held)) return { ok: false, why: "closed" };
   const [g] = await tx.select({ id: gateEvents.id, kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
     .where(and(eq(gateEvents.runId, runId), isNull(gateEvents.closedAt))).limit(1);
-  if (!g || g.id !== gateId || !mayApprove(g.kind)) return { ok: false, why: "closed" };
+  if (!g || g.id !== gateId || !mayApprove(g.kind)) return { ok: false, why: "closed" }; // D-free (8 Dec): a PAYMENT gate is never approved, by button or by code
   if (r.mode === "training") {
     const tg = r.ls.training?.gate;
     if (r.ls.training?.phase !== "gate" || tg?.kind !== g.kind || !tg.target || !/^[0-9a-f]{16}$/.test(tg.sig)) return { ok: false, why: "unknown" };

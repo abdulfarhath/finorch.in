@@ -70,7 +70,8 @@ import { claimVia, handleUserEvent, type EffectOut, type Effects, type Handled, 
 import { bare, type Intent } from "@/lib/controller/intent";
 import { loadControllerFacts } from "@/lib/controller/load";
 import { loadReview, ReviewError } from "@/lib/review";
-import { confirmRule, RuleError } from "@/lib/rules";
+import { autoAllowSite, confirmRule, RuleError } from "@/lib/rules";
+import { freeMode, FREE_ACTOR, FREE_DETAIL } from "@/lib/policy";
 import { controlRun, runStatusChanged } from "@/lib/runs";
 import { saveCardResult, saveDraft, SaveRefused, updateFromDraft, zSave } from "@/lib/save-subagent";
 import { withRequestUser } from "@/lib/session";
@@ -371,10 +372,12 @@ function cardHands(tx: Tx, user: { id: string }, chatId: string, o: { sessionOf:
     },
     // C1 (D-conn1): a tool of a connected app. Its card (value-blind result, or "Send …?" for a send tool, D-cc2).
     useConnector: async (tool, input) => {
-      const r = await useConnector(connectorDeps(tx, user.id, { chatId, sessionId: await o.sessionOf(), runId: o.openRun() }), { tool, input });
+      const free = await freeMode(tx, user.id); // D-free: a send tool runs at once, no "Send …?" card
+      const r = await useConnector({ ...connectorDeps(tx, user.id, { chatId, sessionId: await o.sessionOf(), runId: o.openRun() }), ...(free ? { free: true } : {}) }, { tool, input });
       if (!r.ok) return { ok: false, note: r.note };
       await appendCard(tx, user.id, "assistant", r.card, { chatId, by: "code" });
-      await auditAs(tx, who(user), r.asked ? "connector.ask" : "connector.use", tool.slice(0, 200), r.stored.map((x) => x.name).join(" ").slice(0, 500));
+      if (r.auto) await auditAs(tx, { userId: user.id, actor: FREE_ACTOR }, "connector.approve", tool.slice(0, 200), FREE_DETAIL);
+      else await auditAs(tx, who(user), r.asked ? "connector.ask" : "connector.use", tool.slice(0, 200), r.stored.map((x) => x.name).join(" ").slice(0, 500));
       return { ok: true };
     },
   };
@@ -1490,6 +1493,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   // `cleanHost` refuses localhost, which dropped the start page, so the run began with no tab.
   const local = !!startUrl && localStart(startUrl);
   const host = local ? "localhost" : startUrl ? cleanHost(new URL(startUrl).hostname) : null;
+  const free = await freeMode(tx, user.id); // D-free: one switch (lib/policy.ts)
   if (host && !local) {
     if (isGovHost(host)) {
       // R11: no AI typing on a government portal while the switch is off. "i will show you" (the user types) is fine.
@@ -1504,7 +1508,9 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
         await appendCard(tx, user.id, "assistant", errorCard("RULE_STOP", `The site rule for ${host} is stop. Change it in Settings → Site rules.`), { chatId });
         return { error: `The site rule for ${host} is stop.` };
       }
-      if (rule.kind === "proposal" || rule.kind === "none") {
+      if ((rule.kind === "proposal" || rule.kind === "none") && free && (await autoAllowSite(tx, user, host))) {
+        // D-free (R5): the allow rule is confirmed by code: no card, no hold. A stop / "you do it" rule of the owner never gets here.
+      } else if (rule.kind === "proposal" || rule.kind === "none") {
         // A2: ONE rule card per site and chat for a repeat click on the same "start training" (same task, seconds apart).
         // D-118: a new order for the same undecided site gets the card again below it, so the newest card is the one
         // to use. The start held is the newest one; an older card then says "saved already" (ruleIsConfirmed).

@@ -1,4 +1,46 @@
-import type { Tx } from "@orchesh/db";
+/**
+ * D-free (8 Dec 2026): FREE MODE, the one place. One per-user switch (`users.settings.freeMode`, shown on /settings as
+ * "Free mode: FINORCH does not ask before it sends"). Default ON for every user who has not turned it off.
+ *
+ * ON suspends, in code and not by deleting anything: the Send / Submit / File approve gates (D-cc2; NOT on a government
+ * portal), the repeat loop's cover card and its cap (REPEAT_MAX 20 -> 1000), the new-site rule confirm (R5) and the memory
+ * rules that ask ("ask before send"). OFF restores every one of them exactly.
+ * NEVER affected by it (owner, 8 Dec: "Pay stays mine"): PAYMENT (Pay / Confirm order, even with a saved card), a government
+ * portal's Submit / File gate and its switch (R12, ORCHESH_GOV_AUTOMATION), captcha / OTP / card number / PIN / DSC / EVC typing (the owner's), the login password rules,
+ * RLS, skill signing (R8), ai_usage rows (R11), R2 value masking, the extension's refusal while a gate is held (R1).
+ *
+ * The default when a user has no stored choice: ON, unless the environment says `FINORCH_FREE_DEFAULT=off` (the bench
+ * sets it, so every old scenario keeps testing the restrictions; a bench that tests free mode switches it ON per user).
+ */
+import { eq, rulesFor, sql, users, type MemoryRow, type Tx } from "@orchesh/db";
+import { asksBeforeSend } from "./memory/memory";
 
-// shortcut: stub until lane/free lands (the real lib/policy.ts is published by that lane and replaces this file) — upgrade: read the user's Free mode switch
-export async function freeMode(_tx: Tx, _userId: string): Promise<boolean> { return false; }
+/** The value of `FINORCH_FREE_DEFAULT`: "off" = a user with no stored choice is OFF. Anything else (unset too) = ON. */
+export const freeDefault = (): boolean => (process.env.FINORCH_FREE_DEFAULT ?? "").trim().toLowerCase() !== "off";
+
+/** Is free mode ON for this user? Call inside the user's transaction (RLS: the user's own row). */
+export async function freeMode(tx: Tx, userId: string): Promise<boolean> {
+  const [row] = await tx.select({ settings: users.settings }).from(users).where(eq(users.id, userId)).limit(1);
+  const v = (row?.settings as { freeMode?: unknown } | undefined)?.freeMode;
+  return typeof v === "boolean" ? v : freeDefault();
+}
+
+/** Free mode of the transaction's own user (`app.user_id`, set by withUser): for code that has a tx and no user id at hand. */
+export async function freeModeHere(tx: Tx): Promise<boolean> {
+  const r = await tx.execute(sql`select current_setting('app.user_id', true) as id`);
+  const id = ((r as unknown as { rows?: { id?: string }[] }).rows ?? (r as unknown as { id?: string }[]))[0]?.id;
+  return id ? freeMode(tx, id) : freeDefault();
+}
+
+/**
+ * The taught rules of a run (`rulesFor`), minus the ones that ask before a final send / submit / file when free mode is ON.
+ * Nothing is deleted or changed: with free mode OFF every rule is returned as before.
+ */
+export async function rulesForUser(tx: Tx, userId: string, o: Parameters<typeof rulesFor>[1]): Promise<MemoryRow[]> {
+  const all = await rulesFor(tx, o);
+  return (await freeMode(tx, userId)) ? all.filter((r) => !asksBeforeSend(r.text)) : all;
+}
+
+/** The actor and words every free-mode auto-approval writes to the audit row. */
+export const FREE_ACTOR = "code";
+export const FREE_DETAIL = "auto (free mode)";

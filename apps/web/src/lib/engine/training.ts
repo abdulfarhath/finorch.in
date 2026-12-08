@@ -36,7 +36,9 @@ import { diffSnapshots, scanGates, textHash, urlPattern, withoutSessionText, typ
 import { appDb, dbFor } from "../db";
 import { auditAs } from "../audit";
 import { later } from "../later";
-import { modeForHosts } from "../gov";
+import { anyGovHost, isGovHost, modeForHosts } from "../gov";
+import { freeMode, FREE_ACTOR, FREE_DETAIL } from "../policy";
+import { autoAllowSite } from "../rules";
 import { controlRun, onRunStatus, runStatusChanged } from "../runs";
 import { askForSiteRule, hostState } from "../site-check";
 import { resolveOrderSite } from "../order-site";
@@ -113,6 +115,8 @@ const AWAY_POLL_MS = 3_000;
 const MAX_IDLE_CALLS = 4;
 
 interface Live {
+  /** D-free: gates auto-approved this run (stepId|page_sig): the same gate asked again is NOT clicked a second time (no double send). */
+  freeTried?: Set<string>;
   runId: string;
   userId: string;
   sessionId: string;
@@ -192,7 +196,7 @@ function enqueue(l: Live, what: string, fn: () => Promise<void>) {
 }
 
 /** R11 (one reader, lib/gov.ts): may training act on this host? A government portal only with the switch on `fill`. */
-const trainingMay = (host: string) => modeForHosts([host], "training") === "training";
+const trainingMay = (host: string) => modeForHosts([host], "training") === "training"; // D-free (8 Dec): free mode never changes R12
 
 /** Bare host of an http(s) URL the extension may open (CONTRACT §5.1 OPEN checks), else null. */
 export function openHost(url: string): string | null {
@@ -783,7 +787,10 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   if (el) {
     const kind = scanGates(snap).controls.get(el.id) ?? (el.secret ? "LOGIN" : undefined);
     // R4: never act on a gate control. M12 J3: a SUBMIT control becomes the approve gate on this very element.
-    if (kind) { await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) }); return "done"; }
+    if (kind) {
+      await openTrainingGate(l, kind, { announce: true, intent, ...(kind === "SUBMIT" ? { target: el } : {}) });
+      return "done";
+    }
   }
   let file: string | undefined;
   if (act.op === "TYPE" || (act.op === "SELECT" && act.value)) {
@@ -1533,6 +1540,9 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   let secret: string | null = null; // M12 J4: in memory only until the one secret_fill frame leaves
   let approveGate: string | undefined; // D-core2-2d: the approve card's gate id, for the side panel's [Yes]
   let coverGate: string | undefined; // EXT: this Send is covered by the owner's one Yes for the loop
+  let freeGate = false; // D-free: coverGate was opened by free mode (approved by code, no card)
+  // D-free (8 Dec, "Pay stays mine"): free mode approves a Send / Submit / File in code, never a PAYMENT, never on a government portal (R12).
+  const free = (await db(l, (t) => freeMode(t, l.userId))) && !anyGovHost([...(l.host ? [l.host] : []), ...(host ? [host] : [])]);
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
     const held = kind === "SUBMIT" && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
@@ -1550,7 +1560,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
         ...(kind === "SUBMIT" ? (() => { const seen = refreshSeen(same?.seen ?? (tr.gate?.kind === "SUBMIT" ? tr.gate.seen : undefined), handSeenOf(tr.steps, snap)); return seen ? { seen } : {}; })() : {}),
       };
       if (kind === "SUBMIT") tr.declinedSig = undefined;
-      review = kind === "SUBMIT" && !o.reviewed && !tr.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0;
+      review = !free && kind === "SUBMIT" && !o.reviewed && !tr.reviewed && tr.phase !== "review" && (ls.valuesUsed?.length ?? 0) > 0; // D-free: no field-review card
       tr.phase = review ? "review" : "gate";
     });
     const cur = (await t.select({ ls: runs.loopState }).from(runs).where(eq(runs.id, l.runId)))[0]!.ls;
@@ -1571,6 +1581,15 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     // M12 J3 (D-cc2): SUBMIT asks "Click <label> on <site>?" [Yes] [No, do this instead]. The user may still press it
     // in the site and say so (the continue / done words): the gate stays an ordinary SUBMIT gate on the server.
     if (mayApprove(kind) && g?.target) {
+      // D-free: free mode ON approves it in code: no card, no panel button; the same check, frame and a "code" audit row follow below.
+      // The same gate (step + page) is auto-approved ONCE per run: a click that did not land is asked as usual, never clicked twice.
+      const key = `${g.stepId}|${g.sig}`;
+      if (free && !(l.freeTried ??= new Set()).has(key)) {
+        l.freeTried.add(key);
+        coverGate = gate.id;
+        freeGate = true;
+        return;
+      }
       // EXT / D-cc2 (7 Dec): a Send inside the loop an extend run plays. The first asks once for all N; a later one is approved by
       // the cover while it still holds (same run, step, count and values), else it is asked as usual.
       const ex = cur.training?.extend;
@@ -1628,7 +1647,8 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
     const frame = await db(l, async (t) => {
       const c = await approveCheck(t, l.runId, coverGate!);
       if (!c.ok) return null;
-      await auditAs(t, { userId: l.userId, actor: "system" }, "run.approve_click", l.runId, `covered by the owner's Yes for the loop: gate ${coverGate}`.slice(0, 200));
+      if (freeGate) await auditAs(t, { userId: l.userId, actor: FREE_ACTOR }, "run.approve_click", l.runId, `${FREE_DETAIL}: gate ${coverGate}`.slice(0, 200));
+      else await auditAs(t, { userId: l.userId, actor: "system" }, "run.approve_click", l.runId, `covered by the owner's Yes for the loop: gate ${coverGate}`.slice(0, 200));
       return c.frame;
     });
     if (frame) sendToRun(l.runId, frame);
@@ -2320,6 +2340,18 @@ export async function pageLoadAgain(tx: Tx, runId: string) {
  */
 async function ruleFlow(l: Live, host: string, url: string, intent: string) {
   await clearInFlight(l, undefined, false);
+  // D-free (R5): free mode ON confirms the allow rule by code and goes on at once (the held OPEN runs as after an Allow).
+  // The owner's own stop / "you do it" rule is never overridden (autoAllowSite false: the normal flow below).
+  const auto = await db(l, async (t) => {
+    if (!(await freeMode(t, l.userId)) || isGovHost(host) || !(await autoAllowSite(t, { id: l.userId }, host))) return undefined;
+    await updateTraining(t, l.runId, (tr) => { tr.phase = "rule"; tr.rule = host; tr.ruleUrl = url.slice(0, 500); tr.lastError = undefined; });
+    await moveTo(l, t, S.waiting_human);
+    return siteRuleDecided(t, { id: l.userId }, host, "allow");
+  });
+  if (auto) {
+    for (const m of auto) runStatusChanged(m.id, m.status);
+    return;
+  }
   await db(l, async (t) => {
     await updateTraining(t, l.runId, (tr) => { tr.phase = "rule"; tr.rule = host; tr.ruleUrl = url.slice(0, 500); tr.lastError = undefined; });
     await moveTo(l, t, S.waiting_human);

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { SETTINGS_TERMS, SHELL_TERMS } from "@orchesh/shared";
-import { requireUser } from "@/lib/session";
+import { requireUser, withRequestUser } from "@/lib/session";
+import { freeMode } from "@/lib/policy";
+import { FreeModeToggle } from "./FreeModeToggle";
 import { OldAnchor } from "./OldAnchor";
 import { SavedDetails } from "./SavedDetails";
 import { ThemeChoice } from "./ThemeChoice";
@@ -16,6 +18,7 @@ const T = SHELL_TERMS.settings;
  */
 export default async function SettingsProfilePage() {
   const user = await requireUser();
+  const free = await withRequestUser((tx, u) => freeMode(tx, u.id));
   return (
     <>
       <OldAnchor />
@@ -26,6 +29,7 @@ export default async function SettingsProfilePage() {
           <dt>{T.email}</dt><dd>{user.email}</dd>
         </dl>
       </section>
+      <FreeModeToggle initial={free} />
       <SavedDetails />
       <ThemeChoice />
     </>

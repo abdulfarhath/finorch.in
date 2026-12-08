@@ -69,10 +69,12 @@ export interface ConnectorDeps {
   token?(provider: string, failed?: string): Promise<string>;
   fetch?: typeof fetch;
   env?: Record<string, string | undefined>;
+  /** D-free: free mode is ON for this user: a send tool (and an "ask me" tool) runs at once, with no "Send …?" card. */
+  free?: boolean;
 }
 
 export type ConnectorOutcome =
-  | { ok: true; card: TemplateCardValue; stored: { name: string; label: string }[]; summary: string; asked?: string }
+  | { ok: true; card: TemplateCardValue; stored: { name: string; label: string }[]; summary: string; asked?: string; auto?: boolean }
   | { ok: false; note: string };
 
 const SUMMARY_MAX = 300;
@@ -98,6 +100,11 @@ export async function useConnector(deps: ConnectorDeps, call: { tool: string; in
   const parsed = found.tool.input.safeParse(call.input ?? {});
   if (!parsed.success) return { ok: false, note: note("I could not use that app: the input was not right.") };
   if (unsafe(JSON.stringify(parsed.data ?? {}))) return { ok: false, note: note("I did not pass that on: it looked like personal data.") };
+  if ((found.tool.kind === "send" || found.ask) && deps.free) {
+    // D-free (D-conn1 / D-cc2): the send runs by code at once; the caller writes the audit row "auto (free mode)".
+    const r = await runTool(deps, found, parsed.data);
+    return r.ok ? { ...r, auto: true } : r;
+  }
   if (found.tool.kind === "send" || found.ask) {
     const names = inputValueNames(parsed.data);
     const meta = names.length && deps.stamps ? await deps.stamps(names) : new Map<string, { label: string; stamp: string }>();

@@ -11,7 +11,8 @@
 import { and, desc, eq, isNotNull, messages, RunError, skills, sql, subagents, type Tx } from "@orchesh/db";
 import { EXTEND_TERMS, CONTROL_TERMS } from "@orchesh/shared";
 import type { TextData } from "../components/templates/schemas";
-import { REPEAT_MAX, type FinishExtendChoice } from "./engine/extend-types";
+import { repeatMax, type FinishExtendChoice } from "./engine/extend-types";
+import { freeModeHere } from "./policy";
 import { finishExtend } from "./engine/finish";
 import { repeatCountOf } from "./engine/repeat";
 import { canExtend } from "./engine/extend";
@@ -28,8 +29,9 @@ export async function readExtendOffer(tx: Tx, chatId: string, subagentId: string
   const offer = (m?.card as { data?: { extend?: ExtendOffer } } | undefined)?.data?.extend;
   if (!offer || offer.closed) return { ok: false, why: CONTROL_TERMS.oldQuestion };
   if (!offer.extra.includes("repeat")) return { ok: true, offer };
-  const c = repeatCountOf(offer.repeatCount === undefined ? undefined : String(offer.repeatCount));
-  return c.ok ? { ok: true, offer, repeatCount: c.count } : { ok: false, why: EXTEND_TERMS.askCount(REPEAT_MAX) };
+  const free = await freeModeHere(tx); // D-free
+  const c = repeatCountOf(offer.repeatCount === undefined ? undefined : String(offer.repeatCount), free);
+  return c.ok ? { ok: true, offer, repeatCount: c.count } : { ok: false, why: EXTEND_TERMS.askCount(repeatMax(free)) };
 }
 
 /** The id of the skill's live version (newest approved and signed), or undefined (the extend card keeps it; the press compares). */

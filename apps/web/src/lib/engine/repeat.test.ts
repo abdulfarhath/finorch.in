@@ -33,3 +33,15 @@ test("a recipe with no loop (every old recipe) expands to its own steps array", 
   assert.equal(expandRepeat(r, 5), r.steps);
   assert.deepEqual(loopIds(r), []);
 });
+
+// D-free: the cap is 1000 with free mode ON, 20 OFF (the default of every call that passes nothing).
+test("D-free: the repeat cap is 1000 with free mode ON and 20 OFF", async () => {
+  const { REPEAT_MAX_FREE, repeatMax } = await import("./extend-types");
+  assert.equal(REPEAT_MAX_FREE, 1000);
+  assert.equal(repeatMax(false), REPEAT_MAX);
+  assert.equal(repeatMax(true), 1000);
+  assert.deepEqual(repeatCountOf("25"), { ok: false, why: "over_cap" }, "OFF: 25 is over the cap");
+  assert.deepEqual(repeatCountOf("25", true), { ok: true, count: 25 });
+  assert.deepEqual(repeatCountOf("1000", true), { ok: true, count: 1000 });
+  assert.deepEqual(repeatCountOf("1001", true), { ok: false, why: "over_cap" });
+});

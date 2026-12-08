@@ -7,12 +7,13 @@
  * sendToRun and then drop `extra.value`.
  */
 import {
-  eq, pageSignatures, readProfileValueForTyping, readRunValueForTyping, readValueForTyping as readSessionValue, runValueHashes, workSessions, type Tx,
+  eq, pageSignatures, readProfileValueForTyping, readRunValueForTyping, readValueForTyping as readSessionValue, runs, runValueHashes, workSessions, type Tx,
 } from "@orchesh/db";
 import { FIELD_VALIDATORS, evalWhen, isSecretName, whenBinds, zActOp, type Act, type Fieldmap, type Recipe, type RecipeStep } from "@orchesh/shared";
 import type { OutFrame } from "../ws/gateway";
 import { REPEAT_COUNT_NAME } from "./extend-types";
 import { repeatCountOf } from "./repeat";
+import { freeMode } from "../policy";
 
 export const VALUE_TTL_MS = 30_000;
 
@@ -97,7 +98,8 @@ interface DoContext {
 /** EXT: the loop's count, read here (the one file that decrypts for replay) and for no other name: a whole number or a refusal (repeat.ts). */
 export async function runRepeatCount(tx: Tx, runId: string, defaults?: ReadonlyMap<string, string>) {
   const v = await readValueForTyping(tx, { runId, ...(defaults ? { defaults } : {}) }, REPEAT_COUNT_NAME).catch(() => null);
-  return repeatCountOf(v && v.valid ? v.value : null);
+  const [r] = await tx.select({ userId: runs.userId }).from(runs).where(eq(runs.id, runId)).limit(1);
+  return repeatCountOf(v && v.valid ? v.value : null, r ? await freeMode(tx, r.userId) : false); // D-free: the cap is 1000 with free mode ON
 }
 
 /** THE decrypt-at-typing-time functions live in @orchesh/db (run-values.ts, work-sessions.ts); nothing else decrypts (FX1.3). */

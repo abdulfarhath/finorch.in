@@ -78,6 +78,17 @@ export function memoryRefused(text: string, isValue?: IsValue, order?: string | 
   return scanPii([text]).length > 0 || hintHasSecret(text) || (!!isValue && hintHasValue(text, isValue, order));
 }
 
+// ── D-free: rules that ask ─────────────────────────────────────────────────
+
+const ASKS = /\b(ask|asks|asking|confirm|confirms|confirmation|approval|approve|permission|check with me|checks? with me|wait for (?:me|my)|get my (?:ok|okay|yes|go[- ]?ahead)|let me (?:check|review|approve|see))\b/i;
+const FINAL = /\b(send|sending|submit|submitting|file|filing|click|press)\b/i;
+/**
+ * D-free: does this taught rule make the agent stop and ask before a final send / submit / file ("Before any final send
+ * … ask")? With free mode ON such a rule is not given to the explorer (it would turn an approve gate into a your_turn card).
+ * A rule about paying is never left out (Pay stays the owner's, 8 Dec). The rule stays saved and approved: with free mode OFF it applies as before.
+ */
+export const asksBeforeSend = (text: string): boolean => ASKS.test(text) && FINAL.test(text);
+
 // ── D3: the explorer rules block ───────────────────────────────────────────
 
 export const RULES_HEADING = "Rules the user taught you:";

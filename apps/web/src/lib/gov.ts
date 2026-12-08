@@ -92,3 +92,6 @@ export function assertActAllowed(run: { mode: RunMode }, act: Pick<Act, "op">) {
     throw new ActNotAllowedError("Prepare run: only WAIT is allowed (R12).");
   }
 }
+
+/** D-free (8 Dec): true when any host (a `host:port` too) is a government portal. Free mode never auto-approves a Send / Submit / File there. */
+export const anyGovHost = (hosts: readonly string[]): boolean => hosts.some((h) => isGovHost(h.replace(/:\d+$/, "")));

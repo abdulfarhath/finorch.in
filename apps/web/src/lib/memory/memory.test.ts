@@ -137,3 +137,13 @@ test("D3: the site key is the host name (the dev simulator's origin too)", () =>
 test("F5 ruleAskWords: asked after a step worked, names the host", () => {
   assert.equal(ruleAskWords("web.whatsapp.com"), "That worked. Keep your hint as a rule for web.whatsapp.com?");
 });
+
+// D-free: a taught rule that asks before a final send is left out of the explorer's rules while free mode is ON.
+test("D-free asksBeforeSend: the ask-before-send rules, and only those", async () => {
+  const { asksBeforeSend } = await import("./memory");
+  assert.equal(asksBeforeSend("Before any final send, show me the message and ask me to confirm."), true);
+  assert.equal(asksBeforeSend("always ask before you submit the form"), true);
+  assert.equal(asksBeforeSend("Never pay without my approval"), false, "Pay stays the owner's: a rule about paying is kept");
+  assert.equal(asksBeforeSend("always use the saved address"), false);
+  assert.equal(asksBeforeSend("on whatsapp the search box is at the top"), false);
+});

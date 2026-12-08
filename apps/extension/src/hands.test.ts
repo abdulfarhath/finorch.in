@@ -80,3 +80,11 @@ test("D-rev12 (6): only a button or a link is an approved click (a declaration c
   const r = approveTargetIn(s, scan, { role: "checkbox", label: "I declare that the details are true" }, s.page_sig);
   assert.equal("id" in r, false);
 });
+
+test("D-free (8 Dec): Pay stays the owner's: an approved click never goes to a PAYMENT control, OTP, captcha or the rest", () => {
+  const pay = page([{ role: "button", label: "Pay now" }]);
+  assert.deepEqual(approveTargetIn(pay, scanGates(pay), { role: "button", label: "Pay now" }, pay.page_sig), { failure: "refused" });
+  const otp = page([{ role: "textbox", label: "Enter OTP", state: "empty" }, { role: "button", label: "Verify OTP" }]);
+  assert.deepEqual(approveTargetIn(otp, scanGates(otp), { role: "button", label: "Verify OTP" }, otp.page_sig), { failure: "refused" });
+  for (const k of ["PAYMENT", "OTP", "CAPTCHA", "LOGIN", "DSC", "EVC", "AADHAAR", "GSK"]) assert.equal(mayApprovedClick(k), false, k);
+});

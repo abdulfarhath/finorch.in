@@ -10,6 +10,9 @@ import type { TrainingExtend, Tx } from "@orchesh/db";
 
 /** The most times one declared loop may run. Over it, or no valid count, FINORCH asks (never clamps). */
 export const REPEAT_MAX = 20;
+/** D-free: the cap with free mode ON (a runaway guard only). `repeatMax(free)` is the one choice. */
+export const REPEAT_MAX_FREE = 1000;
+export const repeatMax = (free: boolean): number => (free ? REPEAT_MAX_FREE : REPEAT_MAX);
 
 /** The name of the loop's count param (a `number` param of the recipe; the run holds it as a session value). */
 export const REPEAT_COUNT_NAME = "session.repeat_count" as const;
