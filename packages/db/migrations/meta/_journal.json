@@ -162,6 +162,13 @@
       "when": 1796800000000,
       "tag": "0022_order_values_fix",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797000000000,
+      "tag": "0024_skill_find",
+      "breakpoints": true
     }
   ]
 }

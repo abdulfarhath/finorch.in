@@ -14,6 +14,17 @@ import { sectionOf, tagOf } from "./model";
 
 /** The owner's orders this bench knows, with the value each order gives (the order grammar of the scripted model). */
 export const ORDERS: { re: RegExp; values: (m: RegExpExecArray) => Record<string, string>; plan: string[] }[] = [
+  // FIND: short and Hinglish ways to say the same send ("msg chinnu hi", "whatsapp pe chinnu ko hi bhejo"): a careful model reads the values.
+  {
+    re: /^msg\s+(\S+)\s+(.+)$/i,
+    values: (m) => ({ contact: m[1]!, message: m[2]! }),
+    plan: ["Open WhatsApp", "Search the contact", "Open the chat", "Type the message", "Send it"],
+  },
+  {
+    re: /^whatsapp pe\s+(\S+)\s+ko\s+(.+?)\s+bhejo$/i,
+    values: (m) => ({ contact: m[1]!, message: m[2]! }),
+    plan: ["Open WhatsApp", "Search the contact", "Open the chat", "Type the message", "Send it"],
+  },
   {
     re: /^(?:message|text|send)\s+(\S+)\s+(?:saying|that|with)\s+(.+?)(?:\s+on\s+whatsapp)?$/i,
     values: (m) => ({ contact: m[1]!, message: m[2]! }),
@@ -249,4 +260,14 @@ export const routeSkillPolicy: Policy = (req) => {
   const pick = action === "other" ? undefined
     : skills.find((s) => s.kind === action && ((site === "none" && anySite) || s.sites.some((x) => x === site || x.endsWith(`.${site}`))));
   return { skill_id: pick?.id ?? "none", site, order_action: action, skill_action: pick?.kind ?? "other" };
+};
+
+/**
+ * FIND (skill-describe.md, tool `skill_describe`): the description written at save, from LABELS only. This default says only what the
+ * labels say (the skill's name), five plain ways, one in Hinglish. A scenario replaces it with `model.use({ skill_describe })`.
+ */
+export const skillDescribePolicy: Policy = (req) => {
+  const skill = tagOf(req.text, "skill");
+  const name = (/name: "([^"]*)"/.exec(skill)?.[1] ?? "a task").toLowerCase();
+  return { description: `Does ${name} on the site it was learned on.`, examples: [`do ${name}`, `${name} please`, `run the ${name} task`, `${name} karo`, `can you do ${name} for me`] };
 };

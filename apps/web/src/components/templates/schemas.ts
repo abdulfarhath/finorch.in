@@ -421,6 +421,22 @@ const textBase = withFacts(
       closed: z.literal(true).optional(),
     }).optional(),
     /**
+     * FIND (layer 4): the finder is not sure which saved skill the order means: "Use <name>?" [Yes] [Other skill] [Learn new].
+     * `subagentId` = the candidate; `others` = the skills under [Other skill]. The order text stays here (never sent back by the client).
+     * Code only: the router drops it from an AI card.
+     */
+    pick: z.strictObject({
+      subagentId: Id,
+      name: Short,
+      taskText: z.string().min(1).max(200),
+      others: z.array(z.strictObject({ subagentId: Id, name: Short })).max(12),
+      agentId: Id.optional(),
+      startUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+      orderAction: z.enum(ROUTE_ACTIONS).optional(),
+      /** An answer was given (or a run started here): the question is over, the buttons are hidden. */
+      closed: z.literal(true).optional(),
+    }).optional(),
+    /**
      * EXT (lane X): the order asks for MORE than the saved skill does: [Use skill + learn the extra] (extend_start),
      * [Learn from scratch] (teach_start) and [Just replay] (run_start). Code only; it never starts a run by itself.
      * `repeatCount` is read by code on the server at the press (a stored number, never the client's).

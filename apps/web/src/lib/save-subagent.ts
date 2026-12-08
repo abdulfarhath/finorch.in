@@ -21,6 +21,7 @@ import { loadAgents } from "./shell-data";
 import { liveFiles, versionFiles } from "./skill-pages";
 import { keywordTokens, recipeTexts } from "./teach-check";
 import { similarSkill } from "./similar-skill";
+import { describeSkill } from "./skills/find/describe";
 
 /** Same shape as the `subagent_save` template action (components/templates/actions.ts). */
 export const zSave = z.strictObject({
@@ -32,6 +33,14 @@ export const zSave = z.strictObject({
   ]),
 });
 type SaveInput = z.infer<typeof zSave>;
+
+/**
+ * FIND (layer 2): one small-model call writes the skill version's description (labels only, checked by code). It never stops a
+ * save: a model failure or a refused answer leaves no description, and the skill is described the first time it is listed.
+ */
+async function describeAfterSave(tx: Tx, userId: string, skillId: string): Promise<void> {
+  try { await describeSkill(tx, { userId }, skillId); } catch { /* the save stands; the lazy backfill tries again */ }
+}
 
 /** A refusal the user can read (draft gone, already signed, agent gone, check failed). */
 export class SaveRefused extends Error {}
@@ -96,6 +105,7 @@ export async function saveDraft(
 
   const signed = await deps.sign(tx, { skillId: skill.id, userId });
   await auditAs(tx, who, "skill.approve", signed.id, `v${signed.version} · ${signed.contentHash.slice(0, 12)}`);
+  await describeAfterSave(tx, userId, signed.id);
   return { subagentId: sub.id, skillId: signed.id, version: signed.version, status: signed.status };
 }
 
@@ -139,6 +149,7 @@ export async function updateFromDraft(
   }).catch(() => false);
   if (!gone) await tx.update(skills).set({ status: "retired" }).where(eq(skills.id, draft.id));
   await auditAs(tx, who, "skill.update", signed.id, `v${signed.version} · ${signed.contentHash.slice(0, 12)}`);
+  await describeAfterSave(tx, userId, signed.id);
   return { subagentId: target.id, skillId: signed.id, version: signed.version, name: target.name };
 }
 

@@ -4,7 +4,7 @@
  * (owner_only on agents, subagents, skills, runs) keeps other users' rows out. Names, counts and a date only:
  * never a value (R2, R3). A learning run with no saved subagent yet belongs to no agent and is not counted.
  */
-import { agents, asc, desc, eq, runs, skills, subagents, type Tx } from "@orchesh/db";
+import { agents, asc, desc, eq, isNull, runs, skills, subagents, type Tx } from "@orchesh/db";
 import type { AgentPalette, AvatarState, RunStatus } from "@orchesh/shared";
 // Relative import (not "@/"): the node test runner does not resolve the app alias.
 import { AVATAR_WHO, avatarWhoFor } from "../components/Avatar";
@@ -47,7 +47,7 @@ export type AgentsPage = { agents: AgentCard[]; totals: { running: number; waiti
 export async function loadAgentsPage(tx: Tx): Promise<AgentsPage> {
   const list = await tx.select({ id: agents.id, name: agents.name, slug: agents.slug }).from(agents).orderBy(asc(agents.createdAt));
   const subs = await tx.select({ id: subagents.id, agentId: subagents.agentId, name: subagents.name })
-    .from(subagents).orderBy(asc(subagents.createdAt));
+    .from(subagents).where(isNull(subagents.mergedInto)).orderBy(asc(subagents.createdAt)); // FIND: a merged-away skill is retired, not listed
   // Newest first, so the first match per agent is its newest run.
   const recent = await tx.select({
     status: runs.status, updatedAt: runs.updatedAt, agentId: subagents.agentId, subagent: subagents.name,

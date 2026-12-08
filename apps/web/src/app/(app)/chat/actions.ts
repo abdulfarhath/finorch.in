@@ -19,7 +19,7 @@ import {
   putRunValue, saveRunFeedback, activeRunForChat, claimEvent, chatAgentSkill, chatTab, setChatAgentSkill, setParkedRun, subagents, transition, workSessions, memories, messages, sql, type Tx,
 } from "@orchesh/db";
 import {
-  CONTROL_TERMS, DECK_TERMS, EXTEND_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
+  CONTROL_TERMS, DECK_TERMS, EXTEND_TERMS, FIND_TERMS, RELEARN_TERMS, FEEDBACK_TERMS, labelOfName, isSessionValueName, SAVE_SUBAGENT_TERMS, zRunFeedback, zRunMode, zRunStatus, type DispatchInput, type RuleVerdict, type RunStatus,
   SKILL_MSG_TERMS
 } from "@orchesh/shared";
 import { zTemplateAction } from "@/components/templates/actions";
@@ -47,6 +47,8 @@ import { applyRunMode, isGovHost, modeForHosts } from "@/lib/gov";
 import { runName } from "@/lib/list-format";
 import { fillFromOrder, proposeFromOrder } from "@/lib/order-values";
 import { extendCard, knownCard } from "@/lib/known-subagent";
+import { askCard, closePickCards, resolvePick } from "@/lib/skills/find/ask";
+import { notePhrasing } from "@/lib/skills/find/store";
 import { beginExtend, canExtend, setRepeatCount } from "@/lib/engine/extend";
 import { REPEAT_COUNT_NAME, REPEAT_MAX } from "@/lib/engine/extend-types";
 import { repeatCountOf } from "@/lib/engine/repeat";
@@ -803,6 +805,12 @@ async function chatOrderAction(tx: Tx, chatId: string): Promise<RouteAction | nu
   return a && (ROUTE_ACTIONS as readonly string[]).includes(a) ? (a as RouteAction) : null;
 }
 
+/** FIND: the start page of the site the finder read, for [Learn new] (none when it read no site). */
+const startUrlOf = (site: string | null | undefined): { startUrl?: string } => {
+  const u = site ? siteStartUrl(site) : undefined;
+  return u ? { startUrl: u } : {};
+};
+
 async function firstOrder(tx: Tx, user: { id: string }, chatId: string, o: { text: string; agentId?: string; sessionId?: string; echo: boolean }) {
   const noted: { action?: RouteAction } = {};
   const out = await firstOrderRouted(tx, user, chatId, o, noted);
@@ -828,6 +836,11 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   // D-rev27 (B): read even with no saved skill (needSite), so the order's action is kept with the run it starts.
   const pick = await routeSkill(tx, { userId: user.id, sessionId: session.id }, text, { needSite: true });
   noted.action = pick.action;
+  if (pick.ask) {
+    // FIND (layer 4): not sure which saved skill this order means: ask (also in free mode; the owner chose to be asked).
+    await appendCard(tx, user.id, "assistant", askCard(pick.ask, { taskText: text, ...(agentId ?? chatAgent ? { agentId: agentId ?? chatAgent! } : {}), ...(startUrlOf(pick.site)), ...(pick.action ? { orderAction: pick.action } : {}) }), { chatId });
+    return { chatId, checking: [] as string[] };
+  }
   if (pick.skill) {
     // D-rev25 (1, RC-9): a due skill is learned again here too (a new chat), never offered with [run it].
     const r = await relearnRoute(tx, user, chatId, pick.skill.id, { taskText: text, agentId: agentId ?? chatAgent ?? undefined, site: pick.site });
@@ -934,6 +947,11 @@ async function nextRunRouted(
   const chat = await chatAgentSkill(tx, chatId);
   const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site, prev: await chatOrderAction(tx, chatId) });
   noted.action = pick.action;
+  if (pick.ask) {
+    // FIND (layer 4): not sure which saved skill this order means: ask before anything runs (also in free mode).
+    await appendCard(tx, user.id, "assistant", askCard(pick.ask, { taskText: n.text, ...(n.agentId ?? chat?.agentId ? { agentId: n.agentId ?? chat!.agentId! } : {}), ...(startUrlOf(pick.site)), ...(pick.action ? { orderAction: pick.action } : {}) }), { chatId });
+    return { chatId, checking: [] as string[] };
+  }
   if ((pick.askApp || (pick.failed && n.site)) && !n.newSite) {
     // D-rev26/27: no site named, no saved skill does it, and it is not this chat's stored action (or the route failed,
     // or the action is unclear): one question with code-built options; never typed into this chat's site.
@@ -1195,9 +1213,14 @@ async function startSubagentRun(tx: Tx, user: { id: string }, chatId: string, su
   await auditAs(tx, who(user), "run.create", created.id, `session ${session.id} · subagent ${subagentId} · ${mode}`);
   await appendCard(tx, user.id, "assistant", { t: "run_progress", v: 1, data: { runId: created.id } }, { chatId });
   if (goal && created.skillId) {
-    for (const x of await fillFromOrder(tx, { userId: user.id, sessionId: session.id, runId: created.id }, goal, await skillValueItems(tx, created.skillId), { replace: true })) {
+    const items = await skillValueItems(tx, created.skillId);
+    const filled = await fillFromOrder(tx, { userId: user.id, sessionId: session.id, runId: created.id }, goal, items, { replace: true });
+    for (const x of filled) {
       await appendCard(tx, user.id, "assistant", textCard(`Used “${x.quote}” from your order as ${x.label}.`), { chatId });
     }
+    // FIND (layer 1): this order ran this skill: its template (every value named, none left; verified by code) is remembered.
+    // A savepoint: a refusal or a failure here never stops the run.
+    await tx.transaction((sp) => notePhrasing(sp, { userId: user.id, subagentId, runId: created.id, order: goal, quotes: filled.map((f) => ({ name: f.name, quote: f.quote })), items })).catch(() => null);
   }
   // The page the soldier's training started on: the extension opens it when no tab of the site is open.
   const startUrl = await subagentStartUrl(tx, subagentId);
@@ -1330,6 +1353,7 @@ const OFFER_CLOSED = "This offer is closed: a run already started from it.";
 async function closeKnownCards(tx: Tx, chatId: string): Promise<void> {
   await tx.execute(sql`update messages set card = jsonb_set(card, '{data,known,closed}', 'true'::jsonb)
     where chat_id = ${chatId} and card->'data'->'known' is not null and card->'data'->'known'->'closed' is null`);
+  await closePickCards(tx, chatId); // FIND: the ask card is the same kind of offer
   // EXT: the extend card is the same kind of offer: once a run started here it is over (a second press is refused).
   await tx.execute(sql`update messages set card = jsonb_set(card, '{data,extend,closed}', 'true'::jsonb)
     where chat_id = ${chatId} and card->'data'->'extend' is not null and card->'data'->'extend'->'closed' is null`);
@@ -1542,8 +1566,15 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   // CORE3-VALS: the order's own values (contact, message, count, search term) are saved before step 1, not one by one when
   // the explorer happens to name them. An AI failure leaves the run as it was (the explorer still asks for a missing one).
   if (!demo && !t.relearn) { // a re-learn fills its values through the skill's own items
-    for (const x of await proposeFromOrder(tx, { userId: user.id, sessionId: session.id, runId }, t.taskText)) {
+    const proposed = await proposeFromOrder(tx, { userId: user.id, sessionId: session.id, runId }, t.taskText);
+    for (const x of proposed) {
       await appendCard(tx, user.id, "assistant", textCard(`Used “${x.quote}” from your order as ${x.label}.`), { chatId });
+    }
+    // FIND (layer 1): an extend order is a phrasing of the skill it extends (kind "extends": the model still reads it).
+    if (t.extend) {
+      const [live] = await tx.select({ id: skills.id }).from(skills).where(and(eq(skills.subagentId, t.extend.extendOf), eq(skills.status, "approved"))).limit(1);
+      const items = live ? await skillValueItems(tx, live.id) : [];
+      await tx.transaction((sp) => notePhrasing(sp, { userId: user.id, subagentId: t.extend!.extendOf, runId, order: t.taskText, quotes: proposed.map((f) => ({ name: f.name, quote: f.quote })), items, fit: "extends" })).catch(() => null);
     }
   }
   // EXT: after the values are filled (as the re-learn does): the plan of the saved steps, the loop, the explorer's guide.
@@ -2074,6 +2105,28 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         });
         if (!out) return { error: "This question is closed." };
         return paths({ status: out });
+      }
+
+      case "skill_pick": {
+        // FIND (layer 4): the answer to "Use <skill>?". The order, the candidate and the list come from the stored card; the
+        // client sent only its choice and one id (checked against the card's own list). [Yes] / [Other skill] run it as [run it]
+        // does (the run writes the phrasing, so the same words never ask again); [Learn new] starts training.
+        if (!where.messageId) return { error: "Invalid action." };
+        const messageId = where.messageId;
+        const r = await inChat((tx, _u, c) => resolvePick(tx, c, messageId, a));
+        if (!r.ok) return { error: r.why === "closed" ? FIND_TERMS.closed : FIND_TERMS.gone };
+        if (r.run === null) {
+          const started = await inChat((tx, user, c) => startTraining(tx, user, c, {
+            taskText: r.offer.taskText, agentId: r.offer.agentId, startUrl: r.offer.startUrl, ...(r.offer.orderAction ? { orderAction: r.offer.orderAction } : {}),
+          }));
+          return paths(started);
+        }
+        const run = r.run;
+        return controlChat(where, () => ({
+          via: "button", id: pressId(messageId, `skill_pick:${run}`),
+          intent: { intent: "new_order", order: r.offer.taskText },
+          skill: { subagentId: run, order: r.offer.taskText, ...(r.offer.orderAction ? { orderAction: r.offer.orderAction } : {}) },
+        }));
       }
 
       case "extend_start": {

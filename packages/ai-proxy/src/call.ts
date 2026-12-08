@@ -22,7 +22,9 @@ const MAX_TOKENS: Record<PromptName, number> = {
   // explorer: one small `act` tool call (reason ≤ 120 chars); measured 97–369 output tokens per call (D-102).
   explorer: 600, "recipe-tidy": 2_000, "orchestrator-v21": 800, "order-values": 400, "order-propose": 600, "order-site": 500,
   // D-rev21: one small route_skill call (a skill id, a host and two action words).
-  "route-skill": 200,
+  "route-skill": 240, // + one confidence word (FIND)
+  // FIND: one line + 5 short orders (the description written at save).
+  "skill-describe": 600,
   // M10 I1: one short chat reply (<= 600 chars) + at most 2 small tool calls. M12: a plan (8 x 80 chars) or choices fit too.
   brain: 900,
   // M12 J9: one summary of <= 600 characters.

@@ -1,0 +1,118 @@
+/**
+ * FIND layer 2: ONE small-model call when a skill version is saved or approved (`prompts/system/skill-describe.md`,
+ * purpose `route`, code-built forced tool `skill_describe`, one ai_usage row, R11). The model reads LABELS only: the
+ * skill's name, its sites and its step labels (R2, R3). Code validates the answer (describe-check.ts: shape, length caps,
+ * no value of the run, no value the user holds anywhere) and stores it on the skill version (skills.description /
+ * desc_examples). Skills saved before this lane are described lazily, the first time they are listed (`describeMissing`).
+ */
+import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
+import { and, anyValueCheck, asc, desc, eq, isNotNull, isNull, loadVerifiedSkill, readRunValueForTyping, runs, runValues, skills, subagents, type Tx } from "@orchesh/db";
+import { isSecretName, zAiPurpose } from "@orchesh/shared";
+import { checkDescribed, zDescribe, type Description } from "./describe-check";
+import { cleanHost } from "../../site-check";
+
+/** Skills described at most in one listing (a listing never costs more than this many calls). */
+export const BACKFILL_PER_LIST = 3;
+const LABELS_MAX = 30;
+const LABEL_CHARS = 60;
+
+const tool: CodeTool = {
+  name: "skill_describe",
+  description: "One plain line about the skill and exactly 5 ways a user might ask for it (two in Hinglish).",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["description", "examples"],
+    properties: {
+      description: { type: "string", maxLength: 200 },
+      examples: { type: "array", minItems: 3, maxItems: 8, items: { type: "string", maxLength: 120 } },
+    },
+  },
+};
+
+/** The labels the model reads: name, sites, step labels. Never a value. */
+export async function describeInput(tx: Tx, skillId: string): Promise<string | null> {
+  try {
+    const sk = await tx.transaction((sp) => loadVerifiedSkill(sp, skillId));
+    const [row] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, sk.skill.subagentId)).limit(1);
+    const labels = new Set<string>();
+    for (const s of sk.recipe.steps) {
+      const l = s.target?.label[0] ?? s.intent;
+      if (l) labels.add(l.replace(/\s+/g, " ").trim().slice(0, LABEL_CHARS));
+    }
+    for (const f of Object.values(sk.fieldmap)) if (f.label) labels.add(f.label.replace(/\s+/g, " ").trim().slice(0, LABEL_CHARS));
+    const sites = sk.recipe.domains.map(cleanHost).filter((h): h is string => h !== null);
+    const q = (s: string) => JSON.stringify(s);
+    return [`name: ${q((row?.name ?? sk.recipe.name).slice(0, 80))}`, `sites: ${sites.join(", ") || "-"}`,
+      `step labels: ${[...labels].slice(0, LABELS_MAX).map(q).join(", ") || "-"}`].join("\n");
+  } catch {
+    return null; // a skill that does not verify is not described
+  }
+}
+
+/** Every value a run of this skill held (decrypted for this check only, never logged), for the validation. */
+async function heldValues(tx: Tx, skillId: string): Promise<string[]> {
+  const rows = await tx.select({ runId: runValues.runId, name: runValues.name }).from(runValues)
+    .innerJoin(runs, eq(runs.id, runValues.runId)).where(eq(runs.skillId, skillId)).limit(200);
+  const out: string[] = [];
+  for (const r of rows) {
+    if (isSecretName(r.name)) continue;
+    const v = await readRunValueForTyping(tx, r.runId, r.name);
+    if (v?.value) out.push(v.value);
+  }
+  return out;
+}
+
+/** Does any word, or any two next words, of `texts` equal a value the user holds anywhere? (hash check, no decrypt) */
+export async function holdsAnyValue(tx: Tx, userId: string, texts: readonly string[]): Promise<boolean> {
+  const is = await anyValueCheck(tx, userId);
+  for (const t of texts) {
+    const w = t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    for (let i = 0; i < w.length; i++) {
+      if (is(w[i]!) || (i + 1 < w.length && is(`${w[i]} ${w[i + 1]}`))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Describes one skill version. Stores nothing and returns null when the model fails or code refuses the answer (the
+ * ai_usage row stays in the caller's tx). `ctx.sessionId` is optional (a listing has none).
+ */
+export async function describeSkill(
+  tx: Tx, ctx: { userId: string; sessionId?: string }, skillId: string,
+): Promise<Description | null> {
+  const skill = await describeInput(tx, skillId);
+  if (!skill) return null;
+  let raw: unknown;
+  try {
+    ({ output: raw } = await call(
+      { purpose: zAiPurpose.enum.route, prompt: "skill-describe", schema: zDescribe, tool, vars: { skill } },
+      { tx, userId: ctx.userId, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) },
+    ));
+  } catch (e) {
+    if (e instanceof AiError) return null;
+    throw e;
+  }
+  const ok = checkDescribed(raw, await heldValues(tx, skillId));
+  if (!ok) return null;
+  if (await holdsAnyValue(tx, ctx.userId, [ok.description, ...ok.examples])) return null;
+  await tx.update(skills).set({ description: ok.description, descExamples: ok.examples, describedAt: new Date() }).where(eq(skills.id, skillId));
+  return ok;
+}
+
+/** The newest approved, signed skill versions of the user with no description yet (oldest skill first). */
+export async function undescribed(tx: Tx, limit: number): Promise<string[]> {
+  const rows = await tx.select({ id: skills.id, sub: skills.subagentId }).from(skills)
+    .innerJoin(subagents, eq(subagents.id, skills.subagentId))
+    .where(and(eq(skills.status, "approved"), isNotNull(skills.kmsSignature), isNull(skills.describedAt), isNull(subagents.mergedInto)))
+    .orderBy(asc(skills.createdAt), desc(skills.version));
+  return rows.slice(0, limit).map((r) => r.id);
+}
+
+/** Lazy backfill: describes up to BACKFILL_PER_LIST saved skills that have none. A failed one is tried again next listing. */
+export async function describeMissing(tx: Tx, ctx: { userId: string; sessionId?: string }): Promise<number> {
+  let n = 0;
+  for (const id of await undescribed(tx, BACKFILL_PER_LIST)) if (await describeSkill(tx, ctx, id)) n++;
+  return n;
+}

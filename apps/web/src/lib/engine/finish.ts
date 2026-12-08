@@ -15,6 +15,7 @@ import { draftPlace } from "../teach";
 import { appendRunCard, resultCard } from "./replay-cards";
 import { skillFilesOf } from "./step-saver";
 import { similarSkill, type SimilarSkill } from "../similar-skill";
+import { finderCandidate } from "../skills/find/near";
 import type { FinishExtend, FinishExtendResult } from "./extend-types";
 import { draftSteps, tagsOfRun, type PageSeen } from "./learn-v4";
 
@@ -114,7 +115,11 @@ export async function writeDraft(tx: Tx, d: DraftInput): Promise<string> {
 
   const skill = await writeSkillVersion(tx, { userId: d.userId, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": gates } });
   // D-fixg: a saved skill of the same site and the same action already exists: the card offers [Update] / [Save as new].
-  const similar = await similarSkill(tx, { userId: d.userId, domains: d.domains, action: own?.ls?.orderAction, excludeSubagentId: sub!.id });
+  // FIND: the finder's best skill for this order (its own past orders, its description; no model call) is offered first;
+  // the site-and-action rule below stays the one rule and the one update path (updateFromDraft re-checks it).
+  const near = await finderCandidate(tx, d.goal, sub!.id);
+  const base = { userId: d.userId, domains: d.domains, action: own?.ls?.orderAction, excludeSubagentId: sub!.id };
+  const similar = (near ? await similarSkill(tx, { ...base, only: near }) : null) ?? await similarSkill(tx, base);
   return endWithDraft(tx, d, steps, skill.id, { name, agentId, ...(ask ? { ask } : {}), ...(similar ? { similar } : {}) });
 }
 

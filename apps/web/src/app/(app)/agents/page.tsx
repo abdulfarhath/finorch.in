@@ -6,6 +6,7 @@ import "@/components/agents/agent-tree.css";
 import { buildAgentTree } from "@/lib/agent-tree";
 import { loadAgentsPage } from "@/lib/agents-page";
 import { withRequestUser } from "@/lib/session";
+import { describeMissing } from "@/lib/skills/find/describe";
 import { ImportButton } from "./ImportButton";
 
 export const metadata: Metadata = { title: T.pageTitle };
@@ -20,7 +21,11 @@ const zOpen = z.uuid().optional().catch(undefined);
  */
 export default async function AgentsPage({ searchParams }: { searchParams: Promise<{ open?: string | string[] }> }) {
   const openId = zOpen.parse((await searchParams).open);
-  const { agents } = await withRequestUser((tx) => loadAgentsPage(tx));
+  const { agents } = await withRequestUser(async (tx, user) => {
+    // FIND: skills saved before descriptions existed are described the first time they are listed (at most 3 model calls).
+    await describeMissing(tx, { userId: user.id }).catch(() => 0);
+    return loadAgentsPage(tx);
+  });
   const tree = buildAgentTree({
     agents: agents.map((a) => ({ id: a.id, name: a.name, slug: a.slug, palette: a.palette, state: a.activity.state })),
     skills: agents.flatMap((a) => a.skillList.map((s) => ({ id: s.id, agentId: a.id, name: s.name }))),

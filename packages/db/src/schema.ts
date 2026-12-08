@@ -541,6 +541,8 @@ export const subagents = pgTable("subagents", {
   slug: text("slug").notNull(),
   keywords: text("keywords").array().notNull().default([]),
   examples: text("examples").array().notNull().default([]),
+  /** FIND (0024): the skill this one was merged into; its versions are retired, never deleted. */
+  mergedInto: uuid("merged_into").references((): AnyPgColumn => subagents.id),
 }, (t) => [unique().on(t.agentId, t.slug)]);
 
 export const skills = pgTable("skills", {
@@ -550,8 +552,25 @@ export const skills = pgTable("skills", {
   contentHash: text("content_hash").notNull(),
   kmsSignature: text("kms_signature"),
   status: text("status").notNull().default("draft"), // draft | approved | retired
+  /** FIND (0024): one line + ways to ask, from labels only (lib/skills/find/describe.ts). Not signed (R8 signs id, version, hash). */
+  description: text("description"),
+  descExamples: text("desc_examples").array().notNull().default([]),
+  describedAt: ts("described_at"),
   ...approval(),
 }, (t) => [unique().on(t.subagentId, t.version)]);
+
+/**
+ * FIND (0024): the user's own past orders as templates (every value replaced by its name: "msg {contact} {message}").
+ * Written only when code verified that no order value is left in the text; one skill per template per user.
+ */
+export const orderPhrasings = pgTable("order_phrasings", {
+  ...owned(),
+  subagentId: uuid("subagent_id").notNull().references(() => subagents.id),
+  template: text("template").notNull(),
+  fit: text("fit").$type<"same" | "extends">().notNull().default("same"),
+  uses: integer("uses").notNull().default(1),
+  lastUsedAt: ts("last_used_at").notNull().defaultNow(),
+}, (t) => [unique().on(t.userId, t.template)]);
 
 export const skillFiles = pgTable("skill_files", {
   ...owned(),
