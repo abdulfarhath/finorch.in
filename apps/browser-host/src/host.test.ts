@@ -341,8 +341,8 @@ test("chrome launch: Chrome is spawned under another uid and gid than the host, 
   }) as never;
   const root = mkdtempSync(join(tmpdir(), "finorch-uid-"));
   const chowned: [string, number, number][] = [];
-  const host = process.getuid!();
-  const ids = { uid: host + 1, gid: (process.getgid?.() ?? 0) + 1 };
+  const host = 4242; // fixed, so the test does not depend on the runner's uid (root in CI sandboxes)
+  const ids = { uid: 4243, gid: 4243 };
   await launchChrome(root, "user-1", "/bin/chrome", fakeSpawn, { ids, proxy: "http://127.0.0.1:9", fsOps: { chown: ((p: string, u: number, g: number) => void chowned.push([p, u, g])) as never, chmod: chmodSync } });
   const c = calls[0]!;
   assert.notEqual(c.o.uid, host, "not the host's uid");
@@ -355,10 +355,11 @@ test("chrome launch: Chrome is spawned under another uid and gid than the host, 
   assert.ok(!calls[1]!.args.some((a) => a.startsWith("--proxy-server")));
   const dir = c.args.find((a) => a.startsWith("--user-data-dir="))!.slice(16);
   assert.equal(statSync(dir).mode & 0o777, 0o700, "profile dir: owner only");
-  assert.deepEqual(chowned, [[dir, ids.uid, ids.gid]], "owned by the chrome uid");
-  assert.throws(() => chromeIds({ CHROME_UID: String(host) } as never, host), /differ/);
+  assert.deepEqual(chowned.at(-1), [dir, ids.uid, ids.gid], "owned by the chrome uid in the end");
+  assert.throws(() => chromeIds({ CHROME_UID: "4242" } as never, host), /differ/);
   assert.throws(() => chromeIds({ CHROME_UID: "0" } as never, host), /above 0/);
   assert.deepEqual(chromeIds({ CHROME_UID: "1001" } as never, host), { uid: 1001, gid: 1001 });
+  assert.deepEqual(chromeIds({ CHROME_UID: "1001", CHROME_GID: "2002" } as never, host), { uid: 1001, gid: 2002 });
   assert.equal(chromeIds({} as never, host), undefined);
 });
 
@@ -512,7 +513,39 @@ test("chrome launch: chmod runs BEFORE chown (root keeps no CAP_FOWNER), and the
   }) as never;
   const root = mkdtempSync(join(tmpdir(), "finorch-order-"));
   await launchChrome(root, "user-1", "/bin/chrome", fakeSpawn, { ids: { uid: process.getuid!() + 1, gid: 7 }, fsOps: { chown: (() => void order.push("chown")) as never, chmod: ((p: string, m: number) => (order.push("chmod"), chmodSync(p, m))) as never } });
-  assert.deepEqual(order, ["chmod", "chown"]);
+  assert.deepEqual(order, ["chown", "chmod", "chown"], "root first takes the dir (CAP_CHOWN), chmods its own dir, then hands it to chrome");
+});
+
+// relaunch-no-fowner
+test("chrome launch: a dir already 700 and owned by the chrome uid is left alone (root has no CAP_FOWNER); any other state goes chown-chmod-chown", async () => {
+  const fakeSpawn = ((_b: string, args: string[]) => {
+    writeFileSync(join(args.find((a) => a.startsWith("--user-data-dir="))!.slice(16), "DevToolsActivePort"), "1\n/x\n");
+    return { exitCode: null, kill() {} };
+  }) as never;
+  const root = mkdtempSync(join(tmpdir(), "finorch-relaunch-"));
+  const ids = { uid: 4243, gid: 4244 };
+  // a fake file owner: root (uid 0) may chmod only what it owns, like a root without CAP_FOWNER
+  const st = { mode: 0o40700, uid: ids.uid, gid: ids.gid };
+  const log: string[] = [];
+  const fsOps = {
+    stat: () => ({ ...st }),
+    chown: ((_p: string, u: number, g: number) => (log.push(`chown ${u}`), (st.uid = u), (st.gid = g))) as never,
+    chmod: ((_p: string, m: number) => {
+      if (st.uid !== 0) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      log.push("chmod");
+      st.mode = 0o40000 | m;
+    }) as never,
+  };
+  await launchChrome(root, "u", "/bin/chrome", fakeSpawn, { ids, fsOps });
+  assert.deepEqual(log, [], "already 700 and the chrome uid's: no chmod, no chown");
+  st.mode = 0o40755; // wrong mode, owned by chrome: must not throw EPERM
+  await launchChrome(root, "u", "/bin/chrome", fakeSpawn, { ids, fsOps });
+  assert.deepEqual(log, ["chown 0", "chmod", `chown ${ids.uid}`]);
+  assert.equal(st.mode & 0o777, 0o700);
+  log.length = 0;
+  st.uid = 99; // another owner
+  await launchChrome(root, "u", "/bin/chrome", fakeSpawn, { ids, fsOps });
+  assert.deepEqual(log, ["chown 0", "chmod", `chown ${ids.uid}`]);
 });
 
 // takeover-hold-not-renewable

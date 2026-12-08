@@ -34,8 +34,10 @@ services:
       - "host.docker.internal:host-gateway"
     # Chrome's sandbox (--no-sandbox is OFF) needs user namespaces. Docker's DEFAULT seccomp profile allows clone/unshare with
     # new namespaces only when the container has CAP_SYS_ADMIN, so we add that one capability (documented trade-off, SHORTCUTS 322):
-    # it is in the container's bounding set, but Chrome runs as uid 1001 and keeps no capability across the uid switch, and the
-    # host (root) never runs page content. No custom seccomp profile is shipped (owner decision, 8 Dec 2026).
+    # it is in the container's bounding set, but Chrome runs as uid 1001 and keeps no capability across the uid switch. The host
+    # process itself is root WITH SYS_ADMIN and DOES run page-influenced code: every user's extension worker runs in a vm in this
+    # process (not a security boundary, SHORTCUTS 315). Dropping SYS_ADMIN from the host's own sets while Chrome keeps user
+    # namespaces was NOT done: it could not be verified without Docker here (SHORTCUTS 322 has the upgrade path). No custom seccomp profile is shipped (owner decision, 8 Dec 2026).
     # no-new-privileges is kept: it only blocks gaining privilege by exec-ing a setuid / file-capability binary. The host
     # (already root, with SETUID/SETGID) switches the Chrome child's uid inside spawn() BEFORE exec, which no-new-privileges
     # does not forbid; Chrome's own sandbox is the user-namespace one, not the setuid chrome-sandbox helper.
@@ -44,7 +46,7 @@ services:
     # The host process is root only to start Chrome as the `chrome` user and to own its profile dirs: it keeps just the
     # capabilities for that: SETUID/SETGID (switch user), CHOWN (give the profile dir to uid 1001), DAC_OVERRIDE (root must open
     # files inside the 700 profile dir that the chrome uid owns: DevToolsActivePort), KILL (stop Chrome), SYS_ADMIN (above).
-    # FOWNER is NOT kept: chmod runs BEFORE chown (chrome-launch.ts), so root never chmods a file it no longer owns.
+    # FOWNER is NOT kept: a profile dir already 700 and the chrome uid's is left alone; otherwise root chowns it to itself (CAP_CHOWN), chmods, and chowns it back (chrome-launch.ts).
     # shortcut: a root launcher process would let the host itself run unprivileged (SHORTCUTS 321); not done yet.
     cap_drop:
       - ALL

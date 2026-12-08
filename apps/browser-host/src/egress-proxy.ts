@@ -5,6 +5,7 @@
 // Only ports 80 and 443 (plus EGRESS_EXTRA_PORTS) are allowed: no mail, databases or admin ports. A handler never throws: a
 // bad request from Chrome (a page can make it send odd ones) gets 400 / 403 / 502, and the host process keeps running.
 import { type Server, createServer, request } from "node:http";
+import type { Duplex } from "node:stream";
 import { type Socket, connect } from "node:net";
 import { type Resolve, dnsResolve, isBlockedIp } from "./ssrf.ts";
 
@@ -37,6 +38,15 @@ export async function startEgressProxy(o: EgressOptions = {}): Promise<EgressPro
   const idleMs = o.idleMs ?? 120_000;
   const maxConns = o.maxConns ?? 256;
   const headerMs = o.headerMs ?? 10_000;
+  /** Refuse and close for good: end() only half-closes, so an allowHalfOpen peer would keep the slot; destroy after the flush, and after a short timer if it never flushes. */
+  const refuse = (c: Duplex, msg: string): void => {
+    if (c.destroyed) return;
+    const t = setTimeout(() => c.destroy(), 1_000);
+    t.unref();
+    c.once("close", () => clearTimeout(t));
+    if (c.writable) c.end(msg, () => c.destroy());
+    else c.destroy();
+  };
   const portOk = (p: string | number): number | null => {
     const n = typeof p === "number" ? p : /^\d{1,5}$/.test(p) ? Number(p) : NaN;
     return Number.isInteger(n) && ports.has(n) ? n : null;
@@ -80,28 +90,35 @@ export async function startEgressProxy(o: EgressOptions = {}): Promise<EgressPro
   server.on("connection", (c: Socket) => {
     c.on("error", () => undefined);
   });
-  server.on("clientError", (_e, c) => (c.writable ? c.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n") : c.destroy()));
+  server.on("clientError", (e: NodeJS.ErrnoException, c) => refuse(c, e.code === "HPE_HEADER_OVERFLOW" ? "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n" : "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"));
+  let dropLogged = false;
+  server.on("drop", () => {
+    if (dropLogged) return;
+    dropLogged = true;
+    console.warn(`egress proxy: connection cap (${maxConns}) reached, new connections are dropped`);
+  });
   server.on("connect", (req, client: Socket, head) => {
     client.on("error", () => client.destroy());
+    client.setTimeout(connectMs * 3, () => client.destroy()); // a CONNECT still unanswered after the DNS and connect limits is dropped (replaced by the idle timer once the tunnel is open)
     void (async () => {
       try {
         const m = /^(\[[^\]]+\]|[^:\s]+):(\d{1,6})$/.exec(req.url ?? "");
-        if (!m) return void client.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        if (!m) return void refuse(client, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
         const port = portOk(m[2]!);
-        if (port === null) return void client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        if (port === null) return void refuse(client, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
         const ip = await pick(m[1]!);
-        if (!ip) return void client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        if (!ip) return void refuse(client, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
         let open = false;
         const up: Socket = connect({ port, host: ip });
         const fail = () => {
-          if (!open && !client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
           up.destroy();
-          client.destroy();
+          if (!open) refuse(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+          else client.destroy();
         };
         up.setTimeout(connectMs);
         up.on("timeout", fail);
         up.on("error", fail);
-        up.on("close", () => client.destroy());
+        up.on("close", () => open && client.destroy()); // before the tunnel opens, fail() answers 502 and refuse() closes
         client.on("close", () => up.destroy());
         up.once("connect", () => {
           open = true;

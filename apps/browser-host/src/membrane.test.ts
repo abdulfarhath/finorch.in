@@ -91,7 +91,7 @@ const PROBES = [
   `new URL("http://a").searchParams.constructor.constructor("return typeof process")()`,
   `Object.getPrototypeOf(chrome.later).constructor.constructor("return typeof process")()`,
   `Promise.resolve().then.constructor("return typeof process")()`,
-  `fetch("http://127.0.0.1:1/").constructor.constructor("return typeof process")()`,
+  `(() => { const p = fetch("http://127.0.0.1:1/"); p.catch(() => undefined); return p.constructor.constructor("return typeof process")(); })()`,
   `Object.getPrototypeOf(async function () {}).constructor("return typeof process")().then((x) => x)`,
   `(() => { const S = Promise[Symbol.species]; return S.constructor("return typeof process")(); })()`,
   `new (Promise.resolve().constructor)(() => {}).constructor.constructor("return typeof process")()`,

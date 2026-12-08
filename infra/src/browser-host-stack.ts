@@ -95,7 +95,7 @@ export class BrowserHostStack extends cdk.Stack {
         HOST_BIND: "0.0.0.0",
         HOST_PORT: String(HOST_PORT),
         PROFILE_ROOT: "/data/profiles",
-        // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: non-root user, all capabilities dropped, private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with the SYS_ADMIN capability (Docker's default seccomp profile) and the sandbox ON, or one task per user.
+        // shortcut: Chrome runs with --no-sandbox here, on purpose — Fargate cannot give the container SYS_ADMIN or a custom seccomp profile, and Chrome's sandbox needs user namespaces. Mitigations: Chrome runs under another uid (CHROME_UID) without capabilities (the host process is root with a reduced set: SETUID, SETGID, CHOWN, DAC_OVERRIDE, KILL), private subnet, web-only egress, request filter in Chrome. Upgrade: ECS on EC2 with the SYS_ADMIN capability (Docker's default seccomp profile) and the sandbox ON, or one task per user.
         CHROME_NO_SANDBOX: "1",
       },
       portMappings: [{ containerPort: HOST_PORT }],

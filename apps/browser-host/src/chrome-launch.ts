@@ -2,7 +2,7 @@
 // (--remote-debugging-port=0), never published; the host reads it from DevToolsActivePort in the profile.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, chownSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -80,7 +80,7 @@ export interface LaunchOptions {
   /** `http://127.0.0.1:PORT` of the egress proxy. */
   proxy?: string;
   /** Tests give fakes (chown needs root). */
-  fsOps?: { chown: typeof chownSync; chmod: typeof chmodSync };
+  fsOps?: { chown: typeof chownSync; chmod: typeof chmodSync; stat?: (p: string) => { mode: number; uid: number; gid: number } };
   ids?: { uid: number; gid: number } | undefined;
 }
 
@@ -90,9 +90,15 @@ export async function launchChrome(profileRoot: string, userId: string, bin = pr
   const fsOps = o.fsOps ?? { chown: chownSync, chmod: chmodSync };
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // One profile dir per user, owner-only: with a chrome uid it belongs to that uid, so the host's own files stay out of reach.
-  // chmod BEFORE chown: once the dir belongs to the chrome uid, root (no CAP_FOWNER) could not chmod it any more.
-  fsOps.chmod(dir, 0o700);
-  if (ids) fsOps.chown(dir, ids.uid, ids.gid);
+  // Root has no CAP_FOWNER (dropped), so it cannot chmod a dir that already belongs to the chrome uid. From the 2nd launch the
+  // dir is already 700 and the chrome uid's: nothing to do. Otherwise: chown to root (CAP_CHOWN), chmod (now root's own), chown to chrome.
+  const st = (fsOps.stat ?? statSync)(dir);
+  const done = (st.mode & 0o777) === 0o700 && (!ids || (st.uid === ids.uid && st.gid === ids.gid));
+  if (!done) {
+    if (ids) fsOps.chown(dir, 0, 0);
+    fsOps.chmod(dir, 0o700);
+    if (ids) fsOps.chown(dir, ids.uid, ids.gid);
+  }
   rmSync(join(dir, "DevToolsActivePort"), { force: true });
   const proc = spawnFn(bin, chromeArgs(dir, { noSandbox: sandboxOff(), ...(o.proxy ? { proxy: o.proxy } : {}) }), { stdio: "ignore", env: chromeEnv(dir), ...(ids ? { uid: ids.uid, gid: ids.gid } : {}) });
   const file = join(dir, "DevToolsActivePort");

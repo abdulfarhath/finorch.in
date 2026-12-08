@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { connect } from "node:net";
+import { type Socket, connect } from "node:net";
 import { test } from "node:test";
 import { extraPortsFromEnv, startEgressProxy } from "./egress-proxy.ts";
 
@@ -164,4 +164,41 @@ test("egress proxy: a malformed request line, a header flood and half-open CONNE
     await p.close();
   }
   assert.deepEqual(crashes, [], "no uncaught exception");
+});
+
+// egress-half-open-slots
+test("egress proxy: half-open peers cannot hold the connection slots; refusals close for good and a later client is still answered", async () => {
+  const p = await startEgressProxy({ allowPrivate: true, resolve: async () => ["127.0.0.1"], maxConns: 3, connectMs: 300, headerMs: 30_000 });
+  const port = Number(new URL(p.url).port);
+  const peers: Socket[] = [];
+  try {
+    // three allowHalfOpen peers: a refused CONNECT, a bad CONNECT line, a broken request. They never close their side.
+    for (const req of ["CONNECT example.com:9 HTTP/1.1\r\nHost: x\r\n\r\n", "CONNECT :::: HTTP/1.1\r\n\r\n", "\x00\x01garbage\r\n\r\n"]) {
+      const c = connect({ port, host: "127.0.0.1", allowHalfOpen: true }, () => c.write(req));
+      c.on("error", () => undefined);
+      c.on("data", () => undefined);
+      peers.push(c);
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.ok(peers.every((c) => c.destroyed || c.readableEnded), "the proxy closed every refused peer");
+    assert.match(await raw(port, "CONNECT example.com:9 HTTP/1.1\r\nHost: x\r\n\r\n"), /^HTTP\/1.1 403/, "a later valid client still gets its answer");
+  } finally {
+    for (const c of peers) c.destroy();
+    await p.close();
+  }
+});
+
+// egress-header-option
+test("egress proxy: maxHeaderBytes is OUR option (a 4 KiB header passes the default 16 KiB, is refused at 2 KiB)", async () => {
+  const req = `GET http://example.com:9/ HTTP/1.1\r\nHost: x\r\nX-Pad: ${"a".repeat(4000)}\r\n\r\n`;
+  const big = await startEgressProxy({ allowPrivate: true, resolve: async () => ["127.0.0.1"] });
+  const small = await startEgressProxy({ allowPrivate: true, resolve: async () => ["127.0.0.1"], maxHeaderBytes: 2048 });
+  try {
+    assert.match(await raw(Number(new URL(big.url).port), req), /^HTTP\/1.1 403/, "default limit: parsed and refused for its port");
+    const r = await raw(Number(new URL(small.url).port), req);
+    assert.ok(r === "" || /^HTTP\/1.1 431/.test(r), `small limit: ${r.slice(0, 20)}`);
+  } finally {
+    await big.close();
+    await small.close();
+  }
 });

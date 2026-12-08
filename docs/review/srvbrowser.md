@@ -12,6 +12,8 @@ Takeover keyed per user+run, cleared on run end / viewer close / session close; 
 3. OPEN, TODO(owner): CDK busybox image digest. It could not be determined offline.
 4. Not run: the compose container with SYS_ADMIN + default seccomp (no Docker here). Note: `host.test.ts` "chrome launch: Chrome is spawned under another uid" fails when the tests run as uid 0 (root sandbox) because `chromeIds({CHROME_UID:"0"})` hits the "above 0" error before "differ"; it is a test-environment artifact, not changed by this round.
 
+5. DONE (round 5 fixes, Opus delta review findings): H1 relaunch without CAP_FOWNER (skip when 700 and chrome-owned, else chown 0 / chmod / chown chrome); M1 half-open peers cannot hold proxy slots (refuse() = end + destroy, fallback timer, client timeout 3x connectMs); M2 compose comment and SHORTCUTS 322 corrected, SYS_ADMIN drop from the host NOT done (unverifiable without Docker; documented); L1 host test uses fixed uids; L2 membrane probe fetch rejection handled; L3 header option pinned by test (431); L6 cap-hit logged once; L8 infra comment fixed.
+
 ## Before real users (SHORTCUTS, not blockers for merge)
 - 320: one shared `chrome` uid for all users — a compromised Chrome can read other users' profiles and reach their DevTools ports. Needs one uid or one task per user.
 - 321: host runs as root (needs a small root launcher, then setuid to node).
