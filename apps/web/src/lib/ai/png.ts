@@ -6,7 +6,8 @@
 import { deflateSync, inflateSync } from "node:zlib";
 
 const SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const MAX_PIXELS = 40_000_000;
+/** Decoded size cap: w*h pixels. 8M covers 3840x2160; the extension sends <= 1568 px on the long edge. */
+export const MAX_PIXELS = 8_000_000;
 
 export function decodePng(buf: Buffer): { w: number; h: number; rgba: Uint8Array } | null {
   try {
@@ -27,8 +28,9 @@ export function decodePng(buf: Buffer): { w: number; h: number; rgba: Uint8Array
     }
     const ch = ct === 6 ? 4 : ct === 2 ? 3 : ct === 0 ? 1 : 0;
     if (!ch || w < 1 || h < 1 || w * h > MAX_PIXELS) return null;
-    const raw = inflateSync(Buffer.concat(idat));
     const stride = w * ch;
+    // a PNG bomb (small compressed, huge inflated): inflate stops at the size the header promises (+1 byte so a longer stream is seen)
+    const raw = inflateSync(Buffer.concat(idat), { maxOutputLength: (stride + 1) * h + 1 });
     if (raw.length < (stride + 1) * h) return null;
     const out = new Uint8Array(w * h * 4);
     let prev = new Uint8Array(stride);

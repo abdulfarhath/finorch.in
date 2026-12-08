@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CANARY, gstinCheckChar, verhoeffCheckDigit } from "@orchesh/shared";
-import { findPii, maskPii, maskRequest, scanPii } from "./scan.ts";
+import { findPii, maskPii, maskRequest, scanPii, strings } from "./scan.ts";
 
 /** Synthetic PAN with a valid entity character (4th = P) and one with an invalid one (4th = D). */
 const PAN_OK = "ABCPE1234F";
@@ -171,4 +171,19 @@ test("a canary is never sent: masked when it has a PII shape, else the scan stil
   }
   const name = JSON.stringify(maskRequest({ messages: [{ role: "user", content: CANARY.CANARY_NAME_1 }] }).params);
   assert.ok(scanPii([name]).includes("canary"), "a name canary has no PII shape: it stays and the scan refuses");
+});
+
+test("L6: only an image block of messages[].content is skipped; type:image elsewhere is still scanned", () => {
+  const secret = "ABCPE1234F is the PAN";
+  const img = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo" } };
+  const ok = [...strings({ system: "s", messages: [{ role: "user", content: [{ type: "text", text: "hi" }, img] }] })];
+  assert.ok(!ok.some((x) => x.includes("iVBOR")), "a message image block is skipped");
+  assert.ok(ok.includes("hi"));
+  for (const bad of [
+    { system: [{ type: "image", text: secret }], messages: [] },
+    { messages: [{ role: "user", content: [{ type: "tool_result", content: [{ type: "text", text: "x" }], extra: { type: "image", text: secret } }] }] },
+    { messages: [{ role: "user", content: [{ type: "image", text: "ok" }, { type: "text", text: secret }] }] },
+    { tools: [{ type: "image", description: secret }], messages: [{ role: "user", content: "x" }] },
+    { type: "image", text: secret },
+  ]) assert.ok([...strings(bad)].some((x) => x.includes(secret)), JSON.stringify(bad).slice(0, 60));
 });

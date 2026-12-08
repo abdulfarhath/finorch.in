@@ -25,6 +25,7 @@ import {
   zRunAct,
   zTrace,
   zTraceEvent,
+  withinFrameLimit,
   PROTOCOL_VERSION,
 } from "@orchesh/shared";
 import { z } from "zod";
@@ -1169,7 +1170,8 @@ async function afterSnapshot(runId: string, tabId: number, snap: Taken, x: DoExt
   // CORE2-5 A4: the tab id too: the server pins the run to the tab of its first snapshot (runs.tab_id).
   // Q6: a masked screenshot only when the server asked for this very page (quality mode).
   const shot = x?.shot_ids && x.shot_sig === snap.snapshot.page_sig ? await visionShot(tabId, snap, x.shot_ids).catch(() => undefined) : undefined;
-  send({ t: "snapshot", snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(snap.status !== undefined ? { status: snap.status } : {}), ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}), ...(shot ? { shot } : {}) });
+  // M5: a frame over the server's WebSocket limit would close the socket (1009); the shot is dropped, the snapshot goes alone.
+  send(withinFrameLimit({ t: "snapshot" as const, snapshot: { ...snap.snapshot }, epoch: snap.epoch, tab_id: tabId, ...(snap.status !== undefined ? { status: snap.status } : {}), ...(host && /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(host) ? { host } : {}), ...(shot ? { shot } : {}) }));
   const shown = snap.snapshot;
   // Gate rules over the merged snapshot (all frames): an OTP box in an iframe is a gate of the page.
   const scan = scanGates(shown);

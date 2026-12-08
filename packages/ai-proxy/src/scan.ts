@@ -77,12 +77,29 @@ const MACHINE_IDS = /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 
 const CANARIES = CANARY_VALUES.map((v) => v.toLowerCase());
 
-/** Every string leaf of a value (request params, tool input). */
+/**
+ * Every string leaf of a value (request params, tool input). L6: only a content block of `messages[].content` with
+ * type "image" is skipped (Q6: base64 of a verified masked PNG, apps/web lib/ai/shot.ts); an object that merely says
+ * type:"image" anywhere else (a tool input, a system block, a nested value) is scanned like any other.
+ */
 export function* strings(v: unknown): Generator<string> {
+  const msgs = v && typeof v === "object" ? (v as { messages?: unknown }).messages : undefined;
+  if (!Array.isArray(msgs)) { yield* leaves(v); return; }
+  for (const [k, x] of Object.entries(v as object)) {
+    if (k !== "messages") { yield* leaves(x); continue; }
+    for (const m of msgs) {
+      const c = m && typeof m === "object" ? (m as { content?: unknown }).content : undefined;
+      if (!Array.isArray(c)) { yield* leaves(m); continue; }
+      for (const [mk, mv] of Object.entries(m as object)) {
+        if (mk !== "content") { yield* leaves(mv); continue; }
+        for (const b of c) if (!(b && typeof b === "object" && (b as { type?: unknown }).type === "image")) yield* leaves(b);
+      }
+    }
+  }
+}
+function* leaves(v: unknown): Generator<string> {
   if (typeof v === "string") yield v;
-  // Q6: an image block is base64 of a verified masked PNG (apps/web lib/ai/shot.ts); its text is not words to scan.
-  else if (v && typeof v === "object" && (v as { type?: unknown }).type === "image") return;
-  else if (v && typeof v === "object") for (const x of Object.values(v)) yield* strings(x);
+  else if (v && typeof v === "object") for (const x of Object.values(v)) yield* leaves(x);
 }
 
 /** Names of the patterns that hit; empty = clean. */

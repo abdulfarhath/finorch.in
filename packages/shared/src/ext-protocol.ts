@@ -233,8 +233,22 @@ export const clampMs = (n: number): number => (Number.isFinite(n) ? Math.max(0, 
  * and the worker checked those boxes are black in the image. `masked_ids` = snapshot ids the boxes cover. The server
  * checks all of it again before any model sees the image (lib/ai/shot.ts); a frame that fails is dropped, never kept.
  */
+/**
+ * M5: the server's WebSocket maxPayload (apps/web/server.ts) and the size an extension frame may reach (a margin under it:
+ * above maxPayload the socket closes with 1009 and the extension reconnects forever). A shot that would push the frame past
+ * WS_SAFE_FRAME_BYTES is dropped by the extension; the snapshot goes alone.
+ */
+export const WS_MAX_PAYLOAD = 8 * 1024 * 1024;
+export const WS_SAFE_FRAME_BYTES = 6 * 1024 * 1024;
+/** The frame as sent, minus its `shot` when the serialized frame would be over WS_SAFE_FRAME_BYTES (pure, tested). */
+export function withinFrameLimit<T extends { shot?: unknown }>(frame: T, limit: number = WS_SAFE_FRAME_BYTES): T {
+  if (frame.shot === undefined) return frame;
+  if (new TextEncoder().encode(JSON.stringify(frame)).length <= limit) return frame;
+  const { shot: _dropped, ...rest } = frame;
+  return rest as T;
+}
 export const zShot = z.object({
-  png: z.string().max(6_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  png: z.string().max(3_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   w: z.int().min(1).max(8000), h: z.int().min(1).max(8000),
   dpr: z.number().min(0.5).max(8),
   rects: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).max(5000),
