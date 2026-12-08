@@ -55,6 +55,7 @@ import { finishExtendFlow, liveSkillId, prepareExtendStart } from "@/lib/extend-
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { orderHost, ROUTE_ACTIONS, sameTaskOf, sameTaskRemembered, siteVerdict, type RouteAction, type RouteExtra } from "@/lib/route-skill-check";
 import { setOrderAction, skillOrderAction } from "@/lib/order-action";
+import { tryWorkflowOrder } from "@/lib/workflows/chat";
 import { errorCard, route } from "@/lib/orchestrator";
 import { waitingAsk } from "@/lib/chat-answer";
 import { appendCard, chatOf, textCard, userSession } from "@/lib/orchestrator-chat";
@@ -828,6 +829,8 @@ async function firstOrderRouted(tx: Tx, user: { id: string }, chatId: string, o:
   // is only offered ("I know this one": [run it] [learn again], D-rev20); it never runs unasked. A learning start goes
   // under the chat's agent (RN-2).
   const chatAgent = (await chatAgentSkill(tx, chatId))?.agentId ?? null;
+  // #5: an order that is one of the owner's workflows (by meaning of its name and block labels) starts that workflow.
+  if (await tryWorkflowOrder(tx, user, chatId, text, (t2, words) => appendCard(t2, user.id, "assistant", textCard(words), { chatId }).then(() => undefined))) return { chatId, checking: [] as string[] };
   // D-rev27 (B): read even with no saved skill (needSite), so the order's action is kept with the run it starts.
   const pick = await routeSkill(tx, { userId: user.id, sessionId: session.id }, text, { needSite: true });
   noted.action = pick.action;
@@ -935,6 +938,7 @@ async function nextRunRouted(
   // real id, the skill's site, same action) and the order's site. The site is where the order says the task is done,
   // never a word of the message body ("message ravi saying check amazon" stays in the chat's site).
   const chat = await chatAgentSkill(tx, chatId);
+  if (await tryWorkflowOrder(tx, user, chatId, n.text, (t2, words) => appendCard(t2, user.id, "assistant", textCard(words), { chatId }).then(() => undefined))) return { chatId, checking: [] as string[] };
   const pick = await routeSkill(tx, { userId: user.id }, n.text, { needSite: true, chatSite: n.newSite ? null : n.site, prev: await chatOrderAction(tx, chatId) });
   noted.action = pick.action;
   if ((pick.askApp || (pick.failed && n.site)) && !n.newSite) {

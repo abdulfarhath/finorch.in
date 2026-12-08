@@ -14,6 +14,7 @@ import { setRunStarter } from "@/lib/workflows/executors";
 import { workflowsJob } from "@/lib/jobs/workflows";
 import { workflowStore } from "@/lib/workflows/store";
 import { savedSubagent, waOrder } from "../harness/flows";
+import { intentReply } from "../harness/brain-policy";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -205,6 +206,31 @@ scenario("schedule-runs-workflow", {
 });
 
 // ── more rows of the same lane ─────────────────────────────────────────────────────────────────────────────────
+
+scenario("workflow-chat-order-starts-it", {
+  world: {
+    ...NO_ROTATE, values: { "session.who": { value: "chinnu", label: "Who" }, "session.text": { value: "hi", label: "Text" } },
+    // The scripted brain reads "run my … workflow" as an order (a real model does); routing then meets the workflow.
+    brainWords: (msg, _state, req) => (/workflow$/i.test(msg) ? intentReply(req, { intent: "new_order", order: msg }, { steps: ["Run the workflow"] }) : null),
+  }, invariants: SKIP,
+}, async (w) => {
+  const wa = await savedWa(w);
+  const sv = ["session.who", "session.text"];
+  const { workflowId } = await make(w, "Monthly message round", [msg("b1", wa, "session.who", "session.text")], { startValues: sv });
+  await w.human.newChat();
+  await w.human.say("run my monthly message round workflow");
+  await w.idle();
+  const rs = await w.db.owner.select().from(workflowRuns).where(eq(workflowRuns.workflowId, workflowId));
+  assert.equal(rs.length, 1, "the order started the workflow");
+  assert.equal(rs[0]!.trigger, "chat");
+  assert.equal(rs[0]!.status, "done");
+  assert.deepEqual(sent(w), ["chinnu:hi"]);
+  assert.ok((await w.human.cards()).some((c) => /Started your workflow “Monthly message round”/.test(JSON.stringify(c.data))), "a text card says so");
+  // An ordinary order is still the skill's, not the workflow's.
+  await w.human.newChat();
+  await w.human.say(WA);
+  assert.equal((await w.db.owner.select().from(workflowRuns).where(eq(workflowRuns.workflowId, workflowId))).length, 1, "no second workflow run");
+});
 
 scenario("workflow-wait-block-waits-then-goes-on", { world: NO_ROTATE, invariants: SKIP }, async (w) => {
   const wa = await savedWa(w);

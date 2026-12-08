@@ -856,6 +856,17 @@ export const FREE_TERMS = {
  * #14 (D-wf1): the email and web-address blocks of a workflow. Words only; the rules are lib/workflows/{email,http,targets}.ts.
  * The ask card tells the OWNER who gets it (second line); the brain reads only the first line (brain/context.ts cardLine).
  */
+/** #5 WORKFLOWS (D-wf1): words of the chat trigger and the run page. "skill" is the word for a saved task. */
+export const WORKFLOW_TERMS = {
+  heading: "Workflows",
+  started: (name: string) => `Started your workflow “${name}”. Open Workflows to see each step as it runs.`,
+  notStarted: (name: string, why: string) => `Could not start your workflow “${name}”${why ? `: ${why}` : "."}`,
+  blockStates: { pending: "waiting its turn", running: "running", waiting_owner: "waiting for you", done: "done", failed: "failed", skipped: "not run" },
+  runStates: { running: "running", waiting_owner: "waiting for you", done: "done", failed: "failed", stopped: "stopped" },
+  stop: "stop",
+  queued: "Run queued. It starts in the FINORCH browser, or open the run to start it in your browser.",
+} as const;
+
 export const EMAIL_HTTP_TERMS = {
   emailNew: (label: string) => `Send the email "${label}" to a new address?`,
   emailAsk: (label: string) => `Send the email "${label}"?`,

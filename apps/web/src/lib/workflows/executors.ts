@@ -12,7 +12,7 @@
  *  email, http     lib/workflows/email.ts and http.ts (#14).
  */
 import { createRun, readRunValueForTyping, RunError, runs, inArray, type Tx } from "@orchesh/db";
-import { RELEARN_TERMS, isSessionFileName, zRunMode, type WorkflowOutcome } from "@orchesh/shared";
+import { RELEARN_TERMS, WORKFLOW_TERMS, isSessionFileName, zRunMode, type WorkflowOutcome } from "@orchesh/shared";
 import { auditAs } from "../audit";
 import { relearnDue } from "../engine/relearn";
 import { applyRunMode } from "../gov";
@@ -98,7 +98,7 @@ export const skillExecutor: BlockExecutor<Extract<import("@orchesh/shared").Work
       const ok = await starter.start(ctx.userId, start);
       if (!ok) console.log(`workflows: run ${created.id} is queued for the owner's browser`);
     }, START_AFTER_MS);
-    return { kind: "started", runIds: [created.id], note: "Run queued. It starts in the FINORCH browser, or open the run to start it in your browser." };
+    return { kind: "started", runIds: [created.id], note: WORKFLOW_TERMS.queued };
   },
 
   async finish(tx, _ctx, block, scope, runIds) {
