@@ -2088,7 +2088,8 @@ async function onManualStep(l: Live, step: ManualStep) {
   }
   if (step.op === "UPLOAD") {
     const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
-    file = files.length === 1 ? files[0]!.name : fileSlotFromLabel(labels[0] ?? "upload", held, cur.tr.nextNo); // H1: no value in the slot name
+    const userCheck = await db(l, (t) => anyValueCheck(t, l.userId));
+    file = files.length === 1 ? files[0]!.name : fileSlotFromLabel(labels[0] ?? "upload", userCheck, cur.tr.nextNo); // H1 / fix3 H-A: no value of the user in the slot name
     const slot = file;
     if (!(await db(l, (t) => hasFileSlot(t, { runId: l.runId, sessionId: l.sessionId, slot })))) ask.push({ name: file, label: labels[0] ?? "File" });
   }
@@ -2533,9 +2534,9 @@ async function finish(l: Live, note?: string) {
   const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
   // Feature #8: a step whose click the site answered with a download is saved with the file slot (`saves_file`) its file was stored under.
   const slots = await db(l, async (t) => {
-    const held = await runValueHashes(t, l.runId);
+    const check = await anyValueCheck(t, l.userId);
     const all = await runFileSlots(t, l.runId);
-    for (const [id, slot] of all) if (slotHoldsValue(slot, held)) all.delete(id); // H1: a slot that holds a value is never saved in the recipe
+    for (const [id, slot] of all) if (slotHoldsValue(slot, check)) all.delete(id); // H1: a slot that holds a value is never saved in the recipe
     return all;
   });
   const all = normaliseSteps(collapseRepeats(slots.size ? tr.steps.map((s) => (slots.has(s.id) ? { ...s, saves_file: slots.get(s.id) } : s)) : tr.steps), tagOf);

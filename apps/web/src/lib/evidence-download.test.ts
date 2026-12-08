@@ -120,9 +120,12 @@ test("feature #8: the same transaction also stores a file row with the slot, siz
 
 test("trainingSlot: from a saved step's label, else the act in flight; no step = no slot", () => {
   const step = { id: "s02", op: "CLICK", target: { role: "button", label: ["Download GSTR-2B"] } };
-  const tr = { steps: [step], inFlight: { id: "s03", op: "CLICK", reason: "x" }, seen: { target: { role: "button", label: "Get challan" } } } as never;
+  // fix3 M-B: the act in flight is `a<n>`; the extension sends the id the step WILL get, stepIdOf(nextNo) = s03.
+  const tr = { steps: [step], nextNo: 3, inFlight: { id: "a3", op: "CLICK", reason: "x" }, seen: { target: { role: "button", label: "Get challan" } } } as never;
   assert.equal(trainingSlot(tr, "s02"), "file.download_gstr_2b", "H1: a form name with fewer than 3 digits (GSTR-2B) stays; identifiers (3+ digits) never do");
   assert.equal(trainingSlot(tr, "s03"), "file.get_challan");
   assert.equal(trainingSlot(tr, "s09"), null);
+  assert.equal(trainingSlot({ ...(tr as object), inFlight: undefined } as never, "s03"), null, "nothing in flight: an unsaved step has no slot");
+  assert.equal(trainingSlot(tr, "a3"), null, "the in-flight act's own id is not a step id");
   assert.equal(trainingSlot(tr, null), null);
 });

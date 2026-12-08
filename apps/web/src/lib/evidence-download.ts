@@ -11,7 +11,8 @@ import {
   DOWNLOADS_PER_RUN, DOWNLOAD_TYPES, bytesMatchType, cleanFileName, downloadAiLine, downloadSkipAiLine, zRunStatus,
   type DownloadHeaders, type DownloadSkip, type RunMode, type RunStatus,
 } from "@orchesh/shared";
-import { fileSlotFromLabel } from "./file-slot-name";
+import { fileSlotFromLabel, type ValueCheck } from "./file-slot-name";
+import { stepIdOf } from "./engine/step-saver";
 
 /** Bytes of the name kept in the blob key (base64url fits the BlobStore key alphabet; the key stays under 512). */
 const NAME_KEY_BYTES = 240;
@@ -115,18 +116,21 @@ export async function saveDownload(
  * Training run: the slot a step's download is stored under, from the step's target label (code, no word list). The label
  * may hold a value of the run, so the slot is built only from its value-free words (fileSlotFromLabel, H1); nothing
  * safe left = `file.download_<n>`, n = the step's number. The step is a saved one, or the act still in flight (its
- * control is `seen.target`). null = unknown step. `held` = the run's value hashes (runValueHashes).
+ * control is `seen.target`). null = unknown step. `check` = the user-wide value check (anyValueCheck, fix3 H-A).
+ *
+ * fix3 M-B: the extension's x-step-id is the id the step WILL get (`stepIdOf(tr.nextNo)`, sent with the act), not the
+ * in-flight act's own id (`a<n>`). A download that lands before the step is saved therefore matches `stepIdOf(nextNo)`.
  */
 export function trainingSlot(
-  tr: Pick<TrainingLoopState, "steps" | "inFlight" | "seen">, stepId: string | null, held: ReadonlySet<string> = new Set(),
+  tr: Pick<TrainingLoopState, "steps" | "inFlight" | "seen" | "nextNo">, stepId: string | null, check: ValueCheck = () => false,
 ): string | null {
   if (!stepId) return null;
   const at = tr.steps.findIndex((x) => x.id === stepId);
   const saved = at >= 0 ? tr.steps[at] : undefined;
-  if (!saved && tr.inFlight?.id !== stepId) return null;
+  if (!saved && !(tr.inFlight && stepId === stepIdOf(tr.nextNo))) return null;
   const label = saved ? saved.target?.label.find((l) => !l.startsWith("#")) : tr.seen?.target?.label;
   const no = Number(/(\d+)$/.exec(stepId)?.[1]) || (at >= 0 ? at + 1 : tr.steps.length + 1);
-  return fileSlotFromLabel(label, held, no);
+  return fileSlotFromLabel(label, check, no);
 }
 
 /** The explorer line for a skipped download (from `/evidence/missing` with kind `download`). */

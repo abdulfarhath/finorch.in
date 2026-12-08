@@ -17,13 +17,13 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
-  STORED_FILE_SLOT_RE, insertStoredFile, isTerminal, liveSlots, runSlotFiles, runs, sessionFile, storedFileForRead,
+  STORED_FILE_SLOT_RE, anyValueCheck, insertStoredFile, isTerminal, liveSlots, runSlotFiles, runs, sessionFile, storedFileForRead,
   and, eq, type Tx,
 } from "@orchesh/db";
 import { DOWNLOAD_MAX_BYTES, DOWNLOAD_TYPES, aiFileName } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
-import { slotHoldsValue } from "./file-slot-name";
+import { slotHoldsValue, type ValueCheck } from "./file-slot-name";
 import { sessionFileNames } from "./sessions";
 
 export type SlotVia = "session" | "run" | "picked";
@@ -58,11 +58,13 @@ export const hasFileSlot = async (tx: Tx, o: { runId: string; sessionId: string 
  * Slot names the explorer may name for an UPLOAD (R2): the session's files (labelled with the owner's file name, as
  * before) and the user's stored slots (labelled with the newest file's name, masked by aiFileName). Names only.
  */
-export async function fileSlotNames(tx: Tx, sessionId: string, held: ReadonlySet<string> = new Set()): Promise<{ name: string; label: string }[]> {
+export async function fileSlotNames(tx: Tx, sessionId: string, check?: ValueCheck): Promise<{ name: string; label: string }[]> {
   const session = await sessionFileNames(tx, sessionId);
   const have = new Set(session.map((f) => f.name));
   // H1: a stored slot whose name looks like it holds a value (an older version saved it) is never listed to the AI.
-  const stored = (await liveSlots(tx)).filter((s) => !have.has(s.slot) && !slotHoldsValue(s.slot, held)).map((s) => ({ name: s.slot, label: aiFileName(s.name) }));
+  // fix3 H-A: slots come from ALL the user's runs, so they are checked against ALL the user's values (the caller's RLS view).
+  const holds = check ?? (await anyValueCheck(tx));
+  const stored = (await liveSlots(tx)).filter((s) => !have.has(s.slot) && !slotHoldsValue(s.slot, holds)).map((s) => ({ name: s.slot, label: aiFileName(s.name) }));
   return [...session, ...stored];
 }
 
