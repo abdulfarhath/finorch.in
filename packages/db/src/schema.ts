@@ -614,6 +614,8 @@ export const runs = pgTable("runs", {
   tabId: integer("tab_id"),
   /** D-rev20 (0020): the pinned tab's site (host of its first snapshot): Chrome reuses tab ids after a restart. */
   tabOrigin: text("tab_origin"),
+  /** #15 (0036): the API key that started the run; null = started in the app. */
+  publicApiKeyId: uuid("public_api_key_id").references((): AnyPgColumn => publicApiKeys.id, { onDelete: "set null" }),
 }, (t) => [
   index("runs_chat_id_idx").on(t.chatId),
   // CORE2-5 (R-5, RN-4; 0020 replaces 0014's runs_one_active_per_session): one active run per CHAT. A paused run (user
@@ -926,4 +928,60 @@ export const connectorCalls = pgTable("connector_calls", {
   status: text("status").$type<"pending" | "running" | "done" | "declined" | "failed" | "expired">().notNull().default("pending"),
   /** D-rev13 (0018): name -> the value's hash when the approve card was posted (never a value). */
   valueStamps: jsonb("value_stamps").$type<Record<string, string>>(),
+});
+
+// ── #15 public API (migration 0036, D-api1) ────────────────────────────────────────────────────────────────────
+
+/** A user's API key. Only the sha256 of the whole key is stored; `prefix` is its public id. RLS owner_only. */
+export const publicApiKeys = pgTable("public_api_keys", {
+  ...owned(),
+  name: text("name").notNull(),
+  prefix: text("prefix").notNull().unique("public_api_keys_prefix_unique"),
+  keyHash: text("key_hash").notNull().unique("public_api_keys_hash_unique"),
+  scopes: text("scopes").array().notNull(),
+  ratePerMin: integer("rate_per_min").notNull().default(120),
+  lastUsedAt: ts("last_used_at"),
+  revokedAt: ts("revoked_at"),
+});
+
+/** One idempotent request per (key, Idempotency-Key): the request's hash and the first response (never a value). */
+export const apiIdempotency = pgTable("api_idempotency", {
+  ...owned(),
+  keyId: uuid("key_id").notNull().references(() => publicApiKeys.id, { onDelete: "cascade" }),
+  idemKey: text("idem_key").notNull(),
+  route: text("route").notNull(),
+  requestHash: text("request_hash").notNull(),
+  statusCode: integer("status_code"),
+  response: jsonb("response"),
+  expiresAt: ts("expires_at").notNull(),
+}, (t) => [unique("api_idempotency_key_unique").on(t.keyId, t.idemKey)]);
+
+/** Fixed one-minute windows per key (rate limit). */
+export const apiRateWindows = pgTable("api_rate_windows", {
+  userId: uuid("user_id").notNull().references(() => users.id),
+  keyId: uuid("key_id").notNull().references(() => publicApiKeys.id, { onDelete: "cascade" }),
+  windowStart: ts("window_start").notNull(),
+  hits: integer("hits").notNull().default(0),
+}, (t) => [primaryKey({ name: "api_rate_windows_pk", columns: [t.keyId, t.windowStart] })]);
+
+/** A webhook URL of a user; the signing secret is a vault envelope (aad = row id). */
+export const webhookEndpoints = pgTable("webhook_endpoints", {
+  ...owned(),
+  url: text("url").notNull(),
+  secretCiphertext: text("secret_ciphertext").notNull(),
+  active: boolean("active").notNull().default(true),
+});
+
+/** The webhook outbox: written by the runs trigger in the status change's own transaction (0036). */
+export const webhookEvents = pgTable("webhook_events", {
+  ...owned(),
+  endpointId: uuid("endpoint_id").notNull().references(() => webhookEndpoints.id, { onDelete: "cascade" }),
+  runId: uuid("run_id").notNull(),
+  type: text("type").notNull(),
+  body: text("body"),
+  status: text("status").$type<"pending" | "delivered" | "dead">().notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  nextAttemptAt: ts("next_attempt_at").notNull().defaultNow(),
+  lastError: text("last_error"),
+  deliveredAt: ts("delivered_at"),
 });

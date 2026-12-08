@@ -88,7 +88,7 @@ export const SHELL_TERMS = {
    */
   settings: {
     sections: {
-      profile: "profile", memory: "memory", sites: "sites", usage: "usage", files: "files", security: "security", browser: "this browser",
+      profile: "profile", memory: "memory", sites: "sites", usage: "usage", files: "files", security: "security", browser: "this browser", api: "API",
     },
     listLabel: "settings sections",
     name: "name",
@@ -1106,4 +1106,39 @@ export const BROWSER_TERMS = {
   unavailable: "The browser is not available right now.",
   canvasLabel: "Live view of the FINORCH browser",
   stepShot: "Last step",
+} as const;
+
+/** #15: Settings › API (keys for other apps, webhooks). Plain words; a key and a webhook secret are shown once. */
+export const API_TERMS = {
+  intro: "Let another app start your skills and read their runs. Pay, a government submit, OTP, captcha and signing stay yours: such a run waits for you here.",
+  keysHeading: "API keys",
+  newKey: "new key",
+  keyName: "name",
+  scopes: "what it may do",
+  scopeWords: {
+    "runs:read": "read runs", "runs:write": "start and cancel runs", "skills:read": "list skills", "workflows:run": "run workflows", "files:read": "read run files",
+  } as Record<string, string>,
+  create: "create key",
+  creating: "creating…",
+  cancel: "cancel",
+  shownOnce: "Copy this key now. It is shown only once.",
+  copy: "copy",
+  copied: "copied",
+  done: "done",
+  noKeys: "No API keys yet.",
+  cols: { name: "name", key: "key", scopes: "may", lastUsed: "last used", action: "action" },
+  never: "never",
+  revoked: "revoked",
+  revoke: "revoke",
+  revokeAsk: (name: string) => `Revoke ${name}? Apps using it stop at once.`,
+  revokeYes: "yes, revoke",
+  webhooksHeading: "webhooks",
+  webhookHelp: "We send a signed POST to this https address when a run starts, needs you, or ends.",
+  webhookUrl: "https address",
+  addWebhook: "add webhook",
+  noWebhooks: "No webhooks yet.",
+  secretOnce: "Copy this signing secret now. It is shown only once.",
+  remove: "remove",
+  docs: "API reference (OpenAPI)",
+  failed: "Something went wrong. Try again.",
 } as const;

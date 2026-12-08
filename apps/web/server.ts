@@ -18,6 +18,8 @@ import "./src/lib/engine/loop.ts"; // B4.3: registers the run handler on the gat
 import "./src/lib/engine/training.ts"; // FX5.2: registers the training handler on the gateway at boot
 import "./src/lib/controller/panel.ts"; // D-core2-2d: side panel presses go through the controller
 import "./src/lib/jobs/index.ts"; // B9.1: retention timer (advisory-locked)
+import { startWebhookWorker } from "./src/lib/api/webhooks.ts";
+import { dbFor } from "./src/lib/db.ts";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.PORT ?? 3000);
@@ -32,6 +34,9 @@ await app.prepare();
 const handle = app.getRequestHandler();
 
 // 8 MiB: a snapshot frame (≤ 5000 elements, ≤ 20000 text hashes) fits well below it.
+// #15: signed webhooks for run events (outbox of migration 0036; claims keep several processes apart).
+startWebhookWorker(() => dbFor("JOBS_DATABASE_URL"));
+
 const wsUpgrade = startGateway(new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 }));
 
 // D-srv: the server browser's viewer socket (frames out, takeover input in); the host's own port is never public.
