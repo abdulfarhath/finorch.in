@@ -41,3 +41,13 @@ test("RULE_ROLES is the snapshot's role list", () => {
   const all: Record<Role, true> = { textbox: true, combobox: true, checkbox: true, radio: true, file: true, button: true, tab: true, link: true, heading: true, error: true, text: true };
   assert.deepEqual([...RULE_ROLES].sort(), Object.keys(all).sort());
 });
+
+test("a text-only rule matches free text the snapshot kept only as a hash (R3: no text leaves)", async () => {
+  const { textHash } = await import("@orchesh/snapshot");
+  const page = { els: [{ role: "text" }], text_hashes: [textHash("No  records found")] };
+  assert.equal(failureHit(rules, page)?.id, "none");
+  assert.equal(failureHit(rules, { els: [{ role: "text" }], text_hashes: [textHash("Records")] }), undefined);
+  // role / state need the element: a hash alone never satisfies a narrowed rule.
+  assert.equal(shows(page, { text: "No records found", role: "error" }), false);
+  assert.equal(failureHit(rules, page.els), undefined, "a bare element list has no hashes");
+});

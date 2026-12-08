@@ -617,7 +617,7 @@ async function view(st: RunState) {
 
 /** Lane rules (#10): "go" = every check passed (hook included); "stop" = the run looks again later or ended as failed. */
 async function endCheck(st: RunState, snap: Snapshot): Promise<"go" | "stop"> {
-  const verdict = checkVerdict(st.rules, snap.els, st.checkLooks ?? 0);
+  const verdict = checkVerdict(st.rules, snap, st.checkLooks ?? 0);
   if (verdict.kind === "look") { st.checkLooks = (st.checkLooks ?? 0) + 1; poll(st, CHECK_POLL_MS); return "stop"; }
   let missing = verdict.kind === "fail" ? missingWords(verdict.missing) : [];
   if (verdict.kind === "pass") {
@@ -667,7 +667,7 @@ async function steps(st: RunState): Promise<void> {
     if (isTerminal(rp.status) || rp.openGate || rp.status === S.paused || rp.status === S.ready_to_submit || rp.status === S.needs_repair) return;
     if (rp.confirmedStepId && v.start === 0) return pauseRun(st, "confirmed step is not in this skill version");
     // Lane rules #9: the page after a done step shows a failure rule of the skill: the run ends by it (no gate, no AI, no repair).
-    if (rp.status === S.running && await endIfRule(st, ruleStopFor(st.rules, snap.els, !!rp.confirmedStepId))) return;
+    if (rp.status === S.running && await endIfRule(st, ruleStopFor(st.rules, snap, !!rp.confirmedStepId))) return;
     if (st.repeatAsk) { if (await askRepeat(st)) return; continue; } // EXT: a good count now: the loop is walked from the top
     // The human did a branch gate (DSC or EVC) and the page moved on before Continue: the step was passed over as
     // "past" without a row. Its closed gate says the human did it, so it gets its row like any other gate step.
@@ -915,7 +915,7 @@ const healContext = (st: RunState, step: RecipeStep) => {
     aiError: (e: AiError) => { st.aiError = e; },
     look: async (waitMs: number) => {
       const s = await look(st, waitMs);
-      const hit = s ? ruleStopFor(st.rules, s.els, true) : undefined;
+      const hit = s ? ruleStopFor(st.rules, s, true) : undefined;
       if (hit) { st.ruleHit = hit; throw new RuleStopError(); } // Lane rules #9: no further poll, no heal turn
       return s;
     },
@@ -1314,7 +1314,7 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
     throw new Error(`executor: ${st.execFailure}`);
   }
   // Lane rules #9: the act ran and its page matches a failure rule: stop the resolver here (portal_down is a STOP failure: no heal).
-  const hit = ruleStopFor(st.rules, s.els, true);
+  const hit = ruleStopFor(st.rules, s, true);
   if (hit) { st.ruleHit = hit; throw new RuleStopError(); }
   return s;
 }
@@ -1533,7 +1533,7 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   // Lane rules #9: a new page that shows a failure rule is the owner's outcome, not a portal release: no pause, no repair.
   if (st.rules?.failure.length) {
     const done = st.inFlight !== undefined || !!(await tx(st, (t) => resumePoint(t, st.runId))).confirmedStepId;
-    const hit = ruleStopFor(st.rules, snapshot.els, done);
+    const hit = ruleStopFor(st.rules, snapshot, done);
     if (hit) { if (!head && st.inFlight === undefined) await endIfRule(st, hit); return; }
   }
   const known = st.recipe.steps.some((s) => s.page === snapshot.page_sig || s.expect?.next_page === snapshot.page_sig);

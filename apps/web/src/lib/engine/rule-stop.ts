@@ -8,13 +8,13 @@
  */
 import { audit, eq, isTerminal, runs, sql, transition, type Tx } from "@orchesh/db";
 import { RUN_CARD_TERMS, zRunStatus, type FailureRule, type SkillRules } from "@orchesh/shared";
-import { failureHit, type RuleEl } from "./skill-rules";
+import { failureHit, type RulePage } from "./skill-rules";
 import { resultCard, writeReplayCard } from "./replay-cards";
 
 const S = zRunStatus.enum;
 
 /** The failure rule the page matches, or undefined. A rule never fires before the run has done a step (the start page). */
-export function ruleStopFor(rules: SkillRules | undefined, els: readonly RuleEl[], stepDone: boolean): FailureRule | undefined {
+export function ruleStopFor(rules: SkillRules | undefined, els: RulePage, stepDone: boolean): FailureRule | undefined {
   return stepDone ? failureHit(rules, els) : undefined;
 }
 

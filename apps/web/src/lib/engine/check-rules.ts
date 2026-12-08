@@ -6,7 +6,7 @@
  * Pure functions here; loop.ts only calls them in its end branch. No AI, no word list.
  */
 import type { CheckRule, SkillRules } from "@orchesh/shared";
-import { matchWords, missingChecks, type RuleEl } from "./skill-rules";
+import { matchWords, missingChecks, type RulePage } from "./skill-rules";
 
 /** Extra looks after the first one before a missing item counts as missing. */
 export const CHECK_LOOKS_MAX = 3;
@@ -19,7 +19,7 @@ export type CheckVerdict =
   | { kind: "fail"; missing: CheckRule[] };
 
 /** pass = every check rule is shown; look = something is missing and looks are left; fail = missing and none left. */
-export function checkVerdict(rules: SkillRules | undefined, els: readonly RuleEl[], looksDone: number): CheckVerdict {
+export function checkVerdict(rules: SkillRules | undefined, els: RulePage, looksDone: number): CheckVerdict {
   const missing = missingChecks(rules, els);
   if (!missing.length) return { kind: "pass" };
   return looksDone < CHECK_LOOKS_MAX ? { kind: "look" } : { kind: "fail", missing };
