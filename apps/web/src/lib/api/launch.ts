@@ -12,6 +12,7 @@ import { hasSocket } from "../ws/gateway";
 import type { ExtStart } from "../tell-extension";
 import type { Launcher } from "./runs";
 
+// shortcut: no server browser = the API run waits; the owner's extension is not told — upgrade: a start inbox the extension polls (SHORTCUTS 322)
 const serverLauncher: Launcher = async (userId, start) => {
   const cfg = hostConfig();
   if (!cfg) return { ok: false };

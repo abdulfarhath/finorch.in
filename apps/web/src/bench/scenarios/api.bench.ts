@@ -63,11 +63,10 @@ async function stranger(w: World): Promise<string> {
   return id;
 }
 
-/** The saved WhatsApp skill (learned once, saved) and its value names. */
-async function waSkill(w: World): Promise<{ id: string; values: string[] }> {
+/** The saved WhatsApp skill (learned once in the app, saved). */
+async function waSkill(w: World): Promise<{ id: string }> {
   await waOrder(w, WA, { save: "message a contact" });
-  const sub = await savedSubagent(w);
-  return { id: sub.id, values: [] };
+  return { id: (await savedSubagent(w)).id };
 }
 
 // ── keys ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -135,7 +134,7 @@ scenario("api-other-users-run-refused", { invariants: { skip: ["I6"] }, world: N
   assert.equal((await w.db.owner.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)))[0]!.status, before, "the run was not touched");
   const steal = await call(startRunRoute, theirs, { path: "/runs", body: { skill_id: sk.id } });
   assert.equal(steal.status, 404, "another user's skill cannot be started");
-  assert.equal((await call(listSkillsRoute, theirs, { path: "/skills" })).json.data instanceof Array ? ((await call(listSkillsRoute, theirs, { path: "/skills" })).json.data as unknown[]).length : -1, 0, "the stranger lists no skill");
+  assert.deepEqual((await call(listSkillsRoute, theirs, { path: "/skills" })).json.data, [], "the stranger lists no skill");
   // The owner's own key reads it.
   const own = await call(getRunRoute, mine, { path: `/runs/${runId}`, params: { id: runId } });
   assert.equal(own.status, 200);
@@ -144,7 +143,9 @@ scenario("api-other-users-run-refused", { invariants: { skip: ["I6"] }, world: N
 
 // ── R2 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-scenario("api-values-never-in-ai-prompt", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+// "Zorbaquin" is a real contact of this world: the page SHOWS it after the search, so the masking of API values matters.
+const ZORB_WORLD = { wa: { rotate: false, newOnTop: false, contacts: ["Amma", "chinnu", "Office group", "husn", "Ravi", "chinnuuu", "Test contact", "Zorbaquin"] } };
+scenario("api-values-never-in-ai-prompt", { invariants: { skip: ["I6"] }, world: ZORB_WORLD }, async (w) => {
   launchInBench(w);
   const sk = await waSkill(w);
   await setFree(w, true);
@@ -153,16 +154,18 @@ scenario("api-values-never-in-ai-prompt", { invariants: { skip: ["I6"] }, world:
   const names = ((list.json.data as { id: string; values: { name: string }[] }[]).find((s) => s.id === sk.id)?.values ?? []).map((v) => v.name);
   assert.ok(names.length >= 1, `the skill names its values: ${names.join(" ")}`);
   const secretWords = ["Zorbaquin", "glimmerwhistle quorvex"];
-  const values = Object.fromEntries(names.map((n, i) => [n, secretWords[i % secretWords.length]!]));
+  assert.deepEqual([...names].sort(), ["session.contact", "session.message"], "the skill's value names");
+  const values = { "session.contact": "Zorbaquin", message: "glimmerwhistle quorvex" }; // a bare name gets session. added
   const log0 = w.model.log.length;
   const started = await call(startRunRoute, k, { path: "/runs", body: { skill_id: sk.id, values } });
   assert.equal(started.status, 201, started.text);
   await w.idle();
   const runId = started.json.id as string;
-  const typed = w.typed().map((t) => t.text).join(" | ");
-  assert.ok(secretWords.some((v) => typed.includes(v)), `code typed the API's values on the page: ${typed}`);
-  const aiText = w.model.log.slice(log0).map((r) => r.text).join("\n");
+  const aiCalls = w.model.log.slice(log0);
+  assert.ok(aiCalls.length >= 1, `the run asked the AI at least once (a page that changed): ${aiCalls.map((r) => r.tool).join(" ")}`);
+  const aiText = aiCalls.map((r) => r.text).join("\n");
   for (const v of secretWords) assert.ok(!aiText.includes(v), `the AI never saw “${v}”`);
+  assert.ok(w.sent().some((m) => m.contact === "Zorbaquin" && m.text === "glimmerwhistle quorvex"), `code typed the API's values and sent: ${JSON.stringify(w.sent())}`);
   const stored = await w.db.owner.select({ name: runValues.name, source: runValues.source, vault: runValues.vaultToken }).from(runValues).where(eq(runValues.runId, runId));
   assert.ok(stored.length >= 1 && stored.every((s) => s.vault && s.source === "you"), "the values are in the vault, as this run's own");
   const detail = await call(getRunRoute, k, { path: `/runs/${runId}`, params: { id: runId } });

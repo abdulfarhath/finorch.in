@@ -118,6 +118,7 @@ export type Launcher = (userId: string, start: ExtStart) => Promise<{ ok: boolea
  * Starts a run of a saved skill with named values. Returns the run and the extension start message (no values in
  * it: a title, the start page, an agent palette).
  */
+// shortcut: the same steps as chat/actions.ts startSubagentRun, not one shared function — upgrade: move startSubagentRun to a lib module (SHORTCUTS 323)
 export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; keyPrefix: string; body: ApiRunStart }): Promise<{ run: ApiRun; start: ExtStart }> {
   if (a.body.workflow_id) throw new ApiError("workflows_not_available", "Workflows are not available yet. Start a skill with skill_id.");
   const subagentId = a.body.skill_id!;
