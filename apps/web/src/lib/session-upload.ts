@@ -100,13 +100,15 @@ export type UploadScope = { runId?: string; chatId?: string };
 export const formOpt = (v: FormDataEntryValue | null | undefined): string | undefined => (typeof v === "string" && v ? v : undefined);
 
 /** Reads and checks one uploaded file. */
-export async function readUpload(file: File): Promise<{ body: Buffer; mime: FileMime }> {
+export async function readUpload(file: File): Promise<{ body: Buffer; mime: FileMime | typeof XLSX_MIME }> {
   if (file.size === 0) throw new UploadError("The file is empty.");
   if (file.size > FILE_MAX_BYTES) throw new UploadError("The file is larger than 10 MB.");
   const body = Buffer.from(await file.arrayBuffer());
   if (body.length > FILE_MAX_BYTES) throw new UploadError("The file is larger than 10 MB.");
-  const mime = sniffMime(body, file.name);
-  if (!mime) throw new UploadError("Only PDF, PNG, JPG or CSV files are allowed.");
+  // XLSX (loop over a list): the zip check of the connector list, for XLSX only (not docx, gif, ...).
+  const stored = sniffStoredMime(body, file.name);
+  const mime = sniffMime(body, file.name) ?? (stored === XLSX_MIME ? XLSX_MIME : null);
+  if (!mime) throw new UploadError("Only PDF, PNG, JPG, CSV or XLSX files are allowed.");
   return { body, mime };
 }
 
