@@ -86,27 +86,26 @@ export async function startEgressProxy(o: EgressOptions = {}): Promise<EgressPro
         if (port === null) return void client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
         const ip = await pick(m[1]!);
         if (!ip) return void client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-        let up: Socket | undefined;
         let open = false;
+        const up: Socket = connect({ port, host: ip });
         const fail = () => {
           if (!open && !client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
-          up?.destroy();
+          up.destroy();
           client.destroy();
         };
-        up = connect({ port, host: ip });
         up.setTimeout(connectMs);
         up.on("timeout", fail);
         up.on("error", fail);
         up.on("close", () => client.destroy());
-        client.on("close", () => up?.destroy());
+        client.on("close", () => up.destroy());
         up.once("connect", () => {
           open = true;
-          up!.setTimeout(idleMs); // a tunnel nobody uses for 2 minutes is closed
+          up.setTimeout(idleMs); // a tunnel nobody uses for 2 minutes is closed
           client.setTimeout(idleMs, () => fail());
           client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-          if (head.length) up!.write(head);
-          up!.pipe(client);
-          client.pipe(up!);
+          if (head.length) up.write(head);
+          up.pipe(client);
+          client.pipe(up);
         });
       } catch {
         client.destroy();
