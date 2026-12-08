@@ -11,7 +11,7 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { and, eq, runs, runValues, skills, subagents, sql } from "@orchesh/db";
+import { and, eq, messages, runs, runValues, skills, subagents, sql } from "@orchesh/db";
 import { controllerText, openCardKind } from "@/lib/controller/brain-context";
 import { allowedIntents, decide } from "@/lib/controller/table";
 import { deriveState, type ControllerFacts } from "@/lib/controller/state";
@@ -340,4 +340,64 @@ scenario("known-card-run-it-keeps-the-count", {}, async (w) => {
   assert.equal(r?.mode, "replay");
   const held = await w.db.owner.select({ id: runValues.name }).from(runValues).where(and(eq(runValues.runId, r!.id), eq(runValues.name, "session.repeat_count")));
   assert.equal(held.length, 1, "the run holds the count 4 as its value");
+});
+
+// ── round 3: the known card's count, one press, one run ─────────────────────────────────────────
+
+const countRows = async (w: World, runId?: string) => {
+  const ids = new Set(runId ? [runId] : (await w.allRuns()).map((r) => r.id));
+  return (await w.db.owner.select({ runId: runValues.runId }).from(runValues).where(eq(runValues.name, "session.repeat_count"))).filter((r) => ids.has(r.runId));
+};
+const knownMsg = async (w: World) => (await w.chatMessages(w.human.chatId!)).find((m) => m.card.data.known)!;
+const pressRunIt = async (w: World, msg: { id: string; card: { data: Record<string, unknown> } }) => {
+  const k = msg.card.data.known as { subagentId: string; taskText: string };
+  return w.human.action({ type: "run_start", subagentId: k.subagentId, taskText: k.taskText }, w.human.chatId, msg.id);
+};
+
+scenario("known-card-count-the-skill-cannot-repeat-says-why-and-starts-nothing", {}, async (w) => {
+  await learn(w);
+  await w.human.newChat();
+  await w.human.say(WA);
+  const msg = await knownMsg(w);
+  // A count the skill cannot take (over the cap), on a skill that does not loop: no silent plain replay.
+  await w.db.owner.update(messages).set({ card: sql`jsonb_set(${messages.card}, '{data,known,repeatCount}', '25')` }).where(eq(messages.id, msg.id));
+  const runs0 = (await w.allRuns()).length;
+  const cards0 = (await w.human.cards()).length;
+  await pressRunIt(w, msg);
+  assert.equal((await w.allRuns()).length, runs0, "no run");
+  const added = (await w.human.cards()).slice(cards0);
+  assert.ok(added.some((c) => /This skill can't repeat yet: .*1 to 20/.test(String(c.data.markdown))), "the user is told why");
+  assert.equal(added.filter((c) => c.data.extend).length, 0, "no extend card either");
+  assert.equal((await countRows(w)).length, 0, "no count was written anywhere");
+});
+
+scenario("a-refused-start-writes-no-count-to-an-older-run", {}, async (w) => {
+  const sub = await learn(w);
+  await newVersion(w, sub.id, repeating);
+  await w.human.newChat();
+  w.model.use({ route_skill: readsMore({ fit: "extends", extra: ["repeat"], repeat_count: 4 }) });
+  await w.human.say(WA);
+  const msg = await knownMsg(w);
+  await w.human.action({ type: "run_start", subagentId: sub.id, taskText: WA }); // an older run of the skill, open in this chat (no count)
+  const older = (await w.allRuns()).at(-1)!;
+  await w.db.owner.update(messages).set({ card: sql`${messages.card} #- '{data,known,closed}'` }).where(eq(messages.id, msg.id)); // the card is pressed again
+  const runs0 = (await w.allRuns()).length;
+  await pressRunIt(w, msg); // the chat's task is open: this start is refused
+  assert.equal((await w.allRuns()).length, runs0, "no second run");
+  assert.equal((await countRows(w, older.id)).length, 0, "the older run got no count");
+});
+
+scenario("a-double-click-on-the-known-card-posts-one-extend-card", {}, async (w) => {
+  await learn(w);
+  await w.human.newChat();
+  w.model.use({ route_skill: readsMore({ fit: "same" }) });
+  await w.human.say(WA);
+  const msg = await knownMsg(w);
+  await w.db.owner.update(messages).set({ card: sql`jsonb_set(${messages.card}, '{data,known,repeatCount}', '3')` }).where(eq(messages.id, msg.id)); // a count on a skill that can be extended
+  const [r1, r2] = await Promise.all([pressRunIt(w, msg), pressRunIt(w, msg)]);
+  assert.equal([r1, r2].filter((r) => (r as { error?: string }).error).length, 1, "the second press is refused");
+  const cards = (await w.human.cards()).filter((c) => c.data.extend);
+  assert.equal(cards.length, 1, "one extend card");
+  assert.equal((cards[0]!.data.extend as { repeatCount?: number }).repeatCount, 3);
+  assert.equal((await knownMsg(w).catch(() => undefined))?.card.data.known && ((await knownMsg(w)).card.data.known as { closed?: boolean }).closed, true, "the known card is closed");
 });

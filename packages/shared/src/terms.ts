@@ -1055,6 +1055,8 @@ export const EXTEND_TERMS = {
   askCount: (max: number) => `Tell me how many times, a whole number from 1 to ${max}. I do at most ${max} at once.`,
   /** The order asks for "more times" with no number the code can read: the order is not kept; the user says it again with the number. */
   askCountAgain: (max: number) => `Say it again with the number, for example "do it 5 times". I do at most ${max} at once.`,
+  /** A known card's count, but the skill cannot be extended or looped: nothing starts, and the user hears why. */
+  cantRepeat: (reason: string) => `This skill can't repeat yet: ${reason}`,
   /** The end card. */
   result: {
     head: (name: string) => `I did the order. Here is what changed in **${name}**:`,

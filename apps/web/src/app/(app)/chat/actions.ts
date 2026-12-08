@@ -507,11 +507,13 @@ function liveEffects(tx: Tx, user: { id: string }, chatId: string, out: ControlO
       moved(r);
       return ok();
     },
-    runSkill: async (c, subagentId, order, orderAction) => {
+    runSkill: async (c, subagentId, order, orderAction, repeatCount) => {
       // D-rev24 (3): [run it] on "I know this one" (the router's offer): this saved skill, in this chat.
       const r = await savepoint((sp) => startSubagentRun(sp, user, c, subagentId, order, undefined, orderAction));
       if (r instanceof RunError) return fail(r.message);
       if (r) out.start = r; // null: the skill needs re-learning; its [learn again] card is in the chat (D-rev25)
+      // D-fixg: the card's count goes to the run THIS press started (its own id), never to another run; a refused start writes nothing.
+      if (r && repeatCount) await applyRepeatCount(tx, user, r.run_id, repeatCount);
       return ok();
     },
     takeOver: async (runId) => {
@@ -1297,6 +1299,14 @@ async function offerExtend(
 /** D-fixg: the known card carries the count the router read (2 or more), so [run it] never loses it. */
 const countOf = (pick: { repeatCount?: number }) => (pick.repeatCount !== undefined && pick.repeatCount > 1 ? { repeatCount: pick.repeatCount } : {});
 
+/** D-fixg: the skill's live recipe declares a loop (`repeat`): its replay reads the count from `session.repeat_count`. */
+async function skillLoops(tx: Tx, subagentId: string): Promise<boolean> {
+  const [live] = await tx.select({ id: skills.id }).from(skills)
+    .where(and(eq(skills.subagentId, subagentId), eq(skills.status, "approved"), isNotNull(skills.kmsSignature))).orderBy(desc(skills.version)).limit(1);
+  if (!live) return false;
+  return tx.transaction(async (sp) => !!(await loadVerifiedSkill(sp, live.id)).recipe.repeat).catch(() => false);
+}
+
 /** D-fixg: a replay of a skill that already loops gets the order's count as the run's value (the loop reads `session.repeat_count`). */
 async function applyRepeatCount(tx: Tx, user: { id: string }, runId: string, count: number): Promise<void> {
   const c = repeatCountOf(String(count));
@@ -1796,28 +1806,30 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
         // D-fixg: a known card that carries a count (read from the STORED card, never the client): a skill that does not loop is
         // offered the extend card with that count (never a plain replay that loses it); a skill that loops replays with the count set.
         const counted = a.type === "run_start" && where.messageId ? await inChat(async (tx, user, c) => {
-          const [m] = await tx.select({ card: messages.card }).from(messages).where(and(eq(messages.id, where.messageId!), eq(messages.chatId, c))).limit(1);
-          const k = (m?.card as { data?: { known?: { subagentId?: string; repeatCount?: number; orderAction?: RouteAction } } } | undefined)?.data?.known;
+          const [m] = await tx.select({ card: messages.card }).from(messages).where(and(eq(messages.id, where.messageId!), eq(messages.chatId, c))).for("update").limit(1);
+          const k = (m?.card as { data?: { known?: { subagentId?: string; repeatCount?: number; orderAction?: RouteAction; closed?: boolean } } } | undefined)?.data?.known;
           if (!k || k.subagentId !== a.subagentId || !k.repeatCount || k.repeatCount < 2) return null;
-          if (!(await canExtend(tx, a.subagentId, k.repeatCount)).ok) return { replay: k.repeatCount };
+          if (k.closed) return { closed: true as const }; // a second press (a double click) waits on the row lock, then sees the card closed
           const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, a.subagentId)).limit(1);
           if (!s) return null;
+          const can = await canExtend(tx, a.subagentId, k.repeatCount);
+          if (!can.ok) {
+            // Only a skill that already loops replays (with the count). Any other refusal starts nothing and says why.
+            if (await skillLoops(tx, a.subagentId)) return { replay: k.repeatCount };
+            await appendCard(tx, user.id, "assistant", textCard(EXTEND_TERMS.cantRepeat(can.reason)), { chatId: c });
+            return { refused: true as const };
+          }
+          await closeKnownCards(tx, c);
           await offerExtend(tx, user, c, { skill: { id: a.subagentId, agentId: s.agentId, name: s.name }, extra: ["repeat"], repeatCount: k.repeatCount, ...(k.orderAction ? { action: k.orderAction } : {}) }, { taskText: a.taskText ?? s.name });
-          return { offered: true };
+          return { offered: true as const };
         }) : null;
-        if (counted && "offered" in counted) return paths({});
+        if (counted && "closed" in counted) return { error: OFFER_CLOSED };
+        if (counted && ("offered" in counted || "refused" in counted)) return paths({});
         const started = await controlChat(where, () => ({
           via: "button", id: pressId(where.messageId, `${a.type}:${a.subagentId}`),
           intent: { intent: "new_order", order: (order ?? "").trim() || RUN_SAVED },
-          skill: { subagentId: a.subagentId, ...(order ? { order } : {}), ...(a.type === "run_start" && a.orderAction ? { orderAction: a.orderAction } : {}) },
+          skill: { subagentId: a.subagentId, ...(order ? { order } : {}), ...(a.type === "run_start" && a.orderAction ? { orderAction: a.orderAction } : {}), ...(counted && "replay" in counted ? { repeatCount: counted.replay } : {}) },
         }));
-        if (counted && "replay" in counted) {
-          await inChat(async (tx, user, c) => {
-            const [r] = await tx.select({ id: runs.id }).from(runs).innerJoin(skills, eq(skills.id, runs.skillId))
-              .where(and(eq(runs.chatId, c), eq(runs.mode, "replay"), eq(skills.subagentId, a.subagentId))).orderBy(desc(runs.createdAt)).limit(1);
-            if (r) await applyRepeatCount(tx, user, r.id, counted.replay);
-          });
-        }
         return started;
       }
 

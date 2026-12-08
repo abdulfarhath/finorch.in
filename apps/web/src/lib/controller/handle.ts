@@ -56,7 +56,7 @@ export type ButtonExtra = {
   /** D-core2-2d (A1): "take over" = `pause` with the reason take_over (the AI is off, the user works by hand). */
   takeOver?: true;
   /** D-rev24 (3, A10): [run it] on "I know this one" = `new_order` for that saved skill (its id; the order's words). */
-  skill?: { subagentId: string; order?: string; orderAction?: string };
+  skill?: { subagentId: string; order?: string; orderAction?: string; /** D-fixg: the known card's count (read from the stored card): the effect writes it for THIS press's run only. */ repeatCount?: number };
 };
 
 /** A button under the controller's own reply (phase 2 maps it to a card action that sends this intent back). */
@@ -88,7 +88,7 @@ export interface Effects {
   takeOver(runId: string): Promise<EffectOut>;
   /** D-rev24 (3): a replay of this saved skill in the chat (chat/actions.ts startSubagentRun), for [run it]. */
   /** D-rev28: `orderAction` = the router's reading carried by the "I know this one" card, stored on the run. */
-  runSkill(chatId: string, subagentId: string, order: string | undefined, orderAction?: string): Promise<EffectOut>;
+  runSkill(chatId: string, subagentId: string, order: string | undefined, orderAction?: string, repeatCount?: number): Promise<EffectOut>;
   /** A start with no run yet (site question, held start) is dropped: the part of chat/actions.ts newChat:639 that drops them. */
   dropStart(chatId: string): Promise<EffectOut>;
   /**
@@ -377,7 +377,7 @@ async function runAction(kind: ActionKind, intent: Intent, s: ControllerState, c
   const order = intent.intent === "new_order" || intent.intent === "side_task" ? intent.order : text;
   const hint = intent.intent === "steer" ? intent.hint : text;
   switch (kind) {
-    case "start": return extra.skill ? (extra.skill.orderAction ? fx.runSkill(chatId, extra.skill.subagentId, extra.skill.order, extra.skill.orderAction) : fx.runSkill(chatId, extra.skill.subagentId, extra.skill.order)) : fx.start(chatId, order);
+    case "start": return extra.skill ? (extra.skill.repeatCount ? fx.runSkill(chatId, extra.skill.subagentId, extra.skill.order, extra.skill.orderAction, extra.skill.repeatCount) : extra.skill.orderAction ? fx.runSkill(chatId, extra.skill.subagentId, extra.skill.order, extra.skill.orderAction) : fx.runSkill(chatId, extra.skill.subagentId, extra.skill.order)) : fx.start(chatId, order);
     // [run it] while a task is open here: the open task first (one reply), never a second run of the chat.
     case "new_chat": return extra.skill ? { ok: false, say: SKILL_WAITS } : fx.newChat(order);
     case "park_and_start": {
