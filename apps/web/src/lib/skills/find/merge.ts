@@ -46,8 +46,10 @@ export async function mergeSkills(
   // 3. The dropped skill is retired, never deleted: its live version becomes `retired` (hash and signature stay as they were).
   await tx.update(skills).set({ status: "retired" }).where(and(eq(skills.subagentId, dropId), eq(skills.status, "approved")));
   await tx.update(subagents).set({ mergedInto: keepId }).where(eq(subagents.id, dropId));
+  // A skill that was merged INTO the dropped one now points at the kept one (no chain, so a pointer is never a merged-away skill).
+  const chained = await tx.update(subagents).set({ mergedInto: keepId }).where(and(eq(subagents.mergedInto, dropId), eq(subagents.userId, userId))).returning({ id: subagents.id });
   await tx.update(chats).set({ subagentId: keepId }).where(and(eq(chats.subagentId, dropId), eq(chats.userId, userId)));
-  await auditAs(tx, { userId, actor: "user" }, "skill.merge", dropId, `into ${keepId} · ${moved.length} phrasings · ${added} examples`);
+  await auditAs(tx, { userId, actor: "user" }, "skill.merge", dropId, `into ${keepId} · ${moved.length} phrasings · ${added} examples${chained.length ? ` · ${chained.length} earlier merged` : ""}`);
   return { kept: keep.name, moved: moved.length, examples: added };
 }
 

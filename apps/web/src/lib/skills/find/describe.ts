@@ -7,9 +7,10 @@
  */
 import { AiError, call, type CodeTool } from "@orchesh/ai-proxy";
 import { and, anyValueCheck, asc, desc, eq, isNotNull, isNull, loadVerifiedSkill, readRunValueForTyping, runs, runValues, skills, subagents, type Tx } from "@orchesh/db";
-import { isSecretName, zAiPurpose } from "@orchesh/shared";
+import { isSecretName, textHoldsValue, zAiPurpose } from "@orchesh/shared";
 import { checkDescribed, zDescribe, type Description } from "./describe-check";
 import { cleanHost } from "../../site-check";
+import { quoted } from "./text";
 
 /** Skills described at most in one listing (a listing never costs more than this many calls). */
 export const BACKFILL_PER_LIST = 3;
@@ -30,21 +31,28 @@ const tool: CodeTool = {
   },
 };
 
-/** The labels the model reads: name, sites, step labels. Never a value. */
-export async function describeInput(tx: Tx, skillId: string): Promise<string | null> {
+/**
+ * The labels the model reads: name, sites, step labels. Never a value (R2): code drops any label that holds a value of a run of
+ * this skill or a value the user holds anywhere (hash check), and a name that does. All text is quoted as data (text.ts `quoted`).
+ */
+export async function describeInput(tx: Tx, skillId: string, userId?: string): Promise<string | null> {
   try {
     const sk = await tx.transaction((sp) => loadVerifiedSkill(sp, skillId));
-    const [row] = await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, sk.skill.subagentId)).limit(1);
+    const [row] = await tx.select({ name: subagents.name, userId: subagents.userId }).from(subagents).where(eq(subagents.id, sk.skill.subagentId)).limit(1);
+    const who = userId ?? row?.userId;
+    const held = await heldValues(tx, skillId);
+    const holds = async (t: string) => held.some((v) => textHoldsValue(t, v)) || (!!who && (await holdsAnyValue(tx, who, [t])));
     const labels = new Set<string>();
-    for (const s of sk.recipe.steps) {
-      const l = s.target?.label[0] ?? s.intent;
-      if (l) labels.add(l.replace(/\s+/g, " ").trim().slice(0, LABEL_CHARS));
-    }
-    for (const f of Object.values(sk.fieldmap)) if (f.label) labels.add(f.label.replace(/\s+/g, " ").trim().slice(0, LABEL_CHARS));
+    const add = async (raw: string | undefined) => {
+      const l = (raw ?? "").replace(/\s+/g, " ").trim().slice(0, LABEL_CHARS);
+      if (l && !labels.has(l) && !(await holds(l))) labels.add(l);
+    };
+    for (const s of sk.recipe.steps) await add(s.target?.label[0] ?? s.intent);
+    for (const f of Object.values(sk.fieldmap)) await add(f.label);
     const sites = sk.recipe.domains.map(cleanHost).filter((h): h is string => h !== null);
-    const q = (s: string) => JSON.stringify(s);
-    return [`name: ${q((row?.name ?? sk.recipe.name).slice(0, 80))}`, `sites: ${sites.join(", ") || "-"}`,
-      `step labels: ${[...labels].slice(0, LABELS_MAX).map(q).join(", ") || "-"}`].join("\n");
+    const name = (row?.name ?? sk.recipe.name).slice(0, 80);
+    return [`name: ${quoted(await holds(name) ? "(named by the owner)" : name)}`, `sites: ${sites.join(", ") || "-"}`,
+      `step labels: ${[...labels].slice(0, LABELS_MAX).map((l) => quoted(l)).join(", ") || "-"}`].join("\n");
   } catch {
     return null; // a skill that does not verify is not described
   }
@@ -82,7 +90,7 @@ export async function holdsAnyValue(tx: Tx, userId: string, texts: readonly stri
 export async function describeSkill(
   tx: Tx, ctx: { userId: string; sessionId?: string }, skillId: string,
 ): Promise<Description | null> {
-  const skill = await describeInput(tx, skillId);
+  const skill = await describeInput(tx, skillId, ctx.userId);
   if (!skill) return null;
   let raw: unknown;
   try {

@@ -43,8 +43,7 @@ export type PickResolved =
   | { ok: false; why: "closed" | "gone" };
 
 /**
- * Reads the stored card (row-locked, so a double press waits and sees it closed), checks the choice against it and closes
- * it. `run` = the saved skill to run, null for [Learn new]. Everything comes from the stored card; only the choice and, for
+ * Reads the stored card (row-locked), checks the choice against it. It does not close the card: the run that starts does. `run` = the saved skill to run, null for [Learn new]. Everything comes from the stored card; only the choice and, for
  * [Other skill], one id come from the client, and that id must be one of the card's own list.
  */
 export async function resolvePick(tx: Tx, chatId: string, messageId: string, c: PickChoice): Promise<PickResolved> {
@@ -55,7 +54,8 @@ export async function resolvePick(tx: Tx, chatId: string, messageId: string, c: 
   const target = c.choice === "yes" ? k.subagentId : c.choice === "other" ? (k.others.some((x) => x.subagentId === c.subagentId) ? c.subagentId : undefined) : null;
   if (target === undefined) return { ok: false, why: "gone" };
   if (target !== null && !(await isSaved(tx, target))) return { ok: false, why: "gone" };
-  await tx.execute(sql`update messages set card = jsonb_set(card, '{data,pick,closed}', 'true'::jsonb) where id = ${messageId} and chat_id = ${chatId}`);
+  // The card is NOT closed here: a start that is refused (a site rule, a run already open, a skill due for re-learning) leaves the
+  // question open. The start itself closes it (closeKnownCards -> closePickCards), as it closes the known card.
   return { ok: true, run: target, offer: { taskText: k.taskText, subagentId: k.subagentId, ...(k.agentId ? { agentId: k.agentId } : {}), ...(k.startUrl ? { startUrl: k.startUrl } : {}), ...(k.orderAction ? { orderAction: k.orderAction } : {}) } };
 }
 

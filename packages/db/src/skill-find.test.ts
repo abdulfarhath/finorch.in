@@ -21,10 +21,19 @@ test("0024: order_phrasings is one row per user and template, checked, with RLS 
   assert.equal(getTableConfig(orderPhrasings).name, "order_phrasings");
 });
 
-test("0024 in the journal: after 0022, a greater `when`, idx = position", () => {
+test("0024 in the journal: after 0022 (and after learn's 0023 when it is there), `when` strictly rising, idx = position", () => {
+  // drizzle's migrator reads the entries in array order and applies every one whose `when` is greater than the last applied
+  // `created_at` (it never reads `idx`); the repo's journal tests also want idx = position with no gap. So: array order and
+  // a strictly rising `when` are what matter; at the merge with lane/learn the 0023 entry goes in before this one and this
+  // entry's idx becomes 24 (docs/review/find.md).
   const j = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string; when: number }[] };
   const e = j.entries.find((x) => x.tag === "0024_skill_find");
   assert.ok(e);
-  assert.equal(e.idx, j.entries.indexOf(e));
-  for (const x of j.entries) if (x !== e && x.idx < e.idx) assert.ok(x.when < e.when);
+  j.entries.forEach((x, i) => assert.equal(x.idx, i, `idx = position at ${x.tag}`));
+  j.entries.slice(1).forEach((x, i) => assert.ok(x.when > j.entries[i]!.when, `when rises at ${x.tag}`));
+  const at = (t: string) => j.entries.findIndex((x) => x.tag === t);
+  assert.ok(at("0024_skill_find") > at("0022_order_values_fix"));
+  if (at("0023_learn_memory") >= 0) assert.equal(at("0024_skill_find"), at("0023_learn_memory") + 1, "learn's 0023 runs right before 0024");
+  assert.equal(j.entries.at(-1), e, "0024 is the last entry");
+  assert.ok(e.when > 1796900000000, "after lane/learn's 0023 (when 1796900000000), so a database that has applied 0023 still applies 0024");
 });

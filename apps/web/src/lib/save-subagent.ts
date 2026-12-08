@@ -39,7 +39,7 @@ type SaveInput = z.infer<typeof zSave>;
  * save: a model failure or a refused answer leaves no description, and the skill is described the first time it is listed.
  */
 async function describeAfterSave(tx: Tx, userId: string, skillId: string): Promise<void> {
-  try { await describeSkill(tx, { userId }, skillId); } catch { /* the save stands; the lazy backfill tries again */ }
+  try { await tx.transaction((sp) => describeSkill(sp, { userId }, skillId)); } catch { /* the save stands; the lazy backfill tries again */ }
 }
 
 /** A refusal the user can read (draft gone, already signed, agent gone, check failed). */

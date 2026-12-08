@@ -33,3 +33,9 @@ export function coverage(a: Set<string>, b: Set<string>): number {
 
 /** The label words of a host without its last label ("web.whatsapp.com" -> whatsapp, web). */
 export const hostLabels = (host: string): string[] => host.toLowerCase().split(".").slice(0, -1).filter(Boolean);
+
+/**
+ * A text as one quoted DATA string for a prompt: JSON-quoted, cut to `max`, and `<` / `>` written as \u003c / \u003e, so a
+ * skill name or a page label can never close or open a prompt tag (`</skills>`, `</skill>`). Still plain JSON.
+ */
+export const quoted = (s: string, max = 80): string => JSON.stringify(s.slice(0, max)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
