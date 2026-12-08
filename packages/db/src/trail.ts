@@ -69,7 +69,7 @@ export async function addTrail(tx: Tx, runId: string, userId: string, i: TrailIn
   await tx.insert(runTrail).values({
     ...row, userId, runId,
     seq: sql`(select coalesce(max(${runTrail.seq}), 0) + 1 from ${runTrail} where ${runTrail.runId} = ${runId})`,
-    shotKey: null, shotMasked: false, // reserved: masked step screenshot, filled only when lane/quality's masking is merged
+    shotKey: null, shotMasked: false, // shortcut: no step screenshot stored — upgrade: masked shots after lane/quality merges (SHORTCUTS 324); reserved: masked step screenshot, filled only when lane/quality's masking is merged
   });
 }
 

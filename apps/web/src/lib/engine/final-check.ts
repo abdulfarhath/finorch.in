@@ -13,6 +13,7 @@ export interface FinalCheckCtx {
 
 export type FinalCheckResult = { ok: true } | { ok: false; missing: string[] };
 
+// shortcut: the Opus final check is a hook that returns ok — upgrade: plug in lane/quality's check after it merges (SHORTCUTS 323)
 export async function finalCheck(_ctx: FinalCheckCtx): Promise<FinalCheckResult> {
   return { ok: true };
 }

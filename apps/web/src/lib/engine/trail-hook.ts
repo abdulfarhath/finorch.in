@@ -22,6 +22,7 @@ export function trailOfStep(step: RecipeStep | undefined, stepId: string, row: P
     valueName: name && (SESSION_VALUE_RE.test(name) || SESSION_FILE_RE.test(name)) ? name : null,
     outcome,
     ms: row.ms ?? null,
+    // shortcut: the note is a code word, not the repair's new label — upgrade: store the RepairNote change, value-checked (SHORTCUTS 325)
     repairNote: failure ? `failure: ${failure}` : outcome === "repaired" ? "repaired by AI" : null,
   };
 }

@@ -479,6 +479,7 @@ export const SKILL_RULES_TERMS = {
   outcome: (n: number) => `stop rule ${n}: outcome`,
   outcomeLabel: "stop with",
   /** Screen words for the fixed role and state values (a label map of the enum, not a synonym table). */
+  // shortcut: role / state words are a Record<string, string> falling back to the raw word — upgrade: type by RULE_ROLES (SHORTCUTS 326)
   roleWords: {
     textbox: "text box", combobox: "drop-down", checkbox: "tick box", radio: "choice", file: "file picker", button: "button",
     tab: "tab", link: "link", heading: "heading", error: "error message", text: "plain text",
