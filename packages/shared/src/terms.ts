@@ -1121,7 +1121,7 @@ export const LIST_TERMS = {
   notSheet: "That file is not a sheet. Use an .xlsx or .csv file.",
   fileGone: "The sheet is no longer there. Attach it again.",
   fileChanged: "The sheet changed after the list was made. Give the order again.",
-  noSkill: "I cannot use that skill: it has no saved version that checks out.",
+  noSkill: "I cannot use that skill: its saved steps do not check out.",
   skillChanged: "The skill changed after the list was made. Give the order again.",
   noValues: "That skill types no values, so there is nothing to take from the sheet.",
   badMap: "I could not match the sheet's columns to the skill's values.",
