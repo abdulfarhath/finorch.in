@@ -101,3 +101,23 @@ export function purgeDue(now = new Date()) {
   const cut = new Date(now.getTime() - STORED_FILE_PURGE_AFTER_DELETE_DAYS * 86_400_000);
   return or(lte(storedFiles.expiresAt, now), and(sql`${storedFiles.deletedAt} is not null`, lte(storedFiles.deletedAt, cut)));
 }
+
+/**
+ * Feature #8 part (c): live files of THIS run in `slot`, newest first, WITH the blob key (file routes only). A download
+ * or upload of the run comes before a file the owner picked for it (the resolver in apps/web/src/lib/file-slots.ts).
+ */
+export async function runSlotFiles(tx: Tx, runId: string, slot: string): Promise<StoredFileRow[]> {
+  if (!STORED_FILE_SLOT_RE.test(slot)) return [];
+  return tx.select().from(storedFiles).where(and(
+    eq(storedFiles.runId, runId), eq(storedFiles.slot, slot), isNull(storedFiles.deletedAt),
+  )).orderBy(desc(storedFiles.createdAt)).limit(20);
+}
+
+/** Slot names the user has a live, client-less file in (the same files latestInSlot(null) finds; names + the newest file's name per slot; never bytes). For the explorer's list. */
+export async function liveSlots(tx: Tx, limit = 50): Promise<{ slot: string; name: string }[]> {
+  const rows = await tx.select({ slot: storedFiles.slot, name: storedFiles.name }).from(storedFiles)
+    .where(and(isNull(storedFiles.deletedAt), isNull(storedFiles.clientRef), sql`${storedFiles.slot} is not null`)).orderBy(desc(storedFiles.createdAt)).limit(500);
+  const seen = new Map<string, string>();
+  for (const r of rows) if (r.slot && !seen.has(r.slot)) seen.set(r.slot, r.name);
+  return [...seen].slice(0, limit).map(([slot, name]) => ({ slot, name }));
+}

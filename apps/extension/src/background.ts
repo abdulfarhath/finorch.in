@@ -820,6 +820,8 @@ const EXT: Record<string, string> = {
   "application/xml": "xml",
   "text/xml": "xml",
   "application/zip": "zip",
+  "text/csv": "csv", // feature #8: stored downloads
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
 };
 
 type DoFrame = Extract<ServerFrame, { t: "do" }>;

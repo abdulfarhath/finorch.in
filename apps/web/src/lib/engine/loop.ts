@@ -21,7 +21,7 @@
 import { AiError, call, flagInjection } from "@orchesh/ai-proxy";
 import {
   and, audit, closeGate, confirmStep, desc, eq, gateEvents, inArray, isNotNull, isNull, isTerminal, rules, skills,
-  loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, runValueMeta, sessionNames,
+  loadVerifiedSkill, openGate, pageSignatures, PAUSE_REPAIR, holdStatus, recordStep, resumePoint, runSteps, runs, runValueMeta,
   SkillIntegrityError, sql, transition, withUser, type RepairNote, type RunLoopState, type SkillContent, type StepRecord, type Tx,
 } from "@orchesh/db";
 import {
@@ -52,6 +52,7 @@ import { isHumanDoneStep } from "./human-done";
 import { forgetApproval, markApproved, wasApproved } from "./approvals";
 import { autoGoOnWords } from "@/components/templates/handoff";
 import { textCard } from "../orchestrator-chat";
+import { hasFileSlot } from "../file-slots";
 import { HELD, NO_SNAPSHOT, zExecFailure, zSnapshotFrame } from "./frames";
 import "../task-end"; // M3 D1: a run that ends marks its chat's task done
 import { notePage, staticSetIfGrown } from "./pages";
@@ -1015,18 +1016,19 @@ async function draftVersion(st: RunState) {
  */
 async function missingFrom(t: Tx, st: RunState, from: RecipeStep): Promise<MissingItem[]> {
   const meta = await runValueMeta(t, st.runId);
-  const { files } = await sessionNames(t, st.sessionId);
   const out: MissingItem[] = [];
   const seen = new Set<string>();
+  const produced = new Set<string>(); // feature #8: a slot an EARLIER step of this list downloads is not missing
   const list = st.recipe.steps;
   for (const s of list.slice(Math.max(0, list.indexOf(from)))) {
     if (st.off.has(s.id) || gateOf(st, s)) continue;
     const name = stepName(s);
+    if (s.saves_file) produced.add(s.saves_file);
     if (!name || seen.has(name)) continue;
     seen.add(name);
     const file = name.startsWith("file.");
     // CORE2-1 (V-3): the run's value, the recipe default or the profile value; none of them: asked.
-    const lacks = file ? !files.includes(name) : !(meta.get(name)?.valid && meta.get(name)?.filled) && !st.defaults.has(name);
+    const lacks = file ? !produced.has(name) && !(await hasFileSlot(t, { runId: st.runId, sessionId: st.sessionId, slot: name })) : !(meta.get(name)?.valid && meta.get(name)?.filled) && !st.defaults.has(name);
     if (lacks) out.push(missingItem(st, s, name));
   }
   return out;

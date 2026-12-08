@@ -15,7 +15,8 @@ import { applyRunMode, modeForHosts } from "../gov";
 import { freeMode } from "../policy";
 import { autoAllowSite } from "../rules";
 import { controlRun, runStatusChanged } from "../runs";
-import { runValueNames, sessionFileNames } from "../sessions";
+import { runValueNames } from "../sessions";
+import { hasFileSlot } from "../file-slots";
 import { scopeRunValues } from "../start-values";
 import { forgetPin, hasSocket, sendToRun } from "../ws/gateway";
 import { holdStep, isHoldGate } from "../ws/socket-gone";
@@ -237,10 +238,11 @@ export async function valuesProvided(tx: Tx, user: EngineUser, input: { runId: s
   if (isTerminal(r.status)) return;
   if (r.mode === "training" && r.loopState.training) {
     const values = new Map((await runValueNames(tx, r.id)).map((v) => [v.name, v.filled]));
-    const files = new Set((await sessionFileNames(tx, r.sessionId)).map((f) => f.name));
+    const fileSlots = new Set<string>();
+    for (const n of r.loopState.training.ask ?? []) if (n.startsWith("file.") && (await hasFileSlot(tx, { runId: r.id, sessionId: r.sessionId, slot: n }))) fileSlots.add(n); // feature #8: session, run, picked or stored
     const go = await updateTraining(tx, input.runId, (tr) => {
       if (tr.phase !== "ask") return false;
-      const left = (tr.ask ?? []).filter((n) => !(n.startsWith("file.") ? files.has(n) : values.get(n)));
+      const left = (tr.ask ?? []).filter((n) => !(n.startsWith("file.") ? fileSlots.has(n) : values.get(n)));
       if (left.length) { tr.ask = left; return false; }
       tr.ask = undefined;
       tr.phase = "explore";
