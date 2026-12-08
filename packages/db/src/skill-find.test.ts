@@ -16,7 +16,7 @@ test("0024: order_phrasings is one row per user and template, checked, with RLS 
   assert.match(sql, /"fit" IN \('same', 'extends'\)/);
   assert.match(sql, /ADD COLUMN "description" text/);
   assert.match(sql, /ADD COLUMN "merged_into" uuid REFERENCES "subagents"\("id"\)/);
-  assert.doesNotMatch(sql, /DROP TABLE|DELETE FROM|TRUNCATE/i);
+  assert.doesNotMatch(sql.replace(/^--.*$/gm, ""), /DROP TABLE|DELETE FROM|TRUNCATE/i);
   assert.match(sql.trim(), /SELECT orchesh_secure_tables\(\);$/);
   assert.equal(getTableConfig(orderPhrasings).name, "order_phrasings");
 });
