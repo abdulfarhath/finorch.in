@@ -1,4 +1,4 @@
-import { CONNECTOR_TERMS, SHELL_TERMS as T } from "@orchesh/shared";
+import { CONNECTOR_TERMS, SHELL_TERMS as T, WORKFLOW_UI_TERMS as WT } from "@orchesh/shared";
 
 /**
  * The menu. SPEC-2 §2 had Home, Agents, Settings; the owner's menu plan (6 Dec 2026, D-142) added activity (the
@@ -11,6 +11,8 @@ export const NAV = [
   { id: "home", href: "/", label: T.nav.home, icon: "home" },
   { id: "chats", href: null, label: T.nav.chats, icon: "chats" },
   { id: "agents", href: "/agents", label: T.nav.agents, icon: "agents" },
+  // #5 workflows: chains of saved skills
+  { id: "workflows", href: "/workflows", label: WT.nav, icon: "workflows" },
   // D-156 (owner, 6 Dec): the apps FINORCH links to
   { id: "connectors", href: "/connectors", label: CONNECTOR_TERMS.nav, icon: "connectors" },
   { id: "runs", href: "/runs", label: T.nav.activity, icon: "runs" },
