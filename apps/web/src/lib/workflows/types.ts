@@ -8,7 +8,9 @@
  * integrator wires the real ones in `executors.ts` without touching the engine.
  */
 import type { Tx } from "@orchesh/db";
-import type { WorkflowBlock, WorkflowOutcome } from "@orchesh/shared";
+import type {
+  WorkflowBlock, WorkflowBlockState, WorkflowDefinition, WorkflowOutcome, WorkflowRunStatus, WorkflowSave, WorkflowTrigger,
+} from "@orchesh/shared";
 
 /** Who and where: one workflow run. */
 export interface WorkflowCtx {
@@ -83,4 +85,55 @@ export interface MailSender {
 /** Makes one HTTP request to an address that the SSRF guard already pinned (lib/workflows/ssrf.ts). */
 export interface HttpTransport {
   request(o: { url: URL; ip: string; method: "POST" | "PUT"; json: string; timeoutMs: number }): Promise<{ status: number }>;
+}
+
+// ── The store the editor, the run page, the API and the chat use (lib/workflows/store.ts implements it) ──────────
+
+export interface WorkflowListItem {
+  id: string;
+  name: string;
+  schedule: string | null;
+  nextDueAt: Date | null;
+  version: number | null;
+  blocks: number;
+  lastRun: { id: string; status: WorkflowRunStatus; createdAt: Date } | null;
+}
+
+export interface WorkflowDetail {
+  id: string;
+  name: string;
+  schedule: string | null;
+  nextDueAt: Date | null;
+  version: number;
+  definition: WorkflowDefinition;
+  versions: { version: number; createdAt: Date; status: "draft" | "approved" | "retired" }[];
+}
+
+export interface WorkflowRunView {
+  id: string;
+  workflowId: string;
+  workflowName: string;
+  version: number;
+  trigger: WorkflowTrigger;
+  status: WorkflowRunStatus;
+  createdAt: Date;
+  endedAt: Date | null;
+  /** In block order: the saved block's label and kind with its state. */
+  blocks: (WorkflowBlockState & { label: string; kind: WorkflowBlock["kind"]; onFail: "stop" | "continue" })[];
+}
+
+/** All under withUser (RLS): another user's workflow is simply not found (null / WorkflowNotFound). */
+export interface WorkflowStore {
+  list(tx: Tx): Promise<WorkflowListItem[]>;
+  get(tx: Tx, workflowId: string): Promise<WorkflowDetail | null>;
+  /** Creates the workflow and its signed version 1 (the Save press is the owner's approval, R8). */
+  create(tx: Tx, userId: string, save: WorkflowSave): Promise<{ workflowId: string; version: number }>;
+  /** A new signed version; name and schedule updated (next_due_at recomputed from the cron in Asia/Kolkata). */
+  update(tx: Tx, userId: string, workflowId: string, save: WorkflowSave): Promise<{ version: number }>;
+  archive(tx: Tx, userId: string, workflowId: string): Promise<void>;
+  /** Starts a run of the live version (verified first, R8). */
+  start(tx: Tx, userId: string, workflowId: string, o: { trigger: WorkflowTrigger; chatId?: string | null; values?: Record<string, string> }): Promise<{ workflowRunId: string }>;
+  stop(tx: Tx, userId: string, workflowRunId: string): Promise<void>;
+  run(tx: Tx, workflowRunId: string): Promise<WorkflowRunView | null>;
+  runs(tx: Tx, workflowId: string, limit?: number): Promise<WorkflowRunView[]>;
 }
