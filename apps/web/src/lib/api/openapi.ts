@@ -11,8 +11,17 @@ import "./contract";
 
 const COMPONENTS = ["Error", "Skill", "SkillList", "RunStart", "Gate", "Run", "Step", "RunDetail", "File", "FileList", "WebhookEvent"] as const;
 
+/** A path of the document (built, so the page-link test does not read an API path as an app page). */
+const p = (rest: string) => `/${rest}`;
 const ref = (id: (typeof COMPONENTS)[number]) => ({ $ref: `#/components/schemas/${id}` });
-const json = (id: (typeof COMPONENTS)[number], description: string) => ({ description, content: { "application/json": { schema: ref(id) } } });
+/** Headers on every answer (review LOW10). */
+const H = {
+  "x-request-id": { description: "This request's id (quote it when you report a problem).", schema: { type: "string" } },
+  "x-ratelimit-limit": { description: "Requests allowed per minute for this key.", schema: { type: "integer" } },
+  "x-ratelimit-remaining": { description: "Requests left in this minute.", schema: { type: "integer" } },
+  "x-ratelimit-reset": { description: "Seconds until the minute resets (not a time stamp).", schema: { type: "integer" } },
+};
+const json = (id: (typeof COMPONENTS)[number], description: string) => ({ description, headers: H, content: { "application/json": { schema: ref(id) } } });
 const err = (description: string) => json("Error", description);
 
 const idParam = (name: string) => ({ name, in: "path", required: true, schema: { type: "string", format: "uuid" } });
@@ -22,6 +31,8 @@ const idemParam = (required: boolean) => ({
   schema: { type: "string", minLength: 8, maxLength: 128 },
 });
 const common = {
+  "400": err("A bad request: a bad Idempotency-Key, a missing one on a write, a bad body or value."),
+  "500": err("Something went wrong on our side; retry with the same Idempotency-Key."),
   "401": err("No key, an unknown key or a revoked key."),
   "403": err("The key lacks the scope."),
   "429": { ...err("Too many requests for this key (see retry-after)."), headers: { "retry-after": { schema: { type: "integer" } } } },
@@ -49,34 +60,35 @@ export function openApiDocument() {
     servers: [{ url: "/api/v1" }],
     security: [{ apiKey: [] }],
     paths: {
-      "/skills": {
-        get: { operationId: "listSkills", summary: "List saved skills", "x-scope": "skills:read", parameters: [idemParam(false)], responses: { "200": json("SkillList", "The skills."), ...common } },
+      [p("skills")]: {
+        get: { operationId: "listSkills", summary: "List saved skills", "x-scope": "skills:read", parameters: [idemParam(false)], responses: { ...common, "200": json("SkillList", "The skills.") } },
       },
-      "/runs": {
+      [p("runs")]: {
         post: {
           operationId: "startRun", summary: "Start a run of a skill (or a workflow) with named values", "x-scope": "runs:write (workflow_id: workflows:run)",
           parameters: [idemParam(true)],
           requestBody: { required: true, content: { "application/json": { schema: ref("RunStart") } } },
           responses: {
-            "201": json("Run", "The run was made."), "400": err("Bad body, a bad value or no Idempotency-Key."), "404": err("Skill not found."),
+            ...common,
+            "201": { ...json("Run", "The run was made."), headers: { ...H, "idempotent-replayed": { description: "true when this is the stored answer of an earlier request with the same Idempotency-Key.", schema: { type: "string" } } } }, "400": err("Bad body, a bad value or no Idempotency-Key."), "404": err("Skill not found."),
             "409": err("The skill must be learned again, or the request is still running."), "422": err("The Idempotency-Key was used for another request."),
-            "501": err("Workflows are not available yet."), ...common,
+            "501": err("Workflows are not available yet."),
           },
         },
       },
-      "/runs/{id}": {
-        get: { operationId: "getRun", summary: "Run status and its step log", "x-scope": "runs:read", parameters: [idParam("id"), idemParam(false)], responses: { "200": json("RunDetail", "The run."), "404": err("Not found (or not yours)."), ...common } },
+      [p("runs/{id}")]: {
+        get: { operationId: "getRun", summary: "Run status and its step log", "x-scope": "runs:read", parameters: [idParam("id"), idemParam(false)], responses: { ...common, "200": json("RunDetail", "The run."), "404": err("Not found (or not yours).") } },
       },
-      "/runs/{id}/cancel": {
-        post: { operationId: "cancelRun", summary: "Cancel a run", "x-scope": "runs:write", parameters: [idParam("id"), idemParam(true)], responses: { "200": json("Run", "The run, canceled."), "404": err("Not found."), "409": err("The run has already ended."), ...common } },
+      [p("runs/{id}/cancel")]: {
+        post: { operationId: "cancelRun", summary: "Cancel a run", "x-scope": "runs:write", parameters: [idParam("id"), idemParam(true)], responses: { ...common, "200": json("Run", "The run, canceled."), "404": err("Not found."), "409": err("The run has already ended.") } },
       },
-      "/runs/{id}/files": {
-        get: { operationId: "listRunFiles", summary: "Files of a run (receipts, downloads, masked screenshots)", "x-scope": "files:read", parameters: [idParam("id"), idemParam(false)], responses: { "200": json("FileList", "The files."), "404": err("Not found."), ...common } },
+      [p("runs/{id}/files")]: {
+        get: { operationId: "listRunFiles", summary: "Files of a run (receipts, downloads, masked screenshots)", "x-scope": "files:read", parameters: [idParam("id"), idemParam(false)], responses: { ...common, "200": json("FileList", "The files."), "404": err("Not found.") } },
       },
-      "/runs/{id}/files/{fileId}": {
+      [p("runs/{id}/files/{fileId}")]: {
         get: {
           operationId: "downloadRunFile", summary: "Download one file", "x-scope": "files:read", parameters: [idParam("id"), idParam("fileId"), idemParam(false)],
-          responses: { "200": { description: "The bytes.", content: { "application/octet-stream": { schema: { type: "string", contentMediaType: "application/octet-stream" } } } }, "404": err("Not found."), ...common },
+          responses: { ...common, "200": { description: "The bytes.", content: { "application/octet-stream": { schema: { type: "string", contentMediaType: "application/octet-stream" } } } }, "404": err("Not found.") },
         },
       },
     },

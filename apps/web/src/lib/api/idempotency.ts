@@ -6,14 +6,22 @@
  * request waits on the unique index until the first commits, then replays it; if the first rolls back, it runs.
  * Stored bodies hold ids and statuses only, never a value (R2). Kept 24 hours.
  */
-import { createHash } from "node:crypto";
+import { createHmac, hkdfSync } from "node:crypto";
 import { and, apiIdempotency, eq, uuidv7, type Tx } from "@orchesh/db";
 
 export const IDEMPOTENCY_TTL_MS = 24 * 3600_000;
 
-/** Hash of what makes two requests "the same": the route and the canonical body. */
-export const requestHash = (route: string, body: unknown) =>
-  createHash("sha256").update(`${route}\n${canonical(body)}`).digest("hex");
+/**
+ * Hash of what makes two requests "the same": the route and the canonical body. Review LOW6: the body holds the run's
+ * values, so the hash is an HMAC with a server key (derived from BETTER_AUTH_SECRET by HKDF): a database copy alone
+ * cannot test guesses of a short value against it (R2, R9). No key = refuse (fail closed).
+ */
+export function requestHash(route: string, body: unknown): string {
+  const secret = process.env.BETTER_AUTH_SECRET;
+  if (!secret || secret.length < 16) throw new Error("BETTER_AUTH_SECRET is not set (see .env.example)");
+  const key = Buffer.from(hkdfSync("sha256", secret, "finorch-api", "idempotency-request-hash", 32));
+  return createHmac("sha256", key).update(`${route}\n${canonical(body)}`).digest("hex");
+}
 
 function canonical(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;

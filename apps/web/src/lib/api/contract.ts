@@ -38,7 +38,7 @@ export type ApiErrorBody = z.infer<typeof zApiError>;
 // ── skills ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export const zApiSkill = z.object({
-  id: z.uuid().describe("The skill id (a saved subagent). Start a run with it."),
+  id: z.uuid().describe("The id of a saved skill. Start a run with it."),
   name: z.string(),
   agent: z.string().describe("The agent the skill belongs to."),
   values: z.array(z.object({ name: z.string(), label: z.string() })).describe("Value names the skill types (session.x). Names only."),
@@ -82,7 +82,7 @@ export const zApiRun = z.object({
   mode: z.string(),
   created_at: z.string(),
   ended_at: z.string().nullable(),
-  browser: z.enum(["server", "waiting"]).describe("server = the FINORCH browser runs it; waiting = it waits for the owner's browser."),
+  browser: z.enum(["server", "owner", "waiting"]).describe("server = the FINORCH browser runs it; owner = the owner's own Chrome runs it; waiting = no browser has taken it yet (a start answers waiting: read the run to see where it went)."),
 }).meta({ id: "Run" });
 export type ApiRun = z.infer<typeof zApiRun>;
 

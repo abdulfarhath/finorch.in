@@ -67,7 +67,7 @@ export type ApiCaller = { keyId: string; userId: string; prefix: string; scopes:
 
 /** `Authorization: Bearer <key>` -> the key string when it has the key's shape, else null. */
 export function bearerKey(req: Request): string | null {
-  const m = /^Bearer (\S+)$/.exec(req.headers.get("authorization") ?? "");
+  const m = /^bearer +(\S+)$/i.exec(req.headers.get("authorization") ?? "");
   return m?.[1] && API_KEY_RE.test(m[1]) ? m[1] : null;
 }
 

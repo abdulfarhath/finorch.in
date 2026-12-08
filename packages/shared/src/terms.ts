@@ -1133,7 +1133,7 @@ export const API_TERMS = {
   revokeAsk: (name: string) => `Revoke ${name}? Apps using it stop at once.`,
   revokeYes: "yes, revoke",
   webhooksHeading: "webhooks",
-  webhookHelp: "We send a signed POST to this https address when a run starts, needs you, or ends.",
+  webhookHelp: "We send a POST to this https address when a run starts, needs you, or ends. Check it with the secret shown once.",
   webhookUrl: "https address",
   addWebhook: "add webhook",
   noWebhooks: "No webhooks yet.",

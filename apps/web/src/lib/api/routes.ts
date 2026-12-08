@@ -60,19 +60,22 @@ export const downloadFileRoute = apiRoute({
     const runId = id(params, "id");
     await apiRun(tx, runId);
     const f = await runFile(tx, runId, id(params, "fileId"));
-    const bytes = await blobStoreFromEnv().get(f.s3Key).catch(() => null);
-    if (!bytes || bytes.length > MAX_BYTES) throw new ApiError("not_found", "File not found.");
-    if (createHash("sha256").update(bytes).digest("hex") !== f.sha256) throw new ApiError("internal", "The file failed its integrity check.");
     await auditAs(tx, { userId: caller.userId, actor: "api" }, "file.open", f.id, `api key ${caller.prefix}`);
-    const name = f.name.replace(/[^\x20-\x7e]|["\\]/g, "_").slice(0, 120);
     return {
-      raw: new Response(new Uint8Array(bytes), {
-        status: 200,
-        headers: {
-          "content-type": sniff(bytes), "content-length": String(bytes.length), "x-content-type-options": "nosniff",
-          "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(f.name.slice(0, 120))}`,
-        },
-      }),
+      // Review M1: the bytes are read after the transaction commits.
+      deferred: async () => {
+        const bytes = await blobStoreFromEnv().get(f.s3Key).catch(() => null);
+        if (!bytes || bytes.length > MAX_BYTES) throw new ApiError("not_found", "File not found.");
+        if (createHash("sha256").update(bytes).digest("hex") !== f.sha256) throw new ApiError("internal", "The file failed its integrity check.");
+        const name = f.name.replace(/[^\x20-\x7e]|["\\]/g, "_").slice(0, 120);
+        return new Response(new Uint8Array(bytes), {
+          status: 200,
+          headers: {
+            "content-type": sniff(bytes), "content-length": String(bytes.length), "x-content-type-options": "nosniff",
+            "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(f.name.slice(0, 120))}`,
+          },
+        });
+      },
     };
   },
 });

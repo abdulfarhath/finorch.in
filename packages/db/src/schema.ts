@@ -978,6 +978,9 @@ export const webhookEvents = pgTable("webhook_events", {
   endpointId: uuid("endpoint_id").notNull().references(() => webhookEndpoints.id, { onDelete: "cascade" }),
   runId: uuid("run_id").notNull(),
   type: text("type").notNull(),
+  /** The run's own status and its open gate kind at the change (written by the trigger). */
+  runStatus: text("run_status").notNull(),
+  gateKind: text("gate_kind"),
   body: text("body"),
   status: text("status").$type<"pending" | "delivered" | "dead">().notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),

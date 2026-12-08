@@ -1,5 +1,6 @@
 /** #15: the API's run words and what the owner must do (the SQL twin is checked in api.bench.ts api-status-map-agrees). */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { ENUMS } from "@orchesh/shared";
 import { requestHash } from "./idempotency";
@@ -19,8 +20,11 @@ test("needs_owner names the open gate, else the field check or the repair", () =
   assert.equal(ownerTask("running", { kind: "OTP", openedAt: at }, at), null);
 });
 
-test("the idempotency hash ignores key order, not content", () => {
+test("the idempotency hash ignores key order, not content; it is keyed (HMAC), not a plain sha256", () => {
+  process.env.BETTER_AUTH_SECRET ??= "unit-test-secret-0000000000000000";
   assert.equal(requestHash("r", { a: 1, b: { c: [1, 2] } }), requestHash("r", { b: { c: [1, 2] }, a: 1 }));
   assert.notEqual(requestHash("r", { a: 1 }), requestHash("r", { a: 2 }));
   assert.notEqual(requestHash("r", { a: 1 }), requestHash("s", { a: 1 }));
+  const plain = (s: string) => createHash("sha256").update(s).digest("hex");
+  assert.notEqual(requestHash("r", { a: 1 }), plain(`r\n{"a":1}`), "a database copy cannot recompute it without the server key");
 });

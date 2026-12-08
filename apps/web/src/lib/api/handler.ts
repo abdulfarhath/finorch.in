@@ -29,7 +29,8 @@ export class ApiError extends Error {
 export const errorBody = (code: Code, message: string): ApiErrorBody => ({ error: { code, message } });
 
 export type ApiCtx<B> = { tx: Tx; caller: ApiCaller; body: B; params: Record<string, string>; requestId: string; now: Date; after: (fn: () => Promise<void> | void) => void };
-export type ApiOut = { status: number; body: unknown } | { raw: Response };
+/** A JSON answer, or (reads only) a Response made AFTER the transaction commits (a file download). */
+export type ApiOut = { status: number; body: unknown } | { deferred: () => Promise<Response> };
 
 const MAX_BODY = 64 * 1024;
 
@@ -65,7 +66,8 @@ export function apiRoute<B = undefined>(o: {
       const caller = await findCaller(jobsLookup, key);
       if (!caller) return fail("unauthorized", "This API key is not valid or was revoked.", { "www-authenticate": "Bearer" });
 
-      const idemRaw = req.headers.get(IDEMPOTENCY_HEADER);
+      // The IETF draft sends the key as a Structured Field string ("abc"): the quotes are not part of the key.
+      const idemRaw = req.headers.get(IDEMPOTENCY_HEADER)?.trim().replace(/^"(.*)"$/, "$1") ?? null;
       const idem = idemRaw === null ? null : zIdempotencyKey.safeParse(idemRaw);
       if (idem && !idem.success) return fail("bad_request", idem.error.issues[0]?.message ?? "Bad Idempotency-Key.");
       if (o.write && !idem) return fail("bad_request", "Idempotency-Key header is required on this request.");
@@ -87,15 +89,21 @@ export function apiRoute<B = undefined>(o: {
       const at = now();
       const after: (() => Promise<void> | void)[] = [];
 
-      const out = await withUser(appDb(), caller.userId, async (tx): Promise<Response> => {
-        const rate = await hitRate(tx, { userId: caller.userId, keyId: caller.keyId, limit: caller.ratePerMin, now: at });
-        const h = { ...base, ...rateHeaders(rate) };
-        const send = (status: number, b: unknown, extra: Record<string, string> = {}) => Response.json(b, { status, headers: { ...h, ...extra } });
-        if (!rate.ok) return send(429, errorBody("rate_limited", "Too many requests for this key. Wait and try again."), { "retry-after": String(rate.resetS) });
-        const scope = typeof o.scope === "function" ? o.scope(body) : o.scope;
-        if (!caller.scopes.includes(scope)) return send(403, errorBody("forbidden_scope", `This key does not have the ${scope} scope.`));
-        if (lastUsedDue(caller.lastUsedAt, at)) await tx.update(publicApiKeys).set({ lastUsedAt: at }).where(eq(publicApiKeys.id, caller.keyId));
+      // Review M1: the rate hit is its own short transaction, so a slow request never holds the key's rate row (and a
+      // request that fails later still counts). Scope is checked before the work transaction opens.
+      const rate = await withUser(appDb(), caller.userId, async (tx) => {
+        const r = await hitRate(tx, { userId: caller.userId, keyId: caller.keyId, limit: caller.ratePerMin, now: at });
+        if (r.ok && lastUsedDue(caller.lastUsedAt, at)) await tx.update(publicApiKeys).set({ lastUsedAt: at }).where(eq(publicApiKeys.id, caller.keyId));
+        return r;
+      });
+      const h = { ...base, ...rateHeaders(rate) };
+      const send = (status: number, b: unknown, extra: Record<string, string> = {}) => Response.json(b, { status, headers: { ...h, ...extra } });
+      if (!rate.ok) return send(429, errorBody("rate_limited", "Too many requests for this key. Wait and try again."), { "retry-after": String(rate.resetS) });
+      const scope = typeof o.scope === "function" ? o.scope(body) : o.scope;
+      if (!caller.scopes.includes(scope)) return send(403, errorBody("forbidden_scope", `This key does not have the ${scope} scope.`));
 
+      let deferred: (() => Promise<Response>) | null = null;
+      const out = await withUser(appDb(), caller.userId, async (tx): Promise<Response | null> => {
         const c: ApiCtx<B> = { tx, caller, body, params, requestId, now: at, after: (fn) => after.push(fn) };
         const run = async (t: Tx): Promise<ApiOut> => {
           try {
@@ -107,7 +115,8 @@ export function apiRoute<B = undefined>(o: {
         };
         if (!(o.write && idem?.success)) {
           const r = await run(tx);
-          return "raw" in r ? withHeaders(r.raw, h) : send(r.status, r.body);
+          if ("deferred" in r) { deferred = r.deferred; return null; }
+          return send(r.status, r.body);
         }
         const route = `${o.route} ${JSON.stringify(params)}`;
         const begun = await beginIdempotent(tx, { userId: caller.userId, keyId: caller.keyId, idemKey: idem.data, route, hash: requestHash(route, rawBody), now: at });
@@ -115,11 +124,12 @@ export function apiRoute<B = undefined>(o: {
         if (begun.kind === "reused") return send(422, errorBody("idempotency_key_reused", "This Idempotency-Key was used for another request."));
         if (begun.kind === "in_flight") return send(409, errorBody("idempotency_in_flight", "A request with this Idempotency-Key is still running."));
         // The handler's writes are in a savepoint: a refusal rolls them back and the refusal itself is what is stored.
-        let r: ApiOut;
+        let r: { status: number; body: unknown };
         try {
           r = await tx.transaction(async (sp) => {
             const x = await run(sp);
-            if (!("raw" in x) && x.status >= 400) throw new Refused(x);
+            if ("deferred" in x) throw new Error("a write route cannot defer its answer");
+            if (x.status >= 400) throw new Refused(x);
             return x;
           });
         } catch (e) {
@@ -127,12 +137,20 @@ export function apiRoute<B = undefined>(o: {
           r = e.out;
           after.length = 0;
         }
-        if ("raw" in r) return withHeaders(r.raw, h);
         await finishIdempotent(tx, begun.id, r.status, r.body);
         return send(r.status, r.body);
       });
       for (const fn of after) await Promise.resolve(fn()).catch((e) => console.error(`api ${o.route} after-commit step failed: ${(e as Error).name}`));
-      return out;
+      if (out) return out;
+      // Review M1: a file's bytes are read after the transaction closed (no connection held during the blob read).
+      const later = deferred as (() => Promise<Response>) | null;
+      if (!later) throw new Error("no answer");
+      try {
+        return withHeaders(await later(), h);
+      } catch (e) {
+        if (e instanceof ApiError) return send(e.status, errorBody(e.code, e.message));
+        throw e;
+      }
     } catch (e) {
       console.error(`api ${o.route} failed: ${(e as Error)?.name ?? "error"} (request ${requestId})`);
       return fail("internal", "Something went wrong. Try again with the same Idempotency-Key.");

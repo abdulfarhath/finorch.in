@@ -73,6 +73,8 @@ CREATE TABLE "webhook_events" (
   "endpoint_id" uuid NOT NULL REFERENCES "webhook_endpoints"("id") ON DELETE CASCADE,
   "run_id" uuid NOT NULL,
   "type" text NOT NULL,
+  "run_status" text NOT NULL,
+  "gate_kind" text,
   "body" text,
   "status" text DEFAULT 'pending' NOT NULL,
   "attempts" integer DEFAULT 0 NOT NULL,
@@ -99,8 +101,11 @@ DECLARE
 BEGIN
   IF st IS NULL THEN RETURN NEW; END IF;
   IF TG_OP = 'UPDATE' AND api_run_status(OLD.status::text) IS NOT DISTINCT FROM st THEN RETURN NEW; END IF;
-  INSERT INTO "webhook_events" ("user_id", "endpoint_id", "run_id", "type")
-    SELECT e."user_id", e."id", NEW."id", 'run.' || st FROM "webhook_endpoints" e
+  -- The run's own status and its open gate AT the change (the API's needs_owner kind), not at the first send.
+  INSERT INTO "webhook_events" ("user_id", "endpoint_id", "run_id", "type", "run_status", "gate_kind")
+    SELECT e."user_id", e."id", NEW."id", 'run.' || st, NEW.status::text,
+      (SELECT g."kind" FROM "gate_events" g WHERE g."run_id" = NEW."id" AND g."closed_at" IS NULL LIMIT 1)
+    FROM "webhook_endpoints" e
     WHERE e."user_id" = NEW."user_id" AND e."active";
   RETURN NEW;
 END

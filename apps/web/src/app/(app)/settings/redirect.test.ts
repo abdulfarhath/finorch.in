@@ -24,7 +24,7 @@ async function target(run: () => unknown): Promise<string> {
 }
 
 test("the settings sections, in list order", () => {
-  assert.deepEqual(SECTIONS, ["profile", "memory", "sites", "usage", "files", "security", "browser"]);
+  assert.deepEqual(SECTIONS, ["profile", "memory", "sites", "usage", "files", "security", "browser", "api"]);
 });
 
 test("each section is its own route; profile is /settings", () => {

@@ -9,7 +9,7 @@
  * owner's own setting (lib/policy.ts), and Pay / gov Submit / OTP / captcha / card / PIN / DSC / EVC stay the owner's.
  */
 import {
-  and, asc, createRun, defaultWorkSession, desc, eq, evidence, gateEvents, isNull, loadVerifiedSkill, nameChatOfRun, newOrderChat, putTaskState, RunError,
+  and, asc, chats, createRun, defaultWorkSession, desc, eq, evidence, gateEvents, isNull, loadVerifiedSkill, nameChatOfRun, putTaskState, RunError,
   runs, runSteps, setChatAgentSkill, SkillIntegrityError, skills, subagents, type Tx,
 } from "@orchesh/db";
 import { isSessionValueName, zRunMode, type RunStatus } from "@orchesh/shared";
@@ -25,6 +25,7 @@ import { controlRun, runStatusChanged } from "../runs";
 import { scopeRunValues } from "../start-values";
 import { subagentStartUrl } from "../start-url";
 import { stepLabel } from "../step-label";
+import { serverRuns } from "../browser/registry";
 import type { ExtStart } from "../tell-extension";
 import type { ApiRun, ApiRunStart } from "./contract";
 import { ApiError } from "./handler";
@@ -81,7 +82,7 @@ export async function apiRun(tx: Tx, runId: string, browser?: ApiRun["browser"])
   return {
     id: r.id, skill_id: sk?.subagentId ?? null, status: apiStatus(r.status as RunStatus), needs_owner: ownerTask(r.status as RunStatus, gate ?? null, r.updatedAt),
     mode: r.mode, created_at: r.createdAt.toISOString(), ended_at: iso(r.endedAt),
-    browser: browser ?? (r.startedAt || r.status !== "queued" ? "server" : "waiting"),
+    browser: browser ?? (serverRuns.get(r.id, r.userId) ? "server" : r.startedAt ? "owner" : "waiting"),
   };
 }
 
@@ -125,9 +126,11 @@ export async function startApiRun(tx: Tx, a: { userId: string; keyId: string; ke
   const [s] = await tx.select({ name: subagents.name, agentId: subagents.agentId }).from(subagents).where(eq(subagents.id, subagentId)).limit(1);
   if (!s || !(await latestApprovedSkillId(tx, subagentId))) throw new ApiError("not_found", "Skill not found.");
   if (await relearnDue(tx, subagentId)) throw new ApiError("conflict", "This skill's steps stopped working. Learn it again in the app first.");
-  const chatId = await newOrderChat(tx, { userId: a.userId });
-  // newOrderChat pointed the user's default work session at this chat (cards written by session land here).
-  const session = await defaultWorkSession(tx, { userId: a.userId, chatId });
+  // Its own chat (cards, needs-you), made WITHOUT pointing the owner's default work session at it (review LOW7):
+  // cards the app writes by session keep landing in the chat the owner is using, not in this background one.
+  const [chat] = await tx.insert(chats).values({ userId: a.userId }).returning({ id: chats.id });
+  const chatId = chat!.id;
+  const session = await defaultWorkSession(tx, { userId: a.userId });
   let created;
   try {
     created = await createRun(tx, { userId: a.userId, sessionId: session.id, chatId, mode: zRunMode.enum.replay, subagentId });
