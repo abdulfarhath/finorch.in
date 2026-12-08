@@ -200,6 +200,7 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: Finished | nu
   let status = "running" as WorkflowRunStatus; // assigned inside closures too: no narrowing
   let wakeAt: Date | null = null;
   let free: boolean | null = null;
+  let archived: boolean | null = null;
   let fin = finished;
 
   for (;;) {
@@ -274,6 +275,15 @@ async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: Finished | nu
         continue;
       }
       if (st.until) wakeAt = new Date(st.until);
+      break;
+    }
+
+    // LOW-6: a workflow that was removed starts nothing more (archive stops its open runs; this is the second line of defence).
+    archived ??= (await tx.select({ a: workflows.archived }).from(workflows).where(eq(workflows.id, run.workflowId)).limit(1))[0]?.a ?? true;
+    if (archived) {
+      states[cursor] = { ...st, status: "failed", outcome: "stopped", note: "This workflow was removed, so it was stopped.", startedAt: d.now().toISOString(), endedAt: d.now().toISOString() };
+      skipRest(states, cursor + 1, "Not run: the workflow was removed.");
+      status = "stopped";
       break;
     }
 
@@ -391,14 +401,42 @@ export async function performSend(
   } catch {
     r = { ok: false, note: EMAIL_HTTP_TERMS.notSure }; // thrown after the call may have gone out: not sure
   }
-  await withUser(appDb(), userId, (tx) => completeSend(tx, runId, blockId, r));
+  await completeWithRetry(userId, runId, blockId, r);
   return true;
+}
+
+/** Test seams for performSend: the writer of the answer and the waits (ms) between its tries. */
+export const sendSeams = { complete: completeSend as typeof completeSend, retryMs: [50, 250, 1000] as number[] };
+
+/**
+ * LOW-3: the call is done and its answer is KNOWN, so writing it down is tried again a few times with a short wait before it is
+ * given up (a lost answer would end as "may have been sent" through `recoverSends`: safe, but the real result is better).
+ */
+async function completeWithRetry(userId: string, runId: string, blockId: string, r: { ok: true; note?: string } | { ok: false; note: string }): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      await withUser(appDb(), userId, (tx) => sendSeams.complete(tx, runId, blockId, r));
+      return;
+    } catch (e) {
+      if (i >= sendSeams.retryMs.length) {
+        console.error("workflows: could not write the send answer:", e instanceof Error ? e.name : "error");
+        throw e;
+      }
+      await new Promise((ok) => setTimeout(ok, sendSeams.retryMs[i]));
+    }
+  }
 }
 
 /** The send answered: the block ends (done / failed) and the run goes on. A block not in "sending" is left alone. */
 export async function completeSend(tx: Tx, id: string, blockId: string, r: { ok: true; note?: string } | { ok: false; note: string }): Promise<WorkflowRunStatus | null> {
   const run = await lockRun(tx, id);
   const st = run?.blocks[run.cursor];
+  // LOW-2: the owner stopped the run while the call was out. The run stays stopped, but the block's note tells what really happened.
+  if (run && run.status === "stopped" && st && st.id === blockId && st.send === "sending") {
+    const states = run.blocks.map((s, i) => (i === run.cursor ? { ...s, send: "sent" as const, note: (r.ok ? EMAIL_HTTP_TERMS.sentBeforeStop : r.note).slice(0, 300) } : s));
+    await tx.update(workflowRuns).set({ blocks: states, updatedAt: new Date() }).where(eq(workflowRuns.id, id));
+    return run.status;
+  }
   if (!run || run.status !== "running" || !st || st.id !== blockId || st.send !== "sending") return run?.status ?? null;
   return drive(tx, run, await depsOf(), { result: { outcome: r.ok ? "done" : "failed", ...(r.note ? { note: r.note } : {}) } });
 }
@@ -444,7 +482,9 @@ export async function stopWorkflowRun(tx: Tx, userId: string, id: string): Promi
   const cur = states[run.cursor];
   if (cur && (cur.status === "running" || cur.status === "waiting_owner")) {
     if (cur.runIds?.length) await d.stopRuns(tx, userId, cur.runIds);
-    states[run.cursor] = { ...cur, status: "failed", outcome: "stopped", note: "You stopped this workflow.", endedAt: at };
+    // LOW-2: a send whose call is out may have gone: the note says so (never just "stopped"); completeSend then writes the real result.
+    const note = cur.send === "sending" ? EMAIL_HTTP_TERMS.stoppedWhileSending : "You stopped this workflow.";
+    states[run.cursor] = { ...cur, status: "failed", outcome: "stopped", note, endedAt: at };
   }
   skipRest(states, run.cursor, "Not run: you stopped the workflow.");
   await tx.update(workflowRuns).set({ blocks: states, status: "stopped", wakeAt: null, endedAt: d.now(), updatedAt: new Date() }).where(eq(workflowRuns.id, id));

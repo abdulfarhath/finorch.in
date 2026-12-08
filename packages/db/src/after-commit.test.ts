@@ -31,3 +31,39 @@ test("no hook after a rollback", async () => {
 test("outside withUser there is nothing to hang on to: false", () => {
   assert.equal(afterCommit(() => undefined), false);
 });
+
+test("LOW-4: after the commit the store is closed: a late afterCommit is refused (the caller falls back)", async () => {
+  const log: string[] = [];
+  let late: boolean | null = null;
+  await withUser(fakeDb(log), "u", async () => {
+    // an async continuation (a timer) that outlives the transaction still sees its context
+    setTimeout(() => { late = afterCommit(() => { log.push("late hook"); }); }, 10);
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(late, false, "closed after the commit");
+  assert.deepEqual(log, ["commit"]);
+});
+
+test("LOW-4: closed after a rollback too", async () => {
+  const log: string[] = [];
+  let late: boolean | null = null;
+  await assert.rejects(withUser(fakeDb(log, true), "u", async () => { setTimeout(() => { late = afterCommit(() => { log.push("late hook"); }); }, 10); }));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(late, false, "closed after the rollback");
+  assert.deepEqual(log, ["rollback"]);
+});
+
+test("LOW-4: a hook set inside a rolled-back savepoint still runs (documented: callers check their own state)", async () => {
+  const log: string[] = [];
+  const db = {
+    async transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+      const tx = { execute: async () => undefined, async transaction(f: (t: Tx) => Promise<unknown>) { try { await f(tx as unknown as Tx); } catch { log.push("savepoint rollback"); } } } as unknown as Tx;
+      return fn(tx);
+    },
+  } as unknown as Db;
+  await withUser(db, "u", async (tx) => {
+    await tx.transaction(async () => { afterCommit(() => { log.push("hook"); }); throw new Error("inner"); });
+  });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(log, ["savepoint rollback", "hook"]);
+});

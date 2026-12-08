@@ -8,7 +8,8 @@
  * commit), so a running / waiting run whose current block's skill runs are ALL ended is resumed here; and a send left half
  * way is recovered (engine.recoverSends: not yet sent runs again, maybe sent fails with a note). The clock is injected so the bench and the unit tests need no waiting. Logs name counts only.
  */
-import { and, audit, eq, inArray, isNotNull, isTerminal, runs, sql, withUser, workflowRuns, workflows, type Db } from "@orchesh/db";
+import { and, asc, audit, eq, inArray, isNotNull, isTerminal, runs, sql, withUser, workflowRuns, workflows, type Db } from "@orchesh/db";
+import type { WorkflowBlockState } from "@orchesh/shared";
 import { appDb } from "../db";
 import { nextDue } from "../workflows/cron";
 import { advance, recoverSends, resumeFromRun, startWorkflowRun } from "../workflows/engine";
@@ -48,25 +49,44 @@ export async function workflowsJob(jobs: Db, _intervalMs: number, now: () => Dat
     }
   }
   let swept = 0;
-  // shortcut: the sweep reads at most 200 open runs per tick — upgrade: page through by id, or index runs by "current block ended" so the sweep reads only those
-  const going = await jobs.select({ id: workflowRuns.id, userId: workflowRuns.userId, cursor: workflowRuns.cursor, blocks: workflowRuns.blocks }).from(workflowRuns)
-    .where(inArray(workflowRuns.status, ["running", "waiting_owner"])).limit(200);
-  for (const r of going) {
-    const st = r.blocks[r.cursor];
-    try {
-      if (st?.send && st.send !== "sent") {
-        await withUser(appDb(), r.userId, (tx) => recoverSends(tx, r.id, at));
-        swept++;
-      } else if (st?.runIds?.length && (st.status === "running" || st.status === "waiting_owner")) {
-        const rows = await jobs.select({ status: runs.status }).from(runs).where(inArray(runs.id, st.runIds));
-        if (rows.length > 0 && rows.every((x) => isTerminal(x.status))) {
-          await withUser(appDb(), r.userId, (tx) => resumeFromRun(tx, r.id));
+  // LOW-5: only open runs whose CURRENT block has a send in flight or skill runs going can need the sweep, so SQL keeps just those
+  // (`blocks -> cursor` has `send` or `runIds`), oldest `updated_at` first, read a page at a time by keyset (updated_at, id).
+  // shortcut: at most SWEEP_PAGES pages (SWEEP_PAGE runs each) per tick, oldest first — upgrade: a column or index for "current block waits on a send / skill run" so a long-waiting run (a skill run that takes days) does not sit at the front of every tick
+  const SWEEP_PAGE = 200;
+  const SWEEP_PAGES = 20;
+  const seen = new Set<string>();
+  let after: { at: Date; id: string } | null = null;
+  for (let page = 0; page < SWEEP_PAGES; page++) {
+    const going: { id: string; userId: string; cursor: number; blocks: WorkflowBlockState[]; updatedAt: Date }[] = await jobs
+      .select({ id: workflowRuns.id, userId: workflowRuns.userId, cursor: workflowRuns.cursor, blocks: workflowRuns.blocks, updatedAt: workflowRuns.updatedAt }).from(workflowRuns)
+      .where(and(
+        inArray(workflowRuns.status, ["running", "waiting_owner"]),
+        sql`jsonb_exists_any(${workflowRuns.blocks} -> ${workflowRuns.cursor}, array['send', 'runIds'])`,
+        after ? sql`(${workflowRuns.updatedAt}, ${workflowRuns.id}) > (${after.at.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined,
+      ))
+      .orderBy(asc(workflowRuns.updatedAt), asc(workflowRuns.id)).limit(SWEEP_PAGE);
+    for (const r of going) {
+      if (seen.has(r.id)) continue; // a run the sweep just changed moves to the end of the order: not twice in one tick
+      seen.add(r.id);
+      const st = r.blocks[r.cursor];
+      try {
+        if (st?.send && st.send !== "sent") {
+          await withUser(appDb(), r.userId, (tx) => recoverSends(tx, r.id, at));
           swept++;
+        } else if (st?.runIds?.length && (st.status === "running" || st.status === "waiting_owner")) {
+          const rows = await jobs.select({ status: runs.status }).from(runs).where(inArray(runs.id, st.runIds));
+          if (rows.length > 0 && rows.every((x) => isTerminal(x.status))) {
+            await withUser(appDb(), r.userId, (tx) => resumeFromRun(tx, r.id));
+            swept++;
+          }
         }
+      } catch (e) {
+        console.error(`workflows: sweeping ${r.id} failed:`, e instanceof Error ? e.name : "error");
       }
-    } catch (e) {
-      console.error(`workflows: sweeping ${r.id} failed:`, e instanceof Error ? e.name : "error");
     }
+    const last = going[going.length - 1];
+    if (going.length < SWEEP_PAGE || !last) break;
+    after = { at: last.updatedAt, id: last.id };
   }
   return `due ${due.length}, started ${started}, refused ${refused}, woke ${woke}, swept ${swept}`;
 }

@@ -8,15 +8,21 @@
  *   workflow-session-delete-with-run       M1          a session with a workflow run can be deleted once the run ended
  *   workflow-no-answer-scope               L2          a No with free mode off is this run only; with it on it is kept per workflow until the owner changes the recipient
  *   workflow-chat-start-error-plain        L1          a start error never shows arbitrary error text in the chat
+ * wf-fix2 (review round 2):
+ *   workflow-new-target-one-card-for-many-runs   MED-1   runs wait on one new recipient: ONE card, one Yes, every run sends
+ *   workflow-archive-stops-open-runs             LOW-6   removing a workflow stops its open runs; nothing is sent after
+ *   workflow-stop-while-sending-keeps-note       LOW-2   a stop while the mail is going out says "may have been sent", then the real result
+ *   workflow-send-answer-write-retried           LOW-3   a failed write of the send's answer is tried again; the real result is kept
+ *   workflow-sweep-pages-past-200                LOW-5   the minute tick reaches a run that sits behind 200 older open runs
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { and, deleteSessionCascade, eq, SessionError, sql, withUser, workflowAsks, workflowRuns, workflowTargets, workSessions, type Tx } from "@orchesh/db";
+import { and, deleteSessionCascade, eq, SessionError, sql, uuidv7, withUser, workflowAsks, workflowRuns, workflowTargets, workSessions, type Tx } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { workflowsJob } from "@/lib/jobs/workflows";
 import { setRunStarter, realExecutors } from "@/lib/workflows/executors";
 import { makeEmailExecutor } from "@/lib/workflows/email";
-import { advance, performSend, recoverSends, resumeFromRun, retryBlock, setEngineDeps } from "@/lib/workflows/engine";
+import { advance, performSend, recoverSends, resumeFromRun, retryBlock, sendSeams, setEngineDeps } from "@/lib/workflows/engine";
 import { tryWorkflowOrder } from "@/lib/workflows/chat";
 import { workflowStore } from "@/lib/workflows/store";
 import type { MailSender, OutgoingMail } from "@/lib/workflows/types";
@@ -268,4 +274,184 @@ scenario("workflow-chat-start-error-plain", { invariants: false }, async (w) => 
     workflowStore.start = real;
   }
   void workflowId;
+});
+
+// ── wf-fix2 ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+scenario("workflow-new-target-one-card-for-many-runs", { invariants: false }, async (w) => {
+  try {
+    await setFree(w, true);
+    await w.human.newChat();
+    const mail = useFakeMail();
+    const { workflowId } = await make(w);
+    // A daily schedule and an owner who does not answer: three runs reach the same new recipient.
+    const a = await start(w, workflowId);
+    const b = await start(w, workflowId);
+    const c = await start(w, workflowId);
+    for (const id of [a, b, c]) assert.equal((await runRow(w, id)).status, "waiting_owner");
+    assert.equal(mail.sent.length, 0);
+    assert.equal((await askCards(w)).length, 1, "ONE card for the one new address, not one per run");
+    const asks = await w.db.owner.select().from(workflowAsks).where(eq(workflowAsks.workflowId, workflowId));
+    assert.equal(asks.length, 3, "each run keeps its own waiting row");
+    assert.equal(asks.filter((x) => x.viaAskId === null).length, 1, "only one of them holds the card");
+    assert.ok(asks.every((x) => x.status === "pending"));
+    // One Yes sends every waiting run, each once.
+    await w.human.click("Yes");
+    await w.idle();
+    for (const id of [a, b, c]) assert.equal((await runRow(w, id)).status, "done", `run ${id} went on after the one Yes`);
+    assert.equal(mail.sent.length, 3, "each run sent its own mail, once");
+    assert.ok((await w.db.owner.select().from(workflowAsks).where(eq(workflowAsks.workflowId, workflowId))).every((x) => x.status === "yes"));
+    // The address is known now: a later run sends without a card.
+    const d = await start(w, workflowId);
+    assert.equal((await runRow(w, d)).status, "done");
+    assert.equal((await askCards(w)).length, 1, "still the one card");
+    // The old card pressed again does nothing more.
+    await w.human.click("Yes").catch(() => undefined);
+    await w.idle();
+    assert.equal(mail.sent.length, 4);
+
+    // A No fails every waiting run (and is kept per workflow, free mode on).
+    const { workflowId: other } = await make(w, "Other mail");
+    const e = await start(w, other);
+    const f = await start(w, other);
+    assert.equal((await askCards(w)).length, 2, "one more card, for the other workflow only");
+    await w.human.click("No");
+    await w.idle();
+    for (const id of [e, f]) assert.equal((await runRow(w, id)).status, "failed");
+    assert.equal(mail.sent.length, 4);
+  } finally {
+    setEngineDeps(null);
+  }
+});
+
+scenario("workflow-archive-stops-open-runs", { invariants: false }, async (w) => {
+  try {
+    await setFree(w, true);
+    await w.human.newChat();
+    const mail = useFakeMail();
+    const { workflowId } = await make(w);
+    const id = await start(w, workflowId);
+    assert.equal((await runRow(w, id)).status, "waiting_owner");
+    await inTx(w, (tx) => workflowStore.archive(tx, w.user.id, workflowId));
+    const row = await runRow(w, id);
+    assert.equal(row.status, "stopped", "the open run was stopped with its workflow");
+    assert.equal(row.blocks[0]!.outcome, "stopped");
+    // The card is still in the chat: a Yes on it must send nothing.
+    await w.human.click("Yes").catch(() => undefined);
+    await w.idle();
+    assert.equal(mail.sent.length, 0, "nothing sent for a removed workflow");
+    assert.equal((await runRow(w, id)).status, "stopped");
+
+    // Second line of defence: a run that is somehow still open is refused by the engine itself.
+    const { workflowId: second } = await make(w, "Second");
+    await allow(w, second);
+    const open = await start(w, second);
+    assert.equal(mail.sent.length, 1, "a live workflow sends");
+    await w.db.owner.update(workflowRuns).set({ status: "running", cursor: 0, endedAt: null, blocks: [{ id: "be1", status: "pending" }] }).where(eq(workflowRuns.id, open));
+    await w.db.owner.execute(sql`update workflows set archived = true where id = ${second}`);
+    await inTx(w, (tx) => advance(tx, open));
+    await w.idle();
+    assert.equal((await runRow(w, open)).status, "stopped", "an archived workflow starts no block");
+    assert.equal(mail.sent.length, 1, "no second mail");
+  } finally {
+    setEngineDeps(null);
+  }
+});
+
+scenario("workflow-stop-while-sending-keeps-note", { invariants: false }, async (w) => {
+  try {
+    await setFree(w, true);
+    await w.human.newChat();
+    const seen: { sendBefore?: string; noteMid?: string; statusMid?: string } = {};
+    let runId = "";
+    // The owner presses Stop while the mail call is out (inside the sender).
+    const sender: MailSender = {
+      async name() { return "Gmail"; },
+      async send(t) {
+        const [r] = await t.select().from(workflowRuns).orderBy(sql`created_at desc`).limit(1);
+        runId = r!.id;
+        seen.sendBefore = r!.blocks[0]!.send;
+        await workflowStore.stop(t, w.user.id, runId); // (in the same transaction: the bench world has one connection)
+        const [mid] = await t.select().from(workflowRuns).where(eq(workflowRuns.id, runId));
+        seen.noteMid = mid!.blocks[0]!.note;
+        seen.statusMid = mid!.status;
+        return { ok: true };
+      },
+    };
+    setEngineDeps({ executors: { ...realExecutors, email: makeEmailExecutor({ sender }) }, now: () => new Date(), stopRuns: async () => undefined });
+    const { workflowId } = await make(w);
+    await allow(w, workflowId);
+    await start(w, workflowId);
+    await w.idle();
+    assert.equal(seen.sendBefore, "sending");
+    assert.equal(seen.statusMid, "stopped");
+    assert.match(seen.noteMid ?? "", /may have been sent/, "a stop in the middle of a send never reads as a plain stop");
+    // The call came back OK: the stopped run records what really happened.
+    const row = await runRow(w, runId);
+    assert.equal(row.status, "stopped");
+    assert.equal(row.blocks[0]!.send, "sent");
+    assert.match(row.blocks[0]!.note ?? "", /had already gone out/);
+  } finally {
+    setEngineDeps(null);
+  }
+});
+
+scenario("workflow-send-answer-write-retried", { invariants: false }, async (w) => {
+  const realComplete = sendSeams.complete;
+  const realWaits = sendSeams.retryMs;
+  try {
+    await setFree(w, true);
+    await w.human.newChat();
+    const mail = useFakeMail();
+    const { workflowId } = await make(w);
+    await allow(w, workflowId);
+    let tries = 0;
+    sendSeams.retryMs = [1, 1, 1];
+    sendSeams.complete = async (tx, runId, blockId, r) => {
+      tries++;
+      if (tries <= 2) throw new Error("connection lost");
+      return realComplete(tx, runId, blockId, r);
+    };
+    const id = await start(w, workflowId);
+    await w.idle();
+    assert.equal(mail.sent.length, 1);
+    assert.equal(tries, 3, "two failed writes, then the answer was written");
+    const row = await runRow(w, id);
+    assert.equal(row.status, "done", "the known OK result was kept, not turned into 'may have been sent'");
+    assert.equal(row.blocks[0]!.send, "sent");
+  } finally {
+    sendSeams.complete = realComplete;
+    sendSeams.retryMs = realWaits;
+    setEngineDeps(null);
+  }
+});
+
+scenario("workflow-sweep-pages-past-200", { invariants: false }, async (w) => {
+  try {
+    await setFree(w, true);
+    await w.human.newChat();
+    useFakeMail();
+    const { workflowId } = await make(w);
+    const id = await start(w, workflowId); // a real run (waiting for the owner)
+    const base = await runRow(w, id);
+    // 200 older open runs (a skill run that has not ended) sit in front of it.
+    const decoys = Array.from({ length: 200 }, (_, i) => ({
+      ...base, id: uuidv7(), status: "running" as const, cursor: 0, updatedAt: new Date(Date.UTC(2020, 0, 1, 0, 0, i)),
+      blocks: [{ id: "be1", status: "running" as const, runIds: ["00000000-0000-7000-8000-00000000dead"] }],
+    }));
+    await w.db.owner.insert(workflowRuns).values(decoys);
+    // The real one is a send that was left "sending" long ago: the tick must fail it with a note.
+    await w.db.owner.update(workflowRuns).set({
+      status: "running", endedAt: null, updatedAt: new Date(Date.UTC(2026, 0, 1)),
+      blocks: [{ id: "be1", status: "running", send: "sending", sendAt: new Date(Date.now() - 3_600_000).toISOString() }],
+    }).where(eq(workflowRuns.id, id));
+    const out = await workflowsJob(w.db.jobs, 60_000, () => new Date());
+    await w.idle();
+    assert.match(out, /swept 1\b/, out);
+    const row = await runRow(w, id);
+    assert.equal(row.status, "failed", "the run behind 200 older ones was reached");
+    assert.match(row.blocks[0]!.note ?? "", /may have been sent/);
+  } finally {
+    setEngineDeps(null);
+  }
 });

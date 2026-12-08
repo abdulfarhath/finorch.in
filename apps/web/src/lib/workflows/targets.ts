@@ -12,9 +12,15 @@
  *   free ON : every target known "allow" -> go; an unknown target -> ask the owner once (a card), a "deny" -> fail.
  *   free OFF: D-cc2 (Send asks): ask every time, except a target the owner just answered Yes for in THIS run + block.
  * The Yes (owner-ask.ts) stores "allow" per (workflow, target); No stores "deny" (a denied target fails, never asked again).
+ *
+ * MED-1 (free mode ON): one card per (workflow, target set), however many runs wait. A run that needs targets another run of
+ * the SAME workflow already has a pending card for, links to that card (`via_ask_id`, no card of its own); the one answer
+ * resumes every linked run (owner-ask.ts). A scheduled start is NOT skipped while an earlier run waits: it starts, reaches
+ * the same block, links, and waits; so a missed day is not lost and the owner still sees one card. (Free mode OFF asks every
+ * send, per run, as D-cc2 says.)
  */
 import { createHmac, hkdfSync } from "node:crypto";
-import { and, eq, inArray, workflowAsks, workflowTargets, workflows, type Tx } from "@orchesh/db";
+import { and, asc, eq, inArray, isNull, ne, sql, uuidv7, workflowAsks, workflowTargets, workflows, type Tx } from "@orchesh/db";
 import type { BlockResult, WorkflowCtx } from "./types";
 import { postOwnerAsk, type AskDeps } from "./owner-ask";
 
@@ -78,8 +84,9 @@ export async function gateTargets(
   tx: Tx, ctx: WorkflowCtx, block: { id: string; label: string }, kind: TargetKind, targets: readonly Target[], deps: GateDeps = {},
 ): Promise<Gate> {
   // RLS: another user's workflow is not visible, so it is not theirs to send from.
-  const [wf] = await tx.select({ id: workflows.id }).from(workflows).where(eq(workflows.id, ctx.workflowId));
+  const [wf] = await tx.select({ id: workflows.id, archived: workflows.archived }).from(workflows).where(eq(workflows.id, ctx.workflowId));
   if (!wf) return { kind: "stop", note: "This workflow was not found." };
+  if (wf.archived) return { kind: "stop", note: "This workflow was removed, so nothing was sent." }; // LOW-6
   const hashes = targets.map((t) => t.hash);
   const known = await (deps.verdicts ?? storedVerdicts)(tx, ctx.workflowId, kind, hashes);
   if (hashes.some((h) => known.get(h) === "deny")) {
@@ -93,6 +100,24 @@ export async function gateTargets(
   if (!need.length) return { kind: "go" };
   if (mine?.status === "pending") {
     return { kind: "ask", result: { kind: "ask_owner", askId: mine.id, note: "Waiting for your answer." } };
+  }
+  if (ctx.free) {
+    // MED-1: another run of this workflow already asked about these targets: wait on its card, post no new one.
+    const covered = sql`${workflowAsks.targetHashes} @> array[${sql.join(need.map((t) => sql`${t.hash}`), sql`, `)}]::text[]`;
+    const [via] = await tx.select({ id: workflowAsks.id }).from(workflowAsks).where(and(
+      eq(workflowAsks.userId, ctx.userId), eq(workflowAsks.workflowId, ctx.workflowId), eq(workflowAsks.kind, kind), eq(workflowAsks.status, "pending"),
+      isNull(workflowAsks.viaAskId), ne(workflowAsks.workflowRunId, ctx.workflowRunId), covered,
+    )).orderBy(asc(workflowAsks.createdAt)).limit(1);
+    if (via) {
+      const needed = need.map((t) => t.hash);
+      await tx.insert(workflowAsks).values({
+        id: uuidv7(), userId: ctx.userId, workflowId: ctx.workflowId, workflowRunId: ctx.workflowRunId, blockId: block.id, kind, targetHashes: needed, viaAskId: via.id,
+      }).onConflictDoUpdate({
+        target: [workflowAsks.workflowRunId, workflowAsks.blockId],
+        set: { status: "pending", targetHashes: needed, viaAskId: via.id, answeredAt: null, updatedAt: sql`now()` },
+      });
+      return { kind: "ask", result: { kind: "ask_owner", askId: via.id, note: "Waiting for your answer to the question already asked." } };
+    }
   }
   const ask = await postOwnerAsk(tx, ctx, { blockId: block.id, label: block.label, kind, targets: need, fresh: ctx.free }, deps);
   return { kind: "ask", result: ask };

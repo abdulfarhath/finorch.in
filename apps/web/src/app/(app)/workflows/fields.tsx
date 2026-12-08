@@ -26,16 +26,18 @@ export function NamePicker({ id, label, value, options, onChange, hideLabel }: {
 }
 
 /** A list of names as chips, each removable, with one way to add: pick from `options`, or type a new name. */
-export function NameList({ id, label, note, names, onChange, options, example }: {
+export function NameList({ id, label, note, names, onChange, options, example, accept = isValueName }: {
   id: string; label: string; note?: string; names: readonly string[]; onChange: (n: string[]) => void;
   /** Given: pick from these. Not given: type a name. */
   options?: readonly string[]; example?: string;
+  /** Which typed names are taken (default: any `session.x` / `file.x`; a start value or a recipient takes `session.x` only). */
+  accept?: (name: string) => boolean;
 }) {
   const [typed, setTyped] = useState("");
   const [picked, setPicked] = useState("");
   const add = (raw: string) => {
     const n = tidyName(raw);
-    if (!isValueName(n) || names.includes(n)) return;
+    if (!accept(n) || names.includes(n)) return;
     onChange([...names, n]);
     setTyped("");
     setPicked("");
@@ -74,7 +76,7 @@ export function NameList({ id, label, note, names, onChange, options, example }:
             />
           </div>
         )}
-        <button type="button" className="btn btn--secondary btn--sm" onClick={() => add(free ? picked : typed)} disabled={free ? !picked : !isValueName(tidyName(typed))}>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => add(free ? picked : typed)} disabled={free ? !picked : !accept(tidyName(typed))}>
           <Plus aria-hidden size={14} /> {T.addInput}
         </button>
       </div>

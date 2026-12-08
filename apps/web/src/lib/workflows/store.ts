@@ -117,6 +117,10 @@ export const workflowStore: WorkflowStore = {
   async archive(tx, userId, workflowId) {
     await ownWorkflow(tx, userId, workflowId);
     await tx.update(workflows).set({ archived: true, nextDueAt: null, updatedAt: new Date() }).where(eq(workflows.id, workflowId));
+    // LOW-6: a removed workflow sends nothing more: every run that has not ended is stopped (and its skill runs with it).
+    const open = await tx.select({ id: workflowRuns.id }).from(workflowRuns)
+      .where(and(eq(workflowRuns.workflowId, workflowId), eq(workflowRuns.userId, userId), inArray(workflowRuns.status, ["running", "waiting_owner"])));
+    for (const r of open) await stopWorkflowRun(tx, userId, r.id);
     await audit(tx, { userId, actor: "user", action: "workflow.archive", target: workflowId });
   },
 

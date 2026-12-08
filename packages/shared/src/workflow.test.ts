@@ -11,8 +11,8 @@ const check = (blocks: Raw[], startValues: string[] = ["session.seed"]) => zWork
 const messages = (r: ReturnType<typeof check>) => (r.success ? [] : r.error.issues.map((i) => i.message));
 
 test("a loop's own item name can be mapped to the skill's parameter by the loop's inputs (L9)", () => {
-  const loop = { kind: "loop", id: "b1", label: "Each", over: "file.list", subagentId: SKILL, itemAs: "session.item", inputs: { "session.contact": "session.item" } };
-  assert.ok(check([loop], ["file.list"]).success, messages(check([loop], ["file.list"])).join());
+  const loop = { kind: "loop", id: "b1", label: "Each", over: "session.list", subagentId: SKILL, itemAs: "session.item", inputs: { "session.contact": "session.item" } };
+  assert.ok(check([loop], ["session.list"]).success, messages(check([loop], ["session.list"])).join());
   // `over` is read before the loop makes its item: it may not be the item name itself.
   const self = { ...loop, over: "session.item", inputs: {} };
   assert.match(messages(check([self], []))[0] ?? "", /not made by an earlier block/);
@@ -43,4 +43,34 @@ test("a jump over the block that makes a name: a block after the target may not 
   // The else branch jumps too.
   const viaElse = [skill("b1"), cond("b2", "b1", { else: { goto: "b4" } }), skill("b3", {}, ["session.made"]), skill("b4", { "session.p": "session.made" })];
   assert.match(messages(check(viaElse)).join(), /may not be made/);
+});
+
+test("LOW-1: a start value is a session.x name; a file name there is refused (the run page cannot take a file)", () => {
+  const b = skill("b1");
+  assert.ok(check([b], ["session.gstin"]).success);
+  assert.match(messages(check([b], ["file.report"])).join(), /not a file/);
+});
+
+test("LOW-1: email recipients, {placeholders} and webhook fields are session names; attachments are files", () => {
+  const mail = (o: Raw): Raw => ({ kind: "email", id: "b1", label: "Mail", to: ["session.seed"], subject: "Hi", body: "Hello {session.seed}", attachments: [], ...o });
+  const http = (o: Raw): Raw => ({ kind: "http", id: "b1", label: "Hook", url: "https://example.com/hook", body: { a: "session.seed" }, ...o });
+  assert.ok(check([mail({})]).success, messages(check([mail({})])).join());
+  assert.ok(!check([mail({ attachments: ["file.rep"] })]).success, "file.rep is not made by an earlier block");
+  const withFile = zWorkflowDefinition.safeParse({ blocks: [{ ...skill("b0", {}, ["file.rep"]) }, mail({ attachments: ["file.rep"] })], startValues: ["session.seed"] });
+  assert.ok(withFile.success, JSON.stringify(withFile.success ? "" : withFile.error.issues));
+  // `to` holding a file name
+  const toFile = zWorkflowDefinition.safeParse({ blocks: [skill("b0", {}, ["file.rep"]), mail({ to: ["file.rep"] })], startValues: ["session.seed"] });
+  assert.ok(!toFile.success && toFile.error.issues.some((i) => /not a file/.test(i.message)));
+  // a session name as an attachment
+  const attSession = check([mail({ attachments: ["session.seed"] })]);
+  assert.ok(!attSession.success && messages(attSession).some((m) => /must be file/.test(m)));
+  // {file.x} in the body or the subject
+  const ph = zWorkflowDefinition.safeParse({ blocks: [skill("b0", {}, ["file.rep"]), mail({ body: "see {file.rep}" })], startValues: ["session.seed"] });
+  assert.ok(!ph.success && ph.error.issues.some((i) => /placeholder/.test(i.message)));
+  const ps = zWorkflowDefinition.safeParse({ blocks: [skill("b0", {}, ["file.rep"]), mail({ subject: "{file.rep}" })], startValues: ["session.seed"] });
+  assert.ok(!ps.success);
+  // webhook body fields
+  assert.ok(check([http({})]).success);
+  const hf = zWorkflowDefinition.safeParse({ blocks: [skill("b0", {}, ["file.rep"]), http({ body: { a: "file.rep" } })], startValues: ["session.seed"] });
+  assert.ok(!hf.success && hf.error.issues.some((i) => /not a file/.test(i.message)));
 });

@@ -8,9 +8,10 @@
  *    finds no pending row and does nothing). Yes stores "allow" per (workflow, target), No stores "deny". Then every hook
  *    registered with `onOwnerAnswered` runs in the same transaction. The run is resumed by the CALLER (chat/actions.ts
  *    `wf_ask_answer` calls the engine's `retryBlock`), so a Yes continues the block and a No fails it with a note.
- * RLS decides whose it is: another user's ask is "not found" (null).
+ * RLS decides whose it is: another user's ask is "not found" (null). MED-1: one answer also answers every other pending ask of the
+ * same workflow that waits on the same question (`also`); the caller resumes each run.
  */
-import { and, eq, sql, uuidv7, workflowAsks, workflowTargets, type Tx } from "@orchesh/db";
+import { and, eq, ne, or, sql, uuidv7, workflowAsks, workflowTargets, type Tx } from "@orchesh/db";
 import { EMAIL_HTTP_TERMS as T } from "@orchesh/shared";
 import type { TemplateCardValue } from "@/components/templates/parse";
 import { appendCard, userSession } from "@/lib/orchestrator-chat";
@@ -59,7 +60,7 @@ export async function postOwnerAsk(
     id: uuidv7(), userId: ctx.userId, workflowId: ctx.workflowId, workflowRunId: ctx.workflowRunId, blockId: o.blockId, kind: o.kind, targetHashes: hashes,
   }).onConflictDoUpdate({
     target: [workflowAsks.workflowRunId, workflowAsks.blockId],
-    set: { status: "pending", targetHashes: hashes, answeredAt: null, updatedAt: sql`now()` },
+    set: { status: "pending", targetHashes: hashes, viaAskId: null, answeredAt: null, updatedAt: sql`now()` },
   }).returning({ id: workflowAsks.id });
   const askId = row!.id;
   const card = ownerAskCard(askId, { label: o.label, kind: o.kind, shows: o.targets.map((t) => t.show), fresh: o.fresh });
@@ -68,6 +69,8 @@ export async function postOwnerAsk(
 }
 
 export interface OwnerAnswer { workflowRunId: string; workflowId: string; blockId: string; yes: boolean }
+/** The answer, and (MED-1) the other runs of the same workflow that waited on the same question: each is resumed by the caller. */
+export interface OwnerAnswered extends OwnerAnswer { also: OwnerAnswer[] }
 type Hook = (tx: Tx, answer: OwnerAnswer) => Promise<void>;
 // On globalThis: server.ts (tsx) and the Next server actions load separate copies of this module (as lib/runs.ts does).
 const hookHolder = globalThis as unknown as { finorchWorkflowAnswerHooks?: Set<Hook> };
@@ -86,7 +89,7 @@ export function onOwnerAnswered(fn: Hook): () => void {
  * The owner's Yes / No. Null when the ask is not there for this user (RLS), or already answered (one press only).
  * The answer is saved per (workflow, target) in the same transaction.
  */
-export async function answerOwnerAsk(tx: Tx, userId: string, askId: string, yes: boolean): Promise<OwnerAnswer | null> {
+export async function answerOwnerAsk(tx: Tx, userId: string, askId: string, yes: boolean): Promise<OwnerAnswered | null> {
   const [ask] = await tx.update(workflowAsks)
     .set({ status: yes ? "yes" : "no", answeredAt: sql`now()`, updatedAt: sql`now()` })
     .where(and(eq(workflowAsks.id, askId), eq(workflowAsks.userId, userId), eq(workflowAsks.status, "pending")))
@@ -100,7 +103,23 @@ export async function answerOwnerAsk(tx: Tx, userId: string, askId: string, yes:
     await tx.insert(workflowTargets).values({ id: uuidv7(), userId, workflowId: ask.workflowId, kind: ask.kind, targetHash: h, verdict: yes ? "allow" : "deny" })
       .onConflictDoUpdate({ target: [workflowTargets.workflowId, workflowTargets.kind, workflowTargets.targetHash], set: { verdict: yes ? "allow" : "deny", updatedAt: sql`now()` } });
   }
-  const answer: OwnerAnswer = { workflowRunId: ask.workflowRunId, workflowId: ask.workflowId, blockId: ask.blockId, yes };
-  for (const h of hooks) await h(tx, answer);
+  // MED-1: the other runs of this workflow waiting on this question get the same answer: the ones linked to this card, and (when
+  // the answer is remembered per workflow) any other pending ask whose targets this answer covers. Explicit user_id on top of RLS.
+  const covers = sql`${workflowAsks.targetHashes} <@ array[${sql.join(ask.targetHashes.map((h) => sql`${h}`), sql`, `)}]::text[]`;
+  const sameQuestion = remember ? and(eq(workflowAsks.kind, ask.kind), covers) : undefined;
+  const others = await tx.update(workflowAsks)
+    .set({ status: yes ? "yes" : "no", answeredAt: sql`now()`, updatedAt: sql`now()` })
+    .where(and(
+      eq(workflowAsks.userId, userId), eq(workflowAsks.workflowId, ask.workflowId), eq(workflowAsks.status, "pending"), ne(workflowAsks.id, ask.id),
+      or(eq(workflowAsks.viaAskId, ask.id), sameQuestion),
+    )).returning();
+  const answer: OwnerAnswered = {
+    workflowRunId: ask.workflowRunId, workflowId: ask.workflowId, blockId: ask.blockId, yes,
+    also: others.map((o) => ({ workflowRunId: o.workflowRunId, workflowId: o.workflowId, blockId: o.blockId, yes })),
+  };
+  for (const h of hooks) {
+    await h(tx, answer);
+    for (const o of answer.also) await h(tx, o);
+  }
   return answer;
 }

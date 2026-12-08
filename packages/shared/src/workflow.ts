@@ -8,7 +8,7 @@
  * Pure zod + types: the web app (engine, editor, API) and the db package (signing: canonical JSON of this) share it.
  */
 import { z } from "zod";
-import { SESSION_FILE_RE, SESSION_VALUE_RE } from "./value-names.ts";
+import { isSessionFileName, isSessionValueName, SESSION_FILE_RE, SESSION_VALUE_RE } from "./value-names.ts";
 
 export const WORKFLOW_MAX_BLOCKS = 40;
 export const WORKFLOW_TZ = "Asia/Kolkata";
@@ -76,14 +76,23 @@ export const zWaitBlock = z.strictObject({
 });
 /** Body text: plain words with `{session.x}` placeholders; code fills them (the AI may draft it with NAMES only). */
 export const zTemplateText = z.string().max(4000);
+/** A value name (`session.x`) only: a start form, a recipient, a `{placeholder}` or a webhook field holds TEXT, never a file. */
+export const zSessionRef = z.string().refine(isSessionValueName, "must be session.<snake_case> (a value, not a file)");
+/** A file name (`file.x`) only: an attachment is a file. */
+export const zFileRef = z.string().refine(isSessionFileName, "must be file.<snake_case> (a file)");
 export const zEmailBlock = z.strictObject({
   ...blockBase,
   kind: z.literal("email"),
   /** The value names that hold the recipients' addresses (never an address). */
-  to: z.array(zValueRef).min(1).max(10),
+  to: z.array(zSessionRef).min(1).max(10),
   subject: zTemplateText.pipe(z.string().max(200)),
   body: zTemplateText,
-  attachments: z.array(zValueRef).max(5).default([]),
+  attachments: z.array(zFileRef).max(5).default([]),
+}).superRefine((b, ctx) => {
+  // `{file.x}` in a text would put a file where text goes: the run page could never start such a workflow (LOW-1).
+  for (const f of ["subject", "body"] as const) {
+    if (templateNames(b[f]).some((n) => !isSessionValueName(n))) ctx.addIssue({ code: "custom", path: [f], message: "a {placeholder} must be a session.<name> value, not a file" });
+  }
 });
 export const zHttpBlock = z.strictObject({
   ...blockBase,
@@ -92,7 +101,7 @@ export const zHttpBlock = z.strictObject({
   url: z.url({ protocol: /^https$/ }).max(2000),
   method: z.enum(["POST", "PUT"]).default("POST"),
   /** JSON body keys -> value names; code fills the values. */
-  body: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/), zValueRef).default({}),
+  body: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/), zSessionRef).default({}),
 });
 
 export const zWorkflowBlock = z.discriminatedUnion("kind", [zSkillBlock, zLoopBlock, zExtractBlock, zConditionBlock, zWaitBlock, zEmailBlock, zHttpBlock]);
@@ -132,7 +141,7 @@ export const fillTemplate = (t: string, get: (name: string) => string | undefine
 export const zWorkflowDefinition = z.strictObject({
   blocks: z.array(zWorkflowBlock).min(1).max(WORKFLOW_MAX_BLOCKS),
   /** Names the owner gives at the start (asked from the profile / the run's start form). */
-  startValues: z.array(zValueRef).max(20).default([]),
+  startValues: z.array(zSessionRef).max(20).default([]),
 }).superRefine((d, ctx) => {
   const ids = new Set<string>();
   const known = new Set(d.startValues);

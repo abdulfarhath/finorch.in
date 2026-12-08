@@ -893,6 +893,8 @@ export const EMAIL_HTTP_TERMS = {
   sending: "Sending.",
   notSure: "This may have been sent already. Check before you send it again.",
   notSent: "It was not sent. Run the workflow again.",
+  stoppedWhileSending: "You stopped this workflow while it was sending. This may have been sent already. Check before you send it again.",
+  sentBeforeStop: "Sent. You stopped the workflow while it was sending, but it had already gone out.",
   called: (status: number) => `Called. The website answered ${status}.`,
   httpFailed: (status: number) => `The website answered ${status}.`,
   httpNoAnswer: "The website did not answer.",
