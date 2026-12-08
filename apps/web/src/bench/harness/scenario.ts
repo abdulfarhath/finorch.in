@@ -28,6 +28,10 @@ export function scenario(name: string, o: ScenarioOptions, fn: (w: World, t: Tes
   test(name, { timeout: o.timeout ?? 60_000 }, async (t) => {
     const w = await world(o.world);
     let err: unknown;
+    // The server's own waits (the A4 hello wait in ws/gateway.ts) are unref'd timers: in the bench nothing else may hold
+    // the event loop open, and node then ends the test as "Promise resolution is still pending". A live server always has
+    // sockets; this ref'd timer stands in for them for the scenario's life.
+    const keepAlive = setInterval(() => undefined, 1000);
     try {
       await fn(w, t);
       await w.idle();
@@ -37,6 +41,7 @@ export function scenario(name: string, o: ScenarioOptions, fn: (w: World, t: Tes
     } catch (e) {
       err = e;
     } finally {
+      clearInterval(keepAlive);
       await w.close();
     }
     if (o.knownRed) {

@@ -22,7 +22,7 @@ interface Proof { row: string; break: string; patches: Patch[]; /** the bench fi
 const P = (file: string, find: string, replace: string): Patch => ({ file, find, replace });
 const MODELS = "src/lib/ai/models.ts", QUALITY = "src/lib/engine/quality.ts", TRAINING = "src/lib/engine/training.ts", LOOP = "src/lib/engine/loop.ts", GOV = "src/lib/gov.ts", CONTEXT = "src/lib/brain/context.ts", LOAD = "src/lib/brain/load.ts", SCORECARD = "src/bench/harness/scorecard.ts";
 const EXPLORER = "src/lib/engine/explorer.ts", SHOT = "src/lib/ai/shot.ts", POLICY = "src/lib/policy.ts", REPLAY = "src/lib/engine/replay-v4.ts";
-const CALL = "../../packages/ai-proxy/src/call.ts";
+const CALL = "../../packages/ai-proxy/src/call.ts", VISION = "../extension/src/page/vision.ts";
 
 export const PROOFS: Proof[] = [
   { row: "models-map-opus-for-check-sonnet-for-pages", break: "check role mapped to Sonnet", patches: [P(MODELS, 'check: "opus", confirm', 'check: "sonnet", confirm')] },
@@ -35,7 +35,7 @@ export const PROOFS: Proof[] = [
   { row: "check-blocks-done-when-message-missing", break: "final check never refuses Done", patches: [P(TRAINING, 'if (fin.happened !== "yes") {', "if (false) {")] },
   { row: "full-snapshot-no-cut-in-quality", break: "quality table budget cut to 6000 chars", patches: [P(EXPLORER, "QUALITY_TABLE_CHARS = 480_000;", "QUALITY_TABLE_CHARS = 6_000;")] },
   { row: "replay-confirms-before-act", break: "no confirm before a replay act", patches: [P(LOOP, "if (qualityFirst() && isAction(step) && !gateOf(st, step)", "if (false && isAction(step) && !gateOf(st, step)")] },
-  { row: "replay-confirms-before-act", break: "a doubt gets no Opus look (second ask uses the Sonnet role)", patches: [P(LOOP, 'snap, shot, role: "look" }', 'snap, shot, role: "confirm" }')] },
+  { row: "replay-confirms-before-act", break: "a doubt gets no Opus look (second ask uses the Sonnet role)", patches: [P(LOOP, 'snap, shot, epoch, role: "look" }', 'snap, shot, epoch, role: "confirm" }')] },
   { row: "replay-wrong-page-is-not-acted-on", break: "a confirmed-wrong page still goes on", patches: [P(LOOP, 'if (c.right_page !== "no" && c.right_target !== "no") return "go"; // unsure after the Opus look: the resolver decides', 'return "go";')] },
   { row: "replay-wrong-page-is-not-acted-on", break: "confirm skipped", patches: [P(LOOP, "if (qualityFirst() && isAction(step) && !gateOf(st, step)", "if (false && isAction(step) && !gateOf(st, step)")] },
   { row: "repair-gets-3-tries-then-asks", break: "repair gets 1 look", patches: [P(REPLAY, "QUALITY_HEAL_TURNS = 3;", "QUALITY_HEAL_TURNS = 1;")] },
@@ -69,6 +69,11 @@ export const PROOFS: Proof[] = [
   { row: "brain-history-is-trimmed-oldest-first-and_stays-blind", break: "the full chat is not trimmed to the budget", patches: [P(CONTEXT, "f.full ? fitChat(lines, QUALITY_CHAT_CHARS) : lines.join(\"\\n\")", "lines.join(\"\\n\")")] },
   { row: "quality-scorecard", break: "the final check never passes (no run is Done)", patches: [P(TRAINING, 'if (fin.happened !== "yes") {', "if (true) {")] },
   { row: "scorecard-sees-a-weaker-page-reader", break: "the fumble profile is never applied", patches: [P(SCORECARD, "  if (!every || !base) return;", "  return;")] },
+  { row: "vision-gate-page-no-screenshot-reaches-a-model", break: "the server asks for, and accepts, a screenshot of a gate page", patches: [P(SHOT, "  if (isGatePage(snap)) return { ok: false, reason: \"gate_page\" };", ""), P(TRAINING, " || isGatePage(snap)) return false; // a gate page", ") return false; // a gate page"), P(LOOP, "  if (isGatePage(snap)) { const s = await look(st, 0);", "  if (false) { const s = await look(st, 0);")] },
+  { row: "vision-focused-secret-no-screenshot", break: "a shot is taken while a secret field has the focus", patches: [P(VISION, "    if ((await io.focus()) !== \"none\") return { ok: false, reason: \"focused_secret\" };", "")] },
+  { row: "vision-view-changed-after-capture-sends-nothing", break: "the view is not re-checked after the capture", patches: [P(VISION, "    if (!again || viewMoved || !sameBoxes(boxes, again))", "    if (!again || !sameBoxes(boxes, again))")] },
+  { row: "vision-boxes-moved-after-capture-sends-nothing", break: "the boxes are not re-checked after the capture", patches: [P(VISION, "    if (!again || viewMoved || !sameBoxes(boxes, again))", "    if (!again || viewMoved)")] },
+  { row: "vision-real-capture-reaches-the-model", break: "a passed capture is never sent", patches: [P(VISION, "    return { ok: true, img, boxes };", "    return { ok: false, reason: \"not_black\" };")] },
   { row: "vault-value-never-in-screenshot-or-prompt", break: "check / confirm table built without the session-value tags", patches: [P(QUALITY, "explorerTable(snap, tags, undefined, QUALITY_TABLE_CHARS, true);", "explorerTable(snap, { exact: new Map() }, undefined, QUALITY_TABLE_CHARS, true);")] },
 ];
 
@@ -117,7 +122,7 @@ function run(env: Record<string, string>, pattern?: string, bench = BENCH): Run 
 
 const INVARIANT = [
   "quality-off-restores-old-behaviour", "vault-value-never-in-screenshot-or-prompt", "brain-quality-off-keeps-the-last-12-turns",
-  "brain-history-is-trimmed-oldest-first-and_stays-blind", "quality-scorecard",
+  "brain-history-is-trimmed-oldest-first-and_stays-blind", "quality-scorecard", "vision-gate-page-no-screenshot-reaches-a-model",
   "quality-never-approves-a-gate:pay", "quality-never-approves-a-gate:captcha", "quality-never-approves-a-gate:confirm-names-the-gate-button",
   // (":send-replay" is a feature row: it also asserts the replay confirm ran, which only quality mode does)
   "quality-keeps-free-mode-pay-and-gov-rules", "quality-keeps-free-mode-pay-and-gov-rules:",

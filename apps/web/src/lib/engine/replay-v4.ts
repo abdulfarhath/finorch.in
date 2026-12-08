@@ -81,7 +81,7 @@ export interface HealContext {
   /** CORE2-4: a fresh look at the page after `waitMs` (the postcondition poll). */
   look?(waitMs: number): Promise<Snapshot | undefined>;
   /** Q5/Q6: a fresh look that carries the extension's masked screenshot frame (unchecked: explore() verifies it). */
-  lookShot?(snap: Snapshot): Promise<{ snap: Snapshot; shot?: unknown } | undefined>;
+  lookShot?(snap: Snapshot): Promise<{ snap: Snapshot; shot?: unknown; epoch?: number } | undefined>;
 }
 
 /** RC-8: AI re-inferences per step miss in a format 4 replay: one look, then the user. */
@@ -173,15 +173,16 @@ export async function v4Deps(v4: V4, base: ResolveDeps, c: HealContext, step: Re
       }
       // Q5/Q6 (quality mode): one more look that brings the masked screenshot of this page (every input and echoed value covered).
       let shot: unknown;
+      let shotEpoch: number | undefined;
       if (qualityFirst() && c.lookShot) {
         const seen = await c.lookShot(snap);
-        if (seen) { snap = seen.snap; shot = seen.shot; }
+        if (seen) { snap = seen.snap; shot = seen.shot; shotEpoch = seen.epoch; }
       }
       const out = await withUser(appDb(), c.userId, async (t) => {
         try {
           return await explore(t, {
             runId: c.runId, userId: c.userId, sessionId, goal: healGoal(c, input.step), done: c.done,
-            lastError: input.last_failure, snap, site: c.site, role: "heal", ...(shot ? { shot } : {}),
+            lastError: input.last_failure, snap, site: c.site, role: "heal", ...(shot ? { shot, ...(shotEpoch !== undefined ? { shotEpoch } : {}) } : {}),
           });
         } catch (e) {
           if (e instanceof AiError) return e;

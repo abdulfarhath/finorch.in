@@ -36,3 +36,10 @@ test("L-a: a shot whose png the server would refuse (over SHOT_PNG_MAX_CHARS) is
   assert.ok(JSON.stringify(f).length < WS_SAFE_FRAME_BYTES, "the frame itself is under the frame limit");
   assert.equal("shot" in withinFrameLimit(f), false);
 });
+
+test("review LOW-1: a shot downscaled on a wide screen (ratio ~0.41) is a valid frame", () => {
+  // 3840 px wide window at 100%: the worker scales by 1568/3840 = 0.408, and sends that ratio with the boxes.
+  const shot = { png: "AAAA", w: 1568, h: 882, dpr: 1568 / 3840, rects: [[0, 0, 10, 10]], masked_ids: [1], epoch: 0, page_sig: "0".repeat(16) };
+  assert.equal(zShot.safeParse(shot).success, true);
+  assert.equal(zShot.safeParse({ ...shot, dpr: 0 }).success, false, "a zero ratio is still refused");
+});

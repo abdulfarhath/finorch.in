@@ -254,7 +254,7 @@ export function withinFrameLimit<T extends { shot?: unknown }>(frame: T, limit: 
 export const zShot = z.object({
   png: z.string().max(SHOT_PNG_MAX_CHARS).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   w: z.int().min(1).max(8000), h: z.int().min(1).max(8000),
-  dpr: z.number().min(0.5).max(8),
+  dpr: z.number().min(0.1).max(8), // a shot downscaled to 1568 px on a wide / zoomed-out screen has a ratio well under 0.5
   rects: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).max(5000),
   masked_ids: z.array(z.int().min(0)).max(20_000),
   epoch: z.int().min(0),
