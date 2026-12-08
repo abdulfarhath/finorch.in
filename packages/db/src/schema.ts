@@ -799,7 +799,7 @@ export const runJwtUses = pgTable("run_jwt_uses", {
 export const skillVectors = pgTable("skill_vectors", {
   ...owned(),
   skillId: uuid("skill_id").notNull().references(() => skills.id, { onDelete: "cascade" }),
-  subagentId: uuid("subagent_id").notNull(),
+  subagentId: uuid("subagent_id").notNull().references(() => subagents.id, { onDelete: "cascade" }),
   method: text("method").notNull(),
   docHash: text("doc_hash").notNull(),
   vec: jsonb("vec").$type<number[]>().notNull(),

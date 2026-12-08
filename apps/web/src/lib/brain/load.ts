@@ -80,7 +80,10 @@ export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFact
   const task = await chatTaskStateOf(tx, chatId);
   const run = task?.runId ? await brainRun(tx, task.runId) : null;
   const site = siteKey(task?.site);
-  // D-free: with free mode ON the rules that ask before a send are not shown to the brain (nothing is deleted).
+  // D-free: with free mode ON the rules that ask before a send are not shown to the brain (nothing is deleted). No filter of its own:
+  // policy.ts's freeModeHere + memory's asksBeforeSend, the same pair as rulesForUser.
+  // TODO(free round 2/3): asksBeforeSend at 9e4c786 is the plain regex; free's next round makes it keep every ask rule the gate
+  // classifier calls non-SUBMIT (pay, OTP, gov). This line then needs no change.
   const free = await freeModeHere(tx);
   const rules = (await rulesFor(tx, { site })).filter((m) => !(free && asksBeforeSend(m.text))).map((m) => m.text).slice(0, 12);
   const goal = task?.goal && task.goal !== NOT_KEPT ? task.goal : null;

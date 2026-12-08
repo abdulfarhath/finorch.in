@@ -67,13 +67,15 @@ test("0022 (CORE2-1b): kind marks the one profile session, chat_values wait for 
   assert.deepEqual([...CHAT_VALUE_SOURCES], ["you", "ai_ask", "upload"]);
 });
 
-test("0022 in the journal: last, after 0021 (a lower `when` is skipped by drizzle without an error)", () => {
+test("0022 in the journal: before 0023, with increasing `when` (a lower `when` is skipped by drizzle without an error)", () => {
   const journal = JSON.parse(mig("meta/_journal.json")) as { entries: { idx: number; tag: string; when: number }[] };
-  const e = journal.entries.find((x) => x.tag === "0022_order_values_fix");
-  assert.ok(e, "0022 is in the journal");
-  // idx = position (journal tests): 20 on this lane, 22 once main's 0019 / 0020 land before 0021 (renumbered at merge).
-  assert.equal(e.idx, journal.entries.length - 1);
-  assert.equal(journal.entries.at(-1), e);
+  const i = journal.entries.findIndex((x) => x.tag === "0022_order_values_fix");
+  assert.ok(i >= 0, "0022 is in the journal");
+  const e = journal.entries[i]!;
+  // idx = position (journal tests); later lanes may add entries after it, so 0022 is not required to be the last one.
+  assert.equal(e.idx, i);
   assert.equal(e.when, 1796800000000);
-  for (const x of journal.entries) if (x !== e) assert.ok(x.when < e.when, `${x.tag} runs before 0022`);
+  const j = journal.entries.findIndex((x) => x.tag === "0023_learn_memory");
+  if (j >= 0) assert.ok(i < j, "0022 comes before 0023");
+  for (let k = 1; k < journal.entries.length; k++) assert.ok(journal.entries[k]!.when > journal.entries[k - 1]!.when, `${journal.entries[k]!.tag} has a larger when than the one before`);
 });
