@@ -476,7 +476,10 @@ async function outcomeOfRuns(tx: Tx, runIds: string[]): Promise<{ outcome: Workf
  * An ended or stopped run leaves no open question: its pending asks are closed ("no"; the card then does nothing), so a later
  * run never links to a card nobody can answer. A run that waited on THIS run's card (a link row) is asked again with its own card.
  * Lock order (D-wf10): the caller holds this run's lock (lockRun) BEFORE the ask rows are updated here; the owner's answer
- * (owner-ask.answerOwnerAskLocked) locks the runs first too, so the two never wait on each other.
+ * (owner-ask.answerOwnerAskLocked) locks the runs first too. Not fully one order: the orphan re-drive below locks a linked
+ * run AFTER its link row, so a stop racing an answer (linked run older) or two stops at once can deadlock; Postgres aborts one
+ * and the owner presses again (nothing lost).
+ * shortcut: closeRunAsks locks a linked run after its link row — upgrade: lock the workflow's open runs in id order (lockRunsOfAsk by workflow) before lockRun in stopWorkflowRun, and the orphan runs before deleting their link rows
  */
 async function closeRunAsks(tx: Tx, userId: string, runId: string): Promise<void> {
   const closed = await tx.update(workflowAsks).set({ status: "no", answeredAt: new Date(), updatedAt: new Date() })
