@@ -4,6 +4,8 @@
  * here stores or logs the image: the caller keeps it in a local for one call.
  *
  *  1. quality mode is on (else the frame is dropped at once, unread);
+ *  1b. the page is not a gate page (captcha, OTP, payment, login...: the same scanGates the engine and the extension use):
+ *     a captcha image or a payment page is the user\'s (R4) and never reaches a model, however well it is masked;
  *  2. the frame matches the snapshot the model gets (page_sig, epoch when known);
  *  3. every field the snapshot lists (textbox, combobox, file, secret) was named covered (`masked_ids`);
  *  4. every element with DYNAMIC text (the snapshot kept only its shape, not its words: a sent bubble, a chat row, an
@@ -14,7 +16,7 @@
  * draws the boxes, re-checks them after the capture and drops the frame when they moved (page/mask.ts, page/vision.ts).
  * R2/R3: static page text may be seen; every input, every dynamic text and every echoed value is a black box.
  */
-import { verifyBlack, withoutSessionText, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
+import { scanGates, verifyBlack, withoutSessionText, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
 import { zShot } from "@orchesh/shared";
 import { qualityFirst } from "../policy";
 import { decodePng } from "./png";
@@ -29,7 +31,7 @@ export interface VerifiedShot {
   readonly __verified: true;
 }
 export type ShotVerdict = { ok: true; shot: VerifiedShot } | { ok: false; reason: ShotRefusal };
-export type ShotRefusal = "off" | "malformed" | "other_page" | "field_not_covered" | "echo_not_covered" | "unreadable_png" | "size_mismatch" | "not_black";
+export type ShotRefusal = "off" | "malformed" | "other_page" | "field_not_covered" | "echo_not_covered" | "unreadable_png" | "size_mismatch" | "not_black" | "gate_page";
 
 const FIELD_ROLES: ReadonlySet<string> = new Set(["textbox", "combobox", "file"]);
 
@@ -54,8 +56,15 @@ export function shotIds(snap: Snapshot, tags: { exact: ReadonlyMap<string, strin
   return [...new Set([...dynamicIds(snap), ...echoIds(snap, tags)])].sort((a, b) => a - b);
 }
 
+/** True when the page shows a gate or is fill-first (captcha / login with ordinary fields): no screenshot of it goes to a model (R4). */
+export function isGatePage(snap: Snapshot): boolean {
+  const scan = scanGates(snap);
+  return scan.gates.length > 0 || scan.fillFirst;
+}
+
 export function acceptShot(raw: unknown, snap: Snapshot, tags: { exact: ReadonlyMap<string, string>; prefix?: PrefixTags }, o: { epoch?: number } = {}): ShotVerdict {
   if (!qualityFirst()) return { ok: false, reason: "off" };
+  if (isGatePage(snap)) return { ok: false, reason: "gate_page" };
   const p = zShot.safeParse(raw);
   if (!p.success) return { ok: false, reason: "malformed" };
   const s = p.data;

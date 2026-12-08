@@ -35,10 +35,10 @@ const callCtx = async (c: QCtx, tx: Tx) => ({ tx, userId: c.userId, runId: c.run
 const list = (rows: readonly string[]) => (rows.length ? rows.map((r, i) => `${i + 1}. ${r}`).join("\n") : "(none)");
 
 /** The page as the model reads it in a quality call: the full table with session values as tags, plus a verified screenshot or none. */
-async function pageFor(tx: Tx, c: QCtx, snap: Snapshot, rawShot: unknown) {
+async function pageFor(tx: Tx, c: QCtx, snap: Snapshot, rawShot: unknown, epoch?: number) {
   const tags = await sessionValueTags(tx, c.runId);
   const table = explorerTable(snap, tags, undefined, QUALITY_TABLE_CHARS, true);
-  const verdict = rawShot ? acceptShot(rawShot, snap, tags) : undefined;
+  const verdict = rawShot ? acceptShot(rawShot, snap, tags, epoch === undefined ? {} : { epoch }) : undefined;
   if (verdict && !verdict.ok) console.warn(`quality: screenshot dropped (${verdict.reason})`);
   return { text: table.text, shot: verdict?.ok ? verdict.shot : undefined };
 }
@@ -63,11 +63,11 @@ export async function qualityPlan(tx: Tx, c: QCtx, goal: string, known: readonly
  * Did the step's intended effect happen? `intent` = the step's words ("type the message") or, for the final check,
  * what the whole task meant to end with. Never a value. `unsure` also on any model failure.
  */
-export async function checkEffect(tx: Tx, c: QCtx, o: { intent: string; snap: Snapshot; done: readonly string[]; shot?: unknown }): Promise<Effect> {
+export async function checkEffect(tx: Tx, c: QCtx, o: { intent: string; snap: Snapshot; done: readonly string[]; shot?: unknown; epoch?: number }): Promise<Effect> {
   const model = modelFor("check");
   if (!model) return { happened: "unsure", reason: "quality off" };
   try {
-    const page = await pageFor(tx, c, o.snap, o.shot);
+    const page = await pageFor(tx, c, o.snap, o.shot, o.epoch);
     const { output } = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "check", vars: { intent: o.intent.slice(0, 300), done: list(o.done.slice(-15)), snapshot: page.text }, schema: zCheck,
         model, ...(page.shot ? { images: [{ mediaType: "image/png" as const, data: page.shot.png }] } : {}) },
@@ -81,11 +81,11 @@ export async function checkEffect(tx: Tx, c: QCtx, o: { intent: string; snap: Sn
 }
 
 /** Replay: is this the right page and the right target for the saved step? A model failure is `unsure` on both. */
-export async function confirmStep(tx: Tx, c: QCtx, o: { step: unknown; snap: Snapshot; shot?: unknown; role?: Extract<ModelRole, "confirm" | "look"> }): Promise<Confirm> {
+export async function confirmStep(tx: Tx, c: QCtx, o: { step: unknown; snap: Snapshot; shot?: unknown; epoch?: number; role?: Extract<ModelRole, "confirm" | "look"> }): Promise<Confirm> {
   const model = modelFor(o.role ?? "confirm");
   if (!model) return { right_page: "unsure", right_target: "unsure", reason: "quality off", failed: true };
   try {
-    const page = await pageFor(tx, c, o.snap, o.shot);
+    const page = await pageFor(tx, c, o.snap, o.shot, o.epoch);
     const { output } = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "confirm", vars: { step: JSON.stringify(o.step).slice(0, 1500), snapshot: page.text }, schema: zConfirm,
         model, ...(page.shot ? { images: [{ mediaType: "image/png" as const, data: page.shot.png }] } : {}) },

@@ -64,7 +64,7 @@ import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./repl
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { confirmStep as askConfirm } from "./quality";
-import { shotIds } from "../ai/shot";
+import { isGatePage, shotIds } from "../ai/shot";
 import { qualityFirst } from "../policy";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
@@ -855,13 +855,21 @@ const healContext = (st: RunState, step: RecipeStep) => {
   };
 };
 
+/** L3: the page moved under a Q4 look. True = look again (up to 3 moves in a row); the 4th resets the count (L-c) so a resumed run starts fresh, and the caller hands to the user. */
+export function confirmMoveAllowed(st: { confirmMoves?: number }): boolean {
+  if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 3) return true;
+  st.confirmMoves = undefined;
+  return false;
+}
+
 /** Q6: a fresh look of the same page that carries a masked screenshot (undefined: no look came). `shot` stays unchecked. */
-async function lookWithShot(st: RunState, snap: Snapshot): Promise<{ snap: Snapshot; shot?: unknown } | undefined> {
+async function lookWithShot(st: RunState, snap: Snapshot): Promise<{ snap: Snapshot; shot?: unknown; epoch?: number } | undefined> {
+  if (isGatePage(snap)) { const s = await look(st, 0); return s ? { snap: s } : undefined; } // a gate page is never photographed for a model (R4)
   const tags = await tx(st, (t) => sessionValueTags(t, st.runId));
   st.shot = undefined;
   const s = await look(st, 0, { ids: shotIds(snap, tags), sig: snap.page_sig });
   if (!s) return undefined;
-  return { snap: s, ...(s.page_sig === snap.page_sig && st.shot ? { shot: st.shot } : {}) };
+  return { snap: s, ...(s.page_sig === snap.page_sig && st.shot ? { shot: st.shot, ...(st.epoch !== undefined ? { epoch: st.epoch } : {}) } : {}) };
 }
 
 /**
@@ -870,13 +878,13 @@ async function lookWithShot(st: RunState, snap: Snapshot): Promise<{ snap: Snaps
  * cannot answer (no key, outage, bad output) never blocks the run: the resolver's own checks go on. Code still types the
  * values (R2); this call only reads.
  */
-async function confirmBefore(st: RunState, step: RecipeStep, snap: Snapshot, shot: unknown): Promise<"go" | "stop"> {
+async function confirmBefore(st: RunState, step: RecipeStep, snap: Snapshot, shot: unknown, epoch?: number): Promise<"go" | "stop"> {
   const ctx = { userId: st.userId, runId: st.runId, sessionId: st.sessionId };
   const view = { intent: step.intent, op: step.op, target: step.target, bind: step.value, file: step.file };
   const good = (c: { right_page: string; right_target: string }) => c.right_page === "yes" && c.right_target === "yes";
-  let c = await tx(st, (t) => askConfirm(t, ctx, { step: view, snap, shot }));
+  let c = await tx(st, (t) => askConfirm(t, ctx, { step: view, snap, shot, epoch }));
   if (c.failed || good(c)) return "go";
-  c = await tx(st, (t) => askConfirm(t, ctx, { step: view, snap, shot, role: "look" }));
+  c = await tx(st, (t) => askConfirm(t, ctx, { step: view, snap, shot, epoch, role: "look" }));
   if (c.failed || good(c)) return "go";
   if (c.right_page !== "no" && c.right_target !== "no") return "go"; // unsure after the Opus look: the resolver decides
   await handToHuman(st, G.BLOCKED, step.id, {
@@ -918,13 +926,13 @@ async function runStep(st: RunState, step: RecipeStep, snapIn: Snapshot): Promis
     if (seen && seen.snap.page_sig !== snapIn.page_sig) {
       // L3: the page moved while the look was taken: here(step), the loading wait and the gate checks were done on the old
       // page. Nothing is resolved on this one: the main loop starts again from the new snapshot (st.snap).
-      if ((st.confirmMoves = (st.confirmMoves ?? 0) + 1) <= 3) return false;
+      if (confirmMoveAllowed(st)) return false;
       await handToHuman(st, G.BLOCKED, step.id, { row: { pageSig: seen.snap.page_sig, method: zStepMethod.enum.human, ms: 0, aiTurns: st.stepTurns, ok: false, failureClass: "page_left" }, why: "the page keeps changing" });
       return true;
     }
     st.confirmMoves = undefined;
     if (seen) snap = seen.snap;
-    if ((await confirmBefore(st, step, snap, seen?.shot)) === "stop") return true;
+    if ((await confirmBefore(st, step, snap, seen?.shot, seen?.epoch)) === "stop") return true;
   }
   const t0 = Date.now();
   const r = await resolve(step, snap, st.v4 ? await v4Deps(st.v4, deps(st, step), healContext(st, step), step) : deps(st, step));

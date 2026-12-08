@@ -8,6 +8,7 @@ import "../harness/env";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { setQualityFirst } from "@/lib/policy";
+import { SIM } from "../../../../simulator/src/pages";
 import { scenario, type ScenarioOptions } from "../harness/scenario";
 import type { World } from "../harness/world";
 
@@ -84,4 +85,13 @@ q("vision-dynamic-text-is-asked-and-must-be-covered", {}, async (w) => {
   assert.ok(second < first, `a shot that skips dynamic text reaches no model (${second} image calls vs ${first} when covered)`);
   const cleanLooks = w.ext.shotsSent.filter((s) => s.mode === "dyn-skipped" && s.dyn.length === 0).length;
   assert.ok(second <= cleanLooks, `only looks with no dynamic text may carry a picture (${second} image calls, ${cleanLooks} such looks)`);
+});
+
+// R4 (NEW-3): a gate page (the lite login with its captcha) is never photographed for a model, even a fully masked shot.
+q("vision-gate-page-no-screenshot-reaches-a-model", { world: { values: { "session.username": { value: SIM.username, label: "Username" }, "session.pan": { value: "ABCPE1234F", label: "PAN" } } } }, async (w) => {
+  w.ext.shotMode = "ok"; // covers every field and echo: the only reason to refuse is the gate
+  await w.human.say("register my business on the portal");
+  const login = w.ext.shotsSent.filter((s) => s.mode === "ok").length;
+  assert.equal(imageCalls(w).length, 0, "no model call carried an image on the captcha / login page");
+  assert.equal(login, 0, "the extension was not even asked for a picture of a gate page");
 });

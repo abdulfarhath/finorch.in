@@ -6,8 +6,8 @@
 import { deflateSync, inflateSync } from "node:zlib";
 
 const SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-/** Decoded size cap: w*h pixels. 8M covers 3840x2160; the extension sends <= 1568 px on the long edge. */
-export const MAX_PIXELS = 8_000_000;
+/** Decoded size cap: w*h pixels. 3840x2400 covers 3840x2160 (8.29M); the extension sends <= 1568 px on the long edge. */
+export const MAX_PIXELS = 3840 * 2400;
 
 export function decodePng(buf: Buffer): { w: number; h: number; rgba: Uint8Array } | null {
   try {
