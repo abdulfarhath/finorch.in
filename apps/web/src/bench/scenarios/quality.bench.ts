@@ -16,11 +16,16 @@ import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
 
-/** A scenario with quality mode on (or off) for its body. */
-export function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>, on = true): void {
+/**
+ * A scenario with quality mode on (or off) for its body.
+ * QUALITY_PROOF=off runs every FEATURE row with the switch OFF: each must then fail (its "fails without the fix" proof).
+ * An INVARIANT row (`invariant: true`) states something that must hold in its intended mode whatever the proof does
+ * (the OFF row itself; the R2 vault row), so QUALITY_PROOF=off leaves it in that mode and it must still pass.
+ * Targeted per-row breaks of the product code: src/bench/proofs/quality-proofs.ts (docs/review/quality-proofs.md).
+ */
+export function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>, on = true, invariant = false): void {
   scenario(name, o, async (w, t) => {
-    // QUALITY_PROOF=off runs every row with the switch OFF: each row must then fail (its "fails without the fix" proof).
-    setQualityFirst(process.env.QUALITY_PROOF === "off" ? false : on);
+    setQualityFirst(process.env.QUALITY_PROOF === "off" && !invariant ? false : on);
     try { await fn(w, t); } finally { setQualityFirst(null); delete process.env.QUALITY_PAGE_MODEL; }
   });
 }
@@ -52,7 +57,7 @@ q("quality-off-restores-old-behaviour", {}, async (w) => {
   for (const t of ["task_plan", "effect_check", "replay_confirm"]) assert.equal(reqs(w, t).length, 0, `${t}: no call`);
   assert.ok(w.ext.framesIn.every((f) => !("shot_ids" in f.raw)), "no screenshot is asked for");
   assert.equal(w.model.log.filter((r) => r.images > 0).length, 0, "no image sent");
-}, false);
+}, false, true);
 
 q("plan-shown-and-updated", { world: { brainWords: undefined } }, async (w) => {
   const base = w.model.policy("brain_reply")!;
@@ -148,7 +153,7 @@ q("screenshot-fields-masked-black", {}, async (w) => {
   assert.ok((rows.rows ?? (rows as unknown as { input_t: number }[])).some((r) => r.input_t >= sent[0]!.imageTokens), "ai_usage counts the image tokens");
 });
 
-for (const mode of ["unmasked", "partial", "echo-skipped", "no-boxes"] as const) {
+for (const mode of ["unmasked", "partial", "echo-skipped", "no-boxes", "field-skipped", "other-page", "bad-png", "size-mismatch"] as const) {
   q(`unmasked-screenshot-never-sent:${mode}`, {}, async (w) => {
     w.ext.shotMode = mode;
     await w.human.say(WA);
@@ -183,4 +188,4 @@ q("vault-value-never-in-screenshot-or-prompt", {}, async (w) => {
     for (let i = 0; i < img.rgba.length; i += 4) colours.add(img.rgba[i]!);
     assert.deepEqual([...colours].sort(), [0, 255], "only black and white pixels");
   }
-});
+}, true, true);
