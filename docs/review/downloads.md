@@ -1,4 +1,4 @@
-STATUS: BLOCKED push refused by the cloud session's permission settings (all work committed on local lane/downloads, head 2cd359a; gate green, no open HIGH/MED)
+STATUS: BLOCKED push refused by the cloud session's permission settings (all work committed on local lane/downloads, head 0f2b92f; gate green, no open HIGH/MED)
 
 # Feature #8: file downloads and uploads (lane/downloads)
 
@@ -55,7 +55,7 @@ Each fix was broken temporarily, the row was run alone (`cd apps/web && TSX_TSCO
 | picked-slot-listing-is-bounded, upload-picked-file | budget removed / `runNeedsSlot` removed | "at most 10 picked slots ... listed: 30"; unused-slot pick not refused |
 | Unit tests | `file-slot-name.test.ts` (manualUploadSlot, memo, cap, probes), `retention-files.test.ts`, `replay-file-check.test.ts`, browser-host `downloads.test.ts` (wipe, O_NOFOLLOW, per-user dirs, eviction), `downloads-chrome.test.ts` (real Chrome) | each seen failing with its fix broken |
 
-## Gate (final, head 2cd359a / 383eaf6)
+## Gate (final, head 0f2b92f; full bench at 383eaf6, downloads-up at 0f2b92f)
 
 - `pnpm typecheck`: 0 errors. `npx eslint` on all 80+ changed ts/tsx files: clean. `node apps/extension/build.mjs`: built.
 - Every bench file run alone (`apps/web/src/bench/scenarios/*.bench.ts`, 36 files): all green. The full run at 383eaf6 had 35 files green; `downloads-up` then had 2 rows the round-6 fix had made outdated (they picked an unused slot). The rows were updated, not weakened, and are 19/19 at 2cd359a. Earlier full runs at e34afa5, aed6d2a and ea89346 were all green.
