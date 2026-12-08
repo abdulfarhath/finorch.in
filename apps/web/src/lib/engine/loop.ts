@@ -64,7 +64,7 @@ import { addNote, draftFromNotes, fieldNote, gateNote, targetNote } from "./repl
 import { fewshotsFrom, skillContext, triageFailure } from "./repair-notes";
 import { sessionValueTags } from "./explorer";
 import { confirmStep as askConfirm } from "./quality";
-import { echoIds } from "../ai/shot";
+import { shotIds } from "../ai/shot";
 import { qualityFirst } from "../policy";
 import { injectionNote, withoutInjection } from "./page-guard";
 import { SwapInError, VALUE_TTL_MS, buildDo, recipeDefaults, runValueHashes, inactiveSteps, waitDo, runRepeatCount } from "./swapin";
@@ -857,7 +857,7 @@ const healContext = (st: RunState, step: RecipeStep) => {
 async function lookWithShot(st: RunState, snap: Snapshot): Promise<{ snap: Snapshot; shot?: unknown } | undefined> {
   const tags = await tx(st, (t) => sessionValueTags(t, st.runId));
   st.shot = undefined;
-  const s = await look(st, 0, { ids: echoIds(snap, tags), sig: snap.page_sig });
+  const s = await look(st, 0, { ids: shotIds(snap, tags), sig: snap.page_sig });
   if (!s) return undefined;
   return { snap: s, ...(s.page_sig === snap.page_sig && st.shot ? { shot: st.shot } : {}) };
 }

@@ -5,10 +5,14 @@
  *
  *  1. quality mode is on (else the frame is dropped at once, unread);
  *  2. the frame matches the snapshot the model gets (page_sig, epoch when known);
- *  3. every field the snapshot lists (textbox, combobox, file, secret) was covered (`masked_ids`);
- *  4. every element whose text holds a value of the run (the same tags the table uses: exact and starts-with) was covered;
- *  5. the PNG decodes and each covered rectangle is black in the pixels (verifyBlack), checked HERE again, not trusted.
- * R2: static page text is allowed (R3); every input and every echoed value is a black box.
+ *  3. every field the snapshot lists (textbox, combobox, file, secret) was named covered (`masked_ids`);
+ *  4. every element with DYNAMIC text (the snapshot kept only its shape, not its words: a sent bubble, a chat row, an
+ *     echoed value) and every element whose text holds a value of the run was named covered;
+ *  5. the PNG decodes and each rectangle the extension sent is black in the pixels (verifyBlack), checked HERE again.
+ * What this gate does NOT know: where the boxes sit on the page. It trusts the geometry the extension sent (rects, dpr) and
+ * the ids it names as covered; it checks that those rectangles are black and that no required id is missing. The extension
+ * draws the boxes, re-checks them after the capture and drops the frame when they moved (page/mask.ts, page/vision.ts).
+ * R2/R3: static page text may be seen; every input, every dynamic text and every echoed value is a black box.
  */
 import { verifyBlack, withoutSessionText, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
 import { zShot } from "@orchesh/shared";
@@ -40,6 +44,16 @@ export function echoIds(snap: Snapshot, tags: { exact: ReadonlyMap<string, strin
   return out;
 }
 
+/** Elements whose text the snapshot did not keep (shape only, no label): dynamic page text. A model's picture must not show it (R3). */
+export function dynamicIds(snap: Snapshot): number[] {
+  return snap.els.filter((e) => e.shape !== undefined && e.label === undefined).map((e) => e.id);
+}
+
+/** Every id the extension must cover in a screenshot: dynamic text and echoed values (fields are covered by role and need no ask). */
+export function shotIds(snap: Snapshot, tags: { exact: ReadonlyMap<string, string>; prefix?: PrefixTags }): number[] {
+  return [...new Set([...dynamicIds(snap), ...echoIds(snap, tags)])].sort((a, b) => a - b);
+}
+
 export function acceptShot(raw: unknown, snap: Snapshot, tags: { exact: ReadonlyMap<string, string>; prefix?: PrefixTags }, o: { epoch?: number } = {}): ShotVerdict {
   if (!qualityFirst()) return { ok: false, reason: "off" };
   const p = zShot.safeParse(raw);
@@ -48,7 +62,7 @@ export function acceptShot(raw: unknown, snap: Snapshot, tags: { exact: Readonly
   if (s.page_sig !== snap.page_sig || (o.epoch !== undefined && s.epoch !== o.epoch)) return { ok: false, reason: "other_page" };
   const covered = new Set(s.masked_ids);
   if (snap.els.some((e) => (FIELD_ROLES.has(e.role) || e.secret) && !covered.has(e.id))) return { ok: false, reason: "field_not_covered" };
-  if (echoIds(snap, tags).some((id) => !covered.has(id))) return { ok: false, reason: "echo_not_covered" };
+  if (shotIds(snap, tags).some((id) => !covered.has(id))) return { ok: false, reason: "echo_not_covered" };
   const img = decodePng(Buffer.from(s.png, "base64"));
   if (!img) return { ok: false, reason: "unreadable_png" };
   if (img.w !== s.w || img.h !== s.h) return { ok: false, reason: "size_mismatch" };

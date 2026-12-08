@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import type { Snapshot } from "@orchesh/snapshot";
 import { setQualityFirst } from "../policy";
 import { encodePng } from "./png";
-import { acceptShot } from "./shot";
+import { acceptShot, dynamicIds, shotIds } from "./shot";
 
 afterEach(() => setQualityFirst(null));
 const SIG = "0123456789abcdef";
@@ -51,3 +51,13 @@ test("an element whose text holds a run value must be covered (echo)", () => {
 });
 import { textHash } from "@orchesh/snapshot";
 const hashOf = (t: string) => textHash(t);
+
+test("H1: dynamic text (shape only, no label: a sent bubble) must be covered even when no run value tag matches it", () => {
+  setQualityFirst(true);
+  const dyn = snap([{ id: 0, role: "textbox", label: "Message" }, { id: 4, role: "text", shape: { len: 2, digits: false } }, { id: 5, role: "text", label: "Chats" }]);
+  assert.deepEqual(dynamicIds(dyn), [4]);
+  const v1 = acceptShot(frame({ ids: [0] }), dyn, tags);
+  assert.deepEqual(v1.ok ? "ok" : v1.reason, "echo_not_covered", "a bubble the snapshot kept only as a shape is visible in the picture: refused");
+  assert.equal(acceptShot(frame({ ids: [0, 4] }), dyn, tags).ok, true);
+  assert.deepEqual(shotIds(dyn, tags), [4], "the server asks the extension for the dynamic element");
+});

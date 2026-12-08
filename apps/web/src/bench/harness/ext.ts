@@ -78,7 +78,7 @@ export class FakeExtension {
   /** Q6 bench hook: send a masked screenshot with the snapshot of a look that asks for one (`shot_ids`), built in this mode. */
   shotMode?: ShotMode;
   /** Q6: the screenshot frames this fake sent (png omitted), and the last request it answered. */
-  readonly shotsSent: { mode: ShotMode; ids: number[]; asked: number[]; rects: number[][]; png: string }[] = [];
+  readonly shotsSent: { mode: ShotMode; ids: number[]; asked: number[]; /** ids of the snapshot's dynamic text (shape only, no label) at that look */ dyn: number[]; rects: number[][]; png: string }[] = [];
   private shotReq?: { ids: number[]; sig: string };
   readonly framesOut: { runId: string; frame: ClientFrame; ok: boolean }[] = [];
   readonly acts: ActLog[] = [];
@@ -449,7 +449,7 @@ export class FakeExtension {
     const mode = this.shotMode;
     const want = mode && asked && asked.sig === at.snapshot.page_sig;
     const shot = !want ? undefined : mode.startsWith("real:") ? await realShot(at.snapshot, at.epoch, mode as Parameters<typeof realShot>[2], asked.ids) : fakeShot(at.snapshot, at.epoch, mode, asked.ids);
-    if (shot) this.shotsSent.push({ mode: this.shotMode!, ids: shot.masked_ids, asked: asked!.ids, rects: shot.rects, png: shot.png });
+    if (shot) this.shotsSent.push({ mode: this.shotMode!, ids: shot.masked_ids, asked: asked!.ids, dyn: at.snapshot.els.filter((e) => e.shape !== undefined && e.label === undefined).map((e) => e.id), rects: shot.rects, png: shot.png });
     this.send({ t: "snapshot", snapshot: at.snapshot, epoch: at.epoch, host: tab.host, tab_id: tab.id, ...(tab.status !== undefined ? { status: tab.status } : {}), ...(shot ? { shot } : {}) });
     const gates = this.mode === "training" ? at.scan.gates.filter((g) => g.kind !== "SUBMIT") : at.scan.gates;
     if (gates[0] && !this.gate && !at.scan.fillFirst) {

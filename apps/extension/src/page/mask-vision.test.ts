@@ -22,8 +22,10 @@ Object.assign(globalThis, { chrome: { runtime: { id: "me" }, dom: { openOrClosed
 
 const { boxes, onMaskMessage, viewSig } = await import("./mask.ts");
 const { captureMasked } = await import("./vision.ts");
+const { maskView } = await import("./snapshot.ts");
+const { textHash } = await import("@orchesh/snapshot");
 
-const set = (html: string) => { document.body.innerHTML = html; closed = new WeakMap(); };
+const set = (html: string) => { document.body.innerHTML = html; closed = new WeakMap(); maskView.dyn = new Set(); maskView.kept = new Set(); maskView.statics = new Set(); };
 const covers = (b: number[][], x: number, y: number, ww: number, hh: number) => b.some(([bx, by, bw, bh]) => bx! <= x && by! <= y && bx! + bw! >= x + ww && by! + bh! >= y + hh);
 const focusOf = () => { let r: unknown; onMaskMessage({ type: "mask", op: "focus" }, { id: "me" } as chrome.runtime.MessageSender, (x) => { r = x; }); return (r as { focus: string }).focus; };
 
@@ -74,6 +76,7 @@ test("a whole-box iframe and every canvas are covered", () => {
 
 test("an echoed value: the element the server named by id is covered whatever its text; a text that looks like a value is covered too", () => {
   set(`<p id="e" data-r="20,20,200,20">Hi chinnu</p><p data-r="20,60,200,20">PAN ABCDE1234F</p><p data-r="20,100,200,20">static words</p>`);
+  maskView.statics = new Set([textHash("static words"), textHash("Hi chinnu")]); // "Hi chinnu" happens to be static text here: only the id covers it
   const el = document.getElementById("e")!;
   assert.equal(covers(boxes([], true), 20, 20, 200, 20), false, "not covered when the server named no id");
   // `refs` is the snapshot's id table of the page; the server names ids from it.
@@ -85,6 +88,42 @@ test("an echoed value: the element the server named by id is covered whatever it
     assert.equal(covers(b, 20, 100, 200, 20), false, "static page text stays visible (R3)");
     delete (refs as Record<number, Element>)[7];
   });
+});
+
+test("H1: dynamic text is boxed with no id and no value pattern; kept labels and static hashes stay visible", () => {
+  set(`<p data-r="20,20,200,20">hi</p><p data-r="20,60,200,20">Chats</p><button data-r="20,100,100,20"><span>Send</span></button><p id="d"><i data-r="20,140,200,20">Fakecorp Testing</i></p>`);
+  maskView.statics = new Set([textHash("Chats")]);
+  maskView.kept = new Set([document.querySelector("button")!]);
+  const b = boxes([], true);
+  assert.ok(covers(b, 20, 20, 200, 20), "a sent bubble 'hi': not static, boxed");
+  assert.equal(covers(b, 20, 60, 200, 20), false, "static hash stays visible");
+  assert.equal(covers(b, 20, 100, 100, 20), false, "text inside an element the snapshot labelled stays visible");
+  assert.ok(covers(b, 20, 140, 200, 20), "text the snapshot did not keep is boxed even when no ref names it");
+  document.getElementById("d")!.setAttribute("data-r", "20,170,200,20");
+  maskView.dyn = new Set([document.getElementById("d")!]);
+  assert.ok(covers(boxes([], true), 20, 170, 200, 20), "dynamic element by ref");
+  assert.equal(covers(boxes([], false), 20, 20, 200, 20), false, "evidence mask (not vision) is unchanged");
+});
+
+test("M6: a closed shadow root nested in an OPEN root is covered (host whole; inputs inside found where the API enters it)", () => {
+  set(`<div id="o" data-r="0,0,10,10"></div>`);
+  const open = document.getElementById("o")!.attachShadow({ mode: "open" });
+  open.innerHTML = `<x-inner id="ci" data-r="400,300,200,80"></x-inner>`;
+  const ci = open.getElementById("ci")!;
+  const cr = ci.attachShadow({ mode: "closed" });
+  closed.set(ci, cr);
+  cr.innerHTML = `<input data-r="700,500,100,20">`; // laid out outside the host box (fixed / overflow): only entering the root finds it
+  const b = boxes([], true);
+  assert.ok(covers(b, 400, 300, 200, 80), "nested closed host covered whole");
+  assert.ok(covers(b, 700, 500, 100, 20), "the input inside the closed root");
+  // No chrome.dom API: a custom element with nothing visible in the light DOM is treated as a closed host, also inside an open root.
+  const dom0 = (globalThis as unknown as { chrome: { dom?: unknown } }).chrome.dom;
+  delete (globalThis as unknown as { chrome: { dom?: unknown } }).chrome.dom;
+  try {
+    assert.ok(covers(boxes([], true), 400, 300, 200, 80), "without the API the nested host is still covered whole");
+  } finally {
+    (globalThis as unknown as { chrome: { dom?: unknown } }).chrome.dom = dom0;
+  }
 });
 
 test("no capture while a secret field has the focus: password, one-time-code, pin-like, a frame, a closed-shadow host, even inside open shadow DOM", () => {

@@ -37,6 +37,12 @@ export function navStatus(perf: Pick<Performance, "getEntriesByType"> = performa
 export let epoch = 0;
 /** `refs[id]` = live element for snapshot element `id` of the current epoch. Content-script memory only. */
 export let refs: readonly (Element | undefined)[] = [];
+/**
+ * What the last snapshot decided about page text, for the screenshot mask (Q6): `dyn` = elements whose text the snapshot did
+ * NOT keep (shape only), `kept` = elements whose text it kept as a label, `statics` = the static hashes it used. The mask
+ * boxes every text that is none of the kept ones, so picture and snapshot agree on what static page text is (R3).
+ */
+export const maskView: { dyn: ReadonlySet<Element>; kept: ReadonlySet<Element>; statics: ReadonlySet<string> } = { dyn: new Set(), kept: new Set(), statics: new Set() };
 /** Element of the last executed act (FX5.3 expect check): the next snapshot reports its new id, then forgets it. */
 let acted: Element | undefined;
 export function markActed(el: Element): void {
@@ -172,6 +178,12 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
     });
     epoch += 1;
     refs = res.refs.map((r) => (r instanceof Element ? r : undefined));
+    const dyn = new Set<Element>(), kept = new Set<Element>();
+    res.snapshot.els.forEach((e, i) => {
+      const r = refs[i];
+      if (r) (e.label !== undefined ? kept : e.shape !== undefined ? dyn : kept).add(r); // no label and no shape = no text at all
+    });
+    maskView.dyn = dyn; maskView.kept = kept; maskView.statics = set;
     gated = scanGates(res.snapshot).controls;
     const id = acted ? refs.indexOf(acted) : -1;
     acted = undefined;
@@ -180,6 +192,7 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotReply {
   } catch {
     acted = undefined;
     refs = [];
+    maskView.dyn = new Set(); maskView.kept = new Set(); maskView.statics = new Set();
     gated = new Map();
     epoch += 1;
     return { ok: false, error: "snapshot_failed" }; // no error text: it could quote page content
