@@ -53,11 +53,14 @@ export type ExtractResult =
   | { ok: false; why: ExtractFail; aiError?: AiError };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Did the map change in what it reads (headers, columns, next control)? A new caption or place alone is not a repair. */
+const reads = (m: ExtractionMap) => ({ k: m.source.kind, h: m.source.headers, c: m.columns, p: m.pagination });
 
 /** The model call in its own tx. An AiError is returned (not thrown) so the tx commits its ai_usage rows. */
 async function asked<T>(i: ExtractIn, fn: (ask: MapAsk) => Promise<T>): Promise<T | AiError> {
   return i.db(async (t) => {
-    const ctx: CallCtx = { tx: t, userId: i.userId, runId: i.runId, sessionId: i.sessionId, runTokenCap: await runTokenCap(t, i.userId) };
+    // A test ask (`mapAsk`) makes no call(): the user's token cap is read only for the real one.
+    const ctx: CallCtx = { tx: t, userId: i.userId, runId: i.runId, sessionId: i.sessionId, ...(i.mapAsk ? {} : { runTokenCap: await runTokenCap(t, i.userId) }) };
     try {
       return await fn((i.mapAsk ?? realMapAsk)(ctx));
     } catch (e) {
@@ -77,10 +80,10 @@ async function mapFor(i: ExtractIn, scan: PageStructure, old: ExtractionMap | un
     return r.map ? { map: r.map, repaired: false } : { fail: "map_failed" };
   }
   const fit = fitMap(old, scan);
-  if (fit.ok) return { map: fit.map, repaired: !same(fit.map, old) };
+  if (fit.ok) return same(reads(fit.map), reads(old)) ? { map: old, repaired: false } : { map: fit.map, repaired: true };
   const r = await asked(i, (ask) => repairMap(ask, i.goal, old, scan));
   if (r instanceof AiError) return { fail: "map_failed", aiError: r };
-  return r.map ? { map: r.map, repaired: !same(r.map, old) } : { fail: "map_failed" };
+  return r.map ? { map: r.map, repaired: !same(reads(r.map), reads(old)) } : { fail: "map_failed" };
 }
 
 const STOP_NOTE: Partial<Record<ExtractOutcome["stop"], string>> = {
@@ -91,7 +94,8 @@ export async function extractOnce(i: ExtractIn): Promise<ExtractResult> {
   let scan = await i.port.scan();
   if (!scan) return { ok: false, why: "no_page" };
   let got = await mapFor(i, scan, i.map);
-  if ("fail" in got) return { ok: false, why: got.fail, ...(got.aiError ? { aiError: got.aiError } : {}) };
+  // Replay: no table like the saved one is "no source" (the AI could not repair it); a learning run's failure is "no map".
+  if ("fail" in got) return { ok: false, why: i.map && !got.aiError ? "no_source" : got.fail, ...(got.aiError ? { aiError: got.aiError } : {}) };
 
   let out = await runExtract(i.port, got.map);
   // Replay only: the page did not give the data the map names (a header moved or went): look again and repair once.
@@ -99,7 +103,7 @@ export async function extractOnce(i: ExtractIn): Promise<ExtractResult> {
     scan = (await i.port.scan()) ?? scan;
     const again = await mapFor(i, scan, got.map);
     if ("fail" in again) return { ok: false, why: again.fail === "map_failed" ? "no_source" : again.fail, ...(again.aiError ? { aiError: again.aiError } : {}) };
-    if (!same(again.map, got.map)) {
+    if (!same(reads(again.map), reads(got.map))) {
       got = { map: again.map, repaired: true };
       out = await runExtract(i.port, got.map);
     }
