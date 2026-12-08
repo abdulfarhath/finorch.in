@@ -53,6 +53,7 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { stepLabel } from "../step-label";
 import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
+import { fileSlotNames } from "../file-slots";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, isSearchSubmit, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   approveTargetFor, manualLabels, nameFrom, stepIdOf, skillFilesOf,
@@ -812,7 +813,7 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
   }
   if (act.op === "UPLOAD") {
     file = nameFrom("file", act.file!);
-    const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
+    const files = await db(l, (t) => fileSlotNames(t, l.sessionId)); // feature #8: session files + stored slots
     if (!files.some((f) => f.name === file)) { await askFor(l, [{ name: file, label: el?.label ?? labelOfName(file) }], intent); return "done"; }
   }
   if (act.op === "CLICK" && el?.row) {
@@ -2083,8 +2084,9 @@ async function onManualStep(l: Live, step: ManualStep) {
   }
   if (step.op === "UPLOAD") {
     const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
+    const known = await db(l, (t) => fileSlotNames(t, l.sessionId));
     file = files.length === 1 ? files[0]!.name : nameFrom("file", labels[0] ?? "upload");
-    if (!files.some((f) => f.name === file)) ask.push({ name: file, label: labels[0] ?? "File" });
+    if (!known.some((f) => f.name === file)) ask.push({ name: file, label: labels[0] ?? "File" });
   }
   await db(l, async (t) => {
     for (const a of ask) if (a.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { runId: l.runId, name: a.name, label: a.label });

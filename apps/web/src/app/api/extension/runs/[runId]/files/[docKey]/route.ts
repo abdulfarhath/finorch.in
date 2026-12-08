@@ -1,20 +1,20 @@
 /**
  * GET /api/extension/runs/:runId/files/:docKey — document bytes for an UPLOAD act (B4.4, CONTRACT.md).
  * Only for a run of this device's user that has not ended, only the file its current step names (`act.file`),
- * only a file of the run's work session. Bytes come from the BlobStore; never cached. One audit row with the
+ * the file is found by `resolveFileSlot` (lib/file-slots.ts): the work session's file, else a stored file of the slot. Bytes come from the BlobStore; never cached. One audit row with the
  * doc key only. Any refusal is a bare 404 (the extension maps every non-200 to `file_unavailable`).
  */
-import { and, eq, isTerminal, loadVerifiedSkill, resumePoint, runs, sessionFile, withUser } from "@orchesh/db";
+import { and, eq, isTerminal, loadVerifiedSkill, resumePoint, runs, withUser } from "@orchesh/db";
 import { SESSION_FILE_RE } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { z } from "zod";
 import { auditAs } from "@/lib/audit";
 import { appDb } from "@/lib/db";
 import { jsonNoStore, requireDevice } from "@/lib/device";
+import { UPLOAD_MIME, resolveFileSlot } from "@/lib/file-slots";
 
 const zRunId = z.uuid();
 const zDocKey = z.string().max(120).regex(SESSION_FILE_RE);
-const MIME = new Set(["application/pdf", "image/jpeg", "image/png", "application/json", "application/xml", "text/xml", "application/zip"]);
 const MAX_BYTES = 10 * 1024 * 1024;
 
 const unavailable = () => jsonNoStore({ error: "file_unavailable" }, 404);
@@ -37,8 +37,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ runId: s
     const { confirmedStepId } = await resumePoint(tx, id.data);
     const step = recipe.steps[confirmedStepId ? recipe.steps.findIndex((s) => s.id === confirmedStepId) + 1 : 0];
     if (!step || step.file !== key.data) return null;
-    const d = await sessionFile(tx, run.sessionId, key.data);
-    if (!d || !MIME.has(d.mime)) return null;
+    // Feature #8: session file, this run's stored file, the file the owner picked, else the newest stored file in the slot.
+    const d = await resolveFileSlot(tx, { runId: id.data, sessionId: run.sessionId, slot: key.data, clientRef: null });
+    if (!d || !UPLOAD_MIME.has(d.mime)) return null;
     await auditAs(tx, { userId, actor: "extension" }, "run.file.fetch", id.data, key.data);
     return d;
   }).catch(() => null); // skill failed verification or a read failed: fail closed

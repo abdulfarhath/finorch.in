@@ -1,0 +1,246 @@
+/**
+ * Feature #8 (c)+(d) bench: UPLOAD from stored files, and file slots in saved skills.
+ *   - upload-sets-file-by-code: a replay's UPLOAD `do` frame carries only the slot name; the fake extension fetches the
+ *     bytes from the real files route and sets them on the input; no model request holds the bytes (R2).
+ *   - replay-uses-file-slot: a skill whose step A saves_file `file.gstr2b` and step B uploads it. THIS run's download
+ *     wins over an older file in the slot; with only the older file it is used; with none the run asks the owner.
+ *   - upload-picked-file: the owner picks a stored file for the slot (copied under the run); a later delete of the
+ *     original does not break the run.
+ *   - upload-other-users-file-refused: another user's file in the slot is never found (RLS), the route answers 404.
+ *   - explorer-lists-slot-names: the explorer's file list names slots, never bytes.
+ */
+import "../harness/env";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  approveAndSign, extensionSessions, insertStoredFile, rules, runs, softDeleteStoredFile, storedFiles, subagents, transition, users, uuidv7, withUser, writeSkillVersion,
+} from "@orchesh/db";
+import type { Recipe, RecipeStep } from "@orchesh/shared";
+import { blobStoreFromEnv } from "@orchesh/vault";
+import { and, eq } from "drizzle-orm";
+import { GET as fileRoute } from "@/app/api/extension/runs/[runId]/files/[docKey]/route";
+import { POST as pickRoute } from "@/app/api/runs/[id]/pick-file/route";
+import { appDb } from "@/lib/db";
+import { sha256Hex } from "@/lib/device";
+import { userSession } from "@/lib/orchestrator-chat";
+import { lastRun, runSkill } from "../harness/flows";
+import { scenario } from "../harness/scenario";
+import type { World } from "../harness/world";
+
+const HOST = "files.test";
+const SLOT = "file.gstr2b";
+const PDF = (marker: string) => Buffer.from(`%PDF-1.4\n% ${marker}\n%%EOF\n`);
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+const OLD = PDF("OLD-FILE-CONTENT-QQ1");
+const NEW = PDF("NEW-FILE-CONTENT-ZZ9");
+const LATER = PDF("LATER-FILE-CONTENT-KK3");
+const PAGE = `<!doctype html><html><head><title>Statements</title></head><body><h1 id="title">Statements</h1>
+<button id="dl" data-download="gstr2b.pdf" onclick="document.getElementById('st').textContent='Statement ready'">Download statement</button>
+<p id="st">Not ready</p>
+<label for="r">Reference</label><input type="text" id="r" name="ref">
+<label for="f">Statement file</label><input type="file" id="f" name="statement">
+<script>document.getElementById('f').addEventListener('change',function(e){__fixture.log('uploaded',{n:e.target.files.length});document.getElementById('st').textContent='File received';});</script>
+</body></html>`;
+
+const step = (id: string, op: "CLICK" | "UPLOAD", label: string, role: string, more: Partial<RecipeStep> = {}): RecipeStep => ({
+  id, intent: `${op.toLowerCase()} ${label}`.slice(0, 80), page: "p1", op, target: { role, label: [label] }, expect: {}, ...more,
+});
+
+/** A signed, live skill on files.test and the start page, a training run that wrote it. */
+async function setup(w: World, steps: RecipeStep[], fieldmap: Record<string, unknown> = {}): Promise<string> {
+  w.browser.serve(HOST, () => ({ html: PAGE }));
+  await w.db.owner.insert(rules).values({ userId: w.user.id, domain: HOST, action: "*", verdict: "allow", excerpts: ["Bench: test site."], approvedBy: w.user.id, approvedAt: new Date() });
+  const recipe: Recipe = { name: "Statement", domains: [HOST], steps, questions: [] };
+  return withUser(appDb(), w.user.id, async (tx) => {
+    const [sub] = await tx.insert(subagents).values({ userId: w.user.id, agentId: w.agents.gst, name: "statement", slug: "statement", keywords: ["statement"], examples: ["upload the statement"] }).returning({ id: subagents.id });
+    const v = await writeSkillVersion(tx, { userId: w.user.id, subagentId: sub!.id, files: { "recipe.json": recipe, "fieldmap.json": fieldmap, "gates.json": [] } });
+    await approveAndSign(tx, { skillId: v.id, userId: w.user.id });
+    const session = await userSession(tx, w.user.id);
+    const [tr] = await tx.insert(runs).values({ userId: w.user.id, sessionId: session.id, skillId: v.id, goal: "upload the statement", mode: "training", loopState: { training: { startUrl: `https://${HOST}/` } } as never }).returning({ id: runs.id });
+    await transition(tx, tr!.id, "running");
+    await transition(tx, tr!.id, "done");
+    return sub!.id;
+  });
+}
+
+/** One stored file in the slot (blob put + row), as a download of the run `runId` (or of an earlier run: null) would leave it. */
+async function store(w: World, o: { runId: string | null; bytes: Buffer; name?: string; slot?: string; source?: "download" | "picked"; userId?: string }): Promise<string> {
+  const userId = o.userId ?? w.user.id;
+  const key = `u/${userId}/r/${o.runId ?? "old"}/d/${randomUUID()}/f.pdf`;
+  await blobStoreFromEnv().put(key, o.bytes, "application/pdf");
+  return withUser(appDb(), userId, (tx) => insertStoredFile(tx, {
+    userId, runId: o.runId, stepId: null, slot: o.slot ?? SLOT, source: o.source ?? "download", name: o.name ?? "gstr2b.pdf", size: o.bytes.length,
+    mime: "application/pdf", type: "pdf", sha256: sha(o.bytes), s3Key: key,
+  }));
+}
+
+/** The fake extension fetches an UPLOAD file from the REAL route with its device token. */
+async function wireExtension(w: World): Promise<void> {
+  const token = `bench-up-token-${randomUUID()}`;
+  await w.db.owner.insert(extensionSessions).values({ id: uuidv7(), userId: w.user.id, deviceLabel: "bench", extVersion: "99.0.0", tokenHash: sha256Hex(token) });
+  w.ext.fetchFile = async (runId, key) => {
+    const res = await fileRoute(new Request(`http://bench.test/api/extension/runs/${runId}/files/${key}`, { headers: { origin: process.env.EXTENSION_ORIGIN!, authorization: `Bearer ${token}` } }), { params: Promise.resolve({ runId, docKey: key }) });
+    if (res.status !== 200) return undefined;
+    return { name: `${key.slice(5)}.pdf`, mime: res.headers.get("content-type")!, bytes: Buffer.from(await res.arrayBuffer()) };
+  };
+}
+
+/** Simulates the site's download: a click on a `data-download` button stores the file for the running run (as the extension's catch does). */
+function downloadOnClick(w: World, bytes: Buffer, newerElsewhere?: Buffer): void {
+  w.ext.afterClick = async (runId, el) => {
+    if (!el.getAttribute("data-download")) return;
+    await store(w, { runId, bytes, name: el.getAttribute("data-download")! });
+    // another run (or a manual upload) leaves a NEWER file in the same slot meanwhile: the slot's newest is not this run's
+    if (newerElsewhere) await store(w, { runId: null, bytes: newerElsewhere });
+  };
+}
+
+const frames = (w: World, op: string) => w.ext.framesIn.filter((f) => f.frame.t === "do" && f.frame.act.op === op);
+const everyRequest = (w: World) => w.model.log.map((r) => r.text).join("\n");
+const status = async (w: World) => (await lastRun(w))!.status;
+
+const UPLOAD_STEP = step("s02", "UPLOAD", "Statement file", "file", { file: SLOT });
+const DL_STEP = step("s01", "CLICK", "Download statement", "button", { saves_file: SLOT });
+
+scenario("downloads-up:upload-sets-file-by-code", { invariants: false }, async (w) => {
+  const sub = await setup(w, [step("s01", "UPLOAD", "Statement file", "file", { file: SLOT })]);
+  await store(w, { runId: null, bytes: NEW });
+  await wireExtension(w);
+  const run = await runSkill(w, sub, "upload the statement");
+  await w.idle();
+  assert.equal(await status(w), "done", `the replay finished (run ${run?.id})`);
+  const sent = frames(w, "UPLOAD");
+  assert.equal(sent.length, 1, "one UPLOAD frame");
+  const wire = JSON.stringify(sent[0]!.raw);
+  assert.equal((sent[0]!.frame as { act: { file?: unknown } }).act.file, SLOT, "the frame names the slot only");
+  assert.ok(!wire.includes(NEW.toString("base64")) && !wire.includes("NEW-FILE-CONTENT") && !/b64/.test(wire), "no bytes in the do frame");
+  assert.equal(w.ext.uploads.length, 1, "the page received one file");
+  assert.equal(w.ext.uploads[0]!.sha256, sha(NEW), "the page got exactly the stored bytes (fetched by code from the route)");
+  assert.ok(w.browser.events.some((e) => e.kind === "uploaded"), "the input's change event fired");
+  const all = everyRequest(w);
+  assert.ok(!all.includes("NEW-FILE-CONTENT") && !all.includes(NEW.toString("base64")) && !all.includes(sha(NEW)), "no model request holds the file bytes or hash");
+});
+
+scenario("downloads-up:replay-uses-file-slot", { invariants: false }, async (w) => {
+  // THIS run's download (step s01) beats the older file in the slot; nothing is asked at the start (s01 makes the file).
+  const sub = await setup(w, [DL_STEP, UPLOAD_STEP]);
+  await store(w, { runId: null, bytes: OLD });
+  await wireExtension(w);
+  downloadOnClick(w, NEW, LATER);
+  await runSkill(w, sub, "upload the statement");
+  await w.idle();
+  assert.equal(await status(w), "done", "the replay finished");
+  assert.deepEqual(w.ext.uploads.map((u) => u.sha256), [sha(NEW)], "the upload used THIS run's file, not the older one nor the newest one in the slot");
+});
+
+scenario("downloads-up:replay-uses-older-file-without-download", { invariants: false }, async (w) => {
+  const sub = await setup(w, [DL_STEP, UPLOAD_STEP]);
+  await store(w, { runId: null, bytes: OLD });
+  await wireExtension(w); // no download happens in this run
+  await runSkill(w, sub, "upload the statement");
+  await w.idle();
+  assert.equal(await status(w), "done");
+  assert.deepEqual(w.ext.uploads.map((u) => u.sha256), [sha(OLD)], "the newest stored file in the slot is used");
+});
+
+scenario("downloads-up:replay-no-file-asks-the-owner", { invariants: false }, async (w) => {
+  const sub = await setup(w, [DL_STEP, UPLOAD_STEP]);
+  await wireExtension(w);
+  await runSkill(w, sub, "upload the statement");
+  await w.idle();
+  assert.equal(w.ext.uploads.length, 0, "nothing was uploaded");
+  assert.equal(frames(w, "UPLOAD").length, 0, "the UPLOAD act was never sent");
+  assert.equal(await status(w), "waiting_human", "the run waits for the owner");
+  const card = [...(await w.human.cards())].reverse().find((c) => c.t === "missing_data");
+  assert.ok(card, "a missing_data card asks for the file");
+  assert.ok(JSON.stringify(card!.data).includes(SLOT), "the card names the file slot");
+});
+
+scenario("downloads-up:replay-asks-only-what-is-missing", { invariants: false }, async (w) => {
+  // The first step lacks a value: the card lists it. The file slot step s03 uploads is made by s02, so it is not asked.
+  const ref = step("s01", "CLICK", "Reference", "textbox", { op: "TYPE", value: "session.ref" });
+  const sub = await setup(w, [ref, { ...DL_STEP, id: "s02" }, { ...UPLOAD_STEP, id: "s03" }], { "session.ref": { label: "Reference", role: "textbox", required: true } });
+  await wireExtension(w);
+  await runSkill(w, sub, "upload the statement");
+  await w.idle();
+  assert.equal(await status(w), "waiting_human");
+  const card = [...(await w.human.cards())].reverse().find((c) => c.t === "missing_data");
+  assert.ok(card, "a missing_data card asks");
+  const text = JSON.stringify(card!.data);
+  assert.ok(text.includes("session.ref"), "the missing value is asked");
+  assert.ok(!text.includes(SLOT), `the file a later step downloads is not asked: ${text.slice(0, 300)}`);
+});
+
+scenario("downloads-up:upload-picked-file", { invariants: false }, async (w) => {
+  // The run asks (no file); the owner picks a stored file of ANOTHER slot; it is copied under the run; deleting the
+  // original afterwards does not break the run.
+  const sub = await setup(w, [DL_STEP, UPLOAD_STEP]);
+  await wireExtension(w);
+  await runSkill(w, sub, "upload the statement");
+  await w.idle();
+  assert.equal(await status(w), "waiting_human");
+  const run = (await lastRun(w))!;
+  const original = await store(w, { runId: null, bytes: NEW, slot: "file.other", name: "picked.pdf" });
+  const pick = (id: string, fileId: string, slot = SLOT) => w.as(() => pickRoute(new Request(`http://bench.test/api/runs/${id}/pick-file`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slot, file_id: fileId }),
+  }), { params: Promise.resolve({ id }) }));
+  const bad = await pick(run.id, randomUUID());
+  assert.equal(bad.status, 404, "an unknown file is refused");
+  const ok = await pick(run.id, original);
+  assert.equal(ok.status, 200, await ok.clone().text());
+  await withUser(appDb(), w.user.id, (tx) => softDeleteStoredFile(tx, original)); // the original is deleted at once
+  await w.idle();
+  assert.equal(await status(w), "done", "the run went on after the pick");
+  assert.deepEqual(w.ext.uploads.map((u) => u.sha256), [sha(NEW)], "the picked copy was uploaded");
+  const rows = await w.db.owner.select().from(storedFiles).where(and(eq(storedFiles.runId, run.id), eq(storedFiles.source, "picked")));
+  assert.equal(rows.length, 1, "one picked row of this run");
+  assert.notEqual(rows[0]!.s3Key, (await w.db.owner.select().from(storedFiles).where(eq(storedFiles.id, original)))[0]!.s3Key, "its own blob copy");
+});
+
+scenario("downloads-up:upload-other-users-file-refused", { invariants: false }, async (w) => {
+  const sub = await setup(w, [UPLOAD_STEP]);
+  const other = uuidv7();
+  await w.db.owner.insert(users).values({ id: other, email: `other-${other}@bench.test`, name: "Other", emailVerified: true } as never);
+  const theirs = await store(w, { runId: null, bytes: OLD, userId: other });
+  await wireExtension(w);
+  await runSkill(w, sub, "upload the statement");
+  await w.idle();
+  assert.equal(w.ext.uploads.length, 0, "another user's file in the slot was not uploaded");
+  assert.equal(await status(w), "waiting_human", "the run asks instead");
+  const run = (await lastRun(w))!;
+  const res = await w.as(() => pickRoute(new Request("http://bench.test/x", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slot: SLOT, file_id: theirs }) }), { params: Promise.resolve({ id: run.id }) }));
+  assert.equal(res.status, 404, "picking another user's file is refused");
+});
+
+scenario("downloads-up:explorer-lists-slot-names", { invariants: false }, async (w) => {
+  // A learning run is told the slot names (session files + stored slots), never bytes or an unmasked file name.
+  const { fileSlotNames } = await import("@/lib/file-slots");
+  await store(w, { runId: null, bytes: NEW, name: "GSTR2B_29ABCDE1234F1Z5_042026.pdf" });
+  const names = await withUser(appDb(), w.user.id, async (tx) => fileSlotNames(tx, (await userSession(tx, w.user.id)).id));
+  assert.deepEqual(names.map((n) => n.name), [SLOT]);
+  assert.ok(!names[0]!.label.includes("29ABCDE1234F1Z5"), `the label masks the site's file name: ${names[0]!.label}`);
+  assert.ok(!JSON.stringify(names).includes("NEW-FILE-CONTENT"));
+});
+
+scenario("downloads-up:slot-resolution-order", { invariants: false }, async (w) => {
+  // session file > this run's file > the file picked for this run > the newest file in the slot > none.
+  await setup(w, [UPLOAD_STEP]);
+  const run = (await w.allRuns())[0]!;
+  const { resolveFileSlot } = await import("@/lib/file-slots");
+  const { putSessionBytes } = await import("@/lib/sessions-api");
+  const pick = (sessionId: string | null = run.sessionId) => withUser(appDb(), w.user.id, (tx) => resolveFileSlot(tx, { runId: run.id, sessionId, slot: SLOT, clientRef: null }));
+  assert.equal(await pick(), null, "nothing stored: none");
+  await store(w, { runId: null, bytes: OLD });
+  assert.deepEqual([(await pick())?.via, (await pick())?.sha256], ["latest", sha(OLD)]);
+  await store(w, { runId: run.id, bytes: PDF("PICKED-CONTENT"), source: "picked" });
+  await store(w, { runId: null, bytes: LATER }); // newer than the picked file, another run's
+  assert.deepEqual([(await pick())?.via, (await pick())?.sha256], ["picked", sha(PDF("PICKED-CONTENT"))], "the picked file beats the newest in the slot");
+  await store(w, { runId: run.id, bytes: NEW });
+  await store(w, { runId: null, bytes: LATER });
+  assert.deepEqual([(await pick())?.via, (await pick())?.sha256], ["run", sha(NEW)], "this run's file beats the picked file");
+  const mine = PDF("SESSION-CONTENT");
+  await withUser(appDb(), w.user.id, (tx) => putSessionBytes(tx, { id: w.user.id }, { sessionId: run.sessionId, name: SLOT, fileName: "mine.pdf", mime: "application/pdf", bytes: mine }));
+  assert.deepEqual([(await pick())?.via, (await pick())?.sha256], ["session", sha(mine)], "the owner's own upload for this work beats every stored file");
+  assert.equal((await pick(null))?.via, "run", "without a session the stored files still resolve");
+  assert.equal(await withUser(appDb(), w.user.id, (tx) => resolveFileSlot(tx, { runId: run.id, sessionId: null, slot: "file.nothing_here", clientRef: null })), null, "another slot: none");
+});
