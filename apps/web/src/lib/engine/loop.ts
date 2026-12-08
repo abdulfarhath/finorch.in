@@ -33,7 +33,7 @@ import { newSeen, noteSeen, upgradeSkill, type Seen } from "./upgrade-v4";
 import { planDoneAfter } from "../brain/plan";
 import { dbCacheStore } from "@orchesh/resolver/server";
 import {
-  mayApprove, mayApproveFree, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
+  mayApprove, mayAutoContinue, zAct, zActOp, zHandoverKind, zRunMode, zRunStatus, zStepMethod,
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
   SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS,
 } from "@orchesh/shared";
@@ -42,9 +42,8 @@ import { lostLook } from "./snap-fail";
 import { later } from "../later";
 import { textHash, type Snapshot } from "@orchesh/snapshot";
 import { appDb, dbFor } from "../db";
-import { ActNotAllowedError, assertActAllowed, runModeFor, setRunMode } from "../gov";
+import { ActNotAllowedError, anyGovHost, assertActAllowed, runModeFor, setRunMode } from "../gov";
 import { freeMode, FREE_ACTOR, FREE_DETAIL, rulesForUser } from "../policy";
-import { payPageHoldsNoField } from "./free-pay";
 import { autoAllowSite } from "../rules";
 import { onRunStatus, runStatusChanged } from "../runs";
 import { autoCheckSite } from "../site-check";
@@ -462,15 +461,14 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     const gate = await openGate(t, st.runId, { kind, stepId, ...(repair ? { hold: S.needs_repair } : {}) });
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
-    const free = await freeMode(t, st.userId); // D-free
-    // D-free: a PAYMENT step is approved by code only on a page with no card / CVV / PIN / OTP field (free-pay.ts); else it stays the owner's.
-    const payOk = kind !== "PAYMENT" || (!!st.snap && payPageHoldsNoField(st.snap));
-    const approve = mayApprove(kind) || (free && payOk && mayApproveFree(kind)) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId), free && payOk) : undefined;
+    // D-free (8 Dec, "Pay stays mine"): free mode ON approves a Send / Submit / File in code, never a PAYMENT, and never on a government portal (R12).
+    const free = (await freeMode(t, st.userId)) && !anyGovHost([...st.recipe.domains, ...(st.host ? [st.host] : [])]);
+    const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
     // D-rev34: the approve button's label rides on the run row, for the controller's engineAway line (no engine here).
     const label = approve?.label?.replace(/\s+/g, " ").trim().slice(0, 40) || undefined;
     if (label !== st.approveLabel) { st.approveLabel = label; await saveState(t, st); }
     if (approve && st.v4 && st.snap) { st.approveSig = st.snap.page_sig; await saveState(t, st); }
-    // D-free: free mode ON approves the Send / Submit / File / Pay in code: no card, no panel button. Once per step per run
+    // D-free: free mode ON approves the Send / Submit / File in code: no card, no panel button. Once per step per run
     // (a click that did not land is asked as usual, never clicked twice). The check, frame and audit row follow in coverClick.
     const freeKey = `${stepId}|${st.snap?.page_sig ?? ""}`;
     if (prev?.kind !== kind && approve && free && !(st.freeTried ??= new Set()).has(freeKey)) {
@@ -515,7 +513,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
 /** EXT: the covered Send's own approval: the same check and the same frame as the owner's Yes, with its own audit row. */
 async function coverClick(st: RunState, gateId: string, free = false) {
   const frame = await tx(st, async (t) => {
-    const c = await approveCheck(t, st.runId, gateId, free ? { free: true } : {});
+    const c = await approveCheck(t, st.runId, gateId);
     if (!c.ok) return null;
     await audit(t, { userId: st.userId, actor: free ? FREE_ACTOR : "system", action: "run.approve_click", target: st.runId, detail: (free ? `${FREE_DETAIL}: gate ${gateId}` : `covered by the owner's Yes for the loop: gate ${gateId}`).slice(0, 200) });
     return c.frame;
@@ -1379,8 +1377,6 @@ async function govCheck(st: RunState) {
   const hosts = [...st.recipe.domains, ...(st.host ? [st.host] : [])];
   if (st.mode !== M.replay || runModeFor(hosts) === M.replay) return;
   st.mode = M.prepare; // in memory first: no act leaves after this snapshot (fail closed, before any await)
-  // D-free: free mode ON treats the government switch as on (R12): the run goes on as replay (nothing was sent meanwhile).
-  if (await tx(st, (t) => freeMode(t, st.userId))) { st.mode = M.replay; return; }
   const [run] = await tx(st, (t) => t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)));
   if (!run || isTerminal(run.status)) return;
   await pauseRun(st, "government portal with ORCHESH_GOV_AUTOMATION off: prepare mode (copy buttons, you type)", async (t) => setRunMode(t, st.runId, M.prepare), "RULE_STOP");
@@ -1498,16 +1494,12 @@ async function onApproved(st: RunState, ok: boolean) {
   await tx(st, async (t) => {
     const [g] = await t.select({ id: gateEvents.id, kind: gateEvents.kind, stepId: gateEvents.stepId }).from(gateEvents)
       .where(and(eq(gateEvents.runId, st.runId), isNull(gateEvents.closedAt))).limit(1);
-    const target = g && mayApproveFree(g.kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === g.stepId), g.kind === "PAYMENT") : undefined;
+    const target = g && mayApprove(g.kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === g.stepId)) : undefined;
     if (!g || !target) return;
     if (ok && g.stepId) markApproved(st.runId, g.stepId);
     if (ok) return writeReplayCard(t, st.userId, st.sessionId, textCard(clickedWords(target)));
     await endCover(t, st.runId); // EXT: the page is not as it was: the one Yes for the loop is over, every send asks again
     await writeReplayCard(t, st.userId, st.sessionId, textCard(reaskWords(target)));
-    if (g.kind === "PAYMENT") { // D-free: a payment that was not pressed is the owner's (no Yes card exists for it)
-      await writeReplayCard(t, st.userId, st.sessionId, yourTurnCard(st.runId, stepNoOf(st, g.stepId), g.kind as HandoverKind, undefined));
-      return;
-    }
     await writeReplayCard(t, st.userId, st.sessionId, approveCard(st.runId, g.id, target, st.host ?? st.recipe.domains[0]));
     sendToRun(st.runId, { t: "gate", gate: g.kind as HandoverKind, gate_id: g.id, approve: true }); // D-core2-2d: asked again
   }).catch((e: unknown) => logErr("approved", st.runId, e));

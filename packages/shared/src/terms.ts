@@ -841,8 +841,8 @@ export const PAGES_TERMS = {
 /** D-free (8 Dec 2026): the one switch on Settings › Profile. Words only; the rule is lib/policy.ts. */
 export const FREE_TERMS = {
   heading: "Free mode",
-  toggle: "Free mode: FINORCH does everything without asking",
-  help: "On: FINORCH sends, submits, files and pays by itself, repeats as often as you say and allows new sites. You still do the captcha, the OTP, the card number, the PIN and the signing. Off: it asks before each of those, as before.",
+  toggle: "Free mode: FINORCH does not ask before it sends",
+  help: "On: FINORCH sends, submits and files by itself on normal sites, repeats as often as you say and allows new sites. You still press Pay and Confirm order, do the captcha, the OTP, the card number, the PIN and the signing. On a government portal you still press Submit. Off: it asks before each send, as before.",
   saved: "Saved.",
   failed: "Could not save. Try again.",
 } as const;

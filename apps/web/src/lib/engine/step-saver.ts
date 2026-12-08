@@ -232,17 +232,16 @@ export function approveTargetFor(
  * M12 J3 (D-cc2): a SUBMIT gate step that was an approve gate keeps the control it asked about (role + label, or
  * `#<key>`), so a replay asks "Click <label> on <site>?" again; a replay never clicks it without a Yes.
  */
-export function approveStep(step: RecipeStep, g: { kind: string; target?: { role: string; label?: string; key?: string } }, free = false): RecipeStep {
+export function approveStep(step: RecipeStep, g: { kind: string; target?: { role: string; label?: string; key?: string } }): RecipeStep {
   const t = g.target;
   const label = t?.label ?? (t?.key ? `#${t.key}` : undefined);
-  if ((g.kind !== "SUBMIT" && !(free && g.kind === "PAYMENT")) || !t || !label || !APPROVE_ROLES.has(t.role)) return step;
+  if (g.kind !== "SUBMIT" || !t || !label || !APPROVE_ROLES.has(t.role)) return step;
   return { ...step, intent: `approve: click ${label}`.slice(0, 80), target: { role: t.role, label: [label.slice(0, 200)] } };
 }
 
 /** M12 J3: the control a saved approve step asks about (replay), or undefined for any other step. */
-export function approveTargetOf(step: RecipeStep | undefined, free = false): { role: string; label?: string; key?: string } | undefined {
-  // D-free: with free mode ON a saved PAYMENT step (Pay / Confirm) has its control too (replay presses it by code).
-  const l = step?.gate === "SUBMIT" || (free && step?.gate === "PAYMENT") ? step.target?.label[0] : undefined;
+export function approveTargetOf(step: RecipeStep | undefined): { role: string; label?: string; key?: string } | undefined {
+  const l = step?.gate === "SUBMIT" ? step.target?.label[0] : undefined;
   if (!step?.target || !l || !APPROVE_ROLES.has(step.target.role)) return undefined;
   return l.startsWith("#") ? { role: step.target.role, key: l.slice(1) } : { role: step.target.role, label: l };
 }

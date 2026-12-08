@@ -93,16 +93,22 @@ scenario("send-clicks-without-asking-replay", { invariants: { skip: ["I6"] }, wo
   assert.equal((await autoRows(w, "run.approve_click")).length, 1);
 });
 
-scenario("pay-clicks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+// Owner decision (8 Dec, newest): "Pay stays mine". A saved-card page (no field to type) is the case that used to be auto-paid.
+scenario("free-mode-never-auto-pays-even-with-a-saved-card", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
   await setFree(w, true);
   w.browser.serve("pay.test", () => ({ html: PAY_HTML("") }));
   script(w, /^pay now$/i);
   const id = await startOn(w, "pay.test", "pay the fee on pay.test");
-  assert.equal(w.browser.events.filter((e) => e.kind === "paid").length, 1, "Pay now was pressed with no Yes");
+  assert.equal(w.browser.events.filter((e) => e.kind === "paid").length, 0, "Pay now was never pressed by code");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
+  const [open] = await w.db.owner.select().from(gateEvents).where(and(eq(gateEvents.runId, id), isNull(gateEvents.closedAt)));
+  assert.equal(open?.kind, "PAYMENT", "a PAYMENT gate is open");
+  assert.ok((await cards(w)).some((c) => c.t === "your_turn" && /PAYMENT/.test(JSON.stringify(c.data))), "a your-turn PAYMENT card asks the owner");
   await noYesCard(w);
-  assert.ok(!(await cards(w)).some((c) => c.t === "your_turn" && /PAYMENT/.test(JSON.stringify(c.data))), "no your-turn PAYMENT card");
-  assert.equal((await autoRows(w, "run.approve_click")).length, 1, "audited: code, auto (free mode)");
-  assert.notEqual((await runById(w, id))?.status, "waiting_human");
+  assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
+  // The owner's own press works as before free mode: the page is paid by hand, then continue closes the gate.
+  await w.human.pressInPage("#pay");
+  assert.equal(w.browser.events.filter((e) => e.kind === "paid").length, 1, "the owner's own Pay press went through");
 });
 
 scenario("pay-page-with-a-card-field-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
@@ -174,17 +180,35 @@ scenario("repeat-cap-is-1000-in-free-mode-and-20-off", {}, async (w) => {
   assert.equal((await can(1001)).ok, false, "ON: 1001 is still a runaway");
 });
 
-scenario("gov-portal-automated", {}, async (w) => {
+const SUBMIT_HTML = `<!doctype html><html><head><title>Return</title></head><body><main><h1>File return</h1>
+<p>Review your details.</p><button id="sub" onclick="window.__fixture.log('submitted', {})">Submit</button></main></body></html>`;
+
+/** Runs `fn` with ORCHESH_GOV_AUTOMATION=fill (R12 allows filling on a government portal), then puts the old value back. */
+async function withGovFill<T>(fn: () => Promise<T>): Promise<T> {
+  const old = process.env.ORCHESH_GOV_AUTOMATION;
+  process.env.ORCHESH_GOV_AUTOMATION = "fill";
+  try { return await fn(); } finally { if (old === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = old; }
+}
+
+scenario("free-mode-does-not-change-r12", {}, async (w) => {
   const chatId = await w.human.newChat();
-  const start = (host: string) => w.as(() => withUser(appDb(), w.user.id, async (tx) => {
-    const session = await userSession(tx, w.user.id);
-    return startTrainingRun(tx, { id: w.user.id }, { sessionId: session.id, chatId, goal: "fill the form", startUrl: `https://${host}/` });
-  }));
   await w.db.owner.insert(rules).values({ userId: w.user.id, domain: "reg.gov.in", action: "*", verdict: "allow", approvedBy: w.user.id, approvedAt: new Date() });
-  await assert.rejects(() => start("reg.gov.in"), /government portal/, "OFF: a government portal is prepare only (ORCHESH_GOV_AUTOMATION=off)");
   await setFree(w, true);
-  const { runId } = await start("reg.gov.in");
-  assert.equal((await runById(w, runId))?.mode, "training", "ON: the government portal is automated");
+  await assert.rejects(() => w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const session = await userSession(tx, w.user.id);
+    return startTrainingRun(tx, { id: w.user.id }, { sessionId: session.id, chatId, goal: "fill the form", startUrl: "https://reg.gov.in/" });
+  })), /government portal/, "free mode ON: a government portal is still prepare only (ORCHESH_GOV_AUTOMATION=off)");
+});
+
+scenario("free-mode-gov-submit-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  await setFree(w, true);
+  w.browser.serve("reg.gov.in", () => ({ html: SUBMIT_HTML }));
+  script(w, /^submit$/i);
+  const id = await withGovFill(() => startOn(w, "reg.gov.in", "file the return on reg.gov.in"));
+  assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, 0, "Submit was not pressed by code on a government portal");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
+  assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
+  assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
 });
 
 scenario("new-site-auto-allowed", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {

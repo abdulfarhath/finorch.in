@@ -1459,7 +1459,7 @@ async function startTraining(tx: Tx, user: { id: string }, chatId: string, t: Tr
   if (host && !local) {
     if (isGovHost(host)) {
       // R11: no AI typing on a government portal while the switch is off. "i will show you" (the user types) is fine.
-      if (!demo && modeForHosts([host], zRunMode.enum.training, free) !== zRunMode.enum.training) {
+      if (!demo && modeForHosts([host], zRunMode.enum.training) !== zRunMode.enum.training) {
         const msg = `${host} is a government portal and government automation is off (R11): training cannot type there. Do this order yourself on ${host}.`;
         await appendCard(tx, user.id, "assistant", textCard(msg), { chatId });
         return { error: msg };

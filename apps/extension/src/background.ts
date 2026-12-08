@@ -1675,17 +1675,16 @@ const partOf = (t: Taken, id: number) => t.parts.find((p) => id >= p.start && id
 async function onApproveClick(f: Extract<ServerFrame, { t: "approve_click" }>): Promise<void> {
   const runId = f.run_id;
   const g = await getGate();
-  const pay = f.pay === true && g?.kind === zHandoverKind.enum.PAYMENT; // D-free: only the server's free-mode frame for a PAYMENT gate
-  if ((await getSession()).runId !== runId || !g || (g.kind !== zHandoverKind.enum.SUBMIT && !pay)) return void send({ t: "approved", ok: false, failure: "no_gate" });
+  if ((await getSession()).runId !== runId || !g || g.kind !== zHandoverKind.enum.SUBMIT) return void send({ t: "approved", ok: false, failure: "no_gate" });
   const look = await localLook();
   if (!look) return void send({ t: "approved", ok: false, failure: "no_page" });
-  const m = approveTargetIn(look.snap.snapshot, look.scan, f.target, f.page_sig, pay);
+  const m = approveTargetIn(look.snap.snapshot, look.scan, f.target, f.page_sig);
   const part = "id" in m ? partOf(look.snap, m.id) : undefined;
   if (!("id" in m) || !part) return void send({ t: "approved", ok: false, failure: "id" in m ? "not_found" : m.failure });
   let failure: string | undefined;
   try {
     // D-cc2: only inside this call may CDP run while the SUBMIT gate is held; the flag is cleared and the bar goes after, even on a throw.
-    const r = zExecReply.safeParse(await cdp.approvingClick(() => chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch, ...(pay ? { pay: true as const } : {}) }, { frameId: part.frameId })));
+    const r = zExecReply.safeParse(await cdp.approvingClick(() => chrome.tabs.sendMessage(look.tabId, { type: "approved_click", target_id: m.id - part.start, epoch: part.epoch }, { frameId: part.frameId })));
     failure = !r.success ? "no_page" : r.data.ok ? undefined : r.data.failure;
   } catch {
     failure = "no_page";
