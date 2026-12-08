@@ -121,7 +121,7 @@ test("feature #8: the same transaction also stores a file row with the slot, siz
 test("trainingSlot: from a saved step's label, else the act in flight; no step = no slot", () => {
   const step = { id: "s02", op: "CLICK", target: { role: "button", label: ["Download GSTR-2B"] } };
   const tr = { steps: [step], inFlight: { id: "s03", op: "CLICK", reason: "x" }, seen: { target: { role: "button", label: "Get challan" } } } as never;
-  assert.equal(trainingSlot(tr, "s02"), "file.download_gstr_2b");
+  assert.equal(trainingSlot(tr, "s02"), "file.download", "H1: the word with a digit (GSTR-2B) is not in the slot");
   assert.equal(trainingSlot(tr, "s03"), "file.get_challan");
   assert.equal(trainingSlot(tr, "s09"), null);
   assert.equal(trainingSlot(tr, null), null);

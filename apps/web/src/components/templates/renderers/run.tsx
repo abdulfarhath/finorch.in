@@ -725,10 +725,10 @@ function KeptFilePicker({ runId, slot, onDone }: { runId: string; slot: string; 
     let live = true;
     fetch("/api/stored-files", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: { files?: unknown } | null) => { if (live) setList(pickableFiles(j?.files)); })
+      .then((j: { files?: unknown } | null) => { if (live) setList(pickableFiles(j?.files, slot)); })
       .catch(() => { if (live) setList([]); });
     return () => { live = false; };
-  }, []);
+  }, [slot]);
   if (!list || list.length === 0) return null;
   const use = async () => {
     const f = list.find((x) => x.id === chosen);
