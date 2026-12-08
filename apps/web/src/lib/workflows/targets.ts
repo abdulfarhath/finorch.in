@@ -60,6 +60,17 @@ export async function storedVerdicts(tx: Tx, workflowId: string, kind: TargetKin
 }
 
 /**
+ * "Forget answers" (L2): removes what the owner answered for a workflow, so the next send asks again. `verdict` limits it to
+ * the denials (what a changed recipient / URL clears); `kinds` limits it to email or http. Returns how many were removed.
+ */
+export async function forgetAnswers(tx: Tx, userId: string, workflowId: string, o: { verdict?: "allow" | "deny"; kinds?: readonly TargetKind[] } = {}): Promise<number> {
+  const conds = [eq(workflowTargets.userId, userId), eq(workflowTargets.workflowId, workflowId)];
+  if (o.verdict) conds.push(eq(workflowTargets.verdict, o.verdict));
+  if (o.kinds?.length) conds.push(inArray(workflowTargets.kind, [...o.kinds]));
+  return (await tx.delete(workflowTargets).where(and(...conds)).returning({ id: workflowTargets.id })).length;
+}
+
+/**
  * Decides one send. `block` = the block's id and label (owner words). An answered Yes of this run + block covers
  * its targets (that is how the engine's resume goes through, also with free mode OFF).
  */

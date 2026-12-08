@@ -38,6 +38,7 @@ import { relearnGuideOf, relearnStartOf, relearnState } from "@/lib/engine/relea
 import { claimForYes, closedWords, connectorDeps, declineConnector, DECLINED_WORDS, finishClaimed, runClaimed } from "@/lib/connections/server";
 import { approveSteps, useConnector } from "@/lib/connections/run-tool";
 import { answerOwnerAsk } from "@/lib/workflows/owner-ask";
+import { retryBlock } from "@/lib/workflows/engine";
 import { declinedWords } from "@/lib/engine/hands-cards";
 import { hasSocket, sendToRun } from "@/lib/ws/gateway";
 import { needsStartAgain } from "@/lib/ws/socket-gone";
@@ -2088,11 +2089,13 @@ export async function runAction(input: unknown, place?: unknown): Promise<ChatRe
 
       // ── #14 (D-wf1): a workflow's email / web-address block asked about a NEW recipient or URL ──
       case "wf_ask_answer": {
-        // One transaction under RLS: the one-time ask id is taken, the answer is stored per workflow, and the engine's hook
-        // (onOwnerAnswered) resumes the run. Another user's ask, or a second press, finds nothing.
+        // One transaction under RLS: the one-time ask id is taken, the answer is stored per workflow, and then the engine's
+        // `retryBlock` is called HERE (H1: not through a hook that another module copy might not have). Another user's ask,
+        // or a second press, finds nothing.
         const out = await withRequestUser(async (tx, user) => {
           const r = await answerOwnerAsk(tx, user.id, a.askId, a.yes);
           if (!r) return null;
+          await retryBlock(tx, r.workflowRunId, r.blockId);
           await auditAs(tx, who(user), a.yes ? "workflow.ask_yes" : "workflow.ask_no", a.askId);
           return a.yes ? EMAIL_HTTP_TERMS.answeredYes : EMAIL_HTTP_TERMS.answeredNo;
         });

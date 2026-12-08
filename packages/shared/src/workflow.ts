@@ -207,4 +207,8 @@ export interface WorkflowBlockState {
   endedAt?: string;
   /** wait block: when it ends (ISO). */
   until?: string;
+  /** email / http block (M2): `intent` = decided, nothing sent yet; `sending` = the call was started (a crash now means "not sure"); `sent` = answered. */
+  send?: "intent" | "sending" | "sent";
+  /** When `send` last changed (ISO). */
+  sendAt?: string;
 }

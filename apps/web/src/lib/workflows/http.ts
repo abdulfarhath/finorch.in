@@ -13,7 +13,7 @@ import { and, eq, httpAllowlist, sql, uuidv7, type Tx } from "@orchesh/db";
 import { EMAIL_HTTP_TERMS as T, isSecretName, type WorkflowBlock } from "@orchesh/shared";
 import { checkUrl, dnsResolver, SSRF_NOTES, type Resolver } from "./ssrf";
 import { gateTargets, normalizeUrl, targetHash, type GateDeps } from "./targets";
-import type { BlockExecutor, BlockResult, HttpTransport } from "./types";
+import type { BlockExecutor, BlockResult, HttpTransport, RunOpts } from "./types";
 
 type HttpBlock = Extract<WorkflowBlock, { kind: "http" }>;
 export const HTTP_TIMEOUT_MS = 10_000;
@@ -54,7 +54,7 @@ export async function allowedHosts(tx: Tx, userId?: string): Promise<string[]> {
 
 export function makeHttpExecutor(deps: HttpDeps): BlockExecutor<HttpBlock> {
   return {
-    async run(tx, ctx, block, scope): Promise<BlockResult> {
+    async run(tx, ctx, block, scope, opts?: RunOpts): Promise<BlockResult> {
       const hosts = await (deps.allowed ?? allowedHosts)(tx, ctx.userId);
       const checked = await checkUrl(block.url, { allowedHosts: hosts, ...(deps.resolve ? { resolve: deps.resolve } : {}) });
       if (!checked.ok) return failed(SSRF_NOTES[checked.why]);
@@ -71,14 +71,17 @@ export function makeHttpExecutor(deps: HttpDeps): BlockExecutor<HttpBlock> {
       if (gate.kind === "stop") return failed(gate.note);
       if (gate.kind === "ask") return gate.result;
 
-      try {
-        const r = await deps.transport.request({ url: checked.url, ip: checked.ip, method: block.method, json: JSON.stringify(body), timeoutMs: HTTP_TIMEOUT_MS });
-        return r.status >= 200 && r.status < 300
-          ? { kind: "ended", outcome: "done", note: T.called(r.status) }
-          : failed(T.httpFailed(r.status));
-      } catch {
-        return failed(T.httpNoAnswer);
-      }
+      const call = async (): Promise<{ ok: true; note?: string } | { ok: false; note: string }> => {
+        try {
+          const r = await deps.transport.request({ url: checked.url, ip: checked.ip, method: block.method, json: JSON.stringify(body), timeoutMs: HTTP_TIMEOUT_MS });
+          return r.status >= 200 && r.status < 300 ? { ok: true, note: T.called(r.status) } : { ok: false, note: T.httpFailed(r.status) };
+        } catch {
+          return { ok: false, note: T.httpNoAnswer };
+        }
+      };
+      if (opts?.deferSend) return { kind: "send", note: T.sending, perform: call }; // M2: after the engine's commit
+      const r = await call();
+      return r.ok ? { kind: "ended", outcome: "done", note: r.note } : failed(r.note);
     },
   };
 }

@@ -43,11 +43,23 @@ export type BlockResult =
   /** Needs the owner's answer first (a new recipient / URL, #14). The engine marks the block waiting_owner. */
   | { kind: "ask_owner"; askId: string; note: string }
   /** A wait: resume at `until`. */
-  | { kind: "sleep"; until: Date; note?: string };
+  | { kind: "sleep"; until: Date; note?: string }
+  /**
+   * M2 (outbox): everything is checked and the values are filled; the real send is `perform`. The engine commits the block as
+   * `running` + send "intent", and runs `perform` AFTER that commit in its own transaction, at most once per run + block.
+   * `perform` holds real values in memory only (never stored).
+   */
+  | { kind: "send"; perform: (tx: Tx) => Promise<{ ok: true; note?: string } | { ok: false; note: string }>; note: string };
+
+/** What the engine tells an executor about how it is called. */
+export interface RunOpts {
+  /** true (the engine): a send is returned as `{ kind: "send" }` instead of being made inside the engine's transaction. */
+  deferSend?: boolean;
+}
 
 export interface BlockExecutor<B extends WorkflowBlock = WorkflowBlock> {
   /** Starts (or does) the block. Inputs are read through `scope` by the names in `block.inputs`. */
-  run(tx: Tx, ctx: WorkflowCtx, block: B, scope: WorkflowScope): Promise<BlockResult>;
+  run(tx: Tx, ctx: WorkflowCtx, block: B, scope: WorkflowScope, opts?: RunOpts): Promise<BlockResult>;
   /**
    * A started block whose run(s) ended: read their statuses, copy the declared outputs into the workflow's scope by
    * name, and say the outcome. Only for executors that return "started".

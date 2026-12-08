@@ -6,8 +6,8 @@
  *    view of it (brain/context.ts cardLine) is only the first line, which holds the block's label and no address.
  *  - `answerOwnerAsk` (the card's Yes / No, chat/actions.ts `wf_ask_answer`): pending -> yes / no once (a replayed press
  *    finds no pending row and does nothing). Yes stores "allow" per (workflow, target), No stores "deny". Then every hook
- *    registered with `onOwnerAnswered` runs in the same transaction: the engine registers one that resumes the run
- *    (`advance`), so a Yes continues the block and a No fails it with a note.
+ *    registered with `onOwnerAnswered` runs in the same transaction. The run is resumed by the CALLER (chat/actions.ts
+ *    `wf_ask_answer` calls the engine's `retryBlock`), so a Yes continues the block and a No fails it with a note.
  * RLS decides whose it is: another user's ask is "not found" (null).
  */
 import { and, eq, sql, uuidv7, workflowAsks, workflowTargets, type Tx } from "@orchesh/db";
@@ -69,9 +69,14 @@ export async function postOwnerAsk(
 
 export interface OwnerAnswer { workflowRunId: string; workflowId: string; blockId: string; yes: boolean }
 type Hook = (tx: Tx, answer: OwnerAnswer) => Promise<void>;
-const hooks = new Set<Hook>();
+// On globalThis: server.ts (tsx) and the Next server actions load separate copies of this module (as lib/runs.ts does).
+const hookHolder = globalThis as unknown as { finorchWorkflowAnswerHooks?: Set<Hook> };
+const hooks: Set<Hook> = (hookHolder.finorchWorkflowAnswerHooks ??= new Set<Hook>());
 
-/** The engine registers here to resume a run after the owner answered. Returns an unregister function. */
+/**
+ * Extra listeners of an answer (tests, a future audit). The run is NOT resumed from here: the chat action calls the engine's
+ * `retryBlock` itself after the answer is saved (H1: a hook set up in another module copy was never called in the real server).
+ */
 export function onOwnerAnswered(fn: Hook): () => void {
   hooks.add(fn);
   return () => { hooks.delete(fn); };
@@ -87,7 +92,11 @@ export async function answerOwnerAsk(tx: Tx, userId: string, askId: string, yes:
     .where(and(eq(workflowAsks.id, askId), eq(workflowAsks.userId, userId), eq(workflowAsks.status, "pending")))
     .returning();
   if (!ask) return null;
-  for (const h of ask.targetHashes) {
+  // L2: with free mode OFF every send asks anyway (D-cc2), so the answer belongs to this run + block only (the ask row): no
+  // permanent allow or deny per workflow. With free mode ON the answer is remembered per workflow (allow and deny).
+  const { freeMode } = await import("@/lib/policy");
+  const remember = await freeMode(tx, userId);
+  for (const h of remember ? ask.targetHashes : []) {
     await tx.insert(workflowTargets).values({ id: uuidv7(), userId, workflowId: ask.workflowId, kind: ask.kind, targetHash: h, verdict: yes ? "allow" : "deny" })
       .onConflictDoUpdate({ target: [workflowTargets.workflowId, workflowTargets.kind, workflowTargets.targetHash], set: { verdict: yes ? "allow" : "deny", updatedAt: sql`now()` } });
   }

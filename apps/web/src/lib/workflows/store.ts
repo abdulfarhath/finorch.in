@@ -9,6 +9,7 @@ import {
 import { zWorkflowDefinition, zWorkflowSave, type WorkflowDefinition, type WorkflowRunStatus, type WorkflowSave } from "@orchesh/shared";
 import { checkCron, nextDue } from "./cron";
 import { startWorkflowRun, stopWorkflowRun, WorkflowError } from "./engine";
+import { forgetAnswers, type TargetKind } from "./targets";
 import type { WorkflowDetail, WorkflowListItem, WorkflowRunView, WorkflowStore } from "./types";
 
 const nowFn = { now: () => new Date() };
@@ -32,6 +33,13 @@ async function checkedSave(tx: Tx, raw: unknown): Promise<{ save: WorkflowSave; 
     if (ids.some((i) => !own.has(i))) throw new WorkflowError("bad_value", "A block names a skill that is not yours.");
   }
   return { save, next };
+}
+
+/** The kinds ("email", "http") whose send targets differ between two definitions (a block's recipients, or its URL). */
+export function sendTargetsChanged(a: WorkflowDefinition | null, b: WorkflowDefinition): TargetKind[] {
+  const key = (d: WorkflowDefinition | null, kind: TargetKind) =>
+    JSON.stringify((d?.blocks ?? []).flatMap((x) => (x.kind === "email" && kind === "email" ? [[x.id, x.to]] : x.kind === "http" && kind === "http" ? [[x.id, x.url]] : [])));
+  return (["email", "http"] as const).filter((k) => key(a, k) !== key(b, k));
 }
 
 async function ownWorkflow(tx: Tx, userId: string, id: string) {
@@ -95,8 +103,13 @@ export const workflowStore: WorkflowStore = {
   async update(tx, userId, workflowId, raw) {
     await ownWorkflow(tx, userId, workflowId);
     const { save, next } = await checkedSave(tx, raw);
+    const before = await liveWorkflowVersion(tx, workflowId);
     await tx.update(workflows).set({ name: save.name, schedule: save.schedule, nextDueAt: next, updatedAt: new Date() }).where(eq(workflows.id, workflowId));
     const v = await saveWorkflowVersion(tx, { workflowId, userId, definition: save.definition });
+    // L2: a "No" is remembered per workflow; a new version that changes a block's recipients / URL is a new question, so the
+    // old denials of that kind are cleared and the owner is asked again. (`forgetAnswers` is also the "forget answers" call.)
+    const changed = sendTargetsChanged(before?.definition ?? null, save.definition);
+    if (changed.length) await forgetAnswers(tx, userId, workflowId, { verdict: "deny", kinds: changed });
     await audit(tx, { userId, actor: "user", action: "workflow.update", target: workflowId, detail: `v${v.version}` });
     return { version: v.version };
   },

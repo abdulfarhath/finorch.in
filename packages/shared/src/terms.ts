@@ -890,6 +890,9 @@ export const EMAIL_HTTP_TERMS = {
   tooBig: "The files are too big to send.",
   secretName: (name: string) => `${name} is a secret. It is never sent.`,
   sent: "Sent.",
+  sending: "Sending.",
+  notSure: "This may have been sent already. Check before you send it again.",
+  notSent: "It was not sent. Run the workflow again.",
   called: (status: number) => `Called. The website answered ${status}.`,
   httpFailed: (status: number) => `The website answered ${status}.`,
   httpNoAnswer: "The website did not answer.",
@@ -1149,4 +1152,19 @@ export const BROWSER_TERMS = {
   unavailable: "The browser is not available right now.",
   canvasLabel: "Live view of the FINORCH browser",
   stepShot: "Last step",
+} as const;
+
+/** #14 M4: Settings > Sites, "web addresses workflows may call" (the HTTP block's allowed list). */
+export const HTTP_ALLOWLIST_TERMS = {
+  heading: "Web addresses workflows may call",
+  help: "A workflow can send a message to a website only if its name is on this list. Private and internal addresses are always refused.",
+  label: "Website name",
+  placeholder: "hooks.example.com",
+  add: "add",
+  remove: "remove",
+  empty: "No website is allowed yet.",
+  added: (host: string) => `${host} is allowed.`,
+  removed: (host: string) => `${host} is no longer allowed.`,
+  bad: "That is not a website name. Use the name only, like hooks.example.com.",
+  failed: "Something went wrong. Try again.",
 } as const;
