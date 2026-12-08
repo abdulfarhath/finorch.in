@@ -33,3 +33,18 @@ test("untrusted rows are refused: empty text, unknown role or state, extra keys,
   ];
   for (const b of bad) assert.equal(rulesFromRows(b).ok, false, JSON.stringify(b)?.slice(0, 60));
 });
+
+test("R2: a rule's text or outcome that looks like a value is refused, naming the row", () => {
+  const bad: [unknown, RegExp][] = [
+    [{ failure: [], check: [{ text: "ABCDE1234F" }] }, /end check 1/],
+    [{ failure: [], check: [{ text: "ok" }, { text: "mail me at a@b.com" }] }, /end check 2/],
+    [{ failure: [{ text: "x", outcome: "call 9876543210" }], check: [] }, /stop rule 1/],
+    [{ failure: [{ text: "ARN 123456789", outcome: "stop" }], check: [] }, /stop rule 1/],
+  ];
+  for (const [rows, re] of bad) {
+    const r = rulesFromRows(rows);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.error, re);
+  }
+  assert.ok(rulesFromRows({ failure: [{ text: "No records found", outcome: "nothing to download" }], check: [{ text: "Acknowledgement number" }] }).ok);
+});

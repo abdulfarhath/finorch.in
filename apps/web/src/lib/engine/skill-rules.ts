@@ -1,8 +1,10 @@
 /**
  * Lane rules (#9, #10): code evaluates the owner's skill rules (packages/shared skill-rules.ts) on a snapshot. R3-safe:
  * only an element's kept label, role and state are read; a secret field (password / OTP / captcha) is never matched and
- * a field's value is never in the snapshot. No AI, no word list: the owner's text is compared as written (case and
- * spacing folded).
+ * a field's value is never in the snapshot. No AI, no word list: the owner's text is compared as written.
+ * CASE: the label path folds case and spacing; the hash path (a plain page line the snapshot kept only as a hash) is the
+ * whole line, case-sensitive (only spacing folded). So a plain line must be written exactly as the page shows it (the
+ * editor says so, SKILL_RULES_TERMS.note).
  */
 import type { CheckRule, FailureRule, RuleMatch, SkillRules } from "@orchesh/shared";
 import { textHash } from "@orchesh/snapshot";

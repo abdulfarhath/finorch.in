@@ -460,7 +460,7 @@ export const SUBAGENT_TERMS = {
 /** Rules section of the skill page (lane rules #9, #10): the owner's failure and check rules for one skill. */
 export const SKILL_RULES_TERMS = {
   title: "rules",
-  note: "Code checks these on the page after each step and at the end. It looks at labels, roles and states only, never at what was typed.",
+  note: "Code checks these on the page after each step and at the end. It looks at labels, roles and states only, never at what was typed. Write the text as the page shows it: a plain line is matched whole, letter for letter; a label is matched ignoring capitals.",
   failureTitle: "stop rules",
   failureNote: "If the page shows this, the run stops with the outcome you name.",
   checkTitle: "end checks",
@@ -478,6 +478,12 @@ export const SKILL_RULES_TERMS = {
   state: (kind: string, n: number) => `${kind} ${n}: state`,
   outcome: (n: number) => `stop rule ${n}: outcome`,
   outcomeLabel: "stop with",
+  /** Screen words for the fixed role and state values (a label map of the enum, not a synonym table). */
+  roleWords: {
+    textbox: "text box", combobox: "drop-down", checkbox: "tick box", radio: "choice", file: "file picker", button: "button",
+    tab: "tab", link: "link", heading: "heading", error: "error message", text: "plain text",
+  } as Record<string, string>,
+  stateWords: { filled: "filled in", empty: "empty", error: "has an error", disabled: "greyed out" } as Record<string, string>,
   anyRole: "any kind",
   anyState: "any state",
   save: "save rules",
@@ -486,6 +492,7 @@ export const SKILL_RULES_TERMS = {
   noLive: "Rules can be set once the skill is saved.",
   tooMany: (max: number) => `At most ${max} rules of each kind.`,
   failed: "The rules were not saved.",
+  valueLike: (kind: string, n: number) => `${kind} ${n} looks like a personal value (a number, a PAN or an email). Rules take page words only.`,
   nothingLive: "This skill has no saved copy in use.",
   checkFailed: "The saved copy failed its check, so rules cannot be changed now.",
 } as const;
@@ -752,11 +759,13 @@ export const RUN_CARD_TERMS = {
     learnt: "Every step is saved. Save the helper so next time it runs by itself.",
     noLearn: "Every step worked.",
   },
-  failed: { title: "Failed", at: (step: string) => `It stopped at: ${step}.`, lead: "Steps already saved stay saved." },
+  failed: { title: "Failed", at: (step: string) => `It stopped at: ${step}.`, lead: "Steps already saved stay saved.", missing: (what: string) => `Your check found: ${what}` },
   stopped: { title: "Stopped", lead: "Steps already saved stay saved." },
   /** Lane rules #9: a run that ended by the owner's failure rule: a clean end that says the outcome, not "done". */
   ruleStop: {
     title: (outcome: string) => `Stopped: ${outcome}`,
+    /** The head chip of the run page for a rule stop (not "done"). */
+    status: "stopped by your rule",
     lead: "Your rule for this skill ended the run. The steps after it were not done.",
     summary: (name: string, outcome: string) => `${name}: stopped, ${outcome}. The steps after it were not done.`,
   },

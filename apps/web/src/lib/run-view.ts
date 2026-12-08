@@ -12,6 +12,7 @@ import {
 } from "@orchesh/db";
 import { zRunStatus, type AiPurpose, type HandoverKind, type RunMode, type RunStatus } from "@orchesh/shared";
 import type { AvatarWho } from "@/components/Avatar";
+import { CHECK_FAILED } from "./engine/check-rules";
 import { listEvidence } from "./evidence";
 import { loadReview, ReviewError } from "./review";
 import { runFieldMeta } from "./session-values";
@@ -120,6 +121,8 @@ export interface RunView {
     failedStep: string | null;
     /** Lane rules #9: the owner's outcome words when a failure rule ended the run. */
     ruleEnd?: string | null;
+    /** Lane rules #10: what the end check did not find ("Check failed: ..." from runs.outcome), or null. Owner's words only. */
+    checkMissing?: string | null;
   } | null;
   draftSkillId: string | null;
   controls: {
@@ -210,7 +213,7 @@ async function loadReviewFields(
 type EvidenceRow = Awaited<ReturnType<typeof listEvidence>>[number];
 
 async function loadResult(
-  tx: Tx, runId: string, steps: RunViewStep[], keys: EngineLoopKeys, rows: EvidenceRow[],
+  tx: Tx, runId: string, steps: RunViewStep[], keys: EngineLoopKeys, rows: EvidenceRow[], outcome: string | null,
 ): Promise<NonNullable<RunView["result"]>> {
   const evidence = rows
     .filter((e) => e.kind === "screenshot" || e.kind === "receipt") // F-18: masked screenshot before submit + receipt
@@ -231,6 +234,7 @@ async function loadResult(
     tokens,
     failedStep: steps.find((s) => s.state === "failed")?.intent ?? null,
     ruleEnd: keys.ruleEnd?.outcome ?? null,
+    checkMissing: outcome?.startsWith(CHECK_FAILED) ? outcome.slice(CHECK_FAILED.length).replace(/^:\s*/, "").slice(0, 200) || null : null,
   };
 }
 
@@ -299,7 +303,7 @@ export async function loadRunView(tx: Tx, runId: string): Promise<RunView> {
     : open ? "your_turn"
     : "progress";
   const review = screen === "field_review" ? await loadReviewFields(tx, run, keys) : null;
-  const result = screen === "result" ? await loadResult(tx, run.id, steps, keys, evidenceRows) : null;
+  const result = screen === "result" ? await loadResult(tx, run.id, steps, keys, evidenceRows, run.outcome ?? null) : null;
   const can = (to: RunStatus) => RUN_TRANSITIONS[run.status].includes(to);
   const agent = ctx ? agentList.find((o) => o.id === ctx.agentId) : undefined;
 

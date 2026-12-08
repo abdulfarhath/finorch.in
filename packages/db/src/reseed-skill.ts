@@ -15,7 +15,7 @@ import { and, eq } from "drizzle-orm";
 import { zFieldmap, zGates, zRecipe } from "@orchesh/shared";
 import { audit } from "./audit.ts";
 import { createDb, withUser } from "./client.ts";
-import { agents, skills, subagents, users } from "./schema.ts";
+import { agents, skillFiles, skills, subagents, users } from "./schema.ts";
 import { approveAndSign, canonicalJson, contentHash, writeSkillVersion } from "./skills.ts";
 
 const [email, ...flags] = process.argv.slice(2).filter((a) => a !== "--");
@@ -46,7 +46,14 @@ await withUser(db, userId, async (tx) => {
   if (!sub) throw new Error("the user has no GST › Registration sub-agent");
 
   // ── the skill version ──
-  const [same] = await tx.select().from(skills).where(and(eq(skills.userId, userId), eq(skills.subagentId, sub.id), eq(skills.contentHash, hash)));
+  // Compare the 3 base files only: a version may carry the owner's rules.json (inherited), which is not part of the seed.
+  const versions = await tx.select().from(skills).where(and(eq(skills.userId, userId), eq(skills.subagentId, sub.id)));
+  let same: (typeof versions)[number] | undefined;
+  for (const v of versions) {
+    const files = (await tx.select({ path: skillFiles.path, sha256: skillFiles.sha256 }).from(skillFiles).where(eq(skillFiles.skillId, v.id)))
+      .filter((f) => f.path !== "rules.json");
+    if (contentHash(files) === hash) { same = v; break; }
+  }
   let draft = same;
   if (same) console.log(`reseed: v${same.version} (${hash.slice(0, 12)}) exists already, status ${same.status}; nothing written`);
   else {

@@ -45,7 +45,11 @@ scenario("failure-rule-stops-with-outcome", {}, async (w) => {
   const sub = await learned(w);
   resultsShow(w, "No records found", false); // the results page is the expected one, and it shows the owner's text too
   const acts0 = w.ext.acts.length;
+  const log1 = w.model.log.length;
   const run = (await runSkill(w, sub.id, YT))!;
+  await w.idle();
+  // The brain must not say "done" under a stop: no brain (chat) request after the run, and no assistant text sentence.
+  assert.deepEqual(w.model.log.slice(log1).filter((r) => r.purpose === "chat").map((r) => r.purpose), [], "no brain sentence for a rule stop");
   const [row] = await w.db.owner.select().from(runs).where(eq(runs.id, run.id));
   assert.equal(row!.status, "done", "a clean end");
   assert.equal(row!.outcome, "nothing to download", "the owner's outcome");
@@ -53,6 +57,9 @@ scenario("failure-rule-stops-with-outcome", {}, async (w) => {
   const card = await lastCard(w, "result");
   assert.match(String(card?.data.summary), /nothing to download/, "the result card says the outcome");
   assert.doesNotMatch(String(card?.data.summary), /all saved steps done/);
+  const okSteps = (await steps(w, run.id)).filter((x) => x.ok).length;
+  const counted = Object.values((card?.data as { facts?: { stepsByMethod?: Record<string, number> } }).facts?.stepsByMethod ?? {}).reduce((a, b) => a + b, 0);
+  assert.equal(counted, okSteps, "the result card counts the step that led to the stop");
   const trail = await w.db.owner.select().from(runTrail).where(eq(runTrail.runId, run.id));
   assert.ok(trail.some((t) => t.action === "RULE_END" && t.outcome === "rule_stop" && t.repairNote === "stopped: nothing to download"), "the trail shows the rule stop");
   assert.ok(!w.ext.tab!.url.includes("/watch"), "the steps after the stop were not done");

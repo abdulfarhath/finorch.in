@@ -8,10 +8,11 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { eq, loadVerifiedSkill, skills, SkillIntegrityError, withUser, writeSkillVersion, approveAndSign, auditLog, runTrail } from "@orchesh/db";
+import { createHash } from "node:crypto";
+import { and, canonicalJson, contentHash, eq, loadVerifiedSkill, skillFiles, skills, sql, SkillIntegrityError, withUser, writeSkillVersion, approveAndSign, auditLog, runTrail } from "@orchesh/db";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { appDb } from "@/lib/db";
-import { saveRules } from "@/lib/save-rules";
+import { RulesRefused, saveRules } from "@/lib/save-rules";
 import { approveSend, lastCard, lastRun, savedSubagent, waOrder } from "../harness/flows";
 import { scenario } from "../harness/scenario";
 import type { World } from "../harness/world";
@@ -93,4 +94,41 @@ scenario("rules-signed-with-version", {}, async (w) => {
   await assert.rejects(w.as(() => withUser(appDb(), w.user.id, (tx) => loadVerifiedSkill(tx, v3.id))), SkillIntegrityError);
   await blobs.put(key, good, "application/json");
   await w.as(() => withUser(appDb(), w.user.id, (tx) => loadVerifiedSkill(tx, v3.id)));
+
+  // Another user's sub-agent id is refused (the second line of defence beside RLS).
+  const other = (await w.db.owner.execute(sql`insert into users (id, email, name, email_verified) values (gen_random_uuid(), ${`o-${w.user.id}@bench.test`}, 'O', true) returning id`)).rows[0] as { id: string };
+  await assert.rejects(withUser(appDb(), other.id, (tx) => saveRules(tx, other.id, { subagentId: sub.id, rows: rows([{ text: "Evil" }]) })), RulesRefused, "saving rules for another user's skill is refused");
+
+  // MED-1: an older repair draft (inherits rules A) saved after the owner saved rules B must not bring A back.
+  const draftOld = await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const v = await loadVerifiedSkill(tx, v3.id);
+    return writeSkillVersion(tx, { userId: w.user.id, subagentId: sub.id, files: { "recipe.json": v.recipe, "fieldmap.json": v.fieldmap, "gates.json": v.gates } as never });
+  }));
+  const ruleB = { text: "Reference id" };
+  const savedB = await save(w, sub.id, rows([ruleB]));
+  const after = await w.as(() => withUser(appDb(), w.user.id, (tx) => approveAndSign(tx, { skillId: draftOld.id, userId: w.user.id })));
+  assert.ok(after.version > savedB.version, "the old draft became a newer version");
+  const liveNow = await w.db.owner.select().from(skills).where(and(eq(skills.subagentId, sub.id), eq(skills.status, "approved")));
+  assert.equal(liveNow.length, 1, "one live version");
+  const lv = await w.as(() => withUser(appDb(), w.user.id, (tx) => loadVerifiedSkill(tx, liveNow[0]!.id)));
+  assert.deepEqual(lv.rules?.check.map((c) => c.expect), [ruleB], "the owner's latest rules stay live");
+
+  // MED-2 + MED-3: a base whose rules.json was edited together with its hashes (the signature no longer fits) carries no
+  // rules, never throws, and says so in the audit log; a missing blob does the same.
+  const liveId = liveNow[0]!.id;
+  const rkey = `u/${w.user.id}/skills/${liveId}/rules.json`;
+  const evil = Buffer.from(canonicalJson({ v: 1, failure: [], check: [{ id: "c1", expect: { text: "Evil" } }] }));
+  await blobs.put(rkey, evil, "application/json");
+  const files = await w.db.owner.select().from(skillFiles).where(eq(skillFiles.skillId, liveId));
+  const sha = createHash("sha256").update(evil).digest("hex");
+  const fixed = files.map((f) => (f.path === "rules.json" ? { path: f.path, sha256: sha } : { path: f.path, sha256: f.sha256 }));
+  await w.db.owner.update(skillFiles).set({ sha256: sha }).where(and(eq(skillFiles.skillId, liveId), eq(skillFiles.path, "rules.json")));
+  await w.db.owner.update(skills).set({ contentHash: contentHash(fixed) }).where(eq(skills.id, liveId));
+  const carried = await w.as(() => withUser(appDb(), w.user.id, async (tx) => {
+    const d = await writeSkillVersion(tx, { userId: w.user.id, subagentId: sub.id, files: { "recipe.json": lv.recipe, "fieldmap.json": lv.fieldmap, "gates.json": lv.gates } as never });
+    return blobs.get(`u/${w.user.id}/skills/${d.id}/rules.json`).then(() => true, () => false);
+  }));
+  assert.equal(carried, false, "tampered rules are not carried on to the next version");
+  const notCarried = await w.db.owner.select().from(auditLog).where(and(eq(auditLog.userId, w.user.id), eq(auditLog.action, "skill.rules_not_carried")));
+  assert.ok(notCarried.length >= 1, "an audit row says the rules were not carried");
 });

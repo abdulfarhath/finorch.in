@@ -6,6 +6,7 @@ import { ENUMS, RULE_ROLES, RULES_MAX, SKILL_RULES_TERMS as T, type SkillRules }
 import { saveRulesAction } from "./actions";
 
 type Row = { text: string; role: string; state: string; outcome: string };
+const HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" } as const;
 const blank = (): Row => ({ text: "", role: "", state: "", outcome: "" });
 const fromRules = (r: SkillRules | undefined) => ({
   failure: (r?.failure ?? []).map((x): Row => ({ text: x.when.text, role: x.when.role ?? "", state: x.when.state ?? "", outcome: x.outcome })),
@@ -48,11 +49,11 @@ export function RulesEditor({ subagentId, rules }: { subagentId: string; rules?:
       <>
         <select aria-label={T.role(kind, i + 1)} value={r.role} onChange={(e) => edit(k, i, { role: e.target.value })}>
           <option value="">{T.anyRole}</option>
-          {RULE_ROLES.map((x) => <option key={x} value={x}>{x}</option>)}
+          {RULE_ROLES.map((x) => <option key={x} value={x}>{T.roleWords[x] ?? x}</option>)}
         </select>
         <select aria-label={T.state(kind, i + 1)} value={r.state} onChange={(e) => edit(k, i, { state: e.target.value })}>
           <option value="">{T.anyState}</option>
-          {ENUMS.fieldState.map((x) => <option key={x} value={x}>{x}</option>)}
+          {ENUMS.fieldState.map((x) => <option key={x} value={x}>{T.stateWords[x] ?? x}</option>)}
         </select>
       </>
     );
@@ -63,6 +64,7 @@ export function RulesEditor({ subagentId, rules }: { subagentId: string; rules?:
       <p className="note">{T.note}</p>
       <h3 className="readout">{T.failureTitle}</h3>
       <p className="muted small">{T.failureNote}</p>
+      {rows.failure.length === 0 && <p className="muted small">{T.none}</p>}
       <ul className="well rows">
         {rows.failure.map((r, i) => (
           <li key={i}>
@@ -79,6 +81,7 @@ export function RulesEditor({ subagentId, rules }: { subagentId: string; rules?:
 
       <h3 className="readout">{T.checkTitle}</h3>
       <p className="muted small">{T.checkNote}</p>
+      {rows.check.length === 0 && <p className="muted small">{T.none}</p>}
       <ul className="well rows">
         {rows.check.map((r, i) => (
           <li key={i}>
@@ -95,7 +98,8 @@ export function RulesEditor({ subagentId, rules }: { subagentId: string; rules?:
       <div className="btns">
         <button type="button" className="btn" disabled={busy} onClick={save}>{busy ? T.saving : T.save}</button>
       </div>
-      {msg && <p className={msg.ok ? "readout live" : "errline"} role={msg.ok ? "status" : "alert"}>{msg.text}</p>}
+      {/* Always mounted: a screen reader announces the text when it changes (role=status is polite). */}
+      <p className={msg ? (msg.ok ? "readout live" : "errline") : undefined} style={msg ? undefined : HIDDEN} role="status" aria-live="polite">{msg?.text ?? ""}</p>
     </>
   );
 }

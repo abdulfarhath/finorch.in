@@ -6,7 +6,7 @@
  * The resolver cache (T1) is never read or written here: cache entries are not skill versions (R8).
  */
 import { type SkillContent, canonicalJson } from "@orchesh/db";
-import { zActOp, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
+import { NO_RULES, zActOp, zFieldmap, zGates, zRecipe } from "@orchesh/shared";
 import { knownBind } from "./teach-check";
 
 const FILE_KEYS = ["recipe", "fieldmap", "gates"] as const;
@@ -113,6 +113,18 @@ export function diffText(before: SkillContent, after: SkillContent): string {
   for (const d of newDomains(before, after)) lines.push(`new domain ${d}`);
   for (const d of before.recipe.domains) if (!after.recipe.domains.includes(d)) lines.push(`removed domain ${d}`);
   if (canonicalJson(before.recipe.branches ?? []) !== canonicalJson(after.recipe.branches ?? [])) lines.push("changed branches");
+  // Lane rules: the owner's failure and check rules (owner words and named outcomes, never values).
+  const rb = before.rules ?? NO_RULES;
+  const ra = after.rules ?? NO_RULES;
+  const match = (m: { text: string; role?: string | undefined; state?: string | undefined }) =>
+    `"${m.text}"${m.role ? ` as ${m.role}` : ""}${m.state ? ` ${m.state}` : ""}`;
+  const rulesOf = (r: typeof NO_RULES) => new Map([
+    ...r.failure.map((f) => [`stop rule ${match(f.when)} -> ${f.outcome}`, "stop"] as const),
+    ...r.check.map((c) => [`end check ${match(c.expect)}`, "check"] as const),
+  ]);
+  const [mb, ma] = [rulesOf(rb), rulesOf(ra)];
+  for (const k of ma.keys()) if (!mb.has(k)) lines.push(`new ${k}`);
+  for (const k of mb.keys()) if (!ma.has(k)) lines.push(`removed ${k}`);
   if (before.recipe.name !== after.recipe.name) lines.push(`renamed skill "${before.recipe.name}" -> "${after.recipe.name}"`);
   return lines.join("\n") || "no structural change";
 }

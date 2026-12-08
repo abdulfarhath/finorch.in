@@ -215,4 +215,16 @@ test("a run ended by the owner's failure rule says its outcome, not a plain Done
   const card = runCard(v, "ok");
   assert.equal(card.title, "Stopped: nothing to download");
   assert.ok(!card.lines.some((l) => /Every step/.test(l)), "it does not claim every step worked");
+  assert.equal(card.head.status, "stopped by your rule", "the head chip is not 'done'");
+  assert.equal(runCard(view({ run: { status: "done", live: false, endedAt: NOW }, screen: "result", result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null } }), "ok").head.status, "done");
+});
+
+test("a failed end check shows what was missing", () => {
+  const v = view({
+    screen: "result", run: { status: "failed", live: false, endedAt: NOW }, controls: { pause: false, stop: false, runAgain: true },
+    result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null, checkMissing: "Acknowledgement number" },
+  });
+  const card = runCard(v, "ok");
+  assert.match(card.lines[0]!, /Acknowledgement number/);
+  assert.equal(card.head.status, "failed");
 });

@@ -5,8 +5,9 @@
  */
 import { createHash } from "node:crypto";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
-import { type Fieldmap, type Gates, type Recipe, type SkillRules, hasRules, zActOp, zFieldmap, zGates, zRecipe, zSkillRules } from "@orchesh/shared";
+import { type Fieldmap, type Gates, type Recipe, type SkillRules, NO_RULES, hasRules, zActOp, zFieldmap, zGates, zRecipe, zSkillRules } from "@orchesh/shared";
 import { blobStoreFromEnv, keyProviderFromEnv } from "@orchesh/vault";
+import { audit } from "./audit.ts";
 import type { Tx } from "./client.ts";
 import { skillFiles, skills, subagents } from "./schema.ts";
 import { uuidv7 } from "./uuidv7.ts";
@@ -79,15 +80,28 @@ const parseFiles = (files: Record<string, unknown>, fail: (reason: string) => ne
 
 /**
  * Lane rules: the rules a new version inherits when its caller passes no rules.json (a repair, an upgrade, a re-learn
- * keep the owner's rules): those of the sub-agent's live (approved) version, else of its newest version. Verified bytes
- * only (a tampered file is not carried on).
+ * keep the owner's rules): those of the sub-agent's live (approved) version, else of its newest version. Only a TRUSTED
+ * base is carried: an approved base must pass the full check (signature, hash, bytes: loadVerifiedSkill logic), any base
+ * must pass the hash check. An untrusted base (missing or corrupt blob, bad signature) carries NO rules and never
+ * throws: the write goes on without rules and one audit row (`skill.rules_not_carried`, ids only) says so.
  */
 async function inheritedRules(tx: Tx, userId: string, subagentId: string): Promise<SkillRules | undefined> {
   const [base] = await tx.select().from(skills).where(eq(skills.subagentId, subagentId))
     .orderBy(sql`case when ${skills.status} = 'approved' then 0 else 1 end`, desc(skills.version)).limit(1);
   if (!base || base.userId !== userId) return undefined;
   const fail = (reason: string): never => { throw new SkillIntegrityError(base.id, reason); };
-  return (await readVerifiedFiles(tx, base, fail)).rules;
+  try {
+    if (base.status === "approved") {
+      if (!base.kmsSignature) fail("not signed");
+      const sigOk = await keyProviderFromEnv().verify(signedText(base), base.kmsSignature!).catch(() => false);
+      if (!sigOk) fail("signature does not verify");
+    }
+    return (await readVerifiedFiles(tx, base, fail)).rules;
+  } catch (e) {
+    if (!(e instanceof SkillIntegrityError)) throw e;
+    await audit(tx, { userId, actor: "system", action: "skill.rules_not_carried", target: base.id, detail: `v${base.version}` });
+    return undefined;
+  }
 }
 
 /**
@@ -165,7 +179,23 @@ export async function approveAndSign(tx: Tx, input: { skillId: string; userId: s
   const skill = await lockSkill(tx, input.skillId, fail);
   if (skill.userId !== input.userId) fail("not found");
   if (skill.status !== "draft") fail(`status is ${skill.status}, not draft`);
-  await readVerifiedFiles(tx, skill, fail);
+  const own = await readVerifiedFiles(tx, skill, fail);
+  // An older draft must not undo the owner's newer rules: when the live version is NEWER than this draft and its rules
+  // differ, the draft is rewritten as a new version with the live rules, and that one is signed (only this press signs: R8).
+  const [live] = await tx.select().from(skills)
+    .where(and(eq(skills.subagentId, skill.subagentId), eq(skills.status, "approved"), ne(skills.id, skill.id)));
+  if (live && live.version > skill.version) {
+    const liveOk = await loadVerifiedSkill(tx, live.id).catch(() => null);
+    const liveRules = liveOk ? liveOk.rules ?? NO_RULES : undefined;
+    if (liveRules && canonicalJson(liveRules) !== canonicalJson(own.rules ?? NO_RULES)) {
+      const redo = await writeSkillVersion(tx, {
+        userId: input.userId, subagentId: skill.subagentId,
+        files: { "recipe.json": own.recipe, "fieldmap.json": own.fieldmap, "gates.json": own.gates, [RULES_PATH]: liveRules },
+      });
+      await tx.update(skills).set({ status: "retired" }).where(eq(skills.id, skill.id));
+      return approveAndSign(tx, { skillId: redo.id, userId: input.userId });
+    }
+  }
   const kmsSignature = await keyProviderFromEnv().sign(signedText(skill));
   await tx.update(skills).set({ status: "retired" })
     .where(and(eq(skills.subagentId, skill.subagentId), eq(skills.status, "approved"), ne(skills.id, skill.id)));

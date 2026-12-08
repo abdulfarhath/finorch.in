@@ -8,6 +8,7 @@
  * written. The server gives every rule its id. Owner text only; a value is never in a rule (R2).
  */
 import { z } from "zod";
+import { looksLikeValue } from "@orchesh/snapshot";
 import {
   and, approveAndSign, eq, loadVerifiedSkill, skills, subagents, writeSkillVersion, type Tx,
 } from "@orchesh/db";
@@ -34,6 +35,15 @@ export function rulesFromRows(raw: unknown): { ok: true; rules: SkillRules } | {
     const tooMany = rows.error.issues.some((i) => i.code === "too_big" && i.path.length === 1);
     return { ok: false, error: tooMany ? T.tooMany(RULES_MAX) : T.failed };
   }
+  // R2 at the trust boundary: a rule's text and outcome are owner words, never a value (PAN, number, email ...). The shared
+  // schema cannot import the snapshot guard, so the check lives here, where the editor's rows come in (shortcut: rules.json
+  // read back from storage is not re-checked for this; it is signed text the owner pressed save on).
+  for (const [kind, , list] of [[T.kindFailure, "failure", rows.data.failure], [T.kindCheck, "check", rows.data.check]] as const) {
+    for (const [i, r] of list.entries()) {
+      const outcome = "outcome" in r ? (r as { outcome: string }).outcome : "";
+      if (looksLikeValue(r.text) || looksLikeValue(outcome)) return { ok: false, error: T.valueLike(kind, i + 1) };
+    }
+  }
   const rules = zSkillRules.safeParse({
     v: 1,
     failure: rows.data.failure.map((r, i) => ({ id: `f${i + 1}`, when: matchOf(r), outcome: r.outcome })),
@@ -55,7 +65,9 @@ export async function saveRules(
   if (!parsed.success) throw new RulesRefused(T.failed);
   const built = rulesFromRows(parsed.data.rows);
   if (!built.ok) throw new RulesRefused(built.error);
-  const [sub] = await tx.select({ id: subagents.id }).from(subagents).where(eq(subagents.id, parsed.data.subagentId));
+  // RLS limits this to the user's own sub-agents; the user_id check is the second line (another user's id is refused).
+  const [sub] = await tx.select({ id: subagents.id }).from(subagents)
+    .where(and(eq(subagents.id, parsed.data.subagentId), eq(subagents.userId, userId)));
   if (!sub) throw new RulesRefused(T.nothingLive);
   const [live] = await tx.select({ id: skills.id }).from(skills).where(and(eq(skills.subagentId, sub.id), eq(skills.status, "approved")));
   if (!live) throw new RulesRefused(T.nothingLive);

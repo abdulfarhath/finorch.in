@@ -651,9 +651,11 @@ async function endCheck(st: RunState, snap: Snapshot): Promise<"go" | "stop"> {
 async function endIfRule(st: RunState, rule: FailureRule | undefined, acted?: RecipeStep): Promise<boolean> {
   if (!rule) return false;
   const status = await tx(st, async (t) => {
+    // The step whose act ran (the page it led to matched the rule) is logged as done first, so the result card counts it.
+    // endByRule returns undefined (and writes nothing) unless the run is running, so check that before rec.
+    const [cur] = await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)).for("update");
+    if (acted && cur?.status === S.running) await rec(t, st, acted.id, { pageSig: st.snap?.page_sig ?? "", method: zStepMethod.enum.rule, ok: true, failureClass: null, ms: 0, aiTurns: 0 });
     const s = await endByRule(t, { runId: st.runId, userId: st.userId, sessionId: st.sessionId, name: st.recipe.name, rule });
-    // The step whose act ran (the page it led to matched the rule) is logged as done; the steps after it are not.
-    if (s && acted) await rec(t, st, acted.id, { pageSig: st.snap?.page_sig ?? "", method: zStepMethod.enum.rule, ok: true, failureClass: null, ms: 0, aiTurns: 0 });
     // Lane rules #11: the stop is in the run's trail (the owner's rule text and outcome, never a value).
     if (s) await writeTrail(t, st.runId, st.userId, { stepId: acted?.id ?? null, action: "RULE_END", target: rule.when.text, outcome: "rule_stop", repairNote: `stopped: ${rule.outcome}`.slice(0, 200) });
     st.inFlight = undefined;
@@ -662,7 +664,7 @@ async function endIfRule(st: RunState, rule: FailureRule | undefined, acted?: Re
   st.ruleHit = undefined;
   if (!status) return acted !== undefined; // an act ran but the run is not running now (paused, gone): still no repair
   notify(st.runId, status);
-  brainEventLater(st.userId, st.runId, "done");
+  // No brain sentence for a rule stop: the result card already words the owner's outcome, and a "done" sentence could claim success.
   return true;
 }
 
@@ -1219,7 +1221,8 @@ function deps(st: RunState, step: RecipeStep): ResolveDeps {
   const cache: CacheStore = {
     lookup: (p, k) => tx(st, (t) => dbCacheStore(t, st.userId).lookup(p, k)),
     ok: (p, k, fp) => tx(st, (t) => dbCacheStore(t, st.userId).ok(p, k, fp)),
-    fail: (p, k) => tx(st, (t) => dbCacheStore(t, st.userId).fail(p, k)),
+    // Lane rules #9: a rule stop thrown from execute is not a broken cache entry (the act worked): no fail mark.
+    fail: (p, k) => st.ruleHit ? Promise.resolve() : tx(st, (t) => dbCacheStore(t, st.userId).fail(p, k)),
   };
   return {
     cache,

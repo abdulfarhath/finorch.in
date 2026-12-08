@@ -156,6 +156,8 @@ function body(v: RunView): Pick<RunCard, "title" | "lines" | "fields" | "warn" |
     }
     if (v.run.status === "failed") {
       const lines = r?.failedStep ? [W.failed.at(plain(r.failedStep)), W.failed.lead] : [W.failed.lead];
+      // Lane rules #10: a failed end check says what was missing (the owner's own rule words).
+      if (r?.checkMissing) lines.unshift(W.failed.missing(r.checkMissing));
       return { ...none, title: W.failed.title, lines, primary: act(B.tryAgain, "retry"), texts: proof };
     }
     return { ...none, title: W.stopped.title, lines: [W.stopped.lead], primary: act(B.runAgain, "retry"), texts: proof };
@@ -194,7 +196,7 @@ export function runCard(v: RunView, live: LiveExt): RunCard {
   const ext = extWords(live);
   const elapsed = secsBetween(v.run.startedAt ?? v.run.createdAt, v.run.endedAt ?? v.now);
   return {
-    head: { name: cut(fullName), fullName, status: W.status[v.run.status], tone: STATUS_TONE[v.run.status] },
+    head: { name: cut(fullName), fullName, status: v.run.status === "done" && v.result?.ruleEnd ? W.ruleStop.status : W.status[v.run.status], tone: STATUS_TONE[v.run.status] },
     ...body(v),
     details: {
       site: v.site,
