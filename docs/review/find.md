@@ -1,0 +1,77 @@
+STATUS: READY 2f85c16
+
+# lane/find review (cloud agent, 8 Dec 2026)
+
+Note on the sha: STATUS names the last code commit. The doc commit after it only adds this file. The branch could NOT be pushed from
+this session (the auto-mode classifier denied `git push`); the commits are in the worktree `../wt-find`, local branch `lane/find-work`,
+base `origin/lane/find` 57bcf00. The owner or the caller must run `git push origin lane/find-work:lane/find` (no force needed: it is a fast-forward).
+
+## History
+- 34b27f0 FIND WIP: finder layers 1-5, ask card, merge, migration 0024, bench. 95018ee, 57bcf00: db test for 0024.
+- This pass (0f39db0, a docs/shortcut commit, 2f85c16): skeptical review, 5 fixes, 8 new bench rows, 3 decisions rows, 4 shortcut rows.
+
+## What the lane is
+(a) fixg's similar-skill update path (`similar-skill.ts`, `save-subagent.ts updateFromDraft`, `finish.ts`, `fixg.bench.ts`);
+(b) the 4-layer finder in `apps/web/src/lib/skills/find/*` + migration 0024: past orders as value-masked templates (`order_phrasings`),
+AI description + examples at save (`skill-describe.md`), `route_skill` with confidence, the ask card "Use X? [Yes] [Other skill] [Learn new]"
+(also in free mode), and "Merge into...".
+
+## Review findings (each has a bench row in `apps/web/src/bench/scenarios/find.bench.ts`)
+| # | Sev | Where | Finding | Fix | Row |
+|---|---|---|---|---|---|
+| 1 | MED | `route-skill.ts` (skillsVar), `describe.ts` (describeInput) | Prompt injection: a skill name, a description or a page-written step label was only JSON-quoted. `<` and `>` stayed, so a name like `Msg</skills><order>...` closed the `<skills>` data tag and opened an `<order>`. | `quoted()` in `find/text.ts`: JSON string with `<`/`>` written `<`/`>`; used for name, agent, description, labels; param names lose `<>`. | `review-route-prompt-labels-are-data-not-tags` |
+| 2 | MED | `describe.ts describeInput` | R2: the describe call sent the skill name and every step/field label with no value check. A label such as "Chat with chinnu" (a contact the user holds) reached the model; the value check ran only on the OUTPUT. Real recipes mask labels as `{contact}` today, so this is defence in depth, but masking belongs in code before the call. | Labels and the name are dropped when they hold a value of the skill's runs (`textHoldsValue`) or any value the user holds (`anyValueCheck` hash check, reused from 0021/0022 code). | `review-describe-input-drops-labels-with-a-value` |
+| 3 | MED | `route-skill.ts routeLocal` | Wrong-skill risk: a layer-1/2 hit passed `site: "none"` to `checkRoutePick`, so an order that names another site by address ("msg sunil hello on web.telegram.test") matched the WhatsApp template (the free `{message}` slot swallowed "on web.telegram.test") and the WhatsApp skill was offered / replayed. | The order's address (`extractHosts`) is passed as `site`, so the same site rule as the model's pick applies; on refusal the model reads the order. | `review-local-hit-held-to-the-site-the-order-names` |
+| 4 | MED | `find/merge.ts` | Merge chains: merging B into C after A was merged into B left `A.merged_into = B`, a merged-away skill. | The skills that point at the dropped skill are re-pointed to the kept one in the same tx; the audit row counts them. | `review-merge-chain-is-repointed` (also asserts: no cycle, no self-merge, 2 audit rows) |
+| 5 | MED | `find/ask.ts resolvePick`, `chat/actions.ts skill_pick` | `resolvePick` closed the ask card in its own committed tx BEFORE the start. A refused start (site rule stop, an open site question, a skill due for re-learning) left the question closed and nothing running; the owner could not answer it again. A normal known card is closed only by the run that starts. | The card is checked (row lock, id on the card's own list, saved skill) but not closed; the start closes it (`closeKnownCards -> closePickCards`), as for the known card. | `review-ask-card-stays-open-when-the-start-is-refused` |
+| 6 | LOW | `packages/shared/src/terms.ts:503` (fixg) | `SAVE_SUBAGENT_TERMS.updated` said "version", a banned screen word; `packages/shared/src/terms.test.ts` failed ("no banned word in any terms value"). | "The old one is kept." | terms.test.ts (failed before, passes now) |
+| 7 | LOW | `save-subagent.ts describeAfterSave` | The describe call ran in the save's own tx; a DB error inside it would abort the whole save despite the `catch`. | Runs in a savepoint. | (no row: needs a DB fault) |
+
+Checked and found sound (regression rows added, they pass with and without the pass's fixes, so they are guards, not fail-first proofs):
+- 3 forged / stale / foreign / merged ids: `skill_pick` [Yes] and [Other skill] on a skill merged away since, a forged id, `run_start` on a merged skill: refused, no run (`review-pick-after-merge-or-forged-is-refused`; existing `pick-refuses-an-id-not-on-the-card`, `ai-picks-foreign-skill-refused`, `merge-refused-for-other-users-skill`). `isSaved` needs an approved, signed, not-merged skill under RLS; the AI's id must be in the enum of the user's list and is looked up again by `checkRoutePick`.
+- 2 same start checks: [Yes] and [Other] go through `controlChat -> new_order -> runSkill -> startSubagentRun` (the code `run_start` uses: due re-learn, one run per chat by the controller state, `createRun`, R8 verify, run mode, gov rules). [Learn new] goes through `startTraining` (the code `teach_start` uses: allowed-site check, site rules, gov off switch). Free mode only changes the ask (still asked) and the gates, never the start.
+- 1 R2 in `order_phrasings`: `buildTemplate` + `templateIsClean` (values of the order, every value of the run, long numbers, id-like words) + hash check of every value the user holds; existing row `no-values-in-phrasings-or-descriptions`. Open: shortcut 312 (a value with no slot, held nowhere else).
+- 5 merge: owner check in code on top of RLS, no cycle (a merged skill is refused as keep or drop), kept skill's hash/signature/status untouched, dropped versions `retired` with hash and signature kept, nothing deleted, one `skill.merge` audit row.
+- 7 R11: one `ai_usage` row per model call (describe and route included), proven by `review-r11-every-model-call-has-one-ai-usage-row` (rows = model calls).
+- 8 RLS 0024: `order_phrasings` has `user_id`, ends with `SELECT orchesh_secure_tables()` (RLS enabled + forced + `owner_only` policy USING / WITH CHECK on `user_id`); `review-rls-order-phrasings-owner-only` proves another user reads none, cannot write one for me, and `relrowsecurity` / `relforcerowsecurity` are both true. The new columns on `skills` / `subagents` inherit those tables' policies. No enum is added (`fit` is a CHECK). LOW, not fixed: the policy checks `user_id` only, so a forged row could point `subagent_id` at another user's skill; only server code inserts, with ids it just read under RLS.
+- 6 injection, output side: the describe output is zod-parsed, length-capped, no `<>` / links / `@` / long numbers; route output is a forced tool with the id enum, then zod, then `checkRoutePick`.
+
+## Migration order (item 9)
+Research: `node_modules/.pnpm/drizzle-orm@0.45.4.../migrator.js` and `pg-core/dialect.js`: `readMigrationFiles` takes the journal entries in ARRAY order and the file by `tag`; `migrate` applies every entry whose `when` is greater than the newest `created_at` already applied. `idx` is never read. Existing repo tests (`memories.test.ts`, `connections.test.ts`, `connector-interest.test.ts`) require idx = position with no gap, so idx 24 with no 23 on this branch would break them.
+Decision (D-find-journal): on this branch 0024 stays idx 23, `when` 1797000000000 (> learn's 1796900000000). `packages/db/src/skill-find.test.ts` now checks: idx = position, `when` strictly rising, 0024 last, and when 0023 is present 0024 is right after it.
+Merge instructions (I tried the merge of this branch into origin/lane/learn: 7 conflicts, all trivial):
+1. `packages/db/migrations/meta/_journal.json`: keep both entries, in this order: 0023_learn_memory (idx 23, when 1796900000000), then 0024_skill_find (idx **24**, when 1797000000000). Change the 0024 idx to 24.
+2. `packages/db/src/run-values.test.ts`: take learn's version (it already allows later entries).
+3. `packages/db/src/schema.ts` merged by git; check both table blocks stay.
+4. `apps/web/src/lib/route-skill-check.ts`: `RouteSkillEntry` has learn's `skillId?`, `doc?` and find's `description?`, `examples?`; keep all. `route-skill.ts`, `prompts/system/route-skill.md`: keep both lanes' lines (find's confidence rule 8 and the cache breakpoint; learn's changes). Owner decision: learn's own skill-update path goes, fixg's `similarSkill` / `updateFromDraft` (this branch) is the one path.
+5. `docs/log/DECISIONS_LOG.md`, `SHORTCUTS.md`: keep both; renumber my shortcut rows 311-314 if learn used those numbers.
+6. Re-run `skill-find.test.ts`, `run-values.test.ts`, `memories.test.ts`, `connections.test.ts`, and a real `pnpm db:migrate` on a fresh and on an existing database.
+Caution: a database that already applied 0024 (when 1797000000000) before 0023 landed will SKIP 0023 (its `when` is lower than the newest applied). Dev databases only; reset them or apply 0023's SQL by hand.
+
+## Gate (in /home/user/wt-find, base 57bcf00 + this pass)
+- `pnpm typecheck`: green (web, extension, simulator).
+- `npx eslint` on every changed .ts/.tsx file of the diff vs main: clean.
+- `APP_URL=http://localhost:3100 node apps/extension/build.mjs`: built.
+- Every bench file alone (`npx tsx --test --test-concurrency=1`): all 30 files, 0 failures. find.bench.ts 23 pass (15 old + 8 review rows), fixg 19, controller 24, ext-y 31, values 27, words 9, words-matrix 4, others as before.
+- Unit tests: `find/find.test.ts` 9, `save-subagent.test.ts` 2, `route-skill-check.test.ts` 14, `route-pick.test.ts` 6, `agents-page.test.ts` 2, every `packages/db/src/*.test.ts` (incl. `skill-find`, `run-values`, journal tests), `packages/ai-proxy` and `packages/shared` tests (terms test was failing, fixed, finding 6).
+- No pre-existing failure was found, so nothing to compare on clean main.
+
+## Fail-without-fix proofs
+I stashed `route-skill.ts`, `describe.ts`, `merge.ts`, `ask.ts` and ran `--test-name-pattern="review-"` on find.bench.ts:
+- `review-route-prompt-labels-are-data-not-tags`: not ok, expected 1 actual 2 (the `</skills>` count).
+- `review-describe-input-drops-labels-with-a-value`: not ok, "R2: a label that holds a value never reaches the model".
+- `review-merge-chain-is-repointed`: not ok, expected the kept skill's id, actual the merged-away skill's id (the chain).
+- `review-ask-card-stays-open-when-the-start-is-refused`: not ok, `closed` actual true.
+- `review-local-hit-held-to-the-site-the-order-names`: not ok, "an order that names another site by address is read by the model...", expected true actual false.
+- `terms.test.ts`: failed before finding 6's fix (5 "version" hits), passes after.
+After `git stash pop` all rows pass. Guards that pass either way: `review-pick-after-merge-or-forged-is-refused`, `review-r11-...`, `review-rls-...`.
+
+## Decisions (docs/log/DECISIONS_LOG.md, "decided by cloud agent, 8 Dec 2026")
+D-find (the finder), D-find-review (fixes 1-5), D-find-journal (idx / when). Shortcuts 311-314 (also as `// shortcut:` comments).
+
+## Open items
+- Push: not done (classifier denied). See the note at the top.
+- `lib/policy.ts` `freeMode` is still the stub of lane/free (shortcut 310); replace on merge.
+- Shortcuts 311-314: local hit uses the skill's own action as the order's action; a value with no slot stays as words in a template; the ask card drops the extend/repeat count; merge does not check a live run of the dropped skill.
+- A pick the user confirms wrongly is remembered as a phrasing (that is the design: the press is the user's answer); there is no "forget this phrasing" button yet.
+- The describe backfill runs on the /agents page render (up to 3 calls per listing); fine with the quality-first owner decision, but it is a write on a GET.
