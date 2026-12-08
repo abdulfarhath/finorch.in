@@ -118,7 +118,7 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     box.appendChild(p);
     rendering = false;
     // Like real WhatsApp: no Send button while the box is empty (D-rev34).
-    const sb = document.querySelector('#main button[aria-label="Send"]');
+    const sb = document.querySelector("#main button[data-send]"); // by a fixed marker: a page may relabel the button (ext-y)
     if (sb) sb.hidden = !cfg.sendAlways && !model.trim();
   };
   const selectsAll = () => {
@@ -159,7 +159,7 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     current = name;
     model = "";
     const main = document.getElementById("main");
-    const sendBtn = '<button type="button" aria-label="Send">Send</button>';
+    const sendBtn = '<button type="button" data-send="1" aria-label="Send">Send</button>';
     const footer = '<footer><div contenteditable="true" role="textbox" aria-label="Type a message" data-lexical-editor="true"></div>' + (cfg.sendMoved ? "" : sendBtn) + '</footer>';
     main.innerHTML = '<header><h2 id="title"></h2>' + (cfg.sendMoved ? sendBtn : "") + '</header><div id="log" role="log" aria-label="Messages"><div class="scroller"><div id="thread" role="application"></div></div></div>'
       + (cfg.slowOpenMs > 0 ? "" : footer);
@@ -186,7 +186,7 @@ footer [contenteditable]{flex:1;border:1px solid #ccc;min-height:20px;padding:4p
     new MutationObserver(() => { if (!rendering && (box.textContent || "") !== model) render(); })
       .observe(box, { childList: true, characterData: true, subtree: true });
     box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
-    main.querySelector('button[aria-label="Send"]').addEventListener("click", () => {
+    main.querySelector("button[data-send]").addEventListener("click", () => {
       if (!model.trim()) { log("send_empty", { contact: current }); return; }
       if (!cfg.deadSend) send();
     });
