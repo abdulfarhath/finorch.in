@@ -857,10 +857,12 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
       return true;
     }
     if (!there) return handToHuman(st, gateFor("page_left"), step.id, { row: { ...HUMAN_OK(pre.snap.page_sig), ok: false, failureClass: "page_left" } }).then(() => true);
-  } else if (st.reenter?.stepId === step.id && st.reenter.waited) {
-    // The re-entered step: the page is up and its target is found at once, but a wait was paid before the re-entry.
-    const w = st.reenter.waited;
-    pre.missed = true; pre.found = true; pre.waited = w;
+  } else if (st.reenter) {
+    // The page held still: the re-entry run is over (the count starts again, also after a halt, pause or cap + resume). The wait paid
+    // before it is applied only when the target is there at once; a real miss now (pre.missed) is what is recorded.
+    const w = st.reenter.stepId === step.id ? st.reenter.waited : undefined;
+    st.reenter = undefined;
+    if (w && !pre.missed) { pre.missed = true; pre.found = true; pre.waited = w; }
   }
   snap = pre.snap;
   const t0 = Date.now();

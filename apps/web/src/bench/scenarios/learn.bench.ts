@@ -368,4 +368,7 @@ scenario("learn:reentry-is-capped", { invariants: false, world: { wa: { rotate: 
   const r = await runSkill(w, sub.id, WA, { approve: true }).catch(() => undefined);
   assert.ok(loads <= 6, `3 runs of the step x 2 probe looks at most, saw ${loads} looks`);
   assert.notEqual(r?.status, "done");
+  const why = await w.db.owner.select({ f: runSteps.failureClass }).from(runSteps).where(eq(runSteps.runId, r!.id));
+  assert.ok(why.some((x) => x.f === "page_left"), `the step was handed over as page_left: ${JSON.stringify(why)}`);
 });
+
