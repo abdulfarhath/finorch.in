@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { WORKFLOW_MAX_BLOCKS, WORKFLOW_BLOCK_KINDS, zBlockId, type WorkflowBlock } from "@orchesh/shared";
 import {
   addBlock, blockTitle, conditionTargets, cronToWords, CRON_PRESETS, deleteBlock, draftOf, emptyDraft, freshBlockId, gotoTargets,
-  insertName, moveBlock, namesAvailable, newBlock, parseNames, presetOf, updateBlock, validateDraft, type WorkflowDraft,
+  insertName, isSessionName, moveBlock, namesAvailable, newBlock, parseNames, presetOf, sessionNames, updateBlock, validateDraft, type WorkflowDraft,
 } from "./editor-model.ts";
 
 const SK = "0f3a6a52-2f3b-4f0a-9a43-6f6a8d2b1c11";
@@ -202,4 +202,20 @@ test("a blank schedule is no schedule; draftOf copies the definition", () => {
 test("block title falls back to the kind word", () => {
   assert.equal(blockTitle(newBlock("email", "bx")), "Email");
   assert.equal(blockTitle(skill("ba")), "S ba");
+});
+
+test("LOW-1: pickers offer session names only where a file cannot go; a file name is not taken as a start value", () => {
+  const names = namesAvailable(["session.gstin"], [skill("b1", ["file.report", "session.total"])], 1);
+  assert.deepEqual(names, ["session.gstin", "file.report", "session.total"]);
+  assert.deepEqual(sessionNames(names), ["session.gstin", "session.total"]);
+  assert.ok(isSessionName("session.gstin"));
+  assert.ok(!isSessionName("file.report"));
+  assert.ok(!isSessionName("session.Bad"));
+  // a {file.x} is never put into a mail text
+  assert.deepEqual(insertName("Hi ", "file.report"), { text: "Hi ", cursor: 3 });
+  assert.equal(insertName("Hi ", "session.total").text, "Hi {session.total}");
+  // a draft with a file start value is refused with the same check the server makes
+  const d: WorkflowDraft = { ...emptyDraft(), name: "W", startValues: ["file.report"], blocks: [skill("b1")] };
+  const r = validateDraft(d);
+  assert.equal(r.ok, false);
 });

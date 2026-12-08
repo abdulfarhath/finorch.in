@@ -6,7 +6,7 @@
  * web address of a web call; everything else is a name or plain words.
  */
 import { WORKFLOW_OUTCOMES, WORKFLOW_UI_TERMS as T, type WorkflowBlock } from "@orchesh/shared";
-import { conditionTargets, FILE_EXAMPLE, fileNames, gotoTargets, NAME_EXAMPLE, blockTitle, tidyName } from "@/lib/workflows/editor-model";
+import { conditionTargets, FILE_EXAMPLE, fileNames, gotoTargets, NAME_EXAMPLE, blockTitle, isSessionName, sessionNames, tidyName } from "@/lib/workflows/editor-model";
 import { NameList, NamePicker, PairsEditor, TemplateField } from "./fields";
 
 export interface SkillOption { id: string; name: string; agentName: string }
@@ -134,9 +134,9 @@ export function BlockForm({ block, index, blocks, names, skills, onChange }: {
 
       {block.kind === "email" && (
         <>
-          <NameList id={`${id}-to`} label={T.toLabel} names={block.to} options={names} onChange={(n) => onChange({ to: n })} />
-          <TemplateField id={`${id}-subject`} label={T.subjectLabel} value={block.subject} names={names} onChange={(v) => onChange({ subject: v })} />
-          <TemplateField id={`${id}-body`} label={T.bodyLabel} note={T.bodyNote} value={block.body} names={names} onChange={(v) => onChange({ body: v })} multiline />
+          <NameList id={`${id}-to`} label={T.toLabel} names={block.to} options={sessionNames(names)} accept={isSessionName} onChange={(n) => onChange({ to: n })} />
+          <TemplateField id={`${id}-subject`} label={T.subjectLabel} value={block.subject} names={sessionNames(names)} onChange={(v) => onChange({ subject: v })} />
+          <TemplateField id={`${id}-body`} label={T.bodyLabel} note={T.bodyNote} value={block.body} names={sessionNames(names)} onChange={(v) => onChange({ body: v })} multiline />
           <NameList id={`${id}-att`} label={T.attachLabel} names={block.attachments} options={fileNames(names)} onChange={(n) => onChange({ attachments: n })} />
         </>
       )}
@@ -158,7 +158,7 @@ export function BlockForm({ block, index, blocks, names, skills, onChange }: {
             </div>
           </div>
           <PairsEditor
-            id={`${id}-body`} label={T.inputsLabel} pairs={block.body} onChange={(p) => onChange({ body: p })} names={names}
+            id={`${id}-body`} label={T.inputsLabel} pairs={block.body} onChange={(p) => onChange({ body: p })} names={sessionNames(names)}
             leftLabel={T.bodyKeyLabel} leftPlaceholder={T.bodyKeyPlaceholder} addLabel={T.addField} removeLabel={T.removeField} tidyLeft={(s) => s.replace(/[^A-Za-z0-9_]/g, "")}
           />
         </>

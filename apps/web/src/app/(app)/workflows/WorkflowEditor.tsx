@@ -13,7 +13,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronRight, CircleAlert, 
 import { WORKFLOW_BLOCK_KINDS, WORKFLOW_UI_TERMS as T, type WorkflowBlockKind } from "@orchesh/shared";
 import { FormMessage } from "@/components/ui/field";
 import {
-  addBlock, blockTitle, canAddBlock, cronToWords, CRON_PRESETS, deleteBlock, freshBlockId, isValueName, moveBlock, namesAvailable, presetOf,
+  addBlock, blockTitle, canAddBlock, cronToWords, CRON_PRESETS, deleteBlock, freshBlockId, isSessionName, isValueName, moveBlock, namesAvailable, presetOf,
   updateBlock, validateDraft, type DraftErrors, type WorkflowDraft,
 } from "@/lib/workflows/editor-model";
 import { archiveWorkflow, runWorkflowNow, saveWorkflow } from "./actions";
@@ -153,7 +153,7 @@ export function WorkflowEditor({ id, initial, skills, version, saves = [] }: Edi
 
       <NameList
         id={`${uid}-start`} label={T.startLabel} note={T.startNote} names={d.startValues}
-        onChange={(n) => change((x) => ({ ...x, startValues: n }))} example="session.gstin"
+        onChange={(n) => change((x) => ({ ...x, startValues: n }))} example="session.gstin" accept={isSessionName}
       />
 
       <div className="wf-section">

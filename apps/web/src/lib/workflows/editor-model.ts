@@ -119,6 +119,9 @@ export function namesAvailable(startValues: readonly string[], blocks: readonly 
 /** Only `file.x` names (for the attach and extract pickers). */
 export const fileNames = (names: readonly string[]): string[] => names.filter((n) => n.startsWith("file."));
 
+/** Only `session.x` names (start form, recipients, `{placeholders}`, webhook fields: text, never a file). */
+export const sessionNames = (names: readonly string[]): string[] => names.filter((n) => n.startsWith("session."));
+
 /** The blocks a condition may test: those before it. */
 export const conditionTargets = (blocks: readonly WorkflowBlock[], i: number): WorkflowBlock[] => blocks.slice(0, Math.max(0, i));
 
@@ -127,6 +130,9 @@ export const gotoTargets = (blocks: readonly WorkflowBlock[], i: number): Workfl
 
 /** A name that is a value or file name the schema accepts (`session.x` / `file.x`, snake_case). */
 export const isValueName = (s: string): boolean => /^(session|file)\.[a-z][a-z0-9_]{0,59}$/.test(s);
+
+/** A value name only (`session.x`): what a start value, a recipient or a webhook field may be. */
+export const isSessionName = (s: string): boolean => /^session\.[a-z][a-z0-9_]{0,59}$/.test(s);
 
 /** Keeps what a person types as a name tidy: spaces out, lower case. */
 export const tidyName = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, "_");
@@ -137,9 +143,9 @@ export const FILE_EXAMPLE = "file.gstr2b";
 
 // ── text with names ───────────────────────────────────────────────────────────────────────────────────────────
 
-/** Inserts `{name}` into a template text at `at` (the cursor), or at the end. Only a valid name is inserted. */
+/** Inserts `{name}` into a template text at `at` (the cursor), or at the end. Only a valid `session.x` name is inserted (a `{file.x}` in a text is refused by the schema). */
 export function insertName(text: string, name: string, at?: number): { text: string; cursor: number } {
-  if (!isValueName(name)) return { text, cursor: at ?? text.length };
+  if (!isSessionName(name)) return { text, cursor: at ?? text.length };
   const i = at === undefined ? text.length : Math.max(0, Math.min(at, text.length));
   const token = `{${name}}`;
   return { text: text.slice(0, i) + token + text.slice(i), cursor: i + token.length };

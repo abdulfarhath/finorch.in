@@ -997,4 +997,6 @@ export const workflowAsks = pgTable("workflow_asks", {
   targetHashes: text("target_hashes").array().notNull(),
   status: text("status").$type<"pending" | "yes" | "no">().notNull().default("pending"),
   answeredAt: ts("answered_at"),
+  /** MED-1: set on a run's ask that waits on another run's card (same workflow, same targets): no card of its own. */
+  viaAskId: uuid("via_ask_id").references((): AnyPgColumn => workflowAsks.id, { onDelete: "set null" }),
 }, (t) => [unique("workflow_asks_unique").on(t.workflowRunId, t.blockId)]);

@@ -47,7 +47,11 @@ async function makeWorkflow(w: World, block: WorkflowBlock, userId = w.user.id):
     const s = await userSession(tx, userId);
     await saveWorkflowVersion(tx, {
       workflowId: wf, userId,
-      definition: { blocks: [block], startValues: ["session.client_email", "session.client_name", "session.period", "session.second_email", "file.gstr2b"] },
+      // LOW-1: a start value is a session name; the file the mail attaches is made by an earlier skill block (the blocks under test are run by hand).
+      definition: {
+        blocks: [{ kind: "skill", id: "b0", label: "Get the file", onFail: "stop", inputs: {}, subagentId: "0190a000-0000-7000-8000-000000000001", outputs: ["file.gstr2b"] }, block],
+        startValues: ["session.client_email", "session.client_name", "session.period", "session.second_email"],
+      },
     });
     return { workflowId: wf, sessionId: s.id, chatId: s.chatId as string };
   }, userId);
