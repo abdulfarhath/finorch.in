@@ -908,6 +908,7 @@ async function replayExtract(st: RunState, step: RecipeStep, snap: Snapshot, beh
   const t0 = Date.now();
   const readOnly = st.mode !== M.replay; // prepare (and demo): no acts, so no next-page click
   const alive = async () => states.get(st.runId) === st && (await tx(st, async (t) => (await t.select({ status: runs.status }).from(runs).where(eq(runs.id, st.runId)))[0]?.status === S.running));
+  // shortcut: a retry after a lost connection starts on the page the tab shows and the file is flagged "starts later" (it does not re-open the first page) — upgrade: OPEN the recorded start URL before the retry
   // W6: the retry state of THIS step (another step starts clean). `progress` keeps the first page's key across attempts.
   const prev = st.extractTry?.stepId === step.id ? st.extractTry : { stepId: step.id, lost: 0 };
   const progress: { firstKey?: string } = prev.firstKey ? { firstKey: prev.firstKey } : {};

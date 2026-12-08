@@ -145,6 +145,7 @@ interface Live {
   noPage?: boolean;
   /** Failed snapshot WAITs before the first snapshot (the start page did not load: down, or the site blocks the browser). */
   snapFails?: number;
+  // shortcut: the extraction guard is per connection, in memory — upgrade: keep the tried names in loop_state.training
   /** Value names already looked for in the order on this connection (one extraction call per ASK batch, F cost guard). */
   orderTried?: Set<string>;
   /** Host of the run tab from the last snapshot (B2: an OPEN of the page the tab is already on is not sent). */
