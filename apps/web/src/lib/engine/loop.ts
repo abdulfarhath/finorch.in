@@ -37,7 +37,8 @@ import {
   type Act, type Fieldmap, type Gates, type HandoverKind, type Recipe, type RecipeStep, type RunMode, type RunStatus,
   SKILL_MSG_TERMS, NEEDS_REPAIR_LINE, CONTROL_TERMS,
 } from "@orchesh/shared";
-import type { SkillRules } from "@orchesh/shared";
+import type { FailureRule, SkillRules } from "@orchesh/shared";
+import { RuleStopError, endByRule, ruleStopFor } from "./rule-stop";
 import { isSetupStep, setupLines, setupStep, waitKind, type PauseCode } from "./wait-kind";
 import { lostLook } from "./snap-fail";
 import { later } from "../later";
@@ -119,6 +120,8 @@ interface RunState {
   recipe: Recipe;
   /** Lane rules (#9, #10): the owner's failure and check rules of this verified version (rules.json, R8-signed). */
   rules?: SkillRules;
+  /** Lane rules #9: the failure rule the page matched mid-step (set in execute / look); the run ends by it, no repair. */
+  ruleHit?: FailureRule;
   /** EXT: the recipe as saved when `recipe` is the loop expanded into plain steps (drafts and upgrades start from this one). */
   base?: Recipe;
   /** EXT: the loop's count is missing, not a whole number or over the cap: nothing runs until the owner gives a good one. */
@@ -239,7 +242,7 @@ const saveState = (t: Tx, st: RunState) => {
   // CORE3 A3b: the whole state is rebuilt from memory, so a key the chat sets meanwhile (`sameTaskOk`, [for this task])
   // is merged from the stored row, not from memory: it is never erased by the next step's save.
   // EXT: the D-cc2 cover (engine/cover.ts) is written by the Yes handler, not by this loop: it is kept the same way.
-  const merged = sql`${JSON.stringify(loopState)}::jsonb || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'sameTaskOk' then '{"sameTaskOk":true}'::jsonb else '{}'::jsonb end || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'cover' then jsonb_build_object('cover', ${runs.loopState}->'cover') else '{}'::jsonb end`;
+  const merged = sql`${JSON.stringify(loopState)}::jsonb || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'sameTaskOk' then '{"sameTaskOk":true}'::jsonb else '{}'::jsonb end || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'cover' then jsonb_build_object('cover', ${runs.loopState}->'cover') else '{}'::jsonb end || case when coalesce(${runs.loopState}, '{}'::jsonb) ? 'ruleEnd' then jsonb_build_object('ruleEnd', ${runs.loopState}->'ruleEnd') else '{}'::jsonb end`;
   return t.update(runs).set({ loopState: merged }).where(eq(runs.id, st.runId));
 };
 /** `session.x` names the steps that apply to this session type (names only, never a value). */
@@ -608,6 +611,23 @@ async function view(st: RunState) {
   });
 }
 
+/** Lane rules #9: ends the run by `rule` (rule-stop.ts). True = the run ended (or is held): the caller stops, no repair starts. */
+async function endIfRule(st: RunState, rule: FailureRule | undefined, acted?: RecipeStep): Promise<boolean> {
+  if (!rule) return false;
+  const status = await tx(st, async (t) => {
+    const s = await endByRule(t, { runId: st.runId, userId: st.userId, sessionId: st.sessionId, name: st.recipe.name, rule });
+    // The step whose act ran (the page it led to matched the rule) is logged as done; the steps after it are not.
+    if (s && acted) await rec(t, st, acted.id, { pageSig: st.snap?.page_sig ?? "", method: zStepMethod.enum.rule, ok: true, failureClass: null, ms: 0, aiTurns: 0 });
+    st.inFlight = undefined;
+    return s;
+  });
+  st.ruleHit = undefined;
+  if (!status) return acted !== undefined; // an act ran but the run is not running now (paused, gone): still no repair
+  notify(st.runId, status);
+  brainEventLater(st.userId, st.runId, "done");
+  return true;
+}
+
 async function steps(st: RunState): Promise<void> {
   for (;;) {
     if (states.get(st.runId) !== st) return;
@@ -617,6 +637,8 @@ async function steps(st: RunState): Promise<void> {
     const { rp, i, step } = v;
     if (isTerminal(rp.status) || rp.openGate || rp.status === S.paused || rp.status === S.ready_to_submit || rp.status === S.needs_repair) return;
     if (rp.confirmedStepId && v.start === 0) return pauseRun(st, "confirmed step is not in this skill version");
+    // Lane rules #9: the page after a done step shows a failure rule of the skill: the run ends by it (no gate, no AI, no repair).
+    if (rp.status === S.running && await endIfRule(st, ruleStopFor(st.rules, snap.els, !!rp.confirmedStepId))) return;
     if (st.repeatAsk) { if (await askRepeat(st)) return; continue; } // EXT: a good count now: the loop is walked from the top
     // The human did a branch gate (DSC or EVC) and the page moved on before Continue: the step was passed over as
     // "past" without a row. Its closed gate says the human did it, so it gets its row like any other gate step.
@@ -859,7 +881,12 @@ const healContext = (st: RunState, step: RecipeStep) => {
     site: st.recipe.domains[0],
     host: () => st.host,
     aiError: (e: AiError) => { st.aiError = e; },
-    look: (waitMs: number) => look(st, waitMs),
+    look: async (waitMs: number) => {
+      const s = await look(st, waitMs);
+      const hit = s ? ruleStopFor(st.rules, s.els, true) : undefined;
+      if (hit) { st.ruleHit = hit; throw new RuleStopError(); } // Lane rules #9: no further poll, no heal turn
+      return s;
+    },
   };
 };
 
@@ -889,7 +916,12 @@ async function runStep(st: RunState, step: RecipeStep, snap: Snapshot): Promise<
   const pre = await learnPreSafe(learnCtx(st), step, snap, { noProbe: true }); // L2: the element that worked last time; loadWait owns the wait
   snap = pre.snap;
   const t0 = Date.now();
-  const r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), healContext(st, pre.step), pre.step) : deps(st, pre.step));
+  st.ruleHit = undefined;
+  const r = await resolve(pre.step, snap, st.v4 ? await v4Deps(st.v4, deps(st, pre.step), healContext(st, pre.step), pre.step) : deps(st, pre.step))
+    .catch((e: unknown) => { if (st.ruleHit) return undefined; throw e; });
+  // Lane rules #9: the page after the act matched a failure rule (execute / look set it): the run ends by it, no repair path starts.
+  if (st.ruleHit) { await endIfRule(st, st.ruleHit, step); return true; }
+  if (!r) throw new Error("resolve");
   const ms = Date.now() - t0;
   // In replay the AI tier is the repair (R6: cache -> label rules -> AI repair -> you).
   const method = r.method === zStepMethod.enum.ai ? zStepMethod.enum.repair : r.method;
@@ -1249,6 +1281,9 @@ async function execute(st: RunState, step: RecipeStep, act: Act): Promise<Snapsh
     st.execFailure = r.failure ?? "exec_error";
     throw new Error(`executor: ${st.execFailure}`);
   }
+  // Lane rules #9: the act ran and its page matches a failure rule: stop the resolver here (portal_down is a STOP failure: no heal).
+  const hit = ruleStopFor(st.rules, s.els, true);
+  if (hit) { st.ruleHit = hit; throw new RuleStopError(); }
   return s;
 }
 
@@ -1463,6 +1498,12 @@ async function onSnapshot(st: RunState, raw: Record<string, unknown>) {
   st.noted.add(snapshot.page_sig);
   const { release, set } = await notePage(st.sessionId ?? st.runId, snapshot, st.valueHashes);
   st.staticSets.set(snapshot.page_sig, set);
+  // Lane rules #9: a new page that shows a failure rule is the owner's outcome, not a portal release: no pause, no repair.
+  if (st.rules?.failure.length) {
+    const done = st.inFlight !== undefined || !!(await tx(st, (t) => resumePoint(t, st.runId))).confirmedStepId;
+    const hit = ruleStopFor(st.rules, snapshot.els, done);
+    if (hit) { if (!head && st.inFlight === undefined) await endIfRule(st, hit); return; }
+  }
   const known = st.recipe.steps.some((s) => s.page === snapshot.page_sig || s.expect?.next_page === snapshot.page_sig);
   // CORE2-3 (RC-5): a format 4 recipe does not know its pages by signature: a new signature is no portal release.
   if (st.v4 || known || st.watched.has(snapshot.page_sig)) return;

@@ -45,6 +45,8 @@ const zEngineKeys = z.object({
     tokens: z.int().min(0).optional().catch(undefined),
     by: z.enum(["ai", "you", "gate"]).optional().catch(undefined),
   })).optional().catch(undefined),
+  /** Lane rules #9: the run ended by the owner's failure rule: its outcome words (a clean end, not a plain "done"). */
+  ruleEnd: z.object({ id: z.string().max(64), outcome: z.string().max(60) }).optional().catch(undefined),
   /** Step the loop works on now (written by the loop today). */
   current: z.string().optional().catch(undefined),
 });
@@ -116,6 +118,8 @@ export interface RunView {
     byMethod: { method: StepMethodWord; n: number }[];
     tokens: { purpose: AiPurpose; calls: number; input: number; output: number; cacheRead: number }[];
     failedStep: string | null;
+    /** Lane rules #9: the owner's outcome words when a failure rule ended the run. */
+    ruleEnd?: string | null;
   } | null;
   draftSkillId: string | null;
   controls: {
@@ -226,6 +230,7 @@ async function loadResult(
     byMethod: [...counts].map(([method, n]) => ({ method, n })),
     tokens,
     failedStep: steps.find((s) => s.state === "failed")?.intent ?? null,
+    ruleEnd: keys.ruleEnd?.outcome ?? null,
   };
 }
 

@@ -143,6 +143,10 @@ function body(v: RunView): Pick<RunCard, "title" | "lines" | "fields" | "warn" |
 
   if (v.screen === "result") {
     const r = v.result;
+    if (v.run.status === "done" && r?.ruleEnd) {
+      // Lane rules #9: the owner's failure rule ended the run: the outcome is the title, never a plain "Done".
+      return { ...none, title: W.ruleStop.title(r.ruleEnd), lines: [W.ruleStop.lead], primary: act(B.runAgain, "retry"), texts: proof };
+    }
     if (v.run.status === "done") {
       const lines: string[] = [v.draftSkillId ? W.done.learnt : W.done.noLearn];
       if (r?.receiptRef) lines.unshift(W.done.receipt(r.receiptRef));

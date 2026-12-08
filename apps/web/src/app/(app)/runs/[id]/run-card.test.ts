@@ -86,6 +86,11 @@ const STATES: [string, RunView][] = [
     screen: "result", run: { status: "stopped", live: false, endedAt: NOW }, controls: { pause: false, stop: false, runAgain: true },
     result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null },
   })],
+  ["done, ended by the owner's rule", view({
+    screen: "result", run: { status: "done", live: false, endedAt: NOW },
+    controls: { pause: false, stop: false, runAgain: true },
+    result: { receiptRef: null, evidence: [], byMethod: [], tokens: [], failedStep: null, ruleEnd: "nothing to download" },
+  })],
 ];
 
 test("every state has exactly one main button and plain text buttons that differ from it", () => {
@@ -203,4 +208,11 @@ test("M13.3: a saved step's thumbnail id reaches the details step list; other st
   const base = view();
   const v = view({ steps: [{ ...base.steps[0]!, thumb }, base.steps[1]!] });
   assert.deepEqual(runCard(v, "ok").details.steps.map((s) => s.thumb), [thumb, null]);
+});
+
+test("a run ended by the owner's failure rule says its outcome, not a plain Done", () => {
+  const [, v] = STATES.find(([n]) => n === "done, ended by the owner's rule")!;
+  const card = runCard(v, "ok");
+  assert.equal(card.title, "Stopped: nothing to download");
+  assert.ok(!card.lines.some((l) => /Every step/.test(l)), "it does not claim every step worked");
 });

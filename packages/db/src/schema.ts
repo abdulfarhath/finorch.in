@@ -106,6 +106,8 @@ export interface RunLoopState {
    * `used` = sends covered so far.
    */
   cover?: { stepId: string; count: number; bind: string; used: number };
+  /** Lane rules #9: the run ended cleanly by the owner's failure rule (`id` of the rule, its `outcome` words). Never a value. */
+  ruleEnd?: { id: string; outcome: string };
 }
 
 /**
