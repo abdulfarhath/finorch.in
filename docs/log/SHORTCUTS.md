@@ -246,4 +246,4 @@ data-loss handling, accessibility.
 | 324 | D-wf1 (lane/workflows) | apps/web/src/lib/workflows/chat.ts | Chat match thresholds for workflows are fixed, not tuned on real orders | Tune on held-out real orders, like the L1 skill match |
 | 325 | D-wf1 (lane/workflows) | apps/web/src/lib/workflows/cron.ts `checkCron` | No minimum schedule interval | Refuse schedules more often than a set minimum |
 | 326 | D-wf7 (lane/workflows) | apps/web/src/lib/workflows/engine.ts `recoverSends` | Stale send thresholds are fixed (intent 2 min, sending 10 min) | Per-sender timeouts from the transport plus a margin |
-| 327 | D-wf7 (lane/workflows) | apps/web/src/lib/jobs/workflows.ts sweep | The sweep reads at most 200 open workflow runs per tick | Page by id, or index runs whose current block ended |
+| 327 | D-wf7, D-wf8 (lane/workflows) | apps/web/src/lib/jobs/workflows.ts sweep | The sweep reads, oldest first, at most SWEEP_PAGES pages of SWEEP_PAGE open runs whose current block waits on a send or a skill run | A column or index for "current block waits" so a long-waiting run does not sit at the front of every tick |
