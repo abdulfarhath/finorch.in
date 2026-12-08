@@ -1463,7 +1463,7 @@ async function saveStep(t: Tx, l: Live, tr: TrainingLoopState, ls: RunLoopState,
     position: tr.steps.length - 1, savedStepId: step.id,
   });
   // Lane rules #11: the run's audit trail (names and labels only).
-  await writeTrail(t, l.runId, l.userId, trailOfStep(step, step.id, { ok: true, method: by === "ai" ? "ai" : "human", failureClass: null, ms: 0 }));
+  await writeTrail(t, l.runId, l.userId, trailOfStep(step, step.id, { ok: true, method: by === "ai" ? "ai" : "human", failureClass: null, ms: 0 }, await runValueHashes(t, l.runId)));
   if (by !== "ai" && ls.plan) ls.planDone = planDoneAfter(ls.plan, ls.planDone ?? 0, step.intent); // M12 J2: a gate / user step ticks the checklist too
   extendSaved(tr.extend, step); // EXT: an extend run's plan moves on (the prefix, then each send of the loop)
 }

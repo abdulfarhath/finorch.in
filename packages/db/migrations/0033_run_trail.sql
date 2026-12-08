@@ -4,7 +4,10 @@
 -- labels cut to 120 characters, and the shot columns are reserved for a MASKED screenshot only (a shot key without
 -- shot_masked is refused by the table itself). Rows go with their run (ON DELETE CASCADE) and by the user's
 -- `users.settings.trailRetentionDays` (retention job, default 90; 0 = only while the run exists).
--- RLS (owner_only on user_id) via orchesh_secure_tables(). Rollback (by hand): DROP TABLE run_trail;
+-- RLS (owner_only on user_id) via orchesh_secure_tables(); the app role may only read and append (like audit_log),
+-- the jobs role (retention) and the ON DELETE CASCADE of a run delete the rows. Rollback (by hand): DROP TABLE run_trail;
+-- NOTE: drizzle applies migrations by the journal `when`, not by file name. Later lanes must give theirs a `when`
+-- greater than 1797000000000 (this one's).
 CREATE TABLE "run_trail" (
   "id" uuid PRIMARY KEY NOT NULL,
   "org_id" uuid,
@@ -32,4 +35,5 @@ CREATE TABLE "run_trail" (
   CONSTRAINT "run_trail_shot_masked" CHECK ("shot_key" IS NULL OR "shot_masked")
 );--> statement-breakpoint
 CREATE INDEX "run_trail_user_at_idx" ON "run_trail" ("user_id", "at");--> statement-breakpoint
-SELECT orchesh_secure_tables();
+SELECT orchesh_secure_tables();--> statement-breakpoint
+REVOKE UPDATE, DELETE ON "run_trail" FROM orchesh_app;

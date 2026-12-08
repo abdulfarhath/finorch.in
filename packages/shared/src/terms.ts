@@ -895,6 +895,16 @@ export const PAGES_TERMS = {
  * Lane rules #11: the run's audit trail (timeline on the run page, the HTML / PDF file, the retention setting).
  * Names and labels only: a value shows as its name (session.x), never as the value.
  */
+const TRAIL_OUTCOMES: Record<string, string> = {
+  ok: "Done",
+  failed: "Failed",
+  repaired: "Fixed by AI",
+  human: "You did it",
+  gate: "Waiting for you",
+  check_failed: "Check failed",
+  rule_stop: "Stopped by your rule",
+};
+
 export const TRAIL_TERMS = {
   title: "Run trail",
   heading: "Trail",
@@ -910,6 +920,8 @@ export const TRAIL_TERMS = {
   colOutcome: "Outcome",
   colMs: "Took",
   colNote: "Note",
+  /** Display words of the fixed outcome codes the trail writer uses (a label per code, not a matcher). */
+  outcome: (code: string) => (TRAIL_OUTCOMES[code] ?? code.replace(/_/g, " ")),
   downloadHtml: "Download as page",
   downloadPdf: "Download as PDF",
   retention: {

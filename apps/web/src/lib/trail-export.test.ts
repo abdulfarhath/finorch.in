@@ -54,3 +54,12 @@ test("an empty trail still renders both files", () => {
   assert.ok(renderTrailPdf(head, []).length > 100);
   assert.equal(trailCells(row(3, { ms: null }))[6], "");
 });
+
+test("HTML keeps non-ASCII text (escaped, UTF-8); the PDF replaces it with ?", () => {
+  const r = row(1, { target: "Amount ₹ owner’s <b>", repairNote: "कोई" });
+  const html = renderTrailHtml(head, [r]);
+  assert.ok(html.includes('<meta charset="utf-8">'));
+  assert.ok(html.includes("Amount ₹ owner’s &lt;b&gt;") && html.includes("कोई"));
+  const pdf = new TextDecoder().decode(renderTrailPdf(head, [r]));
+  assert.ok(pdf.includes("Amount ? owner?s <b>") || pdf.includes("Amount ? owner?s <b>".replace(/[()\\]/g, "\\$&")));
+});

@@ -16,7 +16,9 @@ import { runTrail, runs } from "./schema.ts";
 /** What a trail row says happened. Format only (no word list): the table checks the same patterns. */
 const ACTION_RE = /^[A-Z_]{2,24}$/;
 const OUTCOME_RE = /^[a-z_]{2,24}$/;
-const NOTE_RE = /^[ -~]{1,200}$/;
+/** Printable text in any script (curly quote, rupee sign, Hindi), no control characters. */
+const NOTE_RE = /^[^\p{Cc}]{1,200}$/u;
+const CTRL_RE = /\p{Cc}/gu;
 export const TRAIL_LABEL_MAX = 120;
 export const TRAIL_NOTE_MAX = 200;
 
@@ -48,17 +50,22 @@ export function guardTrail(i: TrailInput) {
   if (name !== null && !SESSION_VALUE_RE.test(name) && !SESSION_FILE_RE.test(name)) throw new TrailError("trail: a value is only ever named (session.x)");
   const note = i.repairNote ?? null;
   if (note !== null && !NOTE_RE.test(note)) throw new TrailError("trail: the repair note is not plain text");
-  const target = i.target == null ? null : i.target.replace(/\s+/g, " ").trim().slice(0, TRAIL_LABEL_MAX) || null;
-  const ms = i.ms == null ? null : Math.max(0, Math.min(2_147_000_000, Math.round(i.ms)));
+  // Labels: control characters become spaces, then the whitespace is tidied (any script is kept).
+  const target = i.target == null ? null : i.target.replace(CTRL_RE, " ").replace(/\s+/g, " ").trim().slice(0, TRAIL_LABEL_MAX) || null;
+  const ms = i.ms == null || !Number.isFinite(i.ms) ? null : Math.max(0, Math.min(2_147_000_000, Math.round(i.ms)));
   return { stepId: i.stepId ?? null, action: i.action, targetLabel: target, valueName: name, outcome: i.outcome, ms, repairNote: note };
 }
 
 /**
  * Appends one trail row to a run (seq = next number of that run). `userId` is the run's owner (RLS checks it).
  * Throws TrailError (nothing written) when the row is value-like.
+ * Two writers on one run (the loop and a gate report) are serialised by a transaction-scoped advisory lock on the run
+ * before seq = max + 1 is read, so their seq numbers differ. The caller (`writeTrail`, engine/trail-hook.ts) runs this
+ * inside a savepoint, so even an unexpected database error here never aborts the caller's transaction.
  */
 export async function addTrail(tx: Tx, runId: string, userId: string, i: TrailInput) {
   const row = guardTrail(i);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"run_trail:" + runId}, 0))`);
   await tx.insert(runTrail).values({
     ...row, userId, runId,
     seq: sql`(select coalesce(max(${runTrail.seq}), 0) + 1 from ${runTrail} where ${runTrail.runId} = ${runId})`,

@@ -98,6 +98,6 @@
 .run-trail { width: 100%; max-width: 640px; margin: var(--space-sm) auto 0; }
 .run-trail__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .run-trail__row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }
-.run-trail__row time { color: var(--muted, #666); font-variant-numeric: tabular-nums; }
-.run-trail__row.is-failed .run-note { color: var(--err, #b42318); }
+.run-trail__row time { color: var(--color-ink-2); font-variant-numeric: tabular-nums; }
+.run-trail__row.is-failed .run-note { color: var(--color-error); }
 .run-trail__dl { font-size: 13px; }

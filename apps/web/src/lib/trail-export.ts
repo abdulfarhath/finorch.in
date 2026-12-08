@@ -21,7 +21,7 @@ export function trailCells(r: TrailRow): string[] {
     r.action,
     r.target ?? "",
     r.valueName ?? "",
-    r.outcome,
+    T.outcome(r.outcome),
     r.ms == null ? "" : `${r.ms} ms`,
     r.repairNote ?? "",
   ];

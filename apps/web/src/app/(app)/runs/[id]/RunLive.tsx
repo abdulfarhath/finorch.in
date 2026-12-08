@@ -114,10 +114,11 @@ export function RunLive({ initial, extensionId }: { initial: RunView; extensionI
 
   const apply = useCallback((next: RunView) => {
     const msg = changeOf(viewRef.current, next);
+    if (viewRef.current.run.status !== next.run.status) router.refresh(); // lane rules #11: the server-rendered trail follows the run
     viewRef.current = next;
     setV(next);
     if (msg) setAnnounce(msg);
-  }, []);
+  }, [router]);
 
   const refresh = useCallback(async (): Promise<boolean> => {
     try {

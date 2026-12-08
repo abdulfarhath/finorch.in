@@ -1,8 +1,9 @@
 /**
  * Lane rules #11: the run's audit trail, written beside each logged step (loop.ts `rec`, training.ts saveStep) and each
  * gate. Names and labels only (R2/R3): the value is named (`session.x`), the target is the step's saved label, and a
- * label that is the text of a session value (`valueHashes`) is left out. The trail never breaks a run: a refused
- * (value-like) row is logged and skipped; a database error still fails the transaction like any step write.
+ * label that is the text of a session value (`valueHashes`) is left out. The trail never breaks a run: the write runs
+ * in a savepoint, so a refused (value-like) row or ANY database error (e.g. a seq clash of two writers) is logged
+ * and skipped, and the caller's transaction (step, gate) goes on.
  */
 import { addTrail, TrailError, type StepRecord, type Tx, type TrailInput } from "@orchesh/db";
 import { SESSION_FILE_RE, SESSION_VALUE_RE, type RecipeStep } from "@orchesh/shared";
@@ -25,12 +26,11 @@ export function trailOfStep(step: RecipeStep | undefined, stepId: string, row: P
   };
 }
 
-/** Writes a trail row; a refused row is logged (name only) and skipped. */
+/** Writes a trail row in a savepoint; any failure is logged (error name only) and skipped, never thrown. */
 export async function writeTrail(t: Tx, runId: string, userId: string, i: TrailInput): Promise<void> {
   try {
-    await addTrail(t, runId, userId, i);
+    await t.transaction((sp) => addTrail(sp as Tx, runId, userId, i));
   } catch (e) {
-    if (!(e instanceof TrailError)) throw e;
-    console.error(`engine: trail row refused for run ${runId}: ${e.message}`);
+    console.error(`engine: trail row skipped for run ${runId}: ${e instanceof TrailError ? e.message : e instanceof Error ? e.name : "error"}`);
   }
 }

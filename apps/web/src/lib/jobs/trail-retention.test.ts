@@ -30,6 +30,10 @@ test("old trail rows go by the user's setting; 0 keeps them; the run's newer row
     await put(4, 900);
     assert.equal(await deleteExpiredTrails(w.db.jobs), 0, "0: nothing is deleted by age");
     assert.equal(await count(), 2);
+    // An absurd stored value must not break the job (the int cast would overflow): it counts as "not set" (default 90).
+    await mk('{"trailRetentionDays": "99999999999"}');
+    await put(5, 200);
+    assert.equal(await deleteExpiredTrails(w.db.jobs), 2, "a 11-digit setting is ignored, the default applies");
     void runTrail;
   } finally {
     await w.close();
