@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MapColumn } from "@orchesh/shared";
-import { MAX_PROBLEMS, parseDate, parseNumber, parsePercent, problemLines, validateRows } from "./validate.ts";
+import { MAX_PROBLEMS, dateOrderOf, parseDate, parseNumber, parsePercent, problemLines, validateRows } from "./validate.ts";
 
 const col = (field: string, type: MapColumn["type"]): MapColumn => ({ header: field, field, type });
 const COLS = [col("inv", "id"), col("date", "date"), col("amount", "money"), col("gst", "percent"), col("party", "text")];
@@ -103,4 +103,51 @@ test("problemLines: plain short English", () => {
   const lim = problemLines(Array.from({ length: 12 }, (_, i) => ({ kind: "bad_date" as const, row: i + 1, col: `c${i}` })), 3);
   assert.equal(lim.length, 4);
   assert.equal(lim[3], "and 9 more problems");
+});
+
+const DATE_COL = [col("d", "date")];
+const dates = (...c: string[]) => c.map((x) => [x]);
+
+test("M11 date order is decided per column: a day above 12 means day-first", () => {
+  const v = validateRows(DATE_COL, dates("13/02/2026", "03/04/2026"));
+  assert.deepEqual(v.rows.map((r) => r[0]), ["2026-02-13", "2026-04-03"]);
+  assert.ok(!v.problems.some((p) => p.kind === "ambiguous_date" || p.kind === "bad_date"));
+});
+
+test("M11 a second part above 12 means month-first for the whole column", () => {
+  const v = validateRows(DATE_COL, dates("02/13/2026", "03/04/2026"));
+  assert.deepEqual(v.rows.map((r) => r[0]), ["2026-02-13", "2026-03-04"]);
+});
+
+test("M11 both orders in one column: the minority cells are bad_date", () => {
+  const v = validateRows(DATE_COL, dates("13/02/2026", "14/02/2026", "02/13/2026", "03/04/2026"));
+  assert.deepEqual(v.problems.filter((p) => p.kind === "bad_date").map((p) => p.row), [3]);
+  assert.equal(v.rows[2]![0], "02/13/2026");
+  assert.equal(v.rows[3]![0], "2026-04-03");
+});
+
+test("M11 all ambiguous: day-first, one ambiguous_date problem with plain words", () => {
+  const v = validateRows(DATE_COL, dates("03/04/2026", "05/06/2026"));
+  assert.deepEqual(v.rows.map((r) => r[0]), ["2026-04-03", "2026-06-05"]);
+  assert.deepEqual(v.problems.filter((p) => p.kind === "ambiguous_date"), [{ kind: "ambiguous_date", col: "d" }]);
+  assert.deepEqual(problemLines(v.problems), ["Dates in d could be day-first or month-first; read as day-first."]);
+  assert.equal(dateOrderOf(["05/05/2026"]).ambiguous, false); // same parts: not ambiguous
+});
+
+test("M11 a trailing time part is ignored", () => {
+  assert.equal(parseDate("05/04/2026 10:30"), "2026-04-05");
+  assert.equal(parseDate("05/04/2026 10:30:15 PM"), "2026-04-05");
+  assert.equal(parseDate("2026-04-05T10:30:00Z"), "2026-04-05");
+  assert.equal(parseDate("5 Apr 2026 09:00"), "2026-04-05");
+  assert.equal(parseDate("05/04/2026", "mdy"), "2026-05-04");
+});
+
+test("H5 a stop other than end or limit is one partial problem; plain line, no values", () => {
+  for (const stop of ["end", "limit"]) assert.ok(!validateRows(COLS, [], { stop }).problems.some((p) => p.kind === "partial"));
+  for (const stop of ["next_failed", "repeat", "max_pages"]) {
+    const v = validateRows([col("a", "text")], [["x"]], { stop });
+    assert.deepEqual(v.problems, [{ kind: "partial" }]);
+    assert.deepEqual(problemLines(v.problems), ["Only part of the table was read: the next page did not open."]);
+  }
+  assert.deepEqual(validateRows([col("a", "text")], [["x"]]).problems, []);
 });

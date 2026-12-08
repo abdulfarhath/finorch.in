@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EXTRACT_LIMITS, type ExtractionMap, type ExtractPort, type ReadResult } from "@orchesh/shared";
-import { runExtract } from "./driver";
+import { runExtract, SETTLE_TRIES } from "./driver";
 
 const map = (max = 50, paginate = true): ExtractionMap => ({
   v: 1, source: { kind: "table", headers: ["A"], index: 0 }, columns: [{ header: "A", field: "a", type: "text" }],
@@ -34,7 +34,7 @@ test("3 pages then next disabled: all rows", async () => {
 
 test("a repeated page_key stops and the repeated rows are not added", async () => {
   const { p } = port([page(1, "enabled"), page(2, "enabled"), page(2, "enabled")]);
-  const o = await runExtract(p, map());
+  const o = await runExtract(p, map(), { settleMs: 0 });
   assert.equal(o.stop, "repeat");
   assert.equal(o.pages, 2);
   assert.equal(o.rows.length, 4);
@@ -88,4 +88,32 @@ test("no_source, bad_map and read errors stop without values; missing is collect
 test("missing headers from a good read are kept", async () => {
   const o = await runExtract(port([page(1, "absent", 1, { missing: ["B"] })]).p, map());
   assert.deepEqual(o.missing, ["B"]);
+});
+
+test("after next, the same page is re-read until the new page shows (slow load)", async () => {
+  const { p } = port([page(1, "enabled"), page(1, "enabled"), page(1, "enabled"), page(2, "disabled")]);
+  const o = await runExtract(p, map(), { settleMs: 0 });
+  assert.equal(o.stop, "end");
+  assert.equal(o.pages, 2);
+  assert.equal(o.rows.length, 4);
+});
+
+test("after next, a read that fails while the page loads is retried", async () => {
+  const bad: ReadResult = { ok: false, error: "no_page", missing: [], rows: [], next: "absent", page_key: key(0) };
+  const { p } = port([page(1, "enabled"), new Error("no receiver"), bad, page(2, "disabled")]);
+  const o = await runExtract(p, map(), { settleMs: 0 });
+  assert.equal(o.stop, "end");
+  assert.equal(o.pages, 2);
+});
+
+test("after next, a page that never changes is repeat after SETTLE_TRIES reads; a page that never loads is its error", async () => {
+  let reads = 0;
+  const same: ExtractPort = { scan: async () => undefined, read: async () => { reads++; return page(1, "enabled"); }, next: async () => true };
+  const o = await runExtract(same, map(), { settleMs: 0 });
+  assert.equal(o.stop, "repeat");
+  assert.equal(reads, 1 + SETTLE_TRIES);
+  const bad: ReadResult = { ok: false, error: "no_page", missing: [], rows: [], next: "absent", page_key: key(0) };
+  const o2 = await runExtract(port([page(1, "enabled"), bad]).p, map(), { settleMs: 0 });
+  assert.equal(o2.stop, "no_page" as never);
+  assert.equal(o2.pages, 1);
 });

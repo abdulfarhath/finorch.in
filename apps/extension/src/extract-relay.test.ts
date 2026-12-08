@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type OutFrame, type ServerFrame, zExtractionMap, zServerFrame } from "@orchesh/shared";
-import { relayExtract, type ExtractDeps } from "./extract-relay.ts";
+import { READ_RETRIES, relayExtract, type ExtractDeps } from "./extract-relay.ts";
 
 const map = zExtractionMap.parse({
   v: 1, source: { kind: "table", headers: ["A"], index: 0 }, columns: [{ header: "A", field: "a", type: "text" }], format: "csv",
@@ -73,4 +73,34 @@ test("protocol: the extract frame and its reply parse; read and next need a map"
   assert.ok(zClientFrame.safeParse(ok).success);
   assert.ok(!zClientFrame.safeParse({ ...ok, error: "Has Spaces" }).success);
   assert.ok(!zClientFrame.safeParse({ ...ok, result: { ok: true } }).success);
+});
+
+test("read right after a successful next is retried while the new page loads", async () => {
+  let t = 1_000_000;
+  const n = deps({ answer: { ok: true, clicked: true }, now: () => t, sleep: async (ms) => { t += ms; } });
+  await relayExtract(frame("next"), n.d);
+  const result = { ok: true, missing: [], rows: [["x"]], next: "absent", page_key: KEY };
+  let calls = 0;
+  const sent: OutFrame[] = [];
+  const d: ExtractDeps = {
+    ...n.d,
+    send: (f) => { sent.push(f); },
+    ask: async () => { if (++calls < 3) throw new Error("Could not establish connection. Receiving end does not exist."); return { ok: true, result }; },
+  };
+  await relayExtract(frame("read"), d);
+  assert.equal(calls, 3);
+  assert.deepEqual(sent, [{ t: "extract_reply", req_id: "req-12345678", ok: true, result }]);
+  // a page that never comes back: bounded retries, then the error
+  calls = 0;
+  sent.length = 0;
+  d.ask = async () => { calls++; throw new Error("gone"); };
+  await relayExtract(frame("read"), d);
+  assert.equal(calls, READ_RETRIES);
+  assert.deepEqual(sent, [{ t: "extract_reply", req_id: "req-12345678", ok: false, error: "no_page" }]);
+  // long after the next: no retry
+  t += 60_000;
+  calls = 0;
+  sent.length = 0;
+  await relayExtract(frame("read"), d);
+  assert.equal(calls, 1);
 });

@@ -24,6 +24,9 @@ export interface ExtractDeps {
   /** chrome.tabs.sendMessage to the top frame. */
   ask(tabId: number, msg: unknown): Promise<unknown>;
   send(frame: OutFrame): void;
+  /** Test hooks: the clock and the wait between read retries. */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
@@ -32,23 +35,50 @@ const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
     p.then((v) => { clearTimeout(t); res(v); }, (e: unknown) => { clearTimeout(t); rej(e instanceof Error ? e : new Error("failed")); });
   });
 
+/**
+ * After a next click the tab may navigate: its content script is gone for a moment and the next `read` finds no
+ * receiver. A read within this window of a successful next is retried a few times.
+ */
+export const NEXT_WINDOW_MS = 20_000;
+export const READ_RETRIES = 5;
+export const READ_RETRY_MS = 600;
+let lastNextAt = -Infinity;
+
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 export async function relayExtract(f: ExtractFrame, d: ExtractDeps): Promise<void> {
-  const fail = (error: string) => d.send({ t: "extract_reply", req_id: f.req_id, ok: false, error });
-  try {
-    if (f.op !== "scan" && !f.map) return fail("bad_request");
-    if (f.op === "next" && (await d.gateOpen())) return fail("gate");
-    const tabId = await d.findTab();
-    if (tabId === undefined) return fail("no_page");
-    const msg = f.op === "scan" ? { type: "extract_scan" } : { type: f.op === "read" ? "extract_read" : "extract_next", map: f.map };
-    const parsed = zPageReply.safeParse(await withTimeout(d.ask(tabId, msg), EXTRACT_TIMEOUT_MS[f.op]));
-    if (!parsed.success) return fail("bad_reply");
-    const r = parsed.data;
-    if (!r.ok) return fail(/^[a-z_]{1,40}$/.test(r.error) ? r.error : "read_failed");
-    if ("structure" in r && f.op === "scan") return d.send({ t: "extract_reply", req_id: f.req_id, ok: true, structure: r.structure });
-    if ("result" in r && f.op === "read") return d.send({ t: "extract_reply", req_id: f.req_id, ok: true, result: r.result });
-    if ("clicked" in r && f.op === "next") return d.send({ t: "extract_reply", req_id: f.req_id, ok: true, clicked: r.clicked });
-    fail("bad_reply");
-  } catch {
-    fail("no_page"); // no error text: it could quote page content
+  const reply = (extra: { ok: false; error: string } | { ok: true; structure: z.infer<typeof zPageStructure> } | { ok: true; result: z.infer<typeof zReadResult> } | { ok: true; clicked: boolean }): OutFrame =>
+    ({ t: "extract_reply", req_id: f.req_id, ...extra }) as OutFrame;
+  const fail = (error: string) => reply({ ok: false, error });
+  const attempt = async (): Promise<OutFrame> => {
+    try {
+      if (f.op !== "scan" && !f.map) return fail("bad_request");
+      if (f.op === "next" && (await d.gateOpen())) return fail("gate");
+      const tabId = await d.findTab();
+      if (tabId === undefined) return fail("no_page");
+      const msg = f.op === "scan" ? { type: "extract_scan" } : { type: f.op === "read" ? "extract_read" : "extract_next", map: f.map };
+      const parsed = zPageReply.safeParse(await withTimeout(d.ask(tabId, msg), EXTRACT_TIMEOUT_MS[f.op]));
+      if (!parsed.success) return fail("bad_reply");
+      const r = parsed.data;
+      if (!r.ok) return fail(/^[a-z_]{1,40}$/.test(r.error) ? r.error : "read_failed");
+      if ("structure" in r && f.op === "scan") return reply({ ok: true, structure: r.structure });
+      if ("result" in r && f.op === "read") return reply({ ok: true, result: r.result });
+      if ("clicked" in r && f.op === "next") {
+        if (r.clicked) lastNextAt = (d.now ?? Date.now)();
+        return reply({ ok: true, clicked: r.clicked });
+      }
+      return fail("bad_reply");
+    } catch {
+      return fail("no_page"); // no error text: it could quote page content
+    }
+  };
+  let out = await attempt();
+  if (f.op === "read" && (d.now ?? Date.now)() - lastNextAt < NEXT_WINDOW_MS) {
+    const sleep = d.sleep ?? defaultSleep;
+    for (let i = 1; i < READ_RETRIES && "ok" in out && out.ok === false; i++) {
+      await sleep(READ_RETRY_MS);
+      out = await attempt();
+    }
   }
+  d.send(out);
 }
