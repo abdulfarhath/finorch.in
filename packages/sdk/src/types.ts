@@ -33,7 +33,8 @@ export interface Run {
   mode: string;
   created_at: string;
   ended_at: string | null;
-  browser: "server" | "waiting";
+  /** server = the FINORCH browser; owner = the owner's own Chrome; waiting = no browser has taken it yet. */
+  browser: "server" | "owner" | "waiting";
 }
 
 export interface Step {

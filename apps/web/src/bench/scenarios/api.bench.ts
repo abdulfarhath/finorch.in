@@ -7,6 +7,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { and, auditLog, eq, gateEvents, isNull, publicApiKeys, rules, runs, runValues, sql, uuidv7, webhookEndpoints, webhookEvents, withUser, workSessions } from "@orchesh/db";
 import { verifyWebhook, WebhookVerificationError } from "@finorch/sdk";
 import { appDb, dbFor } from "@/lib/db";
@@ -325,26 +326,26 @@ scenario("webhook-signature-verifies", { world: NO_ROTATE }, async (w) => {
   await deliverDue(dbFor("JOBS_DATABASE_URL"), { post, now: () => new Date(t0), rand: () => 0.5 });
   const first = sent.find((s) => JSON.parse(s.body).data.run.id === started.json.id);
   assert.ok(first, "the run.queued event was sent");
-  const ev = verifyWebhook({ payload: first.body, header: first.headers["finorch-signature"] ?? null, secret: hook.secret, now: () => t0 });
+  const ev = verifyWebhook({ payload: first.body, headers: first.headers, secret: hook.secret, now: () => t0 });
   assert.equal(ev.type, "run.queued");
-  assert.equal(first.headers["finorch-webhook-id"], ev.id, "the id header is the event id");
-  assert.throws(() => verifyWebhook({ payload: first.body.replace("queued", "done"), header: first.headers["finorch-signature"]!, secret: hook.secret, now: () => t0 }), WebhookVerificationError, "a changed body fails");
-  assert.throws(() => verifyWebhook({ payload: first.body, header: first.headers["finorch-signature"]!, secret: "whsec_wrong", now: () => t0 }), WebhookVerificationError, "another secret fails");
-  assert.throws(() => verifyWebhook({ payload: first.body, header: first.headers["finorch-signature"]!, secret: hook.secret, now: () => t0 + 301_000 }), WebhookVerificationError, "a replay after 5 minutes fails");
+  assert.equal(first.headers["webhook-id"], ev.id, "the id header is the event id");
+  assert.throws(() => verifyWebhook({ payload: first.body.replace("queued", "done"), headers: first.headers, secret: hook.secret, now: () => t0 }), WebhookVerificationError, "a changed body fails");
+  assert.throws(() => verifyWebhook({ payload: first.body, headers: first.headers, secret: `whsec_${Buffer.alloc(32, 9).toString("base64")}`, now: () => t0 }), WebhookVerificationError, "another secret fails");
+  assert.throws(() => verifyWebhook({ payload: first.body, headers: first.headers, secret: hook.secret, now: () => t0 + 301_000 }), WebhookVerificationError, "a replay after 5 minutes fails");
   const [row] = await w.db.owner.select().from(webhookEvents).where(eq(webhookEvents.id, ev.id));
   assert.equal(row?.status, "pending", "a 500 is retried");
   assert.equal(row?.attempts, 1);
-  assert.ok(row!.nextAttemptAt.getTime() >= t0 + 20_000, "with backoff");
+  assert.ok(row!.nextAttemptAt.getTime() >= t0 + 4_000, "with backoff (first wait about 5 s)");
   // Not due yet: nothing is sent again.
   const n = sent.length;
-  await deliverDue(dbFor("JOBS_DATABASE_URL"), { post, now: () => new Date(t0 + 1000) });
-  assert.equal(sent.filter((s) => s.headers["finorch-webhook-id"] === ev.id).length, 1, "not before its backoff");
+  await deliverDue(dbFor("JOBS_DATABASE_URL"), { post, now: () => new Date(t0 + 1000) }); // before the ~5 s wait
+  assert.equal(sent.filter((s) => s.headers["webhook-id"] === ev.id).length, 1, "not before its backoff");
   fail = false;
   await deliverDue(dbFor("JOBS_DATABASE_URL"), { post, now: () => new Date(t0 + 3_600_000) });
-  const retry = sent.slice(n).find((s) => s.headers["finorch-webhook-id"] === ev.id);
+  const retry = sent.slice(n).find((s) => s.headers["webhook-id"] === ev.id);
   assert.ok(retry, "retried after the backoff");
   assert.equal(retry.body, first.body, "the retry sends the same bytes");
-  assert.ok(verifyWebhook({ payload: retry.body, header: retry.headers["finorch-signature"]!, secret: hook.secret, now: () => t0 + 3_600_000 }), "the retry is signed with a fresh time");
+  assert.ok(verifyWebhook({ payload: retry.body, headers: retry.headers, secret: hook.secret, now: () => t0 + 3_600_000 }), "the retry is signed with a fresh time");
   const [done] = await w.db.owner.select().from(webhookEvents).where(eq(webhookEvents.id, ev.id));
   assert.equal(done?.status, "delivered");
   assert.ok(!JSON.stringify(await w.db.owner.select().from(webhookEndpoints).where(eq(webhookEndpoints.id, hook.id))).includes(hook.secret), "the secret is stored sealed");
@@ -360,17 +361,25 @@ scenario("webhook-ssrf-refused", {}, async (w) => {
     await assert.rejects(() => add(url, [...ips]), WebhookError, `${url} is refused`);
   }
   assert.equal((await w.db.owner.select().from(webhookEndpoints).where(eq(webhookEndpoints.userId, w.user.id))).length, 0, "no endpoint was kept");
-  // At send time the address is checked again and the connection is pinned to it: a name that now points inside fails, nothing is sent.
+  // At send time the URL is checked again AND the connection is pinned: a name that answers a public address at the
+  // check and a private one at connect (DNS rebinding) is refused in the connect lookup; nothing is sent.
   const ok = await add("https://rebind.example.com/x", ["93.184.216.34"]);
-  await w.db.owner.insert(webhookEvents).values({ userId: w.user.id, endpointId: ok.id, runId: uuidv7(), type: "run.done" });
-  let connected = 0;
-  await deliverDue(dbFor("JOBS_DATABASE_URL"), {
-    post: (url, o) => safePost(url, { ...o, resolve: async () => ["127.0.0.1"], transport: (() => { connected++; throw new Error("must not connect"); }) as never }),
-  });
-  assert.equal(connected, 0, "no connection to a private address");
+  await w.db.owner.insert(webhookEvents).values({ userId: w.user.id, endpointId: ok.id, runId: uuidv7(), type: "run.done", runStatus: "done" });
+  let asked = 0;
+  const rebind = async () => (++asked === 1 ? ["93.184.216.34"] : ["127.0.0.1"]);
+  const seen: string[] = [];
+  const transport = ((opts: { hostname?: string; lookup?: (h: string, o: object, cb: (e: Error | null, a?: unknown) => void) => void }, cb: unknown) => {
+    void cb;
+    const req = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void; write: () => void; setTimeout: () => void };
+    req.write = () => undefined; req.setTimeout = () => undefined; req.destroy = () => undefined;
+    req.end = () => opts.lookup!(opts.hostname ?? "rebind.example.com", {}, (e) => { seen.push((e as NodeJS.ErrnoException | null)?.code ?? "connected"); req.emit("error", e ?? new Error("connected")); });
+    return req;
+  }) as never;
+  await deliverDue(dbFor("JOBS_DATABASE_URL"), { post: (url, o) => safePost(url, { ...o, resolve: rebind, transport }) });
+  assert.deepEqual(seen, ["ESSRF"], "the connect lookup refused the private address");
   const [ev] = await w.db.owner.select().from(webhookEvents).where(eq(webhookEvents.endpointId, ok.id));
-  assert.equal(ev?.status, "pending");
-  assert.match(ev?.lastError ?? "", /not allowed|refused|blocked/i, `the reason is kept: ${ev?.lastError}`);
+  assert.equal(ev?.status, "pending", "not delivered; retried later");
+  assert.equal(ev?.lastError, "address not allowed", "the reason is kept");
 });
 
 // ── idempotency and rate limit ───────────────────────────────────────────────────────────────────────────────────
