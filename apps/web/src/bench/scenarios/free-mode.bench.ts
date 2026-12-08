@@ -5,12 +5,13 @@
  */
 import "../harness/env";
 import assert from "node:assert/strict";
-import { and, auditLog, eq, gateEvents, isNull, memories, rules, runs, sql, withUser, workSessions } from "@orchesh/db";
+import { and, auditLog, eq, gateEvents, isNull, memories, rules, runs, sql, users, withUser, workSessions } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { userSession } from "@/lib/orchestrator-chat";
 import { startTrainingRun } from "@/lib/engine/api";
 import { approveCheck } from "@/lib/engine/approve";
 import { autoAllowSite } from "@/lib/rules";
+import { freeMode, setFreeMode } from "@/lib/policy";
 import { beginExtend, canExtend } from "@/lib/engine/extend";
 import { putTaskState } from "@orchesh/db";
 import { scopeRunValues } from "@/lib/start-values";
@@ -304,6 +305,18 @@ scenario("free-mode-gov-replay-submit-still-asks", { invariants: { skip: ["I6"] 
     assert.ok(await w.human.button(/^Yes/), "Click Submit? [Yes] is asked");
     assert.equal((await autoRows(w, "run.approve_click")).length, 0);
   });
+});
+
+// The switch is one jsonb merge: the user's other settings are kept, and one audit row is written.
+scenario("free-mode-save-merges-settings-and-audits", {}, async (w) => {
+  await w.db.owner.execute(sql`update users set settings = ${JSON.stringify({ x: 1 })}::jsonb where id = ${w.user.id}`);
+  assert.equal(await w.as(() => withUser(appDb(), w.user.id, (tx) => setFreeMode(tx, w.user.id, false))), true);
+  const [u] = await w.db.owner.select({ settings: users.settings }).from(users).where(eq(users.id, w.user.id));
+  assert.deepEqual(u?.settings, { x: 1, freeMode: false }, "x is kept next to freeMode");
+  assert.equal(await w.as(() => withUser(appDb(), w.user.id, (tx) => freeMode(tx, w.user.id))), false);
+  assert.equal((await audits(w, "settings.free_mode")).filter((r) => /off/.test(r.target ?? "")).length, 1, "one audit row");
+  await w.as(() => withUser(appDb(), w.user.id, (tx) => setFreeMode(tx, w.user.id, true)));
+  assert.equal((await audits(w, "settings.free_mode")).length, 2);
 });
 
 scenario("new-site-auto-allowed", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {

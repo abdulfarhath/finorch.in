@@ -21,13 +21,15 @@ test("modeForHosts: a government host is prepare unless ORCHESH_GOV_AUTOMATION=f
   } finally { if (old === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = old; }
 });
 
-test("freeHostsOk: free mode may approve only on known, clean, non-gov, non-payment hosts; no host = it asks", () => {
-  assert.equal(freeHostsOk(["web.whatsapp.com", "localhost:3100"]), true);
-  assert.equal(freeHostsOk([]), false, "no host");
-  assert.equal(freeHostsOk([undefined, null, ""]), false, "no known host");
-  assert.equal(freeHostsOk(["web.whatsapp.com", "reg.gov.in"]), false, "one gov host in the list");
-  assert.equal(freeHostsOk(["checkout.shop.test"]), false, "a payment host");
-  assert.equal(freeHostsOk(["bad host!"]), false, "not a clean hostname");
+test("freeHostsOk: free mode may approve only with the live page host known, clean, non-gov, non-payment; no host = it asks", () => {
+  assert.equal(freeHostsOk("web.whatsapp.com", ["localhost:3100"]), true);
+  assert.equal(freeHostsOk(undefined, ["web.whatsapp.com"]), false, "no page host, even with known domains");
+  assert.equal(freeHostsOk(null), false);
+  assert.equal(freeHostsOk("", ["web.whatsapp.com"]), false);
+  assert.equal(freeHostsOk("web.whatsapp.com", ["reg.gov.in"]), false, "a gov domain in the run");
+  assert.equal(freeHostsOk("reg.gov.in"), false, "the page is a gov host");
+  assert.equal(freeHostsOk("checkout.shop.test"), false, "a payment host");
+  assert.equal(freeHostsOk("bad host!"), false, "not a clean hostname");
   assert.equal(isPayHost("pay.test"), true);
   assert.equal(isPayHost("shop.test"), false);
 });

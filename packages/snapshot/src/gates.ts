@@ -26,6 +26,13 @@ export interface GateScan {
 
 const K = zGateKind.enum;
 
+// D-free (8 Dec, "Pay stays mine"): the ONE payment rule. Action phrases count anywhere in a label; the short purchase words
+// count only when they are (nearly) the whole label ("Buy now", "Subscribe", "Check out"), so "Check out this video", "Buy me a
+// coffee", "Payments", "Payment history" and "Transfer chat" are not payments. `payment` counts only inside an action phrase.
+const PAY_SHORT = "buy(?: now)?|check ?out|book now|donate|transfer|purchase|subscribe(?: now)?|upgrade(?: now)?|renew(?: now)?|order now|start (?:free )?trial|get tickets|reserve|repay";
+const PAY_PHRASE = "pay|proceed to pay(?:ment)?|e-?payment|net ?banking|upi|debit card|credit card|payment gateway|(?:make|confirm|complete|submit|approve|authori[sz]e|continue to|proceed to|send) (?:the |your |a )?payments?|(?:place|confirm|complete)(?: the| your)? (?:order|purchase|booking)|submit (?:the )?order|(?:make|send|transfer) (?:money|funds)";
+const PAYMENT_RE = new RegExp(`\\b(?:${PAY_PHRASE})\\b|^\\s*(?:${PAY_SHORT})(?:\\s+(?:now|today))?(?:\\s+[₹$€£]?\\d[\\d.,]*)?[\\s!.]*$`, "i");
+const PAY_SHORT_WORD = new RegExp(`\\b(?:${PAY_SHORT}|payments?|paying)\\b`, "i"); // rule sentences only: "payment" here is the rule talking about paying
 // Most specific first: a label belongs to the first rule it matches
 // ("Submit with DSC" is DSC, "Aadhaar OTP" is AADHAAR, "Sign In" is LOGIN, a bare "Submit" is SUBMIT).
 // English + common Indian portal wording (GST, income tax, MCA).
@@ -38,13 +45,17 @@ const RULES: readonly { kind: GateKind; re: RegExp }[] = [
   { kind: K.OTP, re: /\b(otp|one[- ]time (password|passcode|pin)|verification code)\b/i },
   { kind: K.CAPTCHA, re: /(captcha|characters (shown|in the (image|picture))|security code|type the (text|code) (shown|in))/i },
   // D-free (8 Dec, "Pay stays mine"): the ONE payment rule. Above SUBMIT, so "Submit payment" is a payment, never a plain submit.
-  { kind: K.PAYMENT, re: /\b(pay(ments?|ing)?|proceed to pay(ment)?|e-?payment|net ?banking|upi|debit card|credit card|(place|confirm|complete)( the| your)? (order|purchase|booking|payment)|buy( now)?|check ?out|book now|donate|(make|send|transfer) (money|payment|funds)|submit (the )?(payment|order))\b|^\s*transfer\s*$/i },
+  { kind: K.PAYMENT, re: PAYMENT_RE },
   { kind: K.LOGIN, re: /\b(log ?in|sign[ -]?in)\b/i },
   { kind: K.SUBMIT, re: /\b(submit|final submission|file (now|return|form)|proceed to file)\b/i },
 ];
 const kindOf = (label: string) => RULES.find((r) => r.re.test(label))?.kind;
 /** The gate kind the rule set gives to any text (a rule sentence, a label), or undefined. The same RULES, no second list. */
-export const gateKindOfText = kindOf;
+export const gateKindOfText = (text: string): GateKind | undefined => {
+  const k = kindOf(text);
+  if (k && k !== K.SUBMIT && k !== K.LOGIN) return k;
+  return PAY_SHORT_WORD.test(text) ? K.PAYMENT : k; // a rule sentence ("ask before Purchase / Renew") holds the short words anywhere
+};
 
 // A non-secret textbox is a gate box only for these kinds; "Aadhaar Number" and the like are normal fields.
 const TEXTBOX_KINDS = new Set<GateKind>([K.CAPTCHA, K.OTP, K.EVC]);

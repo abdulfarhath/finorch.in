@@ -13,6 +13,7 @@
  * sets it, so every old scenario keeps testing the restrictions; a bench that tests free mode switches it ON per user).
  */
 import { eq, rulesFor, sql, users, type MemoryRow, type Tx } from "@orchesh/db";
+import { auditAs } from "./audit";
 import { asksBeforeSend } from "./memory/memory";
 
 /** The value of `FINORCH_FREE_DEFAULT`: "off" = a user with no stored choice is OFF. Anything else (unset too) = ON. */
@@ -44,3 +45,12 @@ export async function rulesForUser(tx: Tx, userId: string, o: Parameters<typeof 
 /** The actor and words every free-mode auto-approval writes to the audit row. */
 export const FREE_ACTOR = "code";
 export const FREE_DETAIL = "auto (free mode)";
+
+/** Saves the switch: ONE atomic jsonb merge (the other settings are kept; no read-modify-write) and one audit row. False = no such user. */
+export async function setFreeMode(tx: Tx, userId: string, on: boolean): Promise<boolean> {
+  const done = await tx.update(users).set({ settings: sql`coalesce(${users.settings}, '{}'::jsonb) || ${JSON.stringify({ freeMode: on })}::jsonb` })
+    .where(eq(users.id, userId)).returning({ id: users.id });
+  if (done.length === 0) return false;
+  await auditAs(tx, { userId, actor: "user" }, "settings.free_mode", userId, on ? "on" : "off");
+  return true;
+}

@@ -102,11 +102,12 @@ export const isPayHost = (host: string): boolean => PAY_HOST.test(host.trim().to
 
 /**
  * D-free (8 Dec, "Pay stays mine"): may free mode approve a Send / Submit / File in code for a run on these hosts? Only with at
- * least one known host, every host a clean hostname, and none a government portal (R12) or a payment host. Fails closed.
+ * the live page host known, every host a clean hostname, and none a government portal (R12) or a payment host. Fails closed.
  */
-export function freeHostsOk(hosts: readonly (string | null | undefined)[]): boolean {
-  const hs = hosts.filter((h): h is string => !!h && h.trim() !== "");
-  return hs.length > 0 && hs.every((h) => {
+export function freeHostsOk(page: string | null | undefined, more: readonly (string | null | undefined)[] = []): boolean {
+  if (!page || page.trim() === "") return false; // the live page host is required: with none (even with known domains) it asks
+  const hs = [page, ...more].filter((h): h is string => !!h && h.trim() !== "");
+  return hs.every((h) => {
     const b = bareHost(h.replace(/:\d+$/, ""));
     return b !== null && !isGovHost(b) && !PAY_HOST.test(b);
   });

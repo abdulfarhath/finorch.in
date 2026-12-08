@@ -462,7 +462,7 @@ async function handToHuman(st: RunState, kind: HandoverKind, stepId: string | nu
     // M12 J3 (D-cc2): a saved approve step asks the same question again ("Click Submit on <site>?"); a replay never
     // clicks it without the user's Yes. One card per gate opened.
     // D-free (8 Dec, "Pay stays mine"): free mode ON approves a Send / Submit / File in code, never a PAYMENT, and never on a government portal (R12).
-    const free = (await freeMode(t, st.userId)) && freeHostsOk([...st.recipe.domains, st.host]);
+    const free = (await freeMode(t, st.userId)) && freeHostsOk(st.host, st.recipe.domains);
     const approve = mayApprove(kind) ? approveTargetOf(st.recipe.steps.find((s) => s.id === stepId)) : undefined;
     // D-rev34: the approve button's label rides on the run row, for the controller's engineAway line (no engine here).
     const label = approve?.label?.replace(/\s+/g, " ").trim().slice(0, 40) || undefined;

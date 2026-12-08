@@ -1559,7 +1559,7 @@ async function openTrainingGate(l: Live, kind: HandoverKind, o: { announce: bool
   // M1: it needs a known, clean host that is not a gov or payment host (the tab, the page, the run's domains, the start URL); no host = it asks.
   const cur0 = await current(l);
   const free = (await db(l, (t) => freeMode(t, l.userId))) &&
-    freeHostsOk([l.host, host, ...(cur0?.tr.domains ?? []), cur0?.tr.startUrl ? openHost(cur0.tr.startUrl) : null]);
+    freeHostsOk(l.host, [host, ...(cur0?.tr.domains ?? []), cur0?.tr.startUrl ? openHost(cur0.tr.startUrl) : null]);
   await db(l, async (t) => {
     // D-rev12 (R2): an approve label that holds a session value is not kept (cards, saved step, signed script).
     const held = kind === "SUBMIT" && o.target?.label !== undefined ? await runValueHashes(t, l.runId) : new Set<string>();
