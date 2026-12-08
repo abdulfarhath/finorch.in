@@ -1,7 +1,13 @@
 import type { Tx } from "@orchesh/db";
 
 // shortcut: stub until lane/free lands (the real lib/policy.ts is published by that lane and replaces this file) — upgrade: read the user's Free mode switch
-export async function freeMode(_tx: Tx, _userId: string): Promise<boolean> { return false; }
+let freeOverride: boolean | null = null;
+export async function freeMode(_tx: Tx, _userId: string): Promise<boolean> { return freeOverride ?? false; }
+/**
+ * Tests: force free mode on / off (null = the stub's default, off). A hook for the quality gate rows; lane/free's real
+ * policy.ts can adopt the same name (or the rows switch to its per-user setting), nothing else in the stub changes.
+ */
+export const setFreeModeForTest = (v: boolean | null): void => { freeOverride = v; };
 
 /**
  * Quality first (owner decision 8 Dec 2026): the one switch for the quality layer: the model map (lib/ai/models.ts),

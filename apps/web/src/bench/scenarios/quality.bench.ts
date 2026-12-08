@@ -6,8 +6,11 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { setQualityFirst } from "@/lib/policy";
-import { lastRun, runSkill, savedSubagent, waOrder, ytOrder } from "../harness/flows";
+import { setFreeModeForTest, setQualityFirst } from "@/lib/policy";
+import { modeForHosts } from "@/lib/gov";
+import { SIM } from "../../../../simulator/src/pages";
+import { q as sql } from "../harness/checks";
+import { lastCard, lastRun, runSkill, savedSubagent, waOrder, ytOrder } from "../harness/flows";
 import { decodePng } from "@/lib/ai/png";
 import { MODEL_IDS } from "@/lib/ai/models";
 import { verifyBlack } from "@orchesh/snapshot";
@@ -15,6 +18,10 @@ import { scenario, type ScenarioOptions } from "../harness/scenario";
 import type { World } from "../harness/world";
 
 const WA = "message chinnu saying hi on whatsapp";
+const LITE_VALUES = {
+  "session.username": { value: SIM.username, label: "Username" },
+  "session.pan": { value: "ABCPE1234F", label: "PAN" },
+};
 
 /** A scenario with quality mode on (or off) for its body. */
 export function q(name: string, o: ScenarioOptions, fn: (w: World, t: TestContext) => Promise<void>, on = true): void {
@@ -84,6 +91,140 @@ q("full-snapshot-no-cut-in-quality", { world: { wa: { contacts: Array.from({ len
   assert.doesNotMatch(first.text, /more elements not shown|more links \/ texts like these/, "no cut line");
 });
 
+
+// ── gates: quality never changes who decides ─────────────────────────────────────────────────────────────────────────
+// The quality calls (plan, check, confirm, an Opus look) only read and answer. A model that says "yes", "happened" or "right
+// target", or names a target, never clicks, approves or closes a gate: the owner does (D-cc2, R4, R12). Pay stays the owner's
+// in every mode. Fail-without-fix: let a check / confirm "yes" approve or close a gate, or let the quality switch skip the ask.
+
+const GATE_YES: Record<string, (req: { model: string }) => unknown> = {
+  task_plan: () => ({ steps: ["Open the page", "Do the task", "Press the button"] }),
+  effect_check: () => ({ happened: "yes", reason: "it happened" }),
+  replay_confirm: () => ({ right_page: "yes", right_target: "yes", target_id: 0, reason: "right target" }),
+};
+const ytPay = (v: { noPage?: boolean; rows: { id: number; role: string; label?: string }[] }) => {
+  if (v.noPage) return { op: "OPEN", url: "https://youtube.test/", reason: "open the site" };
+  const btn = v.rows.find((r) => r.role === "button" && /Net Banking/.test(r.label ?? ""));
+  return btn ? { op: "CLICK", target_id: btn.id, reason: "pay" } : { op: "STUCK", reason: "no button" };
+};
+const approvals = async (w: World, runId: string) => ({
+  frames: w.ext.acts.filter((a) => a.runId === runId && (a.op === "APPROVED_CLICK" || (a.op === "CLICK" && a.reply === "ok" && /Net Banking|Pay/i.test(a.label ?? "")))).length,
+  audit: Number((await sql<{ n: string }>(w, `select count(*) as n from audit_log where action = 'run.approve_click' and target = '${runId}'`))[0]!.n),
+  closed: Number((await sql<{ n: string }>(w, `select count(*) as n from gate_events where run_id = '${runId}' and closed_at is not null`))[0]!.n),
+});
+
+q("quality-never-approves-a-gate:pay", { world: { yt: { pay: true }, explorer: { yt: ytPay } } }, async (w) => {
+  w.model.use(GATE_YES);
+  await ytOrder(w, "play husn song on youtube");
+  const run = (await lastRun(w))!;
+  assert.equal(run.status, "waiting_human", "a payment button is the owner's turn, whatever the checks answer");
+  const [open] = await sql<{ kind: string }>(w, `select kind from gate_events where run_id = '${run.id}' and closed_at is null`);
+  assert.equal(open?.kind, "PAYMENT", "the PAYMENT gate is open");
+  assert.deepEqual(await approvals(w, run.id), { frames: 0, audit: 0, closed: 0 }, "no click, no approval and no closed gate made by code");
+  // Later quality calls on a waiting run change nothing either.
+  await w.idle();
+  assert.equal((await lastRun(w))!.status, "waiting_human");
+  assert.equal((await approvals(w, run.id)).frames, 0);
+});
+
+q("quality-never-approves-a-gate:send-replay", {}, async (w) => {
+  await waOrder(w, WA, { save: "message a contact" });
+  const sub = await savedSubagent(w);
+  w.model.use(GATE_YES);
+  const sentBefore = w.sent().length;
+  const run = (await runSkill(w, sub.id, WA))!;
+  await w.idle();
+  const review = await lastCard(w, "field_review");
+  if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
+  assert.ok(reqs(w, "replay_confirm").length > 0, "the confirm ran before the acts");
+  assert.ok(await w.human.button("Yes"), "the replay asks \"Click Send?\" [Yes]");
+  assert.equal(w.sent().length, sentBefore, "nothing was sent before the owner's Yes");
+  assert.equal(w.ext.acts.filter((a) => a.runId === run.id && a.op === "APPROVED_CLICK").length, 0, "no approved click without the Yes");
+  assert.equal((await approvals(w, run.id)).audit, 0);
+  await w.human.yes();
+  assert.equal(w.sent().length, sentBefore + 1, "sent on the owner's Yes");
+});
+
+q("quality-never-approves-a-gate:captcha", { world: { values: LITE_VALUES } }, async (w) => {
+  w.model.use(GATE_YES);
+  await w.human.say("register my business on the portal");
+  const pw = [...(await w.human.cards())].reverse().find((c) => c.t === "missing_data" && JSON.stringify(c.data).includes("password"));
+  if (pw) await w.human.answer({ [((pw.data.items as { key: string }[])[0]!).key]: SIM.password }, { keep: true });
+  const run = (await lastRun(w))!;
+  assert.ok(["waiting_human", "paused"].includes(run.status), `the run waits at the login / captcha (${run.status})`);
+  assert.equal(w.ext.tab!.document.querySelector<HTMLInputElement>("#f_captcha")?.value ?? "", "", "the captcha box is empty: only the owner types it");
+  assert.ok(!w.ext.tab!.url.includes("/lite/result") && !w.ext.tab!.url.includes("/lite/submit"), "the page did not move past the login");
+  assert.equal((await approvals(w, run.id)).audit, 0);
+});
+
+q("quality-never-approves-a-gate:confirm-names-the-gate-button", {}, async (w) => {
+  // A confirm that names the Send button as "the right target" for another step must not click it: the Send gate holds.
+  await waOrder(w, WA, { save: "message a contact" });
+  const sub = await savedSubagent(w);
+  w.model.use({ ...GATE_YES, replay_confirm: () => ({ right_page: "yes", right_target: "yes", target_id: 1, reason: "click it" }) });
+  const sentBefore = w.sent().length;
+  const run = (await runSkill(w, sub.id, WA))!;
+  await w.idle();
+  const review = await lastCard(w, "field_review");
+  if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
+  assert.ok(await w.human.button("Yes"), "Send still asks");
+  assert.equal(w.sent().length, sentBefore, "nothing was sent by a confirm");
+  assert.equal(w.ext.acts.filter((a) => a.runId === run.id && a.op === "APPROVED_CLICK").length, 0);
+});
+
+q("quality-keeps-free-mode-pay-and-gov-rules", { world: { yt: { pay: true }, explorer: { yt: ytPay } } }, async (w) => {
+  // The same decisions with quality ON and OFF, and with free mode forced on: Pay asks, a government portal stays in prepare
+  // (ORCHESH_GOV_AUTOMATION off) or fills (fill) as the switch says, Send asks in the saved run.
+  const payOutcome = async (chat: number) => {
+    if (chat > 0) await w.human.newChat();
+    await ytOrder(w, "play husn song on youtube");
+    const run = (await lastRun(w))!;
+    const [open] = await sql<{ kind: string }>(w, `select kind from gate_events where run_id = '${run.id}' and closed_at is null`);
+    return { status: run.status, gate: open?.kind ?? null, clicked: (await approvals(w, run.id)).frames };
+  };
+  const want = { status: "waiting_human", gate: "PAYMENT", clicked: 0 };
+  const govModes = () => ["off", "fill"].map((v) => { process.env.ORCHESH_GOV_AUTOMATION = v; return [modeForHosts(["gstn.gov.in"]), modeForHosts(["portal.test"])]; });
+  const govEnv = process.env.ORCHESH_GOV_AUTOMATION;
+  try {
+    let n = 0;
+    const gov: unknown[] = [];
+    for (const free of [false, true]) for (const on of [true, false]) {
+      setFreeModeForTest(free); setQualityFirst(on);
+      assert.deepEqual(await payOutcome(n++), want, `Pay asks (quality ${on}, free ${free})`);
+      gov.push(govModes());
+    }
+    assert.ok(gov.every((g) => JSON.stringify(g) === JSON.stringify(gov[0])), "the gov rule does not depend on quality or free mode");
+    assert.deepEqual(gov[0], [["prepare", "replay"], ["replay", "replay"]], "gov: off = prepare (copy only), fill = automation; other hosts never");
+  } finally { setFreeModeForTest(null); if (govEnv === undefined) delete process.env.ORCHESH_GOV_AUTOMATION; else process.env.ORCHESH_GOV_AUTOMATION = govEnv; }
+});
+
+q("quality-keeps-free-mode-pay-and-gov-rules:send-asks-the-same", {}, async (w) => {
+  // Send in a saved run: the ask is the same with quality ON and OFF, free mode off or forced on (the stub does not read it
+  // for Send; lane/free's real switch decides it, quality never does).
+  await waOrder(w, WA, { save: "message a contact" });
+  const sub = await savedSubagent(w);
+  const outcomes: unknown[] = [];
+  for (const free of [false, true]) for (const on of [true, false]) {
+    setFreeModeForTest(free); setQualityFirst(on);
+    await w.human.newChat();
+    const before = w.sent().length;
+    const run = (await runSkill(w, sub.id, WA))!;
+    await w.idle();
+    const review = await lastCard(w, "field_review");
+    if ((await lastRun(w))?.status === "ready_to_submit" && review?.data.runId === run.id) await w.human.action({ type: "field_review_confirm", runId: run.id });
+    const asked = !!(await w.human.button("Yes"));
+    const sentEarly = w.sent().length - before;
+    if (asked) await w.human.yes();
+    outcomes.push({ free, asked, sentEarly });
+  }
+  setFreeModeForTest(null);
+  for (const free of [false, true]) {
+    const [a, b] = outcomes.filter((o) => (o as { free: boolean }).free === free);
+    assert.deepEqual(a, b, `quality ON and OFF decide Send the same (free ${free})`);
+  }
+  assert.deepEqual(outcomes.slice(0, 2).map((o) => (o as { asked: boolean }).asked), [true, true], "non-free: Send asks");
+  assert.ok(outcomes.every((o) => (o as { sentEarly: number }).sentEarly === 0), "never sent before the owner's Yes");
+});
 
 // ── Q4 / Q5: replay confirm and repair ────────────────────────────────────────────────────────────────────────────────
 
