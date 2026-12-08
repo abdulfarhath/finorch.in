@@ -34,7 +34,30 @@ const MAX_TOKENS: Record<PromptName, number> = {
  * `output_config.effort` (SDK 1.8 OutputConfig) per prompt: the explorer picks one small act per turn, so low effort
  * (D-102). An API that rejects the option (HTTP 400 naming it) gets the request again without it, once per process.
  */
-const EFFORT: Partial<Record<PromptName, "low" | "medium">> = { explorer: "low" };
+const EFFORT: Partial<Record<PromptName, "low" | "medium" | "high">> = { explorer: "low" };
+/**
+ * Quality mode (req.model set by code: apps/web lib/ai/models.ts). Authoritative facts (claude-api skill, 8 Dec 2026):
+ * claude-opus-5-5 and claude-sonnet-5-5 think ADAPTIVELY whenever `thinking` is omitted (it cannot be disabled on Opus 5.5),
+ * thinking tokens count toward max_tokens, and the default effort differs (Opus 5.5 `medium`, Sonnet 5.5 `high`). So a small
+ * max_tokens can end in stop_reason max_tokens before the tool call (-> invalid_output), and effort must be set explicitly.
+ * We send no `thinking` field (adaptive, the only mode both accept), an explicit effort per prompt and a roomy max_tokens.
+ * Cost is not a limit here (owner, 8 Dec); the run / day caps below stay finite.
+ */
+const QUALITY_EFFORT: Partial<Record<PromptName, "low" | "medium" | "high">> = {
+  brain: "high", plan: "high", check: "high", confirm: "medium", explorer: "medium", "route-skill": "medium",
+  "recipe-writer": "high", legality: "high", "order-values": "medium", "order-propose": "medium", "order-site": "medium",
+};
+const QUALITY_MAX_TOKENS = 8_000;
+const QUALITY_MAX_TOKENS_LONG = 16_000;
+/** max_tokens and effort for one request. `quality` = code chose the model (req.model); false = today's values exactly. */
+export function requestTuning(prompt: PromptName, o: { quality: boolean; effortRejected?: boolean; effortOff?: boolean }): { max_tokens: number; effort: "low" | "medium" | "high" | undefined } {
+  if (!o.quality) return { max_tokens: MAX_TOKENS[prompt], effort: o.effortRejected ? undefined : EFFORT[prompt] };
+  const effort = o.effortRejected ? undefined : QUALITY_EFFORT[prompt] ?? "medium";
+  return { max_tokens: Math.max(MAX_TOKENS[prompt], prompt === "recipe-writer" ? QUALITY_MAX_TOKENS_LONG : QUALITY_MAX_TOKENS), effort };
+}
+/** Quality-mode caps (weighted tokens): calls carry the full page table + a screenshot, so the 30k / 400k defaults cannot hold. Finite on purpose. */
+export const QUALITY_RUN_TOKEN_CAP = 2_000_000;
+export const QUALITY_BRAIN_DAY_CAP = 4_000_000;
 const effortRejected = new Set<string>(); // by model: one model refusing the option does not take it from the others
 /** L10: backoff on 429/5xx, max 2 retries. */
 const HTTP_RETRIES = 2;
@@ -150,7 +173,7 @@ const sumWithPurpose = { ...sumColumns, purpose: true } as const;
 
 /** Run cap and monthly cap (users.settings.monthlyTokenLimit), counted from ai_usage. Cache tokens count too. */
 // shortcut: caps are summed in JS over ai_usage rows (no drizzle-orm import in this package) — upgrade: add drizzle-orm to ai-proxy and use one SQL sum()
-const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCtx, purpose: AiPurpose) => {
+const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCtx, purpose: AiPurpose, quality = false) => {
   const brain = purpose === "chat";
   const now0 = new Date();
   if (brain) {
@@ -160,14 +183,14 @@ const checkCaps = async ({ tx, userId, runId, runTokenCap, brainDayCap }: CallCt
       where: (t, { and, eq, gte }) => and(eq(t.userId, userId), eq(t.purpose, "chat"), gte(t.createdAt, dayStart)),
     });
     const used = rows.reduce((n, r) => n + tokens(r), 0);
-    const cap = brainDayCap ?? brainDayCapFromEnv();
+    const cap = brainDayCap ?? (quality && !(Number(process.env.BRAIN_DAY_TOKEN_CAP) > 0) ? QUALITY_BRAIN_DAY_CAP : brainDayCapFromEnv());
     if (used >= cap) {
       console.warn(`ai-proxy: brain day budget reached (${used}/${cap})`);
       throw new AiError("cap_brain", `brain daily budget reached (${used}/${cap})`);
     }
   }
   if (runId && !brain) {
-    const cap = runTokenCap ?? RUN_TOKEN_CAP;
+    const cap = runTokenCap ?? (quality ? QUALITY_RUN_TOKEN_CAP : RUN_TOKEN_CAP);
     const rows = await tx.query.aiUsage.findMany({ columns: sumWithPurpose, where: (t, { eq }) => eq(t.runId, runId) });
     const used = runCapUsed(rows);
     if (used >= cap) throw new AiError("cap_run", `run token cap reached (${used}/${cap})`);
@@ -334,17 +357,17 @@ export async function call<S extends z.ZodType>(req: CallReq<S>, ctx: CallCtx): 
   for (let turn = 1; turn <= VALIDATION_TRIES; turn++) {
     if (ctx.stepTurns !== undefined && ctx.stepTurns + turn > MAX_TURNS_PER_STEP)
       throw new AiError("cap_turns", `step used ${MAX_TURNS_PER_STEP} AI turns`);
-    await checkCaps(ctx, req.purpose);
+    await checkCaps(ctx, req.purpose, req.model !== undefined);
     if (turn > 1 && req.escalateOnInvalid && tierNow === "small" && !req.model) {
       // B2: the small model's answer failed its schema: the fix retry goes to the large model (code decides).
       tierNow = "large";
       model = await pickModel(ctx.tx, req.purpose, tierNow, true);
       tool_choice = choiceFor(tierNow);
     }
-    const effort = effortRejected.has(model) || req.model ? undefined : EFFORT[req.prompt];
+    const { max_tokens, effort } = requestTuning(req.prompt, { quality: req.model !== undefined, effortRejected: effortRejected.has(model) });
     // CORE3-A2 (plan row 9): PII shapes are masked ("[number]"), not refused; a canary (a real value) still blocks below.
     const built: MessageCreateParamsNonStreaming = {
-      model, max_tokens: MAX_TOKENS[req.prompt], system, tools: [p.tool], tool_choice, messages: req.conv ? withTail(messages) : messages,
+      model, max_tokens, system, tools: [p.tool], tool_choice, messages: req.conv ? withTail(messages) : messages,
       ...(effort ? { output_config: { effort } } : {}),
     };
     const { params, masked } = maskRequest(built);

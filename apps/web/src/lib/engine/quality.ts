@@ -17,7 +17,7 @@ import { z } from "zod";
 import type { Tx } from "@orchesh/db";
 import { acceptShot } from "../ai/shot";
 import { modelFor, type ModelRole } from "../ai/models";
-import { sessionValueTags, QUALITY_TABLE_CHARS } from "./explorer";
+import { sessionValueTags, runTokenCap, QUALITY_TABLE_CHARS } from "./explorer";
 
 export interface QCtx { userId: string; runId: string; sessionId?: string | null }
 
@@ -30,7 +30,8 @@ const zConfirm = z.object({
 export type Effect = z.infer<typeof zCheck>;
 export type Confirm = z.infer<typeof zConfirm> & { /** The model gave no answer (no key, cap, outage, bad output): not a verdict. */ failed?: true };
 
-const callCtx = (c: QCtx, tx: Tx) => ({ tx, userId: c.userId, runId: c.runId, ...(c.sessionId ? { sessionId: c.sessionId } : {}) });
+/** M2: quality calls carry the full table and an image; the run's cap is the proper (quality) one, never the 30k default. */
+const callCtx = async (c: QCtx, tx: Tx) => ({ tx, userId: c.userId, runId: c.runId, runTokenCap: await runTokenCap(tx, c.userId), ...(c.sessionId ? { sessionId: c.sessionId } : {}) });
 const list = (rows: readonly string[]) => (rows.length ? rows.map((r, i) => `${i + 1}. ${r}`).join("\n") : "(none)");
 
 /** The page as the model reads it in a quality call: the full table with session values as tags, plus a verified screenshot or none. */
@@ -49,7 +50,7 @@ export async function qualityPlan(tx: Tx, c: QCtx, goal: string, known: readonly
   try {
     const { output } = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "plan", vars: { goal: goal.slice(0, 500), known: list(known.slice(0, 30)) }, schema: zPlan, model },
-      callCtx(c, tx),
+      await callCtx(c, tx),
     );
     return output.steps.map((s) => s.trim()).filter(Boolean).slice(0, 8);
   } catch (e) {
@@ -70,7 +71,7 @@ export async function checkEffect(tx: Tx, c: QCtx, o: { intent: string; snap: Sn
     const { output } = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "check", vars: { intent: o.intent.slice(0, 300), done: list(o.done.slice(-15)), snapshot: page.text }, schema: zCheck,
         model, ...(page.shot ? { images: [{ mediaType: "image/png" as const, data: page.shot.png }] } : {}) },
-      callCtx(c, tx),
+      await callCtx(c, tx),
     );
     return output;
   } catch (e) {
@@ -88,7 +89,7 @@ export async function confirmStep(tx: Tx, c: QCtx, o: { step: unknown; snap: Sna
     const { output } = await call(
       { purpose: zAiPurpose.enum.explore, prompt: "confirm", vars: { step: JSON.stringify(o.step).slice(0, 1500), snapshot: page.text }, schema: zConfirm,
         model, ...(page.shot ? { images: [{ mediaType: "image/png" as const, data: page.shot.png }] } : {}) },
-      callCtx(c, tx),
+      await callCtx(c, tx),
     );
     return output;
   } catch (e) {

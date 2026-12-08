@@ -27,6 +27,8 @@ import { acceptShot } from "../ai/shot";
 
 /** Default token cap of one training run when the user's settings name none (60 steps x ~600 tokens + slack). */
 const TRAINING_TOKEN_CAP = 120_000;
+/** Quality mode: calls carry the full table + a screenshot and an Opus check per step, so a training run needs far more room. Finite (safety). */
+export const QUALITY_TRAINING_TOKEN_CAP = 2_000_000;
 
 /** Hosts with a confirmed `allow` rule (the only sites OPEN may go to; F-15). */
 export async function allowedHosts(tx: Tx): Promise<string[]> {
@@ -40,7 +42,7 @@ export async function allowedHosts(tx: Tx): Promise<string[]> {
 export async function runTokenCap(tx: Tx, userId: string): Promise<number> {
   const [u] = await tx.select({ s: users.settings }).from(users).where(eq(users.id, userId)).limit(1);
   const cap = (u?.s as { runTokenCap?: unknown } | undefined)?.runTokenCap;
-  return typeof cap === "number" && Number.isInteger(cap) && cap > 0 ? cap : TRAINING_TOKEN_CAP;
+  return typeof cap === "number" && Number.isInteger(cap) && cap > 0 ? cap : qualityFirst() ? QUALITY_TRAINING_TOKEN_CAP : TRAINING_TOKEN_CAP;
 }
 
 export interface ExplorerInput {

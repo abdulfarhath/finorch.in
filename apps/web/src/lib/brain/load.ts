@@ -1,7 +1,9 @@
 /**
  * M10 I1: the DB side of the brain's context (pure part: context.ts). Runs in the caller's RLS tx. Reads words,
- * card kinds, step intents, value NAMES and labels only: no session value is selected or decrypted (the value check
- * is by bind hash, lib/memory/server valueCheck).
+ * card kinds, step intents, value NAMES and labels only: no session value reaches the brain (the value check is by bind
+ * hash, lib/memory/server valueCheck). One exception in the code, not in the data: quality mode's repeat count
+ * (qualityRunFacts) calls runRepeatCount, which DECRYPTS the run's repeat value inside the server to turn it into a number;
+ * only that number is kept. It runs in a savepoint, so a SQL error there cannot abort the chat's transaction.
  */
 import { and, chatAgentSkill, chatTaskStateOf, desc, eq, gateEvents, isNull, messages, rulesFor, runs, subagents, type Tx } from "@orchesh/db";
 import { labelOfName } from "@orchesh/shared";
@@ -100,7 +102,7 @@ export async function loadBrainFacts(tx: Tx, chatId: string): Promise<LoadedFact
 async function qualityRunFacts(tx: Tx, chatId: string, runId: string | null): Promise<{ skill: string | null; repeat: number | null }> {
   const cs = await chatAgentSkill(tx, chatId);
   const [sub] = cs?.subagentId ? await tx.select({ name: subagents.name }).from(subagents).where(eq(subagents.id, cs.subagentId)).limit(1) : [];
-  const n = runId ? await runRepeatCount(tx, runId).catch(() => null) : null;
+  const n = runId ? await tx.transaction((sp) => runRepeatCount(sp, runId)).catch(() => null) : null;
   return { skill: sub?.name ?? null, repeat: n && n.ok ? n.count : null };
 }
 
