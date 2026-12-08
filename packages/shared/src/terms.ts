@@ -500,7 +500,7 @@ export const SAVE_SUBAGENT_TERMS = {
   update: (name: string) => `Update ${name}`,
   saveNew: "Save as new",
   notSimilar: "That skill does not work on this site. Save it as a new skill.",
-  updated: (name: string, version: number) => `Updated: ${name} (v${version}). The old version is kept.`,
+  updated: (name: string, version: number) => `Updated: ${name} (v${version}). The old one is kept.`,
 } as const;
 
 /** Files page (FX8.5, Files.html). Files only; work values are never listed here (R2, R3). */
