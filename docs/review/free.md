@@ -19,6 +19,10 @@ Head: WIP 9567e01 (round 4 paused, NOT gated). Last gated: 4663047 (round 3). Ba
 - Proofs (fix removed, row red): gates.test.ts 2 tests red with old gates.ts; normLabel as identity turns the L2 labels red; free-mode bench 4 rows red with old gates.ts (send-₹500, submit-transaction, buy-now-→, upgrade-banner); redirect-to-gov row red when training.ts:1562 uses a constant host.
 - Open: L5 (memory asksBeforeSend drops "GST return" / "MCA portal" ask rules; only a word list would fix it). Bare `Subscribe` / `Upgrade` buttons still open a page-wide gate (round 3 design).
 
+### Round 5b (Opus re-review of f12d7f9 NEEDS-FIX; gated locally)
+- HIGH-1 own-label cap ran before money / SEND fallback: fixed (normalised label first; money in a non-own button = PAYMENT opens:false). MED-1 soft checkbox declaration: fixed. MED-2 replay of a saved SUBMIT step with a live money label: `livePaymentOnPage` makes it ask. LOW: `500 INR` shape; money checkbox guards only itself.
+- Proofs: gates.test.ts 3 new tests red on the f12d7f9 gates.ts; bench `free-mode-nested-send-with-amount-asks` red on old gates.ts; `free-mode-replay-live-label-with-amount-still-asks` red with livePay forced false.
+
 ## Conditions to land
 - Round 4 finished, gated (typecheck; snapshot gates tests; free-mode, whatsapp, controller, recipes, values benches each alone; memory/gov unit; eslint; extension build), and a short Opus delta review OK.
 - Land first in the queue (before fixg).

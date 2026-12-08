@@ -196,3 +196,33 @@ test("gates: soft purchase phrases guard their own control and open no page-wide
   assert.equal(s.controls.has(3), false, "Save is ordinary");
   assert.deepEqual(gateOfControl("button", "Upgrade to Pro ₹499"), { kind: "PAYMENT", opens: true }, "with an amount it is a hard payment");
 });
+
+// Round 5b (Opus re-review): money in a long / nested / padded label is still a payment; never SUBMIT from the SEND fallback.
+test("gates: money in a long, nested or padded button label is PAYMENT (HIGH-1)", () => {
+  const long = "Send ₹500 to Rahul Sharma at the flat number 12 near the Bandra station in Mumbai for the dinner";
+  const cases: [string, boolean][] = [["Send ₹500 to Chinnu Kumar now", true], [long, false], ["Send ₹500" + "\u200c".repeat(90), false], ["Pay ₹500 to Rahul Sharma for dinner at the Bandra station in Mumbai last night", false]];
+  for (const [l, nested] of cases) {
+    assert.equal(gateOfFacts({ tag: "button", labels: [l], nested })?.kind, "PAYMENT", l.slice(0, 40));
+    assert.equal(gateOfControl("button", l, false, nested)?.kind, "PAYMENT", l.slice(0, 40));
+  }
+  assert.equal(gateOfControl("button", "Send ₹500", false, false)?.opens, true, "an own label opens");
+  assert.equal(gateOfControl("button", long)?.opens, false, "a long one guards its control only");
+  assert.equal(gateOfControl("button", "Send the report to Rahul Sharma about the flat number 12 near the Bandra station in Mumbai")?.kind, "SUBMIT", "no money: the send fallback as before");
+});
+test("gates: the amount may follow the number (LOW)", () => {
+  for (const l of ["Send 500 INR", "Send 500 Rs", "Send 500rs.", "Buy 2 inr"]) assert.equal(gateOfControl("button", l)?.kind, "PAYMENT", l);
+  assert.notEqual(gateOfControl("button", "Send 2 files")?.kind, "PAYMENT");
+});
+test("gates: a soft PAYMENT checkbox is not a declaration; a money filter checkbox guards only itself (MED-1)", () => {
+  const els = [{ id: 1, role: "checkbox", label: "Subscribe to newsletter" }, { id: 2, role: "button", label: "Create account" }, { id: 3, role: "button", label: "Next" }] as never;
+  const s = scanGates({ els } as never);
+  assert.equal(s.gates.length, 0);
+  assert.equal(s.controls.has(2), false, "Create account is ordinary");
+  assert.equal(s.controls.has(3), false, "Next is ordinary");
+  const f = scanGates({ els: [{ id: 1, role: "checkbox", label: "Under ₹500" }, { id: 2, role: "button", label: "Next" }] } as never);
+  assert.equal(f.gates.length, 0, "a price filter opens no gate");
+  assert.equal(f.controls.get(1), "PAYMENT", "but the checkbox itself is guarded");
+  assert.equal(f.controls.has(2), false);
+  const d = scanGates({ els: [{ id: 1, role: "checkbox", label: "I hereby declare the details are true" }, { id: 2, role: "button", label: "Next" }] } as never);
+  assert.equal(d.controls.get(2), "SUBMIT", "a real declaration still guards the buttons");
+});

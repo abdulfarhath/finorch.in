@@ -344,6 +344,47 @@ scenario("free-mode-gov-replay-submit-still-asks", { invariants: { skip: ["I6"] 
   });
 });
 
+// Round 5b (HIGH-1): a long button (over the own-label word cap) that holds an amount is a payment (the cap used to hide the money from the rule).
+scenario("free-mode-nested-send-with-amount-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  await setFree(w, true);
+  const html = `<!doctype html><html><head><title>Shop</title></head><body><main><h1>Friends</h1>
+<button onclick="window.__fixture.log('clicked', {})">Send ₹500 to Chinnu Kumar for the dinner we had at the Bandra station last night</button></main></body></html>`;
+  w.browser.serve("nest.test", () => ({ html }));
+  script(w, /^send ₹500/i);
+  const id = await startOn(w, "nest.test", "send the money on nest.test");
+  assert.equal(w.browser.events.filter((e) => e.kind === "clicked").length, 0, "the nested Send ₹500 was never pressed by code");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "the run waits for the owner");
+  assert.equal((await autoRows(w, "run.approve_click")).length, 0);
+});
+
+// Round 5b (MED-2): learned on a plain "Submit" page (saved SUBMIT step); on replay the live button says "Submit ₹500": code must ask.
+scenario("free-mode-replay-live-label-with-amount-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
+  let label = "Submit";
+  const page = () => `<!doctype html><html><head><title>Return</title></head><body><main><h1>Return, step 1</h1><button onclick="nxt()">Next</button></main>
+<script>function nxt() { document.body.innerHTML = '<main><h1>Review</h1><button id="sub" onclick="window.__fixture.log(\\'submitted\\', {}); document.body.innerHTML = \\'<main><h1>Return filed</h1><p>Receipt 42.</p><a href=/>Back to home</a><button>Download receipt</button></main>\\'">${label}</button></main>'; }</script></body></html>`;
+  w.browser.serve("amt.test", () => ({ html: page() }));
+  w.model.use({ explore_act: (req) => {
+    const v = viewOf(req);
+    if (v.noPage) return { op: "OPEN", url: v.req.text.match(/https:\/\/[a-z.]+\//)?.[0] ?? "", reason: "open the page" };
+    const b = v.rows.find((r) => r.role === "button" && /^(next|submit)/i.test(r.label ?? "") && !did(v, new RegExp(`press ${r.label}`, "i")));
+    return b ? { op: "CLICK", target_id: b.id, reason: `press ${b.label}`.slice(0, 80) } : { op: "DONE", reason: "done" };
+  } });
+  const id = await startOn(w, "amt.test", "file the return on amt.test");
+  assert.equal((await runById(w, id))?.status, "waiting_human", "learning (free mode OFF) asks at Submit");
+  await w.human.yes();
+  await w.idle();
+  await w.human.save("file the return");
+  const sub = await savedSubagent(w);
+  await setFree(w, true);
+  label = "Submit ₹500";
+  const submitted = w.browser.events.filter((e) => e.kind === "submitted").length;
+  const run = await runSkill(w, sub.id, "file the return on amt.test");
+  await w.idle();
+  assert.equal(w.browser.events.filter((e) => e.kind === "submitted").length, submitted, "the replay did not press the money button by code");
+  assert.equal((await autoRows(w, "run.approve_click")).length, 0, "nothing was auto-approved");
+  assert.notEqual((await runById(w, run!.id))?.status, "done", "the run did not finish by itself");
+});
+
 // Round 4: a snapshot that omits its host must not keep the older host: with no known host free mode asks (fail closed).
 scenario("free-mode-snapshot-without-host-submit-still-asks", { invariants: { skip: ["I6"] }, world: NO_ROTATE }, async (w) => {
   w.browser.serve("shop.test", () => ({ html: TWO_PAGE_HTML }));
