@@ -5,7 +5,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
+  type AnyPgColumn, bigint, boolean, check, customType, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { HandoverKind, RecipeStep } from "@orchesh/shared";
 import type { TeachDraft } from "./teach.ts";
@@ -512,6 +512,31 @@ export const chatValues = pgTable("chat_values", {
   textHash: text("text_hash").notNull(),
   bindHash: text("bind_hash").notNull(), // with the user's value salt
 }, (t) => [unique().on(t.chatId, t.name)]);
+
+// node-postgres returns a Buffer, PGlite a Uint8Array: both become a Buffer.
+const bytea = customType<{ data: Buffer; driverData: Uint8Array }>({
+  dataType: () => "bytea",
+  toDriver: (v) => v,
+  fromDriver: (v) => Buffer.from(v),
+});
+
+/**
+ * Feature #7 (D-ext1, migration 0032): the CSV / XLSX a run's extract step wrote. `bytes` is the envelope ciphertext
+ * (packages/vault: v1.<wrapped key>.<sealed file>, AAD = the row id), never the file in clear (R9). Names and counts
+ * only otherwise; the AI never reads the file (R2). Deleted with the run or at `delete_after`.
+ */
+export const extractFiles = pgTable("extract_files", {
+  ...owned(),
+  runId: uuid("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  rows: integer("rows").notNull(),
+  problems: integer("problems").notNull(),
+  bytes: bytea("bytes").notNull(),
+  dataKeyId: text("data_key_id").notNull(),
+  deleteAfter: ts("delete_after").notNull().default(sql`now() + interval '90 days'`),
+}, (t) => [index("extract_files_run_idx").on(t.runId)]);
 
 /** Files the AI may name for UPLOAD (`file.pan_card`). Blob key `u/<user>/s/<session>/<id>`. */
 export const sessionFiles = pgTable("session_files", {
