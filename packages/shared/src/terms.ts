@@ -1107,3 +1107,13 @@ export const BROWSER_TERMS = {
   canvasLabel: "Live view of the FINORCH browser",
   stepShot: "Last step",
 } as const;
+
+/** LIST: "loop over a list". Words the owner sees when the sheet's columns are matched to a skill's values. */
+export const LIST_TERMS = {
+  /** The column-to-value map could not be made or did not pass the code's check. */
+  noMatch: "I could not match the sheet's columns to the skill's values.",
+  /** The model call failed. */
+  aiFailed: "I could not read the sheet's columns now. Try again.",
+  /** A header the model never saw (empty or looks like a value): shown as the position. */
+  column: (n: number) => `Column ${n}`,
+} as const;
