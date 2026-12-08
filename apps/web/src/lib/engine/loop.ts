@@ -1023,12 +1023,15 @@ async function missingFrom(t: Tx, st: RunState, from: RecipeStep): Promise<Missi
   for (const s of list.slice(Math.max(0, list.indexOf(from)))) {
     if (st.off.has(s.id) || gateOf(st, s)) continue;
     const name = stepName(s);
+    // H2: only an EARLIER step's download counts as "will be made". The step being asked about (and so an UPLOAD step
+    // that is running now) is checked against the stored rows; a download that did not produce the file leads to an ask.
+    const madeBefore = s !== from && !!name && produced.has(name);
     if (s.saves_file) produced.add(s.saves_file);
     if (!name || seen.has(name)) continue;
     seen.add(name);
     const file = name.startsWith("file.");
     // CORE2-1 (V-3): the run's value, the recipe default or the profile value; none of them: asked.
-    const lacks = file ? !produced.has(name) && !(await hasFileSlot(t, { runId: st.runId, sessionId: st.sessionId, slot: name })) : !(meta.get(name)?.valid && meta.get(name)?.filled) && !st.defaults.has(name);
+    const lacks = file ? !madeBefore && !(await hasFileSlot(t, { runId: st.runId, sessionId: st.sessionId, slot: name })) : !(meta.get(name)?.valid && meta.get(name)?.filled) && !st.defaults.has(name);
     if (lacks) out.push(missingItem(st, s, name));
   }
   return out;

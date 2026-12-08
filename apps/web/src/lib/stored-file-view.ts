@@ -10,10 +10,12 @@ export type StoredFileItem = {
   clientRef: string | null;
   runId: string | null;
   stepId: string | null;
+  /** The file slot it was kept under (`file.x`), or null: the card picker lists a slot's own files first. */
+  slot: string | null;
   at: string;
 };
 
 export const toFileItem = (f: StoredFileMeta): StoredFileItem => ({
-  id: f.id, name: f.name, type: f.type, size: f.size, source: f.source, clientRef: f.clientRef, runId: f.runId, stepId: f.stepId,
+  id: f.id, name: f.name, type: f.type, size: f.size, source: f.source, clientRef: f.clientRef, runId: f.runId, stepId: f.stepId, slot: f.slot,
   at: f.createdAt.toISOString(),
 });

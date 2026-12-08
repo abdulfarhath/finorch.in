@@ -14,7 +14,7 @@
  */
 import { AiError, call, explorerTable, injectionNote, weightedTokens, type ConvBlock, type ConvMessage } from "@orchesh/ai-proxy";
 import { sayRulesUsed } from "../brain/rule-use-post";
-import { aiUsage, and, audit, onRunEnd, eq, isNotNull, rules, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
+import { aiUsage, and, audit, onRunEnd, eq, isNotNull, rules, runValueHashes, runValueTags, users, type MemoryRow, type Tx } from "@orchesh/db";
 import { isSecretName, zAiPurpose } from "@orchesh/shared";
 import { createHash } from "node:crypto";
 import { diffSnapshots, type PageDelta, type PrefixTags, type Snapshot } from "@orchesh/snapshot";
@@ -294,7 +294,7 @@ const H_SITES = "# Allowed sites";
 export async function explore(tx: Tx, input: ExplorerInput): Promise<{ acts: ExploreAct[]; turns: number }> {
   // M12 J4 (D-cc1): a secret (password) is not even named to the AI: code fills it at the login gate.
   const values = (await runValueNames(tx, input.runId)).filter((v) => !isSecretName(v.name)).filter((v) => v.name !== "session.run_id"); // CORE3-VALS: the run id is for code's recipes, never offered to the AI
-  const files = await fileSlotNames(tx, input.sessionId); // feature #8: session files + stored slots, names only (R2)
+  const files = await fileSlotNames(tx, input.sessionId, await runValueHashes(tx, input.runId)); // H1: no slot name that holds a run value; feature #8: session files + stored slots, names only (R2)
   const sites = await allowedHosts(tx);
   const delta = input.snap && input.before ? diffSnapshots(input.before, input.snap) : undefined;
   // P2 (D-144): page text aimed at the agent is hidden first, then session values are masked (R2), then the budget table

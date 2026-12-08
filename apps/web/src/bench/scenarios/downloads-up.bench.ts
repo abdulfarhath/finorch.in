@@ -104,7 +104,9 @@ const DL_STEP = step("s01", "CLICK", "Download statement", "button", { saves_fil
 
 scenario("downloads-up:upload-sets-file-by-code", { invariants: false }, async (w) => {
   const sub = await setup(w, [step("s01", "UPLOAD", "Statement file", "file", { file: SLOT })]);
-  await store(w, { runId: null, bytes: NEW });
+  // H2: no "newest in the slot" fallback, so the file is the owner's own upload for this work (a session file).
+  const { putSessionBytes } = await import("@/lib/sessions-api");
+  await withUser(appDb(), w.user.id, async (tx) => putSessionBytes(tx, { id: w.user.id }, { sessionId: (await userSession(tx, w.user.id)).id, name: SLOT, fileName: "mine.pdf", mime: "application/pdf", bytes: NEW }));
   await wireExtension(w);
   const run = await runSkill(w, sub, "upload the statement");
   await w.idle();
@@ -133,14 +135,35 @@ scenario("downloads-up:replay-uses-file-slot", { invariants: false }, async (w) 
   assert.deepEqual(w.ext.uploads.map((u) => u.sha256), [sha(NEW)], "the upload used THIS run's file, not the older one nor the newest one in the slot");
 });
 
-scenario("downloads-up:replay-uses-older-file-without-download", { invariants: false }, async (w) => {
+// H2: was `replay-uses-older-file-without-download` (an older file of ANOTHER run was uploaded with no prompt). Changed
+// on purpose: another run's file (maybe another client's) is never used without the owner.
+scenario("downloads-up:replay-never-uses-another-runs-file", { invariants: false }, async (w) => {
   const sub = await setup(w, [DL_STEP, UPLOAD_STEP]);
   await store(w, { runId: null, bytes: OLD });
   await wireExtension(w); // no download happens in this run
   await runSkill(w, sub, "upload the statement");
   await w.idle();
-  assert.equal(await status(w), "done");
-  assert.deepEqual(w.ext.uploads.map((u) => u.sha256), [sha(OLD)], "the newest stored file in the slot is used");
+  assert.equal(w.ext.uploads.length, 0, "the older file of another run was not uploaded");
+  assert.equal(frames(w, "UPLOAD").length, 0, "no UPLOAD act was sent");
+  assert.equal(await status(w), "waiting_human", "the run asks the owner");
+  const card = [...(await w.human.cards())].reverse().find((c) => c.t === "missing_data");
+  assert.ok(card && JSON.stringify(card.data).includes(SLOT), "a missing_data card names the file slot");
+});
+
+scenario("downloads-up:download-failed-then-upload-asks", { invariants: false }, async (w) => {
+  // The skill saves the file at s01 and uploads it at s02. s01's click happens but the file never arrives; another
+  // file sits in the slot (older run). The UPLOAD step must ask, not fail as unavailable and not use the other file.
+  const sub = await setup(w, [DL_STEP, UPLOAD_STEP]);
+  await store(w, { runId: null, bytes: OLD });
+  await wireExtension(w);
+  w.ext.afterClick = async () => undefined; // the click works, the download is never captured
+  await runSkill(w, sub, "upload the statement");
+  await w.idle();
+  assert.equal(w.ext.uploads.length, 0, "no file was uploaded");
+  assert.equal(frames(w, "UPLOAD").length, 0, "the UPLOAD act was never sent");
+  assert.equal(await status(w), "waiting_human", "the run asks instead of failing");
+  const card = [...(await w.human.cards())].reverse().find((c) => c.t === "missing_data");
+  assert.ok(card && JSON.stringify(card.data).includes(SLOT), "the card asks for the file slot");
 });
 
 scenario("downloads-up:replay-no-file-asks-the-owner", { invariants: false }, async (w) => {
@@ -182,7 +205,7 @@ scenario("downloads-up:upload-picked-file", { invariants: false }, async (w) => 
   const run = (await lastRun(w))!;
   const original = await store(w, { runId: null, bytes: NEW, slot: "file.other", name: "picked.pdf" });
   const pick = (id: string, fileId: string, slot = SLOT) => w.as(() => pickRoute(new Request(`http://bench.test/api/runs/${id}/pick-file`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slot, file_id: fileId }),
+    method: "POST", headers: { "content-type": "application/json", origin: "http://bench.test" }, body: JSON.stringify({ slot, file_id: fileId }),
   }), { params: Promise.resolve({ id }) }));
   const bad = await pick(run.id, randomUUID());
   assert.equal(bad.status, 404, "an unknown file is refused");
@@ -208,7 +231,7 @@ scenario("downloads-up:upload-other-users-file-refused", { invariants: false }, 
   assert.equal(w.ext.uploads.length, 0, "another user's file in the slot was not uploaded");
   assert.equal(await status(w), "waiting_human", "the run asks instead");
   const run = (await lastRun(w))!;
-  const res = await w.as(() => pickRoute(new Request("http://bench.test/x", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slot: SLOT, file_id: theirs }) }), { params: Promise.resolve({ id: run.id }) }));
+  const res = await w.as(() => pickRoute(new Request("http://bench.test/x", { method: "POST", headers: { "content-type": "application/json", origin: "http://bench.test" }, body: JSON.stringify({ slot: SLOT, file_id: theirs }) }), { params: Promise.resolve({ id: run.id }) }));
   assert.equal(res.status, 404, "picking another user's file is refused");
 });
 
@@ -223,7 +246,7 @@ scenario("downloads-up:explorer-lists-slot-names", { invariants: false }, async 
 });
 
 scenario("downloads-up:slot-resolution-order", { invariants: false }, async (w) => {
-  // session file > this run's file > the file picked for this run > the newest file in the slot > none.
+  // session file > this run's file > the file picked for this run > none (never another run's file).
   await setup(w, [UPLOAD_STEP]);
   const run = (await w.allRuns())[0]!;
   const { resolveFileSlot } = await import("@/lib/file-slots");
@@ -231,10 +254,10 @@ scenario("downloads-up:slot-resolution-order", { invariants: false }, async (w) 
   const pick = (sessionId: string | null = run.sessionId) => withUser(appDb(), w.user.id, (tx) => resolveFileSlot(tx, { runId: run.id, sessionId, slot: SLOT, clientRef: null }));
   assert.equal(await pick(), null, "nothing stored: none");
   await store(w, { runId: null, bytes: OLD });
-  assert.deepEqual([(await pick())?.via, (await pick())?.sha256], ["latest", sha(OLD)]);
+  assert.equal(await pick(), null, "H2: another run's file in the slot is NOT a resolution (no latest fallback)");
   await store(w, { runId: run.id, bytes: PDF("PICKED-CONTENT"), source: "picked" });
   await store(w, { runId: null, bytes: LATER }); // newer than the picked file, another run's
-  assert.deepEqual([(await pick())?.via, (await pick())?.sha256], ["picked", sha(PDF("PICKED-CONTENT"))], "the picked file beats the newest in the slot");
+  assert.deepEqual([(await pick())?.via, (await pick())?.sha256], ["picked", sha(PDF("PICKED-CONTENT"))], "the picked file, not the newest file in the slot");
   await store(w, { runId: run.id, bytes: NEW });
   await store(w, { runId: null, bytes: LATER });
   assert.deepEqual([(await pick())?.via, (await pick())?.sha256], ["run", sha(NEW)], "this run's file beats the picked file");
@@ -243,4 +266,83 @@ scenario("downloads-up:slot-resolution-order", { invariants: false }, async (w) 
   assert.deepEqual([(await pick())?.via, (await pick())?.sha256], ["session", sha(mine)], "the owner's own upload for this work beats every stored file");
   assert.equal((await pick(null))?.via, "run", "without a session the stored files still resolve");
   assert.equal(await withUser(appDb(), w.user.id, (tx) => resolveFileSlot(tx, { runId: run.id, sessionId: null, slot: "file.nothing_here", clientRef: null })), null, "another slot: none");
+});
+
+// ── fix1: L1 (same-origin + JSON), L2 (no orphan blob), L3 (sha256 checked), L5 (training run served its in-flight slot only) ──
+
+/** A running training run of the user (no skill) whose act in flight is `inFlight`. */
+async function trainingRun(w: World, inFlight?: { op: string; file?: string }): Promise<string> {
+  return withUser(appDb(), w.user.id, async (tx) => {
+    const session = await userSession(tx, w.user.id);
+    const [r] = await tx.insert(runs).values({
+      userId: w.user.id, sessionId: session.id, goal: "upload", mode: "training",
+      loopState: { training: { startUrl: `https://${HOST}/`, steps: [], ...(inFlight ? { inFlight: { id: "a1", reason: "upload", ...inFlight } } : {}) } } as never,
+    }).returning({ id: runs.id });
+    await transition(tx, r!.id, "running");
+    return r!.id;
+  });
+}
+const getFile = async (w: World, runId: string, key: string) => {
+  const token = `bench-up-token-${randomUUID()}`;
+  await w.db.owner.insert(extensionSessions).values({ id: uuidv7(), userId: w.user.id, deviceLabel: "bench", extVersion: "99.0.0", tokenHash: sha256Hex(token) });
+  return fileRoute(new Request(`http://bench.test/api/extension/runs/${runId}/files/${key}`, { headers: { origin: process.env.EXTENSION_ORIGIN!, authorization: `Bearer ${token}` } }), { params: Promise.resolve({ runId, docKey: key }) });
+};
+
+scenario("downloads-up:pick-file-same-origin-and-json-only", { invariants: false }, async (w) => {
+  const run = await trainingRun(w);
+  const fileId = await store(w, { runId: null, bytes: NEW, slot: "file.other" });
+  const post = (headers: Record<string, string>) => w.as(() => pickRoute(new Request("http://bench.test/api/runs/x/pick-file", {
+    method: "POST", headers, body: JSON.stringify({ slot: SLOT, file_id: fileId }),
+  }), { params: Promise.resolve({ id: run }) }));
+  assert.equal((await post({ "content-type": "application/json" })).status, 404, "no Origin: refused");
+  assert.equal((await post({ "content-type": "application/json", origin: "https://evil.test" })).status, 404, "another origin: refused");
+  assert.equal((await post({ "content-type": "application/json", origin: "http://bench.test", "sec-fetch-site": "cross-site" })).status, 404, "cross-site: refused");
+  assert.equal((await post({ "content-type": "text/plain", origin: "http://bench.test" })).status, 415, "not JSON: refused");
+  assert.equal((await post({ "content-type": "application/json", origin: "http://bench.test" })).status, 200, "same origin + JSON works");
+});
+
+scenario("downloads-up:pick-rollback-leaves-no-blob", { invariants: false }, async (w) => {
+  const run = await trainingRun(w);
+  const fileId = await store(w, { runId: null, bytes: NEW, slot: "file.other" });
+  const { pickStoredFile, runUndo } = await import("@/lib/file-slots");
+  const keysBefore = (await w.db.owner.select({ k: storedFiles.s3Key }).from(storedFiles)).map((r) => r.k);
+  const undo: (() => Promise<void>)[] = [];
+  let key = "";
+  await assert.rejects(withUser(appDb(), w.user.id, async (tx) => {
+    const r = await pickStoredFile(tx, { id: w.user.id }, { runId: run, slot: SLOT, fileId }, undo);
+    key = (await tx.select({ k: storedFiles.s3Key }).from(storedFiles).where(eq(storedFiles.id, r.id)))[0]!.k;
+    throw new Error("later statement failed: the transaction rolls back");
+  }), /rolls back/);
+  assert.ok(key.startsWith(`u/${w.user.id}/r/${run}/p/`), "a copy was written");
+  assert.deepEqual(await blobStoreFromEnv().get(key).catch(() => null), NEW, "the blob exists until the caller undoes it");
+  await runUndo(undo);
+  assert.equal(await blobStoreFromEnv().get(key).catch(() => null), null, "no orphan blob after the rollback");
+  const rows = await w.db.owner.select({ k: storedFiles.s3Key }).from(storedFiles);
+  assert.deepEqual(rows.map((r) => r.k).sort(), keysBefore.sort(), "no row of the rolled-back pick");
+});
+
+scenario("downloads-up:file-route-checks-sha256", { invariants: false }, async (w) => {
+  const run = await trainingRun(w, { op: "UPLOAD", file: SLOT });
+  const id = await store(w, { runId: run, bytes: NEW });
+  assert.equal((await getFile(w, run, SLOT)).status, 200, "the right bytes are served");
+  const [row] = await w.db.owner.select({ k: storedFiles.s3Key }).from(storedFiles).where(eq(storedFiles.id, id));
+  await blobStoreFromEnv().put(row!.k, PDF("SWAPPED-BYTES"), "application/pdf"); // the blob changed behind the row
+  assert.equal((await getFile(w, run, SLOT)).status, 404, "bytes that do not match the row's sha256 are never served");
+});
+
+scenario("downloads-up:training-run-served-only-its-inflight-slot", { invariants: false }, async (w) => {
+  const run = await trainingRun(w, { op: "UPLOAD", file: SLOT });
+  await store(w, { runId: run, bytes: NEW });
+  await store(w, { runId: run, bytes: LATER, slot: "file.other" });
+  assert.equal((await getFile(w, run, SLOT)).status, 200, "the slot of the act in flight is served to a training run");
+  assert.equal((await getFile(w, run, "file.other")).status, 404, "another slot of the same run is not");
+  const idle = await trainingRun(w);
+  await store(w, { runId: idle, bytes: NEW });
+  assert.equal((await getFile(w, idle, SLOT)).status, 404, "no UPLOAD in flight: nothing is served");
+  const click = await trainingRun(w, { op: "CLICK" });
+  await store(w, { runId: click, bytes: NEW });
+  assert.equal((await getFile(w, click, SLOT)).status, 404, "a CLICK in flight: nothing is served");
+  // another run's file in the slot is never served to this one (H2)
+  const lone = await trainingRun(w, { op: "UPLOAD", file: SLOT });
+  assert.equal((await getFile(w, lone, SLOT)).status, 404, "a file of another run is not served");
 });

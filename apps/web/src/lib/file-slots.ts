@@ -2,11 +2,14 @@
  * Feature #8 (c)+(d): which file fills a file slot (`file.<snake>`) of a run's UPLOAD step. ONE function, used by the
  * extension's file route (the bytes), the engine's "what is missing" check (names only) and the explorer's list.
  *
- * Order (code only, no word lists):
+ * Order (code only, no word lists; first hit wins):
  *   1. a session file of that name (the owner's own upload for this work),
  *   2. a stored file in the slot from THIS run (a download or upload earlier in the same run),
  *   3. a stored file the owner picked for this run (source "picked", runId = this run; its own copy of the bytes),
- *   4. the newest live stored file in the slot for the user (client-aware once runs have a client; null today).
+ *
+ * H2: NO "newest file in the slot" fallback. A file of another run (maybe another client's) is never used without the
+ * owner: a run that has none of 1-3 asks, and the owner can pick an older file (3). Same for the route, the missing
+ * check and the training loop, because they all call this function.
  *
  * PRIVACY (R2, R3): this returns metadata and the blob key. Only the file route reads the bytes, to hand them to the
  * extension (code sets the file on the page). The AI is given slot names and masked file names, never content.
@@ -14,15 +17,16 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
-  STORED_FILE_SLOT_RE, insertStoredFile, isTerminal, latestInSlot, liveSlots, runSlotFiles, runs, sessionFile, storedFileForRead,
+  STORED_FILE_SLOT_RE, insertStoredFile, isTerminal, liveSlots, runSlotFiles, runs, sessionFile, storedFileForRead,
   and, eq, type Tx,
 } from "@orchesh/db";
 import { DOWNLOAD_MAX_BYTES, DOWNLOAD_TYPES, aiFileName } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "./audit";
+import { slotHoldsValue } from "./file-slot-name";
 import { sessionFileNames } from "./sessions";
 
-export type SlotVia = "session" | "run" | "picked" | "latest";
+export type SlotVia = "session" | "run" | "picked";
 export interface SlotFile { via: SlotVia; s3Key: string; mime: string; name: string; size: number; sha256: string }
 
 /** Types a file route may hand to the extension: the session-file types and every download type. */
@@ -31,7 +35,7 @@ export const UPLOAD_MIME: ReadonlySet<string> = new Set([
   ...Object.values(DOWNLOAD_TYPES).map((t) => t.mime),
 ]);
 
-/** The file for `slot` in this run, or null. `clientRef`: the run's client (runs have none today: pass null). */
+/** The file for `slot` in this run, or null. `clientRef` is kept for the day runs have a client; no fallback uses it (H2). */
 export async function resolveFileSlot(
   tx: Tx, o: { runId: string; sessionId: string | null; slot: string; clientRef?: string | null },
 ): Promise<SlotFile | null> {
@@ -43,8 +47,7 @@ export async function resolveFileSlot(
   if (own) return { via: "run", s3Key: own.s3Key, mime: own.mime, name: own.name, size: own.size, sha256: own.sha256 };
   const picked = mine.find((r) => r.source === "picked");
   if (picked) return { via: "picked", s3Key: picked.s3Key, mime: picked.mime, name: picked.name, size: picked.size, sha256: picked.sha256 };
-  const l = await latestInSlot(tx, o.slot, o.clientRef ?? null);
-  return l ? { via: "latest", s3Key: l.s3Key, mime: l.mime, name: l.name, size: l.size, sha256: l.sha256 } : null;
+  return null;
 }
 
 /** Does any file fill the slot? (the engine's missing check; no bytes). */
@@ -55,21 +58,29 @@ export const hasFileSlot = async (tx: Tx, o: { runId: string; sessionId: string 
  * Slot names the explorer may name for an UPLOAD (R2): the session's files (labelled with the owner's file name, as
  * before) and the user's stored slots (labelled with the newest file's name, masked by aiFileName). Names only.
  */
-export async function fileSlotNames(tx: Tx, sessionId: string): Promise<{ name: string; label: string }[]> {
+export async function fileSlotNames(tx: Tx, sessionId: string, held: ReadonlySet<string> = new Set()): Promise<{ name: string; label: string }[]> {
   const session = await sessionFileNames(tx, sessionId);
   const have = new Set(session.map((f) => f.name));
-  const stored = (await liveSlots(tx)).filter((s) => !have.has(s.slot)).map((s) => ({ name: s.slot, label: aiFileName(s.name) }));
+  // H1: a stored slot whose name looks like it holds a value (an older version saved it) is never listed to the AI.
+  const stored = (await liveSlots(tx)).filter((s) => !have.has(s.slot) && !slotHoldsValue(s.slot, held)).map((s) => ({ name: s.slot, label: aiFileName(s.name) }));
   return [...session, ...stored];
 }
 
 export class PickFileError extends Error {}
 
+/** Cleanups for side effects outside the database (blobs). The caller runs them when its transaction does not commit (L2). */
+export type Undo = (() => Promise<void>)[];
+export const runUndo = async (undo: Undo): Promise<void> => {
+  for (const u of undo.splice(0)) await u().catch(() => undefined);
+};
+
 /**
  * The owner picks one of their stored files for a run's file slot. The bytes are COPIED to a new blob under the run
  * (so a later delete of the original does not break this run), and a "picked" stored_files row names the slot.
  * Refused (plain words): not the owner's file / run (RLS), run ended, bad slot, bytes missing or changed.
+ * `undo` collects the blob cleanup for a transaction that does not commit (L2; runUndo).
  */
-export async function pickStoredFile(tx: Tx, user: { id: string }, i: { runId: string; slot: string; fileId: string }): Promise<{ id: string }> {
+export async function pickStoredFile(tx: Tx, user: { id: string }, i: { runId: string; slot: string; fileId: string }, undo: Undo = []): Promise<{ id: string }> {
   if (!STORED_FILE_SLOT_RE.test(i.slot)) throw new PickFileError("That file slot is not known.");
   const [run] = await tx.select({ id: runs.id, status: runs.status }).from(runs).where(and(eq(runs.id, i.runId), eq(runs.userId, user.id))).limit(1);
   if (!run) throw new PickFileError("This run is not yours.");
@@ -82,6 +93,9 @@ export async function pickStoredFile(tx: Tx, user: { id: string }, i: { runId: s
   if (!bytes || bytes.length === 0 || createHash("sha256").update(bytes).digest("hex") !== src.sha256) throw new PickFileError("This file is not available.");
   const key = `u/${user.id}/r/${i.runId}/p/${randomUUID()}`;
   await store.put(key, bytes, src.mime);
+  // L2: the blob is written inside the caller's transaction. If that transaction rolls back after this point (a later
+  // statement fails, or the commit does), the caller runs `undo` and the blob goes with it: no orphan.
+  undo.push(() => store.delete(key));
   try {
     const id = await insertStoredFile(tx, {
       userId: user.id, runId: i.runId, stepId: null, clientRef: src.clientRef, slot: i.slot, source: "picked",

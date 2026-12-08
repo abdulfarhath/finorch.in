@@ -53,7 +53,8 @@ import { writeDraft } from "./finish";
 import { NO_SNAPSHOT, zExecFailure, zSnapshot, zSnapshotFrame } from "./frames";
 import { stepLabel } from "../step-label";
 import { addAskedValue, runValueInfo, runValueNames, sessionFileNames } from "../sessions";
-import { fileSlotNames } from "../file-slots";
+import { hasFileSlot } from "../file-slots";
+import { fileSlotFromLabel, slotHoldsValue } from "../file-slot-name";
 import {
   actionStep, actKey, approveStep, checkSavedSteps, clickEffect, collapseRepeats, isSearchSubmit, expectOf, expectPasses, gateStep, isStepGate, labelsOf, manualIntent,
   approveTargetFor, manualLabels, nameFrom, stepIdOf, skillFilesOf,
@@ -812,9 +813,12 @@ async function decide(l: Live, snap: Snapshot | undefined, act: ExploreAct): Pro
     act = { ...act, value: name };
   }
   if (act.op === "UPLOAD") {
-    file = nameFrom("file", act.file!);
-    const files = await db(l, (t) => fileSlotNames(t, l.sessionId)); // feature #8: session files + stored slots
-    if (!files.some((f) => f.name === file)) { await askFor(l, [{ name: file, label: el?.label ?? labelOfName(file) }], intent); return "done"; }
+    const slot = nameFrom("file", act.file!);
+    file = slot;
+    // L5 / H2: a file the route can serve to THIS run now: the session's file, this run's own, or one the owner picked for it.
+    // Another run's file in the slot is not used without the owner: the run asks and the card's picker lists it.
+    const have = await db(l, (t) => hasFileSlot(t, { runId: l.runId, sessionId: l.sessionId, slot }));
+    if (!have) { await askFor(l, [{ name: slot, label: el?.label ?? labelOfName(slot) }], intent); return "done"; }
   }
   if (act.op === "CLICK" && el?.row) {
     const typed = await searchBefore(l, snap, el);
@@ -2084,9 +2088,9 @@ async function onManualStep(l: Live, step: ManualStep) {
   }
   if (step.op === "UPLOAD") {
     const files = await db(l, (t) => sessionFileNames(t, l.sessionId));
-    const known = await db(l, (t) => fileSlotNames(t, l.sessionId));
-    file = files.length === 1 ? files[0]!.name : nameFrom("file", labels[0] ?? "upload");
-    if (!known.some((f) => f.name === file)) ask.push({ name: file, label: labels[0] ?? "File" });
+    file = files.length === 1 ? files[0]!.name : fileSlotFromLabel(labels[0] ?? "upload", held, cur.tr.nextNo); // H1: no value in the slot name
+    const slot = file;
+    if (!(await db(l, (t) => hasFileSlot(t, { runId: l.runId, sessionId: l.sessionId, slot })))) ask.push({ name: file, label: labels[0] ?? "File" });
   }
   await db(l, async (t) => {
     for (const a of ask) if (a.name.startsWith("session.")) await addAskedValue(t, { id: l.userId }, { runId: l.runId, name: a.name, label: a.label });
@@ -2528,7 +2532,12 @@ async function finish(l: Live, note?: string) {
   // CORE2-3 (RC-3, RC-10): labels and intents that hold a value become {param} first, so the tidy model never sees one.
   const tagOf = await db(l, (t) => tagsOfRun(t, l.runId));
   // Feature #8: a step whose click the site answered with a download is saved with the file slot (`saves_file`) its file was stored under.
-  const slots = await db(l, (t) => runFileSlots(t, l.runId));
+  const slots = await db(l, async (t) => {
+    const held = await runValueHashes(t, l.runId);
+    const all = await runFileSlots(t, l.runId);
+    for (const [id, slot] of all) if (slotHoldsValue(slot, held)) all.delete(id); // H1: a slot that holds a value is never saved in the recipe
+    return all;
+  });
   const all = normaliseSteps(collapseRepeats(slots.size ? tr.steps.map((s) => (slots.has(s.id) ? { ...s, saves_file: slots.get(s.id) } : s)) : tr.steps), tagOf);
   // Tidy (small model, forced tool). A failure keeps the untidied steps and says so on the card.
   const tidied = await db(l, async (t) => {
