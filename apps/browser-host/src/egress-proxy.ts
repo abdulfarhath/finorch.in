@@ -108,6 +108,7 @@ export async function startEgressProxy(o: EgressOptions = {}): Promise<EgressPro
         if (port === null) return void refuse(client, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
         const ip = await pick(m[1]!);
         if (!ip) return void refuse(client, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        if (client.destroyed) return; // the client left while DNS was pending: open no upstream socket
         let open = false;
         const up: Socket = connect({ port, host: ip });
         const fail = () => {

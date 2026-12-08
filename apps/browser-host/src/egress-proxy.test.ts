@@ -196,7 +196,7 @@ test("egress proxy: maxHeaderBytes is OUR option (a 4 KiB header passes the defa
   try {
     assert.match(await raw(Number(new URL(big.url).port), req), /^HTTP\/1.1 403/, "default limit: parsed and refused for its port");
     const r = await raw(Number(new URL(small.url).port), req);
-    assert.ok(r === "" || /^HTTP\/1.1 431/.test(r), `small limit: ${r.slice(0, 20)}`);
+    assert.ok(/^HTTP\/1.1 431/.test(r), `small limit: ${r.slice(0, 20)}`);
   } finally {
     await big.close();
     await small.close();

@@ -505,7 +505,7 @@ test("egress extra ports: not settable from a request body, the page, the worker
 });
 
 // chmod-before-chown
-test("chrome launch: chmod runs BEFORE chown (root keeps no CAP_FOWNER), and the 700 mode is set either way", async () => {
+test("chrome launch: chown to root, chmod, chown to chrome (root keeps no CAP_FOWNER), and the 700 mode is set either way", async () => {
   const order: string[] = [];
   const fakeSpawn = ((_b: string, args: string[]) => {
     writeFileSync(join(args.find((a) => a.startsWith("--user-data-dir="))!.slice(16), "DevToolsActivePort"), "1\n/x\n");
