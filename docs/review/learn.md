@@ -1,4 +1,4 @@
-STATUS: READY 8452be0 (code head before round 4 commit; this doc and the round 4 fixes are in the next commit)
+STATUS: READY ce78750 (code head; this line is the next commit)
 
 # lane/learn - review state (8 Dec 2026)
 
