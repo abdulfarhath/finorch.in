@@ -11,7 +11,8 @@
 import { z } from "zod";
 import { scanPii } from "@orchesh/ai-proxy";
 import { isSessionFileName, isSessionValueName, zFieldState, zGateKind, zStepBy, type Recipe, type RecipeStep } from "@orchesh/shared";
-import { gateStep, nameFrom, stepIdOf } from "./engine/step-saver";
+import { fileSlotFromLabel } from "./file-slot-name";
+import { gateStep, stepIdOf } from "./engine/step-saver";
 
 type Selectors = string[][];
 /**
@@ -218,7 +219,7 @@ export function recorderToSteps(input: unknown): RecorderImport | null {
     };
     if (r.type === "change") {
       const v = r.value;
-      if (op === "UPLOAD") step.file = isSessionFileName(v) ? v : nameFrom("file", target.label[0]!);
+      if (op === "UPLOAD") step.file = isSessionFileName(v) ? v : fileSlotFromLabel(target.label[0], () => false, Number(/(\d+)$/.exec(id)?.[1]) || 1) /* fix3 L-b: no tx here; identifier rule only */;
       else if (v === "UNBOUND" || isSessionValueName(v)) step.value = v;
       else if (op === "SELECT" && clean(v) && clear(v)) step.option = clean(v).slice(0, 120); // a fixed site option
       else step.value = "UNBOUND"; // typed text from a foreign recording: never kept

@@ -117,3 +117,16 @@ test("import: labels, options and titles shaped like personal data are dropped",
   assert.equal(got.steps[0]!.option, undefined);
   assert.equal(got.steps[0]!.value, "UNBOUND");
 });
+
+test("fix3 L-b: an imported upload's slot drops identifier words of its label (no raw nameFrom)", () => {
+  const got = recorderToSteps({
+    title: "up",
+    steps: [
+      { type: "navigate", url: "https://portal.example.in/" },
+      { type: "change", selectors: [["aria/Upload GSTR-2B 27ABCDE1234F1Z5[role=\"file\"]"]], value: "C:\\fakepath\\x.pdf" },
+    ],
+  });
+  const up = got?.steps.find((s) => s.op === "UPLOAD");
+  assert.ok(up, "an upload step was imported");
+  assert.ok(up.file && !/27abcde|1234/.test(up.file), `slot: ${up.file}`);
+});

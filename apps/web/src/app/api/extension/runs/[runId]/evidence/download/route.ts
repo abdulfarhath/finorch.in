@@ -8,7 +8,7 @@
  * The server never reads the file for the AI: the AI gets the name (digit parts masked) and type only (R2/R3).
  */
 import { z } from "zod";
-import { and, eq, evidence, insertStoredFile, loadVerifiedSkill, runValueHashes, runs, updateTraining, withUser } from "@orchesh/db";
+import { and, anyValueCheck, eq, evidence, insertStoredFile, loadVerifiedSkill, runs, updateTraining, withUser } from "@orchesh/db";
 import { DOWNLOAD_MAX_BYTES, zDownloadHeaders } from "@orchesh/shared";
 import { blobStoreFromEnv } from "@orchesh/vault";
 import { auditAs } from "@/lib/audit";
@@ -65,7 +65,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
       const [r] = await tx.select({ mode: runs.mode, skillId: runs.skillId, loopState: runs.loopState }).from(runs)
         .where(and(eq(runs.id, runId), eq(runs.userId, userId))).limit(1);
       if (!r) return null;
-      if (r.mode === "training") return r.loopState.training ? trainingSlot(r.loopState.training, stepId, await runValueHashes(tx, runId)) : null; // H1: no value in the slot
+      if (r.mode === "training") return r.loopState.training ? trainingSlot(r.loopState.training, stepId, await anyValueCheck(tx, userId)) : null; // H1 / fix3 H-A: no value of the user in the slot
       if (!r.skillId) return null;
       // Replay: the saved step's own slot (feature #8 d). A skill that does not verify gives no slot; the file is still kept.
       try {
