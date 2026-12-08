@@ -41,10 +41,11 @@ async function retentionDays(tx: Tx, userId: string): Promise<number> {
 const deleteAfter = (days: number) => sql`now() + make_interval(days => ${days})`;
 
 /** New work session. Title from the first order (structure only; no values in titles). */
-export async function createWorkSession(tx: Tx, s: { userId: string; title: string; chatId?: string | null }) {
+export async function createWorkSession(tx: Tx, s: { userId: string; title: string; chatId?: string | null; kind?: "work" | "workflow" }) {
   const days = await retentionDays(tx, s.userId);
   const [row] = await tx.insert(workSessions).values({
     userId: s.userId, title: s.title.trim().slice(0, 200) || "Session", chatId: s.chatId ?? null, deleteAfter: deleteAfter(days),
+    ...(s.kind ? { kind: s.kind } : {}),
   }).returning();
   return row!;
 }
@@ -57,7 +58,7 @@ export async function createWorkSession(tx: Tx, s: { userId: string; title: stri
 export async function defaultWorkSession(tx: Tx, s: { userId: string; chatId?: string | null }) {
   // CORE2-1: the profile work session (profile values' vault rows) is never the default one. CORE2-1b: found by its
   // kind; a session the user's order titled "profile" is an ordinary session.
-  const [row] = await tx.select().from(workSessions).where(and(eq(workSessions.userId, s.userId), ne(workSessions.kind, "profile")))
+  const [row] = await tx.select().from(workSessions).where(and(eq(workSessions.userId, s.userId), ne(workSessions.kind, "profile"), ne(workSessions.kind, "workflow")))
     .orderBy(desc(workSessions.createdAt)).limit(1);
   return row ?? createWorkSession(tx, { userId: s.userId, title: "default", chatId: s.chatId ?? null });
 }

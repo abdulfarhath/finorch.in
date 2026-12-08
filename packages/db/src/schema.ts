@@ -424,7 +424,7 @@ export const workSessions = pgTable("work_sessions", {
    */
   kind: text("kind").$type<WorkSessionKind>().notNull().default("work"),
 }, (t) => [uniqueIndex("work_sessions_one_profile").on(t.userId).where(sql`kind = 'profile'`)]);
-export const WORK_SESSION_KINDS = ["work", "profile"] as const;
+export const WORK_SESSION_KINDS = ["work", "profile", "workflow"] as const;
 export type WorkSessionKind = (typeof WORK_SESSION_KINDS)[number];
 
 /** Ciphertext of every real value (R2, R3), keyed by work session. Decrypted only by readValueForTyping (FX1.3). */

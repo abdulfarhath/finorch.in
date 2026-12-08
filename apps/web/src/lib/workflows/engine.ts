@@ -1,0 +1,367 @@
+/**
+ * #5 WORKFLOWS (D-wf1): the state machine of one workflow run. The engine owns the ORDER, the status of each block, the
+ * per-block `onFail`, the condition and the wait. A block of any other kind is done by an executor (types.ts), which
+ * returns what happened; values pass between blocks by NAME through the run's vault (scope.ts), and a block may read
+ * and write only the names its definition declares (guardedScope).
+ *
+ * Shape (no nested top-level transaction, bench PGlite rules): every entry takes the caller's `tx`.
+ *   startWorkflowRun(tx, ...)   verifies the live version (R8), makes the run + its work session, copies start values
+ *                               by name, and runs the blocks until one has to wait.
+ *   advance(tx, id)             runs blocks from the cursor; a block that started skill run(s) or waits stops it.
+ *   resumeFromRun(tx, id)       the skill run(s) of the current block ended: executor.finish, then advance.
+ *   retryBlock(tx, id)          the owner answered a question of the current block: it runs again.
+ *   stopWorkflowRun(tx, ...)    the owner stops the run.
+ * R8: the signature is verified before the run and again before EACH block. Audit rows hold ids and names only (R2).
+ */
+import {
+  audit, createWorkSession, eq, inArray, isTerminal, liveWorkflowVersion, loadVerifiedWorkflow, readProfileValueForTyping, runs, uuidv7,
+  WorkflowIntegrityError, workflowRuns, workflows, type Tx,
+} from "@orchesh/db";
+import {
+  blockOutputs, blockReads, labelOfName, type WorkflowBlock, type WorkflowBlockState, type WorkflowDefinition, type WorkflowOutcome,
+  type WorkflowRunStatus, type WorkflowTrigger,
+} from "@orchesh/shared";
+import { guardedScope, ScopeError, sessionScope } from "./scope";
+import type { BlockResult, Executors, WorkflowCtx } from "./types";
+
+export class WorkflowError extends Error {
+  constructor(readonly code: "not_found" | "bad_value" | "conflict" | "integrity", message: string) {
+    super(message);
+    this.name = "WorkflowError";
+  }
+}
+
+/** What the engine needs from outside: the executors (fakes in tests), the clock, and how to stop skill runs. */
+export interface EngineDeps {
+  executors: Executors;
+  now: () => Date;
+  /** Stops the skill runs a stopped workflow started (default: lib/workflows/executors.ts stopSkillRuns). */
+  stopRuns: (tx: Tx, userId: string, runIds: string[]) => Promise<void>;
+}
+
+let override: Partial<EngineDeps> | null = null;
+/** Tests and the bench replace parts of the deps (executors, clock). `null` puts the real ones back. */
+export function setEngineDeps(d: Partial<EngineDeps> | null): void {
+  override = d;
+}
+
+async function depsOf(): Promise<EngineDeps> {
+  const real = override?.executors && override.stopRuns ? null : await import("./executors");
+  return {
+    executors: override?.executors ?? real!.realExecutors,
+    now: override?.now ?? (() => new Date()),
+    stopRuns: override?.stopRuns ?? real!.stopSkillRuns,
+  };
+}
+
+const SKIPPED_NOTE = "Not run.";
+const NO_CHECK = "This workflow's saved version did not pass its check, so it was not run.";
+
+type RunRow = typeof workflowRuns.$inferSelect;
+const isFailed = (o: WorkflowOutcome) => o === "failed" || o === "stopped";
+
+const initialStates = (d: WorkflowDefinition): WorkflowBlockState[] => d.blocks.map((b) => ({ id: b.id, status: "pending" }));
+const ctxOf = (run: RunRow, free: boolean): WorkflowCtx => ({
+  userId: run.userId, workflowId: run.workflowId, workflowRunId: run.id, sessionId: run.sessionId, chatId: run.chatId, free,
+});
+
+/** Skips every block still pending from `from` on. */
+function skipRest(states: WorkflowBlockState[], from: number, note = SKIPPED_NOTE): void {
+  for (let i = from; i < states.length; i++) {
+    if (states[i]!.status === "pending") states[i] = { ...states[i]!, status: "skipped", outcome: "skipped", note };
+  }
+}
+
+/** A note for a block that threw: names and plain reasons only, never a value or a driver message. */
+const noteOfError = (e: unknown): string =>
+  e instanceof ScopeError || e instanceof WorkflowError ? e.message.slice(0, 200) : `The block could not run (${e instanceof Error ? e.name : "error"}).`;
+
+async function userFree(tx: Tx, userId: string): Promise<boolean> {
+  const { freeMode } = await import("../policy");
+  return freeMode(tx, userId);
+}
+
+// ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Starts a run of the workflow's live version for `userId` (the caller runs under withUser as that user, RLS). Start
+ * values (names the definition lists) are given by name and checked like any value; a start value not given is read
+ * from the owner's profile of that name (a scheduled run has nobody to ask). The first blocks run now, in `tx`.
+ */
+export async function startWorkflowRun(
+  tx: Tx, userId: string, workflowId: string,
+  o: { trigger: WorkflowTrigger; chatId?: string | null; values?: Readonly<Record<string, string>> },
+): Promise<{ workflowRunId: string }> {
+  const [wf] = await tx.select({ id: workflows.id, name: workflows.name, archived: workflows.archived, userId: workflows.userId })
+    .from(workflows).where(eq(workflows.id, workflowId)).limit(1);
+  if (!wf || wf.userId !== userId || wf.archived) throw new WorkflowError("not_found", "Workflow not found.");
+  const live = await liveWorkflowVersion(tx, workflowId);
+  if (!live) throw new WorkflowError("not_found", "This workflow has no saved version.");
+  let verified;
+  try {
+    verified = await loadVerifiedWorkflow(tx, live.id); // R8: fail closed
+  } catch (e) {
+    if (e instanceof WorkflowIntegrityError) {
+      await audit(tx, { userId, actor: "system", action: "workflow.run.refused", target: workflowId, detail: `version ${live.version}` });
+      throw new WorkflowError("integrity", NO_CHECK);
+    }
+    throw e;
+  }
+  const def = verified.definition;
+  const given = o.values ?? {};
+  const allowed = new Set(def.startValues);
+  for (const k of Object.keys(given)) if (!allowed.has(k)) throw new WorkflowError("bad_value", `${k.slice(0, 80)} is not a start value of this workflow.`);
+
+  const session = await createWorkSession(tx, { userId, title: `workflow ${wf.name}`.slice(0, 200), kind: "workflow" });
+  const scope = sessionScope(tx, { userId, sessionId: session.id });
+  for (const name of def.startValues) {
+    const v = given[name]?.trim();
+    if (v) {
+      try {
+        await scope.put(name, labelOfName(name), v);
+      } catch {
+        throw new WorkflowError("bad_value", `The value ${name} is empty or too long.`); // never the value
+      }
+      continue;
+    }
+    const p = name.startsWith("session.") ? await readProfileValueForTyping(tx, userId, name) : null;
+    if (p?.value) await scope.put(name, labelOfName(name), p.value);
+  }
+
+  const id = uuidv7();
+  await tx.insert(workflowRuns).values({
+    id, userId, workflowId, versionId: verified.version.id, sessionId: session.id, chatId: o.chatId ?? null,
+    trigger: o.trigger, status: "running", cursor: 0, blocks: initialStates(def),
+  });
+  await audit(tx, { userId, actor: o.trigger === "schedule" ? "system" : "user", action: "workflow.run.start", target: id, detail: `workflow ${workflowId} v${verified.version.version} ${o.trigger}` });
+  await advance(tx, id);
+  return { workflowRunId: id };
+}
+
+// ── the loop ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+const lockRun = async (tx: Tx, id: string): Promise<RunRow | null> =>
+  (await tx.select().from(workflowRuns).where(eq(workflowRuns.id, id)).for("update"))[0] ?? null;
+
+/** Runs the blocks of run `id` from its cursor until one has to wait, the run ends, or a block fails with onFail stop. */
+export async function advance(tx: Tx, id: string, at?: Date): Promise<WorkflowRunStatus | null> {
+  const run = await lockRun(tx, id);
+  if (!run) return null;
+  const d = await depsOf();
+  return drive(tx, run, at ? { ...d, now: () => at } : d, null);
+}
+
+/** The owner's answer to the current block's question is in: the block runs again. */
+export async function retryBlock(tx: Tx, id: string): Promise<WorkflowRunStatus | null> {
+  const run = await lockRun(tx, id);
+  if (!run || run.status !== "waiting_owner") return run?.status ?? null;
+  const states = run.blocks.map((s, i) => (i === run.cursor && s.status === "waiting_owner" ? { id: s.id, status: "pending" as const } : s));
+  await tx.update(workflowRuns).set({ status: "running", blocks: states, updatedAt: new Date() }).where(eq(workflowRuns.id, id));
+  return drive(tx, { ...run, status: "running", blocks: states }, await depsOf(), null);
+}
+
+/**
+ * A skill run of workflow run `id` changed status. All the current block's runs ended: the executor's `finish` says
+ * the outcome (and copies the declared outputs by name), then the next blocks run. A run that now waits for the owner
+ * marks the block `waiting_owner`; one that runs again marks it `running`.
+ */
+export async function resumeFromRun(tx: Tx, id: string, runStatus?: string): Promise<WorkflowRunStatus | null> {
+  const run = await lockRun(tx, id);
+  if (!run || (run.status !== "running" && run.status !== "waiting_owner")) return run?.status ?? null;
+  const st = run.blocks[run.cursor];
+  if (!st?.runIds?.length || (st.status !== "running" && st.status !== "waiting_owner")) return run.status;
+  const rows = await tx.select({ id: runs.id, status: runs.status }).from(runs).where(inArray(runs.id, st.runIds));
+  if (rows.some((r) => !isTerminal(r.status))) {
+    // Still going. A run that waits for the owner shows so on the block; one that goes on shows running.
+    const waiting = rows.some((r) => ["waiting_human", "ready_to_submit", "needs_repair", "paused"].includes(r.status));
+    const want = waiting ? "waiting_owner" : "running";
+    if (st.status !== want || run.status !== want) {
+      const states = run.blocks.map((s, i) => (i === run.cursor ? { ...s, status: want as WorkflowBlockState["status"] } : s));
+      await tx.update(workflowRuns).set({ blocks: states, status: want, updatedAt: new Date() }).where(eq(workflowRuns.id, id));
+    }
+    return want;
+  }
+  void runStatus;
+  return drive(tx, { ...run, status: "running" }, await depsOf(), { runIds: st.runIds });
+}
+
+async function drive(tx: Tx, run: RunRow, d: EngineDeps, finished: { runIds: string[] } | null): Promise<WorkflowRunStatus> {
+  if (run.status !== "running") return run.status;
+  const states: WorkflowBlockState[] = run.blocks.map((s) => ({ ...s }));
+  let cursor = run.cursor;
+  let status = "running" as WorkflowRunStatus; // assigned inside closures too: no narrowing
+  let wakeAt: Date | null = null;
+  let free: boolean | null = null;
+  let fin = finished;
+
+  for (;;) {
+    // R8: the signature is checked before EACH block.
+    let def: WorkflowDefinition;
+    try {
+      def = (await loadVerifiedWorkflow(tx, run.versionId)).definition;
+    } catch (e) {
+      if (!(e instanceof WorkflowIntegrityError)) throw e;
+      const at = Math.min(cursor, states.length - 1);
+      if (states[at] && (states[at]!.status === "pending" || states[at]!.status === "running" || states[at]!.status === "waiting_owner")) {
+        states[at] = { ...states[at]!, status: "failed", outcome: "failed", note: NO_CHECK, endedAt: d.now().toISOString() };
+      }
+      skipRest(states, at + 1, NO_CHECK);
+      await audit(tx, { userId: run.userId, actor: "system", action: "workflow.run.refused", target: run.id, detail: `block ${cursor}` });
+      status = "failed";
+      break;
+    }
+    while (states.length < def.blocks.length) states.push({ id: def.blocks[states.length]!.id, status: "pending" });
+    if (cursor >= def.blocks.length) {
+      status = "done";
+      break;
+    }
+    const b = def.blocks[cursor]!;
+    const st = states[cursor]!;
+    const reads = [...blockReads(b), ...blockOutputs(b), ...(b.kind === "loop" ? [b.itemAs] : [])];
+    const writes = [...blockOutputs(b), ...(b.kind === "loop" ? [b.itemAs] : [])];
+    const scopeIn = (t: Tx) => guardedScope(sessionScope(t, { userId: run.userId, sessionId: run.sessionId }), { reads, writes });
+    const end = (outcome: WorkflowOutcome, note?: string) => {
+      const failed = isFailed(outcome);
+      states[cursor] = {
+        ...st, status: failed ? "failed" : outcome === "skipped" ? "skipped" : "done", outcome, ...(note ? { note: note.slice(0, 300) } : {}),
+        endedAt: d.now().toISOString(), startedAt: st.startedAt ?? d.now().toISOString(),
+      };
+      if (failed && b.onFail === "stop") {
+        skipRest(states, cursor + 1, "Not run: an earlier block failed.");
+        status = "failed";
+        return "stop" as const;
+      }
+      cursor++;
+      return "next" as const;
+    };
+
+    // A block whose skill run(s) ended (resumeFromRun).
+    if (fin && st.status !== "pending") {
+      const runIds = fin.runIds;
+      fin = null;
+      const exec = d.executors[b.kind as "skill"] as Executors["skill"] | undefined;
+      let r: { outcome: WorkflowOutcome; note?: string };
+      try {
+        if (b.kind === "condition" || b.kind === "wait" || !exec?.finish) r = await outcomeOfRuns(tx, runIds);
+        else r = await tx.transaction((sp) => (exec.finish as NonNullable<typeof exec.finish>)(sp, ctxOf(run, false), b as never, scopeIn(sp), runIds));
+      } catch (e) {
+        r = { outcome: "failed", note: noteOfError(e) };
+      }
+      if (end(r.outcome, r.note) === "stop") break;
+      continue;
+    }
+    // A block that is waiting (skill runs going, owner question, a sleep).
+    if (st.status === "waiting_owner") {
+      status = "waiting_owner";
+      break;
+    }
+    if (st.status === "running") {
+      if (st.until && new Date(st.until) <= d.now()) {
+        if (end("done", b.kind === "wait" ? "Waited." : st.note) === "stop") break;
+        continue;
+      }
+      if (st.until) wakeAt = new Date(st.until);
+      break;
+    }
+
+    // ── a block that starts now
+    if (b.kind === "condition") {
+      const tested = def.blocks.findIndex((x) => x.id === b.block);
+      const got = tested >= 0 ? states[tested] : undefined;
+      const outcome = got?.outcome ?? (got?.status === "skipped" ? "skipped" : undefined);
+      const act = outcome === b.is ? b.then : b.else;
+      const at = d.now().toISOString();
+      const done = (note: string) => { states[cursor] = { ...st, status: "done", note, startedAt: at, endedAt: at }; };
+      if (act === "next") {
+        done(`${outcome === b.is ? "Yes" : "No"}: went on.`);
+        cursor++;
+      } else if (act === "end") {
+        done(`${outcome === b.is ? "Yes" : "No"}: ended the workflow.`);
+        skipRest(states, cursor + 1, "Not run: the workflow ended.");
+        status = "done";
+        break;
+      } else {
+        const to = def.blocks.findIndex((x) => x.id === act.goto);
+        if (to <= cursor) { // the definition checks this; refuse anyway
+          states[cursor] = { ...st, status: "failed", outcome: "failed", note: "The jump goes to a block that is not later.", startedAt: at, endedAt: at };
+          skipRest(states, cursor + 1);
+          status = "failed";
+          break;
+        }
+        done(`${outcome === b.is ? "Yes" : "No"}: jumped to "${def.blocks[to]!.label.slice(0, 40)}".`);
+        for (let i = cursor + 1; i < to; i++) if (states[i]!.status === "pending") states[i] = { ...states[i]!, status: "skipped", outcome: "skipped", note: "Skipped by a jump." };
+        cursor = to;
+      }
+      continue;
+    }
+    if (b.kind === "wait") {
+      const until = new Date(d.now().getTime() + b.minutes * 60_000);
+      states[cursor] = { ...st, status: "running", startedAt: d.now().toISOString(), until: until.toISOString(), note: `Waiting ${b.minutes} min.` };
+      wakeAt = until;
+      break;
+    }
+
+    // Every other kind: an executor. It runs in a savepoint, so a failed query fails the block, not the run.
+    free ??= await userFree(tx, run.userId);
+    const exec = d.executors[b.kind as Exclude<WorkflowBlock["kind"], "condition" | "wait">];
+    states[cursor] = { ...st, status: "running", startedAt: d.now().toISOString() };
+    let result: BlockResult;
+    try {
+      result = await tx.transaction((sp) => (exec as { run: (...a: unknown[]) => Promise<BlockResult> }).run(sp, ctxOf(run, free!), b, scopeIn(sp)));
+    } catch (e) {
+      result = { kind: "ended", outcome: "failed", note: noteOfError(e) };
+    }
+    if (result.kind === "ended") {
+      if (end(result.outcome, result.note) === "stop") break;
+      continue;
+    }
+    if (result.kind === "started") {
+      states[cursor] = { ...states[cursor]!, status: "running", runIds: result.runIds, ...(result.note ? { note: result.note.slice(0, 300) } : {}) };
+      break;
+    }
+    if (result.kind === "ask_owner") {
+      states[cursor] = { ...states[cursor]!, status: "waiting_owner", note: result.note.slice(0, 300) };
+      status = "waiting_owner";
+      await audit(tx, { userId: run.userId, actor: "system", action: "workflow.block.ask", target: run.id, detail: `block ${b.id} ask ${result.askId}` });
+      break;
+    }
+    // sleep
+    states[cursor] = { ...states[cursor]!, status: "running", until: result.until.toISOString(), ...(result.note ? { note: result.note.slice(0, 300) } : {}) };
+    wakeAt = result.until;
+    break;
+  }
+
+  const ended = status === "done" || status === "failed" || status === "stopped";
+  await tx.update(workflowRuns).set({
+    blocks: states, cursor, status, wakeAt: ended ? null : wakeAt, ...(ended ? { endedAt: d.now() } : {}), updatedAt: new Date(),
+  }).where(eq(workflowRuns.id, run.id));
+  if (ended) await audit(tx, { userId: run.userId, actor: "system", action: "workflow.run.end", target: run.id, detail: status });
+  return status;
+}
+
+/** Default outcome of a block's skill runs when its executor has no `finish`: all done = done, a stop = stopped, else failed. */
+async function outcomeOfRuns(tx: Tx, runIds: string[]): Promise<{ outcome: WorkflowOutcome }> {
+  const rows = await tx.select({ status: runs.status }).from(runs).where(inArray(runs.id, runIds));
+  if (rows.length && rows.every((r) => r.status === "done")) return { outcome: "done" };
+  return { outcome: rows.some((r) => r.status === "stopped") ? "stopped" : "failed" };
+}
+
+// ── stop and wake ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The owner stops the run: the block that is going fails as "stopped", the rest are skipped, its skill runs are stopped. */
+export async function stopWorkflowRun(tx: Tx, userId: string, id: string): Promise<void> {
+  const run = await lockRun(tx, id);
+  if (!run || run.userId !== userId) throw new WorkflowError("not_found", "Workflow run not found.");
+  if ((["done", "failed", "stopped"] as WorkflowRunStatus[]).includes(run.status)) return;
+  const d = await depsOf();
+  const states: WorkflowBlockState[] = run.blocks.map((s) => ({ ...s }));
+  const at = d.now().toISOString();
+  const cur = states[run.cursor];
+  if (cur && (cur.status === "running" || cur.status === "waiting_owner")) {
+    if (cur.runIds?.length) await d.stopRuns(tx, userId, cur.runIds);
+    states[run.cursor] = { ...cur, status: "failed", outcome: "stopped", note: "You stopped this workflow.", endedAt: at };
+  }
+  skipRest(states, run.cursor, "Not run: you stopped the workflow.");
+  await tx.update(workflowRuns).set({ blocks: states, status: "stopped", wakeAt: null, endedAt: d.now(), updatedAt: new Date() }).where(eq(workflowRuns.id, id));
+  await audit(tx, { userId, actor: "user", action: "workflow.run.stop", target: id });
+}
