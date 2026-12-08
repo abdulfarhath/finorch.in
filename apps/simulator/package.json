@@ -10,6 +10,7 @@
     "sigs": "tsx src/sigs.ts",
     "bench:reach": "tsx src/bench/snapshot-reach.ts",
     "e2e": "tsx src/e2e/run.ts",
+    "e2e:files": "tsx src/e2e/lite-files.ts",
     "autofill": "tsx src/autofill.ts"
   },
   "dependencies": {
