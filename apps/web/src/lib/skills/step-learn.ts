@@ -14,6 +14,7 @@ import type { Tx } from "@orchesh/db";
 import type { RecipeStep } from "@orchesh/shared";
 import type { Snapshot } from "@orchesh/snapshot";
 import { savedLabel, tagsOfRun } from "../engine/learn-v4";
+import { pageHasSecret } from "../engine/hints";
 import { PROBE_MS, preferFor, preferStep, recallStep, recordStep, stepKeyOf, targetOnPage } from "./step-memory";
 
 export interface LearnCtx {
@@ -50,7 +51,9 @@ export async function learnPre(c: LearnCtx, step: RecipeStep, snap: Snapshot): P
   if (targetOnPage(step, snap.els)) return { ...base, key, learnedWait: mem.waitMs };
   // Not on the page. A remembered element that worked on THIS page replaces it (a repair), else the page is waited for:
   // the learned time once, or a short ladder of looks.
-  const swap = (s: Snapshot) => { const s2 = preferStep(step, preferFor(mem, s.page_sig, step.target), s.els, s.page_sig); return s2 === step ? undefined : s2; };
+  // R2 / D-cc1: a page that holds a secret field (password, OTP, PIN, captcha) is never swapped on: a TYPE meant for a secret
+  // field must not land in another box. The page is waited for, nothing more.
+  const swap = (s: Snapshot) => { if (pageHasSecret(s)) return undefined; const s2 = preferStep(step, preferFor(mem, s.page_sig, step.target), s.els, s.page_sig); return s2 === step ? undefined : s2; };
   let cur = snap;
   const first = swap(cur);
   if (first && targetOnPage(first, cur.els)) return { ...base, step: first, key, swapped: true, learnedWait: mem.waitMs };

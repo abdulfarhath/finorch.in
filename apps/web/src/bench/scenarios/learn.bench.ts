@@ -6,7 +6,7 @@
 import "../harness/env";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eq, resolverCache, runs, runSteps, siteStepMemory, skills, skillVectors, sql, users, withUser } from "@orchesh/db";
+import { eq, resolverCache, runs, runSteps, siteStepMemory, skills, skillVectors, sql, withUser } from "@orchesh/db";
 import { appDb } from "@/lib/db";
 import { routeSkill, savedSkillList } from "@/lib/route-skill";
 import { embed, cosine, LIKELY } from "@/lib/skills/similar-core";

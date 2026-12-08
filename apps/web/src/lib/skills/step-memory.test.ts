@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Tx } from "@orchesh/db";
-import { ELEMENT_FAILS, learnPostSafe, learnPreSafe, type LearnCtx, type Pre } from "./step-learn";
+import { ELEMENT_FAILS, learnPostSafe, learnPre, learnPreSafe, type LearnCtx, type Pre } from "./step-learn";
 import { preferFor, preferStep, recordStep, stepKeyOf, targetOnPage, type Prefer } from "./step-memory";
 
 const step = { op: "TYPE", target: { role: "textbox", label: ["Search"] } };
@@ -99,4 +99,15 @@ test("MED: a BLOCKED failure (a login, OTP, captcha, payment or submit gate page
   assert.equal(calls, 0, "blocked: no row read or written, no doubled wait");
   assert.ok(!ELEMENT_FAILS.has("blocked"));
   for (const f of ["no_match", "ambiguous", "stale_target"]) assert.ok(ELEMENT_FAILS.has(f));
+});
+
+test("R2: a page with a secret field is never swapped on (learnPre waits, no swap)", async () => {
+  const els = [{ id: 1, role: "textbox", label: "Search or start" }, { id: 2, role: "textbox", label: "Password", secret: true }];
+  const run: LearnCtx["run"] = async (fn) => fn({
+    select: () => ({ from: () => ({ where: async () => [{ role: "textbox", label: "Search or start", score: 5, fails: 0, pageSig: "P1", waitMs: 0, lastOkAt: new Date() }] }) }),
+  } as never);
+  const withSecret = await learnPre(mkCtx(run), step as never, snapOf(els as never));
+  assert.equal(withSecret.swapped, undefined, "secret page: no swap");
+  const without = await learnPre(mkCtx(run), step as never, snapOf([els[0]!]));
+  assert.equal(without.swapped, true, "no secret field: the swap happens");
 });
