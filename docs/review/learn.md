@@ -1,4 +1,4 @@
-STATUS: READY 6371f3c (code head; this line is the next commit)
+STATUS: READY b5915e5 (code head; this line is the next commit)
 
 # lane/learn - review state (8 Dec 2026)
 
@@ -57,3 +57,8 @@ Gate: pnpm typecheck green; eslint on changed files green; extension build ok; e
 - LOW-C: D-learn-4 in DECISIONS_LOG updated (real cost and fix).
 - Nit: `learn:route-survives-a-failing-vector-store` deletes the vectors inside the try/finally that drops the trigger.
 Gate (foreground): typecheck green; eslint changed files green; extension build ok; every bench file alone fail 0 (learn 19/19, controller 24, core3-vals 17, ext-y 31, values 27, all others as in round 4); unit step-memory 11/11, similar-core 5/5.
+
+## Round 6
+- LOW-1/LOW-2 (loop.ts runStep): when the page holds still (sig unchanged) `st.reenter` is cleared at once, so the count restarts after a halt, pause or cap + resume. The carried wait is applied only when the target is there at once (`!pre.missed`); a real miss records what it cost. `learn:reentry-is-capped` now asserts a `page_left` row.
+- No fail-without-fix test for the stale-carry rule: I tried a bench row (hide the chats again after the learned look), but the re-miss costs the same learned look (3000) as the carry, so the stored value cannot tell the two apart. Covered by the code path only.
+- Gate (foreground): typecheck, eslint, learn 19/19, runs 8, controller 24, whatsapp 5, postcond 8, recipes 12, recipes-v4b 4, runs-hold/-route/-setup/-tab 1/5/4/1, step-memory 11/11, all fail 0.
