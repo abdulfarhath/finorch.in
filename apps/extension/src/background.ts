@@ -1283,6 +1283,7 @@ const zMaskReply = z.object({
   dpr: z.number().optional(),
   ids: z.array(z.int().min(0)).optional(),
   focus: z.enum(["secret", "frame", "none"]).optional(),
+  view: z.string().max(200).optional(),
 });
 
 /** Last snapshot sent to the server (all frames merged) with its frame parts and gate scan: acts are routed and
@@ -1367,6 +1368,8 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
   if (!tab?.active || tab.status !== "complete" || !isAllowedUrl(tab.url, await loadAllowlist()) || !(await hasGrant(tab))) return undefined;
   let dpr = 1;
   let covered: number[] = [];
+  let viewDrawn: string | null = null;
+  let viewProbed: string | null = null;
   let bmp: ImageBitmap | undefined;
   let b64 = "";
   const io: VisionIo<ImageBitmap> = {
@@ -1376,9 +1379,12 @@ async function visionShot(tabId: number, snap: Taken, ids: number[]): Promise<Sh
       if (!r?.ok || !r.boxes) return null;
       dpr = r.dpr ?? 1;
       covered = r.ids ?? [];
+      viewDrawn = r.view ?? null;
       return r.boxes;
     },
-    probe: async () => { const r = await maskAsk(tabId, { type: "mask", op: "probe", vision: true }); return r?.ok ? r.boxes ?? null : null; },
+    probe: async () => { const r = await maskAsk(tabId, { type: "mask", op: "probe", vision: true }); viewProbed = r?.view ?? null; return r?.ok ? r.boxes ?? null : null; },
+    viewDrawn: () => viewDrawn,
+    viewProbed: () => viewProbed,
     remove: async () => { await maskAsk(tabId, { type: "mask", op: "off" }); },
     capture: async () => {
       const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }).catch(() => "");

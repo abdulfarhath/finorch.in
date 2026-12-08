@@ -26,7 +26,7 @@ const zMaskRequest = z.discriminatedUnion("op", [
   z.strictObject({ type: z.literal("mask"), op: z.literal("focus") }),
 ]);
 export type MaskRequest = z.infer<typeof zMaskRequest>;
-type MaskReply = { ok: boolean; boxes?: Box[]; dpr?: number; ids?: number[]; focus?: "secret" | "frame" | "none" };
+type MaskReply = { ok: boolean; boxes?: Box[]; dpr?: number; ids?: number[]; focus?: "secret" | "frame" | "none"; view?: string };
 
 // Same patterns as VALUE_RE in packages/snapshot/src/core.ts (not exported there).
 // shortcut: value regex copied from packages/snapshot — upgrade: export VALUE_RE / looksLikeValue from @orchesh/snapshot and import it
@@ -89,10 +89,31 @@ const rectBox = (r: DOMRect): Box | null =>
     ? [Math.floor(r.left) - PAD, Math.floor(r.top) - PAD, Math.ceil(r.width) + 2 * PAD, Math.ceil(r.height) + 2 * PAD]
     : null;
 
-/** Q6: custom elements with no light children and no reachable shadow root: a closed shadow root may hold anything, so the whole box is covered. */
+/** Chrome's content-script API: the shadow root of an element, open OR closed (null when none). */
+const rootOf = (e: Element): ShadowRoot | null => {
+  try {
+    return (globalThis as unknown as { chrome?: { dom?: { openOrClosedShadowRoot?: (el: Element) => ShadowRoot | null } } }).chrome?.dom?.openOrClosedShadowRoot?.(e) ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Q6: hosts of a CLOSED shadow root (page script cannot read it, so it may hold any input): the whole host box is covered.
+ * With `chrome.dom.openOrClosedShadowRoot` the closed ones are known exactly; without it, a custom element (tag has a dash)
+ * that shows nothing in the light DOM is treated as one (fail closed).
+ */
 function closedShadowHosts(): Element[] {
-  return Array.from(document.querySelectorAll("*")).filter((e) => e.tagName.includes("-") && !e.shadowRoot && e.childElementCount === 0 && !(e.textContent ?? "").trim());
+  const hasApi = typeof (globalThis as unknown as { chrome?: { dom?: unknown } }).chrome?.dom === "object";
+  return Array.from(document.querySelectorAll("*")).filter((e) => {
+    if (e.shadowRoot) return false; // open: searched through queryDeep
+    if (hasApi) return rootOf(e) !== null;
+    return e.tagName.includes("-") && e.childElementCount === 0 && !(e.textContent ?? "").trim();
+  });
 }
+
+/** Q6: the view the boxes were laid out for: scroll, zoom/pixel ratio, viewport. Any change after the capture drops the image. */
+export const viewSig = (): string => `${scrollX},${scrollY},${devicePixelRatio},${innerWidth},${innerHeight},${globalThis.visualViewport?.scale ?? 1}`;
 
 /** Boxes (viewport px) to cover, sorted so two calls can be compared. `vision`: the wider set for a model's screenshot. */
 export function boxes(ids: readonly number[], vision = false): Box[] {
@@ -125,6 +146,7 @@ let host: HTMLElement | null = null;
 let shown = "";
 let shownIds: readonly number[] = [];
 let shownVision = false;
+let shownView = "";
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function remove(): void {
@@ -134,6 +156,7 @@ function remove(): void {
   shown = "";
   shownIds = [];
   shownVision = false;
+  shownView = "";
 }
 
 const imp = (css: Record<string, string>) =>
@@ -171,12 +194,13 @@ function on(ids: readonly number[], vision = false): void {
   shown = JSON.stringify(list);
   shownIds = ids;
   shownVision = vision;
+  shownView = viewSig();
   timer = setTimeout(remove, AUTO_OFF_MS); // the worker died mid-capture: never leave the page covered
 }
 
 /** Still up, still in the top layer, and the page laid out exactly as when the boxes were drawn. */
 function intact(): boolean {
-  return host !== null && host.isConnected && host.matches(":popover-open") && JSON.stringify(boxes(shownIds, shownVision)) === shown;
+  return host !== null && host.isConnected && host.matches(":popover-open") && viewSig() === shownView && JSON.stringify(boxes(shownIds, shownVision)) === shown;
 }
 
 /** Q6: what has the focus, looking through open shadow roots. A frame hides its own focus, so it counts as unknown. */
@@ -185,8 +209,11 @@ function focusKind(): "secret" | "frame" | "none" {
   for (let d = 0; a?.shadowRoot?.activeElement && d < SHADOW_DEPTH; d++) a = a.shadowRoot.activeElement;
   if (!a || a === document.body || a === document.documentElement) return "none";
   const t = a.tagName.toLowerCase();
-  if (secretFocus({ tag: t, type: (a as HTMLInputElement).type, autocomplete: a.getAttribute("autocomplete") ?? undefined, name: `${a.getAttribute("name") ?? ""} ${a.id}` })) return t === "input" ? "secret" : "frame";
-  return "none";
+  const at = (n: string) => a!.getAttribute(n) ?? undefined;
+  // A closed shadow root hides its own focus: the host has the focus and we cannot look inside = unknown = no shot.
+  if (!a.shadowRoot && rootOf(a)) return "frame";
+  const secret = secretFocus({ tag: t, type: (a as HTMLInputElement).type, autocomplete: at("autocomplete"), inputmode: at("inputmode"), maxlength: at("maxlength") });
+  return secret ? (t === "input" ? "secret" : "frame") : "none";
 }
 
 /** Q6: snapshot ids whose element is covered by a box: the ids the server asked for, and every field-like element. */
@@ -213,7 +240,7 @@ export function onMaskMessage(msg: unknown, sender: chrome.runtime.MessageSender
   }
   if (req.data.op === "probe") {
     try {
-      sendResponse({ ok: host !== null && host.isConnected && host.matches(":popover-open"), boxes: boxes(shownIds, true) });
+      sendResponse({ ok: host !== null && host.isConnected && host.matches(":popover-open"), boxes: boxes(shownIds, true), view: viewSig() });
     } catch {
       sendResponse({ ok: false });
     }
@@ -249,7 +276,7 @@ export function onMaskMessage(msg: unknown, sender: chrome.runtime.MessageSender
   // Two frames: the boxes are painted before the worker captures.
   void frame()
     .then(frame)
-    .then(() => sendResponse(vision ? { ok: intact(), boxes: JSON.parse(shown) as Box[], dpr: devicePixelRatio, ids: maskedIds(req.data.op === "on" ? req.data.ids : []) } : { ok: intact() }))
+    .then(() => sendResponse(vision ? { ok: intact(), boxes: JSON.parse(shown) as Box[], dpr: devicePixelRatio, view: shownView, ids: maskedIds(req.data.op === "on" ? req.data.ids : []) } : { ok: intact() }))
     .catch(() => sendResponse({ ok: false }));
   return true;
 }

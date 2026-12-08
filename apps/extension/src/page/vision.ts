@@ -24,6 +24,12 @@ export interface VisionIo<I> {
   capture(): Promise<I | null>;
   /** The pixels of every box are black in the image. */
   verify(img: I, boxes: readonly Box[]): Promise<boolean>;
+  /**
+   * The view (scroll, zoom, pixel ratio, viewport size) as it was when the layer was drawn and as it is after the capture
+   * (probe). Different or unknown = the boxes may not sit on the pixels: drop the image. Optional only for the old fakes.
+   */
+  viewDrawn?(): string | null;
+  viewProbed?(): string | null;
 }
 
 export const sameBoxes = (a: readonly Box[], b: readonly Box[]) =>
@@ -45,17 +51,24 @@ export async function captureMasked<I>(io: VisionIo<I>, tries = 2): Promise<{ ok
       await io.remove();
     }
     if (!img) return { ok: false, reason: "capture_failed" };
-    if (!again || !sameBoxes(boxes, again)) { last = "moved"; continue; } // moved or new boxes: draw again, capture again
+    const viewMoved = io.viewDrawn !== undefined && io.viewProbed !== undefined && (io.viewDrawn() === null || io.viewDrawn() !== io.viewProbed());
+    if (!again || viewMoved || !sameBoxes(boxes, again)) { last = "moved"; continue; } // moved or new boxes: draw again, capture again
     if (!(await io.verify(img, boxes))) return { ok: false, reason: "not_black" };
     return { ok: true, img, boxes };
   }
   return { ok: false, reason: last };
 }
 
-/** Is this field one whose focus must stop a screenshot (browser autofill UI is outside the page)? Facts only. */
-export function secretFocus(f: { tag: string; type?: string; autocomplete?: string; name?: string }): boolean {
+/**
+ * Is this field one whose focus must stop a screenshot (browser autofill UI is outside the page)? By attributes only, no word
+ * lists (owner decision 8 Dec 2026): a password type, an autocomplete token for a password / one-time code / card, or a
+ * pin-like box (numeric input mode with a short maxlength). A frame / embed / object hides its own focus: counts as secret.
+ */
+export function secretFocus(f: { tag: string; type?: string; autocomplete?: string; inputmode?: string; maxlength?: string }): boolean {
   if (f.tag === "iframe" || f.tag === "frame" || f.tag === "embed" || f.tag === "object") return true;
   const type = (f.type ?? "").toLowerCase();
   const ac = (f.autocomplete ?? "").toLowerCase();
-  return type === "password" || /\b(cc-|one-time-code|current-password|new-password)/.test(ac) || /otp|passcode|pin\b|cvv|cvc|card/i.test(f.name ?? "");
+  if (type === "password" || /(^|\s)(cc-[a-z-]+|one-time-code|current-password|new-password)(\s|$)/.test(ac)) return true;
+  const ml = Number(f.maxlength);
+  return /^(numeric|decimal|tel)$/i.test(f.inputmode ?? "") && Number.isInteger(ml) && ml >= 1 && ml <= 8;
 }
